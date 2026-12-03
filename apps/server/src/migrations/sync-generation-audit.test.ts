@@ -112,6 +112,10 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'the copy only for "bound", which it now reads from the lease row\'s provider session id: ' +
     'the migration keeps that column, and every saved checkpoint that named a provider session ' +
     'had written it there, so no record value changes',
+  '20261203174726_session-activity-report':
+    'adds sessions.last_human_input_at, sessions.active and sessions.busy (defaults null, 0, 0, ' +
+    "no backfill): the daemon's last activity report (POD-7679), which the session record does " +
+    'not read (record-sources.ts leaves them out with the other activity columns)',
 }
 
 // Released migrations are immutable. Each exception names a later corrective

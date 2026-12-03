@@ -316,8 +316,16 @@ export const sessions = sqliteTable(
     archived: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     workState: text('work_state'),
     machineId: text('machine_id').$type<MachineId>().notNull(),
+    /**
+     * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last output and the last input, the last
+     * input a person is responsible for, whether the session was active (input or output in the
+     * last 30 s) and whether a shell was busy. The server counts no input or output of its own.
+     */
     lastOutputAt: text('last_output_at'),
     lastInputAt: text('last_input_at'),
+    lastHumanInputAt: text('last_human_input_at'),
+    active: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
+    busy: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     lastResumedAt: text('last_resumed_at'),
     spawnedBy: text('spawned_by'),
     headless: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
@@ -357,6 +365,7 @@ export const sessions = sqliteTable(
     terminalCols: integer('terminal_cols').notNull().default(80),
     terminalRows: integer('terminal_rows').notNull().default(24),
     workingMsTotal: integer('working_ms_total'),
+    // LEGACY(remove-after: 2027-01): unread and unwritten since POD-7679 (the daemon keeps the activity facts; the server counts nothing); kept for a one-release rollback, drop in the next release.
     inputCount: integer('input_count').notNull().default(0),
     outputCount: integer('output_count').notNull().default(0),
     // WHO CREATED THIS SESSION, AND FOR WHOM — ADR 9 D5 A3's pair (POD-1516).

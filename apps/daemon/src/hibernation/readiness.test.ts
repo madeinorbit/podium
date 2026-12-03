@@ -5,6 +5,7 @@
 import { asSessionId, type SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
+import { createSessionActivityKeeper } from '../session-activity'
 import { SessionActivity } from './activity'
 import { ParkReadiness } from './readiness'
 
@@ -55,7 +56,11 @@ function world(
   } = {},
 ) {
   let now = 1_000_000
-  const activity = new SessionActivity(() => now)
+  const keeper = createSessionActivityKeeper({ now: () => now })
+  const activity = new SessionActivity(
+    (id) => keeper.times(id),
+    () => now,
+  )
   const readiness = new ParkReadiness({
     agentKindOf: () => ('agentKind' in opts ? opts.agentKind : 'claude-code'),
     checkpointOf: () => ('checkpoint' in opts ? opts.checkpoint : checkpoint()),
@@ -65,6 +70,7 @@ function world(
   })
   return {
     activity,
+    keeper,
     readiness,
     tick: (ms = 1000) => {
       now += ms
@@ -79,6 +85,8 @@ function world(
     ready: () => readiness.ready([S]).has(S),
   }
 }
+
+type World = ReturnType<typeof world>
 
 describe('ready to park', () => {
   it('is ready once the observer looked twice at an idle fenced turn with nothing in between', () => {
@@ -103,15 +111,15 @@ describe('ready to park', () => {
   })
 
   it.each([
-    ['input', (a: SessionActivity) => a.input(S)],
-    ['output', (a: SessionActivity) => a.output(S)],
-    ['a start or wake', (a: SessionActivity) => a.started(S)],
-    ['a state change', (a: SessionActivity) => a.stateChanged(S)],
+    ['input', (w: World) => w.keeper.input(S, 'human')],
+    ['output', (w: World) => w.keeper.output(S)],
+    ['a start or wake', (w: World) => w.activity.started(S)],
+    ['a state change', (w: World) => w.activity.stateChanged(S)],
   ])('%s after the first look starts over', (_name, act) => {
     const w = world()
     w.readiness.look(S, 'sig-1')
     w.tick()
-    act(w.activity)
+    act(w)
     w.tick()
     w.readiness.look(S, 'sig-1')
     expect(w.ready()).toBe(false)
@@ -124,7 +132,7 @@ describe('ready to park', () => {
     const w = world()
     w.lookTwice()
     expect(w.ready()).toBe(true)
-    w.activity.input(S)
+    w.keeper.input(S, 'human')
     expect(w.ready()).toBe(false)
   })
 
@@ -202,7 +210,11 @@ describe('ready to park', () => {
 describe('the activity clocks', () => {
   it('start at the held row after a restart, and move with what the daemon sees', () => {
     let now = 5_000
-    const activity = new SessionActivity(() => now)
+    const keeper = createSessionActivityKeeper({ now: () => now })
+    const activity = new SessionActivity(
+      (id) => keeper.times(id),
+      () => now,
+    )
     // Nothing seen yet: every clock is the held row's lastActiveAt.
     expect(activity.facts(S, 1_000)).toMatchObject({
       lastInputAtMs: 1_000,
@@ -210,7 +222,8 @@ describe('the activity clocks', () => {
       lastResumedAtMs: 1_000,
       lastActiveAtMs: 1_000,
     })
-    activity.input(S)
+    // The input and output clocks are the activity keeper's (POD-7679).
+    keeper.input(S, 'human')
     now = 6_000
     activity.stateChanged(S)
     expect(activity.facts(S, 1_000)).toMatchObject({
@@ -223,7 +236,7 @@ describe('the activity clocks', () => {
 
   it('a warm window starts when native view goes away and ends when it comes back', () => {
     let now = 1_000
-    const activity = new SessionActivity(() => now)
+    const activity = new SessionActivity(undefined, () => now)
     activity.nativeView(S, true)
     expect(activity.facts(S, 0)).toMatchObject({ watched: true, lastUnwatchedAtMs: undefined })
     now = 2_000
@@ -235,7 +248,7 @@ describe('the activity clocks', () => {
 
   it('the unheld clock starts only when the daemon saw a device let go', () => {
     let now = 1_000
-    const activity = new SessionActivity(() => now)
+    const activity = new SessionActivity(undefined, () => now)
     // Never seen held: absent, which disables the unheld grace.
     activity.held(S, false)
     expect(activity.facts(S, 0).lastHeldAtMs).toBeUndefined()

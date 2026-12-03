@@ -1,10 +1,12 @@
 /**
  * WHAT THE DAEMON ITSELF KNOWS OF EACH SESSION'S ACTIVITY (POD-7681; ADR 15 D1).
  *
- * The hibernation decider's quiet clocks, kept in memory: the last input, the last output, the
- * last start or wake, the last agent-state change. After a daemon restart they start at the held
- * row's `lastActiveAt` (which the recovery's bind sets), so a restart never makes a session look
- * older than it is. "Was ever typed into" and the purpose are stored with the held row instead.
+ * The hibernation decider's quiet clocks, kept in memory: the last start or wake and the last
+ * agent-state change. The last input and the last output are the activity keeper's
+ * (`session-activity.ts`, POD-7679): one clock, read here, not kept twice. After a daemon restart
+ * a clock that has not moved starts at the held row's `lastActiveAt` (which the recovery's bind
+ * sets), so a restart never makes a session look older than it is; that floor is the decider's
+ * own and is never reported. "Was ever typed into" and the purpose are stored with the held row.
  *
  * Also the two viewer clocks the shell table reads: when native view last went away (the
  * attach-TUI warm-park row) and when a device last held the session (the unheld grace, row 6).
@@ -12,10 +14,9 @@
  * absent, which disables row 6 as a server restart did.
  */
 import type { SessionId } from '@podium/model'
+import type { ActivityTimes } from '../session-activity'
 
 interface Clocks {
-  lastInputAtMs?: number
-  lastOutputAtMs?: number
   lastResumedAtMs?: number
   lastStateAtMs?: number
   watched: boolean
@@ -39,7 +40,14 @@ export interface ActivityFacts {
 export class SessionActivity {
   private readonly clocks = new Map<SessionId, Clocks>()
 
-  constructor(private readonly now: () => number = Date.now) {}
+  constructor(
+    /** The real last input and output, from the activity keeper. */
+    private readonly times: (sessionId: SessionId) => ActivityTimes = () => ({
+      lastInputAtMs: undefined,
+      lastOutputAtMs: undefined,
+    }),
+    private readonly now: () => number = Date.now,
+  ) {}
 
   private of(sessionId: SessionId): Clocks {
     let clocks = this.clocks.get(sessionId)
@@ -48,14 +56,6 @@ export class SessionActivity {
       this.clocks.set(sessionId, clocks)
     }
     return clocks
-  }
-
-  input(sessionId: SessionId): void {
-    this.of(sessionId).lastInputAtMs = this.now()
-  }
-
-  output(sessionId: SessionId): void {
-    this.of(sessionId).lastOutputAtMs = this.now()
   }
 
   /** A start, a wake or a recovery bound the session. */
@@ -86,10 +86,11 @@ export class SessionActivity {
   /** The latest of every activity stamp; `fallback` for a session with none yet. */
   lastActivityAt(sessionId: SessionId, fallback: number): number {
     const c = this.clocks.get(sessionId)
+    const t = this.times(sessionId)
     return Math.max(
       fallback,
-      c?.lastInputAtMs ?? 0,
-      c?.lastOutputAtMs ?? 0,
+      t.lastInputAtMs ?? 0,
+      t.lastOutputAtMs ?? 0,
       c?.lastResumedAtMs ?? 0,
       c?.lastStateAtMs ?? 0,
     )
@@ -98,10 +99,11 @@ export class SessionActivity {
   /** The session's facts; a clock the daemon has not seen move starts at `sinceMs`. */
   facts(sessionId: SessionId, sinceMs: number): ActivityFacts {
     const c = this.clocks.get(sessionId)
+    const t = this.times(sessionId)
     const resumed = c?.lastResumedAtMs ?? sinceMs
     return {
-      lastInputAtMs: c?.lastInputAtMs ?? sinceMs,
-      lastOutputAtMs: c?.lastOutputAtMs ?? sinceMs,
+      lastInputAtMs: t.lastInputAtMs ?? sinceMs,
+      lastOutputAtMs: t.lastOutputAtMs ?? sinceMs,
       lastResumedAtMs: resumed,
       lastActiveAtMs: Math.max(resumed, c?.lastStateAtMs ?? sinceMs),
       watched: c?.watched ?? false,

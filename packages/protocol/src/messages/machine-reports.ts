@@ -33,6 +33,7 @@ import {
   MachineCommandStartedReport,
 } from './machine-commands'
 import { SessionEndedReport } from './machine-sessions-held'
+import { SESSION_ACTIVITY_REPORT_MAX_BYTES, SessionActivityReport } from './session-activity'
 import {
   SessionAgentStateReport,
   SessionObserverIdentityReport,
@@ -210,6 +211,16 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: GitRefTipReport,
     maxBytes: 8 * 1024,
+  }),
+  /**
+   * The session's activity facts (POD-7679): set only when it turns active or quiet, or busy or
+   * not busy.
+   */
+  sessionActivity: machineReportKind({
+    kind: 'sessionActivity',
+    form: 'value',
+    body: SessionActivityReport,
+    maxBytes: SESSION_ACTIVITY_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

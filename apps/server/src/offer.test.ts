@@ -6,7 +6,6 @@ import { openDatabase } from '@podium/runtime/sqlite'
 import { CHANGE_LOG_OBSERVER } from '@podium/sync'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
-import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
@@ -32,6 +31,21 @@ const OFFER = {
     // Feedback-collecting action — `input` must survive set + persistence.
     { label: 'Send back', prompt: 'Revise per this feedback:', input: true },
   ],
+}
+
+/**
+ * A person typed into the session at `atIso`: the daemon's keeper reports the input (POD-7679),
+ * the way it does before it hands the keystrokes to the session.
+ */
+async function personTyped(reg: SessionRegistry, sessionId: string, atIso: string) {
+  await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionActivity', {
+    sessionId: asSessionId(sessionId),
+    active: true,
+    busy: false,
+    lastInputAt: atIso,
+    lastHumanInputAt: atIso,
+    lastOutputAt: null,
+  })
 }
 
 async function metaOffer(reg: SessionRegistry, sessionId: string) {
@@ -577,25 +591,11 @@ describe('agent action offer', () => {
       const createdAt = (await metaOffer(reg, sessionId))?.createdAt as string
       return { reg, sessionId, createdAt }
     }
-    // Raw PTY keystrokes from the controlling client — bumps lastInputAtMs.
-    // Pinned a minute after the offer: same-ms input would not count as "after"
-    // (strictly-greater, matching the boot reconcile).
+    // Raw PTY keystrokes from the controlling client: the daemon's keeper reports the person's
+    // input (POD-7679). Pinned a minute after the offer: same-ms input would not count as
+    // "after" (strictly-greater, matching the boot reconcile).
     async function typeIntoPty(reg: SessionRegistry, sessionId: string, afterIso: string) {
-      const clientId = attachTestClient(reg.clientGateway, () => {})
-      await reg.clientGateway.routeClientFrame(clientId, {
-        type: 'attach',
-        sessionId: asSessionId(sessionId),
-      })
-      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(afterIso) + 60_000)
-      try {
-        await reg.clientGateway.routeClientFrame(clientId, {
-          type: 'input',
-          sessionId: asSessionId(sessionId),
-          data: Buffer.from('fix it\r').toString('base64'),
-        })
-      } finally {
-        nowSpy.mockRestore()
-      }
+      await personTyped(reg, sessionId, new Date(Date.parse(afterIso) + 60_000).toISOString())
     }
     const plusMinute = (iso: string) => new Date(Date.parse(iso) + 60_000).toISOString()
     const minusMinute = (iso: string) => new Date(Date.parse(iso) - 60_000).toISOString()
@@ -644,11 +644,18 @@ describe('agent action offer', () => {
         sessionId,
         state: working(plusMinute(createdAt)),
       })
-      await reg.modules.sessions.setOffer(reg.modules.sessions.serverWriter, {
-        sessionId,
-        ...OFFER,
-      })
-      await typeIntoPty(reg, sessionId, createdAt)
+      // The offer is posted mid-turn, after the turn opened; the person types after that.
+      vi.useFakeTimers({ toFake: ['Date'] })
+      try {
+        vi.setSystemTime(Date.parse(createdAt) + 90_000)
+        await reg.modules.sessions.setOffer(reg.modules.sessions.serverWriter, {
+          sessionId,
+          ...OFFER,
+        })
+      } finally {
+        vi.useRealTimers()
+      }
+      await typeIntoPty(reg, sessionId, plusMinute(createdAt))
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(plusMinute(plusMinute(createdAt))),
@@ -693,24 +700,9 @@ describe('agent action offer', () => {
     }
 
     // Raw PTY keystrokes from the controlling client — the continuation the
-    // chat composer never sees, and the one that left cards standing.
-    async function typeIntoPty(reg: SessionRegistry, sessionId: string, atIso: string) {
-      const clientId = attachTestClient(reg.clientGateway, () => {})
-      await reg.clientGateway.routeClientFrame(clientId, {
-        type: 'attach',
-        sessionId: asSessionId(sessionId),
-      })
-      const nowSpy = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(atIso))
-      try {
-        await reg.clientGateway.routeClientFrame(clientId, {
-          type: 'input',
-          sessionId: asSessionId(sessionId),
-          data: Buffer.from('fix it\r').toString('base64'),
-        })
-      } finally {
-        nowSpy.mockRestore()
-      }
-    }
+    // chat composer never sees, and the one that left cards standing. The daemon's keeper
+    // reports them (POD-7679).
+    const typeIntoPty = personTyped
 
     it('a new turn consumes it only after the user typed', async () => {
       const withoutTyping = await seed('codex')
@@ -793,16 +785,10 @@ describe('offer retirement across awaited owner notification', () => {
       await vi.waitFor(async () =>
         expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message),
       )
-      const client = attachTestClient(reg.clientGateway, () => {})
-      await reg.clientGateway.routeClientFrame(client, { type: 'attach', sessionId })
       vi.setSystemTime(new Date('2026-09-07T12:01:00.000Z'))
-      await reg.clientGateway.routeClientFrame(client, {
-        type: 'input',
-        sessionId,
-        data: Buffer.from('x').toString('base64'),
-      })
-      expect(reg.modules.sessions.sessions.get(sessionId)?.terminal.lastUserInputAtMs).toBe(
-        Date.parse('2026-09-07T12:01:00.000Z'),
+      await personTyped(reg, sessionId, '2026-09-07T12:01:00.000Z')
+      expect(reg.modules.sessions.sessions.get(sessionId)?.activity.lastHumanInputAt).toBe(
+        '2026-09-07T12:01:00.000Z',
       )
       vi.spyOn(reg.modules.sessions.inbox, 'stateChanged').mockImplementationOnce(async () => {
         entered()

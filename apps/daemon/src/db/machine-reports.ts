@@ -72,6 +72,14 @@ export interface ReportValue<Body> {
    * waits is still sent. Returns how many values were forgotten.
    */
   retain(keys: ReadonlySet<string>): number
+  /** Every current value, as bodies (POD-7679: a keeper seeds itself from them at start). */
+  values(): Body[]
+  /**
+   * Generic table only: forget the current value of `key`, so a new epoch does not report it
+   * again (POD-7679: a session that is gone). A report of it that already waits is still sent.
+   * Returns whether a value was forgotten.
+   */
+  remove(key: string): boolean
   /** The `reports.value_key` a body of this kind waits under. */
   valueKey(body: Body): string
 }
@@ -248,6 +256,11 @@ export function openMachineReportStore(
       return {
         kind: spec.kind,
         valueKey: (body) => valueKey(body),
+        values: () => [...current()] as never[],
+        remove: (key) => {
+          if (!generic) return false
+          return reports.transaction(() => deleteValue.run(spec.kind, key).changes > 0)
+        },
         retain: (keys) => {
           if (!generic) return 0
           return reports.transaction(() => {

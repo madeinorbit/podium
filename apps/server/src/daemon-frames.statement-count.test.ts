@@ -206,6 +206,9 @@ const idle: AgentRuntimeState = {
  */
 const IDENTITY_STATEMENTS = 29
 
+/** The activity report of one session (POD-7679), measured on the polaris VM. */
+const ACTIVITY_STATEMENTS = 6
+
 const pin = (
   name: string,
   run: (f: Fixture, size: number) => Promise<unknown>,
@@ -227,13 +230,14 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
     const f = await fixture(5)
     const flush = vi.spyOn(f.reg.modules.sessions, 'flushActivity')
     try {
-      await route(f, { type: 'agentFrame', sessionId: f.ids[0], seq: 0, data: 'QQ==' })
+      // Output marks no row since POD-7679; a wake time is the activity the server still marks.
+      f.reg.modules.sessions.sessions.get(f.ids[0]!)!.terminal.recordResumeActivity()
       vi.useFakeTimers()
       await vi.advanceTimersByTimeAsync(12_000)
       vi.useRealTimers()
       expect(flush).not.toHaveBeenCalled()
       await f.reg.modules.sessions.flushActivity()
-      expect((await f.store.sessions.getSession(f.ids[0]!))?.outputCount).toBeGreaterThan(0)
+      expect((await f.store.sessions.getSession(f.ids[0]!))?.lastResumedAt).toBeTruthy()
     } finally {
       vi.useRealTimers()
       flush.mockRestore()
@@ -251,6 +255,35 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
       ),
       0,
     )
+    expectGrantReads(counts, 0)
+  })
+
+  it('sessionActivity (a session turned busy) of one session among many', async () => {
+    const counts = await expectConstantStatements(
+      pin(
+        'sessionActivity',
+        async (f) =>
+          await report(f, 'sessionActivity', {
+            sessionId: f.ids[0],
+            active: true,
+            busy: true,
+            lastInputAt: at(30),
+            lastHumanInputAt: at(30),
+            lastOutputAt: at(31),
+          }),
+        async (f) => {
+          expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
+            active: true,
+            busy: true,
+            lastHumanInputAt: at(30),
+          })
+        },
+      ),
+      // POD-7679: the mechanism's statements and the session row's write, constant in the
+      // number of sessions. Measured on the polaris VM.
+      ACTIVITY_STATEMENTS,
+    )
+    expect(counts.small.statements).toBeGreaterThan(0)
     expectGrantReads(counts, 0)
   })
 
@@ -459,18 +492,21 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
   // Every busy session is written in one commit [POD-6175]: one many-row
   // upsert and the projection pass's read of queued messages (its grants read
   // left with POD-6288: tasks are shared). No
-  // change is appended: output counters live in the row, not in the session's
+  // change is appended: the terminal size lives in the row, not in the session's
   // wire meta, so every change dedups away.
   // POD-6790 adds one bounded read of the sessions' confirmed message tails.
   // The trailing activity publisher adds one indexed pending read per tick (POD-6809).
-  it('activity flush after output on every session', async () => {
+  // POD-7679: output marks no row; every session is marked by a new terminal size instead.
+  it('activity flush after a resize on every session', async () => {
     const counts = await expectConstantStatements(
       {
         ...pin('flushActivity', async (f) => await f.reg.modules.sessions.flushActivity()),
         setup: async (size) => {
           const f = await fixture(size)
           for (const sessionId of f.ids)
-            await route(f, { type: 'agentFrame', sessionId, seq: 0, data: 'QQ==' })
+            f.reg.modules.sessions.sessions
+              .get(sessionId)!
+              .terminal.applyDaemonGeometry({ cols: 90, rows: 30 })
           return f
         },
       },

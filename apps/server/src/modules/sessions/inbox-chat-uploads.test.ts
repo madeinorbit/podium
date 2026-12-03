@@ -75,7 +75,7 @@ function harness(stage: (attachment: RuntimeAttachmentRef) => StageAnswer) {
     queuedMessageCount: 0,
     transcriptAvailable: true,
     agentState: { phase: 'idle', since: '2026-10-27T00:00:00.000Z' },
-    terminal: { recordInputActivity: vi.fn(), noteInputAttribution: vi.fn() },
+    terminal: { noteInputAttribution: vi.fn() },
   } as unknown as Session
   const deps = {
     getSession: (id: SessionId) => (id === SID ? session : undefined),

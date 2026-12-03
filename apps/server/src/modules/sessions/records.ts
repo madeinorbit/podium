@@ -20,6 +20,7 @@ import {
   type SessionRecord,
   storedSessionInit,
 } from './session-record'
+import { storedLastInputAtMs } from './stored-activity'
 
 /**
  * THE DURABLE SESSION RECORD, READ FROM THE DATABASE (POD-6160, design §6).
@@ -493,7 +494,7 @@ export class SessionRecords {
       // it reads it as absent.
       const offer = offers[record.sessionId]
       record.offer =
-        offer && !(record.live.lastInputAtMs > Date.parse(offer.createdAt)) ? offer : undefined
+        offer && !(storedLastInputAtMs(record) > Date.parse(offer.createdAt)) ? offer : undefined
       const resume = record.resume?.value
       record.conversationPodiumId = resume
         ? conversations.get(record.machineId)?.get(resume)

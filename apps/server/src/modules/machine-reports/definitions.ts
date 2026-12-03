@@ -82,6 +82,17 @@ export const sessionTitleReport = define({
   apply: (body, ctx) => ctx.ports.sessions.title(ctx.machineId, body),
 })
 
+/**
+ * The daemon's activity facts of a session (POD-7679): stored on the session row; the broadcast
+ * and the live topics after the commit.
+ */
+export const sessionActivityReport = define({
+  kind: K.sessionActivity,
+  subject: 'session',
+  apply: (body, ctx) => ctx.ports.sessions.activity(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
 /** The tip of a ref the machine watches (POD-7677): a moved tip refreshes its issues. */
 export const gitRefTipReport = define({
   kind: K.gitRefTip,
@@ -103,5 +114,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     machineCommandResultReport,
     sessionTitleReport,
     gitRefTipReport,
+    sessionActivityReport,
   ])
 }

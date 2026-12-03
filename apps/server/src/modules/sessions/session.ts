@@ -41,8 +41,8 @@ import {
   oomExplainsExit,
   parseWorkState,
   projectSessionMeta,
-  type SessionLiveView,
 } from './session-record'
+import { NO_STORED_ACTIVITY, type StoredSessionActivity } from './stored-activity'
 import { SessionTerminal } from './terminal'
 import { turnPreviewEnabled } from './turn-preview-flag'
 
@@ -103,10 +103,12 @@ export interface SessionInit {
   lastActiveAt?: string
   /** Persisted completed working/compacting time; absent for legacy sessions. */
   workingMsTotal?: number
-  inputCount?: number
-  outputCount?: number
+  /** The daemon's last activity report (POD-7679), restored from the row. */
   lastOutputAt?: string | null
   lastInputAt?: string | null
+  lastHumanInputAt?: string | null
+  active?: boolean
+  busy?: boolean
   lastResumedAt?: string | null
   status?: 'starting' | 'live' | 'hibernated' | 'exited'
   exitCode?: number
@@ -166,9 +168,6 @@ export interface SessionInit {
   oomKilledAt?: string | null
   /** The lifecycle as desired state (POD-6356); absent = nothing recorded. */
   lifecycle?: SessionLifecycleRow
-  /** Called when a meta field changes outside the normal control flow (the
-   *  debounced shell `busy` flag) so the registry can rebroadcast the session list. */
-  onActivity?: () => void
   /** Streamed turn previews for this session (POD-2293). Omitted reads the
    *  machine switch; supplied is a test seam and the composition override. */
   turnPreviewEnabled?: boolean
@@ -222,6 +221,8 @@ export interface SessionDurableState {
   resume: ResumeRef | undefined
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
+  /** The daemon's last activity report (POD-7679): the server counts nothing itself. */
+  activity: StoredSessionActivity
   title: string
   titleLocked: boolean
   name: string
@@ -358,6 +359,11 @@ export class Session {
    */
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
+  /**
+   * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last input, the last input a person is
+   * responsible for, the last output, active and busy. Read through `stored-activity.ts`.
+   */
+  activity: StoredSessionActivity = NO_STORED_ACTIVITY
   title: string
   /** A real title (the agent's own summary, or the first-prompt fallback) has
    *  been set, so the prompt-title fallback must not re-fire. Stored with the
@@ -767,15 +773,8 @@ export class Session {
       geometry: init.geometry,
       toDaemon: init.toDaemon,
       ...(init.sendInput ? { sendInput: init.sendInput } : {}),
-      inputCount: init.inputCount,
-      outputCount: init.outputCount,
-      lastOutputAt: init.lastOutputAt,
-      lastInputAt: init.lastInputAt,
       lastResumedAt: init.lastResumedAt,
-      onActivity: (at, changed) => {
-        this.lastActiveAt = at
-        if (changed) init.onActivity?.()
-      },
+      outputSeen: () => this.activity.lastOutputAt !== null,
       onTranscriptAvailable: () => {
         this.transcriptAvailable = true
         // A transcript item is a conversation, whether or not anyone has told
@@ -803,6 +802,7 @@ export class Session {
     this.resumeRef = d.resume
     this.conversationBinding = d.conversationBinding
     this.lastActiveAt = d.lastActiveAt
+    this.activity = d.activity
     this.title = d.title
     this.titleLocked = d.titleLocked
     this.name = d.name
@@ -1150,6 +1150,7 @@ export class Session {
       resume: this.resume ? { ...this.resume } : undefined,
       conversationBinding: this.conversationBinding,
       lastActiveAt: this.lastActiveAt,
+      activity: this.activity,
       title: this.title,
       titleLocked: this.titleLocked,
       name: this.name,
@@ -1233,6 +1234,7 @@ export class Session {
     // the row still says.
     this.conversationBinding = state.conversationBinding
     this.lastActiveAt = state.lastActiveAt
+    this.activity = state.activity
     this.title = state.title
     this.titleLocked = state.titleLocked
     this.name = state.name
@@ -1332,10 +1334,11 @@ export class Session {
       lastActiveAt: d.lastActiveAt,
       geometry: { ...this.terminal.geometry },
       ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
-      inputCount: this.terminal.inputCount,
-      outputCount: this.terminal.outputCount,
-      lastOutputAt: Session.msToIso(this.terminal.lastOutputAtMs),
-      lastInputAt: Session.msToIso(this.terminal.lastInputAtMs),
+      lastOutputAt: d.activity.lastOutputAt,
+      lastInputAt: d.activity.lastInputAt,
+      lastHumanInputAt: d.activity.lastHumanInputAt,
+      active: d.activity.active,
+      busy: d.activity.busy,
       lastResumedAt: Session.msToIso(this.terminal.lastResumedAtMs),
       spawnedBy: this.spawnedBy ?? null,
       ...(this.delegation ? { delegation: this.delegation } : {}),

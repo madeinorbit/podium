@@ -635,6 +635,8 @@ export function wireBridge(
         // say is how much LOOP TIME they cost, which is the number a stall needs.
         measureTask('frames', () => {
           ctx.observers.onFrame?.(sessionId, data)
+          // The session's output is its activity, and keeps a running command busy (POD-7679).
+          ctx.activity?.output(sessionId)
           ctx.outputScheduler.enqueue(sessionId, data)
           // P1b (POD-3918): the headless model and the 1049 mode see every live
           // byte, so a reopen reconstitutes from what the program drew.
@@ -653,6 +655,8 @@ export function wireBridge(
         // must not clear its successor (the epoch on the session says the same).
         owned.dropTerminal(terminal)
         forgetSessionScreen(ctx, sessionId)
+        // The end of the terminal ends a running command, and busy with it (POD-7679).
+        ctx.activity?.terminalEnded(sessionId)
         ctx.outputScheduler.remove(sessionId)
         ctx.sessionCwdTracker.clear(sessionId)
         // The agent's gone (as far as this bridge knows) — stop its observers and
@@ -3364,7 +3368,7 @@ export const sessionHandlers: Pick<
       .catch((err) => log.warn('could not record the native identity conflict', { err }))
   },
   input: (ctx, msg) => {
-    // A person typed: the hibernation decider's input clock and "ever typed" (POD-7681).
+    // A person typed: "ever typed" (POD-7681). The input clock is the activity keeper's (POD-7679).
     ctx.hibernation?.input(msg.sessionId)
     return dispatchInputBytes(
       ctx,

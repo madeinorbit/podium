@@ -227,6 +227,12 @@ import { createSessionEngineScope } from './session/engines.js'
 import { createEngineJournal, inMemorySessionRecords } from './session/journal.js'
 import { importLegacySessionRecordFiles } from './session/legacy-record-files.js'
 import { SessionRegistry } from './session/registry.js'
+import {
+  activityAfterSend,
+  activityBeforeSend,
+  createSessionActivityKeeper,
+  type SessionActivityKeeperDeps,
+} from './session-activity'
 import { SessionBinding } from './session-binding'
 import {
   driverHarnessContextFrom,
@@ -428,6 +434,8 @@ export async function createDaemonHostRuntime(args: {
   observationCheckpoints?: ObservationCheckpointStore
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
+  /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
+  sessionActivityReport?: SessionActivityKeeperDeps['report']
   /** The sessions this daemon holds (POD-7684). */
   heldSessionStore?: HeldSessionStore
   /** The sessions with a delivery waiting or being typed (POD-7681), from `delivery_records`. */
@@ -476,6 +484,12 @@ export async function createDaemonHostRuntime(args: {
   /** The daemon's hibernation decider (POD-7681), built with the held sessions. */
   let hibernation: Hibernation | undefined
   /**
+   * THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679): the last input, the last input a
+   * person is responsible for, the last output, active and busy; reported when a flag changes.
+   * Seeded from the values it last set, before any frame passes.
+   */
+  const activity = createSessionActivityKeeper({ report: args.sessionActivityReport })
+  /**
    * Every outbound daemon frame, past both observation taps.
    *
    * THE SINK ITSELF LIVES IN `frame-sink.ts`, with its own test, because the taps
@@ -501,9 +515,14 @@ export async function createDaemonHostRuntime(args: {
     held: () => heldSessions,
   })
   const send = (message: DaemonMessage): void => {
+    // Before the sink: a turn the daemon starts is input, and its activity value is numbered
+    // before the agent state the sink stores for that turn (POD-7679).
+    activityBeforeSend(activity, message)
     frameSink(message)
     if (message.type === 'agentExit') agentExited()
     if (message.type === 'bind') hibernation?.observe(message)
+    // The session's process is gone: its activity goes with it (POD-7679).
+    activityAfterSend(activity, message)
   }
   const config = loadConfig()
   const launch = opts.launch ?? agentLaunchCommand
@@ -1066,10 +1085,7 @@ export async function createDaemonHostRuntime(args: {
     log.error(diagnostic.title, { code: diagnostic.code, detail: diagnostic.body })
   }
 
-  const outputScheduler = new OutputScheduler({
-    flush: sendOutput,
-    onEnqueue: (sessionId) => hibernation?.output(sessionId),
-  })
+  const outputScheduler = new OutputScheduler({ flush: sendOutput })
 
   const parentHasServer =
     process.env.PODIUM_UNDER_PARENT === '1' && process.env[PARENT_HAS_SERVER_ENV] === '1'
@@ -1310,6 +1326,7 @@ export async function createDaemonHostRuntime(args: {
   const ctx: DaemonContext = {
     send,
     topicWatches,
+    activity,
     ...(args.machineSettings ? { machineSettings: args.machineSettings } : {}),
     // Secrets in memory; only "this session needs a credential" in the session records.
     access: new SessionAccessStore({
@@ -1488,6 +1505,8 @@ export async function createDaemonHostRuntime(args: {
         // P1b (POD-3918): headed output feeds the same headless model and 1049
         // mode as bridge output, so the reopen policy sees both paths alike.
         trackSessionOutput(ctx, asSessionId(streamId), frame)
+        // The client terminal's output is the session's activity (POD-7679).
+        ctx.activity?.output(asSessionId(streamId))
         ctx.outputScheduler.enqueue(asSessionId(streamId), frame)
       },
       releaseStream: (streamId) => ctx.outputScheduler.remove(asSessionId(streamId)),
@@ -2110,14 +2129,19 @@ export async function createDaemonHostRuntime(args: {
       recover: (msg) => recoverHeldSession(ctx, msg),
       send,
       finishParked: async (sessionId) => await hibernation?.finishParked(sessionId),
+      // A session released by a stop, or parked or retired: its activity goes (POD-7679).
+      gone: (sessionId) => activity.drop(sessionId),
     })
     ctx.heldSessions = heldSessions
+    // The activity values of sessions this daemon no longer holds are not reported again.
+    activity.retain(new Set(heldSessions.rows().map((row) => row.sessionId)))
     if (args.machineSettings) {
       const held = heldSessions
       hibernation = createHibernation({
         settings: args.machineSettings,
         machineId: () => machineId,
         held,
+        activity,
         ...(args.agentState ? { agentState: args.agentState } : {}),
         checkpointOf: (sessionId) => args.observationCheckpoints?.read(sessionId)?.checkpoint,
         deliveriesInFlight: args.deliveriesInFlight ?? (() => new Set<string>()),
@@ -2393,6 +2417,7 @@ export async function createDaemonHostRuntime(args: {
     scopeMonitor.dispose()
     metricsSampling.close()
     hibernation?.close()
+    activity.close()
     if (uploadsGcTimer) clearInterval(uploadsGcTimer)
     // Stop the probe and sample timers and release the minute file's fd. The
     // records are already on disk (the sink writes synchronously), so this

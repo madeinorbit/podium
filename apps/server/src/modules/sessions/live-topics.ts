@@ -32,6 +32,7 @@
 import type { Geometry, SessionId } from '@podium/model'
 import type { SessionConditionPayload, SessionTerminalStatePayload } from '@podium/protocol'
 import type { Session } from './session'
+import { storedBusy } from './stored-activity'
 
 export type SessionLiveKind = 'session.terminalState' | 'session.condition'
 
@@ -43,6 +44,8 @@ type PayloadOf<K extends SessionLiveKind> = K extends 'session.terminalState'
 export interface StoredSessionLive {
   readonly geometry: Geometry | null | undefined
   readonly lastInputAt: string | null | undefined
+  /** The daemon's last activity report's busy (POD-7679); absent reads not busy. */
+  readonly busy?: boolean
   readonly status: Session['status']
   readonly exitCode: number | null | undefined
 }
@@ -83,16 +86,17 @@ export function terminalStateOf(session: Session): SessionTerminalStatePayload {
   }
 }
 
-/** A running session's condition, from its terminal and its last context reading. */
+/**
+ * A running session's condition: busy and the last input from the daemon's last activity report
+ * as stored (POD-7679), the gated count from its terminal, its last context reading.
+ */
 export function conditionOf(session: Session): SessionConditionPayload {
   const terminal = session.terminal
   return {
-    busy: terminal.busy,
+    busy: storedBusy(session),
     requestsGated: terminal.requestsGated,
     ...(session.contextObservation ? { context: session.contextObservation.context } : {}),
-    ...(terminal.lastInputAtMs > 0
-      ? { lastInputAt: new Date(terminal.lastInputAtMs).toISOString() }
-      : {}),
+    ...(session.activity.lastInputAt ? { lastInputAt: session.activity.lastInputAt } : {}),
     ...(session.contextUsagePercent !== undefined
       ? { contextUsagePercent: session.contextUsagePercent }
       : {}),
@@ -108,10 +112,13 @@ export function storedTerminalState(row: StoredSessionLive): SessionTerminalStat
   }
 }
 
-/** The condition of a session nothing runs: idle, with its stored last input time. */
+/**
+ * The condition of a session this process does not hold: its stored last input time, and busy
+ * as the daemon last reported it only while the row says it runs (POD-7679).
+ */
 export function storedCondition(row: StoredSessionLive): SessionConditionPayload {
   return {
-    busy: false,
+    busy: row.busy === true && (row.status === 'starting' || row.status === 'live'),
     requestsGated: 0,
     ...(row.lastInputAt ? { lastInputAt: row.lastInputAt } : {}),
   }

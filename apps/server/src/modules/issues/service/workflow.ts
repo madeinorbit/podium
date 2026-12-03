@@ -19,7 +19,6 @@ import {
   probeGitState,
   type SessionId,
   type SessionMeta,
-  shellQuietMs,
   spawnedByTag,
   type UserId,
 } from '@podium/model'
@@ -37,6 +36,7 @@ import { resolveLaunchSelection } from '../../../model-validation'
 import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
+import { shellActivityInputs } from '../../sessions/stored-activity'
 import { resolveShellOwningIssue } from '../../shells/service'
 import { deepestOwner } from '../folder-owner'
 import { IssueAssistantDigestModule } from './assistant'
@@ -1366,18 +1366,13 @@ export class IssueGitWorkflowModule {
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: live.loginHarness !== undefined ? 'login' : 'shell',
-        hasInput: live.terminal.lastInputAtMs > 0,
+        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
+        ...shellActivityInputs(Date.now(), live),
         heldByTab: policy.isHeld(sessionId),
         watched: policy.isWatched(sessionId),
         lastTabReleased: false,
         issueClosed,
         worktreeFreed: true,
-        quietMs: shellQuietMs(Date.now(), {
-          lastActiveAt: live.lastActiveAt,
-          lastResumedAtMs: live.terminal.lastResumedAtMs,
-          lastInputAtMs: live.terminal.lastInputAtMs,
-          lastOutputAtMs: live.terminal.lastOutputAtMs,
-        }),
         unheldMs: undefined,
         backstopMs: undefined,
         idleGraceMs: undefined,

@@ -2,7 +2,6 @@ import { createLogger } from '@podium/logger'
 import type { AgentKind, Attribution, Geometry, SessionId, TranscriptItem } from '@podium/model'
 import type {
   DaemonPtyInputBatch,
-  ObservationInputOrigin,
   PresenceIdentity,
   ServerMessage,
   TurnPreviewMessage,
@@ -29,16 +28,11 @@ import { controlSubjectFromClient, identityOf } from './session-control-policy'
 const log = createLogger('server:sessions:terminal')
 
 const MAX_TRANSCRIPT_ITEMS = 12_000
-const SHELL_BUSY_WINDOW_MS = 4000
 /** A viewer owed a catch-up with nothing to serve asks the daemon after this (H2). */
 const STALE_OWED_MS = 1000
 
 function sameGeometry(a: Geometry, b: Geometry | undefined): boolean {
   return b !== undefined && a.cols === b.cols && a.rows === b.rows
-}
-
-function submitsCommandLine(bytes: Uint8Array): boolean {
-  return bytes.includes(0x0d) || bytes.includes(0x0a)
 }
 
 /**
@@ -228,12 +222,13 @@ export interface SessionTerminalInit {
   geometry: Geometry
   toDaemon: Send<ControlMessage>
   sendInput?: Send<DaemonPtyInputBatch>
-  inputCount?: number
-  outputCount?: number
-  lastOutputAt?: string | null
-  lastInputAt?: string | null
   lastResumedAt?: string | null
-  onActivity?: (at: string, changed: boolean) => void
+  /**
+   * Whether the session printed before this terminal was built: the daemon's last activity
+   * report has a last output (POD-7679). Output this terminal forwarded counts too; the server
+   * keeps no count of it. Absent: never.
+   */
+  outputSeen?: () => boolean
   onTranscriptAvailable?: () => void
   /**
    * Whether this session asks its daemon for a token-level watch while a viewer
@@ -292,22 +287,16 @@ export class SessionTerminal {
    */
   lastInputAttribution: Attribution | null = null
 
-  private outputAtMs_ = 0
-  private inputAtMs_ = 0
-  private userInputAtMs_ = 0
   private resumedAtMs_ = 0
-  private inputCount_ = 0
-  private outputCount_ = 0
   private activityDirty_ = false
   private activityDirtyListener: (() => void) | undefined
-  /** Told when a LIVE reading moved: the controller, the size, busy, the gated
-   *  count or the last input time. The session's live topics publish from it
-   *  (POD-6764); nothing here reaches the synced record. */
+  /** Told when a LIVE reading moved: the controller, the size or the gated count. The
+   *  session's live topics publish from it (POD-6764); nothing here reaches the synced record.
+   *  Busy and the last input are the daemon's activity report's (POD-7679). */
   private liveListener: (() => void) | undefined
-  private shellBusy_ = false
-  private shellBusyTimer: ReturnType<typeof setTimeout> | undefined
-  private shellCommandRunning = false
   private nextSeq = 0
+  /** This terminal forwarded output since it was built (a picture is not output). */
+  private forwardedOutput = false
   /**
    * What the DAEMON currently believes this session's level is.
    *
@@ -363,58 +352,19 @@ export class SessionTerminal {
   constructor(private readonly init: SessionTerminalInit) {
     this.pictureCache = new PictureCache(init.sessionId)
     this.geometry = { ...init.geometry }
-    this.outputAtMs_ = this.seedMs(init.lastOutputAt)
-    this.inputAtMs_ = this.seedMs(init.lastInputAt)
-    // Only the combined last-input time is durable, so a reload cannot tell a
-    // human keystroke from a mail delivery. Seeding both from it keeps the
-    // post-restart answer identical to the one the boot offer reconcile
-    // already gives (repository.ts), rather than inventing a stricter one.
-    this.userInputAtMs_ = this.inputAtMs_
     this.resumedAtMs_ = this.seedMs(init.lastResumedAt)
-    this.inputCount_ = init.inputCount ?? 0
-    this.outputCount_ = init.outputCount ?? 0
   }
 
   get clientCount(): number {
     return this.clients.size
   }
 
-  get lastOutputAtMs(): number {
-    return this.outputAtMs_
-  }
-
-  get lastInputAtMs(): number {
-    return this.inputAtMs_
-  }
-
-  /**
-   * Last input a PERSON is responsible for — raw keystrokes and controller
-   * sends (chat, offer buttons), but not mail delivery, stop-hook continues,
-   * steward or automation wakes. The offer staleness rule needs that distinction for the harnesses whose observers report
-   * no input origin of their own.
-   */
-  get lastUserInputAtMs(): number {
-    return this.userInputAtMs_
-  }
-
   get lastResumedAtMs(): number {
     return this.resumedAtMs_
   }
 
-  get inputCount(): number {
-    return this.inputCount_
-  }
-
-  get outputCount(): number {
-    return this.outputCount_
-  }
-
   get activityDirty(): boolean {
     return this.activityDirty_
-  }
-
-  get busy(): boolean {
-    return this.shellBusy_
   }
 
   clearActivityDirty(): void {
@@ -462,7 +412,7 @@ export class SessionTerminal {
       geometry: { ...this.geometry },
       epoch: this.epoch,
       resumed: true,
-      outputSeen: this.outputCount_ > 0,
+      outputSeen: this.forwardedOutput || this.init.outputSeen?.() === true,
     })
     // Before the first bind, wait for it to decide. Picture sessions get the
     // picture and tail; a bind without pictures releases viewers to live bytes.
@@ -654,11 +604,6 @@ export class SessionTerminal {
   handleInputBytes(clientId: string, bytes: Uint8Array, attribution?: Attribution): void {
     if (bytes.byteLength === 0) return
     if (clientId !== this.controllerId) return
-    if (this.init.agentKind === 'shell' && submitsCommandLine(bytes)) {
-      this.shellCommandRunning = true
-      this.markShellBusy()
-    }
-    this.recordInputActivity()
     // Live-only keystroke attribution (POD-1081 §2). Durable retention is the
     // inbox/chat path, not the per-keystroke PTY stream.
     if (attribution) this.lastInputAttribution = attribution
@@ -704,16 +649,6 @@ export class SessionTerminal {
       controllerIdentity: null,
       geometry: { ...this.geometry },
     })
-  }
-
-  /** `origin` defaults to 'human' because the raw-keystroke path below is the
-   *  only caller that omits it; every server-originated send states its own. */
-  recordInputActivity(at = Date.now(), origin: ObservationInputOrigin = 'human'): void {
-    this.inputAtMs_ = at
-    if (origin === 'human' || origin === 'controller') this.userInputAtMs_ = at
-    this.inputCount_ += 1
-    this.markActivityDirty()
-    this.liveChanged()
   }
 
   /**
@@ -918,6 +853,7 @@ export class SessionTerminal {
       ? bytes
       : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
     const seq = this.nextSeq++
+    this.forwardedOutput = true
     this.pictureCache.appendData(seq, normalized)
     const fanout: OutputFanout = {}
     for (const client of this.clients.values()) {
@@ -925,20 +861,13 @@ export class SessionTerminal {
       if (this.owed.has(client.id)) continue
       this.sendOutput(client, seq, normalized, true, fanout, this.dropHandler(client))
     }
-    this.outputAtMs_ = Date.now()
-    this.outputCount_ += sourceFrames
-    this.markActivityDirty()
-    if (this.init.agentKind === 'shell' && this.shellCommandRunning) this.markShellBusy()
+    // No count and no shell timer here (POD-7679): the daemon keeps the session's activity and
+    // reports it; `sourceFrames` is checked above and read for nothing else.
   }
 
   stopOutput(): void {
     this.exited = true
     this.stopNudge()
-    if (this.shellBusyTimer) clearTimeout(this.shellBusyTimer)
-    this.shellBusyTimer = undefined
-    this.shellBusy_ = false
-    this.shellCommandRunning = false
-    this.liveChanged()
   }
 
   /**
@@ -1275,22 +1204,6 @@ export class SessionTerminal {
     this.controllerId = null
     this.controllerIdentity = null
     this.liveChanged()
-  }
-
-  private markShellBusy(): void {
-    const at = new Date().toISOString()
-    const becameBusy = !this.shellBusy_
-    this.shellBusy_ = true
-    if (becameBusy) this.liveChanged()
-    this.init.onActivity?.(at, becameBusy)
-    if (this.shellBusyTimer) clearTimeout(this.shellBusyTimer)
-    this.shellBusyTimer = setTimeout(() => {
-      this.shellBusy_ = false
-      this.shellCommandRunning = false
-      this.liveChanged()
-      this.init.onActivity?.(new Date().toISOString(), true)
-    }, SHELL_BUSY_WINDOW_MS)
-    this.shellBusyTimer.unref?.()
   }
 
   /** Convert the canonical bytes only at one recipient's negotiated edge. */

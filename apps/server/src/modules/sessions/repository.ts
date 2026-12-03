@@ -44,6 +44,7 @@ import { runtimeTranscriptDeltaFromEvent } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
 import { markConversationBound, storedSessionInit } from './session-record'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
+import { storedLastInputAtMs } from './stored-activity'
 import type { SessionView } from './view'
 
 const log = createLogger('server:sessions')
@@ -942,16 +943,6 @@ export class SessionRepository {
     return failed
   }
 
-  /** Persist activity only while this store can accept synchronous writes. */
-  /** Persist activity unless the physical transfer fence is up.
-   *  Async because `persist` is: a bare call here would drop the write
-   *  silently, which is exactly what the branch merge would have shipped. */
-  async persistActivityIfWritable(session: Session): Promise<boolean> {
-    if (this.store.transferFenceActive) return false
-    await this.persist(this.ports.writers.live, session)
-    return true
-  }
-
   /**
    * Drain only the IDs dirty at entry; newer activity stays queued for the next
    * tick. Every busy session is written in one commit [POD-6175], so the tick
@@ -1010,24 +1001,11 @@ export class SessionRepository {
       log.warn('a persisted resume session has no conversationId', { sessionId: r.id })
     }
     const machineId = r.machineId
-    let session!: Session
-    session = new Session({
+    const session = new Session({
       ...init,
       toDaemon: (msg) => this.toMachine(this.sessions.get(r.id)?.machineId ?? machineId, msg),
       sendInput: (input) =>
         this.ports.toPtyInput(this.sessions.get(r.id)?.machineId ?? machineId, input),
-      onActivity: () => {
-        void this.persistActivityIfWritable(session)
-          .then((written) => {
-            if (written) this.broadcastSessions()
-          })
-          .catch((error) =>
-            log.error('failed to persist restored session activity', {
-              sessionId: session.sessionId,
-              error,
-            }),
-          )
-      },
     })
     // Re-seed runtime-backed transcript items before the session reaches clients.
     // Terminal drivers use this durable bridge when the legacy observation path
@@ -1084,7 +1062,8 @@ export class SessionRepository {
     offers: Awaited<ReturnType<SessionStore['sessions']['listOffers']>>,
   ): Promise<{ writes: boolean; write(scope: WriteScope): Promise<void>; apply(): void }> {
     const offer = offers[session.sessionId]
-    const staleOffer = !!offer && session.terminal.lastInputAtMs > Date.parse(offer.createdAt)
+    // The stored last input of the daemon's activity report (POD-7679).
+    const staleOffer = !!offer && storedLastInputAtMs(session) > Date.parse(offer.createdAt)
     session.offer = staleOffer ? undefined : offer
     if (session.resume?.value) {
       session.conversationPodiumId = await this.ports.memory.conversationPodiumId(

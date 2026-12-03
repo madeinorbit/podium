@@ -1,0 +1,176 @@
+/**
+ * The daemon's `sessionActivity` report, as the server stores it (POD-7679): the facts go on the
+ * session row, busy moves the last-active time forward, a report of a session that does not run
+ * changes nothing, and a person's input after an offer retires it once the session is working.
+ */
+import type { SessionId } from '@podium/model'
+import type { MachineReportBody } from '@podium/protocol/daemon'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SessionRegistry } from '../../relay'
+import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
+import { openTestStore } from '../../test-support/open-test-store'
+import { conditionOf } from './live-topics'
+
+const at = (second: number) => `2999-01-01T00:00:${String(second).padStart(2, '0')}.000Z`
+
+const registries: SessionRegistry[] = []
+afterEach(async () => {
+  vi.restoreAllMocks()
+  for (const reg of registries.splice(0)) await reg.dispose()
+})
+
+async function shell() {
+  const store = await openTestStore(':memory:')
+  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  registries.push(reg)
+  await attachHostDaemon(reg, () => {})
+  const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/a' })
+  const machineId = reg.sessionStore.hostMachine!.id
+  await reg.gateway.routeDaemonFrame(machineId, {
+    type: 'bind',
+    sessionId,
+    cmd: 'bash',
+    cwd: '/a',
+    agentKind: 'shell',
+    geometry: { cols: 80, rows: 24 },
+  })
+  const report = (body: Omit<MachineReportBody<'sessionActivity'>, 'sessionId'>) =>
+    reportToServer(reg, machineId, 'sessionActivity', { sessionId, ...body })
+  const session = () => reg.modules.sessions.sessions.get(sessionId as SessionId)!
+  const row = async () => (await store.sessions.loadSessions()).find((r) => r.id === sessionId)!
+  return { reg, store, sessionId, machineId, report, session, row }
+}
+
+const quiet = { active: false, busy: false, lastInputAt: null, lastHumanInputAt: null }
+
+describe('the sessionActivity report on the server', () => {
+  it('stores the facts on the session row and shows busy on the condition', async () => {
+    const s = await shell()
+    await s.report({
+      active: true,
+      busy: true,
+      lastInputAt: at(1),
+      lastHumanInputAt: at(1),
+      lastOutputAt: at(2),
+    })
+    expect(s.session().activity).toEqual({
+      active: true,
+      busy: true,
+      lastInputAt: at(1),
+      lastHumanInputAt: at(1),
+      lastOutputAt: at(2),
+    })
+    expect(conditionOf(s.session())).toMatchObject({ busy: true, lastInputAt: at(1) })
+    expect(await s.row()).toMatchObject({
+      active: true,
+      busy: true,
+      lastInputAt: at(1),
+      lastHumanInputAt: at(1),
+      lastOutputAt: at(2),
+    })
+  })
+
+  it('moves the last-active time forward when busy changes, never back, and not on active alone', async () => {
+    const s = await shell()
+    await s.report({ ...quiet, active: true, lastOutputAt: at(5) })
+    const before = s.session().lastActiveAt
+    expect(before < at(5)).toBe(true)
+    await s.report({ ...quiet, active: true, busy: true, lastOutputAt: at(10) })
+    expect(s.session().lastActiveAt).toBe(at(10))
+    await s.report({ ...quiet, active: true, busy: false, lastOutputAt: at(3) })
+    expect(s.session().lastActiveAt).toBe(at(10))
+  })
+
+  it('keeps a time the daemon no longer names: a woken session reports none from before', async () => {
+    const s = await shell()
+    await s.report({
+      active: true,
+      busy: false,
+      lastInputAt: at(1),
+      lastHumanInputAt: at(1),
+      lastOutputAt: at(2),
+    })
+    await s.report({ ...quiet, active: true, lastOutputAt: null })
+    expect(s.session().activity).toMatchObject({
+      active: true,
+      lastInputAt: at(1),
+      lastHumanInputAt: at(1),
+      lastOutputAt: at(2),
+    })
+  })
+
+  it('writes nothing for a report that changes nothing', async () => {
+    const s = await shell()
+    const body = { ...quiet, active: true, lastOutputAt: at(4) }
+    await s.report(body)
+    const writes = vi.spyOn(s.store.sessions, 'upsertSession')
+    await s.report(body)
+    expect(writes).not.toHaveBeenCalled()
+  })
+
+  it('changes nothing for a session that does not run', async () => {
+    const s = await shell()
+    await s.reg.gateway.routeDaemonFrame(s.machineId, {
+      type: 'agentExit',
+      sessionId: s.sessionId,
+      code: 0,
+    })
+    await s.reg.modules.sessions.flushActivity()
+    await s.report({
+      active: true,
+      busy: true,
+      lastInputAt: at(1),
+      lastHumanInputAt: at(1),
+      lastOutputAt: null,
+    })
+    const row = await s.row()
+    expect([row.busy, row.active, row.lastHumanInputAt]).toEqual([undefined, undefined, undefined])
+  })
+
+  it('retires an offer when a person typed after it and the session is working since after it', async () => {
+    const store = await openTestStore(':memory:')
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    await attachHostDaemon(reg, () => {})
+    const machineId = reg.sessionStore.hostMachine!.id
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    await reg.modules.sessions.setOffer(reg.modules.sessions.serverWriter, {
+      sessionId,
+      message: 'Ready to merge',
+      actions: [],
+    })
+    const offerAt = Date.parse(reg.modules.sessions.sessions.get(sessionId)!.offer!.createdAt)
+    const later = (ms: number) => new Date(offerAt + ms).toISOString()
+    // The agent state got ahead of the input that opened the turn.
+    await reportToServer(reg, machineId, 'sessionAgentState', {
+      sessionId,
+      state: { phase: 'working', since: later(2_000), nativeSubagentCount: 0 },
+    })
+    expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeDefined()
+    // Mail is no person: the offer stays.
+    await reportToServer(reg, machineId, 'sessionActivity', {
+      sessionId,
+      active: true,
+      busy: false,
+      lastInputAt: later(1_000),
+      lastHumanInputAt: null,
+      lastOutputAt: null,
+    })
+    expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeDefined()
+    await reportToServer(reg, machineId, 'sessionActivity', {
+      sessionId,
+      active: false,
+      busy: false,
+      lastInputAt: later(1_000),
+      lastHumanInputAt: later(1_000),
+      lastOutputAt: null,
+    })
+    await vi.waitFor(() =>
+      expect(reg.modules.sessions.sessions.get(sessionId)!.offer).toBeUndefined(),
+    )
+  })
+})

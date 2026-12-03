@@ -56,6 +56,18 @@ function client(id: string): ClientConn {
   } as unknown as ClientConn
 }
 
+/** The daemon's activity report of a submitted command line, as the server stores it. */
+function reportBusy(session: Session): void {
+  const at = '2026-11-10T00:00:05.000Z'
+  session.activity = {
+    lastInputAt: at,
+    lastHumanInputAt: at,
+    lastOutputAt: null,
+    active: true,
+    busy: true,
+  }
+}
+
 function fixture(
   options: {
     resident?: boolean
@@ -186,8 +198,10 @@ describe('session live topics (POD-6764)', () => {
       value: { controller: 'a' },
     })
 
-    // Submitting a line starts a command: the shell is busy.
-    session.terminal.handleInput('a', Buffer.from('ls\r').toString('base64'))
+    // The daemon reports a command line submitted (POD-7679): the shell is busy, and the stored
+    // report rechecks the topic.
+    reportBusy(session)
+    topics.changed(ID)
     const busy = sent.filter((s) => s.kind === 'session.condition').at(-1)
     expect(busy?.value).toMatchObject({ busy: true })
     expect((busy?.value as { lastInputAt?: string }).lastInputAt).toEqual(expect.any(String))
@@ -252,7 +266,8 @@ describe('session live topics (POD-6764)', () => {
     }
     session.terminal.attachClient(client('a'))
     session.terminal.applyDaemonGeometry({ cols: 120, rows: 40 })
-    session.terminal.handleInput('a', Buffer.from('ls\r').toString('base64'))
+    reportBusy(session)
+    topics.changed(ID)
     sent.length = 0
 
     sessions.delete(ID)

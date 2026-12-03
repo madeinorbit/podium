@@ -212,6 +212,8 @@ export interface DaemonContext {
   hibernation?: import('../hibernation').Hibernation
   /** The server's parks not ended on this daemon (POD-7756): a start of the same session waits. */
   openParks?: import('../runtime/session-park-command').OpenSessionParks
+  /** The keeper of each session's terminal activity (POD-7679): input, output, active, busy. */
+  activity?: import('../session-activity').SessionActivityKeeper
 
   /** Starts the promoted server and returns only after the expected state is serving. */
   promoteMachineAssignment?: (input: {

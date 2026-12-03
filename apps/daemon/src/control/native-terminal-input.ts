@@ -32,6 +32,13 @@ export function dispatchNativeInputBytes(
 
   const terminal = ctx.sessions.get(metadata.sessionId)?.terminal
   const bridge = terminal?.kind === 'headed' ? terminal : undefined
+  // The activity keeper sees a person's keystrokes before the session does (POD-7679): its value
+  // is numbered before any agent state the input leads to.
+  const handed =
+    bridge !== undefined ||
+    (ctx.sessions.get(metadata.sessionId)?.nativeRequested === true &&
+      ctx.clientTerminals !== undefined)
+  if (handed) ctx.activity?.input(metadata.sessionId, metadata.inputOrigin, bytes)
   if (bridge) {
     bridge.write(bytes)
   } else if (

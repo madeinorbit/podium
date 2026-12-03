@@ -11,8 +11,6 @@ export interface OutputSchedulerDeps {
   scheduleImmediate?: (fn: () => void) => void
   coalesceMs?: number
   coalesceMaxBytes?: number
-  /** The session wrote output (POD-7681: the hibernation decider's output clock). */
-  onEnqueue?: (sessionId: SessionId) => void
 }
 
 interface Pending {
@@ -56,7 +54,6 @@ export class OutputScheduler {
   }
 
   enqueue(sessionId: SessionId, data: Uint8Array): void {
-    this.deps.onEnqueue?.(sessionId)
     const p = this.state(sessionId)
     p.frames.push(data)
     p.bytes += data.byteLength

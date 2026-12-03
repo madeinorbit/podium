@@ -40,12 +40,7 @@
  */
 
 import type { IssueId, SessionId, SessionMeta, UserId } from '@podium/model'
-import {
-  buildShellLifetimeInputs,
-  decideShellLifetime,
-  isIssueClosed,
-  shellQuietMs,
-} from '@podium/model'
+import { buildShellLifetimeInputs, decideShellLifetime, isIssueClosed } from '@podium/model'
 import { AUTO_ARCHIVE_READ_WINDOW_MS } from '@podium/protocol'
 import type { WriteScope } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
@@ -67,6 +62,7 @@ import type { SessionResidency } from './residency'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
+import { shellActivityInputs } from './stored-activity'
 import type { SessionView } from './view'
 
 /** Only the ledger face killSession needs — avoids importing lifecycle for a type. */
@@ -528,18 +524,13 @@ export class SessionTeardown {
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: session.loginHarness !== undefined ? 'login' : 'shell',
-        hasInput: session.terminal.lastInputAtMs > 0,
+        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
+        ...shellActivityInputs(this.ports.now(), session),
         heldByTab: this.ports.state.isHeld(session.sessionId),
         watched: this.ports.state.isWatched(session.sessionId),
         lastTabReleased: false,
         issueClosed: issue ? isIssueClosed(issue) || issue.deletedAt != null : false,
         worktreeFreed,
-        quietMs: shellQuietMs(this.ports.now(), {
-          lastActiveAt: session.lastActiveAt,
-          lastResumedAtMs: session.terminal.lastResumedAtMs,
-          lastInputAtMs: session.terminal.lastInputAtMs,
-          lastOutputAtMs: session.terminal.lastOutputAtMs,
-        }),
         unheldMs: undefined,
         backstopMs: undefined,
         idleGraceMs: undefined,

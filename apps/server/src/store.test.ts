@@ -291,14 +291,14 @@ describe('SessionStore sessions', () => {
       loginHarness: 'claude-code',
     })
     const batch = [
-      row({ id: asSessionId('a'), title: 'first', outputCount: 3 }),
+      row({ id: asSessionId('a'), title: 'first', busy: true }),
       row({
         id: asSessionId('b'),
         createdAt: '2026-06-10T00:00:00.000Z',
         conversationBinding: 'never',
         loginHarness: null,
         status: 'live',
-        outputCount: 7,
+        lastHumanInputAt: '2026-06-10T00:00:07.000Z',
       }),
       row({ id: asSessionId('c'), geometry: { cols: 120, rows: 40 } }),
     ]
@@ -316,7 +316,7 @@ describe('SessionStore sessions', () => {
       conversationBinding: 'bound',
       loginHarness: 'claude-code',
       status: 'live',
-      outputCount: 7,
+      lastHumanInputAt: '2026-06-10T00:00:07.000Z',
     })
 
     // Every row is checked before the first is written.

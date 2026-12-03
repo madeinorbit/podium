@@ -19,6 +19,7 @@ import type { IssueRow, SessionStore } from '../../../store'
 import type { CompleteInput, CompleteResult } from '../../inference/complete'
 import type { SessionFacts, SessionSeatFacts } from '../../sessions/facts'
 import type { SeatFactsQuery } from '../../sessions/records'
+import type { StoredSessionActivity } from '../../sessions/stored-activity'
 import type { PendingUploadStore } from '../pending-uploads'
 
 /**
@@ -487,7 +488,9 @@ export interface IssueDeps {
           issueId?: IssueId | null
           status: string
           lastActiveAt: string
-          terminal: { lastInputAtMs: number; lastResumedAtMs: number; lastOutputAtMs: number }
+          /** The daemon's last activity report, as stored (POD-7679). */
+          activity: StoredSessionActivity
+          terminal: { lastResumedAtMs: number }
         }
       | undefined
     isHeld(sessionId: SessionId): boolean

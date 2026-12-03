@@ -383,6 +383,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         ? {
             geometry: row.geometry,
             lastInputAt: row.lastInputAt,
+            busy: row.busy === true,
             status: row.status,
             exitCode: row.exitCode,
           }
@@ -1212,19 +1213,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // dropped, which cannot happen — nothing can spawn a session before the
     // server is serving.
     turn: async (input) => {
-      // A turn OPENING with a human origin means a person touched the session
-      // (POD-3995): contract sessions never see PTY keystrokes, so without this
-      // their input recency never moves and the boot-time offer-staleness rule
-      // plus the userOpenedTurn fallback can never fire for them. The origin
-      // rides the turn event from the send; non-human origins advance
-      // last-input only, exactly like the terminal path does.
-      if (input.ev.ev === 'started') {
-        const session = bag.sessions.get(input.sessionId)
-        const atMs = Date.parse(input.at)
-        if (session && Number.isFinite(atMs)) {
-          session.terminal.recordInputActivity(atMs, input.ev.origin)
-        }
-      }
+      // A turn OPENING is input (POD-3995), with the origin of its send: the daemon's activity
+      // keeper counts it where it makes the event, and reports it (POD-7679).
       await bag.interactionTurn?.(input)
     },
     interaction: async (input) => {
@@ -1335,6 +1325,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
   })
   bag.daemonLifecycle = new SessionDaemonLifecycle({
+    sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       return row && !row.deletedAt

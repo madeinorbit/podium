@@ -180,12 +180,16 @@ export interface SessionRow {
   publishedLastActiveAt?: string
   /** Completed working/compacting time in milliseconds; absent for legacy rows. */
   workingMsTotal?: number | null
-  inputCount?: number
-  outputCount?: number
-  /** Last PTY output frame (ISO); null = none recorded. Hibernation signal only — not recency. */
+  /**
+   * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last output and input it saw (ISO; null =
+   * none), the last input a person is responsible for, and whether the session was active and a
+   * shell busy. Optional beyond the two times so older row literals stay valid.
+   */
   lastOutputAt: string | null
-  /** Last controller input — any keys/mouse/paste (ISO); null = none. Hibernation signal only. */
   lastInputAt: string | null
+  lastHumanInputAt?: string | null
+  active?: boolean
+  busy?: boolean
   /** Last resume/resurrect (ISO); null = never. Hibernation signal only. */
   lastResumedAt: string | null
   /** WHO created the session (issue #60): 'user', 'issue:<id>', 'superagent:<threadId>', …

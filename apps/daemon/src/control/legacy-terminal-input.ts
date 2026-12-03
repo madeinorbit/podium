@@ -39,5 +39,7 @@ export function dispatchInputBytes(
   if (bytes.includes(0x0d) || bytes.includes(0x0a)) {
     ctx.observers.recordInputOrigin(metadata.sessionId, metadata.inputOrigin)
   }
+  // The activity keeper sees the input before the session does (POD-7679).
+  ctx.activity?.input(metadata.sessionId, metadata.inputOrigin, bytes)
   bridge.write(bytes)
 }

@@ -43,6 +43,7 @@ import search from './search.json' with { type: 'json' }
 import server from './server.json' with { type: 'json' }
 import serverTransfer from './server-transfer.json' with { type: 'json' }
 import sessionAccess from './session-access.json' with { type: 'json' }
+import sessionActivity from './session-activity.json' with { type: 'json' }
 import sessionAgentState from './session-agent-state.json' with { type: 'json' }
 import sessionAuth from './session-auth.json' with { type: 'json' }
 import sessionTitle from './session-title.json' with { type: 'json' }
@@ -99,6 +100,7 @@ export const GOLDEN: Record<string, unknown> = {
   server: server,
   'server-transfer': serverTransfer,
   'session-access': sessionAccess,
+  'session-activity': sessionActivity,
   'session-agent-state': sessionAgentState,
   'session-auth': sessionAuth,
   'session-title': sessionTitle,

@@ -14,6 +14,7 @@ import type {
 import type { SeatFactsQuery, SessionRecordReads } from './records'
 import { Session, type SessionDurableFields } from './session'
 import { isRunningStatus, type SessionIdentity, type SessionRecord } from './session-record'
+import { storedBusy } from './stored-activity'
 
 /**
  * THE CHEAP SESSION READ — WHAT THE SERVER KNOWS ABOUT ITSELF [POD-3857].
@@ -144,12 +145,13 @@ export type SessionSeatFacts = Pick<
  *  may never grow a call into the store or another service. */
 export function sessionFactsOf(session: Session): SessionFacts {
   session.freshenDurable()
-  return factsOf(session, session.terminal.busy === true, session.contextUsagePercent)
+  // Busy is the daemon's last activity report, as stored (POD-7679).
+  return factsOf(session, storedBusy(session), session.contextUsagePercent)
 }
 
-/** A durable record's facts (POD-6160): nothing runs it, so nothing is busy. */
+/** A durable record's facts (POD-6160): busy as the daemon last reported it (POD-7679). */
 export function recordFactsOf(record: SessionRecord): SessionFacts {
-  return factsOf(record, record.live.busy)
+  return factsOf(record, storedBusy(record))
 }
 
 /** Either answer's facts: a resident session's or a durable record's. */
@@ -237,11 +239,18 @@ export class SessionFactsReader {
   }
 
   async readByIds(sessionIds: Iterable<SessionId>): Promise<SessionFacts[]> {
-    return [...(await this.required().resolve(sessionIds, 'facts.byIds')).values()].map(subjectFacts)
+    return [...(await this.required().resolve(sessionIds, 'facts.byIds')).values()].map(
+      subjectFacts,
+    )
   }
 
-  async readByIssue(worktreePath: string | null, issueId: IssueId | undefined): Promise<SessionFacts[]> {
-    return (await this.required().issueMembers(worktreePath, issueId, 'facts.byIssue')).map(subjectFacts)
+  async readByIssue(
+    worktreePath: string | null,
+    issueId: IssueId | undefined,
+  ): Promise<SessionFacts[]> {
+    return (await this.required().issueMembers(worktreePath, issueId, 'facts.byIssue')).map(
+      subjectFacts,
+    )
   }
 
   /** {@link readByIssue} for a set of issues, read together (POD-7036). */
@@ -271,7 +280,9 @@ export class SessionFactsReader {
   }
 
   /** The candidates for a birth ref (see `SessionRecords.birthRefCandidates`). */
-  async readBirthRefCandidates(ref: { seq: number; letter: string } | { draft: number }): Promise<SessionFacts[]> {
+  async readBirthRefCandidates(
+    ref: { seq: number; letter: string } | { draft: number },
+  ): Promise<SessionFacts[]> {
     return (await this.required().birthRefCandidates(ref, 'facts.birthRef')).map(subjectFacts)
   }
 

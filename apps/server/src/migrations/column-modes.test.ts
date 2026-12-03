@@ -52,11 +52,14 @@ const BOOLEAN_COLUMNS = [
   'machines.podium_managed',
   'messages.expects_response',
   'quota_windows.partial',
+  // The daemon's last activity report: active and busy (POD-7679).
+  'sessions.active',
   // The stored agent state came from a live report, not replayed history (POD-7757).
   'sessions.agent_state_live',
   'sessions.archived',
   // The materialized asking flag is maintained by the offer/checkpoint triggers.
   'sessions.asks_user',
+  'sessions.busy',
   // A session marked as the Concertmaster's own (POD-6951, a1277c5057).
   'sessions.concertmaster',
   'sessions.desired_force',

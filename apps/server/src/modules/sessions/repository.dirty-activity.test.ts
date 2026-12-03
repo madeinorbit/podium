@@ -58,10 +58,12 @@ function fixture(count: number) {
   return { repo, rows, sessions, store, written, commits: () => commits }
 }
 
-// The pre-queue algorithm, retained as the same-fixture behavioral oracle.
+// The pre-queue algorithm, retained as the same-fixture behavioral oracle. Since POD-7679 the
+// server counts no input or output: a wake time and the terminal's size are what go dirty.
 async function oldFlush(f: ReturnType<typeof fixture>): Promise<void> {
   for (const session of f.sessions.values()) {
-    if (session.terminal.activityDirty && (await f.repo.persistActivityIfWritable(session))) {
+    if (session.terminal.activityDirty && !f.store.transferFenceActive) {
+      await f.repo.persist(repositoryWriter(f.repo), session)
       session.terminal.clearActivityDirty()
     }
   }
@@ -71,8 +73,6 @@ const flushCandidate = (repo: SessionRepository) => repo.flushActivity()
 
 const mutations: [string, (s: Session) => void][] = [
   ['resume', (s) => s.terminal.recordResumeActivity()],
-  ['input', (s) => s.terminal.recordInputActivity()],
-  ['output', (s) => s.terminal.acceptOutput(Buffer.from('hello'), 2)],
   [
     'geometry',
     (s) => {
@@ -92,7 +92,9 @@ describe('changed session activity saving', () => {
     const old = fixture(6)
     const candidate = fixture(6)
     for (const f of [old, candidate]) {
-      mutations.forEach(([, mutate], i) => mutate(f.rows[i]!))
+      mutations.forEach(([, mutate], i) => {
+        mutate(f.rows[i]!)
+      })
       // Repeated activity is coalesced into the newest row.
       f.rows[0]!.terminal.recordResumeActivity()
       f.store.transferFenceActive = true
@@ -109,23 +111,23 @@ describe('changed session activity saving', () => {
     expect(candidate.written).toHaveLength(0)
     old.store.transferFenceActive = candidate.store.transferFenceActive = false
     await compare()
-    expect(candidate.written).toHaveLength(5)
+    expect(candidate.written).toHaveLength(2)
     await compare()
-    expect(candidate.written).toHaveLength(5)
+    expect(candidate.written).toHaveLength(2)
 
     for (const f of [old, candidate]) {
-      f.rows[0]!.terminal.recordInputActivity()
+      f.rows[0]!.terminal.recordResumeActivity()
       f.store.sessions.upsertSession.mockRejectedValueOnce(new Error('retry'))
     }
     await expect(oldFlush(old)).rejects.toThrow('retry')
     await expect(flushCandidate(candidate.repo)).rejects.toThrow('retry')
     await compare()
-    expect(candidate.written).toHaveLength(6)
+    expect(candidate.written).toHaveLength(3)
   })
 
   it('writes every busy session in one commit, in the order they went dirty (POD-6175)', async () => {
     const f = fixture(4)
-    for (const i of [2, 0, 3]) f.rows[i]!.terminal.recordInputActivity()
+    for (const i of [2, 0, 3]) f.rows[i]!.terminal.recordResumeActivity()
     await flushCandidate(f.repo)
     expect(f.commits()).toBe(1)
     expect(f.store.sessions.upsertSessions).toHaveBeenCalledTimes(1)
@@ -136,7 +138,7 @@ describe('changed session activity saving', () => {
 
   it('waits for an earlier write to any of its sessions and holds later ones behind it (POD-6175)', async () => {
     const f = fixture(2)
-    f.rows.forEach((s) => s.terminal.recordInputActivity())
+    for (const s of f.rows) s.terminal.recordResumeActivity()
     let release!: () => void
     const blocked = new Promise<void>((resolve) => {
       release = resolve
@@ -169,7 +171,7 @@ describe('changed session activity saving', () => {
       })
     }
     f.rows[0]!.terminal.recordResumeActivity()
-    f.rows[0]!.terminal.recordInputActivity()
+    f.rows[0]!.terminal.recordResumeActivity()
     await flushCandidate(f.repo)
     expect(f.written.map((row) => row.id)).toEqual(['dirty-0'])
     expect(gets.mock.calls.map(([id]) => id)).toEqual(['dirty-0'])
@@ -220,7 +222,7 @@ describe('changed session activity saving', () => {
     f.rows[0]!.terminal.recordResumeActivity()
     f.store.sessions.upsertSession.mockImplementationOnce(async (_scope, row) => {
       f.written.push(row)
-      f.rows[1]!.terminal.recordInputActivity()
+      f.rows[1]!.terminal.recordResumeActivity()
     })
     await flushCandidate(f.repo)
     expect(f.written.map((row) => row.id)).toEqual(['dirty-0'])
@@ -235,12 +237,12 @@ describe('changed session activity saving', () => {
     dirty.terminal.recordResumeActivity()
     f.repo.registerSession(clean)
     f.repo.registerSession(dirty)
-    clean.terminal.recordInputActivity()
+    clean.terminal.recordResumeActivity()
     await flushCandidate(f.repo)
     expect(f.written.map((row) => row.id)).toEqual(['dirty-2', 'dirty-1'])
   })
 
-  it('persists output counters without publishing duplicate session wire bytes', async () => {
+  it('persists the terminal size without publishing duplicate session wire bytes', async () => {
     const o = await makeOracle()
     const { sessionId } = await o.reg.modules.sessions.createSession({
       agentKind: 'claude-code',
@@ -252,11 +254,12 @@ describe('changed session activity saving', () => {
     const projection = vi.fn()
     const off = o.reg.modules.sessions.onSessionProjection(projection)
     try {
-      session.terminal.acceptOutput(Buffer.from('hello'), 2)
+      // Output marks no row since POD-7679; the size the daemon applied is off the record too.
+      session.terminal.applyDaemonGeometry({ cols: 91, rows: 31 })
       await o.reg.modules.sessions.flushActivity()
       expect(writes).toHaveBeenCalledTimes(1)
       const row = (await o.store.sessions.loadSessions()).find((r) => r.id === sessionId)!
-      expect(row.outputCount).toBe(2)
+      expect(row.geometry).toEqual({ cols: 91, rows: 31 })
       expect(projection).not.toHaveBeenCalled()
       await o.reg.modules.sessions.flushActivity()
       expect(writes).toHaveBeenCalledTimes(1)
@@ -267,10 +270,10 @@ describe('changed session activity saving', () => {
 
   it('writes the others and keeps only a poisoned session dirty when the batch fails (POD-6175)', async () => {
     const f = fixture(3)
-    f.rows.forEach((s) => s.terminal.recordResumeActivity())
+    for (const s of f.rows) s.terminal.recordResumeActivity()
     await flushCandidate(f.repo) // Establish the durable baselines first.
     f.written.length = 0
-    f.rows.forEach((s) => s.terminal.recordInputActivity())
+    for (const s of f.rows) s.terminal.recordResumeActivity()
     // A row the store refuses fails the whole batch, and fails again on its own.
     const poisoned = (rows: readonly SessionRow[]) => rows.some((row) => row.id === 'dirty-1')
     f.store.sessions.upsertSessions.mockImplementation(async (_scope, rows) => {
@@ -297,10 +300,10 @@ describe('changed session activity saving', () => {
 
   it('retries a failed batch session by session, so a passing retry clears every session', async () => {
     const f = fixture(2)
-    f.rows.forEach((s) => s.terminal.recordResumeActivity())
+    for (const s of f.rows) s.terminal.recordResumeActivity()
     await flushCandidate(f.repo)
     f.written.length = 0
-    f.rows.forEach((s) => s.terminal.recordInputActivity())
+    for (const s of f.rows) s.terminal.recordResumeActivity()
     f.store.sessions.upsertSessions.mockRejectedValueOnce(new Error('retry'))
     await flushCandidate(f.repo)
     expect(f.written.map((row) => row.id)).toEqual(['dirty-0', 'dirty-1'])
@@ -309,7 +312,7 @@ describe('changed session activity saving', () => {
 
   it('drops removed and explicitly cleaned sessions without writing them', async () => {
     const f = fixture(2)
-    f.rows.forEach((s) => s.terminal.recordResumeActivity())
+    for (const s of f.rows) s.terminal.recordResumeActivity()
     f.sessions.delete(f.rows[0]!.sessionId)
     f.rows[1]!.terminal.clearActivityDirty()
     await flushCandidate(f.repo)

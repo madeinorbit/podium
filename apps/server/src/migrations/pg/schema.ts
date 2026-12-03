@@ -2935,6 +2935,10 @@ export const sessions = pgTable(
     machineId: textC('machine_id').notNull().$type<SqliteRow<'sessions'>['machineId']>(),
     lastOutputAt: isoTimestamp('last_output_at').$type<SqliteRow<'sessions'>['lastOutputAt']>(),
     lastInputAt: isoTimestamp('last_input_at').$type<SqliteRow<'sessions'>['lastInputAt']>(),
+    lastHumanInputAt:
+      isoTimestamp('last_human_input_at').$type<SqliteRow<'sessions'>['lastHumanInputAt']>(),
+    active: boolean('active').notNull().default(false).$type<SqliteRow<'sessions'>['active']>(),
+    busy: boolean('busy').notNull().default(false).$type<SqliteRow<'sessions'>['busy']>(),
     lastResumedAt: isoTimestamp('last_resumed_at').$type<SqliteRow<'sessions'>['lastResumedAt']>(),
     spawnedBy: textC('spawned_by').$type<SqliteRow<'sessions'>['spawnedBy']>(),
     headless: boolean('headless')
@@ -2965,6 +2969,7 @@ export const sessions = pgTable(
       .default(24)
       .$type<SqliteRow<'sessions'>['terminalRows']>(),
     workingMsTotal: int8('working_ms_total').$type<SqliteRow<'sessions'>['workingMsTotal']>(),
+    // LEGACY(remove-after: 2027-01): unread and unwritten since POD-7679; see the SQLite schema.
     inputCount: int8('input_count')
       .notNull()
       .default(0)

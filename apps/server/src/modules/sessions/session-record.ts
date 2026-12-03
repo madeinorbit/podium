@@ -63,24 +63,11 @@ export interface SessionIdentity {
 }
 
 /**
- * What server code reads off a session's terminal beside its durable state: the
- * last input time (the offer staleness rule) and whether it is busy (the
- * session facts). Neither reaches the synced record (POD-6764): clients read
- * them from the `session.condition` topic.
- */
-export interface SessionLiveView {
-  readonly lastInputAtMs: number
-  readonly busy: boolean
-}
-
-/**
  * A SESSION THAT DOES NOT RUN: its identity and durable state, read from the
- * database, with the live plane at rest (no terminal anyone attached to, no
- * bound driver) exactly as a freshly restored `Session` reports it.
+ * database, exactly as a freshly restored `Session` reports it. Its activity is
+ * the daemon's last report as stored (POD-7679), read through `stored-activity.ts`.
  */
-export interface SessionRecord extends SessionIdentity, SessionDurableState {
-  readonly live: SessionLiveView
-}
+export interface SessionRecord extends SessionIdentity, SessionDurableState {}
 
 export function identityFromInit(init: StoredSessionInit): SessionIdentity {
   return {
@@ -162,6 +149,14 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     resume: init.resume,
     conversationBinding: init.resume ? 'bound' : init.conversationBinding,
     lastActiveAt: init.lastActiveAt ?? init.createdAt,
+    // The daemon's last activity report (POD-7679), as stored.
+    activity: {
+      lastInputAt: init.lastInputAt ?? null,
+      lastHumanInputAt: init.lastHumanInputAt ?? null,
+      lastOutputAt: init.lastOutputAt ?? null,
+      active: init.active === true,
+      busy: init.busy === true,
+    },
     title: init.title,
     titleLocked: init.titleLocked === true,
     name: init.name || '',
@@ -201,25 +196,13 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
   }
 }
 
-/** A stored ISO time as epoch milliseconds; absent or unparseable is 0. */
-export function seedMs(value: string | null | undefined): number {
-  const parsed = value ? Date.parse(value) : 0
-  return Number.isNaN(parsed) ? 0 : parsed
-}
-
-/** The live plane of a session nothing runs: its stored last input time, not busy. */
-export function liveViewAtRest(init: Pick<SessionInit, 'lastInputAt'>): SessionLiveView {
-  return { lastInputAtMs: seedMs(init.lastInputAt), busy: false }
-}
-
-/** A restored record: identity, durable state and the live plane at rest. */
+/** A restored record: identity and durable state. */
 export function recordFromInit(init: StoredSessionInit): SessionRecord {
-  return { ...identityFromInit(init), ...durableStateFromInit(init), live: liveViewAtRest(init) }
+  return { ...identityFromInit(init), ...durableStateFromInit(init) }
 }
 
-/** A session's construction input, without the daemon and activity closures
- *  only a resident session has. */
-export type StoredSessionInit = Omit<SessionInit, 'toDaemon' | 'sendInput' | 'onActivity'>
+/** A session's construction input, without the daemon closures only a resident session has. */
+export type StoredSessionInit = Omit<SessionInit, 'toDaemon' | 'sendInput'>
 
 /** Parse a persisted work_state column; unknown strings read as unsorted. */
 export function parseWorkState(raw: string | null): WorkState | undefined {
@@ -263,10 +246,11 @@ export function storedSessionInit(
     durableLabel: r.durableLabel,
     lastActiveAt: r.lastActiveAt,
     ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
-    inputCount: r.inputCount ?? 0,
-    outputCount: r.outputCount ?? 0,
     lastOutputAt: r.lastOutputAt,
     lastInputAt: r.lastInputAt,
+    lastHumanInputAt: r.lastHumanInputAt ?? null,
+    ...(r.active === true ? { active: true } : {}),
+    ...(r.busy === true ? { busy: true } : {}),
     lastResumedAt: r.lastResumedAt,
     status: reloadStatus,
     exitCode: exitCode ?? undefined,

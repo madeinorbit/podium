@@ -31,12 +31,7 @@ export type SessionWirePrincipal = SessionStatePrincipal
 
 const log = createLogger('server:sessions')
 
-import {
-  buildShellLifetimeInputs,
-  decideShellLifetime,
-  isIssueClosed,
-  shellQuietMs,
-} from '@podium/model'
+import { buildShellLifetimeInputs, decideShellLifetime, isIssueClosed } from '@podium/model'
 import type {
   DaemonPtyInputBatch,
   DaemonPtyOutputBatch,
@@ -128,6 +123,7 @@ import { SessionStateRegistry } from './session-state/registry'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionTeardown } from './session-teardown'
 import { wireSessionLifecycle } from './session-wiring'
+import { shellActivityInputs } from './stored-activity'
 import type { SessionListCaller, SessionView } from './view'
 import type { SessionWorkspace } from './workspace'
 
@@ -196,6 +192,10 @@ export interface SessionMachineReports {
     body: MachineReportBody<'sessionEnded'>,
   ): Promise<ReportAfterCommit | undefined>
   title(machineId: MachineId, body: MachineReportBody<'sessionTitle'>): Promise<undefined>
+  activity(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionActivity'>,
+  ): Promise<ReportAfterCommit | undefined>
 }
 
 export class SessionLifecycle {
@@ -1026,18 +1026,13 @@ export class SessionLifecycle {
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: session.loginHarness !== undefined ? 'login' : 'shell',
-        hasInput: session.terminal.lastInputAtMs > 0,
+        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
+        ...shellActivityInputs(this.now(), session),
         heldByTab: this.state.isHeld(sessionId, reporterClientId),
         watched: this.state.isWatched(sessionId, reporterClientId),
         lastTabReleased: true,
         issueClosed: issue ? isIssueClosed(issue) || issue.deletedAt != null : false,
         worktreeFreed: false,
-        quietMs: shellQuietMs(this.now(), {
-          lastActiveAt: session.lastActiveAt,
-          lastResumedAtMs: session.terminal.lastResumedAtMs,
-          lastInputAtMs: session.terminal.lastInputAtMs,
-          lastOutputAtMs: session.terminal.lastOutputAtMs,
-        }),
         unheldMs: lastHeld === undefined ? undefined : Math.max(0, this.now() - lastHeld),
         backstopMs: cfg.backstopMinutes ?? undefined,
         idleGraceMs: cfg.idleShellMinutes ?? undefined,
@@ -1205,6 +1200,7 @@ export class SessionLifecycle {
       this.daemonLifecycle.reportProviderRebound(machineId, body),
     sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),
     title: (machineId, body) => this.daemonLifecycle.reportTitle(machineId, body),
+    activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
   }
   /** A parked row that is exited, not deleted, and has no queued input. */
   private async exitedWithNothingQueued(sessionId: SessionId): Promise<boolean> {

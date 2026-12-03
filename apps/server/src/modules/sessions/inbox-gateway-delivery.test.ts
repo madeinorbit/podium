@@ -93,9 +93,7 @@ function harness(
     },
     terminal: {
       controllerId: 'client-1',
-      lastOutputAtMs: 0,
       transcriptItems: () => [],
-      recordInputActivity: vi.fn(),
       noteInputAttribution: vi.fn(),
     },
   } as unknown as Session

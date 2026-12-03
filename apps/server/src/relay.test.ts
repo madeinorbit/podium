@@ -2072,17 +2072,20 @@ describe('SessionRegistry', () => {
       cwd: '/a',
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
-    const cid = attachTestClient(reg.clientGateway, sink().send) // first client → controller
-    await reg.clientGateway.routeClientFrame(cid, { type: 'attach', sessionId })
-    const spy = vi.spyOn(store.sessions, 'upsertSession')
-    await reg.clientGateway.routeClientFrame(cid, {
-      type: 'input',
+    // The daemon's keeper saw a command line submitted (POD-7679) and reports the shell busy.
+    const typedAt = '2999-01-01T00:00:00.000Z'
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionActivity', {
       sessionId,
-      data: Buffer.from('ls\r').toString('base64'),
+      active: true,
+      busy: true,
+      lastInputAt: typedAt,
+      lastHumanInputAt: typedAt,
+      lastOutputAt: null,
     })
-    expect(reg.modules.sessions.sessions.get(sessionId)?.terminal.busy).toBe(true)
-    // The activity write is coalesced; nothing here awaits a listing any more.
-    await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+    expect(reg.modules.sessions.sessions.get(sessionId)?.activity.busy).toBe(true)
+    const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
+    expect(row).toMatchObject({ busy: true, active: true, lastHumanInputAt: typedAt })
+    expect(row?.lastActiveAt).toBe(typedAt)
   })
 
   it('queues semantic activity while the transfer fence is read-only, then flushes it', async () => {
@@ -2102,17 +2105,8 @@ describe('SessionRegistry', () => {
     const spy = vi.spyOn(store.sessions, 'upsertSession')
 
     await store.beginTransferFence()
-    // AWAITED. Both are async, so a sync not.toThrow() observes the callback
-    // returning a promise and nothing else -- the input was never routed and the
-    // flush never ran, so the dirty bit asserted below was still the one cleared
-    // above. Await the resolution before checking the dirty bit.
-    await expect(
-      reg.clientGateway.routeClientFrame(cid, {
-        type: 'input',
-        sessionId,
-        data: Buffer.from('ls\r').toString('base64'),
-      }),
-    ).resolves.toBeUndefined()
+    // A wake time is the activity the server itself still marks (POD-7679 moved input to the daemon).
+    session.terminal.recordResumeActivity()
     await expect(reg.modules.sessions.flushActivity()).resolves.toBeUndefined()
     expect(spy).not.toHaveBeenCalled()
     expect(session.terminal.activityDirty).toBe(true)
@@ -4292,24 +4286,26 @@ describe('hibernation', () => {
     }
   })
 
-  it('seeds activity counters from the DB on a fresh registry (survives restart)', async () => {
+  it('seeds the stored activity report from the DB on a fresh registry (survives restart)', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const sessionId = await liveSession(reg, daemon)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'agentFrame',
+    const outputAt = '2026-09-01T00:00:01.000Z'
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionActivity', {
       sessionId,
-      seq: 0,
-      data: 'eA==',
+      active: true,
+      busy: false,
+      lastInputAt: null,
+      lastHumanInputAt: null,
+      lastOutputAt: outputAt,
     })
-    await reg.modules.sessions.flushActivity()
     // New registry on the SAME store — simulates a restart.
     const reg2 = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     // biome-ignore lint/suspicious/noExplicitAny: inspect the rehydrated session
     const seeded = (reg2 as any).modules.sessions.sessions.get(sessionId)
-    expect(seeded.terminal.lastOutputAtMs).toBeGreaterThan(0)
+    expect(seeded.activity).toMatchObject({ lastOutputAt: outputAt, active: true })
   })
 
   /**

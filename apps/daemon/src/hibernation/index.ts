@@ -10,7 +10,8 @@
  *   own 5 s timer and runs one decider pass per sample; the sample goes nowhere (the topic sample
  *   people watch is separate and takes `idleCapUnmet` from the last pass).
  * - THE SLOW FACTS are the session setting `hibernation-session`, one per running session.
- * - WHAT THE DAEMON KNOWS ITSELF: the activity clocks (`activity.ts`), the agent state, the held
+ * - WHAT THE DAEMON KNOWS ITSELF: the activity clocks (`activity.ts`, whose last input and output
+ *   are the activity keeper's, POD-7679), the agent state, the held
  *   row (resume reference, purpose, ever typed, bound driver), the viewers, readiness
  *   (`readiness.ts`).
  * - A PARK: the held row is marked `parking` with its end; the process is ended the way a
@@ -33,6 +34,7 @@ import {
 import type { AgentStateOwner } from '../agent-state/owner'
 import type { HeldSessionRecord, ParkingEnd } from '../db'
 import type { HeldSessions } from '../held-sessions'
+import type { SessionActivityKeeper } from '../session-activity'
 import type { DaemonSettings } from '../settings'
 import { SessionActivity } from './activity'
 import { type DeciderSample, type DeciderSession, HibernationDecider } from './decider'
@@ -48,6 +50,8 @@ export interface HibernationDeps {
   /** This machine's id: the scope of the policy setting. */
   readonly machineId: () => string
   readonly held: Pick<HeldSessions, 'beginParking' | 'finishParking' | 'markTyped' | 'rows'>
+  /** The real last input and output of each session (POD-7679). Absent (tests): none. */
+  readonly activity?: Pick<SessionActivityKeeper, 'times'>
   readonly agentState?: Pick<AgentStateOwner, 'current' | 'onChange'>
   readonly checkpointOf: (sessionId: SessionId) => SessionObservationCheckpointV1 | null | undefined
   readonly deliveriesInFlight: () => ReadonlySet<string>
@@ -64,10 +68,8 @@ export interface HibernationDeps {
 }
 
 export interface Hibernation {
-  /** A person typed into the session. */
+  /** A person typed into the session: "ever typed" (the input clock is the activity keeper's). */
   input(sessionId: SessionId): void
-  /** The session wrote output. */
-  output(sessionId: SessionId): void
   /** An outbound frame: a `bind` is a start, a wake or a recovery. */
   observe(message: { type: string; sessionId?: string }): void
   /** `sessionPriority.nativeView` for the session. */
@@ -86,7 +88,11 @@ export interface Hibernation {
 export function createHibernation(deps: HibernationDeps): Hibernation {
   const now = deps.now ?? Date.now
   const intervalMs = deps.intervalMs ?? HIBERNATION_SAMPLE_INTERVAL_MS
-  const activity = new SessionActivity(now)
+  const activity = new SessionActivity(
+    (sessionId) =>
+      deps.activity?.times(sessionId) ?? { lastInputAtMs: undefined, lastOutputAtMs: undefined },
+    now,
+  )
   const rowsById = (): Map<SessionId, HeldSessionRecord> =>
     new Map(deps.held.rows().map((row) => [asSessionId(row.sessionId), row]))
   let rowsCache: Map<SessionId, HeldSessionRecord> | undefined
@@ -291,11 +297,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
 
   return {
     input(sessionId) {
-      activity.input(sessionId)
       deps.held.markTyped(sessionId)
-    },
-    output(sessionId) {
-      activity.output(sessionId)
     },
     observe(message) {
       if (message.type === 'bind' && message.sessionId) {

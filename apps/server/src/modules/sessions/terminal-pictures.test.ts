@@ -395,12 +395,9 @@ describe('sessions without pictures, and the first bind', () => {
     t.setPictures(true)
     t.acceptOutput(bytes('x'), 1)
     t.clearActivityDirty()
-    const count = t.outputCount
-    const at = t.lastOutputAtMs
+    // The daemon's keeper never hears of a picture (POD-7679); here it marks nothing to write.
     t.acceptPicture(picture('cut', '<P>'))
     t.acceptPicture(picture('reset', '<P>'))
-    expect(t.outputCount).toBe(count)
-    expect(t.lastOutputAtMs).toBe(at)
     expect(t.activityDirty).toBe(false)
   })
 

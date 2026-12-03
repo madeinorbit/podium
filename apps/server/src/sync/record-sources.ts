@@ -942,7 +942,10 @@ export const RECORD_SOURCES: RecordSources = {
     // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback
     // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
-    // stored agent state was reported live, which only the server's boot reads (POD-7757).
+    // stored agent state was reported live, which only the server's boot reads (POD-7757). Nor
+    // the daemon's activity report (`last_human_input_at`, `active`, `busy`, POD-7679), which
+    // client apps read from the `session.condition` topic; `input_count` and `output_count` are
+    // read and written by nothing since then.
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
@@ -957,6 +960,9 @@ export const RECORD_SOURCES: RecordSources = {
           sessions.outputCount,
           sessions.lastOutputAt,
           sessions.lastInputAt,
+          sessions.lastHumanInputAt,
+          sessions.active,
+          sessions.busy,
           sessions.workingMsTotal,
           sessions.conversationBinding,
         ],

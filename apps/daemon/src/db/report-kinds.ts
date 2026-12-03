@@ -13,6 +13,10 @@
  * `sessionTitle` (POD-7671) keeps its current values in the generic table: an unchanged title
  * (its source aside) stores nothing.
  * `gitRefTip` (POD-7677) keeps its current values in the generic table, one per watched ref.
+ * `sessionActivity` (POD-7679) keeps its current values in the generic table, one per held session:
+ * set only when the session turns active or quiet, busy or not busy, with no smallest gap (the two
+ * windows bound the rate). The keeper seeds itself from them after a restart and removes a
+ * session's value when the session is gone.
  */
 import { gitRefTipKey, MACHINE_REPORT_KINDS, type MachineReportBody } from '@podium/protocol/daemon'
 import { connectionOf, type DaemonDatabase } from './connection'
@@ -34,6 +38,7 @@ export interface DaemonReportKinds {
   readonly machineCommandResult: ReportEvent<MachineReportBody<'machineCommandResult'>>
   readonly sessionTitle: ReportValue<MachineReportBody<'sessionTitle'>>
   readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
+  readonly sessionActivity: ReportValue<MachineReportBody<'sessionActivity'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -136,5 +141,7 @@ function declareDaemonReportKinds(
     }),
     // The tip of each watched ref (POD-7677): an unchanged tip stores nothing.
     gitRefTip: store.value(kinds.gitRefTip, { key: gitRefTipKey }),
+    // The activity facts of a session (POD-7679): equal bodies store nothing.
+    sessionActivity: store.value(kinds.sessionActivity, { key: (body) => body.sessionId }),
   }
 }

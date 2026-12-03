@@ -1,0 +1,47 @@
+/**
+ * A SESSION'S TERMINAL ACTIVITY, AS A MACHINE REPORT (POD-7679; ADR 15 D2, D4, D6).
+ *
+ * The daemon keeps, per session it holds, the time of the last input, of the last input a person
+ * is responsible for (origin `human` or `controller`), of the last output, and two flags:
+ *
+ * - BUSY, the shell rule: a shell is busy from a command line a person submits (input of origin
+ *   `human` that contains CR or LF) until {@link SHELL_BUSY_WINDOW_MS} pass without output, or its
+ *   terminal ends. A session that is not a shell is never busy.
+ * - ACTIVE: the daemon handed input to the session or saw output from it within the last
+ *   {@link SESSION_ACTIVE_WINDOW_MS}. Quiet: not active.
+ *
+ * It sets the session's current value of the `sessionActivity` kind (`machine-reports.ts`) only
+ * when `active` or `busy` changes; the three times ride along as they stand at that moment. The
+ * server stores the last value and counts no input or output of its own.
+ *
+ * The two windows are shared constants, not settings.
+ */
+import { SessionIdField } from '@podium/model'
+import { z } from 'zod'
+
+/** A shell stays busy this long after its last output while a command runs. */
+export const SHELL_BUSY_WINDOW_MS = 4_000
+/** A session stays active this long after its last input or output. */
+export const SESSION_ACTIVE_WINDOW_MS = 30_000
+/** The largest body of the kind, in bytes of its JSON text: a session id, two flags, three times. */
+export const SESSION_ACTIVITY_REPORT_MAX_BYTES = 1024
+
+const ActivityTime = z.string().datetime().nullable()
+
+/** The body of a `sessionActivity` report: the session's activity facts at a change. */
+export const SessionActivityReport = z.object({
+  sessionId: SessionIdField,
+  active: z.boolean(),
+  busy: z.boolean(),
+  /** The last input the daemon handed to the session; null when it never had any. */
+  lastInputAt: ActivityTime,
+  /** The last input a person is responsible for (origin `human` or `controller`). */
+  lastHumanInputAt: ActivityTime,
+  /** The last terminal output of the session; null when it never printed. */
+  lastOutputAt: ActivityTime,
+})
+export type SessionActivityReport = z.infer<typeof SessionActivityReport>
+
+/** Input of this origin is input a person is responsible for. */
+export const isHumanInputOrigin = (origin: string | undefined): boolean =>
+  origin === 'human' || origin === 'controller'

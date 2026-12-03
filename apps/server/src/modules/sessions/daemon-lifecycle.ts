@@ -22,6 +22,7 @@ import type { Session, SessionDurableState } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { markConversationBound } from './session-record'
 import type { SessionStateService } from './session-state/service'
+import { activityMs, sameStoredActivity, storedActivityAfter } from './stored-activity'
 
 const log = createLogger('server:sessions')
 
@@ -79,6 +80,8 @@ export interface SessionDaemonLifecyclePorts {
     additionalWrite?: () => Promise<void>,
   ): Promise<void>
   broadcastSessions(): void
+  /** A session's live readings moved: its live topics publish again (POD-7679). */
+  sessionLiveChanged?(sessionId: SessionId): void
   /** The volatile Session-view seam: mutate live, capture once in the
    *  coalesced flush (no synchronous row write). */
   mutateSessionView(sessionId: SessionId, mutate: (session: Session) => void): boolean
@@ -660,7 +663,7 @@ export class SessionDaemonLifecycle {
       prev?.phase !== 'working' &&
       next.phase === 'working' &&
       Date.parse(next.since) > Date.parse(offer.createdAt) &&
-      session.terminal.lastUserInputAtMs > Date.parse(offer.createdAt)
+      activityMs(session.activity.lastHumanInputAt) > Date.parse(offer.createdAt)
     // The status is judged again on the draft, inside this session's write turn: a stop that took
     // the turn first has parked the session, and a state reported for its old process must not
     // land on the parked row or run its reactions (POD-4992).
@@ -734,6 +737,71 @@ export class SessionDaemonLifecycle {
         !isDeepStrictEqual(prev.need, next.need))
     )
       this.ports.onSessionAttention(sessionId)
+  }
+
+  /**
+   * THE DAEMON'S ACTIVITY REPORT (POD-7679; ADR 15 D2, D4, D6), a machine report value set when
+   * the session turns active or quiet, busy or not busy. The server counts no input or output and
+   * runs no timer about a shell: it stores the last report and nothing else.
+   *
+   * - A report for a session that is not `starting` or `live` changes nothing.
+   * - The five facts are written through the session's own write: the flags as reported, each time
+   *   the later of the stored and the reported one (`storedActivityAfter`).
+   * - When `busy` changes, the last-active time moves forward to the latest of the report's times,
+   *   never backwards (a shell's busy edges were its only recency before; `onActivity`).
+   * - The offer is retired when it is older than the report's last human input and the stored
+   *   agent state is `working` since after the offer was made: the rule of the agent state report,
+   *   run again here because an activity value that waited on the machine can be numbered after
+   *   the agent state it belongs to.
+   *
+   * After the commit: the sessions broadcast when `busy` changed, and the session's live topics
+   * publish again (`session.condition` carries busy and the last input).
+   */
+  async reportActivity(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionActivity'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    const sessionId = report.sessionId as SessionId
+    const session = this.sessions.get(sessionId)
+    if (
+      !session ||
+      session.machineId !== machineId ||
+      (session.status !== 'starting' && session.status !== 'live')
+    )
+      return undefined
+    const prev = session.activity
+    const next = storedActivityAfter(prev, report)
+    const busyChanged = next.busy !== prev.busy
+    const offer = session.offer
+    const offerAt = offer ? Date.parse(offer.createdAt) : Number.NaN
+    const state = session.agentState
+    const retireOffer =
+      offer !== undefined &&
+      activityMs(report.lastHumanInputAt) > offerAt &&
+      state?.phase === 'working' &&
+      Date.parse(state.since) > offerAt
+    if (sameStoredActivity(prev, next) && !retireOffer) return undefined
+    const latest = Math.max(
+      activityMs(report.lastInputAt),
+      activityMs(report.lastHumanInputAt),
+      activityMs(report.lastOutputAt),
+    )
+    let stored = false
+    await this.write(session, (draft) => {
+      if (draft.status !== 'starting' && draft.status !== 'live') return
+      draft.activity = next
+      if (busyChanged && latest > Date.parse(draft.lastActiveAt))
+        draft.lastActiveAt = new Date(latest).toISOString()
+      stored = true
+    })
+    if (!stored) return undefined
+    return async () => {
+      if (busyChanged) this.broadcastSessions()
+      this.ports.sessionLiveChanged?.(sessionId)
+      if (retireOffer && session.offer?.createdAt === offer?.createdAt) {
+        await this.clearOffer(sessionId)
+      }
+    }
   }
 
   /** The `sessionTitle` report (POD-7671): the projection applies it. */

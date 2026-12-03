@@ -213,9 +213,7 @@ function harness(
     setRequestedModel: vi.fn(() => options.requestedModelChanged ?? true),
     terminal: {
       controllerId: 'client-1',
-      lastOutputAtMs: 0,
       transcriptItems: () => transcript,
-      recordInputActivity: vi.fn(),
       // POD-1081 added a live last-input attribution call on the real terminal
       // (terminal.ts). This fixture is `as unknown as Session`, so the compiler
       // cannot see the gap — the drift surfaces only as a runtime TypeError on

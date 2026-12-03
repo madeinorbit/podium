@@ -11,8 +11,8 @@ import { describe, expect, it, vi } from 'vitest'
 import type { ClientConn } from '../../gateway/client-registry'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { testClientPrincipal } from '../../test-support/client-principal'
-import { conditionOf } from './live-topics'
 import { Session } from './session'
+import { activityMs, storedLastInputAtMs } from './stored-activity'
 
 const geo: Geometry = { cols: 80, rows: 24 }
 const CREATED = '2026-06-03T00:00:00.000Z'
@@ -25,7 +25,7 @@ function state(phase: AgentRuntimeState['phase'], since: string): AgentRuntimeSt
 
 function makeSession(
   toDaemon = vi.fn(),
-  seed: { outputCount?: number; turnPreviewEnabled?: boolean } = {},
+  seed: { lastOutputAt?: string; turnPreviewEnabled?: boolean } = {},
 ) {
   const session = new Session({
     ownerUserId: firstAdminMemberId(),
@@ -182,37 +182,8 @@ describe('Session', () => {
     })
   })
 
-  it('shell is busy only while a submitted command runs, not on prompt-draw/echo', () => {
-    const s = new Session({
-      ownerUserId: firstAdminMemberId(),
-      sessionId: asSessionId('sh'),
-      durableLabel: 'podium-sh',
-      agentKind: 'shell',
-      cwd: '/w',
-      title: 'w',
-      origin: { kind: 'spawn' },
-      createdAt: '2026-06-03T00:00:00.000Z',
-      geometry: geo,
-      machineId: TEST_MACHINE,
-      toDaemon: vi.fn(),
-    })
-    const a = makeClient('a')
-    s.terminal.attachClient(a) // becomes controller
-    // The shell drawing its prompt (output with no command submitted) is idle.
-    s.terminal.onFrame('cHJvbXB0') // "prompt"
-    expect(conditionOf(s).busy).toBe(false)
-    // A keystroke that isn't Enter (and its echo) also stays idle.
-    s.terminal.handleInput('a', Buffer.from('l').toString('base64'))
-    s.terminal.onFrame('bA==') // echoed "l"
-    expect(conditionOf(s).busy).toBe(false)
-    // Submitting a line (Enter) starts a command → busy, even before output.
-    s.terminal.handleInput('a', Buffer.from('s\r').toString('base64'))
-    expect(conditionOf(s).busy).toBe(true)
-    s.terminal.onFrame('b3V0cHV0') // command output keeps it busy
-    expect(conditionOf(s).busy).toBe(true)
-    // Busy is a live reading (POD-6764), never a record field.
-    expect(s.toMeta()).not.toHaveProperty('busy')
-  })
+  // The shell busy rule moved to the daemon's activity keeper with its test
+  // (apps/daemon/src/session-activity.test.ts, POD-7679); the server stores its report.
 
   it('controller resize is forwarded to the agent; spectator resize is stored only', () => {
     const toDaemon = vi.fn()
@@ -472,7 +443,7 @@ describe('Session', () => {
     ])
   })
 
-  it('coalesces a source batch without losing byte order or activity counts', () => {
+  it('coalesces a source batch without losing byte order', () => {
     const s = makeSession()
     const a = makeClient('a')
     s.terminal.attachClient(a)
@@ -482,7 +453,6 @@ describe('Session', () => {
     expect(frames).toHaveLength(1)
     expect(Buffer.from(frames[0]!.data, 'base64').toString()).toBe('d1d2')
     expect(frames[0]!.seq).toBe(0)
-    expect(s.terminal.outputCount).toBe(2)
   })
 
   it('accepts arbitrary raw bytes as one sequence with source-frame accounting', () => {
@@ -502,9 +472,8 @@ describe('Session', () => {
     expect(frames[0]).toMatchObject({ seq: 0, epoch: 0 })
     if (frames[0]?.type !== 'outputFrame') throw new Error('raw output missing')
     expect(Array.from(Buffer.from(frames[0].data, 'base64'))).toEqual(Array.from(bytes))
-    expect(s.terminal.outputCount).toBe(3)
-    expect(s.terminal.lastOutputAtMs).toBeGreaterThan(0)
-    expect(s.terminal.activityDirty).toBe(true)
+    // The server counts no output and marks nothing to write (POD-7679).
+    expect(s.terminal.activityDirty).toBe(false)
   })
 
   it('fans identical live bytes to binary and legacy clients without attach history', () => {
@@ -577,9 +546,9 @@ describe('Session', () => {
   })
 
   it('reports output a restart inherited, without a cached picture', () => {
-    // The durable counter distinguishes a revived session from one that has
-    // never produced output, even without a picture.
-    const s = makeSession(undefined, { outputCount: 12 })
+    // The daemon's last activity report names a last output (POD-7679): a revived session is
+    // told apart from one that never produced output, even without a picture.
+    const s = makeSession(undefined, { lastOutputAt: '2026-06-03T00:00:01.000Z' })
     const a = makeClient('a')
     s.terminal.attachClient(a)
     expect(a.sent.find((m) => m.type === 'attached')).toMatchObject({ outputSeen: true })
@@ -609,7 +578,6 @@ describe('Session', () => {
     const a = makeClient('a')
     s.terminal.attachClient(a)
     expect(a.sent.filter((m) => m.type === 'outputFrame')).toEqual([])
-    expect(s.terminal.outputCount).toBe(4100)
   })
 
   it('a fresh attach never automatically redraws an idle program', () => {
@@ -907,25 +875,6 @@ describe('Session', () => {
     expect(s.lastActiveAt).toBe(CREATED)
   })
 
-  it('a running shell command advances lastActiveAt (output is its only signal)', () => {
-    const s = new Session({
-      ownerUserId: firstAdminMemberId(),
-      sessionId: asSessionId('sh'),
-      durableLabel: 'podium-sh',
-      agentKind: 'shell',
-      cwd: '/w',
-      title: 'w',
-      origin: { kind: 'spawn' },
-      createdAt: CREATED,
-      geometry: geo,
-      machineId: TEST_MACHINE,
-      toDaemon: vi.fn(),
-    })
-    s.terminal.attachClient(makeClient('a'))
-    s.terminal.handleInput('a', Buffer.from('ls\r').toString('base64'))
-    expect(s.lastActiveAt > CREATED).toBe(true)
-  })
-
   // Agent action offer.
   it('toMeta surfaces offer only when set; clearOffer reports change', () => {
     const s = makeSession()
@@ -1065,14 +1014,13 @@ describe('Session transcript cache (recent-delta window)', () => {
     expect(caught.sent).toEqual([])
   })
 
-  it('handleInput from the controller bumps lastInputAt and marks dirty', () => {
+  it('handleInput from the controller counts nothing on the server (the daemon keeps it)', () => {
     const s = makeSession()
     // First attach makes this client the controller (see attachClient).
     s.terminal.attachClient(makeClient('c'))
-    expect(s.terminal.lastInputAtMs).toBe(0)
     s.terminal.handleInput('c', Buffer.from('x').toString('base64'))
-    expect(s.terminal.lastInputAtMs).toBeGreaterThan(0)
-    expect(s.terminal.activityDirty).toBe(true)
+    expect(s.activity.lastInputAt).toBeNull()
+    expect(s.terminal.activityDirty).toBe(false)
   })
 
   it('markResumed bumps lastResumedAt and marks dirty without touching lastActiveAt', () => {
@@ -1096,7 +1044,7 @@ describe('Session transcript cache (recent-delta window)', () => {
     expect(s.lastActiveAt).toBe('2026-06-01T00:00:00.000Z') // recency untouched
   })
 
-  it('toRow serializes the counters as ISO (null when never set)', () => {
+  it('toRow serializes the times as ISO (null when never set)', () => {
     const s = makeSession()
     expect(s.toRow().lastOutputAt).toBeNull()
     s.markResumed()
@@ -1105,7 +1053,7 @@ describe('Session transcript cache (recent-delta window)', () => {
     expect(Number.isNaN(Date.parse(iso as string))).toBe(false)
   })
 
-  it('seeds counters from SessionInit ISO values', () => {
+  it('seeds the stored activity report from SessionInit', () => {
     const s = new Session({
       ownerUserId: firstAdminMemberId(),
       sessionId: asSessionId('s1'),
@@ -1119,8 +1067,16 @@ describe('Session transcript cache (recent-delta window)', () => {
       machineId: TEST_MACHINE,
       toDaemon: vi.fn(),
       lastInputAt: '2026-06-29T02:00:00.000Z',
+      busy: true,
     })
-    expect(s.terminal.lastInputAtMs).toBe(Date.parse('2026-06-29T02:00:00.000Z'))
+    expect(s.activity).toEqual({
+      lastInputAt: '2026-06-29T02:00:00.000Z',
+      lastHumanInputAt: null,
+      lastOutputAt: null,
+      active: false,
+      busy: true,
+    })
+    expect(s.toRow()).toMatchObject({ lastInputAt: '2026-06-29T02:00:00.000Z', busy: true })
     expect(s.terminal.clearActivityDirty).toBeTypeOf('function')
     s.terminal.clearActivityDirty()
     expect(s.terminal.activityDirty).toBe(false)
@@ -1145,12 +1101,10 @@ describe('Session transcript cache (recent-delta window)', () => {
     })
     // A NaN seed would make Math.max(..., NaN) === NaN and keep the session
     // awake forever; the guard must fall back to 0 instead.
-    expect(s.terminal.lastOutputAtMs).toBe(0)
-    expect(s.terminal.lastInputAtMs).toBe(0)
+    expect(activityMs(s.activity.lastOutputAt)).toBe(0)
+    expect(storedLastInputAtMs(s)).toBe(0)
     expect(s.terminal.lastResumedAtMs).toBe(0)
     // 0 serializes back to null, so a bad value doesn't poison the persisted row.
-    expect(s.toRow().lastOutputAt).toBeNull()
-    expect(s.toRow().lastInputAt).toBeNull()
     expect(s.toRow().lastResumedAt).toBeNull()
   })
 })

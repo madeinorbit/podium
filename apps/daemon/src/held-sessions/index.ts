@@ -77,6 +77,8 @@ export interface HeldSessionsDeps {
   readonly send: (message: DaemonMessage) => void
   /** Finish a session found `parking` at daemon start: end its process, report its end. */
   readonly finishParked?: (sessionId: SessionId) => Promise<void>
+  /** The daemon no longer holds the session: released by a stop, or parked (POD-7679). */
+  readonly gone?: (sessionId: SessionId) => void
   readonly now?: () => number
 }
 
@@ -162,6 +164,7 @@ export class HeldSessions {
   release(sessionId: SessionId): void {
     this.deps.access.endRecovery(sessionId)
     this.guard('release', sessionId, () => this.deps.store.release(sessionId))
+    this.deps.gone?.(sessionId)
   }
 
   /** Whether the daemon holds a row for the session; a row that cannot be read is none. */
@@ -212,6 +215,7 @@ export class HeldSessions {
     if (!report) return false
     this.selfParked.add(sessionId)
     log.info('held session parked', { sessionId, end: report.end.kind })
+    this.deps.gone?.(sessionId)
     return true
   }
 

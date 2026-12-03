@@ -2400,7 +2400,7 @@ export class SessionInbox {
     inputOrigin: ObservationInputOrigin,
     attribution: Attribution,
   ): void {
-    session.terminal.recordInputActivity(this.deps.now(), inputOrigin)
+    // The daemon's activity keeper counts this input as it hands it on (POD-7679).
     // Live last-input attribution for watchers (POD-1081 §2). The durable half
     // of intentional sends remains the queue row, not this field.
     session.terminal.noteInputAttribution(attribution)

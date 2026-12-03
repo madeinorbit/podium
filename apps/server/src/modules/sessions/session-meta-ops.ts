@@ -431,8 +431,9 @@ export class SessionMetaOps {
     // every other send. A raw 'continue\r' typed at a session with no PTY
     // bridge is bytes into nothing answered ok:true. Plain-terminal shells
     // (POD-4278) keep the raw keystroke — they have no driver to call.
+    // The daemon's activity keeper counts the continue as input (POD-7679): a turn it starts, or
+    // the keystroke it hands to a shell.
     if (session.agentKind !== 'shell') {
-      session.terminal.recordInputActivity(this.ports.now(), 'auto_continue')
       const send = this.ports.sendContinue
       if (!send) return { ok: false }
       // The errored turn: the runtime gate's turn epoch when the session has
@@ -445,7 +446,6 @@ export class SessionMetaOps {
       if (result.ok) return { ok: true }
       return { ok: false, ...(result.reason !== undefined ? { reason: result.reason } : {}) }
     }
-    session.terminal.recordInputActivity(this.ports.now(), 'auto_continue')
     // The keystroke waits for the commit of the write it belongs to (POD-6416,
     // ADR 2 D10): `sessions.continue` runs inside the entry point's unit of
     // work, and a rolled-back continue must type nothing. Outside a unit it is
