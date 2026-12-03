@@ -6,15 +6,95 @@
  * `apps/daemon/src/runtime/session-run-command.test.ts`.
  */
 import type { MachineId, SessionId } from '@podium/model'
-import type {
-  ControlMessage,
-  MachineCommandMessage,
-  SessionRunCommandBody,
-  SessionRunCommandResult,
-  SessionStartMaterialMessage,
+import {
+  type ControlMessage,
+  isMachineCommandEnded,
+  type MachineCommandMessage,
+  type SessionRunCommandBody,
+  type SessionRunCommandResult,
+  type SessionStartMaterialMessage,
 } from '@podium/protocol/daemon'
+import { vi } from 'vitest'
+import { cancelMachineCommand, getMachineCommand } from '../modules/machine-commands'
 import type { SessionRegistry } from '../relay'
 import { reportToServer } from './machine-reports'
+
+/**
+ * A process start as the test daemon records it (POD-7758): the `spawn` shape plus what a real
+ * daemon adds from the run itself, the start material's secret and instructions and a first
+ * start's prompt. None of these three is on the `spawn` frame of the wire any more.
+ */
+export type ProcessStartFrame = Extract<ControlMessage, { type: 'spawn' }> & {
+  readonly access?: SessionStartMaterialMessage['access']
+  readonly instructions?: SessionStartMaterialMessage['instructions']
+  readonly initialPrompt?: string
+}
+
+/** The recorded process starts, typed with what the run brought. */
+export const processStarts = (frames: readonly ControlMessage[]): ProcessStartFrame[] =>
+  frames.filter((frame): frame is ProcessStartFrame => frame.type === 'spawn')
+
+/**
+ * The process start a daemon makes of a run (the old `spawn` frame): the setup's start, the
+ * start material's secret and instructions, and a first start's prompt and sign-in harness
+ * (POD-7758).
+ */
+export function processStart(
+  body: SessionRunCommandBody,
+  cwd: string,
+  material: SessionStartMaterialMessage,
+): Record<string, unknown> {
+  const first = body.wish.firstStart
+  return {
+    type: 'spawn',
+    ...body.setup?.spawn,
+    cwd,
+    ...(first?.loginHarness ? { loginHarness: first.loginHarness } : {}),
+    ...(first?.initialPrompt ? { initialPrompt: first.initialPrompt } : {}),
+    ...(material.access ? { access: material.access } : {}),
+    ...(material.instructions?.length ? { instructions: material.instructions } : {}),
+  }
+}
+
+/** The id of a session's first-start run (POD-7758), as the server derives it. */
+export const firstStartRunId = (sessionId: SessionId | string): string =>
+  `session-run:${sessionId}:first-start`
+
+/**
+ * END A NEW SESSION'S FIRST-START RUN the way a real daemon ends it once the session is bound
+ * (POD-7758), for a test that plays the daemon itself (`runSessionRuns: false`) and bound the
+ * session by hand: a handed-over run reports `succeeded`, one never handed over (no mark) is
+ * cancelled. Otherwise its open run stands in front of the next run of the session.
+ */
+export async function endFirstStart(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  frames: readonly ControlMessage[],
+  sessionId: SessionId | string,
+): Promise<void> {
+  const id = firstStartRunId(sessionId)
+  // A hand-over in flight finishes first: a command with a setup was handed over.
+  await pause(20)
+  const command = await getMachineCommand(registry.sessionStore, id)
+  if (!command || isMachineCommandEnded(command.state)) return
+  if (!(command.body as SessionRunCommandBody).setup) {
+    await cancelMachineCommand(registry.sessionStore, id)
+    return
+  }
+  let sent: MachineCommandMessage | undefined
+  for (const deadline = realNow() + 5_000; !sent; await step(registry)) {
+    sent = runCommandsSent(frames, sessionId).find((frame) => frame.id === id)
+    if (!sent && realNow() > deadline)
+      throw new Error(`the first start of ${sessionId} was not sent`)
+  }
+  const body = sent.body as SessionRunCommandBody
+  await reportToServer(registry, machineId, 'machineCommandResult', {
+    epoch: sent.epoch,
+    id,
+    state: 'succeeded',
+    result: { cwd: body.setup?.spawn.cwd },
+  } as never)
+}
 
 /** The `session.run` commands handed to the test daemon, for one session or all. */
 export function runCommandsSent(
@@ -35,13 +115,13 @@ export async function nextRunCommand(
   sessionId: SessionId | string,
   opts: { after?: number; timeoutMs?: number } = {},
 ): Promise<MachineCommandMessage> {
-  const deadline = Date.now() + (opts.timeoutMs ?? 5_000)
+  const deadline = realNow() + (opts.timeoutMs ?? 5_000)
   for (;;) {
     const sent = runCommandsSent(frames, sessionId)
     const next = sent[opts.after ?? 0]
     if (next) return next
-    if (Date.now() > deadline) throw new Error(`no session.run command for ${sessionId}`)
-    await new Promise((resolve) => setTimeout(resolve, 2))
+    if (realNow() > deadline) throw new Error(`no session.run command for ${sessionId}`)
+    await step()
   }
 }
 
@@ -71,6 +151,7 @@ export async function completeRun(
   const body = command.body as SessionRunCommandBody
   const setup = body.setup
   if (!setup) throw new Error('the run command carries no setup')
+  progress.set(command.id, 'handed over')
   const workFolder =
     opts.workFolder ??
     (setup.workFolder
@@ -98,7 +179,7 @@ export async function completeRun(
     sessionId: body.sessionId,
     cwd,
   })
-  const deadline = Date.now() + 5_000
+  const deadline = realNow() + 5_000
   let material: SessionStartMaterialMessage | undefined
   while (!material) {
     material = frames.find(
@@ -106,16 +187,10 @@ export async function completeRun(
         frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
     )
     if (material) break
-    if (Date.now() > deadline) throw new Error('no start material answered')
-    await new Promise((resolve) => setTimeout(resolve, 2))
+    if (realNow() > deadline) throw new Error('no start material answered')
+    await step(registry)
   }
-  const start = {
-    type: 'spawn',
-    ...setup.spawn,
-    cwd,
-    ...(material.access ? { access: material.access } : {}),
-    ...(material.instructions ? { instructions: material.instructions } : {}),
-  }
+  const start = processStart(body, cwd, material)
   const base: SessionRunCommandResult = workFolder ? { workFolder } : {}
   if (!material.ok) {
     await report('failed', { ...base, step: 'start-material' }, material.reason ?? 'refused')
@@ -180,10 +255,28 @@ export function runEverySessionRun(
 
 // A timer vitest's fake timers do not replace: the fixture daemon keeps running under them.
 const realSetTimeout = globalThis.setTimeout
+const realNow = Date.now.bind(Date)
 export const pause = (ms: number) => new Promise<void>((resolve) => realSetTimeout(resolve, ms))
+
+/**
+ * One turn of a wait for the server's own work. A test on fake timers holds what hands a command
+ * over (POD-7758: a create returns before its run reaches the daemon): the `setImmediate` of a
+ * machine nudge, and on SQLite the wake-up poll that carries the nudge at all. With `registry`,
+ * the turn reads the nudges as that poll would; then what is due now runs, and nothing later.
+ */
+async function step(registry?: SessionRegistry): Promise<void> {
+  // `bun test` files import this too: there `vitest` is `bun:test`, whose `vi` may lack these.
+  if (vi.isFakeTimers?.()) {
+    registry?.machineNudges.check()
+    await vi.advanceTimersByTimeAsync?.(0)
+  }
+  await pause(2)
+}
 
 /** The run commands a fixture daemon has started a process for, or ended. */
 const reachedStart = new Set<string>()
+/** How far a fixture daemon got with a run command, for a wait's failure message. */
+const progress = new Map<string, string>()
 
 /**
  * WAIT FOR A RESUME TO REACH ITS START (POD-7680). A resume answers once its `session.run`
@@ -197,16 +290,69 @@ export async function runStarted(
   sessionId: SessionId | string,
   timeoutMs = 5_000,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs
+  const deadline = realNow() + timeoutMs
   for (;;) {
     const open = await registry.sessionStore.machineCommands.openOfKindInPartition(
       `session:${sessionId}`,
       'session.run',
     )
-    if (!open || reachedStart.has(open.id)) return
-    if (Date.now() > deadline) throw new Error(`the run of ${sessionId} did not reach its start`)
-    await pause(2)
+    if (open && reachedStart.has(open.id)) return
+    if (!open) {
+      // A run the server ended before any daemon started it (a refused hand-over) is a wait
+      // that can never be met: say so rather than let the test read an empty frame list.
+      const last = await registry.sessionStore.machineCommands.newestOfKindInPartition(
+        `session:${sessionId}`,
+        'session.run',
+      )
+      if (last && last.state !== 'succeeded' && !progress.has(last.id)) {
+        throw new Error(
+          `the run of ${sessionId} ended ${last.state} before its start: ${last.reason ?? ''}`,
+        )
+      }
+      return
+    }
+    if (realNow() > deadline) {
+      throw new Error(
+        `the run of ${sessionId} did not reach its start (${open.state} on ${open.machineId}, ` +
+          `${progress.get(open.id) ?? 'not handed to a fixture daemon'})`,
+      )
+    }
+    await step(registry)
   }
+}
+
+/**
+ * WAIT FOR EVERY RUN ON A MACHINE TO REACH ITS START: for a test that starts sessions through a
+ * path that does not hand it their ids (an issue start, a mail spawn) and then reads the frames.
+ */
+export async function machineRunsStarted(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  timeoutMs = 5_000,
+): Promise<void> {
+  const deadline = realNow() + timeoutMs
+  for (;;) {
+    const open = await registry.sessionStore.machineCommands.openOfKind(
+      machineId as MachineId,
+      'session.run',
+    )
+    const waiting = open.filter((command) => !reachedStart.has(command.id))
+    if (waiting.length === 0) return
+    if (realNow() > deadline) {
+      throw new Error(`runs did not reach their start: ${waiting.map((c) => c.id).join(', ')}`)
+    }
+    await step(registry)
+  }
+}
+
+/** A create or resume whose run has reached the daemon's process start (POD-7758). */
+export async function started<T extends { readonly sessionId: SessionId | string }>(
+  registry: SessionRegistry,
+  created: Promise<T>,
+): Promise<T> {
+  const result = await created
+  await runStarted(registry, result.sessionId)
+  return result
 }
 
 /**
@@ -219,15 +365,15 @@ export async function runEnded(
   sessionId: SessionId | string,
   timeoutMs = 5_000,
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs
+  const deadline = realNow() + timeoutMs
   for (;;) {
     const open = await registry.sessionStore.machineCommands.openOfKindInPartition(
       `session:${sessionId}`,
       'session.run',
     )
     if (!open) return
-    if (Date.now() > deadline) throw new Error(`the run of ${sessionId} did not end`)
-    await pause(2)
+    if (realNow() > deadline) throw new Error(`the run of ${sessionId} did not end`)
+    await step(registry)
   }
 }
 
@@ -322,6 +468,7 @@ export function runningSessionRuns(
       : undefined
     const cwd = workFolder?.path ?? setup.spawn.cwd
     const base: SessionRunCommandResult = workFolder ? { workFolder } : {}
+    progress.set(command.id, 'start material asked for')
     const requestId = `fixture-material-${++next}`
     const answered = new Promise<SessionStartMaterialMessage>((resolve) =>
       answers.set(requestId, resolve),
@@ -334,6 +481,7 @@ export function runningSessionRuns(
       cwd,
     })
     const material = await answered
+    progress.set(command.id, 'start material answered')
     if (cancelled.has(command.id)) {
       await report(command, 'cancelled', {}, 'cancelled before the start step')
       return
@@ -358,15 +506,9 @@ export function runningSessionRuns(
       else await end('failed', `the session ended before it bound (${frame.type})`)
     }
     watched.set(body.sessionId, watcher)
-    transport({
-      type: 'spawn',
-      ...setup.spawn,
-      cwd,
-      ...(material.access ? { access: material.access } : {}),
-      ...(material.instructions?.length ? { instructions: material.instructions } : {}),
-    } as ControlMessage)
+    transport(processStart(body, cwd, material) as ControlMessage)
     reachedStart.add(command.id)
-    const deadline = Date.now() + 60_000
+    const deadline = realNow() + 60_000
     while (!ended) {
       await pause(20)
       let status: string | undefined
@@ -378,7 +520,7 @@ export function runningSessionRuns(
       if (ended) return
       if (status === 'live') await end('succeeded')
       else if (status !== 'starting') await end('failed', `the session is ${status ?? 'gone'}`)
-      else if (Date.now() > deadline) return
+      else if (realNow() > deadline) return
     }
   }
 
@@ -405,6 +547,7 @@ export function runningSessionRuns(
     } else if (message.type === 'machineCommand' && message.kind === 'session.run') {
       if (seen.has(message.id)) return
       seen.add(message.id)
+      progress.set(message.id, 'handed over')
       void run(message).catch(() => undefined)
     }
   }

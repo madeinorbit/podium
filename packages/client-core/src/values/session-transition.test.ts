@@ -54,4 +54,22 @@ describe('sessionTransition (POD-6399)', () => {
     // Acknowledged, or live: nothing.
     expect(sessionTransition({ ...resuming, observedRevision: 2 }, false)).toBeUndefined()
   })
+
+  it('says a new session waits for its machine while its row is starting and the machine is away (POD-7758)', () => {
+    // A first start has no wish of its own: the row is `starting` from its creation.
+    expect(sessionTransition({ status: 'starting' }, false)).toEqual({
+      kind: 'waiting-for-machine',
+    })
+    // A pending launch painted as a starting row, with its wish to run.
+    expect(
+      sessionTransition({ status: 'starting', desired: 'running', revision: 1 }, false),
+    ).toEqual({ kind: 'waiting-for-machine' })
+    // Connected, or not known: no word of its own, as before.
+    expect(sessionTransition({ status: 'starting' }, true)).toBeUndefined()
+    expect(sessionTransition({ status: 'starting' })).toBeUndefined()
+    // A stop of a starting row is a stop, not a wait.
+    expect(
+      sessionTransition({ status: 'starting', desired: 'stopped', revision: 2 }, false),
+    ).toEqual({ kind: 'stopping' })
+  })
 })

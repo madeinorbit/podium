@@ -59,7 +59,7 @@ describe('AccessField', () => {
 })
 
 describe('messages that carry access', () => {
-  it('a spawn frame carries it, and one without it still parses', () => {
+  it('a spawn frame no longer carries it (POD-7758): the start material does', () => {
     const base = {
       type: 'spawn',
       sessionId: '00000000-0000-4000-8000-000000000001',
@@ -67,8 +67,14 @@ describe('messages that carry access', () => {
       cwd: '/w',
       geometry: { cols: 80, rows: 24 },
     }
-    expect(SpawnMessage.parse({ ...base, access: envAccess }).access).toEqual(envAccess)
-    expect(SpawnMessage.parse(base).access).toBeUndefined()
+    expect(SpawnMessage.parse({ ...base, access: envAccess })).not.toHaveProperty('access')
+    const material = {
+      type: 'sessionStartMaterial',
+      requestId: 'r1',
+      ok: true,
+      access: envAccess,
+    }
+    expect(ControlMessage.parse(material)).toEqual(material)
   })
 
   it('sessionAccessRefresh is a control frame', () => {
@@ -92,8 +98,9 @@ describe('messages that carry access', () => {
       .filter((arm) => arm.keys.includes('access'))
       .map((arm) => arm.type)
       .sort()
-    // Canary: the derivation finds the spawn frame, so an empty list would mean something.
-    expect(withAccess).toContain('spawn')
+    // Canary: the derivation finds the start material, so an empty list would mean something.
+    expect(withAccess).toContain('sessionStartMaterial')
+    expect(withAccess).not.toContain('spawn')
     expect([...ACCESS_CARRYING_CONTROL_TYPES].sort()).toEqual(withAccess)
     for (const type of withAccess) expect(carriesAccess(type)).toBe(true)
     expect(carriesAccess('kill')).toBe(false)
@@ -105,8 +112,10 @@ describe('messages that carry access', () => {
       .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))
       .map((arm) => arm.type)
       .sort()
-    // Canaries: the derivation finds every kind of carrier.
-    expect(withSecret).toContain('spawn')
+    // Canaries: the derivation finds every kind of carrier (a start's secret rides its start
+    // material since POD-7758, not the spawn frame).
+    expect(withSecret).toContain('sessionStartMaterial')
+    expect(withSecret).not.toContain('spawn')
     expect(withSecret).toContain('serverTransferPromoteRequest')
     expect(withSecret).toContain('credentialInstallRequest')
     expect([...SECRET_CARRYING_CONTROL_TYPES].sort()).toEqual(withSecret)

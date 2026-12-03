@@ -28,10 +28,12 @@
 
 import { asMachineId, HarnessAgent, type Inventory, type MachineId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
-import { confirmingRetirement } from './host-daemon'
+import { confirmingRetirement, withSessionRuns } from './host-daemon'
+import { TEST_DAEMON_DATABASE_ID } from './machine-reports'
 
 /**
  * What a fully provisioned machine reports: every harness kind installed and
@@ -66,18 +68,24 @@ export async function attachDaemonWithInventory(
   inventory: Inventory = fixtureInventory(),
   opts: { confirmRetirement?: boolean; caps?: readonly string[]; link?: DaemonLink } = {},
 ): Promise<void> {
+  // A daemon of this build takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
+  // against its repository (`CAP_REPO_ROOT_CHECK`) and runs machine commands: a session's
+  // start is one (POD-7758), and this daemon runs it as `host-daemon`'s does.
+  const caps = opts.caps ?? [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK, CAP_MACHINE_COMMANDS_V1]
+  const commands = caps.includes(CAP_MACHINE_COMMANDS_V1)
+  const running = commands ? withSessionRuns(registry, machineId, transport) : transport
   const peer =
-    opts.confirmRetirement === false
-      ? transport
-      : confirmingRetirement(registry, machineId, transport)
-  // As the socket accept path does: the link first, then the attach. A daemon
-  // of this build takes a session's credential (`CAP_SESSION_ACCESS`) and
-  // checks a root against its repository (`CAP_REPO_ROOT_CHECK`).
+    opts.confirmRetirement === false ? running : confirmingRetirement(registry, machineId, running)
+  // As the socket accept path does: the link first, then the attach.
   registry.daemonLinks.connected(asMachineId(machineId), opts.link ?? IN_PROCESS_DAEMON_LINK, peer)
-  await registry.gateway.attachDaemon(
-    machineId,
-    peer,
-    opts.caps ?? [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK],
-  )
+  await registry.gateway.attachDaemon(machineId, peer, caps)
+  if (commands) {
+    await registry.gateway.routeDaemonFrame(machineId, {
+      type: 'machineCommandsReceived',
+      databaseId: TEST_DAEMON_DATABASE_ID,
+      epoch: 0,
+      mark: 0,
+    })
+  }
   await registry.modules.machines.recordInventory(asMachineId(machineId), inventory)
 }

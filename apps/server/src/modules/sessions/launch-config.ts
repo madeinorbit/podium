@@ -22,7 +22,7 @@ import {
   refuse,
   resolveSessionAccess,
 } from '../credentials/access'
-import { type AttachAccessDeps, attachAccess } from '../credentials/attach-access'
+import { type AttachAccessDeps, attachAccess, checkDelivery } from '../credentials/attach-access'
 import { credentialIdFromLegacy, type LegacyIdDeps } from '../credentials/legacy-ids'
 
 export interface LaunchConfigPorts {
@@ -225,6 +225,48 @@ export class SessionLaunchConfig {
     const lines = harnessAccepts(harness).filter((line) => line.type === type)
     const drivers = lines.length === 1 ? lines[0]?.drivers : undefined
     return drivers?.length === 1 ? drivers[0] : undefined
+  }
+
+  /**
+   * THE CREDENTIAL A NEW SESSION RUNS ON, BY NAME (POD-7758): `credentialId` resolved for the
+   * owner, the harness, the driver and this machine, with every refusal {@link access} has
+   * before it reads the secret, except `machine-offline`: a start for an offline machine waits
+   * for it (`checkDelivery`). The secret is not read: the daemon asks for it when it starts the
+   * process. A shell gets no credential and no check.
+   */
+  async named(i: {
+    harness: AgentKind
+    driverId?: string
+    credentialId: CredentialId | null
+    owner: UserId
+    machineId: MachineId
+    sessionId?: SessionId
+  }): Promise<{ ok: true; credentialId: CredentialId | null } | AccessRefused> {
+    if (i.harness === 'shell') return { ok: true, credentialId: null }
+    const plan = await resolveSessionAccess(this.ports.store, {
+      harness: i.harness,
+      ...(i.driverId !== undefined ? { driverId: i.driverId } : {}),
+      credentialId: i.credentialId,
+      actingUserId: i.owner,
+      machineId: i.machineId,
+      ...(i.sessionId ? { sessionId: i.sessionId } : {}),
+    })
+    if (!plan.ok) return plan
+    const delivery = await checkDelivery(
+      {
+        store: this.ports.store,
+        daemonSupports: this.ports.daemonSupports,
+        daemonLinkKind: this.ports.daemonLinkKind,
+      },
+      plan,
+      {
+        machineId: i.machineId,
+        actingUserId: i.owner,
+        ...(i.sessionId ? { sessionId: i.sessionId } : {}),
+      },
+    )
+    if (!delivery.ok) return delivery
+    return { ok: true, credentialId: plan.credentialId }
   }
 
   /**

@@ -7,7 +7,8 @@
  *  - `input`: the schema of its input, applied when the record is created;
  *  - `target`: the live permission check on what it acts on (ADR 12 D2 step 4),
  *    the same for create, cancel and dismiss;
- *  - `deadlineMs`: how long a record may wait to start before it expires unrun;
+ *  - `deadlineMs`: how long a record may wait to start before it expires unrun,
+ *    or `null`: it waits until it can start (POD-7758);
  *  - `publish`: what of the input the feed carries (default: all of it);
  *  - `run`: the work, once the record is claimed (`running`);
  *  - `recover`: after a crash mid-run, check the world and say what happened.
@@ -109,8 +110,11 @@ export interface EffectExecutor<In = unknown> {
     target: EffectTarget,
     principal: CommandPrincipal,
   ): Promise<SyncSubmitRefusal | undefined>
-  /** How long a record may wait to start. */
-  readonly deadlineMs: number
+  /**
+   * How long a record may wait to start. `null`: no deadline, the record waits pending until it
+   * can start, however long that is (a start for a machine that is offline, POD-7758).
+   */
+  readonly deadlineMs: number | null
   /**
    * What the feed carries of the input. Default: the input as given. Called
    * with the STORED input, which the create parsed with {@link input}; a rule
@@ -121,7 +125,7 @@ export interface EffectExecutor<In = unknown> {
   /**
    * Whether the record can start NOW, asked before the claim (POD-6398). False
    * leaves it `pending` and untouched (no attempt counted): the sweep asks
-   * again, a `poke` asks at once, and its deadline still expires it unrun. For
+   * again, a `poke` asks at once, and its deadline (if it has one) still expires it unrun. For
    * work that needs something only the world can supply, such as a machine
    * whose daemon is attached. Absent: always ready.
    */
@@ -135,6 +139,11 @@ export interface EffectExecutor<In = unknown> {
   recover?(ctx: EffectRunContext<In>): Promise<EffectOutcome>
 }
 
+/** When a record created at `now` expires unrun: `undefined` for a kind with no deadline. */
+export function effectDeadlineAt(now: number, deadlineMs: number | null): number | undefined {
+  return deadlineMs === null ? undefined : now + deadlineMs
+}
+
 export class EffectExecutorRegistry {
   private readonly executors = new Map<string, EffectExecutor>()
 
@@ -142,8 +151,8 @@ export class EffectExecutorRegistry {
     if (this.executors.has(executor.kind)) {
       throw new Error(`effects: ${executor.kind} is registered twice`)
     }
-    if (!(executor.deadlineMs > 0)) {
-      throw new Error(`effects: ${executor.kind} needs a positive deadline`)
+    if (executor.deadlineMs !== null && !(executor.deadlineMs > 0)) {
+      throw new Error(`effects: ${executor.kind} needs a positive deadline or none`)
     }
     this.executors.set(executor.kind, executor as unknown as EffectExecutor)
   }

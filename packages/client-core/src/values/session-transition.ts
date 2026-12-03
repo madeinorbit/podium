@@ -18,7 +18,8 @@ import type { SessionMeta } from '@podium/model'
 
 export type SessionTransition =
   | { readonly kind: 'starting' | 'stopping' | 'hibernating' }
-  /** A resume is saved and waits for its machine to connect (POD-7680): no time limit. */
+  /** A start or a resume is saved and waits for its machine to connect (POD-7680, POD-7758):
+   *  no time limit. */
   | { readonly kind: 'waiting-for-machine' }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
   | {
@@ -42,12 +43,21 @@ const ON_ITS_WAY = {
 /**
  * Undefined when nothing is in flight and nothing was refused. `machineOnline` is whether the
  * session's machine is connected; unknown (undefined) reads as connected. A resume for a machine
- * that is not is saved and waits for it (POD-7680), so it says so instead of "Starting…".
+ * that is not is saved and waits for it (POD-7680), so it says so instead of "Starting…". So
+ * does a new session's first start (POD-7758): its row is `starting` from its creation, with no
+ * wish of its own, and a start not yet placed is painted as such a row.
  */
 export function sessionTransition(
   session: TransitionFields | undefined,
   machineOnline?: boolean,
 ): SessionTransition | undefined {
+  if (
+    session?.status === 'starting' &&
+    machineOnline === false &&
+    (session.desired === undefined || session.desired === 'running')
+  ) {
+    return { kind: 'waiting-for-machine' }
+  }
   if (session?.desired === undefined) return undefined
   if (session.desired === 'running' && session.status === 'live') return undefined
   const revision = session.revision ?? 1

@@ -19,13 +19,31 @@
  * instructions, the NAME of the credential, the work-folder plan and the conversation plan. A
  * command that waited days for an offline machine so starts with today's data.
  *
+ * A FIRST START IS THE SAME COMMAND (POD-7758 part B): the server writes the new row and its run
+ * in one transaction, and the wish says it is a first start (`wish.firstStart`): the binding
+ * authored at birth, the launch selection, a sign-in pane's harness and home, the resume
+ * reference of a session made for a conversation no row held, and a first prompt the agent takes
+ * as a program argument. Its setup has no work-folder plan (the place was decided before the
+ * row existed) and no former status (the row was `starting` from its creation).
+ *
  * The partition is the session (`session:<id>`), as `session.interrupt` spells it.
  */
-import { IssueIdField, SessionIdField } from '@podium/model'
+import {
+  CredentialIdField,
+  HarnessAgent,
+  IssueIdField,
+  ResumeRef,
+  SessionIdField,
+} from '@podium/model'
 import { z } from 'zod'
 import { ConversationPlacement, ConversationPrepareRequestMessage } from './conversation'
 import { AccessField } from './session-access'
-import { AgentInstruction, SessionBindingAdoptLaunchInstruction, SpawnMessage } from './terminal'
+import {
+  AgentInstruction,
+  SessionBindingAdoptLaunchInstruction,
+  SessionBindingSpawnInstruction,
+  SpawnMessage,
+} from './terminal'
 
 /** Why a run was asked for: the session's end handler acts on it. */
 export const SESSION_RUN_ORIGINS = [
@@ -36,11 +54,53 @@ export const SESSION_RUN_ORIGINS = [
   /** A direct request: a resume by conversation reference, a send that chose a model, a
    *  handoff, the credential switch. */
   'request',
+  /** The first start of a new session (POD-7758): `wish.firstStart` says what it starts. */
+  'first-start',
 ] as const
 export type SessionRunOrigin = (typeof SESSION_RUN_ORIGINS)[number]
 
 const Text = z.string().min(1).max(4096)
 const PathText = z.string().min(1).max(4096)
+
+/**
+ * THE LONGEST FIRST PROMPT A WISH CARRIES, in bytes of its JSON text (POD-7758, measured against
+ * the largest setup of part A: wish plus setup stays below 48 KB of the 64 KB a command may
+ * carry). A longer first prompt is recorded and queued as a message, as a prompt with files is.
+ */
+export const FIRST_START_PROMPT_MAX_BYTES = 16 * 1024
+
+/**
+ * What a first start starts (POD-7758), fixed when the row and its command are written. The
+ * secret and the instructions are not here: they come by the start material, from the row.
+ */
+export const SessionRunFirstStart = z.object({
+  /** The binding authored at the session's birth (never a relaunch). */
+  binding: SessionBindingSpawnInstruction,
+  /** The launch selection: model and effort, and the owner's model defaults of that moment. */
+  model: z.string().min(1).max(256).optional(),
+  effort: z.string().min(1).max(64).optional(),
+  subagentModel: z.string().min(1).max(256).optional(),
+  seedCliTheme: z.boolean().optional(),
+  /** The driver the start asked for, or the one its credential requires. */
+  requestedDriverId: z.string().min(1).max(256).optional(),
+  /** A sign-in pane: the harness whose login it runs. */
+  loginHarness: HarnessAgent.optional(),
+  /** A sign-in pane's home: the credential it is for and the daemon's home id. No secret. */
+  loginHome: z
+    .object({ credentialId: CredentialIdField, homeId: z.string().min(1).max(256) })
+    .optional(),
+  /** A session made for a conversation no row held (a resume by conversation reference). */
+  resume: ResumeRef.optional(),
+  /**
+   * The first prompt, when the agent takes it as a program argument and its JSON text is at most
+   * {@link FIRST_START_PROMPT_MAX_BYTES}. Checked by the server, which knows the limit's reason;
+   * the schema bounds only the body as a whole.
+   */
+  initialPrompt: z.string().min(1).optional(),
+  /** The workflow revision whose instructions the session starts with (not on the row). */
+  workflowRevisionId: z.string().min(1).max(256).optional(),
+})
+export type SessionRunFirstStart = z.infer<typeof SessionRunFirstStart>
 
 /** The part of the body fixed when the command is created. */
 export const SessionRunWish = z.object({
@@ -53,19 +113,18 @@ export const SessionRunWish = z.object({
   model: z.string().min(1).max(256).optional(),
   effort: z.string().min(1).max(64).optional(),
   forceUnknownModel: z.boolean().optional(),
+  /** A first start (POD-7758): the new row's start. */
+  firstStart: SessionRunFirstStart.optional(),
 })
 export type SessionRunWish = z.infer<typeof SessionRunWish>
 
 /**
- * The process start, as today's `spawn` frame carries it, without the secret (`access`), the
- * instructions, the first prompt and a login pane's fields: a resume has none of those, and the
- * secret and the instructions come by the server call at process start.
+ * The process start, as the old `spawn` frame carried it, without a login pane's harness and the
+ * environment: the secret and the instructions come by the server call at process start, and a
+ * first start's prompt and sign-in fields are its wish's.
  */
 export const SessionRunSpawn = SpawnMessage.omit({
   type: true,
-  access: true,
-  instructions: true,
-  initialPrompt: true,
   env: true,
   loginHarness: true,
 })
@@ -116,8 +175,11 @@ export const SessionRunSetup = z.object({
   credential: SessionRunCredential,
   workFolder: SessionRunWorkFolderPlan.optional(),
   conversation: SessionRunConversationPlan.optional(),
-  /** The status the row had before the hand-over made it `starting`. */
-  priorStatus: z.enum(['hibernated', 'exited', 'live', 'starting']),
+  /**
+   * The status the row had before the hand-over made it `starting`. Absent for a first start:
+   * the row was `starting` from its creation, and the hand-over writes no status.
+   */
+  priorStatus: z.enum(['hibernated', 'exited', 'live', 'starting']).optional(),
   /**
    * The row was not parked at the hand-over (another start was on its way, or the process ran):
    * the row was not written and nothing is fenced. The daemon starts nothing; it reports the
@@ -194,7 +256,8 @@ export type SessionStartMaterialRequestMessage = z.infer<typeof SessionStartMate
 
 /**
  * server → daemon: the answer. `ok: false` with the server's reason ends the command `failed`.
- * Carries the session's secret: listed in `ACCESS_CARRYING_CONTROL_TYPES`, never logged.
+ * Carries the session's secret: listed in `ACCESS_CARRYING_CONTROL_TYPES`, never logged. For a
+ * first start of a sign-in pane, `access` names the home its login goes into and no secret.
  */
 export const SessionStartMaterialMessage = z.object({
   type: z.literal('sessionStartMaterial'),

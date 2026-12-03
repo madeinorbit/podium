@@ -16,6 +16,11 @@
  *      started again, and the result says `already`;
  *   e. the wait for the session's bind or its end.
  *
+ * A FIRST START (POD-7758) is the same command: its setup has no work-folder plan, and a
+ * conversation plan only for a session made for a conversation no row held, so it goes straight
+ * to the start material and the process start, which adds the wish's first prompt and a sign-in
+ * pane's harness.
+ *
  * A cancel before the process start ends the command `cancelled`; after it, the start's outcome
  * is reported (the newer wish acts on the session the start leaves).
  *
@@ -27,7 +32,6 @@ import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import type { RepoOp } from '@podium/protocol'
 import {
-  type ControlMessage,
   type SessionEnd,
   SessionRunCommandBody,
   type SessionRunCommandResult,
@@ -43,10 +47,9 @@ import type {
   CommandRunContext,
   CommandRunOutcome,
 } from '../machine-commands/kinds'
+import type { SpawnControl } from '../session-observers'
 
 const log = createLogger('daemon:session-run')
-
-type SpawnControl = Extract<ControlMessage, { type: 'spawn' }>
 
 export interface SessionRunCommandDeps {
   /** The session's held row, when this daemon holds it. */
@@ -68,7 +71,7 @@ export interface SessionRunCommandDeps {
     request: { commandId: string; sessionId: SessionId; cwd: string },
     signal: AbortSignal,
   ): Promise<SessionStartMaterialMessage>
-  /** Start the session's process: what a `spawn` frame did (hold, then launch). */
+  /** Start the session's process: hold it, then launch. */
   start(msg: SpawnControl): void
 }
 
@@ -317,13 +320,16 @@ export async function runSessionRun(
   const again = deps.holding(sessionId)
   if (again) return await alreadyHeld(deps, sessionId, again)
   const outcome = nextOutcome(deps, sessionId, false)
+  const first = body.wish.firstStart
   deps.start({
     type: 'spawn',
     ...setup.spawn,
     cwd,
+    ...(first?.loginHarness ? { loginHarness: first.loginHarness } : {}),
+    ...(first?.initialPrompt ? { initialPrompt: first.initialPrompt } : {}),
     ...(material.access ? { access: material.access } : {}),
     ...(material.instructions?.length ? { instructions: material.instructions } : {}),
-  } as SpawnControl)
+  })
   // e. BOUND OR FAILED
   return outcomeOf((await outcome) ?? { kind: 'released' }, result)
 }

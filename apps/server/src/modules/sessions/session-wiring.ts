@@ -484,7 +484,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     repository: bag.repository,
     state: bag.state,
     launchConfig: bag.launchConfig,
-    observerIdentity: bag.observerIdentity,
     durableLabelFor: (sessionId) => bag.deps.durableLabelFor(sessionId),
     hasSession: async (sessionId) =>
       bag.sessions.has(sessionId) ||
@@ -507,7 +506,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // POD-6288); issue grants decide nothing.
     mayJoinIssue: async (issueId, userId) =>
       (await bag.deps.issueAccess.has(issueId)) && (await store.users.roleOf(userId)) !== undefined,
-    instructionsForStart: (i) => bag.deps.instructionsForStart(i),
     ...(bag.deps.agentLaunch ? { agentLaunch: bag.deps.agentLaunch } : {}),
     ...(bag.deps.draftForStart ? { draftForStart: bag.deps.draftForStart } : {}),
     ...(bag.deps.discardUnlaunchedDraft

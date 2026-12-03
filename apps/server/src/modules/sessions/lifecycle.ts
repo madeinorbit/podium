@@ -857,6 +857,13 @@ export class SessionLifecycle {
     return (await this.store.sessions.getSession(sessionId)) !== undefined
   }
   /**
+   * A first start's run ended before the daemon held the session (POD-7758): the row ends as a
+   * failed start, as a `start-failed` report ends it. The caller holds the session resident.
+   */
+  async startFailed(sessionId: SessionId, reason: string): Promise<void> {
+    await this.daemonLifecycle.applySpawnFailed(sessionId, reason)
+  }
+  /**
    * A session's lifecycle as its ROW holds it (POD-6356), what the lifecycle
    * controller and the generic edit's revision check decide on. A deleted
    * session has none.

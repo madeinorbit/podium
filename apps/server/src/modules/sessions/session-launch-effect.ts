@@ -12,12 +12,14 @@
  * and how it ended; the session row is born under that id when it succeeds.
  *
  *  - READY: only while a daemon can take it (its machine, or any machine for
- *    an implicit placement). Not ready leaves it pending; the machine's attach
- *    pokes it, the sweep asks again, and the 24-hour deadline expires it unrun
- *    ("machine was offline", as the effect's `expired`).
+ *    an implicit placement), because placing the session talks to the daemon.
+ *    Not ready leaves it pending; the machine's attach pokes it and the sweep
+ *    asks again. It has NO deadline (POD-7758): a start for an offline machine
+ *    waits for it, however long, and the devices show it waiting for the
+ *    machine.
  *  - RUN: once per id. A session row already under the target id means an
- *    earlier run got as far as the spawn (the row is persisted before the
- *    spawn frame is sent), so it succeeds without starting anything. Otherwise
+ *    earlier run got as far as the start (the row is written together with its
+ *    run command, POD-7758), so it succeeds without starting anything. Otherwise
  *    the writer is checked again, NOW: an active account, its current role, and
  *    machine `use` on an explicit placement (narrowed by the writing agent's
  *    delegation). Then `sessions.create`'s own code runs under that principal
@@ -85,9 +87,6 @@ export {
   SESSION_LAUNCH_KIND,
   SESSION_LAUNCH_WAIT_MS,
 } from './launch-submit'
-
-/** A launch whose machine has not attached for this long expires unrun. */
-export const SESSION_LAUNCH_DEADLINE_MS = 24 * 60 * 60 * 1000
 
 /**
  * The launch input: `sessions.create`'s own schema, without the id (the
@@ -324,7 +323,8 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): {
     // Its parsed form is the input type; zod's input form differs only by the
     // branded ids it brands while parsing.
     input: SessionLaunchInput as unknown as z.ZodType<SessionLaunchInput>,
-    deadlineMs: SESSION_LAUNCH_DEADLINE_MS,
+    // No deadline (POD-7758): a launch waits for its machine, however long.
+    deadlineMs: null,
     /**
      * A NEW session id, or one this caller may already command (a create that
      * names a session that exists does nothing). The creator always sees their

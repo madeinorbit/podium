@@ -1,5 +1,6 @@
 import { asSessionId } from '@podium/model'
 import { expect, it } from 'vitest'
+import { SessionStartMaterialMessage } from './session-run'
 import { ReattachMessage, SpawnMessage } from './terminal'
 
 const base = {
@@ -23,25 +24,29 @@ it('rejects a non-string env value', () => {
   expect(SpawnMessage.safeParse({ ...base, env: { A: 1 } }).success).toBe(false)
 })
 
-it('accepts attributed machine instructions separately from the initial prompt', () => {
+it('carries no first prompt and no instructions (POD-7758): a run command brings them', () => {
   const parsed = SpawnMessage.parse({
     ...base,
     initialPrompt: 'human task',
     instructions: [{ source: 'podium:workflow', content: 'hidden workflow context' }],
   })
-  expect(parsed.initialPrompt).toBe('human task')
-  expect(parsed.instructions).toEqual([
-    { source: 'podium:workflow', content: 'hidden workflow context' },
-  ])
+  expect(parsed).not.toHaveProperty('initialPrompt')
+  expect(parsed).not.toHaveProperty('instructions')
 })
 
-it('rejects blank instruction sources or content', () => {
+it('the start material refuses blank instruction sources or content', () => {
+  const material = { type: 'sessionStartMaterial' as const, requestId: 'r1', ok: true }
   expect(
-    SpawnMessage.safeParse({ ...base, instructions: [{ source: '', content: 'rules' }] }).success,
+    SessionStartMaterialMessage.safeParse({
+      ...material,
+      instructions: [{ source: '', content: 'rules' }],
+    }).success,
   ).toBe(false)
   expect(
-    SpawnMessage.safeParse({ ...base, instructions: [{ source: 'workflow', content: '' }] })
-      .success,
+    SessionStartMaterialMessage.safeParse({
+      ...material,
+      instructions: [{ source: 'workflow', content: '' }],
+    }).success,
   ).toBe(false)
 })
 

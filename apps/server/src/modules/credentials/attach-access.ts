@@ -144,6 +144,47 @@ export async function attachAccess(
   }
 }
 
+/**
+ * THE CHECKS OF {@link attachAccess}, WITHOUT OPENING THE SECRET (POD-7758): a new session's
+ * start is decided when its row is written, and its secret is read only when the daemon starts
+ * the process (the start material, which runs `attachAccess` again). A daemon connected now that
+ * is too old or on a plain link refuses the start at once, as `attachAccess` would; a machine
+ * with no daemon connected is no refusal here (the start waits for it). A stored secret the
+ * vault could not open, or none at all, refuses as the read would. Nothing is recorded for a
+ * start that passes: `deliver` is the delivery's own event.
+ */
+export async function checkDelivery(
+  deps: Pick<AttachAccessDeps, 'store' | 'daemonSupports' | 'daemonLinkKind'>,
+  plan: SessionAccess,
+  to: AttachTarget,
+): Promise<{ ok: true } | AccessRefused> {
+  if (!plan.ok) return plan
+  const credentialId = plan.credentialId
+  if (credentialId === null) return { ok: true }
+  const { delivery } = plan
+  const context = {
+    credentialId,
+    actingUserId: to.actingUserId,
+    machineId: to.machineId,
+    ...(to.sessionId ? { sessionId: to.sessionId } : {}),
+  }
+  const link = await deps.daemonLinkKind(to.machineId)
+  const needsCap = delivery.kind === 'env' || delivery.homeId !== DEFAULT_HOME
+  if (link !== undefined && needsCap && !deps.daemonSupports(to.machineId, CAP_SESSION_ACCESS)) {
+    return await refuse(deps.store, 'daemon-too-old', context)
+  }
+  if (delivery.kind === 'home') return { ok: true }
+  if (link === 'plain') return await refuse(deps.store, 'connection-not-encrypted', context)
+  const type = (await deps.store.credentials.get(credentialId))?.type
+  if (type !== undefined && CREDENTIAL_TYPES[type as CredentialTypeId]?.renewal === 'podium') {
+    return { ok: true }
+  }
+  const latest = await deps.store.credentials.latestSecret(credentialId)
+  if (!latest) return await refuse(deps.store, SECRET_REFUSAL['no-secret'], context)
+  if (!latest.openable) return await refuse(deps.store, SECRET_REFUSAL['needs-attention'], context)
+  return { ok: true }
+}
+
 /** The refusal an issuer's error carries (`CredentialRefusal`), if it is one. */
 function refusalOf(error: unknown): AccessRefusal | undefined {
   if (!(error instanceof Error) || !('refusal' in error)) return undefined

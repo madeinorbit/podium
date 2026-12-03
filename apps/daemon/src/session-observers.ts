@@ -45,6 +45,8 @@ import { createLogger } from '@podium/logger'
 import { type AgentKind, CLAUDE_CODE_HARNESS_KIND, type SessionId } from '@podium/model'
 import type { DurableAttachment, ScreenReader } from '@podium/process/screen'
 import type {
+  AccessField,
+  AgentInstruction,
   AgentObservation,
   AgentObservationAck,
   ObservationInputOrigin,
@@ -80,7 +82,17 @@ export type ObserverReport =
   | ({ type: 'sessionObserverIdentity' } & MachineReportBody<'sessionObserverIdentity'>)
   | ({ type: 'sessionProviderRebound' } & MachineReportBody<'sessionProviderRebound'>)
 
-export type SpawnControl = Extract<ControlMessage, { type: 'spawn' }>
+/**
+ * A SESSION'S PROCESS START, as the daemon's start code takes it: the fields of a `spawn` frame
+ * (the headless establish is the last sender of one), and what a `session.run` command adds
+ * when it starts the process (POD-7758): the secret and the instructions of its start material,
+ * and a first start's prompt. Those three never travel in a `spawn` frame.
+ */
+export type SpawnControl = Extract<ControlMessage, { type: 'spawn' }> & {
+  access?: AccessField
+  instructions?: AgentInstruction[]
+  initialPrompt?: string
+}
 export type ReattachControl = Extract<ControlMessage, { type: 'reattach' }>
 
 export interface SessionObserverInit {

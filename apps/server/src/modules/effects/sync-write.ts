@@ -30,7 +30,7 @@ import { attributionOf, onBehalfOfUser } from '../../command-principal'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
 import { SyncWriteRefused } from '../sync-write/entry'
 import type { SyncTargetContext, SyncWriteRegistry, SyncWriteTarget } from '../sync-write/registry'
-import type { EffectExecutorRegistry } from './registry'
+import { type EffectExecutorRegistry, effectDeadlineAt } from './registry'
 
 export type EffectCommandRepository = Pick<
   EffectsRepository,
@@ -106,7 +106,7 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
             kind: input.kind,
             target: input.target,
             input: parsed.data,
-            deadlineAt: now + (input.deadlineMs ?? executor.deadlineMs),
+            deadlineAt: effectDeadlineAt(now, input.deadlineMs ?? executor.deadlineMs),
             createdBy: onBehalfOfUser(ctx.principal),
             actor: attributionOf(ctx.principal).actor,
           },

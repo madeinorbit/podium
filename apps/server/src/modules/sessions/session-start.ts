@@ -5,32 +5,40 @@ import { TRPCError } from '@trpc/server'
  * STARTING A SESSION (POD-1396, from POD-1385's god-object audit).
  *
  * Two entry points and one job: turn a request for a session into a live
- * `Session` object and the daemon frame that starts it.
+ * `Session` object and the machine command that starts it.
  *
  *   create()  resolves the REQUEST — harness, model validity, curated name,
  *             issue attachment, owner, machine — then calls spawn().
- *   spawn()   mints the session, persists it, fences its observation lease and
- *             sends the daemon its `spawn` frame.
+ *   spawn()   mints the session and writes its row together with its first
+ *             start: a `session.run` machine command (POD-7758), which the
+ *             daemon runs like a resume, also after the link dropped and for a
+ *             machine that is offline now.
  *
  * They are one module rather than two because `create` is `spawn` plus the
  * resolution that precedes it: splitting them puts a call across a boundary and
  * leaves `spawn` — which is not independently meaningful — alone on one side.
  *
- * `spawn` is public because it has a SECOND caller: the resume path re-spawns a
- * parked session with an already-resolved request, and must not re-run
+ * `spawn` is public because it has a SECOND caller: a resume by conversation
+ * reference that finds no row makes a new session for that conversation
+ * (`mintResumed`), with an already-resolved request, and must not re-run
  * resolution.
  *
  * ---------------------------------------------------------------------------
- * ORDER INSIDE spawn IS A CONTRACT
+ * spawn WRITES THE ROW AND THE COMMAND TOGETHER (POD-7758)
  * ---------------------------------------------------------------------------
  *
- * mint → register → allocate the permanent ref → persist → FENCE → send.
+ * mint → register → allocate the permanent ref, write the row and create its
+ * run command, in ONE commit.
  *
- * The fence must happen BEFORE the daemon frame is sent, because the frame
- * carries the lease generation it just allocated; sending first would tell the
- * daemon to observe under a generation that does not exist yet. The ref
- * allocation rides the same persist as the row (`additionalWrite`) so a session
- * cannot exist durably without its ref.
+ * The ref and the command ride the same persist as the row (`additionalWrite`),
+ * so a session cannot exist durably without its ref, and a new row cannot exist
+ * without the command that starts it, nor the command without its row. The
+ * command's id is derived from the session id: a second attempt creates no
+ * second command. Nothing is sent here: the command module hands the command to
+ * the daemon, and the hand-over (`SessionRun.prepare`) fences the observation
+ * lease and adds the setup of that moment. The secret and the instructions are
+ * the daemon's server call at process start; the credential is only CHOSEN
+ * here, by name, so a credential the owner may not use still creates no row.
  *
  * ---------------------------------------------------------------------------
  * WHAT THIS MODULE DOES NOT DECIDE
@@ -60,12 +68,15 @@ import {
   terminalRuntimeDriver,
   type UserId,
 } from '@podium/model'
-import type {
-  AgentInstruction,
-  DaemonPtyInputBatch,
-  SessionBindingSpawnInstruction,
-} from '@podium/protocol'
-import type { ControlMessage, RuntimeAttachmentRef } from '@podium/protocol/daemon'
+import type { DaemonPtyInputBatch, SessionBindingSpawnInstruction } from '@podium/protocol'
+import {
+  type ControlMessage,
+  FIRST_START_PROMPT_MAX_BYTES,
+  jsonByteLength,
+  type RuntimeAttachmentRef,
+  type SessionRunCommandBody,
+  type SessionRunFirstStart,
+} from '@podium/protocol/daemon'
 import { resolveRole } from '@podium/runtime'
 import { harnessSupportsEffort, harnessSupportsInitialPrompt } from '../../harness-manifest'
 import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../model-validation'
@@ -73,14 +84,15 @@ import { soleMemberFor } from '../../sole-member'
 import type { SessionStore } from '../../store'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
 import { cancelWorktreeFrees } from '../issues/worktree-free-command'
+import { createMachineCommand } from '../machine-commands'
 import type { MachineUseResolver } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
 import { authorSpawnBinding } from './binding-mint'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
 import { normalizeAgentName } from './naming'
-import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRepository } from './repository'
+import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { DEFAULT_GEOMETRY } from './session-shared'
@@ -127,7 +139,6 @@ export interface SessionStartPorts {
   writer: SessionWriter
   state: SessionStateService
   launchConfig: SessionLaunchConfig
-  observerIdentity: SessionObserverIdentity
   durableLabelFor(sessionId: SessionId): string | Promise<string>
   /** Narrow session-registry access. Deliberately not the raw Map: this module
    *  needs exactly these three operations, and widening the shared map's reach
@@ -149,7 +160,7 @@ export interface SessionStartPorts {
     agentKind: AgentKind
     ownerUserId: UserId
   }): void
-  /** Awaited for a frame that carries a secret: its link is judged at the send. */
+  /** The live session's route to its daemon (its later frames: input, resize, stop). */
   toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
   toPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): void
   broadcastSessions(): void
@@ -180,14 +191,6 @@ export interface SessionStartPorts {
     userId: UserId,
     via: 'start' | 'agent',
   ): Promise<void>
-  instructionsForStart(input: {
-    sessionId: SessionId
-    cwd: string
-    agentKind: AgentKind
-    issueId?: IssueId
-    workflowRevisionId?: string
-    agentProfileId?: string
-  }): Promise<{ instructions: AgentInstruction[]; commit(): Promise<void> }>
   /** The agent-profile launch resolver (POD-6107). Absent = profiles ignored. */
   agentLaunch?(input: { profileId: string; fields: AgentSetupFields; cwd: string }): Promise<{
     profile: { id: string; name: string } | null
@@ -487,22 +490,21 @@ export class SessionStart {
     if (task?.draft) onDraft(task.issueId)
     const issueId = input.issueId ?? task?.issueId
     const sessionId = input.sessionId ?? asSessionId(randomUUID())
-    const preparedInstructions = await this.ports.instructionsForStart({
-      sessionId,
-      cwd: input.cwd,
-      agentKind,
-      ...(issueId ? { issueId } : {}),
-      ...(input.workflowRevisionId ? { workflowRevisionId: input.workflowRevisionId } : {}),
-      ...(agentProfileId ? { agentProfileId } : {}),
-    })
+    // The instructions are prepared when the process starts (the run's start material,
+    // POD-7758), from the row and the wish's workflow revision.
     const taskPrompt = input.initialPrompt?.trim() ? input.initialPrompt.trim() : undefined
     const initialAttachments = input.initialAttachments?.length
       ? input.initialAttachments
       : undefined
     // Argv carries text alone: a prompt with files is queued, where its row
-    // stages them on the agent's machine at delivery (POD-2148).
+    // stages them on the agent's machine at delivery (POD-2148). So is a long
+    // one: the argv prompt rides the run command's wish, which is bounded
+    // (POD-7758).
     const useArgv =
-      taskPrompt !== undefined && !initialAttachments && harnessSupportsInitialPrompt(agentKind)
+      taskPrompt !== undefined &&
+      !initialAttachments &&
+      harnessSupportsInitialPrompt(agentKind) &&
+      jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
     // inline at the `binding:` key below; hoisting it is what lets the durable
     // attribution pair and the daemon binding come from THE SAME identity rather
@@ -527,9 +529,7 @@ export class SessionStart {
       machineId,
       bindingMachineAccess: input.use?.(machineId) === 'denied' ? 'denied' : 'allowed',
       ...(useArgv ? { initialPrompt: taskPrompt } : {}),
-      ...(preparedInstructions.instructions.length
-        ? { instructions: preparedInstructions.instructions }
-        : {}),
+      ...(input.workflowRevisionId ? { workflowRevisionId: input.workflowRevisionId } : {}),
       launchSelection: selection,
       ...(input.credentialId !== undefined ? { credentialId: input.credentialId } : {}),
       ...(input.loginHarness ? { loginHarness: input.loginHarness } : {}),
@@ -544,7 +544,6 @@ export class SessionStart {
       createdBy,
       sessionId,
     })
-    await preparedInstructions.commit()
     // A TASK IS A MESSAGE: from the parent session that spawned this one
     // (POD-4778), or else from its owner, attributed to whoever created it
     // (POD-4846). Stored under the session's spawn-prompt id before it is
@@ -622,8 +621,10 @@ export class SessionStart {
     origin: SessionMeta['origin']
     resume?: ResumeRef
     machineId?: MachineId
+    /** The first prompt as a program argument: at most {@link FIRST_START_PROMPT_MAX_BYTES}. */
     initialPrompt?: string
-    instructions?: AgentInstruction[]
+    /** The workflow revision whose instructions the session starts with (not on the row). */
+    workflowRevisionId?: string
     model?: string
     effort?: string
     launchSelection?: Pick<ResolvedLaunchSelection, 'model' | 'effort' | 'forced'>
@@ -642,7 +643,7 @@ export class SessionStart {
      *  caller. Optional only for the in-process spawn paths that predate it. */
     createdBy?: Attribution
     /** The operator's per-spawn driver choice — see `create()`'s field of the
-     *  same name. Carried straight onto the spawn frame; absent changes nothing. */
+     *  same name. Carried straight into the run's wish; absent changes nothing. */
     requestedDriverId?: string
   }): Promise<SessionSpawnResult> {
     if (process.env.PODIUM_REHEARSAL === '1')
@@ -715,7 +716,17 @@ export class SessionStart {
     const requestedDriverId =
       input.requestedDriverId ??
       (await this.ports.launchConfig.requiredDriver(input.agentKind, choice.credentialId))
-    const access = await this.ports.launchConfig.access({
+    // THE CREDENTIAL BY NAME (POD-7758): resolved with every refusal a launch
+    // has for the owner and this machine, but its secret is not read here. The
+    // daemon asks for it when it starts the process (the run's start material),
+    // where a link or a daemon that may not take it refuses the start.
+    if (input.initialPrompt && jsonByteLength(input.initialPrompt) > FIRST_START_PROMPT_MAX_BYTES) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message: 'a first prompt that long is queued as a message, not passed at launch',
+      })
+    }
+    const named = await this.ports.launchConfig.named({
       harness: input.agentKind,
       ...(requestedDriverId !== undefined ? { driverId: requestedDriverId } : {}),
       credentialId: choice.credentialId,
@@ -723,7 +734,7 @@ export class SessionStart {
       machineId,
       sessionId,
     })
-    if (!access.ok) throw new CredentialRefusal(access.refusal, access.message)
+    if (!named.ok) throw new CredentialRefusal(named.refusal, named.message)
     const principal = input.binding?.principal ?? { kind: 'user' as const, userId: ownerUserId }
     const parent =
       principal.kind === 'agent'
@@ -754,7 +765,7 @@ export class SessionStart {
       title: input.title || machinePathBasename(input.cwd) || input.cwd,
       ...(launch.model ? { model: launch.model } : {}),
       ...(launch.effort ? { effort: launch.effort } : {}),
-      ...(access.credentialId ? { credentialId: access.credentialId } : {}),
+      ...(named.credentialId ? { credentialId: named.credentialId } : {}),
       ...(input.loginHarness ? { loginHarness: input.loginHarness } : {}),
       origin: input.origin,
       createdAt: new Date(this.ports.now()).toISOString(),
@@ -789,10 +800,10 @@ export class SessionStart {
       ...(requestedDriverId ? { requestedDriverId } : {}),
     })
     // A LAUNCH IN FLIGHT ACROSS A MEMBER'S LEAVING (POD-7594, security review
-    // F6). The access above may have been resolved before a removal or a
-    // disable committed; that change stops what is registered, so a launch, with
-    // a secret or on a machine's own login, goes out only while its owner is
-    // still a member, read right before the row is (final review N4).
+    // F6). The credential above may have been resolved before a removal or a
+    // disable committed; that change stops what is registered, so a start is
+    // written only while its owner is still a member, read right before the row
+    // is (final review N4). The hand-over and the start material read it again.
     if (!(await this.ports.store.users.get(ownerUserId))) {
       throw new CredentialRefusal('not-yours', ACCESS_REFUSAL_MESSAGES['not-yours'])
     }
@@ -805,62 +816,50 @@ export class SessionStart {
     // happens inside the transaction (it takes a letter from the issue, or a
     // draft ordinal from the repo), so it has to assign into the state the row
     // is built from rather than onto the live object beside it.
+    // WHAT THIS FIRST START STARTS (POD-7758): the wish of its run command,
+    // fixed now. The setup (lease, label, geometry, the credential's name) is
+    // added when the command is handed to the daemon.
+    const firstStart: SessionRunFirstStart = {
+      binding: authored.binding,
+      ...(launch.model ? { model: launch.model } : {}),
+      ...(launch.effort ? { effort: launch.effort } : {}),
+      ...(launch.subagentModel !== undefined ? { subagentModel: launch.subagentModel } : {}),
+      ...(launch.seedCliTheme !== undefined ? { seedCliTheme: launch.seedCliTheme } : {}),
+      ...(requestedDriverId !== undefined ? { requestedDriverId } : {}),
+      ...(input.loginHarness ? { loginHarness: input.loginHarness } : {}),
+      ...(input.loginHome ? { loginHome: input.loginHome } : {}),
+      ...(input.resume ? { resume: input.resume } : {}),
+      ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
+      ...(input.workflowRevisionId ? { workflowRevisionId: input.workflowRevisionId } : {}),
+    }
+    const run: SessionRunCommandBody = {
+      sessionId,
+      wish: { origin: 'first-start', firstStart },
+    }
     const draft = this.ports.repository.draft(session)
-    const refAllocation = await this.ports.view.prepareRefAllocation(draft)
+    const allocateRef = await this.ports.view.prepareRefAllocation(draft)
+    // THE ROW, ITS REF AND ITS RUN COMMAND IN ONE COMMIT. The person the start
+    // is for is the command's on-behalf-of: the hand-over checks their use of
+    // the machine again (the kind's `recheck`).
     await this.ports.repository.persistDraft(this.ports.writer, session, draft, async () => {
       // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
       // row's own write: one still waiting on the server is never sent after the start.
       await cancelWorktreeFrees(this.ports.store, machineId, input.cwd)
-      await refAllocation?.()
-    })
-    // FENCE BEFORE SEND. The frame below carries the generation this allocates;
-    // sending first would tell the daemon to observe under one that does not
-    // exist yet.
-    const observationLease = await this.ports.observerIdentity.fence(session)
-    // Awaited: a spawn carrying a secret is judged against the link at the send.
-    await this.ports.toMachine(machineId, {
-      type: 'spawn',
-      sessionId,
-      durableLabel: session.durableLabel,
-      agentKind: input.agentKind,
-      ...(input.loginHarness ? { loginHarness: input.loginHarness } : {}),
-      cwd: input.cwd,
-      binding: authored.binding,
-      ...(observationLease
-        ? {
-            observationGeneration: observationLease.observationGeneration,
-            observationBindingVersion: observationLease.bindingVersion,
-            observationProviderSessionId: observationLease.providerSessionId,
-          }
-        : {}),
-      ...(input.resume ? { resume: input.resume } : {}),
-      // The working time total the daemon reported last (POD-7682): a daemon that holds no
-      // state for this session starts its own from it.
-      ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
-      ...(input.initialPrompt ? { initialPrompt: input.initialPrompt } : {}),
-      ...(input.instructions?.length ? { instructions: input.instructions } : {}),
-      geometry: { ...DEFAULT_GEOMETRY },
-      ...launch,
-      // THE CREDENTIAL, in its own field and nowhere else (credential
-      // management §8): read from the vault above, before the row was
-      // written, and held in memory until this frame goes out.
-      ...(access.access ? { access: access.access } : {}),
-      // A sign-in pane names the home its login goes into; nothing secret.
-      ...(input.loginHome
-        ? {
-            access: {
-              credentialId: input.loginHome.credentialId,
-              delivery: { kind: 'home' as const, homeId: input.loginHome.homeId },
-            },
-          }
-        : {}),
-      ...(requestedDriverId !== undefined ? { requestedDriverId } : {}),
+      await allocateRef?.()
+      await createMachineCommand(this.ports.store, {
+        id: runCommandId.forFirstStart(sessionId),
+        machineId,
+        kind: SESSION_RUN_KIND,
+        partition: sessionPartition(sessionId),
+        body: run,
+        onBehalfOf: ownerUserId,
+      })
     })
     this.ports.broadcastSessions()
     // THE STARTER'S PERSONAL RECORD (POD-6290): a session landing on a task
     // puts that task in its owner's set, as their own start, or as their
-    // agent's when an agent spawned it. After the spawn is sent: a record that
-    // fails to write must not strand a session the daemon never heard of.
+    // agent's when an agent spawned it. After the row and its start are
+    // written: a record that fails to write must not undo a start.
     if (input.issueId && ownerUserId) {
       await this.ports
         .recordIssueParticipation?.(
@@ -879,7 +878,7 @@ export class SessionStart {
       effort: launch.effort ?? null,
       machine: await this.ports.machineName(machineId),
       machineId,
-      credentialId: access.credentialId,
+      credentialId: named.credentialId,
     }
   }
 }

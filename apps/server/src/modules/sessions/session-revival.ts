@@ -113,6 +113,7 @@ export interface SessionRevivalPorts {
     cwd: string
     agentKind: AgentKind
     issueId?: IssueId
+    workflowRevisionId?: string
     agentProfileId?: string
     existingOnly?: boolean
   }): Promise<PreparedSessionInstructions>
@@ -248,14 +249,9 @@ export class SessionRevival {
     // MINT SITE: a server-minted session id, unless a launch record named the
     // one its device minted. The brand belongs where the id is GENERATED —
     // nothing upstream had it, so this is not an adapter cast.
+    // Its instructions are prepared when its process starts (the run's start material).
     const sessionId = input.sessionId ?? asSessionId(randomUUID())
-    const preparedInstructions = await this.ports.instructionsForStart({
-      sessionId,
-      cwd: input.cwd,
-      agentKind: input.agentKind,
-      ...(issueId ? { issueId } : {}),
-    })
-    const spawned = await this.ports.spawn({
+    return await this.ports.spawn({
       agentKind: input.agentKind,
       ownerUserId,
       cwd: input.cwd,
@@ -263,15 +259,10 @@ export class SessionRevival {
       origin: { kind: 'resume', conversationId: input.conversationId },
       resume: input.resume,
       machineId,
-      ...(preparedInstructions.instructions.length
-        ? { instructions: preparedInstructions.instructions }
-        : {}),
       ...(input.spawnedBy ? { spawnedBy: input.spawnedBy } : {}),
       ...(issueId ? { issueId } : {}),
       sessionId,
     })
-    await preparedInstructions.commit()
-    return spawned
   }
 
   /**

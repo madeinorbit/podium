@@ -154,7 +154,8 @@ export const AgentPanel = observer(function AgentPanel({
   }
   const session = usePaneSession(sessionId)
   const machines = usePaneMachines()
-  // A resume for a machine that is not connected waits for it (POD-7680); unknown reads online.
+  // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
+  // unknown reads online.
   const sessionMachine = machines.find((machine) => machine.id === session?.machineId)
   const { transition, waking } = useSessionTransition(
     session,

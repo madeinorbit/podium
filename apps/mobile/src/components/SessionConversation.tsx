@@ -492,7 +492,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   }, [requestedRef, referencedIssue, onOpenTerminalRef])
   const machine = useSessionContextMachine(session.machineId)
   const sessionId = session.sessionId
-  // A resume for a machine that is not connected waits for it (POD-7680); unknown reads online.
+  // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
+  // unknown reads online.
   const { transition } = useSessionTransition(
     session,
     machine ? !isMachineOfflineForLiveTerminal(machine) : undefined,

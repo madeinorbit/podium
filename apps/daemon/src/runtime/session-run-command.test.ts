@@ -7,14 +7,11 @@
  * kind's; the runner around it is tested in `../machine-commands/machine-commands.test.ts`.
  */
 import type { IssueId, SessionId } from '@podium/model'
-import type {
-  ControlMessage,
-  SessionRunCommandBody,
-  SessionStartMaterialMessage,
-} from '@podium/protocol/daemon'
+import type { SessionRunCommandBody, SessionStartMaterialMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import type { HeldOutcome } from '../held-sessions'
 import type { CommandRunContext } from '../machine-commands/kinds'
+import type { SpawnControl } from '../session-observers'
 import {
   makeWorkFolder,
   runSessionRun,
@@ -26,7 +23,7 @@ import { SessionStartMaterialClient } from './session-start-material'
 const SID = 'sess-run' as SessionId
 const SECRET = { kind: 'env', variable: 'API_KEY', secret: 'sk-test-secret' }
 
-type Spawn = Extract<ControlMessage, { type: 'spawn' }>
+type Spawn = SpawnControl
 
 const PLAN = {
   issueId: 'iss_1' as IssueId,
@@ -182,6 +179,47 @@ describe('the session.run kind, on the daemon', () => {
     // The secret reaches the process start, and only it: never the result.
     expect(f.starts).toHaveLength(1)
     expect(f.starts[0]).toMatchObject({ type: 'spawn', cwd: PLAN.path, access: SECRET })
+    expect(JSON.stringify(outcome)).not.toContain('sk-test-secret')
+  })
+
+  it('a first start runs the same steps: the wish’s prompt and sign-in harness reach the process start (POD-7758)', async () => {
+    const f = fake()
+    f.material = {
+      type: 'sessionStartMaterial',
+      requestId: 'r',
+      ok: true,
+      access: SECRET as never,
+      instructions: [{ source: 'podium:workflow', content: 'rules' }],
+    }
+    const first = body({ priorStatus: undefined })
+    const firstStart: SessionRunCommandBody = {
+      ...first,
+      wish: {
+        origin: 'first-start',
+        firstStart: {
+          binding: first.setup!.spawn.binding!,
+          initialPrompt: 'do the task',
+          loginHarness: 'codex',
+        },
+      },
+      setup: { ...first.setup!, spawn: { ...first.setup!.spawn, cwd: '/p', resume: undefined } },
+    }
+    const outcome = await runSessionRun(
+      f.deps,
+      firstStart,
+      context({ commandId: `session-run:${SID}:first-start` }),
+    )
+    expect(f.calls).toEqual(['material:/p', 'start'])
+    expect(outcome).toEqual({ state: 'succeeded', result: { cwd: '/p' } })
+    expect(f.starts).toHaveLength(1)
+    expect(f.starts[0]).toMatchObject({
+      type: 'spawn',
+      cwd: '/p',
+      initialPrompt: 'do the task',
+      loginHarness: 'codex',
+      access: SECRET,
+      instructions: [{ source: 'podium:workflow', content: 'rules' }],
+    })
     expect(JSON.stringify(outcome)).not.toContain('sk-test-secret')
   })
 

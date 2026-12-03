@@ -17,6 +17,9 @@
  *   settles it from the stored command.
  *
  * No latest start time: a run for an offline machine waits until the machine connects.
+ *
+ * A first start (POD-7758) is the same kind: the new row and its run are written in one
+ * transaction (`session-start.ts`), and the wish says it is a first start.
  */
 import { createLogger, describeError } from '@podium/logger'
 import type { SessionId } from '@podium/model'
@@ -43,6 +46,8 @@ export const runCommandId = {
   forTransition: (sessionId: SessionId, transitionId: string): string =>
     `session-run:${sessionId}:transition:${transitionId}`,
   fresh: (sessionId: SessionId, nonce: string): string => `session-run:${sessionId}:${nonce}`,
+  /** A session's first start (POD-7758): one per session, so a second attempt creates none. */
+  forFirstStart: (sessionId: SessionId): string => `session-run:${sessionId}:first-start`,
 }
 
 /** What the serving process does with a store's `session.run` commands. */

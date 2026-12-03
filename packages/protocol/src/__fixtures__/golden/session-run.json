@@ -34,7 +34,48 @@
           },
           "model": "wish.model",
           "effort": "wish.effort",
-          "forceUnknownModel": true
+          "forceUnknownModel": true,
+          "firstStart": {
+            "binding": {
+              "delegation": {
+                "actor": "wish.firstStart.binding.delegation.actor",
+                "onBehalfOf": "wish.firstStart.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "all"
+                },
+                "parentBindingId": "wish.firstStart.binding.delegation.parentBindingId",
+                "revision": 1
+              },
+              "transitionId": "wish.firstStart.binding.transitionId",
+              "machineAccess": "allowed",
+              "principal": {
+                "kind": "user",
+                "userId": "wish.firstStart.binding.principal.userId"
+              },
+              "issueId": "wish.firstStart.binding.issueId",
+              "requestedScope": {
+                "kind": "all"
+              },
+              "scopeOverrideConfirmed": true,
+              "relaunch": true
+            },
+            "model": "wish.firstStart.model",
+            "effort": "wish.firstStart.effort",
+            "subagentModel": "wish.firstStart.subagentModel",
+            "seedCliTheme": true,
+            "requestedDriverId": "wish.firstStart.requestedDriverId",
+            "loginHarness": "claude-code",
+            "loginHome": {
+              "credentialId": "wish.firstStart.loginHome.credentialId",
+              "homeId": "wish.firstStart.loginHome.homeId"
+            },
+            "resume": {
+              "kind": "wish.firstStart.resume.kind",
+              "value": "wish.firstStart.resume.value"
+            },
+            "initialPrompt": "wish.firstStart.initialPrompt",
+            "workflowRevisionId": "wish.firstStart.workflowRevisionId"
+          }
         },
         "setup": {
           "spawn": {
@@ -131,7 +172,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"desired-state\",\"revision\":1,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":1,\"rows\":1},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"setup.spawn.binding.principal.userId\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":1,\"observationBindingVersion\":1,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":\"supervised\"},\"workingMsTotal\":1},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"env\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"env\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"hibernated\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"desired-state\",\"revision\":1,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"wish.firstStart.binding.delegation.actor\",\"onBehalfOf\":\"wish.firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"wish.firstStart.binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"wish.firstStart.binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"wish.firstStart.binding.principal.userId\"},\"issueId\":\"wish.firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"wish.firstStart.model\",\"effort\":\"wish.firstStart.effort\",\"subagentModel\":\"wish.firstStart.subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"wish.firstStart.requestedDriverId\",\"loginHarness\":\"claude-code\",\"loginHome\":{\"credentialId\":\"wish.firstStart.loginHome.credentialId\",\"homeId\":\"wish.firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"wish.firstStart.resume.kind\",\"value\":\"wish.firstStart.resume.value\"},\"initialPrompt\":\"wish.firstStart.initialPrompt\",\"workflowRevisionId\":\"wish.firstStart.workflowRevisionId\"}},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":1,\"rows\":1},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"setup.spawn.binding.principal.userId\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":1,\"observationBindingVersion\":1,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":\"supervised\"},\"workingMsTotal\":1},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"env\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"env\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"hibernated\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
     },
     {
       "schema": "SessionRunCommandBody",
@@ -151,7 +192,48 @@
           },
           "model": "wish.model",
           "effort": "wish.effort",
-          "forceUnknownModel": false
+          "forceUnknownModel": false,
+          "firstStart": {
+            "binding": {
+              "delegation": {
+                "actor": "wish.firstStart.binding.delegation.actor",
+                "onBehalfOf": "wish.firstStart.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "none"
+                },
+                "parentBindingId": "wish.firstStart.binding.delegation.parentBindingId",
+                "revision": 2
+              },
+              "transitionId": "wish.firstStart.binding.transitionId",
+              "machineAccess": "denied",
+              "principal": {
+                "kind": "agent",
+                "parentBindingId": "wish.firstStart.binding.principal.parentBindingId"
+              },
+              "issueId": "wish.firstStart.binding.issueId",
+              "requestedScope": {
+                "kind": "none"
+              },
+              "scopeOverrideConfirmed": false,
+              "relaunch": false
+            },
+            "model": "wish.firstStart.model",
+            "effort": "wish.firstStart.effort",
+            "subagentModel": "wish.firstStart.subagentModel",
+            "seedCliTheme": false,
+            "requestedDriverId": "wish.firstStart.requestedDriverId",
+            "loginHarness": "codex",
+            "loginHome": {
+              "credentialId": "wish.firstStart.loginHome.credentialId",
+              "homeId": "wish.firstStart.loginHome.homeId"
+            },
+            "resume": {
+              "kind": "wish.firstStart.resume.kind",
+              "value": "wish.firstStart.resume.value"
+            },
+            "initialPrompt": "wish.firstStart.initialPrompt",
+            "workflowRevisionId": "wish.firstStart.workflowRevisionId"
+          }
         },
         "setup": {
           "spawn": {
@@ -250,7 +332,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"queued-message\",\"revision\":2,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":false},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"codex\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":2,\"rows\":2},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"setup.spawn.binding.principal.parentBindingId\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":2,\"observationBindingVersion\":2,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":2},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"exited\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"queued-message\",\"revision\":2,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":false,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"wish.firstStart.binding.delegation.actor\",\"onBehalfOf\":\"wish.firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"wish.firstStart.binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"wish.firstStart.binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"wish.firstStart.binding.principal.parentBindingId\"},\"issueId\":\"wish.firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"model\":\"wish.firstStart.model\",\"effort\":\"wish.firstStart.effort\",\"subagentModel\":\"wish.firstStart.subagentModel\",\"seedCliTheme\":false,\"requestedDriverId\":\"wish.firstStart.requestedDriverId\",\"loginHarness\":\"codex\",\"loginHome\":{\"credentialId\":\"wish.firstStart.loginHome.credentialId\",\"homeId\":\"wish.firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"wish.firstStart.resume.kind\",\"value\":\"wish.firstStart.resume.value\"},\"initialPrompt\":\"wish.firstStart.initialPrompt\",\"workflowRevisionId\":\"wish.firstStart.workflowRevisionId\"}},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"codex\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":2,\"rows\":2},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"setup.spawn.binding.principal.parentBindingId\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":2,\"observationBindingVersion\":2,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":2},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"exited\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
     },
     {
       "schema": "SessionRunCommandBody",
@@ -270,7 +352,50 @@
           },
           "model": "wish.model",
           "effort": "wish.effort",
-          "forceUnknownModel": true
+          "forceUnknownModel": true,
+          "firstStart": {
+            "binding": {
+              "delegation": {
+                "actor": "wish.firstStart.binding.delegation.actor",
+                "onBehalfOf": "wish.firstStart.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "subtree",
+                  "rootId": "wish.firstStart.binding.delegation.grantedScope.rootId"
+                },
+                "parentBindingId": "wish.firstStart.binding.delegation.parentBindingId",
+                "revision": 3
+              },
+              "transitionId": "wish.firstStart.binding.transitionId",
+              "machineAccess": "unreachable",
+              "principal": {
+                "kind": "system",
+                "job": "wish.firstStart.binding.principal.job"
+              },
+              "issueId": "wish.firstStart.binding.issueId",
+              "requestedScope": {
+                "kind": "subtree",
+                "rootId": "wish.firstStart.binding.requestedScope.rootId"
+              },
+              "scopeOverrideConfirmed": true,
+              "relaunch": true
+            },
+            "model": "wish.firstStart.model",
+            "effort": "wish.firstStart.effort",
+            "subagentModel": "wish.firstStart.subagentModel",
+            "seedCliTheme": true,
+            "requestedDriverId": "wish.firstStart.requestedDriverId",
+            "loginHarness": "grok",
+            "loginHome": {
+              "credentialId": "wish.firstStart.loginHome.credentialId",
+              "homeId": "wish.firstStart.loginHome.homeId"
+            },
+            "resume": {
+              "kind": "wish.firstStart.resume.kind",
+              "value": "wish.firstStart.resume.value"
+            },
+            "initialPrompt": "wish.firstStart.initialPrompt",
+            "workflowRevisionId": "wish.firstStart.workflowRevisionId"
+          }
         },
         "setup": {
           "spawn": {
@@ -371,7 +496,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":3,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"grok\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":3,\"rows\":3},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"setup.spawn.binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"setup.spawn.binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":3,\"observationBindingVersion\":3,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":3},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"grok\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"live\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":3,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"wish.firstStart.binding.delegation.actor\",\"onBehalfOf\":\"wish.firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"wish.firstStart.binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"wish.firstStart.binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"wish.firstStart.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"wish.firstStart.binding.principal.job\"},\"issueId\":\"wish.firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"wish.firstStart.binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"wish.firstStart.model\",\"effort\":\"wish.firstStart.effort\",\"subagentModel\":\"wish.firstStart.subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"wish.firstStart.requestedDriverId\",\"loginHarness\":\"grok\",\"loginHome\":{\"credentialId\":\"wish.firstStart.loginHome.credentialId\",\"homeId\":\"wish.firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"wish.firstStart.resume.kind\",\"value\":\"wish.firstStart.resume.value\"},\"initialPrompt\":\"wish.firstStart.initialPrompt\",\"workflowRevisionId\":\"wish.firstStart.workflowRevisionId\"}},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"grok\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":3,\"rows\":3},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"setup.spawn.binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"setup.spawn.binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":3,\"observationBindingVersion\":3,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":3},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"grok\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"live\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
     },
     {
       "schema": "SessionRunCommandBody",
@@ -379,7 +504,7 @@
       "wire": {
         "sessionId": "sessionId",
         "wish": {
-          "origin": "request",
+          "origin": "first-start",
           "revision": 4,
           "adoptedBinding": {
             "transitionId": "wish.adoptedBinding.transitionId",
@@ -391,7 +516,50 @@
           },
           "model": "wish.model",
           "effort": "wish.effort",
-          "forceUnknownModel": false
+          "forceUnknownModel": false,
+          "firstStart": {
+            "binding": {
+              "delegation": {
+                "actor": "wish.firstStart.binding.delegation.actor",
+                "onBehalfOf": "wish.firstStart.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "owned",
+                  "userId": "wish.firstStart.binding.delegation.grantedScope.userId"
+                },
+                "parentBindingId": "wish.firstStart.binding.delegation.parentBindingId",
+                "revision": 4
+              },
+              "transitionId": "wish.firstStart.binding.transitionId",
+              "machineAccess": "unreachable",
+              "principal": {
+                "kind": "system",
+                "job": "wish.firstStart.binding.principal.job"
+              },
+              "issueId": "wish.firstStart.binding.issueId",
+              "requestedScope": {
+                "kind": "owned",
+                "userId": "wish.firstStart.binding.requestedScope.userId"
+              },
+              "scopeOverrideConfirmed": false,
+              "relaunch": false
+            },
+            "model": "wish.firstStart.model",
+            "effort": "wish.firstStart.effort",
+            "subagentModel": "wish.firstStart.subagentModel",
+            "seedCliTheme": false,
+            "requestedDriverId": "wish.firstStart.requestedDriverId",
+            "loginHarness": "opencode",
+            "loginHome": {
+              "credentialId": "wish.firstStart.loginHome.credentialId",
+              "homeId": "wish.firstStart.loginHome.homeId"
+            },
+            "resume": {
+              "kind": "wish.firstStart.resume.kind",
+              "value": "wish.firstStart.resume.value"
+            },
+            "initialPrompt": "wish.firstStart.initialPrompt",
+            "workflowRevisionId": "wish.firstStart.workflowRevisionId"
+          }
         },
         "setup": {
           "spawn": {
@@ -492,7 +660,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":4,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":false},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"opencode\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":4,\"rows\":4},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"setup.spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"setup.spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":4,\"observationBindingVersion\":4,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":4},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"opencode\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"first-start\",\"revision\":4,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":false,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"wish.firstStart.binding.delegation.actor\",\"onBehalfOf\":\"wish.firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"wish.firstStart.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"wish.firstStart.binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"wish.firstStart.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"wish.firstStart.binding.principal.job\"},\"issueId\":\"wish.firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"wish.firstStart.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"model\":\"wish.firstStart.model\",\"effort\":\"wish.firstStart.effort\",\"subagentModel\":\"wish.firstStart.subagentModel\",\"seedCliTheme\":false,\"requestedDriverId\":\"wish.firstStart.requestedDriverId\",\"loginHarness\":\"opencode\",\"loginHome\":{\"credentialId\":\"wish.firstStart.loginHome.credentialId\",\"homeId\":\"wish.firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"wish.firstStart.resume.kind\",\"value\":\"wish.firstStart.resume.value\"},\"initialPrompt\":\"wish.firstStart.initialPrompt\",\"workflowRevisionId\":\"wish.firstStart.workflowRevisionId\"}},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"opencode\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":4,\"rows\":4},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"setup.spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"setup.spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":4,\"observationBindingVersion\":4,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":4},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"opencode\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
     },
     {
       "schema": "SessionRunCommandBody",
@@ -500,7 +668,7 @@
       "wire": {
         "sessionId": "sessionId",
         "wish": {
-          "origin": "request",
+          "origin": "first-start",
           "revision": 5,
           "adoptedBinding": {
             "transitionId": "wish.adoptedBinding.transitionId",
@@ -512,7 +680,50 @@
           },
           "model": "wish.model",
           "effort": "wish.effort",
-          "forceUnknownModel": true
+          "forceUnknownModel": true,
+          "firstStart": {
+            "binding": {
+              "delegation": {
+                "actor": "wish.firstStart.binding.delegation.actor",
+                "onBehalfOf": "wish.firstStart.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "self",
+                  "userId": "wish.firstStart.binding.delegation.grantedScope.userId"
+                },
+                "parentBindingId": "wish.firstStart.binding.delegation.parentBindingId",
+                "revision": 5
+              },
+              "transitionId": "wish.firstStart.binding.transitionId",
+              "machineAccess": "unreachable",
+              "principal": {
+                "kind": "system",
+                "job": "wish.firstStart.binding.principal.job"
+              },
+              "issueId": "wish.firstStart.binding.issueId",
+              "requestedScope": {
+                "kind": "self",
+                "userId": "wish.firstStart.binding.requestedScope.userId"
+              },
+              "scopeOverrideConfirmed": true,
+              "relaunch": true
+            },
+            "model": "wish.firstStart.model",
+            "effort": "wish.firstStart.effort",
+            "subagentModel": "wish.firstStart.subagentModel",
+            "seedCliTheme": true,
+            "requestedDriverId": "wish.firstStart.requestedDriverId",
+            "loginHarness": "cursor",
+            "loginHome": {
+              "credentialId": "wish.firstStart.loginHome.credentialId",
+              "homeId": "wish.firstStart.loginHome.homeId"
+            },
+            "resume": {
+              "kind": "wish.firstStart.resume.kind",
+              "value": "wish.firstStart.resume.value"
+            },
+            "initialPrompt": "wish.firstStart.initialPrompt",
+            "workflowRevisionId": "wish.firstStart.workflowRevisionId"
+          }
         },
         "setup": {
           "spawn": {
@@ -613,7 +824,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":5,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"cursor\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"setup.spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"setup.spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":5},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"cursor\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"first-start\",\"revision\":5,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"wish.firstStart.binding.delegation.actor\",\"onBehalfOf\":\"wish.firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"wish.firstStart.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"wish.firstStart.binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"wish.firstStart.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"wish.firstStart.binding.principal.job\"},\"issueId\":\"wish.firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"wish.firstStart.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"wish.firstStart.model\",\"effort\":\"wish.firstStart.effort\",\"subagentModel\":\"wish.firstStart.subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"wish.firstStart.requestedDriverId\",\"loginHarness\":\"cursor\",\"loginHome\":{\"credentialId\":\"wish.firstStart.loginHome.credentialId\",\"homeId\":\"wish.firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"wish.firstStart.resume.kind\",\"value\":\"wish.firstStart.resume.value\"},\"initialPrompt\":\"wish.firstStart.initialPrompt\",\"workflowRevisionId\":\"wish.firstStart.workflowRevisionId\"}},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"cursor\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"setup.spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"setup.spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":5},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"cursor\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
     },
     {
       "schema": "SessionRunCommandResult",
@@ -714,6 +925,275 @@
       "encoded": "{\"credentialId\":\"credentialId\",\"delivery\":\"env\",\"homeId\":\"homeId\"}"
     },
     {
+      "schema": "SessionRunFirstStart",
+      "variant": "minimal",
+      "wire": {
+        "binding": {
+          "transitionId": "binding.transitionId",
+          "machineAccess": "allowed",
+          "principal": {
+            "kind": "user",
+            "userId": "binding.principal.userId"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"binding\":{\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"binding.principal.userId\"}}}"
+    },
+    {
+      "schema": "SessionRunFirstStart",
+      "variant": "full/arm0",
+      "wire": {
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "all"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 1
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "allowed",
+          "principal": {
+            "kind": "user",
+            "userId": "binding.principal.userId"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "all"
+          },
+          "scopeOverrideConfirmed": true,
+          "relaunch": true
+        },
+        "model": "model",
+        "effort": "effort",
+        "subagentModel": "subagentModel",
+        "seedCliTheme": true,
+        "requestedDriverId": "requestedDriverId",
+        "loginHarness": "claude-code",
+        "loginHome": {
+          "credentialId": "loginHome.credentialId",
+          "homeId": "loginHome.homeId"
+        },
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "initialPrompt": "initialPrompt",
+        "workflowRevisionId": "workflowRevisionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"binding.principal.userId\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"model\",\"effort\":\"effort\",\"subagentModel\":\"subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"requestedDriverId\",\"loginHarness\":\"claude-code\",\"loginHome\":{\"credentialId\":\"loginHome.credentialId\",\"homeId\":\"loginHome.homeId\"},\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"initialPrompt\":\"initialPrompt\",\"workflowRevisionId\":\"workflowRevisionId\"}"
+    },
+    {
+      "schema": "SessionRunFirstStart",
+      "variant": "full/arm1",
+      "wire": {
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "none"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 2
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "denied",
+          "principal": {
+            "kind": "agent",
+            "parentBindingId": "binding.principal.parentBindingId"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "none"
+          },
+          "scopeOverrideConfirmed": false,
+          "relaunch": false
+        },
+        "model": "model",
+        "effort": "effort",
+        "subagentModel": "subagentModel",
+        "seedCliTheme": false,
+        "requestedDriverId": "requestedDriverId",
+        "loginHarness": "codex",
+        "loginHome": {
+          "credentialId": "loginHome.credentialId",
+          "homeId": "loginHome.homeId"
+        },
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "initialPrompt": "initialPrompt",
+        "workflowRevisionId": "workflowRevisionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"binding.principal.parentBindingId\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"model\":\"model\",\"effort\":\"effort\",\"subagentModel\":\"subagentModel\",\"seedCliTheme\":false,\"requestedDriverId\":\"requestedDriverId\",\"loginHarness\":\"codex\",\"loginHome\":{\"credentialId\":\"loginHome.credentialId\",\"homeId\":\"loginHome.homeId\"},\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"initialPrompt\":\"initialPrompt\",\"workflowRevisionId\":\"workflowRevisionId\"}"
+    },
+    {
+      "schema": "SessionRunFirstStart",
+      "variant": "full/arm2",
+      "wire": {
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "subtree",
+              "rootId": "binding.delegation.grantedScope.rootId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 3
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "principal": {
+            "kind": "system",
+            "job": "binding.principal.job"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "subtree",
+            "rootId": "binding.requestedScope.rootId"
+          },
+          "scopeOverrideConfirmed": true,
+          "relaunch": true
+        },
+        "model": "model",
+        "effort": "effort",
+        "subagentModel": "subagentModel",
+        "seedCliTheme": true,
+        "requestedDriverId": "requestedDriverId",
+        "loginHarness": "grok",
+        "loginHome": {
+          "credentialId": "loginHome.credentialId",
+          "homeId": "loginHome.homeId"
+        },
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "initialPrompt": "initialPrompt",
+        "workflowRevisionId": "workflowRevisionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"model\",\"effort\":\"effort\",\"subagentModel\":\"subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"requestedDriverId\",\"loginHarness\":\"grok\",\"loginHome\":{\"credentialId\":\"loginHome.credentialId\",\"homeId\":\"loginHome.homeId\"},\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"initialPrompt\":\"initialPrompt\",\"workflowRevisionId\":\"workflowRevisionId\"}"
+    },
+    {
+      "schema": "SessionRunFirstStart",
+      "variant": "full/arm3",
+      "wire": {
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "owned",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 4
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "principal": {
+            "kind": "system",
+            "job": "binding.principal.job"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "owned",
+            "userId": "binding.requestedScope.userId"
+          },
+          "scopeOverrideConfirmed": false,
+          "relaunch": false
+        },
+        "model": "model",
+        "effort": "effort",
+        "subagentModel": "subagentModel",
+        "seedCliTheme": false,
+        "requestedDriverId": "requestedDriverId",
+        "loginHarness": "opencode",
+        "loginHome": {
+          "credentialId": "loginHome.credentialId",
+          "homeId": "loginHome.homeId"
+        },
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "initialPrompt": "initialPrompt",
+        "workflowRevisionId": "workflowRevisionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"model\":\"model\",\"effort\":\"effort\",\"subagentModel\":\"subagentModel\",\"seedCliTheme\":false,\"requestedDriverId\":\"requestedDriverId\",\"loginHarness\":\"opencode\",\"loginHome\":{\"credentialId\":\"loginHome.credentialId\",\"homeId\":\"loginHome.homeId\"},\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"initialPrompt\":\"initialPrompt\",\"workflowRevisionId\":\"workflowRevisionId\"}"
+    },
+    {
+      "schema": "SessionRunFirstStart",
+      "variant": "full/arm4",
+      "wire": {
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "self",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 5
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "principal": {
+            "kind": "system",
+            "job": "binding.principal.job"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "self",
+            "userId": "binding.requestedScope.userId"
+          },
+          "scopeOverrideConfirmed": true,
+          "relaunch": true
+        },
+        "model": "model",
+        "effort": "effort",
+        "subagentModel": "subagentModel",
+        "seedCliTheme": true,
+        "requestedDriverId": "requestedDriverId",
+        "loginHarness": "cursor",
+        "loginHome": {
+          "credentialId": "loginHome.credentialId",
+          "homeId": "loginHome.homeId"
+        },
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "initialPrompt": "initialPrompt",
+        "workflowRevisionId": "workflowRevisionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"model\",\"effort\":\"effort\",\"subagentModel\":\"subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"requestedDriverId\",\"loginHarness\":\"cursor\",\"loginHome\":{\"credentialId\":\"loginHome.credentialId\",\"homeId\":\"loginHome.homeId\"},\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"initialPrompt\":\"initialPrompt\",\"workflowRevisionId\":\"workflowRevisionId\"}"
+    },
+    {
       "schema": "SessionRunSetup",
       "variant": "minimal",
       "wire": {
@@ -728,13 +1208,12 @@
         },
         "credential": {
           "credentialId": null
-        },
-        "priorStatus": "hibernated"
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"spawn.cwd\",\"geometry\":{\"cols\":1,\"rows\":1}},\"credential\":{\"credentialId\":null},\"priorStatus\":\"hibernated\"}"
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"spawn.cwd\",\"geometry\":{\"cols\":1,\"rows\":1}},\"credential\":{\"credentialId\":null}}"
     },
     {
       "schema": "SessionRunSetup",
@@ -1614,7 +2093,7 @@
     },
     {
       "schema": "SessionRunWish",
-      "variant": "full",
+      "variant": "full/arm0",
       "wire": {
         "origin": "desired-state",
         "revision": 1,
@@ -1628,12 +2107,315 @@
         },
         "model": "model",
         "effort": "effort",
-        "forceUnknownModel": true
+        "forceUnknownModel": true,
+        "firstStart": {
+          "binding": {
+            "delegation": {
+              "actor": "firstStart.binding.delegation.actor",
+              "onBehalfOf": "firstStart.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "all"
+              },
+              "parentBindingId": "firstStart.binding.delegation.parentBindingId",
+              "revision": 1
+            },
+            "transitionId": "firstStart.binding.transitionId",
+            "machineAccess": "allowed",
+            "principal": {
+              "kind": "user",
+              "userId": "firstStart.binding.principal.userId"
+            },
+            "issueId": "firstStart.binding.issueId",
+            "requestedScope": {
+              "kind": "all"
+            },
+            "scopeOverrideConfirmed": true,
+            "relaunch": true
+          },
+          "model": "firstStart.model",
+          "effort": "firstStart.effort",
+          "subagentModel": "firstStart.subagentModel",
+          "seedCliTheme": true,
+          "requestedDriverId": "firstStart.requestedDriverId",
+          "loginHarness": "claude-code",
+          "loginHome": {
+            "credentialId": "firstStart.loginHome.credentialId",
+            "homeId": "firstStart.loginHome.homeId"
+          },
+          "resume": {
+            "kind": "firstStart.resume.kind",
+            "value": "firstStart.resume.value"
+          },
+          "initialPrompt": "firstStart.initialPrompt",
+          "workflowRevisionId": "firstStart.workflowRevisionId"
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"origin\":\"desired-state\",\"revision\":1,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":true}"
+      "encoded": "{\"origin\":\"desired-state\",\"revision\":1,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":true,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"firstStart.binding.delegation.actor\",\"onBehalfOf\":\"firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"firstStart.binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"firstStart.binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"firstStart.binding.principal.userId\"},\"issueId\":\"firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"firstStart.model\",\"effort\":\"firstStart.effort\",\"subagentModel\":\"firstStart.subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"firstStart.requestedDriverId\",\"loginHarness\":\"claude-code\",\"loginHome\":{\"credentialId\":\"firstStart.loginHome.credentialId\",\"homeId\":\"firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"firstStart.resume.kind\",\"value\":\"firstStart.resume.value\"},\"initialPrompt\":\"firstStart.initialPrompt\",\"workflowRevisionId\":\"firstStart.workflowRevisionId\"}}"
+    },
+    {
+      "schema": "SessionRunWish",
+      "variant": "full/arm1",
+      "wire": {
+        "origin": "queued-message",
+        "revision": 2,
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "denied",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "effort": "effort",
+        "forceUnknownModel": false,
+        "firstStart": {
+          "binding": {
+            "delegation": {
+              "actor": "firstStart.binding.delegation.actor",
+              "onBehalfOf": "firstStart.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "none"
+              },
+              "parentBindingId": "firstStart.binding.delegation.parentBindingId",
+              "revision": 2
+            },
+            "transitionId": "firstStart.binding.transitionId",
+            "machineAccess": "denied",
+            "principal": {
+              "kind": "agent",
+              "parentBindingId": "firstStart.binding.principal.parentBindingId"
+            },
+            "issueId": "firstStart.binding.issueId",
+            "requestedScope": {
+              "kind": "none"
+            },
+            "scopeOverrideConfirmed": false,
+            "relaunch": false
+          },
+          "model": "firstStart.model",
+          "effort": "firstStart.effort",
+          "subagentModel": "firstStart.subagentModel",
+          "seedCliTheme": false,
+          "requestedDriverId": "firstStart.requestedDriverId",
+          "loginHarness": "codex",
+          "loginHome": {
+            "credentialId": "firstStart.loginHome.credentialId",
+            "homeId": "firstStart.loginHome.homeId"
+          },
+          "resume": {
+            "kind": "firstStart.resume.kind",
+            "value": "firstStart.resume.value"
+          },
+          "initialPrompt": "firstStart.initialPrompt",
+          "workflowRevisionId": "firstStart.workflowRevisionId"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"origin\":\"queued-message\",\"revision\":2,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":false,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"firstStart.binding.delegation.actor\",\"onBehalfOf\":\"firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"firstStart.binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"firstStart.binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"firstStart.binding.principal.parentBindingId\"},\"issueId\":\"firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"model\":\"firstStart.model\",\"effort\":\"firstStart.effort\",\"subagentModel\":\"firstStart.subagentModel\",\"seedCliTheme\":false,\"requestedDriverId\":\"firstStart.requestedDriverId\",\"loginHarness\":\"codex\",\"loginHome\":{\"credentialId\":\"firstStart.loginHome.credentialId\",\"homeId\":\"firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"firstStart.resume.kind\",\"value\":\"firstStart.resume.value\"},\"initialPrompt\":\"firstStart.initialPrompt\",\"workflowRevisionId\":\"firstStart.workflowRevisionId\"}}"
+    },
+    {
+      "schema": "SessionRunWish",
+      "variant": "full/arm2",
+      "wire": {
+        "origin": "request",
+        "revision": 3,
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "unreachable",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "effort": "effort",
+        "forceUnknownModel": true,
+        "firstStart": {
+          "binding": {
+            "delegation": {
+              "actor": "firstStart.binding.delegation.actor",
+              "onBehalfOf": "firstStart.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "subtree",
+                "rootId": "firstStart.binding.delegation.grantedScope.rootId"
+              },
+              "parentBindingId": "firstStart.binding.delegation.parentBindingId",
+              "revision": 3
+            },
+            "transitionId": "firstStart.binding.transitionId",
+            "machineAccess": "unreachable",
+            "principal": {
+              "kind": "system",
+              "job": "firstStart.binding.principal.job"
+            },
+            "issueId": "firstStart.binding.issueId",
+            "requestedScope": {
+              "kind": "subtree",
+              "rootId": "firstStart.binding.requestedScope.rootId"
+            },
+            "scopeOverrideConfirmed": true,
+            "relaunch": true
+          },
+          "model": "firstStart.model",
+          "effort": "firstStart.effort",
+          "subagentModel": "firstStart.subagentModel",
+          "seedCliTheme": true,
+          "requestedDriverId": "firstStart.requestedDriverId",
+          "loginHarness": "grok",
+          "loginHome": {
+            "credentialId": "firstStart.loginHome.credentialId",
+            "homeId": "firstStart.loginHome.homeId"
+          },
+          "resume": {
+            "kind": "firstStart.resume.kind",
+            "value": "firstStart.resume.value"
+          },
+          "initialPrompt": "firstStart.initialPrompt",
+          "workflowRevisionId": "firstStart.workflowRevisionId"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"origin\":\"request\",\"revision\":3,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":true,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"firstStart.binding.delegation.actor\",\"onBehalfOf\":\"firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"firstStart.binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"firstStart.binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"firstStart.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"firstStart.binding.principal.job\"},\"issueId\":\"firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"firstStart.binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"firstStart.model\",\"effort\":\"firstStart.effort\",\"subagentModel\":\"firstStart.subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"firstStart.requestedDriverId\",\"loginHarness\":\"grok\",\"loginHome\":{\"credentialId\":\"firstStart.loginHome.credentialId\",\"homeId\":\"firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"firstStart.resume.kind\",\"value\":\"firstStart.resume.value\"},\"initialPrompt\":\"firstStart.initialPrompt\",\"workflowRevisionId\":\"firstStart.workflowRevisionId\"}}"
+    },
+    {
+      "schema": "SessionRunWish",
+      "variant": "full/arm3",
+      "wire": {
+        "origin": "first-start",
+        "revision": 4,
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "unreachable",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "effort": "effort",
+        "forceUnknownModel": false,
+        "firstStart": {
+          "binding": {
+            "delegation": {
+              "actor": "firstStart.binding.delegation.actor",
+              "onBehalfOf": "firstStart.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "owned",
+                "userId": "firstStart.binding.delegation.grantedScope.userId"
+              },
+              "parentBindingId": "firstStart.binding.delegation.parentBindingId",
+              "revision": 4
+            },
+            "transitionId": "firstStart.binding.transitionId",
+            "machineAccess": "unreachable",
+            "principal": {
+              "kind": "system",
+              "job": "firstStart.binding.principal.job"
+            },
+            "issueId": "firstStart.binding.issueId",
+            "requestedScope": {
+              "kind": "owned",
+              "userId": "firstStart.binding.requestedScope.userId"
+            },
+            "scopeOverrideConfirmed": false,
+            "relaunch": false
+          },
+          "model": "firstStart.model",
+          "effort": "firstStart.effort",
+          "subagentModel": "firstStart.subagentModel",
+          "seedCliTheme": false,
+          "requestedDriverId": "firstStart.requestedDriverId",
+          "loginHarness": "opencode",
+          "loginHome": {
+            "credentialId": "firstStart.loginHome.credentialId",
+            "homeId": "firstStart.loginHome.homeId"
+          },
+          "resume": {
+            "kind": "firstStart.resume.kind",
+            "value": "firstStart.resume.value"
+          },
+          "initialPrompt": "firstStart.initialPrompt",
+          "workflowRevisionId": "firstStart.workflowRevisionId"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"origin\":\"first-start\",\"revision\":4,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":false,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"firstStart.binding.delegation.actor\",\"onBehalfOf\":\"firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"firstStart.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"firstStart.binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"firstStart.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"firstStart.binding.principal.job\"},\"issueId\":\"firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"firstStart.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"model\":\"firstStart.model\",\"effort\":\"firstStart.effort\",\"subagentModel\":\"firstStart.subagentModel\",\"seedCliTheme\":false,\"requestedDriverId\":\"firstStart.requestedDriverId\",\"loginHarness\":\"opencode\",\"loginHome\":{\"credentialId\":\"firstStart.loginHome.credentialId\",\"homeId\":\"firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"firstStart.resume.kind\",\"value\":\"firstStart.resume.value\"},\"initialPrompt\":\"firstStart.initialPrompt\",\"workflowRevisionId\":\"firstStart.workflowRevisionId\"}}"
+    },
+    {
+      "schema": "SessionRunWish",
+      "variant": "full/arm4",
+      "wire": {
+        "origin": "first-start",
+        "revision": 5,
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "unreachable",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "effort": "effort",
+        "forceUnknownModel": true,
+        "firstStart": {
+          "binding": {
+            "delegation": {
+              "actor": "firstStart.binding.delegation.actor",
+              "onBehalfOf": "firstStart.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "self",
+                "userId": "firstStart.binding.delegation.grantedScope.userId"
+              },
+              "parentBindingId": "firstStart.binding.delegation.parentBindingId",
+              "revision": 5
+            },
+            "transitionId": "firstStart.binding.transitionId",
+            "machineAccess": "unreachable",
+            "principal": {
+              "kind": "system",
+              "job": "firstStart.binding.principal.job"
+            },
+            "issueId": "firstStart.binding.issueId",
+            "requestedScope": {
+              "kind": "self",
+              "userId": "firstStart.binding.requestedScope.userId"
+            },
+            "scopeOverrideConfirmed": true,
+            "relaunch": true
+          },
+          "model": "firstStart.model",
+          "effort": "firstStart.effort",
+          "subagentModel": "firstStart.subagentModel",
+          "seedCliTheme": true,
+          "requestedDriverId": "firstStart.requestedDriverId",
+          "loginHarness": "cursor",
+          "loginHome": {
+            "credentialId": "firstStart.loginHome.credentialId",
+            "homeId": "firstStart.loginHome.homeId"
+          },
+          "resume": {
+            "kind": "firstStart.resume.kind",
+            "value": "firstStart.resume.value"
+          },
+          "initialPrompt": "firstStart.initialPrompt",
+          "workflowRevisionId": "firstStart.workflowRevisionId"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"origin\":\"first-start\",\"revision\":5,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":true,\"firstStart\":{\"binding\":{\"delegation\":{\"actor\":\"firstStart.binding.delegation.actor\",\"onBehalfOf\":\"firstStart.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"firstStart.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"firstStart.binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"firstStart.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"firstStart.binding.principal.job\"},\"issueId\":\"firstStart.binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"firstStart.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"model\":\"firstStart.model\",\"effort\":\"firstStart.effort\",\"subagentModel\":\"firstStart.subagentModel\",\"seedCliTheme\":true,\"requestedDriverId\":\"firstStart.requestedDriverId\",\"loginHarness\":\"cursor\",\"loginHome\":{\"credentialId\":\"firstStart.loginHome.credentialId\",\"homeId\":\"firstStart.loginHome.homeId\"},\"resume\":{\"kind\":\"firstStart.resume.kind\",\"value\":\"firstStart.resume.value\"},\"initialPrompt\":\"firstStart.initialPrompt\",\"workflowRevisionId\":\"firstStart.workflowRevisionId\"}}"
     },
     {
       "schema": "SessionRunWorkFolderPlan",

@@ -12,17 +12,21 @@ import { memberFacts } from '../../store/fixtures/test-support'
  */
 
 import { asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { type ControlMessage, FIRST_START_PROMPT_MAX_BYTES } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runAgentCli } from '../../../../cli/src/agent-cli'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
-import { answerHeldAsSurvivors, attachHostDaemon } from '../../test-support/host-daemon'
+import {
+  answerHeldAsSurvivors,
+  attachHostDaemon,
+  grantMachineUse,
+} from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
-import { runStarted } from '../../test-support/session-run'
+import { firstStartRunId, runEnded, runStarted, started } from '../../test-support/session-run'
 
 const registries: SessionRegistry[] = []
 
@@ -88,6 +92,8 @@ describe('SessionStart: a session is its starter’s, whatever task it is on (PO
         'fixture-hash',
       )
     }
+    // The starter's session runs on the host: they use it (POD-7758).
+    await grantMachineUse(reg.sessionStore, reg.sessionStore.hostMachine!.id, starter)
     const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
       repoPath: '/r',
       title: 'Owned issue',
@@ -102,12 +108,14 @@ describe('SessionStart: a session is its starter’s, whatever task it is on (PO
       issueId: issue.id,
       ownerUserId: starter,
     })
+    await runStarted(reg, sessionId)
 
     const row = (await reg.sessionStore.sessions.loadSessions()).find((r) => r.id === sessionId)
     expect(row?.ownerUserId).toBe(starter)
     expect(row?.createdBy?.onBehalfOf).toBe(starter)
 
     // create() feeds one ownership answer into the daemon binding as well.
+    await runStarted(reg, sessionId)
     const frame = spawns(daemon).at(-1)
     expect(frame?.sessionId).toBe(sessionId)
     expect(frame?.binding?.principal).toEqual({ kind: 'user', userId: starter })
@@ -129,12 +137,15 @@ describe('SessionStart: a session is its starter’s, whatever task it is on (PO
         'fixture-hash',
       )
     }
+    // The session is the binding human's, on the host: they use it (POD-7758).
+    await grantMachineUse(reg.sessionStore, reg.sessionStore.hostMachine!.id, human)
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
       ownerUserId: requested,
       binding: { principal: { kind: 'user', userId: human } },
     })
+    await runStarted(reg, sessionId)
     expect(
       (await reg.sessionStore.sessions.loadSessions()).find((r) => r.id === sessionId)?.ownerUserId,
     ).toBe(human)
@@ -150,6 +161,7 @@ describe('SessionStart: creation-owned first prompt', () => {
       initialPrompt: 'hello',
     })
 
+    await runStarted(reg, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({ sessionId, initialPrompt: 'hello' })
     expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toEqual([])
     expect((await reg.sessionStore.sessions.loadDrafts())[sessionId]).toBeUndefined()
@@ -162,6 +174,7 @@ describe('SessionStart: creation-owned first prompt', () => {
       cwd: '/proj',
       initialPrompt: 'hello',
     })
+    await runStarted(reg, sessionId)
 
     const queued = await reg.sessionStore.sync.listQueuedMessages(sessionId)
     expect(queued.map((row) => row.text)).toEqual(['hello'])
@@ -170,6 +183,26 @@ describe('SessionStart: creation-owned first prompt', () => {
     )
     expect(session?.draftUpdatedAt).toBeUndefined()
     expect((await reg.sessionStore.sessions.loadDrafts())[sessionId]).toBeUndefined()
+    await runStarted(reg, sessionId)
+    expect(spawns(daemon).at(-1)).toMatchObject({ sessionId })
+    expect(spawns(daemon).at(-1)).not.toHaveProperty('initialPrompt')
+  })
+
+  it('queues an argv prompt longer than a run command carries (POD-7758)', async () => {
+    const { reg, daemon } = await makeRegistry()
+    const long = 'x'.repeat(FIRST_START_PROMPT_MAX_BYTES + 1)
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'opencode',
+      cwd: '/proj',
+      initialPrompt: long,
+    })
+    await runStarted(reg, sessionId)
+    const queued = await reg.sessionStore.sync.listQueuedMessages(sessionId)
+    expect(queued.map((row) => row.text)).toEqual([long])
+    const command = await reg.sessionStore.machineCommands.get(firstStartRunId(sessionId))
+    expect(command?.bodyJson).not.toContain(long)
+    await runStarted(reg, sessionId)
+    expect(spawns(daemon).at(-1)).toMatchObject({ sessionId })
     expect(spawns(daemon).at(-1)).not.toHaveProperty('initialPrompt')
   })
 })
@@ -181,6 +214,7 @@ describe('resolved runtime driver projection', () => {
       agentKind: 'codex',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
 
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
@@ -243,6 +277,7 @@ describe('Claude SDK continuity projection', () => {
       cwd: '/proj',
       requestedDriverId: 'claude-sdk',
     })
+    await runStarted(reg, sessionId)
     expect(spawns(daemon).at(-1)).toMatchObject({ sessionId, requestedDriverId: 'claude-sdk' })
 
     const resume = { kind: 'claude-session', value: 'claude-sdk-resume' } as const
@@ -321,6 +356,17 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       agentKind: 'opencode',
       cwd: '/proj',
     })
+    await runStarted(first.reg, sessionId)
+    await first.reg.gateway.routeDaemonFrame(first.reg.sessionStore.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'opencode',
+      cwd: '/proj',
+      agentKind: 'opencode',
+      geometry: { cols: 80, rows: 24 },
+    })
+    // The first start ends with the bind (POD-7758); an open one would own the row across the reload.
+    await runEnded(first.reg, sessionId)
     await first.reg.gateway.routeDaemonFrame(first.reg.sessionStore.hostMachine!.id, {
       type: 'driverSelected',
       sessionId,
@@ -350,6 +396,7 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       agentKind: 'opencode',
       cwd: '/proj',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -392,6 +439,7 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       cwd: '/proj',
       requestedDriverId: 'opencode-server',
     })
+    await runStarted(reg, sessionId)
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -432,6 +480,17 @@ describe('legacy selected-driver lifecycle compatibility', () => {
       agentKind: 'codex',
       cwd: '/proj',
     })
+    await runStarted(first.reg, sessionId)
+    await first.reg.gateway.routeDaemonFrame(first.reg.sessionStore.hostMachine!.id, {
+      type: 'bind',
+      sessionId,
+      cmd: 'codex',
+      cwd: '/proj',
+      agentKind: 'codex',
+      geometry: { cols: 80, rows: 24 },
+    })
+    // The first start ends with the bind (POD-7758); an open one would own the row across the reload.
+    await runEnded(first.reg, sessionId)
     await first.reg.gateway.routeDaemonFrame(first.reg.sessionStore.hostMachine!.id, {
       type: 'driverSelected',
       sessionId,
@@ -457,12 +516,16 @@ describe('SessionStart: live session-id collision guard', () => {
     const sessionId = asSessionId('client-supplied-id')
     const { reg, daemon } = await makeRegistry()
 
-    await reg.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/proj',
-      sessionId,
-      title: 'first',
-    })
+    await started(
+      reg,
+      reg.modules.sessions.createSession({
+        agentKind: 'shell',
+        cwd: '/proj',
+        sessionId,
+        title: 'first',
+      }),
+    )
+    await runStarted(reg, sessionId)
     // Bind so the session is live — the silent-overwrite harm is orphaning a
     // bound PTY/daemon mapping, not merely losing the error path.
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
@@ -560,6 +623,7 @@ describe('non-picker driver requests', () => {
     const {
       data: { sessionId },
     } = JSON.parse(output)
+    await runStarted(reg, sessionId)
     const frame = spawns(daemon).find((m) => m.sessionId === sessionId)
     expect(frame).toMatchObject({ agentKind: 'codex', requestedDriverId: 'codex-pty' })
     const row = await reg.sessionStore.sessions.getSession(sessionId)
@@ -580,18 +644,21 @@ describe('non-picker driver requests', () => {
 
   it('preserves explicit driver choices and shell exemptions', async () => {
     const { reg, daemon } = await makeRegistry()
-    await reg.modules.sessions.createSession({
+    const agent = await reg.modules.sessions.createSession({
       cwd: '/proj',
       agentKind: 'codex',
       requestTerminalDriver: true,
       requestedDriverId: 'codex-app-server',
     })
+    await runStarted(reg, agent.sessionId)
     expect(spawns(daemon).at(-1)?.requestedDriverId).toBe('codex-app-server')
-    await reg.modules.sessions.createSession({
+    const shell = await reg.modules.sessions.createSession({
       cwd: '/proj',
       agentKind: 'shell',
       requestTerminalDriver: true,
     })
+    await runStarted(reg, shell.sessionId)
+    expect(spawns(daemon).at(-1)).toMatchObject({ sessionId: shell.sessionId })
     expect(spawns(daemon).at(-1)).not.toHaveProperty('requestedDriverId')
   })
 })
@@ -611,6 +678,7 @@ describe('driver admission recovery diagnosis', () => {
       agentKind: 'codex',
       cwd: '/proj',
     })
+    await runStarted(first.reg, sessionId)
     await first.reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
       type: 'bind',
       sessionId,
@@ -672,12 +740,14 @@ describe('SessionStart: a parent session spawns with a task', () => {
   it("stores the task as the parent's message, and a failure tells the parent", async () => {
     const { reg } = await makeRegistry()
     const parent = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/proj' })
+    await runStarted(reg, parent.sessionId)
     const child = await reg.modules.sessions.createSession({
       agentKind: 'cursor',
       cwd: '/proj',
       initialPrompt: 'your task',
       spawnedBy: `session:${parent.sessionId}`,
     })
+    await runStarted(reg, child.sessionId)
     const promptId = spawnPromptMessageId(child.sessionId)
     expect(child.promptMessageId).toBe(promptId)
     expect(await reg.sessionStore.messages.getMessage(promptId)).toMatchObject({
@@ -714,6 +784,7 @@ describe('SessionStart: a parent session spawns with a task', () => {
       cwd: '/proj',
       initialPrompt: 'your task',
     })
+    await runStarted(reg, child.sessionId)
     const promptId = spawnPromptMessageId(child.sessionId)
     expect(child.promptMessageId).toBe(promptId)
     expect(await reg.sessionStore.messages.getMessage(promptId)).toMatchObject({
@@ -775,6 +846,7 @@ describe('SessionStart: the task an agent start joins', () => {
       issueId: chosen.id,
       ownerUserId: owner,
     })
+    await runStarted(reg, sessionId)
     expect(await issueOf(reg, sessionId)).toBe(chosen.id)
   })
 
@@ -793,6 +865,7 @@ describe('SessionStart: the task an agent start joins', () => {
       cwd: '/r/.worktrees/a/src',
       ownerUserId: owner,
     })
+    await runStarted(reg, sessionId)
     expect(await issueOf(reg, sessionId)).toBe(owning.id)
     expect(await drafts(reg)).toEqual([])
   })
@@ -804,11 +877,13 @@ describe('SessionStart: the task an agent start joins', () => {
       cwd: '/r',
       ownerUserId: owner,
     })
+    await runStarted(reg, agent.sessionId)
     const shell = await reg.modules.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r',
       ownerUserId: owner,
     })
+    await runStarted(reg, shell.sessionId)
     const [draft] = await drafts(reg)
     expect(await issueOf(reg, agent.sessionId)).toBe(draft?.id)
     expect(await issueOf(reg, shell.sessionId)).toBeUndefined()
@@ -822,6 +897,7 @@ describe('SessionStart: the task an agent start joins', () => {
       cwd: '/elsewhere',
       ownerUserId: owner,
     })
+    await runStarted(reg, sessionId)
     expect(await issueOf(reg, sessionId)).toBeUndefined()
     expect(await drafts(reg)).toEqual([])
   })

@@ -19,6 +19,8 @@ import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import {
   completeRun,
+  endFirstStart,
+  firstStartRunId,
   nextRunCommand,
   pause,
   runCommandsSent,
@@ -50,6 +52,8 @@ async function parkedSession(o: Oracle, cwd = '/p'): Promise<SessionId> {
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
+  // The daemon ends the first start once the session is bound (POD-7758).
+  await endFirstStart(o.reg, o.machineId, o.daemon, sessionId)
   await o.reg.gateway.routeDaemonFrame(o.machineId, {
     type: 'sessionResumeRef',
     sessionId,
@@ -152,6 +156,115 @@ describe('a resume is one session.run command', () => {
     await expireDueCommands(o.store, 100, { now: () => Date.now() + 30 * DAY_MS })
     expect((await getMachineCommand(o.store, answer.commandId!))?.state).toBe('waiting')
     expect(await statusOf(o, id)).toBe('hibernated')
+  })
+})
+
+describe('a first start is one session.run command (POD-7758)', () => {
+  const spawnFrames = (o: Oracle) => o.daemon.filter((frame) => frame.type === 'spawn')
+
+  it('is written with the row; the daemon’s one result makes the session live, and no spawn frame is sent', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'opencode',
+      cwd: '/p',
+      initialPrompt: 'do the task',
+    })
+    // The command exists as soon as the row does: the create waited for nothing on the machine.
+    const stored = await getMachineCommand(o.store, firstStartRunId(id))
+    expect(stored).toMatchObject({ kind: 'session.run', partition: `session:${id}` })
+    expect(await statusOf(o, id)).toBe('starting')
+
+    const command = await nextRunCommand(o.daemon, id)
+    expect(command.id).toBe(firstStartRunId(id))
+    const body = command.body as SessionRunCommandBody
+    expect(body.wish).toMatchObject({
+      origin: 'first-start',
+      firstStart: { initialPrompt: 'do the task' },
+    })
+    // The setup: no work-folder plan, no conversation plan without a resume, no former status.
+    expect(body.setup?.spawn).toMatchObject({ sessionId: id, agentKind: 'opencode', cwd: '/p' })
+    expect(body.setup?.workFolder).toBeUndefined()
+    expect(body.setup?.conversation).toBeUndefined()
+    expect(body.setup?.priorStatus).toBeUndefined()
+    const row = await o.store.machineCommands.get(command.id)
+    expect(row?.bodyJson).not.toMatch(/"access"|"instructions"|"secret"/)
+
+    const run = await completeRun(o.reg, o.machineId, o.daemon, command)
+    expect(run.material.ok).toBe(true)
+    expect(run.start).toMatchObject({ sessionId: id, initialPrompt: 'do the task' })
+    await waitFor(async () => (await statusOf(o, id)) === 'live', 'the run to settle the row')
+    expect(spawnFrames(o)).toEqual([])
+    expect(runCommandsSent(o.daemon, id)).toHaveLength(1)
+  })
+
+  it('a failure before the daemon held the session ends the row with the failure text', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    const command = await nextRunCommand(o.daemon, id)
+    await completeRun(o.reg, o.machineId, o.daemon, command, {
+      fail: { step: 'start', reason: 'spawn claude ENOENT' },
+    })
+    await waitFor(async () => (await statusOf(o, id)) === 'exited', 'the row to end')
+    const listed = (await o.reg.modules.sessions.listSessions(undefined, 'rpc')).find(
+      (session) => session.sessionId === id,
+    )
+    expect(JSON.stringify(listed)).toContain('spawn claude ENOENT')
+  })
+
+  it('a failure after the daemon held the session leaves the row to the daemon’s reports', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    const command = await nextRunCommand(o.daemon, id)
+    await completeRun(o.reg, o.machineId, o.daemon, command, {
+      fail: { step: 'bound', reason: 'exited before it bound', held: true },
+    })
+    await waitFor(
+      async () => (await getMachineCommand(o.store, command.id))?.state === 'failed',
+      'the run to end',
+    )
+    await pause(20)
+    expect(await statusOf(o, id)).toBe('starting')
+  })
+
+  it('waits for an offline machine with no expiry, and is handed over once it connects', async () => {
+    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    await expireDueCommands(o.store, 100, { now: () => Date.now() + 30 * DAY_MS })
+    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.state).toBe('waiting')
+    expect(await statusOf(o, id)).toBe('starting')
+
+    stateMachineCommandMark(o.reg, o.machineId, 0)
+    const command = await nextRunCommand(o.daemon, id)
+    expect(command.id).toBe(firstStartRunId(id))
+    expect((command.body as SessionRunCommandBody).setup).toBeDefined()
+  })
+
+  it('a session that ended before the hand-over ends its run there, unsent', async () => {
+    const o = await makeOracle({ machineCommandMark: false, runSessionRuns: false })
+    const { sessionId: id } = await o.reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/p',
+    })
+    await o.reg.modules.sessions.startFailed(id, 'gave up before the machine came')
+    expect(await statusOf(o, id)).toBe('exited')
+    stateMachineCommandMark(o.reg, o.machineId, 0)
+    await waitFor(
+      async () => (await getMachineCommand(o.store, firstStartRunId(id)))?.state === 'failed',
+      'the hand-over to end the run',
+    )
+    expect((await getMachineCommand(o.store, firstStartRunId(id)))?.reason).toBe(
+      'the session ended before its start reached the machine',
+    )
+    expect(runCommandsSent(o.daemon, id)).toEqual([])
   })
 })
 

@@ -25,7 +25,7 @@
  * `confirmRetirement: false` and answers (or does not) itself.
  */
 
-import { firstAdminMemberId, type MachineId, type SessionId } from '@podium/model'
+import { firstAdminMemberId, type MachineId, type SessionId, type UserId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -103,8 +103,62 @@ export async function attachHostDaemon(
   }
 }
 
+/**
+ * GIVE `member` `use` OF `machineId`, as the machine's owner would. A session's first start is
+ * re-checked against its owner's use of the machine when it is handed over (POD-7758), so a
+ * fixture that starts a session for a member on someone else's machine gives the member that.
+ */
+export async function grantMachineUse(
+  store: SessionStore,
+  machineId: MachineId | string,
+  member: UserId,
+  owner: UserId = firstAdminMemberId(),
+): Promise<void> {
+  await store.grants.upsert({
+    resourceKind: 'machine',
+    resourceId: machineId,
+    grantee: member,
+    verb: 'use',
+    owner,
+    visibility: 'owned-compute',
+    createdAt: new Date(0).toISOString(),
+    actorKind: 'user',
+    actorId: owner,
+    onBehalfOf: owner,
+  })
+}
+
+/**
+ * ATTACH A DAEMON THAT RUNS MACHINE COMMANDS on `machineId` (POD-7758: a session's first start is
+ * one): `transport` behind the fixture runner, the capability negotiated (with `caps` beside it)
+ * and the mark stated, so the server hands commands over. For a test that attaches a machine by
+ * hand rather than through `attachHostDaemon`. Returns the transport attached, the one to detach.
+ */
+export async function attachCommandDaemon(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  transport: DaemonControlPeer,
+  caps: readonly string[] = [CAP_SESSION_ACCESS],
+): Promise<DaemonControlPeer> {
+  const attached = withSessionRuns(registry, machineId, transport)
+  await registry.gateway.attachDaemon(machineId, attached, [...caps, CAP_MACHINE_COMMANDS_V1])
+  // A daemon that connects again holds what it was handed before: it states that mark, so
+  // nothing it already holds is handed to it twice.
+  const heads = await registry.sessionStore.machineCommands.heads(
+    machineId as MachineId,
+    Date.now(),
+  )
+  await registry.gateway.routeDaemonFrame(machineId, {
+    type: 'machineCommandsReceived',
+    databaseId: heads.databaseId ?? TEST_DAEMON_DATABASE_ID,
+    epoch: heads.epoch,
+    mark: heads.offered,
+  })
+  return attached
+}
+
 /** `transport` behind the fixture daemon's own `session.run` runner. */
-function withSessionRuns(
+export function withSessionRuns(
   registry: SessionRegistry,
   machineId: MachineId | string,
   transport: DaemonControlPeer,

@@ -159,7 +159,7 @@ import { Placements } from './modules/credentials/placements'
 import { HomeSignInService } from './modules/credentials/sign-in'
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { awaitEffectSettled } from './modules/effects/await'
-import { EffectExecutorRegistry } from './modules/effects/registry'
+import { EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
 import { EventLogRetention } from './modules/events/retention'
@@ -3408,6 +3408,7 @@ export class SessionRegistry {
           snapshot.status === 'live' ? undefined : failure,
         )
       },
+      startFailed: async (sessionId, reason) => await sessionsSvc.startFailed(sessionId, reason),
       // The agent that wrote a `running` wish narrows its writer's `use` (ADR 12 D5).
       delegationAllows: async (sessionId, machineId) => {
         const lifecycle = (await sessionsSvc.desiredStateOf(sessionId))?.lifecycle
@@ -5002,7 +5003,7 @@ export class SessionRegistry {
             kind: effect.kind,
             target: effect.target,
             input: executor.input.parse(effect.input),
-            deadlineAt: now + executor.deadlineMs,
+            deadlineAt: effectDeadlineAt(now, executor.deadlineMs),
             createdBy: effect.createdBy,
             actor: effect.actor,
           },

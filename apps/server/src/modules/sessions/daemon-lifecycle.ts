@@ -464,8 +464,11 @@ export class SessionDaemonLifecycle {
     }
   }
 
-  /** A start failed: nothing runs. From `spawnError`, or a held session's end (POD-7684). */
-  private async applySpawnFailed(sessionId: SessionId, message: string): Promise<void> {
+  /**
+   * A start failed: nothing runs. From `spawnError`, a held session's end (POD-7684), or a first
+   * start's run command that ended before the daemon held the session (POD-7758).
+   */
+  async applySpawnFailed(sessionId: SessionId, message: string): Promise<void> {
     const after = await this.writeSpawnFailed(sessionId, message)
     await after()
   }

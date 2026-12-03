@@ -19,7 +19,6 @@ import { FeedCursorField, SyncKindTokens } from './feed'
 import { ClientLogOrigin } from './logs'
 import { NativeBindingReceipt } from './native-binding'
 import { SessionPostureSchema } from './posture'
-import { AccessField } from './session-access'
 
 const positiveInt = z.number().int().positive()
 
@@ -482,6 +481,12 @@ export type SessionBindingAdoptLaunchInstruction = z.infer<
   typeof SessionBindingAdoptLaunchInstruction
 >
 
+/**
+ * THE HEADLESS ESTABLISH OF THE SUPERAGENT, and nothing else (POD-7758). Every other start of a
+ * session's process is a `session.run` machine command (`session-run.ts`): the secret, the
+ * instructions and the first prompt reach the daemon by its start material and its wish, never
+ * in this frame, which therefore carries none of them.
+ */
 export const SpawnMessage = z.object({
   type: z.literal('spawn'),
   sessionId: SessionIdField,
@@ -504,13 +509,6 @@ export const SpawnMessage = z.object({
   // Reasoning-effort flag. Absent = the harness decides (no flag). Mapped to each
   // agent CLI's effort option in agentLaunchCommand.
   effort: z.string().optional(),
-  // A first prompt handed to the agent at launch as a positional argv token
-  // (race-free; e.g. an issue's description). Only set for argv-capable agents.
-  initialPrompt: z.string().optional(),
-  // Machine-authored behavioral/context instructions. These are deliberately
-  // distinct from initialPrompt: adapters deliver them through their native
-  // system/developer/rules/config channel, never as a user-authored turn.
-  instructions: z.array(AgentInstruction).optional(),
   // Environment vars resolved SERVER-side and merged into the daemon's spawn env
   // overlay (SP-6454). NEVER a credential: a credential rides `access` below
   // (credential management §8), which the daemon keeps in memory only.
@@ -554,14 +552,6 @@ export const SpawnMessage = z.object({
    * the default, as it always did.
    */
   posture: SessionPostureSchema.optional(),
-  /**
-   * WHAT THIS SESSION RUNS ON (credential management §8): the credential the
-   * server resolved and, for an `env` delivery, its secret. Sent only to a
-   * daemon that offered `CAP_SESSION_ACCESS`; absent means the harness's own
-   * login. The daemon keeps it in memory for the session's life and applies it
-   * at every process start; this frame type is never logged.
-   */
-  access: AccessField.optional(),
   /**
    * THE WORKING TIME TOTAL THE SERVER HOLDS (POD-7682). The daemon owns the total and keeps it in
    * its own database; it starts from this one only when it holds no state for the session (the

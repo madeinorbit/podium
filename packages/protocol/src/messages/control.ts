@@ -315,7 +315,6 @@ export type ControlMessage = z.infer<typeof ControlMessage>
  * shapes by `session-access.test.ts`, so a new carrier cannot be left out.
  */
 export const ACCESS_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
-  'spawn',
   'runtimeSendRequest',
   'runtimeDurableSendRequest',
   'sessionAccessRefresh',

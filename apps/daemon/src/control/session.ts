@@ -1300,9 +1300,9 @@ function requireTerminalHandle(
 }
 
 /**
- * START A SESSION'S PROCESS: what a `spawn` frame does, and step d of a `session.run` command
- * (POD-7680). The daemon holds the session before anything is launched; a failed start is a
- * `spawnError`, which ends the held session.
+ * START A SESSION'S PROCESS: step d of a `session.run` command (POD-7680, POD-7758), and what the
+ * headless establish's `spawn` frame does. The daemon holds the session before anything is
+ * launched; a failed start is a `spawnError`, which ends the held session.
  */
 export function startSessionProcess(ctx: DaemonContext, msg: SpawnControl): void {
   // A new process for the session: the agent state owner carries the working time over, or
@@ -3377,6 +3377,9 @@ export const sessionHandlers: Pick<
   | 'sessionOpenUrlCallback'
   | 'sessionOpenUrlDismiss'
 > = {
+  // The headless establish of the superagent, the last sender of a `spawn` frame (POD-7758):
+  // it carries no secret, no instructions and no first prompt. Every other start is a
+  // `session.run` command.
   spawn: (ctx, msg) => startSessionProcess(ctx, msg),
   stealWriter: (ctx, msg) => {
     void stealTerminalWriter(ctx, msg).catch((error) => {

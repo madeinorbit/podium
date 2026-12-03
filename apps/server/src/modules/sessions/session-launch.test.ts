@@ -23,10 +23,11 @@ import {
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
-import { confirmingRetirement } from '../../test-support/host-daemon'
+import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
+import { runStarted } from '../../test-support/session-run'
 import { appliedReply, changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { disposeOracles, makeOracle, type Oracle, waitFor } from './oracle-support'
-import { SESSION_LAUNCH_DEADLINE_MS, SESSION_LAUNCH_KIND } from './session-launch-effect'
+import { SESSION_LAUNCH_KIND } from './session-launch-effect'
 
 afterEach(() => disposeOracles())
 
@@ -47,6 +48,12 @@ const launchEnvelope = (
 const spawns = (o: Oracle, id: SessionId) =>
   o.daemon.filter((m) => m.type === 'spawn' && (m as { sessionId?: string }).sessionId === id)
 
+/** The process starts of a session's runs, once its first start reached the fixture daemon. */
+const started = async (o: Oracle, id: SessionId) => {
+  await runStarted(o.reg, id)
+  return spawns(o, id)
+}
+
 const effectOf = async (o: Oracle, id: string) => await o.store.effects.get(id)
 
 async function settled(o: Oracle, id: string) {
@@ -60,7 +67,8 @@ async function settled(o: Oracle, id: string) {
 /** The oracle's daemon again, as it attached it, with its inventory report. */
 async function reattach(o: Oracle): Promise<void> {
   const machineId = o.reg.sessionStore.hostMachine!.id
-  await o.reg.gateway.attachDaemon(
+  await attachCommandDaemon(
+    o.reg,
     machineId,
     confirmingRetirement(o.reg, machineId, (msg: ControlMessage) => {
       o.daemon.push(msg)
@@ -110,7 +118,7 @@ describe('a session.launch effect', () => {
     const row = await settled(o, effectId)
 
     expect(row?.status).toBe('succeeded')
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
     expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(true)
     // The feed carries where it starts, never the first prompt.
     const fed = (await changeRows(o)).filter(
@@ -131,7 +139,7 @@ describe('a session.launch effect', () => {
     expect(appliedReply(await submit(o, env)).replayed).toBe(true)
     await o.reg.modules.effects?.runner.idle()
 
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 
   it('waits pending while no daemon is attached, starts on the attach, and a second attach never spawns again', async () => {
@@ -153,13 +161,13 @@ describe('a session.launch effect', () => {
 
     await reattach(o)
     expect((await settled(o, effectId))?.status).toBe('succeeded')
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
 
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
     await reattach(o)
     await o.reg.modules.effects?.runner.sweep()
     await o.reg.modules.effects?.runner.idle()
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
   })
 
   it('a launch whose writer lost use of its machine before the attach fails and starts nothing', async () => {
@@ -201,7 +209,7 @@ describe('a session.launch effect', () => {
     expect(spawns(o, sessionId)).toHaveLength(0)
   })
 
-  it('a launch whose machine stays away past the deadline expires and never runs', async () => {
+  it('a launch whose machine stays away waits for it without a deadline (POD-7758)', async () => {
     let clock = Date.parse('2026-11-04T10:00:00.000Z')
     const o = await makeOracle({ now: () => clock })
     o.reg.gateway.detachDaemon(o.reg.sessionStore.hostMachine!.id)
@@ -213,16 +221,16 @@ describe('a session.launch effect', () => {
         launchEnvelope(effectId, sessionId, { agentKind: 'claude-code', cwd: '/p' }, 'l-1'),
       ),
     )
+    expect((await effectOf(o, effectId))?.deadlineAt).toBeUndefined()
 
-    clock += SESSION_LAUNCH_DEADLINE_MS + 1
+    // A month later the record still waits for its machine: nothing expired it, nothing ran.
+    clock += 30 * 24 * 60 * 60 * 1000
     await o.reg.modules.effects?.runner.sweep()
     await o.reg.modules.effects?.runner.idle()
 
-    expect(await effectOf(o, effectId)).toMatchObject({
-      status: 'expired',
-      error: { code: 'deadline' },
-    })
+    expect(await effectOf(o, effectId)).toMatchObject({ status: 'pending' })
     expect(spawns(o, sessionId)).toHaveLength(0)
+    expect(await o.reg.modules.sessions.sessionRowExists(sessionId)).toBe(false)
   })
 
   it('refuses a target that is not a new session id', async () => {
@@ -311,9 +319,10 @@ describe('sessions.create is an adapter onto the effect', () => {
     const sessionId = newSessionId()
 
     const result = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p', sessionId })
+    await runStarted(o.reg, result.sessionId)
 
     expect(result.sessionId).toBe(sessionId)
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
     const launches = (await changeRows(o)).filter(
       (r) => r.entity === 'effect' && String(r.payload).includes(sessionId),
     )
@@ -337,7 +346,7 @@ describe('sessions.create is an adapter onto the effect', () => {
       ],
     })
 
-    expect(spawns(o, sessionId)).toHaveLength(1)
+    expect(await started(o, sessionId)).toHaveLength(1)
     const launch = await o.store.effects.newestOnTarget(
       SESSION_LAUNCH_KIND,
       { kind: 'session', id: sessionId },

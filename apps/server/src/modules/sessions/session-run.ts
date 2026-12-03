@@ -17,6 +17,12 @@
  *   and the desired state's acknowledgement. Idempotent: the lifecycle controller settles a run
  *   again when the process that ended it died before this ran.
  *
+ * A FIRST START (POD-7758) is the same command, created with the new row (`session-start.ts`):
+ * its hand-over adds the lease, the label, the geometry and the credential's name, and writes
+ * nothing (the row is `starting` from its creation); its start material prepares the
+ * instructions of a new session; its failure before the daemon held the session ends the row as a
+ * failed start, as a `start-failed` report does.
+ *
  * Nothing here holds a timer or keeps a run in memory: the command row is the state.
  */
 import { randomUUID } from 'node:crypto'
@@ -138,6 +144,7 @@ export interface SessionRunPorts {
     cwd: string
     agentKind: Session['agentKind']
     issueId?: IssueId
+    workflowRevisionId?: string
     agentProfileId?: string
     existingOnly?: boolean
   }): Promise<PreparedSessionInstructions>
@@ -160,6 +167,11 @@ export interface SessionRunReactions {
   acknowledgeIfPending(sessionId: SessionId, failure: string | undefined): Promise<void>
   /** Whether the agent that wrote a `running` wish may still have the machine used. */
   delegationAllows(sessionId: SessionId, machineId: MachineId): Promise<boolean>
+  /**
+   * A first start ended before its process ran (POD-7758): the row ends as a failed start, by
+   * the function a `start-failed` report uses, which also settles a queued first prompt.
+   */
+  startFailed(sessionId: SessionId, reason: string): Promise<void>
 }
 
 const parked = (status: Session['status']): boolean =>
@@ -404,6 +416,7 @@ export class SessionRun {
       ) {
         throw new PrepareRefusal('access-ended')
       }
+      if (wish.firstStart) return await this.prepareFirstStart(session, wish, wish.firstStart)
       if (!parked(session.status)) {
         return {
           sessionId,
@@ -533,6 +546,76 @@ export class SessionRun {
     })
   }
 
+  /**
+   * THE SETUP OF A FIRST START (POD-7758), at the hand-over: the observation lease, the label,
+   * the geometry, the working time total and the credential's name, from the row of that moment.
+   * No work-folder plan (the place was decided before the row existed), a conversation plan only
+   * for a session made for a conversation no row held, and no write: the row is `starting` from
+   * its creation, so there is no former status to keep.
+   */
+  private async prepareFirstStart(
+    session: Session,
+    wish: SessionRunWish,
+    first: NonNullable<SessionRunWish['firstStart']>,
+  ): Promise<SessionRunCommandBody> {
+    const sessionId = session.sessionId
+    // Bound already (a start that reached the daemon by another way): report the process.
+    if (session.status === 'live') return { sessionId, wish, setup: this.attachOnlySetup(session) }
+    if (session.status !== 'starting') {
+      throw new PrepareRefusal('the session ended before its start reached the machine')
+    }
+    const resolved = await this.credentialFor(session)
+    if (!resolved.ok) throw new PrepareRefusal(resolved.reason)
+    const credential = resolved.credential
+    const conversation: SessionRunSetup['conversation'] =
+      first.resume && (HOME_HARNESSES as readonly string[]).includes(session.agentKind)
+        ? {
+            sessionId,
+            agentKind: session.agentKind,
+            resume: first.resume,
+            toHomeId: credential.homeId ?? homeIdOfDelivery(undefined),
+            ...(credential.delivery ? { toDelivery: credential.delivery } : {}),
+            account: credential.credentialId ?? NO_CREDENTIAL,
+          }
+        : undefined
+    // The lease the daemon observes under: allocated now, when the command goes out.
+    const observationLease = await this.ports.observerIdentity.fence(session)
+    const setup: SessionRunSetup = {
+      spawn: {
+        sessionId,
+        durableLabel: session.durableLabel,
+        agentKind: session.agentKind,
+        cwd: session.cwd,
+        binding: first.binding,
+        ...(observationLease
+          ? {
+              observationGeneration: observationLease.observationGeneration,
+              observationBindingVersion: observationLease.bindingVersion,
+              observationProviderSessionId: observationLease.providerSessionId,
+            }
+          : {}),
+        ...(first.resume ? { resume: first.resume } : {}),
+        // The working time total the daemon reported last (POD-7682).
+        ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
+        geometry: session.terminal.geometry,
+        ...(first.model ? { model: first.model } : {}),
+        ...(first.effort ? { effort: first.effort } : {}),
+        ...(first.subagentModel !== undefined ? { subagentModel: first.subagentModel } : {}),
+        ...(first.seedCliTheme !== undefined ? { seedCliTheme: first.seedCliTheme } : {}),
+        ...(first.requestedDriverId !== undefined
+          ? { requestedDriverId: first.requestedDriverId }
+          : {}),
+      },
+      credential,
+      ...(conversation ? { conversation } : {}),
+    }
+    const body: SessionRunCommandBody = { sessionId, wish, setup }
+    if (jsonByteLength(body) > MACHINE_COMMAND_JSON_MAX_BYTES) {
+      throw new PrepareRefusal('the start does not fit in one machine command')
+    }
+    return body
+  }
+
   /** The setup of a run for a row that is not parked: nothing is written or fenced. */
   private attachOnlySetup(session: Session): SessionRunSetup {
     return {
@@ -585,6 +668,7 @@ export class SessionRun {
       return await refuse('the run command does not name this session')
     }
     const sessionId = parsed.data.sessionId
+    const first = parsed.data.wish.firstStart
     let committed: PreparedSessionInstructions | undefined
     await this.withSession(sessionId, 'session-run.start-material', async (session) => {
       if (!session) return await refuse('unknown session')
@@ -610,19 +694,29 @@ export class SessionRun {
         sessionId,
       })
       if (!access.ok) return await refuse(access.message)
+      // A NEW SESSION'S INSTRUCTIONS (POD-7758) are prepared as a start prepared them, with the
+      // defaults of this moment; a resume only rehydrates the ones it already had.
       const prepared = await this.ports.instructionsForStart({
         sessionId,
         cwd: msg.cwd,
         agentKind: session.agentKind,
         ...(session.issueId ? { issueId: session.issueId } : {}),
+        ...(first?.workflowRevisionId ? { workflowRevisionId: first.workflowRevisionId } : {}),
         ...(session.agentProfileId ? { agentProfileId: session.agentProfileId } : {}),
-        existingOnly: true,
+        ...(first ? {} : { existingOnly: true }),
       })
+      // A sign-in pane names the home its login goes into; nothing secret.
+      const delivered = first?.loginHome
+        ? {
+            credentialId: first.loginHome.credentialId,
+            delivery: { kind: 'home' as const, homeId: first.loginHome.homeId },
+          }
+        : access.access
       await answer({
         type: 'sessionStartMaterial',
         requestId: msg.requestId,
         ok: true,
-        ...(access.access ? { access: access.access } : {}),
+        ...(delivered ? { access: delivered } : {}),
         ...(prepared.instructions.length ? { instructions: prepared.instructions } : {}),
       })
       committed = prepared
@@ -646,6 +740,21 @@ export class SessionRun {
     const succeeded = command.state === 'succeeded'
     await this.withSession(sessionId, 'session-run.settle', async (session) => {
       if (!session) return
+      if (wish.firstStart) {
+        // A FIRST START (POD-7758): a bound process made the row live (`bind`), and a start the
+        // daemon held ends through its own `sessionEnded` report. One that ended before the
+        // daemon held it ends the row here, as a failed start.
+        if (
+          !succeeded &&
+          result.held !== true &&
+          session.status === 'starting' &&
+          (await this.openRun(sessionId)) === undefined &&
+          this.reactions
+        ) {
+          await this.reactions.startFailed(sessionId, runFailureText(command))
+        }
+        return
+      }
       if (succeeded) {
         const cwd = result.cwd
         if (cwd && cwd !== session.cwd && !result.already) {
