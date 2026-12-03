@@ -41,6 +41,30 @@ const lockMail = (
   holdAfterCommit = false,
 ) => cluster.session(index, { op: 'lockMail', action, ...input, holdAfterCommit })
 
+async function delivered(
+  cluster: Cluster,
+  index: number,
+  recipient: Awaited<ReturnType<typeof target>>,
+  sessionId: string,
+  timeoutMs = 10_000,
+) {
+  try {
+    await until(
+      async () => {
+        const { mails } = (await lockMail(cluster, index, recipient, 'rows')) as Rows
+        return mails[0]?.deliveredTo === sessionId && mails[0]?.deliveryStatus === 'dispatched'
+      },
+      'the grant mail to reach its session',
+      timeoutMs,
+    )
+  } catch (cause) {
+    const before = await lockMail(cluster, index, recipient, 'rows')
+    const afterSweep = await lockMail(cluster, index, recipient, 'sweep')
+    const session = await cluster.session(index, { op: 'messages', sessionId })
+    throw new Error(JSON.stringify({ before, afterSweep, session }), { cause })
+  }
+}
+
 async function attach(
   cluster: Cluster,
   index: number,
@@ -72,6 +96,7 @@ async function attach(
     op: 'create',
     machineId: recipient.daemon.machineId,
     agentKind: 'claude-code',
+    issueId: recipient.issueId,
   })) as { sessionId: string }
   send({
     type: 'bind',
@@ -108,13 +133,7 @@ test.skipIf(process.platform === 'win32')(
       const connected = await attach(cluster, 0, recipient)
       try {
         await lockMail(cluster, 0, recipient, 'sweep')
-        await until(async () => {
-          const { mails } = (await lockMail(cluster, 0, recipient, 'rows')) as Rows
-          return (
-            mails[0]?.deliveredTo === connected.sessionId &&
-            mails[0]?.deliveryStatus === 'dispatched'
-          )
-        }, 'the stored mail to be handed to the session after restart')
+        await delivered(cluster, 0, recipient, connected.sessionId)
         expect(((await lockMail(cluster, 0, recipient, 'rows')) as Rows).mails[0]?.id).toBe(
           before.mails[0]?.id,
         )
@@ -137,17 +156,7 @@ test('Postgres: a grant on one Core hands its mail to the session connected to a
       await lockMail(cluster, 0, recipient, 'prepare')
       const start = Date.now()
       await lockMail(cluster, 0, recipient, 'grant')
-      await until(
-        async () => {
-          const { mails } = (await lockMail(cluster, 1, recipient, 'rows')) as Rows
-          return (
-            mails[0]?.deliveredTo === connected.sessionId &&
-            mails[0]?.deliveryStatus === 'dispatched'
-          )
-        },
-        'the grant mail to reach the other Core session',
-        5_000,
-      )
+      await delivered(cluster, 1, recipient, connected.sessionId, 5_000)
       expect(Date.now() - start).toBeLessThan(5_000)
       expect(
         (

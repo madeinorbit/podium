@@ -146,6 +146,7 @@ export type CoreSessionOp =
       op: 'create'
       machineId: string
       agentKind: string
+      issueId?: string
       ownerUserId?: string
       credentialId?: null
     }

@@ -19,7 +19,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { fixtureCommitWriter, fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
+import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { afterCommit } from '../../store/executor/executor'
 import { countStatements, settledCommand } from '../../test-support/statement-count'
@@ -224,7 +224,7 @@ describe('the person decides with records.effect.edit', () => {
     const shown = await record(o, id)
     const write = o.store.transact(async () => {
       await o.reg.modules.approvals.decide(
-        { ledger: testLedgerWriter(o.reg.changeLedger) },
+        { ledger: o.reg.issues.reports.store.serverWriter },
         shown,
         'deny',
         shown.revision,

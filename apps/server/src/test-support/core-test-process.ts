@@ -338,7 +338,8 @@ process.on('message', (command: CoreTestCommand) => {
           return await locks.release(holder, input)
         }
         if (command.action === 'sweep') await server.registry.modules.messages.sweep()
-        const repoId = await store.repos.resolveRepoIdForPath(input.repoPath)
+        const issue = await store.issues.getIssue(asIssueId(command.issueId))
+        const repoId = await store.repos.resolveRepoIdForPath(input.repoPath, issue?.machineId)
         return {
           lock: await store.locks.getLock(repoId, command.name),
           mails: await store.messages.listMessagesFor({ kind: 'issue', id: command.issueId }),
@@ -347,6 +348,7 @@ process.on('message', (command: CoreTestCommand) => {
       if (command.op === 'create') {
         const { sessionId } = await server.registry.modules.sessions.createSession({
           agentKind: command.agentKind as never,
+          ...(command.issueId ? { issueId: asIssueId(command.issueId) } : {}),
           cwd: '/proj',
           machineId: asMachineId(command.machineId),
           ...(command.ownerUserId ? { ownerUserId: asUserId(command.ownerUserId) } : {}),

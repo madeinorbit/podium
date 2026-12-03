@@ -247,12 +247,25 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
             (row) => row.fromName === 'issue-reassign' && row.body.includes(`#${task.seq} `),
           ),
         ).toHaveLength(2)
-        return tally.statements
+        return tally
       } finally {
         spy?.mockRestore()
       }
     }
-    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
+    const saved = await measure(false)
+    const deferred = await measure(true)
+    const delta = [...new Set([...saved.byQuery.keys(), ...deferred.byQuery.keys()])].flatMap(
+      (key) => {
+        const difference = (saved.byQuery.get(key) ?? 0) - (deferred.byQuery.get(key) ?? 0)
+        return difference === 0 ? [] : [{ query: key, difference }]
+      },
+    )
+    console.info('Reassignment notice statements', {
+      saved: saved.statements,
+      deferred: deferred.statements,
+      delta,
+    })
+    expect(saved.statements, JSON.stringify(delta)).toBeLessThanOrEqual(deferred.statements)
   })
 
   it('Alice reassigns her task to Bob by id; a disabled member or a non-member is refused', async () => {
