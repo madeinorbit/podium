@@ -494,8 +494,10 @@ export class SessionTeardown {
     if (killsShell) {
       try {
         await this.ports.killSession({ sessionId: session.sessionId })
-      } catch {
-        return { ok: false, reason: 'process retirement was not confirmed', worktreeFreed }
+      } catch (err) {
+        // The policy's kill deletes the shell (`killSession`); this is its failure, not a park's.
+        const why = err instanceof Error ? err.message : String(err)
+        return { ok: false, reason: `the shell could not be deleted: ${why}`, worktreeFreed }
       }
       return { ok: true, worktreeFreed }
     }
