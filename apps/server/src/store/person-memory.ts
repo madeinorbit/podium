@@ -103,6 +103,9 @@ export interface NewMemoryEvidence {
   readonly saidByPerson: boolean
 }
 
+/** One evidence row as the export reads it. */
+export type MemoryEvidenceRow = NewMemoryEvidence
+
 /** The evidence kinds an agent's write adds: what the per-session limit counts. */
 export const AGENT_WRITE_KINDS = ['write', 'reinforce', 'replace'] as const
 
@@ -346,6 +349,34 @@ const recallFacts = preparedFamily((db, _t, shape: `${RecallMatch}|${RecallWhich
       LIMIT ${sql.placeholder('limit')}`,
   )
 })
+
+/**
+ * Every fact of one person, history included: the Memory screen's export (POD-7748,
+ * design §10). Sought on `idx_memory_facts_owner`; a person has a few hundred facts,
+ * so the read takes them all, unsorted (the export orders them).
+ */
+const factsOfOwner = prepared((db, t) =>
+  db
+    .select(FACT_COLUMNS(t))
+    .from(t.memoryFacts)
+    .where(inWorkspace(t.memoryFacts, ownerIs(t)))
+    .prepare(),
+)
+
+/**
+ * Every evidence row of one person's facts: the export's "how each fact was learned".
+ * The person's facts by the owner index, then each fact's evidence by its own index.
+ */
+const evidenceOfOwner = prepared((db) =>
+  db.all<Record<string, unknown>>(
+    sql`SELECT e.id AS "id", e.fact_id AS "factId", e.kind AS "kind", e.at AS "at",
+        e.at_ms AS "atMs", e.session_id AS "sessionId", e.message_id AS "messageId",
+        e.said_by_person AS "saidByPerson"
+      FROM memory_facts f
+      JOIN memory_fact_evidence e ON e.workspace_id = f.workspace_id AND e.fact_id = f.id
+      WHERE f.workspace_id = ${WORKSPACE} AND f.owner_user_id = ${sql.placeholder('owner')}`,
+  ),
+)
 
 /** How many writes one session made since a moment: the per-session limit (§8.5). */
 const writesOfSessionSince = prepared((db, t) =>
@@ -766,6 +797,26 @@ export class PersonMemoryRepository {
     return (
       await executeRaw(recallFacts(this.db, `substring|${which}`), { ...values, needle })
     ).map(rowOfRaw)
+  }
+
+  /** Every fact of `owner`, history included, in no order: the export. */
+  async factsOf(owner: UserId): Promise<MemoryFactRow[]> {
+    return (await factsOfOwner(this.db).all({ owner })).map(rowOf)
+  }
+
+  /** Every evidence row of `owner`'s facts, in no order: the export. */
+  async evidenceOf(owner: UserId): Promise<MemoryEvidenceRow[]> {
+    const rows = await executeRaw(evidenceOfOwner(this.db), { owner })
+    return rows.map((raw) => ({
+      id: String(raw.id),
+      factId: String(raw.factId),
+      kind: String(raw.kind) as MemoryEvidenceRow['kind'],
+      at: String(raw.at),
+      atMs: Number(raw.atMs),
+      sessionId: (raw.sessionId ?? null) as SessionId | null,
+      messageId: (raw.messageId ?? null) as string | null,
+      saidByPerson: raw.saidByPerson === true || raw.saidByPerson === 1,
+    }))
   }
 
   /** How many agent writes `sessionId` made after `sinceMs`. */

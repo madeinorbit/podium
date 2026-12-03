@@ -236,25 +236,24 @@ describe('podium memory answers', () => {
     )
   })
 
-  it('show: the section rows, profile first, recent dated', async () => {
-    const c = client({
-      bot: true,
-      botProfile: [
-        { ...fact({ id: 'm1', text: 'Posts the changelog on Fridays.' }), retention: 1 },
-      ],
-      sharedProfile: [{ ...fact({ id: 'm3', text: 'Timezone: Europe/Berlin.' }), retention: 1 }],
-      recent: [{ ...fact({ said: false }), retention: 0.9 }],
-    })
-    expect(await runMemoryCli(['show'], c.value)).toBe(
-      [
-        'Own profile',
-        '- (said) Posts the changelog on Fridays. [m1, Concertmaster]',
-        'Profile',
-        '- (said) Timezone: Europe/Berlin. [m3, Concertmaster]',
-        'Recent',
-        '- 2026-12-03 Prefers rebase merges. [m61abcd, Concertmaster]',
-      ].join('\n'),
-    )
+  it('show: prints the rendered section exactly as the session gets it', async () => {
+    const text = [
+      '## Memory: what you know about your person',
+      'Durable facts …',
+      '',
+      'Profile',
+      '- (said) Timezone: Europe/Berlin. [m3]',
+      '',
+      'Save facts with …',
+    ].join('\n')
+    const c = client({ text })
+    expect(await runMemoryCli(['show'], c.value)).toBe(text)
+    expect(c.show).toHaveBeenCalledWith({})
+  })
+
+  it('show: says so when the session gets no section', async () => {
+    const c = client({ text: '' })
+    expect(await runMemoryCli(['show'], c.value)).toMatch(/^No memory section: /)
   })
 
   it('--json answers the server data', async () => {

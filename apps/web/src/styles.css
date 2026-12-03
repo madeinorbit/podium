@@ -16805,3 +16805,320 @@ button.waterfall-fold:hover {
     opacity: 0.5;
   }
 }
+
+/* ── The Memory sheet (POD-7748, person memory design §10) ──────────────────
+   One column of sections like Usage: what agents see, recently learned, all
+   facts, and the footer with export and the switch. At phone width the rows
+   stack their actions under the text and the footer wraps. */
+.memory-scroll {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 22px;
+  min-height: 0;
+  padding: 18px 20px;
+  overflow-y: auto;
+}
+.memory-empty {
+  margin: 18px 20px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+.memory-section {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.memory-section[hidden] {
+  display: none;
+}
+.memory-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.memory-hint {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+.memory-size {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-size[data-over] {
+  color: var(--destructive);
+}
+.memory-budget select,
+.memory-scope,
+.memory-search {
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  padding: 0 6px;
+}
+.memory-disclosure {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memory-disclosure svg {
+  transition: transform 120ms ease-out;
+}
+.memory-disclosure[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.memory-preview {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  padding: 10px 12px;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.memory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  border-top: 1px solid var(--hairline-soft);
+  padding: 8px 0;
+}
+.memory-row:first-child {
+  border-top: 0;
+}
+.memory-row.is-selected {
+  background: var(--accent);
+  border-radius: var(--radius-row);
+  margin: 0 -8px;
+  padding: 8px;
+}
+.memory-row-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.memory-row-select {
+  grid-column: 1 / -1;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.memory-text {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.memory-said {
+  margin-right: 5px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.memory-pin {
+  margin-right: 5px;
+  vertical-align: -1px;
+  color: var(--primary);
+}
+.memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.memory-fading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-fading-bar {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hairline-soft);
+}
+.memory-fading-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--muted-foreground);
+}
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.memory-row-actions,
+.memory-editor {
+  grid-column: 1 / -1;
+}
+.memory-action {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memory-action:hover {
+  text-decoration: underline;
+}
+.memory-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+  text-decoration: none;
+}
+.memory-action.is-danger {
+  color: var(--destructive);
+}
+.memory-action.is-primary {
+  font-weight: 600;
+}
+.memory-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.memory-editor textarea {
+  min-height: 56px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  padding: 6px 8px;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+}
+.memory-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--destructive);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.memory-all-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.memory-all-bar .memory-section-head {
+  margin-right: auto;
+}
+.memory-search {
+  width: 180px;
+}
+.memory-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.memory-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 5px 8px;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memory-tab[aria-selected="true"] {
+  border-bottom-color: var(--primary);
+  color: var(--text-strong);
+}
+.memory-count {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  border-top: 1px solid var(--hairline-soft);
+  padding-top: 12px;
+}
+.memory-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--foreground);
+  font-size: 12.5px;
+}
+.memory-switch-state {
+  min-width: 2ch;
+  color: var(--muted-foreground);
+}
+@media (max-width: 520px) {
+  .memory-scroll {
+    padding: 14px 14px;
+  }
+  .memory-search {
+    flex: 1 1 100%;
+    width: auto;
+    order: 3;
+  }
+  .memory-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .memory-switch {
+    margin-left: 0;
+  }
+}

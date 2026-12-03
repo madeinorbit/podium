@@ -8,13 +8,17 @@
  *  - `recall` is Grok's RecallMemory (§4.10, design §7.2): the query, the scope
  *    (`agent` | `user` | `all`, default `all`), the limit (default 20, at most 50),
  *    and `all` for faded facts and history, each labelled.
- *  - `show` is the memory section this session gets (§7.1), as its rows: the bot's
- *    own profile, the shared profile and the recent slice, by retention.
+ *  - `show` is the memory section this session gets (§7.1), as the text its prompt
+ *    holds: rendered by the memory prompt module (`MemoryPrompt.forSession`), so
+ *    what the agent reads here is byte for byte what its launch and prime carry,
+ *    and what the Memory screen's preview shows for a plain session (POD-7748).
+ *    `''` when the session gets no section.
  */
 
 import { memoryRecallInput } from '@podium/commands'
 import type { SessionId } from '@podium/model'
-import type { MemorySectionFact, PersonMemoryService } from './service'
+import type { MemoryPrompt } from './prompt'
+import type { PersonMemoryService } from './service'
 import { type MemoryFactSummary, memoryFactSummary } from './sync-write'
 
 /** One recall hit as the CLI prints it. */
@@ -28,27 +32,15 @@ export interface MemoryRecallAnswer {
   readonly facts: readonly MemoryRecallLine[]
 }
 
-/** A section row as `show` prints it, with its retention now (0..1). */
-export interface MemoryShowLine extends MemoryFactSummary {
-  readonly retention: number
-}
-
+/** `show`: the memory section this session gets, as rendered; `''` for none. */
 export interface MemoryShowAnswer {
-  /** Whether the session is a lasting bot, so it has a memory of its own. */
-  readonly bot: boolean
-  readonly botProfile: readonly MemoryShowLine[]
-  readonly sharedProfile: readonly MemoryShowLine[]
-  readonly recent: readonly MemoryShowLine[]
+  readonly text: string
 }
-
-const showLine = (fact: MemorySectionFact): MemoryShowLine => ({
-  ...memoryFactSummary(fact),
-  retention: fact.retention,
-})
 
 /** The memory read `proc` names, for the calling session; `undefined` for no such read. */
 export async function memoryRelayRead(
   service: PersonMemoryService,
+  prompt: Pick<MemoryPrompt, 'forSession'> | undefined,
   sessionId: SessionId,
   proc: string,
   input: unknown,
@@ -69,13 +61,9 @@ export async function memoryRelayRead(
     }
   }
   if (proc === 'show') {
-    const section = await service.section(actor)
-    return {
-      bot: section.botId !== null,
-      botProfile: section.botProfile.map(showLine),
-      sharedProfile: section.sharedProfile.map(showLine),
-      recent: section.recent.map(showLine),
-    }
+    // Who the session works for is checked as for recall: a session with no person is refused.
+    await service.writerOf(actor)
+    return { text: (await prompt?.forSession(sessionId)) ?? '' }
   }
   return undefined
 }

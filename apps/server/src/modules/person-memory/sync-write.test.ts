@@ -173,16 +173,13 @@ describe('podium memory on the entry point', () => {
     const plain = await agent(o)
     expect((await recall(o, plain, { query: 'changelog' })).facts).toEqual([])
     expect((await recall(o, plain, { query: 'squash' })).facts).toHaveLength(1)
-    // `show` reads the section's rows for this session.
-    const shown = (await relay(o, sessionId, 'memory', 'show', {})).result as {
-      bot: boolean
-      recent: Fact[]
-    }
-    expect(shown.bot).toBe(true)
-    expect(shown.recent.map((fact) => fact.text).sort()).toEqual([
-      'Posts the changelog on Fridays.',
-      'Prefers squash merges.',
-    ])
+    // `show` prints the section exactly as this session's prompt holds it (POD-7748).
+    const shown = (await relay(o, sessionId, 'memory', 'show', {})).result as { text: string }
+    expect(shown.text).toBe(await o.reg.modules.memoryPrompt!.forSession(sessionId))
+    expect(shown.text).toContain('Posts the changelog on Fridays.')
+    expect(shown.text).toContain('Prefers squash merges.')
+    // Phase 1 (D2): an ordinary session gets no section, and `show` says so with ''.
+    expect(((await relay(o, plain, 'memory', 'show', {})).result as { text: string }).text).toBe('')
   })
 
   it('refuses an unknown tier and a direct write outside sync.submit', async () => {
@@ -299,5 +296,158 @@ describe('podium memory on the entry point', () => {
     await expect(
       memory.write({ kind: 'session', sessionId }, { text: 'Lives in CET.' }),
     ).rejects.toThrow(/turned memory off/)
+  })
+})
+
+interface Summary {
+  id: string
+  text: string
+  tier: string
+  scope: string
+  said: boolean
+}
+
+const person = async (o: Oracle, name: string, input: Record<string, unknown>) =>
+  await submit(o, envelope(`memory.${name}`, input, `mut-person-${++request}`))
+
+describe("the Memory screen: the person's commands and reads (POD-7748, design §10)", () => {
+  it('are registered sync writes', async () => {
+    const o = await makeOracle()
+    for (const name of ['edit', 'pin', 'correct', 'remove', 'revert']) {
+      expect(o.reg.modules.syncWrite.registry.names()).toContain(`memory.${name}`)
+      expect(FAMILY_COMMAND_NAMES).toContain(`memory.${name}`)
+    }
+  })
+
+  it('preview is byte for byte what `podium memory show` prints in a plain session', async () => {
+    const o = await makeOracle()
+    const plain = await agent(o)
+    await write(o, plain, { text: 'Timezone: Europe/Berlin.', tier: 'profile', said: true })
+    await write(o, plain, { text: 'Prefers squash merges.' })
+    // A bot's own fact is not in what a plain session gets.
+    const own = await bot(o)
+    await write(o, own, { text: 'Posts the changelog on Fridays.' })
+    const preview = await o.call.memory.preview()
+    expect(preview.enabled).toBe(true)
+    expect(preview.budgetTokens).toBe(800)
+    expect(preview.text).toContain('- (said) Timezone: Europe/Berlin.')
+    expect(preview.text).not.toContain('changelog')
+    expect(preview.tokens).toBe(Math.ceil(preview.text.length / 4))
+    // Once memory reaches every session (phase 2), a plain session's `show` is the preview.
+    vi.spyOn(o.reg.modules.memoryPrompt!, 'reaches').mockResolvedValue(true)
+    const shown = (await relay(o, plain, 'memory', 'show', {})).result as { text: string }
+    expect(shown.text).toBe(preview.text)
+  })
+
+  it('edit marks the fact as said by the person; pin moves it to the profile', async () => {
+    const o = await makeOracle()
+    const sessionId = await agent(o)
+    const saved = (await write(o, sessionId, { text: 'Prefers squash merges.' })).result!.fact
+    expect(saved.said).toBe(false)
+    const edited = appliedReply(
+      await person(o, 'edit', { factId: saved.id, text: 'Prefers squash merges on main.' }),
+    ).result as { fact: Summary }
+    expect(edited.fact).toMatchObject({ text: 'Prefers squash merges on main.', said: true })
+    const pinned = appliedReply(await person(o, 'pin', { factId: saved.id, pinned: true }))
+      .result as { fact: Summary }
+    expect(pinned.fact.tier).toBe('profile')
+    expect(await o.store.personMemory.fact(saved.id)).toMatchObject({
+      pinned: true,
+      fadesAtMs: null,
+    })
+    appliedReply(await person(o, 'pin', { factId: saved.id, pinned: false }))
+    expect(await o.store.personMemory.fact(saved.id)).toMatchObject({ tier: 'log', pinned: false })
+  })
+
+  it('pin past the budget is refused with the reason', async () => {
+    const o = await makeOracle()
+    const sessionId = await agent(o)
+    const owner = firstAdminMemberId()
+    await seedRows(o.store, async () => {
+      await o.store.settings.userPreferences.set(
+        owner,
+        'memory.budgetTokens',
+        300,
+        new Date().toISOString(),
+      )
+    })
+    const long = (n: number) => `Fact ${n}: ${'words that fill the profile '.repeat(9)}`.trim()
+    for (let n = 1; n <= 6; n += 1) await write(o, sessionId, { text: long(n) })
+    const facts = await o.store.personMemory.factsOf(owner)
+    let refusal: { message: string } | undefined
+    for (const fact of facts) {
+      const reply = await person(o, 'pin', { factId: fact.id, pinned: true })
+      if (reply.outcome !== 'applied') {
+        refusal = (reply as { refusal?: { message: string } }).refusal
+        break
+      }
+    }
+    expect(refusal?.message).toMatch(/would pass the profile's budget of 300 tokens/)
+  })
+
+  it('correct keeps the old fact as history; revert brings it back', async () => {
+    const o = await makeOracle()
+    const sessionId = await agent(o)
+    const old = (await write(o, sessionId, { text: 'Release 1.0 is due 15 January.' })).result!.fact
+    const corrected = appliedReply(
+      await person(o, 'correct', { factId: old.id, text: 'Release 1.0 shipped on 14 January.' }),
+    ).result as { fact: Summary; replaced: Summary }
+    expect(corrected.fact).toMatchObject({ said: true, scope: 'user', tier: 'log' })
+    expect(corrected.replaced.id).toBe(old.id)
+    expect(await o.store.personMemory.fact(old.id)).toMatchObject({
+      replacedBy: corrected.fact.id,
+    })
+    appliedReply(await person(o, 'revert', { factId: corrected.fact.id, replacedFactId: old.id }))
+    expect(await o.store.personMemory.fact(corrected.fact.id)).toBeUndefined()
+    expect(await o.store.personMemory.fact(old.id)).toMatchObject({ replacedBy: null })
+  })
+
+  it("remove forgets a fact; an agent may not use the person's commands", async () => {
+    const o = await makeOracle()
+    const sessionId = await agent(o)
+    const fact = (await write(o, sessionId, { text: 'Uses a standing desk.' })).result!.fact
+    const byAgent = await relay(
+      o,
+      sessionId,
+      'sync',
+      'submit',
+      envelope('memory.remove', { factId: fact.id }, `mut-agent-remove-${++request}`),
+    )
+    expect((byAgent.result as { outcome?: string } | undefined)?.outcome ?? 'refused').not.toBe(
+      'applied',
+    )
+    expect(await o.store.personMemory.fact(fact.id)).toBeDefined()
+    appliedReply(await person(o, 'remove', { factId: fact.id }))
+    expect(await o.store.personMemory.fact(fact.id)).toBeUndefined()
+    expect(await person(o, 'remove', { factId: fact.id })).toMatchObject({
+      outcome: 'rejected',
+      refusal: { kind: 'target-not-found' },
+    })
+  })
+
+  it('search answers the ids of matching facts, history included; export holds every field', async () => {
+    const o = await makeOracle()
+    const sessionId = await agent(o)
+    const old = (await write(o, sessionId, { text: 'Travelling to Lisbon this week.' })).result!
+      .fact
+    await write(o, sessionId, { text: 'Travelling to Porto this week.', replaces: old.id })
+    await write(o, sessionId, { text: 'Prefers squash merges.' })
+    const found = await o.call.memory.search({ query: 'travelling' })
+    expect(found.factIds).toHaveLength(2)
+    expect(found.factIds).toContain(old.id)
+
+    const exported = await o.call.memory.export()
+    expect(exported.facts).toHaveLength(3)
+    const stored = await o.store.personMemory.factsOf(firstAdminMemberId())
+    for (const fact of exported.facts) {
+      const { evidence, ...row } = fact
+      expect(row).toEqual(stored.find((s) => s.id === fact.id))
+      expect(evidence.length).toBeGreaterThan(0)
+      expect(Object.keys(evidence[0]!).sort()).toEqual(
+        ['at', 'atMs', 'factId', 'id', 'kind', 'messageId', 'saidByPerson', 'sessionId'].sort(),
+      )
+    }
+    // A JSON round trip keeps every field.
+    expect(JSON.parse(JSON.stringify(exported))).toEqual(exported)
   })
 })

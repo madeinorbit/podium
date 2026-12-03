@@ -45,6 +45,7 @@ import {
   contextUsagePercentOf,
   type DriverContextWire,
   driverContextFor,
+  retentionAt,
 } from '@podium/model/browser'
 import {
   type FeatureId,
@@ -127,7 +128,7 @@ import type {
 /** One shared object per server record. Schema fields and relations are installed
  * once; derived entity facts use @lazy. Views own their per-record companions. */
 
-import { lazy } from '@podium/mobx-helpers'
+import { lazy, now } from '@podium/mobx-helpers'
 import { action, compareShallow, compareStructural, observable, runInAction } from 'mobx'
 import type { IssueStub, PoolCollections } from './collections'
 import type { Residence } from './pool'
@@ -2342,10 +2343,17 @@ export class ConcertmasterEntryModel extends EntityModel {
 }
 export interface ConcertmasterEntryModel extends Readonly<ConcertmasterEntryWire> {}
 
+/** The fading state moves slowly: the shared clock at hour precision is enough (design §9.2). */
+const MEMORY_CLOCK_MS = 3_600_000
+
+/** Where a fact sits on the Memory screen's tabs (design §10). */
+export type MemoryShelf = 'profile' | 'log' | 'notes' | 'faded' | 'history'
+
 /**
  * ONE FACT OF MY PERSON MEMORY (POD-7745, person memory design §9.2): held
  * while the Memory screen or a chat receipt reads it. Its retention and fading
- * state are derived on the shared clock by the screen that shows them.
+ * state are `@lazy` fields on the shared clock at hour precision, never
+ * `Date.now()` (POD-7748).
  */
 export class MemoryFactModel extends EntityModel {
   constructor(id: string, host: ModelHost) {
@@ -2354,6 +2362,32 @@ export class MemoryFactModel extends EntityModel {
   /** History: a correction replaced it, and agents no longer see it. */
   @lazy get isHistory(): boolean {
     return this.replacedBy !== undefined
+  }
+  /** The shared memory (`user`) or one bot's own (`agent:<bot>`): the screen's scope key. */
+  @lazy get scopeKey(): string {
+    return this.scope === 'agent' ? `agent:${this.botId ?? ''}` : this.scope
+  }
+
+  // Fading (design §6.1)
+  /** Retention now, 0..1: 1 just after a write, 1/2 one half-life later; 1 for a profile fact. */
+  @lazy get retention(): number {
+    return retentionAt(now(MEMORY_CLOCK_MS), this.reinforcedAtMs, this.halfLifeMs ?? null)
+  }
+  /** Faded: out of the prompt (a log entry is still found by recall until it is deleted). */
+  @lazy get faded(): boolean {
+    return this.fadesAtMs !== undefined && this.fadesAtMs <= now(MEMORY_CLOCK_MS)
+  }
+  /** How long until it fades, in ms (at least 0); `null` for a fact that never fades. */
+  @lazy get fadesInMs(): number | null {
+    if (this.fadesAtMs === undefined) return null
+    return Math.max(0, this.fadesAtMs - now(MEMORY_CLOCK_MS))
+  }
+  /** The Memory screen's tab this fact sits on. */
+  @lazy get shelf(): MemoryShelf {
+    if (this.isHistory) return 'history'
+    if (this.tier === 'profile') return 'profile'
+    if (this.faded) return 'faded'
+    return this.tier === 'note' ? 'notes' : 'log'
   }
 }
 export interface MemoryFactModel extends Readonly<MemoryFactWire> {}

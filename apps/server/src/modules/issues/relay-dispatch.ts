@@ -425,7 +425,10 @@ export function makeAgentRelayDispatch(
       // The service's refusal reaches the agent in its own sentence (POD-7617).
       const service = modules().personMemory
       if (service === undefined) throw new MemoryRefusal('unauthorized', PERSON_MEMORY_NOT_SERVED)
-      return (await memoryRelayRead(service, actor, proc, input)) ?? NO_SUCH_PROCEDURE
+      return (
+        (await memoryRelayRead(service, modules().memoryPrompt, actor, proc, input)) ??
+        NO_SUCH_PROCEDURE
+      )
     }
     // A Concertmaster's desktop (POD-7526): `podium desktop …` acts on the
     // CALLING session's desktop, never one named in the input.

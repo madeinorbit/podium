@@ -12,6 +12,11 @@
  *  - THE PERSON, over tRPC only: `undo` (the Undo on a Concertmaster chat's
  *    "Remembered: …" receipt, G5). It forgets the fact the write added, or for a
  *    correction restores the fact it replaced; the receipt alone names both.
+ *  - THE PERSON'S MEMORY SCREEN (POD-7748, design §10, G6), over tRPC only, on
+ *    the person's own facts: `edit` (their words from now on, G4), `pin` (into
+ *    the profile, or back to the log), `correct` (a `--replaces` write by the
+ *    person, G3), `remove` (forget) and `revert` (the Undo of "Recently
+ *    learned": forget a saved fact, and for a correction restore what it replaced).
  *
  * The inputs are shaped here and limited in the person-memory service, which
  * refuses in sentences an agent can act on (the `concertmaster` commands' rule).
@@ -60,10 +65,57 @@ export const memoryUndoInput = z.object({
 })
 export type MemoryUndoInput = z.infer<typeof memoryUndoInput>
 
+/** A fact of the person's, by its id (`m…`). */
+const FactIdField = z.string().min(1).max(40)
+
+/** `edit`: the person rewrites a fact; it is their own words from then on. */
+export const memoryEditInput = z.object({ factId: FactIdField, text: z.string().max(4_000) })
+export type MemoryEditInput = z.infer<typeof memoryEditInput>
+
+/** `pin`: into the profile (`true`), or back to the log (`false`). */
+export const memoryPinInput = z.object({ factId: FactIdField, pinned: z.boolean() })
+export type MemoryPinInput = z.infer<typeof memoryPinInput>
+
+/** `correct`: the person's new words replace the fact, which is kept as history (G3). */
+export const memoryCorrectInput = z.object({ factId: FactIdField, text: z.string().max(4_000) })
+export type MemoryCorrectInput = z.infer<typeof memoryCorrectInput>
+
+/** `remove`: the person forgets a fact, its evidence and its history entry. */
+export const memoryRemoveInput = z.object({ factId: FactIdField })
+export type MemoryRemoveInput = z.infer<typeof memoryRemoveInput>
+
+/**
+ * `revert`: the Undo of a fact under "Recently learned": it is forgotten and, when
+ * it corrected one (`replacedFactId`), that one is current again.
+ */
+export const memoryRevertInput = z.object({
+  factId: FactIdField,
+  replacedFactId: FactIdField.optional(),
+})
+export type MemoryRevertInput = z.infer<typeof memoryRevertInput>
+
+/** `memory.search` (a read, the person's): the Memory screen's search, a request answer. */
+export const memorySearchInput = z.object({
+  query: z.string().max(4_000),
+  /** `user` (the shared memory, default) or `agent` with `botId` (one bot's own). */
+  scope: z.string().max(40).optional(),
+  botId: z.string().max(200).optional(),
+})
+export type MemorySearchInput = z.infer<typeof memorySearchInput>
+
 const agentWrite = <In extends z.ZodTypeAny>(input: In, summary: string): CommandDef<In> => ({
   input,
   action: 'write',
   exposure: ['relay'],
+  conflict: 'single-writer',
+  visibility: 'personal',
+  cli: { summary },
+})
+
+const personWrite = <In extends z.ZodTypeAny>(input: In, summary: string): CommandDef<In> => ({
+  input,
+  action: 'write',
+  exposure: ['trpc'],
   conflict: 'single-writer',
   visibility: 'personal',
   cli: { summary },
@@ -80,6 +132,26 @@ export const memoryCommands = defineCommands('memory', {
     visibility: 'personal',
     cli: { summary: 'Undo what a memory receipt in a Concertmaster chat recorded.' },
   },
-} satisfies Record<'write' | 'forget' | 'undo', CommandDef>)
+  edit: personWrite(memoryEditInput, 'Rewrite a fact of yours in your own words.'),
+  pin: personWrite(memoryPinInput, 'Pin a fact of yours into the profile, or unpin it.'),
+  correct: personWrite(
+    memoryCorrectInput,
+    'Correct a fact of yours; the old one is kept as history.',
+  ),
+  remove: personWrite(memoryRemoveInput, 'Forget a fact of yours.'),
+  revert: personWrite(memoryRevertInput, 'Undo a fact an agent saved to your memory.'),
+} satisfies Record<
+  'write' | 'forget' | 'undo' | 'edit' | 'pin' | 'correct' | 'remove' | 'revert',
+  CommandDef
+>)
 
-export const MEMORY_SYNC_COMMANDS = ['memory.write', 'memory.forget', 'memory.undo'] as const
+export const MEMORY_SYNC_COMMANDS = [
+  'memory.write',
+  'memory.forget',
+  'memory.undo',
+  'memory.edit',
+  'memory.pin',
+  'memory.correct',
+  'memory.remove',
+  'memory.revert',
+] as const

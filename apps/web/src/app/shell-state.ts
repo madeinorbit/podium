@@ -95,7 +95,7 @@ export function readRightPanel(value: string | null): RightPanelTab | null {
  * Settings and Usage are things you visit and leave, so the shell keeps the mode
  * beneath them mounted and returns you to it — not always to the workspace.
  */
-const OVERLAY_VIEWS: ReadonlySet<MainView> = new Set<MainView>(['settings', 'usage'])
+const OVERLAY_VIEWS: ReadonlySet<MainView> = new Set<MainView>(['settings', 'usage', 'memory'])
 
 export function isOverlayView(view: MainView): boolean {
   return OVERLAY_VIEWS.has(view)

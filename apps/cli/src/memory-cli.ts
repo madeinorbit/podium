@@ -52,11 +52,9 @@ interface RecallAnswer {
   facts: (MemoryFact & { label: 'history' | 'faded' | null })[]
 }
 
+/** `show`: the memory section this session's prompt holds, as rendered; `''` for none. */
 interface ShowAnswer {
-  bot: boolean
-  botProfile: (MemoryFact & { retention: number })[]
-  sharedProfile: (MemoryFact & { retention: number })[]
-  recent: (MemoryFact & { retention: number })[]
+  text: string
 }
 
 const COMMANDS = ['write', 'forget', 'recall', 'show'] as const
@@ -273,25 +271,11 @@ export function recallLine(fact: RecallAnswer['facts'][number]): string {
   return `- ${label}${dateOf(fact)} (${fact.tier})${said} ${fact.text} [${tag}]`
 }
 
-/** The section's rows, as `show` prints them until the rendered section replaces them. */
-export function showLines(answer: ShowAnswer): string {
-  const line = (fact: MemoryFact, dated: boolean): string => {
-    const tag = [fact.id, fact.learnedBy].filter(Boolean).join(', ')
-    return `- ${dated ? `${dateOf(fact)} ` : ''}${fact.said ? '(said) ' : ''}${fact.text} [${tag}]`
-  }
-  const blocks: string[] = []
-  if (answer.bot && answer.botProfile.length > 0) {
-    blocks.push(['Own profile', ...answer.botProfile.map((fact) => line(fact, false))].join('\n'))
-  }
-  if (answer.sharedProfile.length > 0) {
-    blocks.push(['Profile', ...answer.sharedProfile.map((fact) => line(fact, false))].join('\n'))
-  }
-  if (answer.recent.length > 0) {
-    blocks.push(['Recent', ...answer.recent.map((fact) => line(fact, true))].join('\n'))
-  }
-  return blocks.length === 0
-    ? 'No memory yet: nothing goes into this session’s instructions.'
-    : blocks.join('\n')
+/** What `show` prints: the section exactly as this session's prompt holds it. */
+export function showText(answer: ShowAnswer): string {
+  return answer.text === ''
+    ? 'No memory section: nothing goes into this session’s instructions (no facts yet, memory is off, or memory does not reach this session yet).'
+    : answer.text
 }
 
 export async function runMemoryCli(argv: string[], client: MemoryClient): Promise<string> {
@@ -323,7 +307,7 @@ export async function runMemoryCli(argv: string[], client: MemoryClient): Promis
     }
     case 'show': {
       const answer = (await client.memory.show.query(plan.input)) as ShowAnswer
-      return done(showLines(answer), answer)
+      return done(showText(answer), answer)
     }
   }
 }

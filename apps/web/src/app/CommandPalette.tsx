@@ -23,6 +23,7 @@ import {
   ArchiveRestore,
   BarChart3,
   Bot,
+  Brain,
   CalendarClock,
   Clipboard,
   FolderPlus,
@@ -673,6 +674,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
       ['workflows', 'Go to Workflows', ['process', 'steps'], Workflow],
       ['automations', 'Go to Automations', ['schedule', 'cron', 'routine'], CalendarClock],
       ['usage', 'Go to Usage', ['quota', 'cost', 'analytics', 'spend'], BarChart3],
+      ['memory', 'Go to Memory', ['remember', 'facts', 'forget', 'profile'], Brain],
       ['settings', 'Go to Settings', ['preferences', 'config'], Settings],
     ]
     for (const [view, label, keywords, icon] of views) {

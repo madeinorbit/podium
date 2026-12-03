@@ -17,6 +17,10 @@
  * the human who may drive that session may: the gate is `mayReachSession`, as for
  * answering its asks (`concertmaster/sync-write.ts`). The undo itself acts on the
  * caller's own facts only.
+ *
+ * THE MEMORY SCREEN'S (POD-7748, design §10): `memory.edit`, `.pin`, `.correct`,
+ * `.remove` and `.revert`, a person's only, on their own facts: the fact is looked
+ * up as the caller's, and another person's answers as a missing one.
  */
 
 import { memoryCommands } from '@podium/commands'
@@ -174,6 +178,82 @@ export function registerPersonMemoryCommands(
           input.target,
         )
         return { ok: true, fact: memoryFactSummary(fact) }
+      }),
+  })
+
+  /** A person acting on their own facts: anything else is refused here. */
+  const ownFacts = (_input: unknown, { principal }: { principal: CommandPrincipal }) =>
+    principal.kind === 'user' ? NO_TARGET : PERSON_ONLY
+
+  const person = (principal: CommandPrincipal) => {
+    if (principal.kind !== 'user') throw new SyncWriteRefused(PERSON_ONLY.syncWriteRefused)
+    return principal.user
+  }
+
+  registry.register({
+    name: 'memory.edit',
+    def: memoryCommands.defs.edit,
+    target: ownFacts,
+    handle: async (ctx, input) =>
+      await refusing(async () => {
+        const fact = await memory().editText(person(ctx.principal), input.factId, input.text)
+        return { ok: true, fact: memoryFactSummary(fact) }
+      }),
+  })
+
+  registry.register({
+    name: 'memory.pin',
+    def: memoryCommands.defs.pin,
+    target: ownFacts,
+    handle: async (ctx, input) =>
+      await refusing(async () => {
+        const fact = await memory().pin(person(ctx.principal), input.factId, input.pinned)
+        return { ok: true, fact: memoryFactSummary(fact) }
+      }),
+  })
+
+  registry.register({
+    name: 'memory.correct',
+    def: memoryCommands.defs.correct,
+    target: ownFacts,
+    handle: async (ctx, input) =>
+      await refusing(async () => {
+        const result = await memory().correct(person(ctx.principal), input.factId, input.text)
+        return {
+          ok: true,
+          fact: memoryFactSummary(result.fact),
+          replaced: result.replaced === null ? null : memoryFactSummary(result.replaced),
+        }
+      }),
+  })
+
+  registry.register({
+    name: 'memory.remove',
+    def: memoryCommands.defs.remove,
+    target: ownFacts,
+    handle: async (ctx, input) =>
+      await refusing(async () => {
+        const userId = person(ctx.principal)
+        const fact = await memory().forget({ kind: 'person', userId }, input.factId)
+        return { ok: true, fact: memoryFactSummary(fact) }
+      }),
+  })
+
+  registry.register({
+    name: 'memory.revert',
+    def: memoryCommands.defs.revert,
+    target: ownFacts,
+    handle: async (ctx, input) =>
+      await refusing(async () => {
+        const result = await memory().undoWrite(person(ctx.principal), {
+          factId: input.factId,
+          replacedFactId: input.replacedFactId ?? null,
+        })
+        return {
+          ok: true,
+          forgotten: result.forgotten === null ? null : memoryFactSummary(result.forgotten),
+          restored: result.restored === null ? null : memoryFactSummary(result.restored),
+        }
       }),
   })
 

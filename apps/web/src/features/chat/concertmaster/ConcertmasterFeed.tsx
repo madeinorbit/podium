@@ -212,18 +212,24 @@ export type UndoMemory = (entry: ConcertmasterEntryModel) => Promise<boolean>
  * The server's receipt of a fact the agent saved (G5): one quiet line, like an
  * ack, with Undo. Undo forgets the fact, or for a correction brings back the
  * fact it replaced. Once undone, the line says so and the button goes.
+ * "Memory" opens the Memory screen on the fact (POD-7748).
  */
 export const MemoryEntry = observer(function MemoryEntry({
   entry,
   onUndo,
+  onOpen,
 }: {
   entry: ConcertmasterEntryModel
   onUndo: UndoMemory
+  /** Open the Memory screen on this fact (design §10). */
+  onOpen?: (factId: string) => void
 }): JSX.Element {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const undone = entry.status === CONCERTMASTER_MEMORY_UNDONE
-  const corrects = concertmasterMemoryOf(entry.entryId)?.replacedFactId != null
+  const remembered = concertmasterMemoryOf(entry.entryId)
+  const corrects = remembered?.replacedFactId != null
+  const factId = remembered?.factId
   const undo = useCallback(() => {
     setBusy(true)
     setError(null)
@@ -251,6 +257,17 @@ export const MemoryEntry = observer(function MemoryEntry({
               onClick={undo}
             >
               Undo
+            </button>
+          )}
+          {!undone && factId !== undefined && onOpen !== undefined && (
+            <button
+              type="button"
+              data-pressable
+              className="cm-memory-undo"
+              data-testid="concertmaster-memory-open"
+              onClick={() => onOpen(factId)}
+            >
+              Memory
             </button>
           )}
           <Clock iso={entry.createdAt} />
@@ -292,7 +309,15 @@ const Entry = observer(function Entry({
     )
   }
   if (entry.kind === 'ack') return <AckEntry entry={entry} />
-  if (entry.kind === 'memory') return <MemoryEntry entry={entry} onUndo={onUndoMemory} />
+  if (entry.kind === 'memory') {
+    return (
+      <MemoryEntry
+        entry={entry}
+        onUndo={onUndoMemory}
+        onOpen={(factId) => chat.conversation.runtime.ui.openMemory(factId)}
+      />
+    )
+  }
   if (entry.kind === 'user') {
     return (
       <UserEntry

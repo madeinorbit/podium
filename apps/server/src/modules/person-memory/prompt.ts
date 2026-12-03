@@ -127,6 +127,14 @@ export interface MemoryPromptSettings {
   readonly budgetTokens?: number | null
 }
 
+/** "What agents see" (§10): the rendered section, its size, and the person's setting. */
+export interface MemoryPreview {
+  readonly text: string
+  readonly tokens: number
+  readonly enabled: boolean
+  readonly budgetTokens: number
+}
+
 export interface MemoryPromptDeps {
   readonly memory: Pick<PersonMemoryService, 'section' | 'writerOf'>
   /** Whether the session is a Concertmaster right now: the phase 1 gate (D2). */
@@ -177,6 +185,22 @@ export class MemoryPrompt {
       throw error
     }
     return await this.render({ kind: 'person', userId: owner })
+  }
+
+  /**
+   * THE MEMORY SCREEN'S "WHAT AGENTS SEE" (POD-7748, design §10): the section exactly
+   * as a plain session of the person gets it (no bot's own memory), with the switch
+   * and budget it was rendered under. `''` when there is nothing or memory is off.
+   */
+  async preview(userId: UserId): Promise<MemoryPreview> {
+    const settings = await this.deps.settings(userId)
+    const text = await this.render({ kind: 'person', userId })
+    return {
+      text,
+      tokens: memoryTokensOf(text),
+      enabled: settings.enabled,
+      budgetTokens: memoryBudgetTokens(settings.budgetTokens),
+    }
   }
 
   private async render(actor: MemoryActor): Promise<string> {

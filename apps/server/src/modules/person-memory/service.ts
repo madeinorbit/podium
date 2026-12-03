@@ -42,6 +42,7 @@ import {
 } from '@podium/model'
 import { CLIENT_REFUSAL, type RefusalCode, refusalKindCode } from '../../client-refusal'
 import type {
+  MemoryEvidenceRow,
   MemoryFactRow,
   MemoryScopeKey,
   MemorySectionRow,
@@ -167,6 +168,13 @@ export interface MemoryUndoResult {
   readonly forgotten: MemoryFactRow | null
   /** For a correction, the replaced fact, current again. */
   readonly restored: MemoryFactRow | null
+}
+
+/** The Memory screen's export (§10): every fact, history included, with its evidence. */
+export interface MemoryExport {
+  readonly owner: UserId
+  readonly exportedAt: string
+  readonly facts: readonly (MemoryFactRow & { readonly evidence: readonly MemoryEvidenceRow[] })[]
 }
 
 const SHARED: MemoryScopeKey = { scope: 'user', botId: '' }
@@ -652,13 +660,14 @@ export class PersonMemoryService {
     budgetTokens?: number | null,
   ): Promise<MemoryFactRow> {
     const nowMs = this.now()
+    const chosen = budgetTokens ?? (await this.settingsOf?.(userId))?.budgetTokens
     return await this.facts.write(async () => {
       const fact = await this.ownFact(userId, id)
       if (!isCurrent(fact)) {
         return refuse('invalid', `${id} was replaced; pin the fact that replaced it.`)
       }
       if (pinned && fact.tier !== 'profile') {
-        const budget = memoryBudgetTokens(budgetTokens)
+        const budget = memoryBudgetTokens(chosen)
         const profile = await this.facts.profile(
           userId,
           scopeKeyOf(fact),
@@ -736,6 +745,165 @@ export class PersonMemoryService {
       await this.facts.deleteFact(own.id)
       return { forgotten: own, restored }
     })
+  }
+
+  /**
+   * THE PERSON CORRECTS A FACT (§10, G3): their words replace it in the same scope and
+   * tier, and the old fact is kept as history, never shown to agents. A `--replaces`
+   * write by the person, so the new fact is marked as said by them (G4). A profile
+   * correction is held to the budget as a profile write is, the old fact left out.
+   */
+  async correct(
+    userId: UserId,
+    id: string,
+    rawText: string,
+    budgetTokens?: number | null,
+  ): Promise<MemoryWriteResult> {
+    const text = this.factText(rawText)
+    const normalized = normalizeMemoryText(text)
+    const nowMs = this.now()
+    const at = new Date(nowMs).toISOString()
+    const chosen = budgetTokens ?? (await this.settingsOf?.(userId))?.budgetTokens
+    const result = await this.facts.write(async () => {
+      const old = await this.ownFact(userId, id)
+      if (!isCurrent(old)) {
+        return refuse('invalid', `${id} was replaced already; correct the fact that replaced it.`)
+      }
+      const key = scopeKeyOf(old)
+      const alike = await this.facts.factsWithNormalized(userId, normalized)
+      const same = alike.find((fact) => isCurrent(fact) && sameScope(scopeKeyOf(fact), key))
+      if (same !== undefined) {
+        return refuse('invalid', `${same.id} already says this; nothing to correct.`)
+      }
+      const tier = isMemoryTier(old.tier) ? old.tier : 'log'
+      if (tier === 'profile') {
+        await this.holdProfileBudgetOf(userId, key, text, old.id, chosen)
+      }
+      const halfLifeMs = initialHalfLifeMs(tier)
+      const fact = await this.facts.insertFact({
+        id: newMemoryFactId(),
+        ownerUserId: userId,
+        scope: key.scope,
+        botId: key.botId,
+        tier,
+        text,
+        normalized,
+        saidByPerson: true,
+        learnedBySessionId: null,
+        learnedByName: null,
+        createdAt: at,
+        halfLifeMs,
+        reinforcedAtMs: nowMs,
+        fadesAtMs: fadesAtOf(nowMs, halfLifeMs),
+        pinned: old.pinned,
+      })
+      await this.facts.addEvidence({
+        id: randomUUID(),
+        factId: fact.id,
+        kind: 'replace',
+        at,
+        atMs: nowMs,
+        sessionId: null,
+        messageId: null,
+        saidByPerson: true,
+      })
+      const replaced = await this.facts.replaceFact(old.id, fact.id, at)
+      if (replaced === undefined) {
+        return refuse('conflict', `${old.id} was corrected already; look again.`)
+      }
+      return { outcome: 'saved' as const, fact, replaced }
+    })
+    return { ...result, closeMatches: [] }
+  }
+
+  /** The budget check of a profile write in `key`'s profile (and the shared one, for a bot's). */
+  private async holdProfileBudgetOf(
+    owner: UserId,
+    key: MemoryScopeKey,
+    text: string,
+    leaving: string,
+    chosen: number | null | undefined,
+  ): Promise<void> {
+    const budget = memoryBudgetTokens(chosen)
+    const scopes = key.scope === 'user' ? [key] : [key, SHARED]
+    const profile = (
+      await Promise.all(
+        scopes.map((scope) => this.facts.profile(owner, scope, MEMORY_SETTINGS.sectionRows)),
+      )
+    )
+      .flat()
+      .filter((fact) => fact.id !== leaving)
+    const used = profile.reduce((sum, fact) => sum + memoryTokensOf(fact.text), 0)
+    if (used + memoryTokensOf(text) > budget) {
+      return refuse(
+        'invalid',
+        `The profile would pass its budget of ${budget} tokens (it holds ${used}). Unpin or forget a profile fact first.`,
+        profile,
+      )
+    }
+  }
+
+  /**
+   * THE MEMORY SCREEN'S SEARCH (§10): the person's facts in one scope (the shared
+   * memory, or one bot's own) that match `query`, faded ones and history included, as
+   * recall ranks them. At most the recall maximum. Reinforces nothing.
+   */
+  async search(
+    userId: UserId,
+    input: { readonly query: string; readonly scope?: string; readonly botId?: string },
+  ): Promise<MemoryFactRow[]> {
+    const query = input.query.trim()
+    if (query === '') return []
+    const scope = input.scope ?? 'user'
+    if (scope !== 'user' && scope !== 'agent') {
+      return refuse('invalid', `Unknown scope "${scope}": use user or agent.`)
+    }
+    if (scope === 'agent' && (input.botId === undefined || input.botId === '')) {
+      return refuse('invalid', "A bot's own memory needs the bot.")
+    }
+    const key: MemoryScopeKey = scope === 'user' ? SHARED : { scope, botId: input.botId! }
+    const limit = MEMORY_SETTINGS.recallLimit.max
+    const ask = { owner: userId, scopes: [key] as [MemoryScopeKey], query, all: true }
+    const nowMs = this.now()
+    const hits = await this.facts.recall({ ...ask, match: 'fts', nowMs, limit })
+    if (hits.length < limit) {
+      const seen = new Set(hits.map((fact) => fact.id))
+      for (const fact of await this.facts.recall({ ...ask, match: 'substring', nowMs, limit })) {
+        if (hits.length >= limit) break
+        if (!seen.has(fact.id)) hits.push(fact)
+      }
+    }
+    return hits
+  }
+
+  /**
+   * THE EXPORT (§10): every fact of the person, history included, each with its
+   * evidence (every write, reinforcement, correction, edit and pin), oldest first.
+   */
+  async exportOf(userId: UserId): Promise<MemoryExport> {
+    const [facts, evidence] = await Promise.all([
+      this.facts.factsOf(userId),
+      this.facts.evidenceOf(userId),
+    ])
+    const byFact = new Map<string, MemoryEvidenceRow[]>()
+    for (const row of evidence) {
+      const list = byFact.get(row.factId)
+      if (list === undefined) byFact.set(row.factId, [row])
+      else list.push(row)
+    }
+    const ordered = [...facts].sort(
+      (a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id),
+    )
+    return {
+      owner: userId,
+      exportedAt: new Date(this.now()).toISOString(),
+      facts: ordered.map((fact) => ({
+        ...fact,
+        evidence: (byFact.get(fact.id) ?? []).sort(
+          (a, b) => a.atMs - b.atMs || a.id.localeCompare(b.id),
+        ),
+      })),
+    }
   }
 
   /** A removed member's memory goes with them (§11): every fact and its evidence. */
