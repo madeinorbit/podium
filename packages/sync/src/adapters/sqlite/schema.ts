@@ -248,6 +248,13 @@ export const syncCapture = sqliteTable(
     op: text().notNull(),
     oldKey: text('old_key'),
     newKey: text('new_key'),
+    /**
+     * For an update of a source some reaction names columns on (POD-7844): the
+     * named columns that changed, each followed by a comma (`a,b,`; empty when
+     * none did). NULL for an insert or delete, and for a source with no named
+     * columns.
+     */
+    changed: text(),
     undrained: integer().notNull().default(0),
   },
   // Declared at table level (this package cannot take the server's

@@ -120,6 +120,7 @@ export const syncCapture = pgTable(
     op: textC('op').notNull().$type<SqliteRow<'syncCapture'>['op']>(),
     oldKey: textC('old_key').$type<SqliteRow<'syncCapture'>['oldKey']>(),
     newKey: textC('new_key').$type<SqliteRow<'syncCapture'>['newKey']>(),
+    changed: textC('changed').$type<SqliteRow<'syncCapture'>['changed']>(),
     undrained: int8('undrained')
       .notNull()
       .default(0)

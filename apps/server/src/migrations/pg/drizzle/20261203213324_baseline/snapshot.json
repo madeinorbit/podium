@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "17992e9b-595a-4fd3-816b-e4a273fabf3b",
+  "id": "511321ed-6683-4971-8f15-6a3cc03ac05d",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -17471,6 +17471,19 @@
       "generated": null,
       "identity": null,
       "name": "new_key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sync_capture"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "changed",
       "entityType": "columns",
       "schema": "public",
       "table": "sync_capture"

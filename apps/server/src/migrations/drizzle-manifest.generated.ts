@@ -223,6 +223,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261203142830_drop-server-terminal-proof", sql: "ALTER TABLE `sessions` ADD `agent_state_live` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nDROP TABLE `session_terminal_candidates`;--> statement-breakpoint\nALTER TABLE `sessions` DROP COLUMN `activity_count`;--> statement-breakpoint\nALTER TABLE `session_observation_checkpoints` DROP COLUMN `checkpoint_json`;" },
   { name: "20261203174726_session-activity-report", sql: "ALTER TABLE `sessions` ADD `last_human_input_at` text;--> statement-breakpoint\nALTER TABLE `sessions` ADD `active` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE `sessions` ADD `busy` integer DEFAULT 0 NOT NULL;" },
   { name: "20261203200532_machine-commands-partition-kind", sql: "CREATE INDEX `idx_machine_commands_partition_kind` ON `machine_commands` (`workspace_id`,`partition_key`,`kind`,`created_at`);" },
+  { name: "20261203213324_sync-capture-changed-columns", sql: "ALTER TABLE `sync_capture` ADD `changed` text;" },
 ]
 
 /**

@@ -21,10 +21,16 @@ import { RECORD_SOURCES, type RecordSources } from '../sync/record-sources'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { PG_MIGRATIONS } from './pg/manifest.generated'
 
-/** The newest migration of each chain when reactions arrived: it and every older one are exempt. */
+/**
+ * The newest migration of each chain when reactions arrived: it and every older one are exempt.
+ * The Postgres chain is one baseline, regenerated in place and renamed after the newest SQLite
+ * migration until it is frozen (`pg/chain.ts`): its baseline is exempt whatever its name.
+ */
 const BASELINE = {
   sqlite: '20261203142830_drop-server-terminal-proof',
-  pg: '20261203200532_baseline',
+  pg:
+    PG_MIGRATIONS.findLast((migration) => migration.name.endsWith('_baseline'))?.name ??
+    '20261203213324_baseline',
 } as const
 
 /** The line a migration that writes a watched table carries. */

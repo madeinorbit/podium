@@ -254,7 +254,7 @@ export function createTestSyncDatabase(): SqlDatabase {
   // fixture plants rows and reads what a drain or a retire leaves behind.
   db.exec(`CREATE TABLE sync_capture (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, source INTEGER NOT NULL, op TEXT NOT NULL,
-    old_key TEXT, new_key TEXT, undrained INTEGER NOT NULL DEFAULT 0
+    old_key TEXT, new_key TEXT, changed TEXT, undrained INTEGER NOT NULL DEFAULT 0
   )`)
 
   db.exec(

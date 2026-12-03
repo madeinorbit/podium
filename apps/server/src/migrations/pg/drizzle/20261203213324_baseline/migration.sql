@@ -1830,6 +1830,7 @@ CREATE TABLE "sync_capture" (
 	"op" text COLLATE "C" NOT NULL,
 	"old_key" text COLLATE "C",
 	"new_key" text COLLATE "C",
+	"changed" text COLLATE "C",
 	"undrained" bigint DEFAULT 0 NOT NULL
 );
 --> statement-breakpoint

@@ -572,7 +572,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id entity entity_id op origin_id causation_id mutation_id',
   },
   sync_capture: {
-    text: 'kind op old_key new_key',
+    text: 'kind op old_key new_key changed',
   },
   sync_capture_guard: {},
   sync_feed: {
