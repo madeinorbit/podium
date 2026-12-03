@@ -205,8 +205,8 @@ export interface FakeAppServer {
    * codex-0.155.0/app-server/s3-turnstart/`).
    */
   raceForeignTurnOnNextTurnStart(): void
-  /** Raise a server→client approval request; returns the ask id the driver will
-   *  use (the stringified JSON-RPC id). */
+  /** Raise a server→client approval request; returns its JSON-RPC request id,
+   *  stringified. The driver's ask id is `askIdOf(<connection scope>, id)`. */
   askCommandApproval(options?: { canAlwaysAllow?: boolean; command?: string }): string
   /** Raise Codex 0.151's profile-shaped permission approval. */
   askPermissionsApproval(): string

@@ -92,6 +92,8 @@ export interface FakeGrokAcpServer {
   /** The `UserPromptSubmit` hook's verdict (`promptHook`): `allow` records the
    *  prompt, `block` ends the turn `cancelled` as `HookDenied`, unrecorded. */
   runPromptHook(verdict: 'allow' | 'block'): void
+  /** Ask `session/request_permission`; returns its JSON-RPC request id, stringified.
+   *  The driver's ask id is `grokAskIdOf(<connection scope>, id)`. */
   askPermission(): string
   /** Grok's interview tool, asked of the client as 1.0.52 does (POD-6108). */
   askUserQuestion(): number

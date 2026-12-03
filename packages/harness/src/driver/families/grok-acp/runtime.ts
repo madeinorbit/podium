@@ -99,6 +99,7 @@ import {
 import {
   asPermissionAnswer,
   type GrokPermissionAsk,
+  grokAskScope,
   grokPermissionAction,
   grokPermissionAsk,
 } from './map.js'
@@ -234,6 +235,9 @@ export interface GrokAcpRuntimeHost {
   bindings: EngineBindingRecords<GrokAcpJournalEntry>
   now(): number
   mintSessionId(): SessionId
+  /** Injected only by tests, which must name an ask id before the driver sees
+   *  the ask. The default is a fresh random scope per driver session. */
+  mintAskScope?(sessionId: SessionId): string
   /** Poll cadence while a native Grok controller may append provider updates. */
   nativeArchivePollMs?: number
   makeClient?(config: GrokAcpClientConfig): GrokAcpClient
@@ -337,6 +341,8 @@ interface DriverSession {
   /** The exact open prompt epoch for which Podium sent `session/cancel`. */
   interruptRequestedEpoch: number | undefined
   loading: boolean
+  /** This connection's ask-id scope (`grokAskIdOf`, POD-7763). */
+  askScope: string
   interactions: Map<string, GrokPermissionAsk>
   answered: Set<string>
   queue: QueuedTurn[]
@@ -1209,6 +1215,7 @@ export function createGrokAcpRuntime(
     const at = iso()
     const ask = grokPermissionAsk({
       requestId: request.id,
+      askScope: session.askScope,
       request: parsed.data,
       podiumSessionId: session.sessionId,
       at,
@@ -1332,6 +1339,7 @@ export function createGrokAcpRuntime(
       busy: false,
       interruptRequestedEpoch: undefined,
       loading: false,
+      askScope: host.mintAskScope?.(input.sessionId) ?? grokAskScope(),
       interactions: new Map(),
       answered: new Set(),
       queue: [],

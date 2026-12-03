@@ -30,9 +30,13 @@ import type { EngineBindingRecords } from '../engine-supervision.js'
 import steerDropped from './__fixtures__/steer-dropped-thread-read.json' with { type: 'json' }
 import { codexAppServerCapabilities } from './capabilities.js'
 import { createCodexClient } from './client.js'
-import { PLAN_TOKEN_EXPIRED_TEXT } from './map.js'
+import { askIdOf, PLAN_TOKEN_EXPIRED_TEXT } from './map.js'
 import { type CodexJournalEntry, type CodexRuntimeHost, createCodexRuntime } from './runtime.js'
 import { type FakeAppServer, startFakeAppServer } from './test-support/fake-app-server.js'
+
+/** The ask scope the test host mints: a real host mints a random one per
+ *  connection, and an ask id is `<scope>:<request id>` (POD-7763). */
+const ASK_SCOPE = 'codex-test'
 
 interface World {
   handle: AgentSessionHandle
@@ -117,6 +121,7 @@ async function world(
     bindings,
     now: () => Date.UTC(2026, 7, 14) + ++seq * 1000,
     mintSessionId: () => 'cx-1' as SessionId,
+    mintAskScope: () => ASK_SCOPE,
     async launch(input) {
       launches += 1
       // A REAL PAUSE, where the real host does a process spawn and a handshake.
@@ -624,7 +629,8 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
   it('round-trips a command approval and unblocks the turn', async () => {
     const w = await world()
     await w.handle.send({ text: 'run something' }, { origin: 'human', delivery: 'when-ready' })
-    const askId = w.server.askCommandApproval({ command: 'rm -rf build' })
+    const requestId = w.server.askCommandApproval({ command: 'rm -rf build' })
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
 
     const open = await w.handle.interactions()
@@ -643,7 +649,7 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
 
     expect(await w.handle.answer(askId, { decision: 'allow' })).toEqual({ ok: true })
     // THE ANSWER REACHED THE SERVER as the response to the blocking request.
-    expect(w.server.answers.get(Number(askId))).toEqual({ decision: 'accept' })
+    expect(w.server.answers.get(Number(requestId))).toEqual({ decision: 'accept' })
     expect(await w.handle.interactions()).toHaveLength(0)
 
     // …and the session accepts writes again.
@@ -654,13 +660,14 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
 
   it('round-trips Codex 0.151 permission-profile approvals with a turn-scoped grant', async () => {
     const w = await world()
-    const askId = w.server.askPermissionsApproval()
+    const requestId = w.server.askPermissionsApproval()
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
 
     const ask = (await w.handle.interactions()).find((candidate) => candidate.id === askId)
     expect(ask).toMatchObject({ kind: 'permission', source: 'protocol' })
     expect(await w.handle.answer(askId, { decision: 'allow' })).toEqual({ ok: true })
-    expect(w.server.answers.get(Number(askId))).toEqual({
+    expect(w.server.answers.get(Number(requestId))).toEqual({
       permissions: { network: { enabled: true } },
       scope: 'turn',
     })
@@ -675,11 +682,13 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
      * asserts the id really is 0 so it cannot quietly stop covering the case.
      */
     const w = await world()
-    const askId = w.server.askCommandApproval()
+    const requestId = w.server.askCommandApproval()
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
-    expect(askId).toBe('0')
-    expect((await w.handle.interactions()).map((i) => i.id)).toContain('0')
-    expect(await w.handle.answer('0', { decision: 'allow' })).toEqual({ ok: true })
+    expect(requestId).toBe('0')
+    expect(askId).toBe(`${ASK_SCOPE}:0`)
+    expect((await w.handle.interactions()).map((i) => i.id)).toContain(askId)
+    expect(await w.handle.answer(askId, { decision: 'allow' })).toEqual({ ok: true })
     expect(w.server.answers.get(0)).toEqual({ decision: 'accept' })
     w.dispose()
   })
@@ -689,7 +698,8 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
     // The recorded live ask offered `accept` and `cancel` — no
     // `acceptForSession`. Sending `accept` instead would report a persistent
     // grant that was never made.
-    const askId = w.server.askCommandApproval({ canAlwaysAllow: false })
+    const requestId = w.server.askCommandApproval({ canAlwaysAllow: false })
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
 
     const outcome = await w.handle.answer(askId, { decision: 'allow-always' })
@@ -697,28 +707,32 @@ describe('the approval inversion — server asks, Podium answers, the turn conti
     // THE ASK STAYS OPEN, which is the point: the session remains visibly
     // blocked rather than reporting an answer that never reached the agent.
     expect((await w.handle.interactions()).map((i) => i.id)).toContain(askId)
-    expect(w.server.answers.has(Number(askId))).toBe(false)
+    expect(w.server.answers.has(Number(requestId))).toBe(false)
     w.dispose()
   })
 
   it('sends `acceptForSession` when the ask DID offer one', async () => {
     const w = await world()
-    const askId = w.server.askCommandApproval({ canAlwaysAllow: true })
+    const requestId = w.server.askCommandApproval({ canAlwaysAllow: true })
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
     expect(await w.handle.answer(askId, { decision: 'allow-always' })).toEqual({ ok: true })
-    expect(w.server.answers.get(Number(askId))).toEqual({ decision: 'acceptForSession' })
+    expect(w.server.answers.get(Number(requestId))).toEqual({ decision: 'acceptForSession' })
     w.dispose()
   })
 
   it('closes an ask somebody ELSE answered, via serverRequest/resolved', async () => {
     const w = await world()
-    const askId = w.server.askCommandApproval()
+    const requestId = w.server.askCommandApproval()
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
-    expect(await w.handle.interactions()).toHaveLength(1)
+    expect((await w.handle.interactions()).map((i) => i.id)).toEqual([askId])
     // A human at an attached Codex TUI answers the same request. The aggregate
     // must see it close either way, or the session reports itself blocked while
     // it works.
-    w.server.transport.write(JSON.stringify({ id: Number(askId), result: { decision: 'accept' } }))
+    w.server.transport.write(
+      JSON.stringify({ id: Number(requestId), result: { decision: 'accept' } }),
+    )
     await settle()
     expect(await w.handle.interactions()).toHaveLength(0)
     w.dispose()
@@ -884,7 +898,8 @@ describe('the fine watch, which takes effect where the viewer is', () => {
      */
     const w = await world()
     await w.handle.send({ text: 'run something' }, { origin: 'human', delivery: 'when-ready' })
-    const askId = w.server.askCommandApproval({ command: 'rm -rf build' })
+    const requestId = w.server.askCommandApproval({ command: 'rm -rf build' })
+    const askId = askIdOf(ASK_SCOPE, requestId)
     await settle()
     expect((await w.handle.interactions()).map((i) => i.id)).toContain(askId)
 

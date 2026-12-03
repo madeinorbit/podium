@@ -26,6 +26,7 @@ import {
 } from '../../testing/index.js'
 import type { EngineBindingRecords } from '../engine-supervision.js'
 import { createGrokAcpClient } from './client.js'
+import { grokAskIdOf } from './map.js'
 import {
   createGrokAcpRuntime,
   type GrokAcpEndpoint,
@@ -324,6 +325,8 @@ function makeWorld(options: WorldOptions = {}): {
     bindings,
     now: () => Date.UTC(2026, 7, 16) + ++seq * 1000,
     mintSessionId: () => `gk-session-${++seq}` as SessionId,
+    // The corpus names an ask id before the driver sees the ask (POD-7763).
+    mintAskScope: (sessionId) => `grok-${sessionId}`,
     nativeArchivePollMs: 5,
     onRawFrame: (_sessionId, frame) => rawFrames.push(frame),
     makeClient(config) {
@@ -506,10 +509,10 @@ function makeWorld(options: WorldOptions = {}): {
       requested: (sessionId) => serverFor(sessionId).lastTurnModel ?? {},
     },
     askInteraction(sessionId) {
-      return serverFor(sessionId).askPermission()
+      return grokAskIdOf(`grok-${sessionId}`, serverFor(sessionId).askPermission())
     },
     reaskInteraction(sessionId) {
-      return serverFor(sessionId).askPermission()
+      return grokAskIdOf(`grok-${sessionId}`, serverFor(sessionId).askPermission())
     },
     async completeTurn(sessionId) {
       serverFor(sessionId).completeTurn()

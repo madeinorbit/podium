@@ -148,6 +148,8 @@ import { codexAppServerCapabilities } from './capabilities.js'
 import { type CodexClient, type CodexClientConfig, createCodexClient } from './client.js'
 import {
   answerAction,
+  askIdOf,
+  askScope,
   commandApprovalAsk,
   describeTurnError,
   elicitationAsk,
@@ -408,6 +410,9 @@ export interface CodexRuntimeHost {
   mintSessionId(): SessionId
   /** Injected only by tests, which point the client at an in-process server. */
   makeClient?(config: CodexClientConfig): CodexClient
+  /** Injected only by tests, which must name an ask id before the driver sees
+   *  the ask. The default is a fresh random scope per driver session. */
+  mintAskScope?(sessionId: SessionId): string
 }
 
 /** What survives a supervisor restart, as this family reports it. The
@@ -623,6 +628,9 @@ interface DriverSession {
   pendingStatus: { change: AgentStateEvent; at: string } | undefined
   /** Provider turn ids whose terminal notification has already been folded. */
   fencedTurnIds: Set<CodexTurnId>
+  /** This connection's ask-id scope (`askIdOf`, POD-7763): the app-server's
+   *  request ids restart at 0 with every process, so the bare id is no identity. */
+  askScope: string
   asks: Map<string, OpenAsk>
   /** Asks this driver saw CLOSE, so a second answer is `already-answered`
    *  rather than `unknown-interaction`. */
@@ -994,7 +1002,7 @@ export function createCodexRuntime(
         // something other than us, or cancelled because the turn ended. The
         // aggregate must see it close either way, or the session reports itself
         // blocked while it works.
-        closeAsk(session, String(note.params.requestId), iso(), 'human')
+        closeAsk(session, askIdOf(session.askScope, note.params.requestId), iso(), 'human')
         break
       }
       case 'error': {
@@ -1052,7 +1060,12 @@ export function createCodexRuntime(
     request: { id: number | string; method: string; params: unknown },
   ): void {
     const at = iso()
-    const base = { requestId: request.id, sessionId: session.sessionId, askedAt: at }
+    const base = {
+      requestId: request.id,
+      askScope: session.askScope,
+      sessionId: session.sessionId,
+      askedAt: at,
+    }
     const params = (request.params ?? {}) as Record<string, unknown>
     // WHAT THE SERVER SAID IT WOULD ACCEPT, read once and carried onto the ask.
     // Absent on requests that carry no decision list (the MCP elicitation), and
@@ -2894,6 +2907,7 @@ export function createCodexRuntime(
       pendingTurnId: undefined,
       pendingStatus: undefined,
       fencedTurnIds: new Set(),
+      askScope: host.mintAskScope?.(input.sessionId) ?? askScope(),
       asks: new Map(),
       answered: new Set(),
       queue: [],

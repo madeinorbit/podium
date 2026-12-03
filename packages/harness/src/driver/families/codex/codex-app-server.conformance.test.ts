@@ -46,7 +46,7 @@ import {
 import type { ConformanceControl, ConformanceTarget } from '../../testing/index.js'
 import { createMemoryDriverSlots, runConformance } from '../../testing/index.js'
 import type { EngineBindingRecords } from '../engine-supervision.js'
-import { threadItemToItems } from './map.js'
+import { askIdOf, threadItemToItems } from './map.js'
 import { CODEX_SERVER_PERMITTED_FAILURES } from './permitted-failures.js'
 import {
   type CodexJournalEntry,
@@ -161,6 +161,8 @@ function makeWorld(options: WorldOptions = {}): {
     bindings,
     now: () => Date.UTC(2026, 7, 14) + ++seq * 1000,
     mintSessionId: () => `cx-session-${++seq}` as SessionId,
+    // The corpus names an ask id before the driver sees the ask (POD-7763).
+    mintAskScope: (sessionId) => `codex-${sessionId}`,
 
     async launch(input) {
       /**
@@ -307,7 +309,7 @@ function makeWorld(options: WorldOptions = {}): {
     askInteraction(sessionId, spec) {
       const server = serverFor(sessionId)
       const ask = typeof spec === 'string' ? { kind: spec } : spec
-      if (ask.kind === 'elicitation') return server.askElicitation()
+      if (ask.kind === 'elicitation') return askIdOf(`codex-${sessionId}`, server.askElicitation())
       /**
        * EVERY OTHER KIND ARRIVES AS A COMMAND APPROVAL, AND THAT IS HONEST
        * RATHER THAN CONVENIENT.
@@ -321,10 +323,13 @@ function makeWorld(options: WorldOptions = {}): {
        * inventing one.
        */
       const payload = 'payload' in ask ? (ask.payload as Record<string, unknown>) : {}
-      return server.askCommandApproval({
-        canAlwaysAllow: payload.canAlwaysAllow === true,
-        ...(typeof payload.inputSummary === 'string' ? { command: payload.inputSummary } : {}),
-      })
+      return askIdOf(
+        `codex-${sessionId}`,
+        server.askCommandApproval({
+          canAlwaysAllow: payload.canAlwaysAllow === true,
+          ...(typeof payload.inputSummary === 'string' ? { command: payload.inputSummary } : {}),
+        }),
+      )
     },
 
     reaskInteraction(sessionId, previous) {
