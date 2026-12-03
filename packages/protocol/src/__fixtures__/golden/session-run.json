@@ -1,0 +1,1775 @@
+{
+  "family": "session-run",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "SessionRunCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "wish": {
+          "origin": "desired-state"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"desired-state\"}}"
+    },
+    {
+      "schema": "SessionRunCommandBody",
+      "variant": "full/arm0",
+      "wire": {
+        "sessionId": "sessionId",
+        "wish": {
+          "origin": "desired-state",
+          "revision": 1,
+          "adoptedBinding": {
+            "transitionId": "wish.adoptedBinding.transitionId",
+            "machineAccess": "allowed",
+            "transferId": "wish.adoptedBinding.transferId",
+            "role": "source",
+            "fromMachineId": "wish.adoptedBinding.fromMachineId",
+            "toMachineId": "wish.adoptedBinding.toMachineId"
+          },
+          "model": "wish.model",
+          "effort": "wish.effort",
+          "forceUnknownModel": true
+        },
+        "setup": {
+          "spawn": {
+            "sessionId": "setup.spawn.sessionId",
+            "durableLabel": "setup.spawn.durableLabel",
+            "agentKind": "claude-code",
+            "cwd": "setup.spawn.cwd",
+            "resume": {
+              "kind": "setup.spawn.resume.kind",
+              "value": "setup.spawn.resume.value"
+            },
+            "geometry": {
+              "cols": 1,
+              "rows": 1
+            },
+            "binding": {
+              "delegation": {
+                "actor": "setup.spawn.binding.delegation.actor",
+                "onBehalfOf": "setup.spawn.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "all"
+                },
+                "parentBindingId": "setup.spawn.binding.delegation.parentBindingId",
+                "revision": 1
+              },
+              "transitionId": "setup.spawn.binding.transitionId",
+              "machineAccess": "allowed",
+              "principal": {
+                "kind": "user",
+                "userId": "setup.spawn.binding.principal.userId"
+              },
+              "issueId": "setup.spawn.binding.issueId",
+              "requestedScope": {
+                "kind": "all"
+              },
+              "scopeOverrideConfirmed": true,
+              "relaunch": true
+            },
+            "adoptedBinding": {
+              "transitionId": "setup.spawn.adoptedBinding.transitionId",
+              "machineAccess": "allowed",
+              "transferId": "setup.spawn.adoptedBinding.transferId",
+              "role": "source",
+              "fromMachineId": "setup.spawn.adoptedBinding.fromMachineId",
+              "toMachineId": "setup.spawn.adoptedBinding.toMachineId"
+            },
+            "model": "setup.spawn.model",
+            "subagentModel": "setup.spawn.subagentModel",
+            "effort": "setup.spawn.effort",
+            "seedCliTheme": true,
+            "observationGeneration": 1,
+            "observationBindingVersion": 1,
+            "observationProviderSessionId": "setup.spawn.observationProviderSessionId",
+            "requestedDriverId": "setup.spawn.requestedDriverId",
+            "posture": {
+              "mode": "supervised"
+            },
+            "workingMsTotal": 1
+          },
+          "credential": {
+            "credentialId": "setup.credential.credentialId",
+            "delivery": "env",
+            "homeId": "setup.credential.homeId"
+          },
+          "workFolder": {
+            "issueId": "setup.workFolder.issueId",
+            "repoPath": "setup.workFolder.repoPath",
+            "path": "setup.workFolder.path",
+            "branch": "setup.workFolder.branch",
+            "fallback": {
+              "branch": "setup.workFolder.fallback.branch",
+              "path": "setup.workFolder.fallback.path",
+              "startPoints": ["setup.workFolder.fallback.startPoints[0]"]
+            }
+          },
+          "conversation": {
+            "sessionId": "setup.conversation.sessionId",
+            "agentKind": "claude-code",
+            "resume": {
+              "kind": "setup.conversation.resume.kind",
+              "value": "setup.conversation.resume.value"
+            },
+            "toHomeId": "setup.conversation.toHomeId",
+            "toDelivery": "env",
+            "account": "setup.conversation.account",
+            "fromAccount": "setup.conversation.fromAccount",
+            "modelProvider": "setup.conversation.modelProvider"
+          },
+          "priorStatus": "hibernated",
+          "attachOnly": true,
+          "forcedModel": "setup.forcedModel"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"desired-state\",\"revision\":1,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":1,\"rows\":1},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"setup.spawn.binding.principal.userId\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":1,\"observationBindingVersion\":1,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":\"supervised\"},\"workingMsTotal\":1},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"env\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"env\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"hibernated\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+    },
+    {
+      "schema": "SessionRunCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "sessionId": "sessionId",
+        "wish": {
+          "origin": "queued-message",
+          "revision": 2,
+          "adoptedBinding": {
+            "transitionId": "wish.adoptedBinding.transitionId",
+            "machineAccess": "denied",
+            "transferId": "wish.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "wish.adoptedBinding.fromMachineId",
+            "toMachineId": "wish.adoptedBinding.toMachineId"
+          },
+          "model": "wish.model",
+          "effort": "wish.effort",
+          "forceUnknownModel": false
+        },
+        "setup": {
+          "spawn": {
+            "sessionId": "setup.spawn.sessionId",
+            "durableLabel": "setup.spawn.durableLabel",
+            "agentKind": "codex",
+            "cwd": "setup.spawn.cwd",
+            "resume": {
+              "kind": "setup.spawn.resume.kind",
+              "value": "setup.spawn.resume.value"
+            },
+            "geometry": {
+              "cols": 2,
+              "rows": 2
+            },
+            "binding": {
+              "delegation": {
+                "actor": "setup.spawn.binding.delegation.actor",
+                "onBehalfOf": "setup.spawn.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "none"
+                },
+                "parentBindingId": "setup.spawn.binding.delegation.parentBindingId",
+                "revision": 2
+              },
+              "transitionId": "setup.spawn.binding.transitionId",
+              "machineAccess": "denied",
+              "principal": {
+                "kind": "agent",
+                "parentBindingId": "setup.spawn.binding.principal.parentBindingId"
+              },
+              "issueId": "setup.spawn.binding.issueId",
+              "requestedScope": {
+                "kind": "none"
+              },
+              "scopeOverrideConfirmed": false,
+              "relaunch": false
+            },
+            "adoptedBinding": {
+              "transitionId": "setup.spawn.adoptedBinding.transitionId",
+              "machineAccess": "denied",
+              "transferId": "setup.spawn.adoptedBinding.transferId",
+              "role": "target",
+              "fromMachineId": "setup.spawn.adoptedBinding.fromMachineId",
+              "toMachineId": "setup.spawn.adoptedBinding.toMachineId"
+            },
+            "model": "setup.spawn.model",
+            "subagentModel": "setup.spawn.subagentModel",
+            "effort": "setup.spawn.effort",
+            "seedCliTheme": false,
+            "observationGeneration": 2,
+            "observationBindingVersion": 2,
+            "observationProviderSessionId": "setup.spawn.observationProviderSessionId",
+            "requestedDriverId": "setup.spawn.requestedDriverId",
+            "posture": {
+              "mode": {
+                "native": "setup.spawn.posture.mode.native"
+              }
+            },
+            "workingMsTotal": 2
+          },
+          "credential": {
+            "credentialId": "setup.credential.credentialId",
+            "delivery": "home",
+            "homeId": "setup.credential.homeId"
+          },
+          "workFolder": {
+            "issueId": "setup.workFolder.issueId",
+            "repoPath": "setup.workFolder.repoPath",
+            "path": "setup.workFolder.path",
+            "branch": "setup.workFolder.branch",
+            "fallback": {
+              "branch": "setup.workFolder.fallback.branch",
+              "path": "setup.workFolder.fallback.path",
+              "startPoints": ["setup.workFolder.fallback.startPoints[0]"]
+            }
+          },
+          "conversation": {
+            "sessionId": "setup.conversation.sessionId",
+            "agentKind": "codex",
+            "resume": {
+              "kind": "setup.conversation.resume.kind",
+              "value": "setup.conversation.resume.value"
+            },
+            "toHomeId": "setup.conversation.toHomeId",
+            "toDelivery": "home",
+            "account": "setup.conversation.account",
+            "fromAccount": "setup.conversation.fromAccount",
+            "modelProvider": "setup.conversation.modelProvider"
+          },
+          "priorStatus": "exited",
+          "attachOnly": true,
+          "forcedModel": "setup.forcedModel"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"queued-message\",\"revision\":2,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":false},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"codex\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":2,\"rows\":2},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"setup.spawn.binding.principal.parentBindingId\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":2,\"observationBindingVersion\":2,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":2},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"exited\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+    },
+    {
+      "schema": "SessionRunCommandBody",
+      "variant": "full/arm2",
+      "wire": {
+        "sessionId": "sessionId",
+        "wish": {
+          "origin": "request",
+          "revision": 3,
+          "adoptedBinding": {
+            "transitionId": "wish.adoptedBinding.transitionId",
+            "machineAccess": "unreachable",
+            "transferId": "wish.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "wish.adoptedBinding.fromMachineId",
+            "toMachineId": "wish.adoptedBinding.toMachineId"
+          },
+          "model": "wish.model",
+          "effort": "wish.effort",
+          "forceUnknownModel": true
+        },
+        "setup": {
+          "spawn": {
+            "sessionId": "setup.spawn.sessionId",
+            "durableLabel": "setup.spawn.durableLabel",
+            "agentKind": "grok",
+            "cwd": "setup.spawn.cwd",
+            "resume": {
+              "kind": "setup.spawn.resume.kind",
+              "value": "setup.spawn.resume.value"
+            },
+            "geometry": {
+              "cols": 3,
+              "rows": 3
+            },
+            "binding": {
+              "delegation": {
+                "actor": "setup.spawn.binding.delegation.actor",
+                "onBehalfOf": "setup.spawn.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "subtree",
+                  "rootId": "setup.spawn.binding.delegation.grantedScope.rootId"
+                },
+                "parentBindingId": "setup.spawn.binding.delegation.parentBindingId",
+                "revision": 3
+              },
+              "transitionId": "setup.spawn.binding.transitionId",
+              "machineAccess": "unreachable",
+              "principal": {
+                "kind": "system",
+                "job": "setup.spawn.binding.principal.job"
+              },
+              "issueId": "setup.spawn.binding.issueId",
+              "requestedScope": {
+                "kind": "subtree",
+                "rootId": "setup.spawn.binding.requestedScope.rootId"
+              },
+              "scopeOverrideConfirmed": true,
+              "relaunch": true
+            },
+            "adoptedBinding": {
+              "transitionId": "setup.spawn.adoptedBinding.transitionId",
+              "machineAccess": "unreachable",
+              "transferId": "setup.spawn.adoptedBinding.transferId",
+              "role": "target",
+              "fromMachineId": "setup.spawn.adoptedBinding.fromMachineId",
+              "toMachineId": "setup.spawn.adoptedBinding.toMachineId"
+            },
+            "model": "setup.spawn.model",
+            "subagentModel": "setup.spawn.subagentModel",
+            "effort": "setup.spawn.effort",
+            "seedCliTheme": true,
+            "observationGeneration": 3,
+            "observationBindingVersion": 3,
+            "observationProviderSessionId": "setup.spawn.observationProviderSessionId",
+            "requestedDriverId": "setup.spawn.requestedDriverId",
+            "posture": {
+              "mode": {
+                "native": "setup.spawn.posture.mode.native"
+              }
+            },
+            "workingMsTotal": 3
+          },
+          "credential": {
+            "credentialId": "setup.credential.credentialId",
+            "delivery": "home",
+            "homeId": "setup.credential.homeId"
+          },
+          "workFolder": {
+            "issueId": "setup.workFolder.issueId",
+            "repoPath": "setup.workFolder.repoPath",
+            "path": "setup.workFolder.path",
+            "branch": "setup.workFolder.branch",
+            "fallback": {
+              "branch": "setup.workFolder.fallback.branch",
+              "path": "setup.workFolder.fallback.path",
+              "startPoints": ["setup.workFolder.fallback.startPoints[0]"]
+            }
+          },
+          "conversation": {
+            "sessionId": "setup.conversation.sessionId",
+            "agentKind": "grok",
+            "resume": {
+              "kind": "setup.conversation.resume.kind",
+              "value": "setup.conversation.resume.value"
+            },
+            "toHomeId": "setup.conversation.toHomeId",
+            "toDelivery": "home",
+            "account": "setup.conversation.account",
+            "fromAccount": "setup.conversation.fromAccount",
+            "modelProvider": "setup.conversation.modelProvider"
+          },
+          "priorStatus": "live",
+          "attachOnly": true,
+          "forcedModel": "setup.forcedModel"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":3,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"grok\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":3,\"rows\":3},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"setup.spawn.binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"setup.spawn.binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":3,\"observationBindingVersion\":3,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":3},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"grok\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"live\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+    },
+    {
+      "schema": "SessionRunCommandBody",
+      "variant": "full/arm3",
+      "wire": {
+        "sessionId": "sessionId",
+        "wish": {
+          "origin": "request",
+          "revision": 4,
+          "adoptedBinding": {
+            "transitionId": "wish.adoptedBinding.transitionId",
+            "machineAccess": "unreachable",
+            "transferId": "wish.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "wish.adoptedBinding.fromMachineId",
+            "toMachineId": "wish.adoptedBinding.toMachineId"
+          },
+          "model": "wish.model",
+          "effort": "wish.effort",
+          "forceUnknownModel": false
+        },
+        "setup": {
+          "spawn": {
+            "sessionId": "setup.spawn.sessionId",
+            "durableLabel": "setup.spawn.durableLabel",
+            "agentKind": "opencode",
+            "cwd": "setup.spawn.cwd",
+            "resume": {
+              "kind": "setup.spawn.resume.kind",
+              "value": "setup.spawn.resume.value"
+            },
+            "geometry": {
+              "cols": 4,
+              "rows": 4
+            },
+            "binding": {
+              "delegation": {
+                "actor": "setup.spawn.binding.delegation.actor",
+                "onBehalfOf": "setup.spawn.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "owned",
+                  "userId": "setup.spawn.binding.delegation.grantedScope.userId"
+                },
+                "parentBindingId": "setup.spawn.binding.delegation.parentBindingId",
+                "revision": 4
+              },
+              "transitionId": "setup.spawn.binding.transitionId",
+              "machineAccess": "unreachable",
+              "principal": {
+                "kind": "system",
+                "job": "setup.spawn.binding.principal.job"
+              },
+              "issueId": "setup.spawn.binding.issueId",
+              "requestedScope": {
+                "kind": "owned",
+                "userId": "setup.spawn.binding.requestedScope.userId"
+              },
+              "scopeOverrideConfirmed": false,
+              "relaunch": false
+            },
+            "adoptedBinding": {
+              "transitionId": "setup.spawn.adoptedBinding.transitionId",
+              "machineAccess": "unreachable",
+              "transferId": "setup.spawn.adoptedBinding.transferId",
+              "role": "target",
+              "fromMachineId": "setup.spawn.adoptedBinding.fromMachineId",
+              "toMachineId": "setup.spawn.adoptedBinding.toMachineId"
+            },
+            "model": "setup.spawn.model",
+            "subagentModel": "setup.spawn.subagentModel",
+            "effort": "setup.spawn.effort",
+            "seedCliTheme": false,
+            "observationGeneration": 4,
+            "observationBindingVersion": 4,
+            "observationProviderSessionId": "setup.spawn.observationProviderSessionId",
+            "requestedDriverId": "setup.spawn.requestedDriverId",
+            "posture": {
+              "mode": {
+                "native": "setup.spawn.posture.mode.native"
+              }
+            },
+            "workingMsTotal": 4
+          },
+          "credential": {
+            "credentialId": "setup.credential.credentialId",
+            "delivery": "home",
+            "homeId": "setup.credential.homeId"
+          },
+          "workFolder": {
+            "issueId": "setup.workFolder.issueId",
+            "repoPath": "setup.workFolder.repoPath",
+            "path": "setup.workFolder.path",
+            "branch": "setup.workFolder.branch",
+            "fallback": {
+              "branch": "setup.workFolder.fallback.branch",
+              "path": "setup.workFolder.fallback.path",
+              "startPoints": ["setup.workFolder.fallback.startPoints[0]"]
+            }
+          },
+          "conversation": {
+            "sessionId": "setup.conversation.sessionId",
+            "agentKind": "opencode",
+            "resume": {
+              "kind": "setup.conversation.resume.kind",
+              "value": "setup.conversation.resume.value"
+            },
+            "toHomeId": "setup.conversation.toHomeId",
+            "toDelivery": "home",
+            "account": "setup.conversation.account",
+            "fromAccount": "setup.conversation.fromAccount",
+            "modelProvider": "setup.conversation.modelProvider"
+          },
+          "priorStatus": "starting",
+          "attachOnly": true,
+          "forcedModel": "setup.forcedModel"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":4,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":false},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"opencode\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":4,\"rows\":4},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"setup.spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"setup.spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":4,\"observationBindingVersion\":4,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":4},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"opencode\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+    },
+    {
+      "schema": "SessionRunCommandBody",
+      "variant": "full/arm4",
+      "wire": {
+        "sessionId": "sessionId",
+        "wish": {
+          "origin": "request",
+          "revision": 5,
+          "adoptedBinding": {
+            "transitionId": "wish.adoptedBinding.transitionId",
+            "machineAccess": "unreachable",
+            "transferId": "wish.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "wish.adoptedBinding.fromMachineId",
+            "toMachineId": "wish.adoptedBinding.toMachineId"
+          },
+          "model": "wish.model",
+          "effort": "wish.effort",
+          "forceUnknownModel": true
+        },
+        "setup": {
+          "spawn": {
+            "sessionId": "setup.spawn.sessionId",
+            "durableLabel": "setup.spawn.durableLabel",
+            "agentKind": "cursor",
+            "cwd": "setup.spawn.cwd",
+            "resume": {
+              "kind": "setup.spawn.resume.kind",
+              "value": "setup.spawn.resume.value"
+            },
+            "geometry": {
+              "cols": 5,
+              "rows": 5
+            },
+            "binding": {
+              "delegation": {
+                "actor": "setup.spawn.binding.delegation.actor",
+                "onBehalfOf": "setup.spawn.binding.delegation.onBehalfOf",
+                "grantedScope": {
+                  "kind": "self",
+                  "userId": "setup.spawn.binding.delegation.grantedScope.userId"
+                },
+                "parentBindingId": "setup.spawn.binding.delegation.parentBindingId",
+                "revision": 5
+              },
+              "transitionId": "setup.spawn.binding.transitionId",
+              "machineAccess": "unreachable",
+              "principal": {
+                "kind": "system",
+                "job": "setup.spawn.binding.principal.job"
+              },
+              "issueId": "setup.spawn.binding.issueId",
+              "requestedScope": {
+                "kind": "self",
+                "userId": "setup.spawn.binding.requestedScope.userId"
+              },
+              "scopeOverrideConfirmed": true,
+              "relaunch": true
+            },
+            "adoptedBinding": {
+              "transitionId": "setup.spawn.adoptedBinding.transitionId",
+              "machineAccess": "unreachable",
+              "transferId": "setup.spawn.adoptedBinding.transferId",
+              "role": "target",
+              "fromMachineId": "setup.spawn.adoptedBinding.fromMachineId",
+              "toMachineId": "setup.spawn.adoptedBinding.toMachineId"
+            },
+            "model": "setup.spawn.model",
+            "subagentModel": "setup.spawn.subagentModel",
+            "effort": "setup.spawn.effort",
+            "seedCliTheme": true,
+            "observationGeneration": 5,
+            "observationBindingVersion": 5,
+            "observationProviderSessionId": "setup.spawn.observationProviderSessionId",
+            "requestedDriverId": "setup.spawn.requestedDriverId",
+            "posture": {
+              "mode": {
+                "native": "setup.spawn.posture.mode.native"
+              }
+            },
+            "workingMsTotal": 5
+          },
+          "credential": {
+            "credentialId": "setup.credential.credentialId",
+            "delivery": "home",
+            "homeId": "setup.credential.homeId"
+          },
+          "workFolder": {
+            "issueId": "setup.workFolder.issueId",
+            "repoPath": "setup.workFolder.repoPath",
+            "path": "setup.workFolder.path",
+            "branch": "setup.workFolder.branch",
+            "fallback": {
+              "branch": "setup.workFolder.fallback.branch",
+              "path": "setup.workFolder.fallback.path",
+              "startPoints": ["setup.workFolder.fallback.startPoints[0]"]
+            }
+          },
+          "conversation": {
+            "sessionId": "setup.conversation.sessionId",
+            "agentKind": "cursor",
+            "resume": {
+              "kind": "setup.conversation.resume.kind",
+              "value": "setup.conversation.resume.value"
+            },
+            "toHomeId": "setup.conversation.toHomeId",
+            "toDelivery": "home",
+            "account": "setup.conversation.account",
+            "fromAccount": "setup.conversation.fromAccount",
+            "modelProvider": "setup.conversation.modelProvider"
+          },
+          "priorStatus": "starting",
+          "attachOnly": true,
+          "forcedModel": "setup.forcedModel"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"wish\":{\"origin\":\"request\",\"revision\":5,\"adoptedBinding\":{\"transitionId\":\"wish.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"wish.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"wish.adoptedBinding.fromMachineId\",\"toMachineId\":\"wish.adoptedBinding.toMachineId\"},\"model\":\"wish.model\",\"effort\":\"wish.effort\",\"forceUnknownModel\":true},\"setup\":{\"spawn\":{\"sessionId\":\"setup.spawn.sessionId\",\"durableLabel\":\"setup.spawn.durableLabel\",\"agentKind\":\"cursor\",\"cwd\":\"setup.spawn.cwd\",\"resume\":{\"kind\":\"setup.spawn.resume.kind\",\"value\":\"setup.spawn.resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"setup.spawn.binding.delegation.actor\",\"onBehalfOf\":\"setup.spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"setup.spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"setup.spawn.binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"setup.spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"setup.spawn.binding.principal.job\"},\"issueId\":\"setup.spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"setup.spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"setup.spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"setup.spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"setup.spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"setup.spawn.adoptedBinding.toMachineId\"},\"model\":\"setup.spawn.model\",\"subagentModel\":\"setup.spawn.subagentModel\",\"effort\":\"setup.spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"setup.spawn.observationProviderSessionId\",\"requestedDriverId\":\"setup.spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"setup.spawn.posture.mode.native\"}},\"workingMsTotal\":5},\"credential\":{\"credentialId\":\"setup.credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"setup.credential.homeId\"},\"workFolder\":{\"issueId\":\"setup.workFolder.issueId\",\"repoPath\":\"setup.workFolder.repoPath\",\"path\":\"setup.workFolder.path\",\"branch\":\"setup.workFolder.branch\",\"fallback\":{\"branch\":\"setup.workFolder.fallback.branch\",\"path\":\"setup.workFolder.fallback.path\",\"startPoints\":[\"setup.workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"setup.conversation.sessionId\",\"agentKind\":\"cursor\",\"resume\":{\"kind\":\"setup.conversation.resume.kind\",\"value\":\"setup.conversation.resume.value\"},\"toHomeId\":\"setup.conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"setup.conversation.account\",\"fromAccount\":\"setup.conversation.fromAccount\",\"modelProvider\":\"setup.conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"setup.forcedModel\"}}"
+    },
+    {
+      "schema": "SessionRunCommandResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "SessionRunCommandResult",
+      "variant": "full",
+      "wire": {
+        "cwd": "cwd",
+        "already": true,
+        "workFolder": {
+          "path": "workFolder.path",
+          "branch": "workFolder.branch",
+          "created": true,
+          "requestedBranch": "workFolder.requestedBranch",
+          "fallbackReason": "workFolder.fallbackReason"
+        },
+        "conversation": {
+          "placed": "in-place",
+          "droppedReasoning": true,
+          "error": "conversation.error"
+        },
+        "step": "work-folder",
+        "held": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"cwd\":\"cwd\",\"already\":true,\"workFolder\":{\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"created\":true,\"requestedBranch\":\"workFolder.requestedBranch\",\"fallbackReason\":\"workFolder.fallbackReason\"},\"conversation\":{\"placed\":\"in-place\",\"droppedReasoning\":true,\"error\":\"conversation.error\"},\"step\":\"work-folder\",\"held\":true}"
+    },
+    {
+      "schema": "SessionRunConversationPlan",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "claude-code",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "toHomeId": "toHomeId",
+        "account": "account"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"toHomeId\":\"toHomeId\",\"account\":\"account\"}"
+    },
+    {
+      "schema": "SessionRunConversationPlan",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "claude-code",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "toHomeId": "toHomeId",
+        "toDelivery": "env",
+        "account": "account",
+        "fromAccount": "fromAccount",
+        "modelProvider": "modelProvider"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"toHomeId\":\"toHomeId\",\"toDelivery\":\"env\",\"account\":\"account\",\"fromAccount\":\"fromAccount\",\"modelProvider\":\"modelProvider\"}"
+    },
+    {
+      "schema": "SessionRunCredential",
+      "variant": "minimal",
+      "wire": {
+        "credentialId": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"credentialId\":null}"
+    },
+    {
+      "schema": "SessionRunCredential",
+      "variant": "full",
+      "wire": {
+        "credentialId": "credentialId",
+        "delivery": "env",
+        "homeId": "homeId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"credentialId\":\"credentialId\",\"delivery\":\"env\",\"homeId\":\"homeId\"}"
+    },
+    {
+      "schema": "SessionRunSetup",
+      "variant": "minimal",
+      "wire": {
+        "spawn": {
+          "sessionId": "spawn.sessionId",
+          "agentKind": "claude-code",
+          "cwd": "spawn.cwd",
+          "geometry": {
+            "cols": 1,
+            "rows": 1
+          }
+        },
+        "credential": {
+          "credentialId": null
+        },
+        "priorStatus": "hibernated"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"spawn.cwd\",\"geometry\":{\"cols\":1,\"rows\":1}},\"credential\":{\"credentialId\":null},\"priorStatus\":\"hibernated\"}"
+    },
+    {
+      "schema": "SessionRunSetup",
+      "variant": "full/arm0",
+      "wire": {
+        "spawn": {
+          "sessionId": "spawn.sessionId",
+          "durableLabel": "spawn.durableLabel",
+          "agentKind": "claude-code",
+          "cwd": "spawn.cwd",
+          "resume": {
+            "kind": "spawn.resume.kind",
+            "value": "spawn.resume.value"
+          },
+          "geometry": {
+            "cols": 1,
+            "rows": 1
+          },
+          "binding": {
+            "delegation": {
+              "actor": "spawn.binding.delegation.actor",
+              "onBehalfOf": "spawn.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "all"
+              },
+              "parentBindingId": "spawn.binding.delegation.parentBindingId",
+              "revision": 1
+            },
+            "transitionId": "spawn.binding.transitionId",
+            "machineAccess": "allowed",
+            "principal": {
+              "kind": "user",
+              "userId": "spawn.binding.principal.userId"
+            },
+            "issueId": "spawn.binding.issueId",
+            "requestedScope": {
+              "kind": "all"
+            },
+            "scopeOverrideConfirmed": true,
+            "relaunch": true
+          },
+          "adoptedBinding": {
+            "transitionId": "spawn.adoptedBinding.transitionId",
+            "machineAccess": "allowed",
+            "transferId": "spawn.adoptedBinding.transferId",
+            "role": "source",
+            "fromMachineId": "spawn.adoptedBinding.fromMachineId",
+            "toMachineId": "spawn.adoptedBinding.toMachineId"
+          },
+          "model": "spawn.model",
+          "subagentModel": "spawn.subagentModel",
+          "effort": "spawn.effort",
+          "seedCliTheme": true,
+          "observationGeneration": 1,
+          "observationBindingVersion": 1,
+          "observationProviderSessionId": "spawn.observationProviderSessionId",
+          "requestedDriverId": "spawn.requestedDriverId",
+          "posture": {
+            "mode": "supervised"
+          },
+          "workingMsTotal": 1
+        },
+        "credential": {
+          "credentialId": "credential.credentialId",
+          "delivery": "env",
+          "homeId": "credential.homeId"
+        },
+        "workFolder": {
+          "issueId": "workFolder.issueId",
+          "repoPath": "workFolder.repoPath",
+          "path": "workFolder.path",
+          "branch": "workFolder.branch",
+          "fallback": {
+            "branch": "workFolder.fallback.branch",
+            "path": "workFolder.fallback.path",
+            "startPoints": ["workFolder.fallback.startPoints[0]"]
+          }
+        },
+        "conversation": {
+          "sessionId": "conversation.sessionId",
+          "agentKind": "claude-code",
+          "resume": {
+            "kind": "conversation.resume.kind",
+            "value": "conversation.resume.value"
+          },
+          "toHomeId": "conversation.toHomeId",
+          "toDelivery": "env",
+          "account": "conversation.account",
+          "fromAccount": "conversation.fromAccount",
+          "modelProvider": "conversation.modelProvider"
+        },
+        "priorStatus": "hibernated",
+        "attachOnly": true,
+        "forcedModel": "forcedModel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"durableLabel\":\"spawn.durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"spawn.cwd\",\"resume\":{\"kind\":\"spawn.resume.kind\",\"value\":\"spawn.resume.value\"},\"geometry\":{\"cols\":1,\"rows\":1},\"binding\":{\"delegation\":{\"actor\":\"spawn.binding.delegation.actor\",\"onBehalfOf\":\"spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"spawn.binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"spawn.binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"spawn.binding.principal.userId\"},\"issueId\":\"spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"spawn.adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"spawn.adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"spawn.adoptedBinding.toMachineId\"},\"model\":\"spawn.model\",\"subagentModel\":\"spawn.subagentModel\",\"effort\":\"spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":1,\"observationBindingVersion\":1,\"observationProviderSessionId\":\"spawn.observationProviderSessionId\",\"requestedDriverId\":\"spawn.requestedDriverId\",\"posture\":{\"mode\":\"supervised\"},\"workingMsTotal\":1},\"credential\":{\"credentialId\":\"credential.credentialId\",\"delivery\":\"env\",\"homeId\":\"credential.homeId\"},\"workFolder\":{\"issueId\":\"workFolder.issueId\",\"repoPath\":\"workFolder.repoPath\",\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"fallback\":{\"branch\":\"workFolder.fallback.branch\",\"path\":\"workFolder.fallback.path\",\"startPoints\":[\"workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"conversation.sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"conversation.resume.kind\",\"value\":\"conversation.resume.value\"},\"toHomeId\":\"conversation.toHomeId\",\"toDelivery\":\"env\",\"account\":\"conversation.account\",\"fromAccount\":\"conversation.fromAccount\",\"modelProvider\":\"conversation.modelProvider\"},\"priorStatus\":\"hibernated\",\"attachOnly\":true,\"forcedModel\":\"forcedModel\"}"
+    },
+    {
+      "schema": "SessionRunSetup",
+      "variant": "full/arm1",
+      "wire": {
+        "spawn": {
+          "sessionId": "spawn.sessionId",
+          "durableLabel": "spawn.durableLabel",
+          "agentKind": "codex",
+          "cwd": "spawn.cwd",
+          "resume": {
+            "kind": "spawn.resume.kind",
+            "value": "spawn.resume.value"
+          },
+          "geometry": {
+            "cols": 2,
+            "rows": 2
+          },
+          "binding": {
+            "delegation": {
+              "actor": "spawn.binding.delegation.actor",
+              "onBehalfOf": "spawn.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "none"
+              },
+              "parentBindingId": "spawn.binding.delegation.parentBindingId",
+              "revision": 2
+            },
+            "transitionId": "spawn.binding.transitionId",
+            "machineAccess": "denied",
+            "principal": {
+              "kind": "agent",
+              "parentBindingId": "spawn.binding.principal.parentBindingId"
+            },
+            "issueId": "spawn.binding.issueId",
+            "requestedScope": {
+              "kind": "none"
+            },
+            "scopeOverrideConfirmed": false,
+            "relaunch": false
+          },
+          "adoptedBinding": {
+            "transitionId": "spawn.adoptedBinding.transitionId",
+            "machineAccess": "denied",
+            "transferId": "spawn.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "spawn.adoptedBinding.fromMachineId",
+            "toMachineId": "spawn.adoptedBinding.toMachineId"
+          },
+          "model": "spawn.model",
+          "subagentModel": "spawn.subagentModel",
+          "effort": "spawn.effort",
+          "seedCliTheme": false,
+          "observationGeneration": 2,
+          "observationBindingVersion": 2,
+          "observationProviderSessionId": "spawn.observationProviderSessionId",
+          "requestedDriverId": "spawn.requestedDriverId",
+          "posture": {
+            "mode": {
+              "native": "spawn.posture.mode.native"
+            }
+          },
+          "workingMsTotal": 2
+        },
+        "credential": {
+          "credentialId": "credential.credentialId",
+          "delivery": "home",
+          "homeId": "credential.homeId"
+        },
+        "workFolder": {
+          "issueId": "workFolder.issueId",
+          "repoPath": "workFolder.repoPath",
+          "path": "workFolder.path",
+          "branch": "workFolder.branch",
+          "fallback": {
+            "branch": "workFolder.fallback.branch",
+            "path": "workFolder.fallback.path",
+            "startPoints": ["workFolder.fallback.startPoints[0]"]
+          }
+        },
+        "conversation": {
+          "sessionId": "conversation.sessionId",
+          "agentKind": "codex",
+          "resume": {
+            "kind": "conversation.resume.kind",
+            "value": "conversation.resume.value"
+          },
+          "toHomeId": "conversation.toHomeId",
+          "toDelivery": "home",
+          "account": "conversation.account",
+          "fromAccount": "conversation.fromAccount",
+          "modelProvider": "conversation.modelProvider"
+        },
+        "priorStatus": "exited",
+        "attachOnly": true,
+        "forcedModel": "forcedModel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"durableLabel\":\"spawn.durableLabel\",\"agentKind\":\"codex\",\"cwd\":\"spawn.cwd\",\"resume\":{\"kind\":\"spawn.resume.kind\",\"value\":\"spawn.resume.value\"},\"geometry\":{\"cols\":2,\"rows\":2},\"binding\":{\"delegation\":{\"actor\":\"spawn.binding.delegation.actor\",\"onBehalfOf\":\"spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"spawn.binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"spawn.binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"spawn.binding.principal.parentBindingId\"},\"issueId\":\"spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"spawn.adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"spawn.adoptedBinding.toMachineId\"},\"model\":\"spawn.model\",\"subagentModel\":\"spawn.subagentModel\",\"effort\":\"spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":2,\"observationBindingVersion\":2,\"observationProviderSessionId\":\"spawn.observationProviderSessionId\",\"requestedDriverId\":\"spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"spawn.posture.mode.native\"}},\"workingMsTotal\":2},\"credential\":{\"credentialId\":\"credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"credential.homeId\"},\"workFolder\":{\"issueId\":\"workFolder.issueId\",\"repoPath\":\"workFolder.repoPath\",\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"fallback\":{\"branch\":\"workFolder.fallback.branch\",\"path\":\"workFolder.fallback.path\",\"startPoints\":[\"workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"conversation.sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"conversation.resume.kind\",\"value\":\"conversation.resume.value\"},\"toHomeId\":\"conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"conversation.account\",\"fromAccount\":\"conversation.fromAccount\",\"modelProvider\":\"conversation.modelProvider\"},\"priorStatus\":\"exited\",\"attachOnly\":true,\"forcedModel\":\"forcedModel\"}"
+    },
+    {
+      "schema": "SessionRunSetup",
+      "variant": "full/arm2",
+      "wire": {
+        "spawn": {
+          "sessionId": "spawn.sessionId",
+          "durableLabel": "spawn.durableLabel",
+          "agentKind": "grok",
+          "cwd": "spawn.cwd",
+          "resume": {
+            "kind": "spawn.resume.kind",
+            "value": "spawn.resume.value"
+          },
+          "geometry": {
+            "cols": 3,
+            "rows": 3
+          },
+          "binding": {
+            "delegation": {
+              "actor": "spawn.binding.delegation.actor",
+              "onBehalfOf": "spawn.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "subtree",
+                "rootId": "spawn.binding.delegation.grantedScope.rootId"
+              },
+              "parentBindingId": "spawn.binding.delegation.parentBindingId",
+              "revision": 3
+            },
+            "transitionId": "spawn.binding.transitionId",
+            "machineAccess": "unreachable",
+            "principal": {
+              "kind": "system",
+              "job": "spawn.binding.principal.job"
+            },
+            "issueId": "spawn.binding.issueId",
+            "requestedScope": {
+              "kind": "subtree",
+              "rootId": "spawn.binding.requestedScope.rootId"
+            },
+            "scopeOverrideConfirmed": true,
+            "relaunch": true
+          },
+          "adoptedBinding": {
+            "transitionId": "spawn.adoptedBinding.transitionId",
+            "machineAccess": "unreachable",
+            "transferId": "spawn.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "spawn.adoptedBinding.fromMachineId",
+            "toMachineId": "spawn.adoptedBinding.toMachineId"
+          },
+          "model": "spawn.model",
+          "subagentModel": "spawn.subagentModel",
+          "effort": "spawn.effort",
+          "seedCliTheme": true,
+          "observationGeneration": 3,
+          "observationBindingVersion": 3,
+          "observationProviderSessionId": "spawn.observationProviderSessionId",
+          "requestedDriverId": "spawn.requestedDriverId",
+          "posture": {
+            "mode": {
+              "native": "spawn.posture.mode.native"
+            }
+          },
+          "workingMsTotal": 3
+        },
+        "credential": {
+          "credentialId": "credential.credentialId",
+          "delivery": "home",
+          "homeId": "credential.homeId"
+        },
+        "workFolder": {
+          "issueId": "workFolder.issueId",
+          "repoPath": "workFolder.repoPath",
+          "path": "workFolder.path",
+          "branch": "workFolder.branch",
+          "fallback": {
+            "branch": "workFolder.fallback.branch",
+            "path": "workFolder.fallback.path",
+            "startPoints": ["workFolder.fallback.startPoints[0]"]
+          }
+        },
+        "conversation": {
+          "sessionId": "conversation.sessionId",
+          "agentKind": "grok",
+          "resume": {
+            "kind": "conversation.resume.kind",
+            "value": "conversation.resume.value"
+          },
+          "toHomeId": "conversation.toHomeId",
+          "toDelivery": "home",
+          "account": "conversation.account",
+          "fromAccount": "conversation.fromAccount",
+          "modelProvider": "conversation.modelProvider"
+        },
+        "priorStatus": "live",
+        "attachOnly": true,
+        "forcedModel": "forcedModel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"durableLabel\":\"spawn.durableLabel\",\"agentKind\":\"grok\",\"cwd\":\"spawn.cwd\",\"resume\":{\"kind\":\"spawn.resume.kind\",\"value\":\"spawn.resume.value\"},\"geometry\":{\"cols\":3,\"rows\":3},\"binding\":{\"delegation\":{\"actor\":\"spawn.binding.delegation.actor\",\"onBehalfOf\":\"spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"spawn.binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"spawn.binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"spawn.binding.principal.job\"},\"issueId\":\"spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"spawn.binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"spawn.adoptedBinding.toMachineId\"},\"model\":\"spawn.model\",\"subagentModel\":\"spawn.subagentModel\",\"effort\":\"spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":3,\"observationBindingVersion\":3,\"observationProviderSessionId\":\"spawn.observationProviderSessionId\",\"requestedDriverId\":\"spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"spawn.posture.mode.native\"}},\"workingMsTotal\":3},\"credential\":{\"credentialId\":\"credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"credential.homeId\"},\"workFolder\":{\"issueId\":\"workFolder.issueId\",\"repoPath\":\"workFolder.repoPath\",\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"fallback\":{\"branch\":\"workFolder.fallback.branch\",\"path\":\"workFolder.fallback.path\",\"startPoints\":[\"workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"conversation.sessionId\",\"agentKind\":\"grok\",\"resume\":{\"kind\":\"conversation.resume.kind\",\"value\":\"conversation.resume.value\"},\"toHomeId\":\"conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"conversation.account\",\"fromAccount\":\"conversation.fromAccount\",\"modelProvider\":\"conversation.modelProvider\"},\"priorStatus\":\"live\",\"attachOnly\":true,\"forcedModel\":\"forcedModel\"}"
+    },
+    {
+      "schema": "SessionRunSetup",
+      "variant": "full/arm3",
+      "wire": {
+        "spawn": {
+          "sessionId": "spawn.sessionId",
+          "durableLabel": "spawn.durableLabel",
+          "agentKind": "opencode",
+          "cwd": "spawn.cwd",
+          "resume": {
+            "kind": "spawn.resume.kind",
+            "value": "spawn.resume.value"
+          },
+          "geometry": {
+            "cols": 4,
+            "rows": 4
+          },
+          "binding": {
+            "delegation": {
+              "actor": "spawn.binding.delegation.actor",
+              "onBehalfOf": "spawn.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "owned",
+                "userId": "spawn.binding.delegation.grantedScope.userId"
+              },
+              "parentBindingId": "spawn.binding.delegation.parentBindingId",
+              "revision": 4
+            },
+            "transitionId": "spawn.binding.transitionId",
+            "machineAccess": "unreachable",
+            "principal": {
+              "kind": "system",
+              "job": "spawn.binding.principal.job"
+            },
+            "issueId": "spawn.binding.issueId",
+            "requestedScope": {
+              "kind": "owned",
+              "userId": "spawn.binding.requestedScope.userId"
+            },
+            "scopeOverrideConfirmed": false,
+            "relaunch": false
+          },
+          "adoptedBinding": {
+            "transitionId": "spawn.adoptedBinding.transitionId",
+            "machineAccess": "unreachable",
+            "transferId": "spawn.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "spawn.adoptedBinding.fromMachineId",
+            "toMachineId": "spawn.adoptedBinding.toMachineId"
+          },
+          "model": "spawn.model",
+          "subagentModel": "spawn.subagentModel",
+          "effort": "spawn.effort",
+          "seedCliTheme": false,
+          "observationGeneration": 4,
+          "observationBindingVersion": 4,
+          "observationProviderSessionId": "spawn.observationProviderSessionId",
+          "requestedDriverId": "spawn.requestedDriverId",
+          "posture": {
+            "mode": {
+              "native": "spawn.posture.mode.native"
+            }
+          },
+          "workingMsTotal": 4
+        },
+        "credential": {
+          "credentialId": "credential.credentialId",
+          "delivery": "home",
+          "homeId": "credential.homeId"
+        },
+        "workFolder": {
+          "issueId": "workFolder.issueId",
+          "repoPath": "workFolder.repoPath",
+          "path": "workFolder.path",
+          "branch": "workFolder.branch",
+          "fallback": {
+            "branch": "workFolder.fallback.branch",
+            "path": "workFolder.fallback.path",
+            "startPoints": ["workFolder.fallback.startPoints[0]"]
+          }
+        },
+        "conversation": {
+          "sessionId": "conversation.sessionId",
+          "agentKind": "opencode",
+          "resume": {
+            "kind": "conversation.resume.kind",
+            "value": "conversation.resume.value"
+          },
+          "toHomeId": "conversation.toHomeId",
+          "toDelivery": "home",
+          "account": "conversation.account",
+          "fromAccount": "conversation.fromAccount",
+          "modelProvider": "conversation.modelProvider"
+        },
+        "priorStatus": "starting",
+        "attachOnly": true,
+        "forcedModel": "forcedModel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"durableLabel\":\"spawn.durableLabel\",\"agentKind\":\"opencode\",\"cwd\":\"spawn.cwd\",\"resume\":{\"kind\":\"spawn.resume.kind\",\"value\":\"spawn.resume.value\"},\"geometry\":{\"cols\":4,\"rows\":4},\"binding\":{\"delegation\":{\"actor\":\"spawn.binding.delegation.actor\",\"onBehalfOf\":\"spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"spawn.binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"spawn.binding.principal.job\"},\"issueId\":\"spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"spawn.adoptedBinding.toMachineId\"},\"model\":\"spawn.model\",\"subagentModel\":\"spawn.subagentModel\",\"effort\":\"spawn.effort\",\"seedCliTheme\":false,\"observationGeneration\":4,\"observationBindingVersion\":4,\"observationProviderSessionId\":\"spawn.observationProviderSessionId\",\"requestedDriverId\":\"spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"spawn.posture.mode.native\"}},\"workingMsTotal\":4},\"credential\":{\"credentialId\":\"credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"credential.homeId\"},\"workFolder\":{\"issueId\":\"workFolder.issueId\",\"repoPath\":\"workFolder.repoPath\",\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"fallback\":{\"branch\":\"workFolder.fallback.branch\",\"path\":\"workFolder.fallback.path\",\"startPoints\":[\"workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"conversation.sessionId\",\"agentKind\":\"opencode\",\"resume\":{\"kind\":\"conversation.resume.kind\",\"value\":\"conversation.resume.value\"},\"toHomeId\":\"conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"conversation.account\",\"fromAccount\":\"conversation.fromAccount\",\"modelProvider\":\"conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"forcedModel\"}"
+    },
+    {
+      "schema": "SessionRunSetup",
+      "variant": "full/arm4",
+      "wire": {
+        "spawn": {
+          "sessionId": "spawn.sessionId",
+          "durableLabel": "spawn.durableLabel",
+          "agentKind": "cursor",
+          "cwd": "spawn.cwd",
+          "resume": {
+            "kind": "spawn.resume.kind",
+            "value": "spawn.resume.value"
+          },
+          "geometry": {
+            "cols": 5,
+            "rows": 5
+          },
+          "binding": {
+            "delegation": {
+              "actor": "spawn.binding.delegation.actor",
+              "onBehalfOf": "spawn.binding.delegation.onBehalfOf",
+              "grantedScope": {
+                "kind": "self",
+                "userId": "spawn.binding.delegation.grantedScope.userId"
+              },
+              "parentBindingId": "spawn.binding.delegation.parentBindingId",
+              "revision": 5
+            },
+            "transitionId": "spawn.binding.transitionId",
+            "machineAccess": "unreachable",
+            "principal": {
+              "kind": "system",
+              "job": "spawn.binding.principal.job"
+            },
+            "issueId": "spawn.binding.issueId",
+            "requestedScope": {
+              "kind": "self",
+              "userId": "spawn.binding.requestedScope.userId"
+            },
+            "scopeOverrideConfirmed": true,
+            "relaunch": true
+          },
+          "adoptedBinding": {
+            "transitionId": "spawn.adoptedBinding.transitionId",
+            "machineAccess": "unreachable",
+            "transferId": "spawn.adoptedBinding.transferId",
+            "role": "target",
+            "fromMachineId": "spawn.adoptedBinding.fromMachineId",
+            "toMachineId": "spawn.adoptedBinding.toMachineId"
+          },
+          "model": "spawn.model",
+          "subagentModel": "spawn.subagentModel",
+          "effort": "spawn.effort",
+          "seedCliTheme": true,
+          "observationGeneration": 5,
+          "observationBindingVersion": 5,
+          "observationProviderSessionId": "spawn.observationProviderSessionId",
+          "requestedDriverId": "spawn.requestedDriverId",
+          "posture": {
+            "mode": {
+              "native": "spawn.posture.mode.native"
+            }
+          },
+          "workingMsTotal": 5
+        },
+        "credential": {
+          "credentialId": "credential.credentialId",
+          "delivery": "home",
+          "homeId": "credential.homeId"
+        },
+        "workFolder": {
+          "issueId": "workFolder.issueId",
+          "repoPath": "workFolder.repoPath",
+          "path": "workFolder.path",
+          "branch": "workFolder.branch",
+          "fallback": {
+            "branch": "workFolder.fallback.branch",
+            "path": "workFolder.fallback.path",
+            "startPoints": ["workFolder.fallback.startPoints[0]"]
+          }
+        },
+        "conversation": {
+          "sessionId": "conversation.sessionId",
+          "agentKind": "cursor",
+          "resume": {
+            "kind": "conversation.resume.kind",
+            "value": "conversation.resume.value"
+          },
+          "toHomeId": "conversation.toHomeId",
+          "toDelivery": "home",
+          "account": "conversation.account",
+          "fromAccount": "conversation.fromAccount",
+          "modelProvider": "conversation.modelProvider"
+        },
+        "priorStatus": "starting",
+        "attachOnly": true,
+        "forcedModel": "forcedModel"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"spawn\":{\"sessionId\":\"spawn.sessionId\",\"durableLabel\":\"spawn.durableLabel\",\"agentKind\":\"cursor\",\"cwd\":\"spawn.cwd\",\"resume\":{\"kind\":\"spawn.resume.kind\",\"value\":\"spawn.resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"spawn.binding.delegation.actor\",\"onBehalfOf\":\"spawn.binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"spawn.binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"spawn.binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"spawn.binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"spawn.binding.principal.job\"},\"issueId\":\"spawn.binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"spawn.binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"spawn.adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"spawn.adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"spawn.adoptedBinding.fromMachineId\",\"toMachineId\":\"spawn.adoptedBinding.toMachineId\"},\"model\":\"spawn.model\",\"subagentModel\":\"spawn.subagentModel\",\"effort\":\"spawn.effort\",\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"spawn.observationProviderSessionId\",\"requestedDriverId\":\"spawn.requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"spawn.posture.mode.native\"}},\"workingMsTotal\":5},\"credential\":{\"credentialId\":\"credential.credentialId\",\"delivery\":\"home\",\"homeId\":\"credential.homeId\"},\"workFolder\":{\"issueId\":\"workFolder.issueId\",\"repoPath\":\"workFolder.repoPath\",\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"fallback\":{\"branch\":\"workFolder.fallback.branch\",\"path\":\"workFolder.fallback.path\",\"startPoints\":[\"workFolder.fallback.startPoints[0]\"]}},\"conversation\":{\"sessionId\":\"conversation.sessionId\",\"agentKind\":\"cursor\",\"resume\":{\"kind\":\"conversation.resume.kind\",\"value\":\"conversation.resume.value\"},\"toHomeId\":\"conversation.toHomeId\",\"toDelivery\":\"home\",\"account\":\"conversation.account\",\"fromAccount\":\"conversation.fromAccount\",\"modelProvider\":\"conversation.modelProvider\"},\"priorStatus\":\"starting\",\"attachOnly\":true,\"forcedModel\":\"forcedModel\"}"
+    },
+    {
+      "schema": "SessionRunSpawn",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "claude-code",
+        "cwd": "cwd",
+        "geometry": {
+          "cols": 1,
+          "rows": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\",\"geometry\":{\"cols\":1,\"rows\":1}}"
+    },
+    {
+      "schema": "SessionRunSpawn",
+      "variant": "full/arm0",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "agentKind": "claude-code",
+        "cwd": "cwd",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "geometry": {
+          "cols": 1,
+          "rows": 1
+        },
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "all"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 1
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "allowed",
+          "principal": {
+            "kind": "user",
+            "userId": "binding.principal.userId"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "all"
+          },
+          "scopeOverrideConfirmed": true,
+          "relaunch": true
+        },
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "allowed",
+          "transferId": "adoptedBinding.transferId",
+          "role": "source",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "subagentModel": "subagentModel",
+        "effort": "effort",
+        "seedCliTheme": true,
+        "observationGeneration": 1,
+        "observationBindingVersion": 1,
+        "observationProviderSessionId": "observationProviderSessionId",
+        "requestedDriverId": "requestedDriverId",
+        "posture": {
+          "mode": "supervised"
+        },
+        "workingMsTotal": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":1,\"rows\":1},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"all\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":1},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"allowed\",\"principal\":{\"kind\":\"user\",\"userId\":\"binding.principal.userId\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"all\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"seedCliTheme\":true,\"observationGeneration\":1,\"observationBindingVersion\":1,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":\"supervised\"},\"workingMsTotal\":1}"
+    },
+    {
+      "schema": "SessionRunSpawn",
+      "variant": "full/arm1",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "agentKind": "codex",
+        "cwd": "cwd",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "geometry": {
+          "cols": 2,
+          "rows": 2
+        },
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "none"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 2
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "denied",
+          "principal": {
+            "kind": "agent",
+            "parentBindingId": "binding.principal.parentBindingId"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "none"
+          },
+          "scopeOverrideConfirmed": false,
+          "relaunch": false
+        },
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "denied",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "subagentModel": "subagentModel",
+        "effort": "effort",
+        "seedCliTheme": false,
+        "observationGeneration": 2,
+        "observationBindingVersion": 2,
+        "observationProviderSessionId": "observationProviderSessionId",
+        "requestedDriverId": "requestedDriverId",
+        "posture": {
+          "mode": {
+            "native": "posture.mode.native"
+          }
+        },
+        "workingMsTotal": 2
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"codex\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":2,\"rows\":2},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"none\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":2},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"denied\",\"principal\":{\"kind\":\"agent\",\"parentBindingId\":\"binding.principal.parentBindingId\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"none\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"denied\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"seedCliTheme\":false,\"observationGeneration\":2,\"observationBindingVersion\":2,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"workingMsTotal\":2}"
+    },
+    {
+      "schema": "SessionRunSpawn",
+      "variant": "full/arm2",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "agentKind": "grok",
+        "cwd": "cwd",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "geometry": {
+          "cols": 3,
+          "rows": 3
+        },
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "subtree",
+              "rootId": "binding.delegation.grantedScope.rootId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 3
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "principal": {
+            "kind": "system",
+            "job": "binding.principal.job"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "subtree",
+            "rootId": "binding.requestedScope.rootId"
+          },
+          "scopeOverrideConfirmed": true,
+          "relaunch": true
+        },
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "unreachable",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "subagentModel": "subagentModel",
+        "effort": "effort",
+        "seedCliTheme": true,
+        "observationGeneration": 3,
+        "observationBindingVersion": 3,
+        "observationProviderSessionId": "observationProviderSessionId",
+        "requestedDriverId": "requestedDriverId",
+        "posture": {
+          "mode": {
+            "native": "posture.mode.native"
+          }
+        },
+        "workingMsTotal": 3
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"grok\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":3,\"rows\":3},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.delegation.grantedScope.rootId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":3},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"subtree\",\"rootId\":\"binding.requestedScope.rootId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"seedCliTheme\":true,\"observationGeneration\":3,\"observationBindingVersion\":3,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"workingMsTotal\":3}"
+    },
+    {
+      "schema": "SessionRunSpawn",
+      "variant": "full/arm3",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "agentKind": "opencode",
+        "cwd": "cwd",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "geometry": {
+          "cols": 4,
+          "rows": 4
+        },
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "owned",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 4
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "principal": {
+            "kind": "system",
+            "job": "binding.principal.job"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "owned",
+            "userId": "binding.requestedScope.userId"
+          },
+          "scopeOverrideConfirmed": false,
+          "relaunch": false
+        },
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "unreachable",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "subagentModel": "subagentModel",
+        "effort": "effort",
+        "seedCliTheme": false,
+        "observationGeneration": 4,
+        "observationBindingVersion": 4,
+        "observationProviderSessionId": "observationProviderSessionId",
+        "requestedDriverId": "requestedDriverId",
+        "posture": {
+          "mode": {
+            "native": "posture.mode.native"
+          }
+        },
+        "workingMsTotal": 4
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"opencode\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":4,\"rows\":4},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"owned\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":4},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"owned\",\"userId\":\"binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":false,\"relaunch\":false},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"seedCliTheme\":false,\"observationGeneration\":4,\"observationBindingVersion\":4,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"workingMsTotal\":4}"
+    },
+    {
+      "schema": "SessionRunSpawn",
+      "variant": "full/arm4",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "agentKind": "cursor",
+        "cwd": "cwd",
+        "resume": {
+          "kind": "resume.kind",
+          "value": "resume.value"
+        },
+        "geometry": {
+          "cols": 5,
+          "rows": 5
+        },
+        "binding": {
+          "delegation": {
+            "actor": "binding.delegation.actor",
+            "onBehalfOf": "binding.delegation.onBehalfOf",
+            "grantedScope": {
+              "kind": "self",
+              "userId": "binding.delegation.grantedScope.userId"
+            },
+            "parentBindingId": "binding.delegation.parentBindingId",
+            "revision": 5
+          },
+          "transitionId": "binding.transitionId",
+          "machineAccess": "unreachable",
+          "principal": {
+            "kind": "system",
+            "job": "binding.principal.job"
+          },
+          "issueId": "binding.issueId",
+          "requestedScope": {
+            "kind": "self",
+            "userId": "binding.requestedScope.userId"
+          },
+          "scopeOverrideConfirmed": true,
+          "relaunch": true
+        },
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "unreachable",
+          "transferId": "adoptedBinding.transferId",
+          "role": "target",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "subagentModel": "subagentModel",
+        "effort": "effort",
+        "seedCliTheme": true,
+        "observationGeneration": 5,
+        "observationBindingVersion": 5,
+        "observationProviderSessionId": "observationProviderSessionId",
+        "requestedDriverId": "requestedDriverId",
+        "posture": {
+          "mode": {
+            "native": "posture.mode.native"
+          }
+        },
+        "workingMsTotal": 5
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"cursor\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"workingMsTotal\":5}"
+    },
+    {
+      "schema": "SessionRunWish",
+      "variant": "minimal",
+      "wire": {
+        "origin": "desired-state"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"origin\":\"desired-state\"}"
+    },
+    {
+      "schema": "SessionRunWish",
+      "variant": "full",
+      "wire": {
+        "origin": "desired-state",
+        "revision": 1,
+        "adoptedBinding": {
+          "transitionId": "adoptedBinding.transitionId",
+          "machineAccess": "allowed",
+          "transferId": "adoptedBinding.transferId",
+          "role": "source",
+          "fromMachineId": "adoptedBinding.fromMachineId",
+          "toMachineId": "adoptedBinding.toMachineId"
+        },
+        "model": "model",
+        "effort": "effort",
+        "forceUnknownModel": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"origin\":\"desired-state\",\"revision\":1,\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"allowed\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"source\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"effort\":\"effort\",\"forceUnknownModel\":true}"
+    },
+    {
+      "schema": "SessionRunWorkFolderPlan",
+      "variant": "minimal",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "path": "path",
+        "branch": "branch",
+        "fallback": {
+          "branch": "fallback.branch",
+          "path": "fallback.path",
+          "startPoints": ["fallback.startPoints[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"path\":\"path\",\"branch\":\"branch\",\"fallback\":{\"branch\":\"fallback.branch\",\"path\":\"fallback.path\",\"startPoints\":[\"fallback.startPoints[0]\"]}}"
+    },
+    {
+      "schema": "SessionRunWorkFolderPlan",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "path": "path",
+        "branch": "branch",
+        "fallback": {
+          "branch": "fallback.branch",
+          "path": "fallback.path",
+          "startPoints": ["fallback.startPoints[0]"]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"path\":\"path\",\"branch\":\"branch\",\"fallback\":{\"branch\":\"fallback.branch\",\"path\":\"fallback.path\",\"startPoints\":[\"fallback.startPoints[0]\"]}}"
+    },
+    {
+      "schema": "SessionStartMaterialMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "sessionStartMaterial",
+        "requestId": "requestId",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionStartMaterial\",\"requestId\":\"requestId\",\"ok\":true}"
+    },
+    {
+      "schema": "SessionStartMaterialMessage",
+      "variant": "full/arm0",
+      "wire": {
+        "type": "sessionStartMaterial",
+        "requestId": "requestId",
+        "ok": true,
+        "reason": "reason",
+        "access": {
+          "credentialId": "access.credentialId",
+          "delivery": {
+            "kind": "env",
+            "variable": "access.delivery.variable",
+            "secret": "access.delivery.secret"
+          }
+        },
+        "instructions": [
+          {
+            "source": "instructions[0].source",
+            "content": "instructions[0].content"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionStartMaterial\",\"requestId\":\"requestId\",\"ok\":true,\"reason\":\"reason\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"env\",\"variable\":\"access.delivery.variable\",\"secret\":\"access.delivery.secret\"}},\"instructions\":[{\"source\":\"instructions[0].source\",\"content\":\"instructions[0].content\"}]}"
+    },
+    {
+      "schema": "SessionStartMaterialMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "sessionStartMaterial",
+        "requestId": "requestId",
+        "ok": false,
+        "reason": "reason",
+        "access": {
+          "credentialId": "access.credentialId",
+          "delivery": {
+            "kind": "home",
+            "homeId": "access.delivery.homeId"
+          }
+        },
+        "instructions": [
+          {
+            "source": "instructions[0].source",
+            "content": "instructions[0].content"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionStartMaterial\",\"requestId\":\"requestId\",\"ok\":false,\"reason\":\"reason\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"home\",\"homeId\":\"access.delivery.homeId\"}},\"instructions\":[{\"source\":\"instructions[0].source\",\"content\":\"instructions[0].content\"}]}"
+    },
+    {
+      "schema": "SessionStartMaterialRequestMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "sessionStartMaterialRequest",
+        "requestId": "requestId",
+        "commandId": "commandId",
+        "sessionId": "sessionId",
+        "cwd": "cwd"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionStartMaterialRequest\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\"}"
+    },
+    {
+      "schema": "SessionStartMaterialRequestMessage",
+      "variant": "full",
+      "wire": {
+        "type": "sessionStartMaterialRequest",
+        "requestId": "requestId",
+        "commandId": "commandId",
+        "sessionId": "sessionId",
+        "cwd": "cwd"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"sessionStartMaterialRequest\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\"}"
+    }
+  ]
+}

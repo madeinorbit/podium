@@ -46,6 +46,7 @@ import sessionAccess from './session-access.json' with { type: 'json' }
 import sessionActivity from './session-activity.json' with { type: 'json' }
 import sessionAgentState from './session-agent-state.json' with { type: 'json' }
 import sessionAuth from './session-auth.json' with { type: 'json' }
+import sessionRun from './session-run.json' with { type: 'json' }
 import sessionTitle from './session-title.json' with { type: 'json' }
 import shipping from './shipping.json' with { type: 'json' }
 import sync from './sync.json' with { type: 'json' }
@@ -103,6 +104,7 @@ export const GOLDEN: Record<string, unknown> = {
   'session-activity': sessionActivity,
   'session-agent-state': sessionAgentState,
   'session-auth': sessionAuth,
+  'session-run': sessionRun,
   'session-title': sessionTitle,
   shipping: shipping,
   sync: sync,

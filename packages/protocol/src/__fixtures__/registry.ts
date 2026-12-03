@@ -71,6 +71,7 @@ import * as sessionAccess from '../messages/session-access'
 import * as sessionActivity from '../messages/session-activity'
 import * as sessionAgentState from '../messages/session-agent-state'
 import * as sessionAuth from '../messages/session-auth'
+import * as sessionRun from '../messages/session-run'
 import * as sessionTitle from '../messages/session-title'
 import * as shipping from '../messages/shipping'
 import * as sync from '../messages/sync'
@@ -146,6 +147,7 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['server-transfer', serverTransfer],
   ['session-access', sessionAccess],
   ['session-auth', sessionAuth],
+  ['session-run', sessionRun],
   // Registered late (the module shipped before its family did), which is why
   // `shippingJobRequest` / `shippingJobResult` reached ControlMessage and
   // DaemonMessage with no fixture and the arm-coverage assertions failed. The
