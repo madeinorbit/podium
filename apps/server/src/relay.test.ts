@@ -6891,6 +6891,7 @@ describe('output-relay priority + frame batch', () => {
       sessionId,
       priority: 0,
       nativeView: true,
+      attached: false,
     })
   })
 
@@ -6925,6 +6926,7 @@ describe('output-relay priority + frame batch', () => {
       sessionId,
       priority: 0,
       nativeView: false,
+      attached: false,
     })
   })
 
@@ -6988,12 +6990,14 @@ describe('output-relay priority + frame batch', () => {
       sessionId: s1,
       priority: 1,
       nativeView: true,
+      attached: false,
     }) // visible
     expect(sent).toContainEqual({
       type: 'sessionPriority',
       sessionId: s2,
       priority: 0,
       nativeView: true,
+      attached: false,
     }) // focused
   })
 
@@ -7047,7 +7051,101 @@ describe('output-relay priority + frame batch', () => {
       sessionId,
       priority: 0,
       nativeView: true,
+      attached: false,
     })
+  })
+
+  it('POD-7760: attached is true exactly while a device has the terminal attached; chat only is tier 1, not attached', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/w',
+    })
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(sessionId))
+    const phone = attachTestClient(reg.clientGateway, sink().send)
+    const desktop = attachTestClient(reg.clientGateway, sink().send)
+    daemon.length = 0
+    // The phone shows only the chat view: visible, tier 1, the terminal not attached.
+    await reg.clientGateway.routeClientFrame(phone, {
+      type: 'viewState',
+      visible: [sessionId],
+      focused: null,
+      modes: { [sessionId]: 'chat' },
+    })
+    expect(priorities(daemon)).toEqual([
+      { type: 'sessionPriority', sessionId, priority: 1, nativeView: false, attached: false },
+    ])
+    daemon.length = 0
+    // The desktop attaches the terminal: a change of `attached` alone sends the frame.
+    await reg.clientGateway.routeClientFrame(desktop, { type: 'attach', sessionId })
+    expect(priorities(daemon)).toEqual([
+      { type: 'sessionPriority', sessionId, priority: 1, nativeView: false, attached: true },
+    ])
+    daemon.length = 0
+    // Nothing changed: no frame.
+    await reg.clientGateway.routeClientFrame(phone, {
+      type: 'viewState',
+      visible: [sessionId],
+      focused: null,
+      modes: { [sessionId]: 'chat' },
+    })
+    expect(priorities(daemon)).toEqual([])
+    await reg.clientGateway.routeClientFrame(desktop, { type: 'detach', sessionId })
+    expect(priorities(daemon)).toEqual([
+      { type: 'sessionPriority', sessionId, priority: 1, nativeView: false, attached: false },
+    ])
+  })
+
+  it('POD-7760: the attach tells the daemon the session is watched before anything asks it for a picture', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/w',
+    })
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+      ...bind(sessionId),
+      pictures: true,
+    })
+    const id = attachTestClient(reg.clientGateway, sink().send)
+    daemon.length = 0
+    await reg.clientGateway.routeClientFrame(id, { type: 'attach', sessionId })
+    const order = daemon
+      .filter((m) => m.type === 'sessionPriority' || m.type === 'redraw')
+      .map((m) => m.type)
+    expect(order).toEqual(['sessionPriority', 'redraw'])
+    expect(daemon.find((m) => m.type === 'sessionPriority')).toMatchObject({ attached: true })
+    expect(daemon.find((m) => m.type === 'redraw')).toEqual({
+      type: 'redraw',
+      sessionId,
+      replayRequired: true,
+    })
+  })
+
+  it('POD-7760: a machine that connects is told `attached` for every session of that machine', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg, () => {})
+    const watchedSession = (
+      await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' })
+    ).sessionId
+    const unwatchedSession = (
+      await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/b' })
+    ).sessionId
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(watchedSession))
+    const id = attachTestClient(reg.clientGateway, sink().send)
+    await reg.clientGateway.routeClientFrame(id, { type: 'attach', sessionId: watchedSession })
+    reg.gateway.detachDaemon(reg.sessionStore.hostMachine!.id)
+    const daemon2: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon2.push(m))
+    expect(priorities(daemon2)).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ sessionId: watchedSession, priority: 2, attached: true }),
+        expect.objectContaining({ sessionId: unwatchedSession, priority: 3, attached: false }),
+      ]),
+    )
   })
 
   it('agentFrameBatch stays coalesced through the client broadcast', async () => {

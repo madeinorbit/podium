@@ -369,8 +369,20 @@ describe('oracle: priority pushes', () => {
     await o.reg.clientGateway.routeClientFrame(clientId, viewState)
     expect(priorities(o.daemon)).toEqual(
       expect.arrayContaining([
-        { type: 'sessionPriority', sessionId: first, priority: 1, nativeView: true },
-        { type: 'sessionPriority', sessionId: second, priority: 0, nativeView: true },
+        {
+          type: 'sessionPriority',
+          sessionId: first,
+          priority: 1,
+          nativeView: true,
+          attached: false,
+        },
+        {
+          type: 'sessionPriority',
+          sessionId: second,
+          priority: 0,
+          nativeView: true,
+          attached: false,
+        },
       ]),
     )
     o.daemon.length = 0
@@ -382,8 +394,20 @@ describe('oracle: priority pushes', () => {
     await attachHostDaemon(o.reg, (message) => reconnected.push(message))
     expect(priorities(reconnected)).toEqual(
       expect.arrayContaining([
-        { type: 'sessionPriority', sessionId: first, priority: 1, nativeView: true },
-        { type: 'sessionPriority', sessionId: second, priority: 0, nativeView: true },
+        {
+          type: 'sessionPriority',
+          sessionId: first,
+          priority: 1,
+          nativeView: true,
+          attached: false,
+        },
+        {
+          type: 'sessionPriority',
+          sessionId: second,
+          priority: 0,
+          nativeView: true,
+          attached: false,
+        },
       ]),
     )
   })

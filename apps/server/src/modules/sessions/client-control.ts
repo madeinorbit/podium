@@ -251,6 +251,10 @@ export class SessionClientControl {
           break
         }
         client.attached.add(message.sessionId)
+        // WATCHED FIRST (POD-7760): the daemon learns that a device has the
+        // terminal attached before the attach below can ask it for a picture,
+        // so on the one ordered link the picture is followed by live output.
+        this.ports.pushPriorities()
         this.ports.mutate(
           message.sessionId,
           (current) => {

@@ -28,8 +28,6 @@ import { controlSubjectFromClient, identityOf } from './session-control-policy'
 const log = createLogger('server:sessions:terminal')
 
 const MAX_TRANSCRIPT_ITEMS = 12_000
-/** A viewer owed a catch-up with nothing to serve asks the daemon after this (H2). */
-const STALE_OWED_MS = 1000
 
 function sameGeometry(a: Geometry, b: Geometry | undefined): boolean {
   return b !== undefined && a.cols === b.cols && a.rows === b.rows
@@ -178,14 +176,15 @@ interface OutputFanout {
 
 /** A picture from the daemon, as the output path carries it (POD-4912). */
 export interface TerminalPicture {
-  reason: 'reset' | 'cut'
+  /** `end`: the last screen of a program that ended while nobody watched it (POD-7760). */
+  reason: 'reset' | 'cut' | 'end'
   cols: number
   rows: number
   bytes: Uint8Array
 }
 
 /** Why a viewer became owed — named in the log line, never branched on. */
-type OweTrigger = 'attach' | 'drop' | 'reset' | 'epoch' | 'redraw'
+type OweTrigger = 'attach' | 'drop' | 'reset' | 'epoch' | 'redraw' | 'bind'
 
 /**
  * A VIEWER THAT MISSED OUTPUT (POD-4912). While owed it gets no live bytes;
@@ -241,10 +240,12 @@ export interface SessionTerminalInit {
 /**
  * Inbox-owned live terminal state for one session.
  *
- * This collaborator owns the PTY controller, attached clients, replay window,
- * transcript subscriptions, terminal geometry, and input/output activity. None
- * of those are session lifecycle state; lifecycle only snapshots the durable
- * counters and asks the terminal to detach when a session is removed.
+ * This collaborator owns the PTY controller, attached clients, the picture
+ * cache (the latest picture and the output after it, kept only while a device
+ * has the terminal attached: the daemon sends output only then, POD-7760),
+ * transcript subscriptions and terminal geometry. None of those are session
+ * lifecycle state; lifecycle only asks the terminal to detach when a session
+ * is removed. It holds no timer.
  */
 export class SessionTerminal {
   /**
@@ -347,7 +348,15 @@ export class SessionTerminal {
   private readonly pictureCache: PictureCache
   private readonly owed = new Map<string, OwedViewer>()
   private readonly dropHandlers = new WeakMap<ClientConn, () => void>()
-  private nudgeTimer: ReturnType<typeof setTimeout> | undefined
+  /**
+   * THE ONE OPEN ASK (POD-7760): a `redraw` with `replayRequired` was sent and
+   * no picture has answered it yet. At most one per session; closed by a
+   * picture, a bind, a birth, a change of {@link pictures}, the loss of the
+   * link and the last device leaving. No timer re-sends it: what reopens the
+   * need for one (a bind or birth after an ask the daemon could not answer)
+   * also closes it.
+   */
+  private askOpen = false
 
   constructor(private readonly init: SessionTerminalInit) {
     this.pictureCache = new PictureCache(init.sessionId)
@@ -552,6 +561,7 @@ export class SessionTerminal {
     client?.viewports.delete(this.init.sessionId)
     this.release(clientId)
     this.clients.delete(clientId)
+    if (this.clients.size === 0) this.unwatched()
     this.transcriptSubscribers.delete(clientId)
     this.reconcileWatchLevel()
     if (this.controllerId !== clientId) return
@@ -586,8 +596,8 @@ export class SessionTerminal {
   detachAll(): void {
     for (const client of this.clients.values()) client.viewports.delete(this.init.sessionId)
     for (const clientId of [...this.owed.keys()]) this.release(clientId)
-    this.stopNudge()
     this.clients.clear()
+    this.unwatched()
     this.transcriptSubscribers.clear()
     // The retained frame goes with the viewers. It describes a turn that may
     // well have ended by the time anyone comes back, and a stale preview
@@ -799,12 +809,16 @@ export class SessionTerminal {
   /**
    * THE USER'S REDRAW (POD-4912): the requester is owed and served the
    * picture again. Only the controller's also reaches the program, as a
-   * Ctrl-L — a spectator must never make the program redraw.
+   * Ctrl-L — a spectator must never make the program redraw. It always asks
+   * the daemon for a fresh picture, even while an ask is open (POD-7760).
    */
   redrawRequest(clientId: string): void {
     if (!this.clients.has(clientId)) return
+    const hard = clientId === this.controllerId
+    const replayRequired = this.pictures === true && !this.exited
+    if (replayRequired) this.askOpen = true
     this.owe(clientId, 'redraw')
-    if (clientId === this.controllerId) this.redraw({ hard: true })
+    if (hard || replayRequired) this.redraw({ hard, replayRequired })
   }
 
   /**
@@ -867,7 +881,7 @@ export class SessionTerminal {
 
   stopOutput(): void {
     this.exited = true
-    this.stopNudge()
+    this.askOpen = false
   }
 
   /**
@@ -924,21 +938,27 @@ export class SessionTerminal {
   /**
    * WHETHER THIS SESSION'S OUTPUT CARRIES PICTURES (POD-4912), as its bind (or
    * a terminal's birth report) states it. Set SYNCHRONOUSLY where the frame is
-   * received, before anything awaits (H1): the reset picture right behind the
-   * bind must find it set, whatever the bind's durable write is queued behind.
-   * Without pictures, owed viewers are released to live bytes and the cache
-   * goes (SPEC v4 H6).
+   * received, before anything awaits (H1): the picture that answers the ask
+   * right behind it must find it set, whatever the bind's durable write is
+   * queued behind. Without pictures, owed viewers are released to live bytes
+   * (SPEC v4 H6).
+   *
+   * A BIND OR BIRTH IS A NEW TERMINAL (POD-7760): whatever the cache held is
+   * of the terminal before it, and every attached viewer missed what came
+   * between (or has nothing yet). The cache goes, any open ask with it, and
+   * every viewer is owed: one ask fetches the new terminal's picture. The
+   * caller told the daemon first that a device watches the session.
    */
   setPictures(on: boolean): void {
     this.pictures = on
+    this.exited = false
+    this.askOpen = false
+    this.pictureCache.drop('rebind')
     if (on) {
-      this.serveOwed()
+      this.oweAll('bind')
       return
     }
-    this.pictureCache.drop('unbound')
-    if (this.owed.size === 0) return
     for (const clientId of [...this.owed.keys()]) this.release(clientId)
-    this.stopNudge()
   }
 
   /**
@@ -946,8 +966,15 @@ export class SessionTerminal {
    * the output. It becomes the cache's picture; a `reset` (a request answered,
    * a resize) owes every viewer, a `cut` owes nobody. Not activity: no output
    * count, no recency, no shell busy.
+   *
+   * It closes the open ask (POD-7760). One that reaches a session nobody
+   * watches is not kept: the daemon sends no output after it, so it would go
+   * stale. The exception is the `end` picture: the last screen of a program
+   * that ended unwatched, kept as the ended program's screen.
    */
   acceptPicture(picture: TerminalPicture): void {
+    this.askOpen = false
+    if (picture.reason !== 'end' && this.clients.size === 0 && !this.exited) return
     const seq = this.nextSeq++
     this.pictureCache.putPicture(seq, picture.cols, picture.rows, picture.bytes)
     log.debug('picture', {
@@ -968,10 +995,21 @@ export class SessionTerminal {
    * its last screen.
    */
   linkDetached(): void {
+    this.askOpen = false
     if (this.exited) return
     this.pictureCache.drop('detach')
     this.pictures = undefined
-    this.stopNudge()
+  }
+
+  /**
+   * THE LAST DEVICE LEFT (POD-7760): the daemon stops sending this session's
+   * output, so the cache would go stale; it goes now, and so does an open ask
+   * (its picture is dropped on the link). A device that attaches later is
+   * owed and asks again. An ended program's last screen stays.
+   */
+  private unwatched(): void {
+    this.askOpen = false
+    if (!this.exited) this.pictureCache.drop('unwatched')
   }
 
   /** Owe one viewer, then serve whoever can be served. */
@@ -1012,8 +1050,9 @@ export class SessionTerminal {
    * THE ONE SERVE (H1): called when a picture is cached, on a bind, on a
    * geometry change, on attach and on every owe. Every owed viewer not already
    * being served is served, if the cached picture is at the session's size;
-   * otherwise it waits, and the stale-owed nudge asks the daemon for a fresh
-   * picture (H2).
+   * otherwise it waits. With no picture at all it asks the daemon for one, at
+   * once (POD-7760); a picture at another size waits for the size report, after
+   * which the host's own `reset` follows.
    */
   private serveOwed(): void {
     if (this.pictures !== true || this.owed.size === 0) return
@@ -1033,7 +1072,24 @@ export class SessionTerminal {
       }
       this.serve(client, owed, picture)
     }
-    if (waiting) this.armNudge()
+    if (waiting && picture === undefined) this.ask()
+  }
+
+  /**
+   * ASK THE DAEMON FOR A PICTURE (POD-7760, ADR 15 D2): a viewer is owed and
+   * nothing is cached, the session has a bound terminal with pictures, and no
+   * ask is open. Sent at that moment, never on a timer: the daemon answers it
+   * for a watched session, and the bind or birth that brings a terminal asks
+   * again for one it could not answer.
+   */
+  private ask(): void {
+    if (this.pictures !== true || this.exited || this.askOpen) return
+    this.askOpen = true
+    log.debug('owed with nothing to serve: asking for a picture', {
+      sessionId: this.init.sessionId,
+      viewers: this.owed.size,
+    })
+    this.redraw({ replayRequired: true })
   }
 
   /**
@@ -1154,35 +1210,6 @@ export class SessionTerminal {
       this.dropHandlers.set(client, handler)
     }
     return handler
-  }
-
-  /** H2: a viewer owed with nothing to serve asks the daemon, at most once a second. */
-  private armNudge(): void {
-    if (this.nudgeTimer !== undefined) return
-    this.nudgeTimer = setTimeout(() => {
-      this.nudgeTimer = undefined
-      this.nudgeStale()
-    }, STALE_OWED_MS)
-    this.nudgeTimer.unref?.()
-  }
-
-  private stopNudge(): void {
-    if (this.nudgeTimer === undefined) return
-    clearTimeout(this.nudgeTimer)
-    this.nudgeTimer = undefined
-  }
-
-  private nudgeStale(): void {
-    if (this.pictures !== true || this.exited) return
-    const waiting = [...this.owed.values()].filter((owed) => !owed.serve)
-    if (waiting.length === 0) return
-    log.debug('owed with nothing to serve: asking for a picture', {
-      sessionId: this.init.sessionId,
-      viewers: waiting.length,
-      hasPicture: this.pictureCache.picture !== undefined,
-    })
-    this.redraw({ replayRequired: true })
-    this.armNudge()
   }
 
   broadcast(message: ServerMessage): void {

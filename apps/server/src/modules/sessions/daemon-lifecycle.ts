@@ -338,6 +338,10 @@ export class SessionDaemonLifecycle {
     // same ordered link and is routed synchronously; the bind's durable
     // write below may queue behind a hundred others after a restart. Never
     // in `Terminal.bind()`, which a birth report also calls.
+    // Before it, the daemon that runs the session now is told whether a device
+    // watches it (POD-7760): setting pictures owes the attached viewers, and
+    // the ask for their picture must find the session watched.
+    if (this.sessions.has(msg.sessionId)) this.state.restatePriority(msg.sessionId)
     this.sessions.get(msg.sessionId)?.terminal.setPictures(msg.pictures === true)
     this.unfencedExitsAwaitingBind.delete(msg.sessionId)
     this.inbox.markSessionBound(msg.sessionId)
@@ -1033,9 +1037,13 @@ export class SessionDaemonLifecycle {
         // was no terminal. An ordinary report never reconciles.
         const session = this.sessions.get(msg.sessionId)
         if (!session) break
-        // A birth states pictures like a bind does (H3), and as synchronously:
-        // the picture the daemon asks for right after it may be next (H1).
-        if (msg.birth === true) session.terminal.setPictures(msg.pictures === true)
+        // A birth states pictures like a bind does (H3), and as synchronously.
+        // Like a bind, it first tells the daemon again whether a device watches
+        // the session (POD-7760), before the owed viewers' ask.
+        if (msg.birth === true) {
+          this.state.restatePriority(msg.sessionId)
+          session.terminal.setPictures(msg.pictures === true)
+        }
         const current = session.terminal.geometry
         const changed = current.cols !== msg.geometry.cols || current.rows !== msg.geometry.rows
         const apply = (s: Session): void => {

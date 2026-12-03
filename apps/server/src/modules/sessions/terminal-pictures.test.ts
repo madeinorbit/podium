@@ -9,6 +9,13 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
  * arrived, the controller changed, it asked for a redraw) is OWED: it gets that
  * picture, then the tail, through a pulled send sequence, and no live bytes
  * until the sequence ends. Only sessions whose last bind said `pictures` owe.
+ *
+ * ONLY WHILE WATCHED (POD-7760). The daemon sends a session's output only while
+ * a device has its terminal attached, so the cache exists only then: a picture
+ * that reaches a session nobody watches is not kept (except an ended program's
+ * `end` picture), and the cache goes when the last device detaches. A viewer
+ * owed with nothing cached makes the server ask for a picture at once, one ask
+ * open at a time, with no timer.
  */
 
 import { asSessionId, asUserId, firstAdminMemberId, type Geometry } from '@podium/model'
@@ -109,7 +116,7 @@ function terminal(geometry: Geometry = G80) {
 }
 
 const bytes = (s: string): Buffer => Buffer.from(s, 'latin1')
-const picture = (reason: 'reset' | 'cut', text: string, g: Geometry = G80) => ({
+const picture = (reason: 'reset' | 'cut' | 'end', text: string, g: Geometry = G80) => ({
   reason,
   cols: g.cols,
   rows: g.rows,
@@ -118,6 +125,22 @@ const picture = (reason: 'reset' | 'cut', text: string, g: Geometry = G80) => ({
 const redraws = (toDaemon: ControlMessage[]) => toDaemon.filter((m) => m.type === 'redraw')
 const attachedOf = (v: Viewer) =>
   v.sent.find((m): m is Extract<ServerMessage, { type: 'attached' }> => m.type === 'attached')
+const ASK = { type: 'redraw', sessionId: SESSION, replayRequired: true }
+
+/**
+ * A bound pictures session with a device watching it, served its first picture
+ * (`<W>`): the state every later picture in these tests arrives in. The watcher
+ * is the controller.
+ */
+function watchedTerminal(geometry: Geometry = G80) {
+  const world = terminal(geometry)
+  world.t.setPictures(true)
+  const watcher = viewer('watcher')
+  world.t.attachClient(watcher)
+  world.t.acceptPicture(picture('reset', '<W>', geometry))
+  world.toDaemon.length = 0
+  return { ...world, watcher }
+}
 
 describe('picture-only catch-up (SPEC v4 B3, H6 accept)', () => {
   it.each([
@@ -136,18 +159,18 @@ describe('picture-only catch-up (SPEC v4 B3, H6 accept)', () => {
     expect(v.text()).toBe('LIVE')
   })
 
-  it('an attach before bind waits for pictures and gets exactly picture plus tail', () => {
+  it('an attach before bind waits for it, then asks once and gets exactly picture plus live', () => {
     const { t, toDaemon } = terminal()
     const v = viewer('waiting')
     t.attachClient(v)
-    t.acceptOutput(bytes('BEFORE PICTURE'), 1)
+    t.acceptOutput(bytes('BEFORE BIND'), 1)
     expect(v.text()).toBe('')
     expect(redraws(toDaemon)).toEqual([])
-    t.acceptPicture(picture('cut', '<PICTURE>'))
-    t.acceptOutput(bytes('TAIL'), 1)
-    expect(v.text()).toBe('')
     t.setPictures(true)
-    expect(v.text()).toBe('<PICTURE>TAIL')
+    expect(redraws(toDaemon)).toEqual([ASK])
+    t.acceptPicture(picture('reset', '<PICTURE>'))
+    t.acceptOutput(bytes('LIVE'), 1)
+    expect(v.text()).toBe('<PICTURE>LIVE')
     expect(attachedOf(v)).toMatchObject({ resumed: true })
   })
 
@@ -163,22 +186,22 @@ describe('picture-only catch-up (SPEC v4 B3, H6 accept)', () => {
     expect(v.text()).toBe('LIVE')
   })
 
-  it('disabling pictures releases an owed viewer without the old attach redraw', () => {
+  it('disabling pictures releases an owed viewer, and asks nothing more', () => {
     const { t, toDaemon } = terminal()
     t.setPictures(true)
     const v = viewer('owed')
     t.attachClient(v)
+    expect(redraws(toDaemon)).toEqual([ASK])
     t.setPictures(false)
-    expect(redraws(toDaemon)).toEqual([])
+    expect(redraws(toDaemon)).toEqual([ASK])
     t.acceptOutput(bytes('LIVE'), 1)
     expect(v.text()).toBe('LIVE')
   })
 })
 
 describe('a pictures session serves an owed viewer the picture and the tail', () => {
-  it('a cold attach gets exactly the picture then the tail, never an older byte', () => {
-    const { t, toDaemon } = terminal()
-    t.setPictures(true)
+  it('a second device of a watched session gets the cached picture then the tail, and asks nothing', () => {
+    const { t, toDaemon } = watchedTerminal()
     t.acceptOutput(bytes('OLD-1 '), 1)
     t.acceptPicture(picture('cut', '<PIC>'))
     t.acceptOutput(bytes('tail-a '), 1)
@@ -187,15 +210,14 @@ describe('a pictures session serves an owed viewer the picture and the tail', ()
     t.attachClient(v)
     expect(attachedOf(v)).toMatchObject({ resumed: true })
     expect(v.text()).toBe('<PIC>tail-a tail-b')
-    // No legacy repaint: the picture is the catch-up.
+    // The cache serves it: no ask reaches the machine.
     expect(redraws(toDaemon)).toEqual([])
   })
 
   it('serves a binary viewer binary envelopes through the pulled sequence', async () => {
     const { decodeBinaryEnvelope, PtyOutputBinaryMetadata, CAP_TERMINAL_OUTPUT_BINARY_V1 } =
       await import('@podium/protocol')
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptPicture(picture('reset', '<PIC>'))
     t.acceptOutput(bytes('after'), 1)
     const frames: Uint8Array[] = []
@@ -227,19 +249,19 @@ describe('a pictures session serves an owed viewer the picture and the tail', ()
   })
 
   it('serves only once the picture is at the session geometry; the report serves it', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t, toDaemon } = watchedTerminal()
     t.acceptPicture(picture('reset', '<BIG>', { cols: 120, rows: 40 }))
     const v = viewer('c1')
     t.attachClient(v)
     expect(v.text()).toBe('')
+    // A picture at another size waits for the size report; it is not asked again.
+    expect(redraws(toDaemon)).toEqual([])
     t.applyDaemonGeometry({ cols: 120, rows: 40 })
     expect(v.text()).toBe('<BIG>')
   })
 
   it('an owed viewer gets no live bytes; bytes that arrive mid-serve reach it exactly once', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptPicture(picture('reset', '<P>'))
     const v = viewer('c1', { lazy: true })
     t.attachClient(v)
@@ -257,8 +279,7 @@ describe('a pictures session serves an owed viewer the picture and the tail', ()
   })
 
   it('a serve in flight reads its tail by offset across a cut', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptPicture(picture('reset', '<P1>'))
     const v = viewer('c1', { lazy: true })
     t.attachClient(v)
@@ -276,8 +297,7 @@ describe('a pictures session serves an owed viewer the picture and the tail', ()
 
 describe('what makes a viewer owed', () => {
   it('a reset picture owes every viewer; a cut owes none', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptPicture(picture('reset', '<P1>'))
     const a = viewer('a')
     const b = viewer('b')
@@ -294,8 +314,7 @@ describe('what makes a viewer owed', () => {
   })
 
   it('a dropped lossy frame owes that viewer only, and catches it up exactly once', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptPicture(picture('reset', '<P>'))
     const steady = viewer('steady')
     const slow = viewer('slow')
@@ -321,8 +340,7 @@ describe('what makes a viewer owed', () => {
   })
 
   it('a controller change owes every viewer', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptPicture(picture('reset', '<P>'))
     const a = viewer('a')
     const b = viewer('b')
@@ -335,22 +353,27 @@ describe('what makes a viewer owed', () => {
     expect(b.text()).toBe('<P><P>')
   })
 
-  it("a spectator's redraw re-owes it and never reaches the daemon; the controller's sends Ctrl-L too", () => {
+  it("a spectator's redraw re-owes it and asks for a picture only; the controller's sends Ctrl-L too", () => {
     const { t, toDaemon } = terminal()
     t.setPictures(true)
-    t.acceptPicture(picture('reset', '<P>'))
     const ctl = viewer('ctl')
     const spec = viewer('spec')
     t.attachClient(ctl)
+    t.acceptPicture(picture('reset', '<P>'))
     t.attachClient(spec)
     expect(t.controllerId).toBe('ctl')
+    toDaemon.length = 0
     t.redrawRequest('spec')
     expect(spec.text()).toBe('<P><P>')
     expect(ctl.text()).toBe('<P>')
-    expect(redraws(toDaemon)).toEqual([])
+    // A person's redraw always asks for a fresh picture; a spectator's never reaches the program.
+    expect(redraws(toDaemon)).toEqual([ASK])
     t.redrawRequest('ctl')
     expect(ctl.text()).toBe('<P><P>')
-    expect(redraws(toDaemon)).toEqual([{ type: 'redraw', sessionId: SESSION, hard: true }])
+    expect(redraws(toDaemon)).toEqual([
+      ASK,
+      { type: 'redraw', sessionId: SESSION, replayRequired: true, hard: true },
+    ])
   })
 
   it("a spectator's redraw on a session without pictures does not reach the daemon either", () => {
@@ -376,23 +399,23 @@ describe('sessions without pictures, and the first bind', () => {
     t.attachClient(v)
     expect(v.text()).toBe('')
     t.setPictures(false)
-    expect(redraws(toDaemon)).toEqual([])
+    expect(redraws(toDaemon)).toEqual([ASK])
     t.acceptOutput(bytes('live'), 1)
     expect(v.text()).toBe('live')
   })
 
   it('an attach waits for the first bind and its reset picture', () => {
-    const { t } = terminal()
+    const { t, toDaemon } = terminal()
     const v = viewer('c1')
     t.attachClient(v)
     t.setPictures(true)
+    expect(redraws(toDaemon)).toEqual([ASK])
     t.acceptPicture(picture('reset', '<P>'))
     expect(v.text()).toBe('<P>')
   })
 
   it('pictures are not activity', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     t.acceptOutput(bytes('x'), 1)
     t.clearActivityDirty()
     // The daemon's keeper never hears of a picture (POD-7679); here it marks nothing to write.
@@ -412,7 +435,7 @@ describe('sessions without pictures, and the first bind', () => {
   })
 })
 
-describe('bounds: the tail cap, the detach, the stale-owed nudge', () => {
+describe('bounds: the tail cap, the detach, no timer', () => {
   beforeEach(() => {
     vi.useFakeTimers()
   })
@@ -421,8 +444,7 @@ describe('bounds: the tail cap, the detach, the stale-owed nudge', () => {
   })
 
   it('past max(256 KiB, 2x the picture) the cache is dropped; a serve that lost its tail is re-owed', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t, toDaemon } = watchedTerminal()
     t.acceptPicture(picture('reset', '<P1>'))
     const v = viewer('c1', { lazy: true })
     t.attachClient(v)
@@ -434,6 +456,8 @@ describe('bounds: the tail cap, the detach, the stale-owed nudge', () => {
     const fresh = viewer('c2')
     t.attachClient(fresh)
     expect(fresh.text()).toBe('')
+    // Nothing is cached any more: the server asked for a fresh picture, once.
+    expect(redraws(toDaemon)).toEqual([ASK])
     // Still owed, both of them: the next reset picture serves them.
     t.acceptPicture(picture('reset', '<P2>'))
     for (const pending = v.pending; pending.length > 0; ) pull(v)
@@ -442,8 +466,7 @@ describe('bounds: the tail cap, the detach, the stale-owed nudge', () => {
   })
 
   it('the cap is twice a large picture', () => {
-    const { t } = terminal()
-    t.setPictures(true)
+    const { t } = watchedTerminal()
     const big = 'P'.repeat(300 * 1024)
     t.acceptPicture(picture('reset', big))
     t.acceptOutput(Buffer.alloc(400 * 1024, 0x61), 1)
@@ -452,46 +475,217 @@ describe('bounds: the tail cap, the detach, the stale-owed nudge', () => {
     expect(v.text().length).toBe(big.length + 400 * 1024)
   })
 
-  it('a viewer owed with nothing to serve nudges the daemon at most once a second', () => {
+  it('a viewer owed with nothing to serve asks at once, once, and never again on a timer', () => {
     const { t, toDaemon } = terminal()
     t.setPictures(true)
     const v = viewer('c1')
     t.attachClient(v)
-    expect(redraws(toDaemon)).toEqual([])
-    vi.advanceTimersByTime(1000)
-    expect(redraws(toDaemon)).toEqual([
-      { type: 'redraw', sessionId: SESSION, replayRequired: true },
-    ])
-    vi.advanceTimersByTime(500)
-    expect(redraws(toDaemon)).toHaveLength(1)
-    vi.advanceTimersByTime(500)
-    expect(redraws(toDaemon)).toHaveLength(2)
+    expect(redraws(toDaemon)).toEqual([ASK])
+    expect(vi.getTimerCount()).toBe(0)
+    vi.advanceTimersByTime(10_000)
+    expect(redraws(toDaemon)).toEqual([ASK])
     t.acceptPicture(picture('reset', '<P>'))
     expect(v.text()).toBe('<P>')
     vi.advanceTimersByTime(5000)
-    expect(redraws(toDaemon)).toHaveLength(2)
+    expect(redraws(toDaemon)).toHaveLength(1)
   })
 
-  it('a detach drops a live session’s cache but keeps an exited session’s', () => {
-    const live = terminal()
-    live.t.setPictures(true)
+  it('a link detach drops a live session’s cache but keeps an exited session’s', () => {
+    const live = watchedTerminal()
     live.t.acceptPicture(picture('reset', '<LIVE>'))
     live.t.linkDetached()
     const a = viewer('a')
     live.t.attachClient(a)
     expect(a.text()).not.toContain('<LIVE>')
-    // Until a daemon binds again the viewer waits; nothing nudges a daemon
-    // that is gone.
+    // Until a daemon binds again the viewer waits; nothing asks a daemon that is gone.
     vi.advanceTimersByTime(5000)
     expect(redraws(live.toDaemon)).toEqual([])
 
-    const exited = terminal()
-    exited.t.setPictures(true)
+    const exited = watchedTerminal()
     exited.t.acceptPicture(picture('reset', '<LAST>'))
     exited.t.stopOutput()
+    exited.t.detachClient('watcher')
     exited.t.linkDetached()
     const b = viewer('b')
     exited.t.attachClient(b)
     expect(b.text()).toBe('<LAST>')
+  })
+})
+
+describe('only watchers: one ask, no timer, the cache only while watched (POD-7760)', () => {
+  it('three devices attaching to an unwatched session in one tick cause one ask', () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    const devices = [viewer('a'), viewer('b'), viewer('c')]
+    for (const device of devices) t.attachClient(device)
+    expect(redraws(toDaemon)).toEqual([ASK])
+    t.acceptPicture(picture('reset', '<P>'))
+    for (const device of devices) expect(device.text()).toBe('<P>')
+  })
+
+  it('a picture closes the ask: a viewer owed again with nothing cached asks again', () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    const a = viewer('a')
+    t.attachClient(a)
+    t.acceptPicture(picture('reset', '<P1>'))
+    // The cap takes the picture: a new device is owed with nothing to serve.
+    t.acceptOutput(Buffer.alloc(300 * 1024, 0x61), 1)
+    t.attachClient(viewer('b'))
+    expect(redraws(toDaemon)).toEqual([ASK, ASK])
+  })
+
+  it.each([
+    ['a bind', (t: SessionTerminal) => t.setPictures(true)],
+    ['a birth', (t: SessionTerminal) => t.setPictures(true)],
+    [
+      'a change of pictures',
+      (t: SessionTerminal) => {
+        t.setPictures(false)
+        t.setPictures(true)
+      },
+    ],
+    [
+      'the loss of the link',
+      (t: SessionTerminal) => {
+        t.linkDetached()
+        t.setPictures(true)
+      },
+    ],
+  ] as const)('%s closes an unanswered ask, and the next terminal is asked once', (_name, reopen) => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    const a = viewer('a')
+    t.attachClient(a)
+    expect(redraws(toDaemon)).toEqual([ASK])
+    // The daemon could not answer (no terminal yet, or not watched there).
+    t.attachClient(viewer('b'))
+    expect(redraws(toDaemon)).toEqual([ASK])
+    reopen(t)
+    expect(redraws(toDaemon)).toEqual([ASK, ASK])
+    t.acceptPicture(picture('reset', '<NEW>'))
+    expect(a.text()).toBe('<NEW>')
+  })
+
+  it("a person's redraw asks even while an ask is open", () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    t.attachClient(viewer('ctl'))
+    expect(redraws(toDaemon)).toEqual([ASK])
+    t.redrawRequest('ctl')
+    expect(redraws(toDaemon)).toEqual([
+      ASK,
+      { type: 'redraw', sessionId: SESSION, replayRequired: true, hard: true },
+    ])
+  })
+
+  it('the cache goes when the last device detaches; a later device never gets the old picture', () => {
+    const { t, toDaemon, watcher } = watchedTerminal()
+    t.acceptOutput(bytes('before'), 1)
+    const second = viewer('second')
+    t.attachClient(second)
+    t.detachClient(second.id)
+    // One device still watches: the cache stays.
+    t.attachClient(viewer('third'))
+    expect(redraws(toDaemon)).toEqual([])
+    t.detachClient('third')
+    t.detachClient(watcher.id)
+    // Output in flight when the last device left is not kept either.
+    t.acceptOutput(bytes('printed while nobody watched'), 1)
+    // A late answer to an ask reaching an unwatched session is not kept.
+    t.acceptPicture(picture('reset', '<STALE>'))
+    const late = viewer('late')
+    t.attachClient(late)
+    expect(late.text()).toBe('')
+    expect(redraws(toDaemon)).toEqual([ASK])
+    t.acceptPicture(picture('reset', '<NOW: printed while nobody watched>'))
+    t.acceptOutput(bytes(' live'), 1)
+    expect(late.text()).toBe('<NOW: printed while nobody watched> live')
+  })
+
+  it('the last device leaving closes an open ask: the next device asks again', () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    t.attachClient(viewer('a'))
+    t.detachClient('a')
+    t.attachClient(viewer('b'))
+    expect(redraws(toDaemon)).toEqual([ASK, ASK])
+  })
+
+  it('link back: devices that stayed attached are owed at the bind and served one fresh picture', () => {
+    const { t, toDaemon, watcher } = watchedTerminal()
+    const other = viewer('other')
+    t.attachClient(other)
+    t.acceptOutput(bytes('before the drop'), 1)
+    t.linkDetached()
+    expect(redraws(toDaemon)).toEqual([])
+    // The daemon comes back and binds the session.
+    t.setPictures(true)
+    t.bind(G80)
+    expect(redraws(toDaemon)).toEqual([ASK])
+    watcher.sent.length = 0
+    other.sent.length = 0
+    t.acceptPicture(picture('reset', '<FRESH>'))
+    t.acceptOutput(bytes('+live'), 1)
+    expect(watcher.text()).toBe('<FRESH>+live')
+    expect(other.text()).toBe('<FRESH>+live')
+  })
+
+  it('an ended program’s last screen is served later when a cache existed at the end', () => {
+    const { t, toDaemon, watcher } = watchedTerminal()
+    t.acceptOutput(bytes(' bye'), 1)
+    t.stopOutput()
+    t.detachClient(watcher.id)
+    const later = viewer('later')
+    t.attachClient(later)
+    expect(later.text()).toBe('<W> bye')
+    expect(redraws(toDaemon)).toEqual([])
+  })
+
+  it('an unwatched end: the end picture is kept and served to a later device; nothing asks', () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    // Not kept: a reset or cut of a session nobody watches.
+    t.acceptPicture(picture('cut', '<CUT>'))
+    t.acceptPicture(picture('end', '<LAST SCREEN>'))
+    t.stopOutput()
+    const later = viewer('later')
+    t.attachClient(later)
+    expect(later.text()).toBe('<LAST SCREEN>')
+    expect(redraws(toDaemon)).toEqual([])
+  })
+
+  it('an end with no last screen: the attach answer, no picture, and no ask', () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(true)
+    t.stopOutput()
+    const later = viewer('later')
+    t.attachClient(later)
+    expect(attachedOf(later)).toBeDefined()
+    expect(later.text()).toBe('')
+    expect(redraws(toDaemon)).toEqual([])
+  })
+
+  it('a session without a screen host: live output from the attach on, no picture, no ask', () => {
+    const { t, toDaemon } = terminal()
+    t.setPictures(false)
+    t.acceptOutput(bytes('unseen'), 1)
+    const v = viewer('v')
+    t.attachClient(v)
+    t.acceptOutput(bytes('seen'), 1)
+    expect(v.text()).toBe('seen')
+    expect(redraws(toDaemon)).toEqual([])
+  })
+
+  it('machine offline: a device that attaches gets the attach answer, no picture, no output, and nothing is asked', () => {
+    const { t, toDaemon, watcher } = watchedTerminal()
+    t.detachClient(watcher.id)
+    t.linkDetached()
+    const v = viewer('offline')
+    t.attachClient(v)
+    expect(attachedOf(v)).toMatchObject({ resumed: true })
+    expect(v.text()).toBe('')
+    expect(v.sent.filter((m) => m.type === 'outputFrame')).toEqual([])
+    expect(redraws(toDaemon)).toEqual([])
   })
 })

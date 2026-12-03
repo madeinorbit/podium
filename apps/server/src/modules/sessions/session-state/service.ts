@@ -739,40 +739,71 @@ export class SessionStateService {
     }
     this.heldAtLastPush.clear()
     for (const sessionId of heldNow) this.heldAtLastPush.add(sessionId)
-    for (const [sessionId, priority] of priorities) {
-      const nativeView = clients.some(
-        (client) =>
-          client.viewVisible.has(sessionId) &&
-          (client.viewModes[sessionId] ?? 'native') === 'native',
-      )
-      const state = `${priority}:${nativeView ? 1 : 0}`
-      const previous = this.lastPriority.get(sessionId)
-      if (previous === state) continue
-      this.lastPriority.set(sessionId, state)
-      // No live session means no machine to prioritise on. This used to fall back to
-      // the placeholder, which sent the frame to a queue keyed by a name no daemon
-      // answers to — a message that could only ever be dropped, pretending to be sent.
-      const machineId = this.ports.getSession(sessionId)?.machineId
-      if (machineId === undefined) continue
-      this.ports.toMachine(machineId, {
-        type: 'sessionPriority',
-        sessionId,
-        priority,
-        nativeView,
-      })
-      if (!nativeView && previous?.endsWith(':1')) {
-        // POD-4524: the warm window starts when the last native viewer leaves —
-        // tier-only changes (1:1 → 0:1) never touch it, and a repeat unwatched
-        // frame never restarts it.
-        this.lastUnwatchedAt.set(sessionId, heldAt)
-        // NOT awaited: pushPriorities is a synchronous fan-out over clients,
-        // and the release only re-arms a drain (rule 57 — same durable-row
-        // contract as machine-reconciler's).
-        void this.ports.onNativeViewReleased?.(sessionId)
-      } else if (nativeView) {
-        // Watched again: the next unwatch starts a fresh warm window.
-        this.lastUnwatchedAt.delete(sessionId)
-      }
+    for (const [sessionId, priority] of priorities)
+      this.sendPriority(clients, sessionId, priority, heldAt)
+  }
+
+  /**
+   * A TERMINAL CAME BACK (POD-7760): a bind or a birth of this session. The
+   * daemon that runs it now may never have been told whether a device watches
+   * it (a wake, a restart, a move to another machine), and one that has forgot
+   * it with the old terminal, so the frame goes again whatever was sent last.
+   * Called before the terminal asks for a picture: the daemon must know the
+   * session is watched when the ask arrives, and send the output after it.
+   */
+  restatePriority(sessionId: SessionId): void {
+    const clients = [...this.ports.clients()]
+    const priority = computePriorities(clients, [sessionId]).get(sessionId) ?? 3
+    this.sendPriority(clients, sessionId, priority, this.ports.now(), true)
+  }
+
+  /**
+   * Send one session's frame if it changed since the last one (or `again`): its tier,
+   * whether a device renders its native surface (`nativeView`), and whether a
+   * device has its terminal attached (`attached`, POD-7760: the daemon sends
+   * the session's output only then).
+   */
+  private sendPriority(
+    clients: readonly ClientConn[],
+    sessionId: SessionId,
+    priority: 0 | 1 | 2 | 3,
+    heldAt: number,
+    again = false,
+  ): void {
+    const nativeView = clients.some(
+      (client) =>
+        client.viewVisible.has(sessionId) && (client.viewModes[sessionId] ?? 'native') === 'native',
+    )
+    const attached = clients.some((client) => client.attached.has(sessionId))
+    // `nativeView` stays the last digit: the release test below reads it.
+    const state = `${priority}:${attached ? 1 : 0}:${nativeView ? 1 : 0}`
+    const previous = this.lastPriority.get(sessionId)
+    if (previous === state && !again) return
+    this.lastPriority.set(sessionId, state)
+    // No live session means no machine to prioritise on. This used to fall back to
+    // the placeholder, which sent the frame to a queue keyed by a name no daemon
+    // answers to — a message that could only ever be dropped, pretending to be sent.
+    const machineId = this.ports.getSession(sessionId)?.machineId
+    if (machineId === undefined) return
+    this.ports.toMachine(machineId, {
+      type: 'sessionPriority',
+      sessionId,
+      priority,
+      nativeView,
+      attached,
+    })
+    if (!nativeView && previous?.endsWith(':1')) {
+      // POD-4524: the warm window starts when the last native viewer leaves —
+      // tier-only changes (1:1 → 0:1) never touch it, and a repeat unwatched
+      // frame never restarts it.
+      this.lastUnwatchedAt.set(sessionId, heldAt)
+      // NOT awaited: pushPriorities is a synchronous fan-out over clients,
+      // and the release only re-arms a drain (rule 57 — same durable-row
+      // contract as machine-reconciler's).
+      void this.ports.onNativeViewReleased?.(sessionId)
+    } else if (nativeView) {
+      // Watched again: the next unwatch starts a fresh warm window.
+      this.lastUnwatchedAt.delete(sessionId)
     }
   }
 

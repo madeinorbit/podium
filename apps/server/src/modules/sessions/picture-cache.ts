@@ -94,7 +94,7 @@ export class PictureCache {
   }
 
   /** Drop the picture and every byte nobody is reading. */
-  drop(reason: 'detach' | 'unbound' | 'cap'): void {
+  drop(reason: 'detach' | 'rebind' | 'unwatched' | 'cap'): void {
     if (this.current || this.chunks.length > 0)
       log.debug('cache dropped', { sessionId: this.sessionId, reason })
     this.current = undefined

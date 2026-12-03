@@ -9,26 +9,46 @@
  * session's geometry, because that write queues behind every earlier write of
  * the session. The viewer that reattached before the bind must still end up
  * with the picture — an idle agent prints nothing that would repaint it.
+ *
+ * THE DAEMON HERE KEEPS THE DAEMON'S RULES (POD-7760): it sends a session's
+ * output only while the last `sessionPriority` said `attached: true`, and it
+ * answers a `redraw` with `replayRequired` with a picture of the session's
+ * current screen only for a watched session that has a terminal. `print` is a
+ * program printing: the screen always moves, the link carries it only when
+ * watched.
  */
 
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId, type MachineId, type SessionId } from '@podium/model'
 import {
+  asMachineId,
+  asSessionId,
+  firstAdminMemberId,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
+import {
+  CAP_REPO_ROOT_CHECK,
+  CAP_SESSION_ACCESS,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CLIENT_WIRE_VERSION,
   decodeBinaryEnvelope,
   PtyOutputBinaryMetadata,
   type ServerMessage,
 } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_REPORTS_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  type ControlMessage,
+} from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { noJanitorWorkerForTests } from '../janitor-host'
 import { startServer } from '../server'
 import { loginTestClient } from '../test-support/client-auth'
 import { attachHostDaemon } from '../test-support/host-daemon'
+import { IN_PROCESS_DAEMON_LINK } from './daemon-link-kind'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR
 const CLIENT_PASSWORD = 'picture-catchup-client-password'
@@ -120,9 +140,52 @@ describe('viewer catch-up through a real server', () => {
   let cookieHeader: string
   let originalPassword: string | undefined
   const toDaemon: ControlMessage[] = []
+  /** The daemon's side: what each session's screen shows, and who is watched. */
+  const screens = new Map<SessionId, string>()
+  const watched = new Set<SessionId>()
+  /** Sessions with a terminal on the daemon (a bind or birth was sent). */
+  const terminals = new Set<SessionId>()
+  /** Off: the test plays the host's pictures itself. */
+  let autoAnswer = true
 
-  const bind = (sessionId: SessionId, cols: number, rows: number) =>
-    handle.registry.gateway.routeDaemonFrame(machineId, {
+  function daemonReceives(msg: ControlMessage): void {
+    toDaemon.push(msg)
+    if (msg.type === 'sessionPriority') {
+      if (msg.attached) watched.add(msg.sessionId)
+      else watched.delete(msg.sessionId)
+    }
+    if (msg.type === 'redraw' && msg.replayRequired) {
+      const sid = msg.sessionId
+      if (!autoAnswer || !watched.has(sid) || !terminals.has(sid)) return
+      // The host answers in its place in the stream, after the frame that asked.
+      queueMicrotask(() => {
+        handle.registry.gateway.routeDaemonOutput(
+          machineId,
+          picture(sid, `\x1bc<${screens.get(sid) ?? ''}>`, 80, 24),
+        )
+      })
+    }
+  }
+
+  /** The program prints: its screen moves; the link carries it only while watched. */
+  function print(sid: SessionId, text: string): void {
+    screens.set(sid, (screens.get(sid) ?? '') + text)
+    if (watched.has(sid)) handle.registry.gateway.routeDaemonOutput(machineId, data(sid, text))
+  }
+
+  const linkOrder = (sid: SessionId) =>
+    toDaemon
+      .filter((m) => 'sessionId' in m && m.sessionId === sid)
+      .filter((m) => m.type === 'sessionPriority' || m.type === 'redraw')
+      .map((m) =>
+        m.type === 'sessionPriority'
+          ? `priority:${m.attached ? 'attached' : 'not-attached'}`
+          : `redraw${m.replayRequired ? ':ask' : ''}${m.hard ? ':hard' : ''}`,
+      )
+
+  const bind = (sessionId: SessionId, cols: number, rows: number) => {
+    terminals.add(sessionId)
+    return handle.registry.gateway.routeDaemonFrame(machineId, {
       type: 'bind',
       sessionId,
       cmd: 'shell',
@@ -131,6 +194,7 @@ describe('viewer catch-up through a real server', () => {
       geometry: { cols, rows },
       pictures: true,
     })
+  }
 
   async function boot(): Promise<void> {
     handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
@@ -141,9 +205,7 @@ describe('viewer catch-up through a real server', () => {
         password: CLIENT_PASSWORD,
       })
     ).cookieHeader
-    await attachHostDaemon(handle.registry, (msg: ControlMessage) => {
-      toDaemon.push(msg)
-    })
+    await attachHostDaemon(handle.registry, daemonReceives)
   }
 
   beforeAll(async () => {
@@ -167,33 +229,189 @@ describe('viewer catch-up through a real server', () => {
     rmSync(stateDir, { recursive: true, force: true })
   })
 
-  it('a cold attach gets exactly the picture then the tail, and no older byte', async () => {
+  async function shellSession(): Promise<SessionId> {
     const { sessionId } = await handle.registry.modules.sessions.createSession({
       agentKind: 'shell',
       cwd: '/repo',
       machineId,
     })
-    const sid = asSessionId(sessionId)
+    return asSessionId(sessionId)
+  }
+
+  it('opening a session nobody watched: attached, then one ask, then the picture and live output', async () => {
+    const sid = await shellSession()
     await bind(sid, 80, 24)
-    handle.registry.gateway.routeDaemonOutput(machineId, data(sid, 'OLDER BYTES '))
-    handle.registry.gateway.routeDaemonOutput(machineId, picture(sid, '\x1bc<SCREEN>', 80, 24))
-    handle.registry.gateway.routeDaemonOutput(machineId, data(sid, 'tail'))
+    print(sid, 'printed while nobody watched')
+    expect(linkOrder(sid)).not.toContain('priority:attached')
     const viewer = await connectViewer(handle.port, cookieHeader, sid)
-    await until(() => viewer.text().includes('tail'))
-    expect(viewer.text()).toBe('\x1bc<SCREEN>tail')
+    // On the one ordered link: the daemon learns the session is watched, then is asked.
+    expect(linkOrder(sid).filter((item) => item !== 'priority:not-attached')).toEqual([
+      'priority:attached',
+      'redraw:ask',
+    ])
+    await until(() => viewer.text().length > 0)
+    // A byte printed between the picture and the first live frame: once, in order.
+    print(sid, '|between')
+    print(sid, '|live')
+    await until(() => viewer.text().endsWith('|live'))
+    expect(viewer.text()).toBe('\x1bc<printed while nobody watched>|between|live')
     expect(viewer.json.find((m) => m.type === 'attached')).toMatchObject({ resumed: true })
+    viewer.ws.close()
+    await until(() => linkOrder(sid).at(-1) === 'priority:not-attached')
+  })
+
+  it('a second device of a watched session is served from the cache and asks nothing', async () => {
+    const sid = await shellSession()
+    await bind(sid, 80, 24)
+    print(sid, 'screen')
+    const first = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => first.text() === '\x1bc<screen>')
+    print(sid, '+tail')
+    const second = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => second.text() === '\x1bc<screen>+tail')
+    expect(linkOrder(sid).filter((item) => item === 'redraw:ask')).toHaveLength(1)
+    first.ws.close()
+    second.ws.close()
+  })
+
+  it('a session that printed while nobody watched shows its current screen, not an old one', async () => {
+    const sid = await shellSession()
+    await bind(sid, 80, 24)
+    print(sid, 'one')
+    const first = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => first.text() === '\x1bc<one>')
+    first.ws.close()
+    await until(() => linkOrder(sid).at(-1) === 'priority:not-attached')
+    print(sid, ' two')
+    const later = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => later.text().length > 0)
+    expect(later.text()).toBe('\x1bc<one two>')
+    later.ws.close()
+  })
+
+  it('a terminal born while a device is attached: one ask at the birth, then its first output', async () => {
+    const sid = await shellSession()
+    // The device opens the session before its program has a terminal.
+    const viewer = await connectViewer(handle.port, cookieHeader, sid)
+    expect(linkOrder(sid)).not.toContain('redraw:ask')
+    terminals.add(sid)
+    await handle.registry.gateway.routeDaemonFrame(machineId, {
+      type: 'geometryApplied',
+      sessionId: sid,
+      geometry: { cols: 80, rows: 24 },
+      cause: 'request',
+      birth: true,
+      pictures: true,
+    })
+    expect(linkOrder(sid).slice(-2)).toEqual(['priority:attached', 'redraw:ask'])
+    await until(() => viewer.text() === '\x1bc<>')
+    print(sid, 'first output')
+    await until(() => viewer.text() === '\x1bc<>first output')
+    viewer.ws.close()
+  })
+
+  it.each([
+    'a park and a wake',
+    'a restart of the session',
+  ])('after %s the device that stayed attached gets a picture and live output by itself', async () => {
+    const sid = await shellSession()
+    await bind(sid, 80, 24)
+    print(sid, 'before')
+    const viewer = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => viewer.text() === '\x1bc<before>')
+    // The terminal goes away with the program; the daemon forgets the watch with it.
+    terminals.delete(sid)
+    watched.delete(sid)
+    screens.set(sid, '')
+    const asksBefore = linkOrder(sid).filter((item) => item === 'redraw:ask').length
+    // The new terminal binds: the server states the watch again, then asks.
+    await bind(sid, 80, 24)
+    expect(linkOrder(sid).slice(-2)).toEqual(['priority:attached', 'redraw:ask'])
+    expect(linkOrder(sid).filter((item) => item === 'redraw:ask')).toHaveLength(asksBefore + 1)
+    await until(() => viewer.text().endsWith('\x1bc<>'))
+    print(sid, 'again')
+    await until(() => viewer.text().endsWith('\x1bc<>again'))
+    viewer.ws.close()
+  })
+
+  it('after a move to another machine, that machine is told the watch at its bind, then asked', async () => {
+    const sid = await shellSession()
+    await bind(sid, 80, 24)
+    print(sid, 'on the first machine')
+    const viewer = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => viewer.text() === '\x1bc<on the first machine>')
+    const other = asMachineId('machine-moved-to')
+    const store = handle.registry.sessionStore
+    await store.machines.upsertMachine({
+      id: other,
+      name: 'Other',
+      hostname: 'other',
+      tokenHash: 'other',
+      ownerUserId: await firstAdminMemberId(store),
+      assignment: { server: false, agentExecution: true },
+    })
+    const onOther: ControlMessage[] = []
+    const otherPeer = (m: ControlMessage) => {
+      onOther.push(m)
+    }
+    handle.registry.daemonLinks.connected(other, IN_PROCESS_DAEMON_LINK, otherPeer)
+    await handle.registry.gateway.attachDaemon(other, otherPeer, [
+      CAP_SESSION_ACCESS,
+      CAP_REPO_ROOT_CHECK,
+      CAP_MACHINE_SESSIONS_HELD_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
+    // The session now runs on the other machine; its new terminal binds there.
+    const session = handle.registry.modules.sessions.sessions.get(sid)
+    if (!session) throw new Error('no session')
+    session.machineId = other
+    onOther.length = 0
+    await handle.registry.gateway.routeDaemonFrame(other, {
+      type: 'bind',
+      sessionId: sid,
+      cmd: 'shell',
+      cwd: '/repo',
+      agentKind: 'shell',
+      geometry: { cols: 80, rows: 24 },
+      pictures: true,
+    })
+    const told = onOther.filter(
+      (m) => (m.type === 'sessionPriority' || m.type === 'redraw') && m.sessionId === sid,
+    )
+    expect(told).toEqual([
+      expect.objectContaining({ type: 'sessionPriority', sessionId: sid, attached: true }),
+      { type: 'redraw', sessionId: sid, replayRequired: true },
+    ])
+    // That machine's host answers; the device is served without doing anything.
+    handle.registry.gateway.routeDaemonOutput(other, picture(sid, '\x1bc<moved>', 80, 24))
+    handle.registry.gateway.routeDaemonOutput(other, data(sid, '+live'))
+    await until(() => viewer.text().endsWith('\x1bc<moved>+live'))
+    viewer.ws.close()
+    handle.registry.gateway.detachDaemon(other)
+  })
+
+  it('link back: devices that stayed attached are served one fresh picture after the bind', async () => {
+    const sid = await shellSession()
+    await bind(sid, 80, 24)
+    print(sid, 'up')
+    const viewer = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => viewer.text() === '\x1bc<up>')
+    handle.registry.gateway.detachDaemon(machineId)
+    watched.clear()
+    terminals.clear()
+    print(sid, ' while down')
+    await attachHostDaemon(handle.registry, daemonReceives)
+    // The machine came back: it is told the watch at the connect, then the bind asks once.
+    expect(watched.has(sid)).toBe(true)
+    await bind(sid, 80, 24)
+    await until(() => viewer.text() === '\x1bc<up>\x1bc<up while down>')
     viewer.ws.close()
   })
 
   it('a controller change leaves no viewer blank', async () => {
-    const { sessionId } = await handle.registry.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/repo',
-      machineId,
-    })
-    const sid = asSessionId(sessionId)
+    const sid = await shellSession()
     await bind(sid, 80, 24)
-    handle.registry.gateway.routeDaemonOutput(machineId, picture(sid, '\x1bc<P>', 80, 24))
+    print(sid, 'P')
     const a = await connectViewer(handle.port, cookieHeader, sid)
     const b = await connectViewer(handle.port, cookieHeader, sid)
     await until(() => a.text() === '\x1bc<P>' && b.text() === '\x1bc<P>')
@@ -204,29 +422,27 @@ describe('viewer catch-up through a real server', () => {
     b.ws.close()
   })
 
-  it("a spectator's redraw never reaches the daemon; it is served the picture again", async () => {
-    const { sessionId } = await handle.registry.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/repo',
-      machineId,
-    })
-    const sid = asSessionId(sessionId)
+  it("a spectator's redraw asks for a picture and never reaches the program", async () => {
+    const sid = await shellSession()
     await bind(sid, 80, 24)
-    handle.registry.gateway.routeDaemonOutput(machineId, picture(sid, '\x1bc<P>', 80, 24))
+    print(sid, 'P')
     const controller = await connectViewer(handle.port, cookieHeader, sid)
+    await until(() => controller.text() === '\x1bc<P>')
     const spectator = await connectViewer(handle.port, cookieHeader, sid)
     await until(() => spectator.text() === '\x1bc<P>')
-    const before = toDaemon.filter((m) => m.type === 'redraw' && m.sessionId === sid).length
+    const redrawsOf = () => toDaemon.filter((m) => m.type === 'redraw' && m.sessionId === sid)
+    const before = redrawsOf().length
     spectator.ws.send(JSON.stringify({ type: 'redrawRequest', sessionId: sid }))
-    await until(() => spectator.text() === '\x1bc<P>\x1bc<P>')
-    expect(toDaemon.filter((m) => m.type === 'redraw' && m.sessionId === sid)).toHaveLength(before)
+    await until(() => redrawsOf().length > before)
+    expect(redrawsOf().at(-1)).toEqual({ type: 'redraw', sessionId: sid, replayRequired: true })
+    await until(() => spectator.text() === '\x1bc<P>\x1bc<P>\x1bc<P>')
+    const afterSpectator = redrawsOf().length
     controller.ws.send(JSON.stringify({ type: 'redrawRequest', sessionId: sid }))
-    await until(
-      () => toDaemon.filter((m) => m.type === 'redraw' && m.sessionId === sid).length > before,
-    )
-    expect(toDaemon.filter((m) => m.type === 'redraw' && m.sessionId === sid).at(-1)).toEqual({
+    await until(() => redrawsOf().length > afterSpectator)
+    expect(redrawsOf().at(-1)).toEqual({
       type: 'redraw',
       sessionId: sid,
+      replayRequired: true,
       hard: true,
     })
     controller.ws.close()
@@ -234,14 +450,8 @@ describe('viewer catch-up through a real server', () => {
   })
 
   it('N2: after a server restart an idle agent is not blank, even with its bind held in the write chain', async () => {
-    const { sessionId } = await handle.registry.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/repo',
-      machineId,
-    })
-    const sid = asSessionId(sessionId)
+    const sid = await shellSession()
     await bind(sid, 80, 24)
-    handle.registry.gateway.routeDaemonOutput(machineId, picture(sid, '\x1bc<BEFORE>', 80, 24))
     await handle.registry.modules.sessions.repository.flushActivity()
 
     // The server restarts. Its sessions come back from the database with no
@@ -249,6 +459,8 @@ describe('viewer catch-up through a real server', () => {
     await handle.close()
     toDaemon.length = 0
     await boot()
+    // The host's picture below is played by hand, at the size the pty has now.
+    autoAnswer = false
     const viewer = await connectViewer(handle.port, cookieHeader, sid)
 
     // The daemon rebinds at a new size (the pty was resized while the server
