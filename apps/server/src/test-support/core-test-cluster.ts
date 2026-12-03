@@ -36,6 +36,33 @@ export type CoreMachineCommandOp =
   | { op: 'get'; commandId: string }
   | { op: 'cancel'; commandId: string }
 
+/**
+ * A background-job operation inside a Core (POD-7291): schedule a test kind in the Core's
+ * workspace, read a job row, list the test jobs' run markers (`<key>|<pid>|<attempt>`), or read
+ * the Core's runners and background worker child (`ServerHandle.jobs`).
+ */
+export type CoreJobOp =
+  | { op: 'schedule'; kind: string; key: string; payload: unknown; delayMs?: number }
+  | { op: 'row'; kind: string; key: string }
+  | { op: 'marks' }
+  | { op: 'diagnostics' }
+
+/** What `jobDiagnostics` reads: the Core's runners and its child. */
+export interface CoreJobDiagnostics {
+  readonly runners: readonly {
+    readonly holder: string
+    readonly lane: string
+    readonly kinds: Readonly<Record<string, { runs: number; maxLoopBlockMs: number }>>
+    readonly notTakenHere: readonly { kind: string; reason: string }[]
+  }[]
+  readonly backgroundWorker?: {
+    readonly name: string
+    readonly state: string
+    readonly pid?: number
+    readonly restarts: number
+  }
+}
+
 /** A session-row operation a test runs inside a Core (POD-7684); see `core-test-process.ts`. */
 /**
  * A member, through one Core's identity (POD-7288): `add` invites and accepts a new member and
@@ -98,6 +125,7 @@ export type CoreTestCommand =
   /** Write a session row of a machine, or read one (POD-7684): the store, as any process sees it. */
   | ({ type: 'sessionRow'; id: number } & CoreSessionRowOp)
   | ({ type: 'member'; id: number } & CoreMemberOp)
+  | ({ type: 'job'; id: number } & CoreJobOp)
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
@@ -110,6 +138,7 @@ export type CoreTestReply =
   | { type: 'sessionDone'; id: number; value?: unknown; error?: string }
   | { type: 'sessionRowDone'; id: number; value?: unknown; error?: string }
   | { type: 'memberDone'; id: number; value?: unknown; error?: string }
+  | { type: 'jobDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's log tail of its workspace (POD-7288), as `feedTail` reports it. */
 export interface CoreFeedTailState {
@@ -121,6 +150,13 @@ export interface CoreFeedTailState {
   readonly position: number | null
   /** The serving edge's live subscriptions to the workspace's wake-up. */
   readonly wakeUpSubscriptions: number
+}
+
+/** How a Core runs its background jobs (POD-7291); see `startCoreTestCluster`. */
+interface CoreJobOptions {
+  readonly backgroundWorker?: 'child' | 'inline' | 'off'
+  readonly pollMs?: number
+  readonly stallMs?: number
 }
 
 /** A Core's wake-ups for its workspace, as a test watches them (`watchWakeUps`). */
@@ -246,6 +282,7 @@ function spawnCore(
   wakeUpPollMs: number | undefined,
   machineSettings = false,
   roles: string | undefined = undefined,
+  jobs: CoreJobOptions = {},
 ) {
   // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
   // directory, so its database file and its local wake-up socket; the first boots the file and
@@ -283,6 +320,16 @@ function spawnCore(
         ...(sqlite && index > 0 ? { PODIUM_STORE_SECOND_WRITER: '1' } : {}),
         ...(machineSettings ? { PODIUM_CORE_TEST_MACHINE_SETTINGS: '1' } : {}),
         ...(roles === undefined ? {} : { PODIUM_SERVER_ROLES: roles }),
+        ...(jobs.backgroundWorker === undefined
+          ? {}
+          : { PODIUM_CORE_TEST_BACKGROUND_WORKER: jobs.backgroundWorker }),
+        ...(jobs.pollMs === undefined ? {} : { PODIUM_JOB_POLL_MS: String(jobs.pollMs) }),
+        ...(jobs.stallMs === undefined
+          ? {}
+          : {
+              PODIUM_CORE_TEST_WORKER_STALL_MS: String(jobs.stallMs),
+              PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS: String(Math.max(50, jobs.stallMs / 6)),
+            }),
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     },
@@ -449,6 +496,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async job(op: CoreJobOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'jobDone' }> =>
+          reply.type === 'jobDone' && reply.id === id,
+        () => describe('running a job operation'),
+        10_000,
+      )
+      child.send({ type: 'job', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async sessionRow(op: CoreSessionRowOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -520,6 +581,9 @@ export async function startCoreTestCluster(
     wakeUpPollMs,
     machineSettings = false,
     roles = {},
+    backgroundWorker = {},
+    jobPollMs,
+    workerStallMs,
   }: {
     postgresProcesses?: number
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
@@ -533,6 +597,16 @@ export async function startCoreTestCluster(
     machineSettings?: boolean
     /** Each Core's wake-up poll period (`PODIUM_WAKE_UP_POLL_MS`); the server default otherwise. */
     wakeUpPollMs?: number
+    /**
+     * Where a Core runs lane `worker` of the background jobs (POD-7291), by index: `child`, a
+     * supervised background worker child, as a self-hosted server does; `inline`; `off`.
+     * Unset: a worker-only Core runs them itself, every other runs none.
+     */
+    backgroundWorker?: Readonly<Record<number, 'child' | 'inline' | 'off'>>
+    /** Each Core's job poll (`PODIUM_JOB_POLL_MS`); the runner's default otherwise. */
+    jobPollMs?: number
+    /** A background worker child that sends no heartbeat this long is restarted. */
+    workerStallMs?: number
   } = {},
 ) {
   const size = engine === 'pg' ? postgresProcesses : sqliteProcesses
@@ -550,6 +624,13 @@ export async function startCoreTestCluster(
     }
   }
 
+  function coreAt(index: number): ReturnType<typeof spawnCore> {
+    checkIndex(index)
+    const core = cores.get(index)
+    if (!core?.route()) throw new Error(`Core process ${index} is not running`)
+    return core
+  }
+
   function route(index: number): CoreTestRoute {
     checkIndex(index)
     const endpoint = cores.get(index)?.route()
@@ -565,6 +646,15 @@ export async function startCoreTestCluster(
     if (cores.get(index) === core) cores.delete(index)
   }
 
+  /** Stop process `index` with SIGTERM, its ordered shutdown, which must end in exit code 0. */
+  async function stop(index: number): Promise<void> {
+    checkIndex(index)
+    const core = cores.get(index)
+    if (!core) return
+    await core.close()
+    if (cores.get(index) === core) cores.delete(index)
+  }
+
   async function start(index: number): Promise<CoreTestRoute> {
     checkIndex(index)
     const previous = cores.get(index)
@@ -572,7 +662,13 @@ export async function startCoreTestCluster(
     if (closing) throw new Error('Core test cluster is closed')
     const core =
       cores.get(index) ??
-      spawnCore(index, root, database?.url, signIn, wakeUpPollMs, machineSettings, roles[index])
+      spawnCore(index, root, database?.url, signIn, wakeUpPollMs, machineSettings, roles[index], {
+        ...(backgroundWorker[index] === undefined
+          ? {}
+          : { backgroundWorker: backgroundWorker[index] }),
+        ...(jobPollMs === undefined ? {} : { pollMs: jobPollMs }),
+        ...(workerStallMs === undefined ? {} : { stallMs: workerStallMs }),
+      })
     cores.set(index, core)
     try {
       return await core.ready
@@ -663,6 +759,7 @@ export async function startCoreTestCluster(
       return socket
     },
     start,
+    stop,
     kill,
     /**
      * Drop the wake-up signals a process receives (the local socket on SQLite, the
@@ -754,6 +851,43 @@ export async function startCoreTestCluster(
       const core = cores.get(index)
       if (!core?.route()) throw new Error(`Core process ${index} is not running`)
       return await core.machineCommand(op)
+    },
+    /** Schedule a test job kind in process `index`'s workspace (POD-7291); its due time. */
+    async scheduleTestJob(
+      index: number,
+      job: { kind?: string; key: string; payload?: unknown; delayMs?: number },
+    ): Promise<number | null> {
+      return (await coreAt(index).job({
+        op: 'schedule',
+        kind: job.kind ?? 'test.job',
+        key: job.key,
+        payload: job.payload ?? {},
+        ...(job.delayMs === undefined ? {} : { delayMs: job.delayMs }),
+      })) as number | null
+    },
+    /** A job row of process `index`'s workspace, as stored; null when there is none. */
+    async jobRow(
+      index: number,
+      kind: string,
+      key: string,
+    ): Promise<{ holder: string | null; attempt: number; dueAt: number | null } | null> {
+      return (await coreAt(index).job({ op: 'row', kind, key })) as {
+        holder: string | null
+        attempt: number
+        dueAt: number | null
+      } | null
+    },
+    /** Every run of a test job so far, as `{ key, pid, attempt }`, read through process `index`. */
+    async jobRuns(index: number): Promise<{ key: string; pid: number; attempt: number }[]> {
+      const marks = (await coreAt(index).job({ op: 'marks' })) as string[]
+      return marks.map((mark) => {
+        const [key = '', pid = '0', attempt = '0'] = mark.split('|')
+        return { key, pid: Number(pid), attempt: Number(attempt) }
+      })
+    },
+    /** Process `index`'s job runners and background worker child. */
+    async jobDiagnostics(index: number): Promise<CoreJobDiagnostics> {
+      return (await coreAt(index).job({ op: 'diagnostics' })) as CoreJobDiagnostics
     },
     /** Subscribe process `index` to its workspace's wake-ups and count them. */
     async watchWakeUps(index: number): Promise<CoreWakeUpWatch> {

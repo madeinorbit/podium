@@ -75,6 +75,14 @@ async function runEntry(): Promise<void> {
     '../apps/server/src/migrations/snapshot-verifier-child'
   )
   if (await runSnapshotVerifierChildIfRequested()) return
+  // A server's background worker child (POD-7291): this same entry with PODIUM_BACKGROUND_WORKER
+  // set, answered before the CLI so the child claims no instance state and starts no daemon.
+  if (process.env.PODIUM_BACKGROUND_WORKER === '1') {
+    const { runBackgroundWorkerChildIfRequested } = await import(
+      '../apps/server/src/background-worker'
+    )
+    if (await runBackgroundWorkerChildIfRequested()) return
+  }
   // `podium server migrate --database <url>`: the Postgres deploy step [POD-6981]. It is
   // answered here, before the launcher, because it boots nothing, claims no instance
   // state and needs no running server: it migrates the named database and exits.

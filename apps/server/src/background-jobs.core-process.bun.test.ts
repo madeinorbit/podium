@@ -1,0 +1,468 @@
+/**
+ * Background jobs across Core processes (POD-7291; POD-6954 design 4.7). Every process is a
+ * real server over one database (Postgres, or one SQLite file whose other writers are second
+ * writers, POD-7704). A worker-only Core runs lane `worker` itself; a Core with no role list
+ * that asks for a `child` starts and supervises one background worker child, as a self-hosted
+ * server does. The test kinds (`test-support/core-test-job-kinds.ts`) record every run as a
+ * marker row `<key>|<pid>|<attempt>` in the transaction that finishes the run.
+ */
+import { expect, test } from 'bun:test'
+import { once } from 'node:events'
+import { setTimeout as delay } from 'node:timers/promises'
+import { mintDeviceId } from '@podium/model'
+import {
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  type FeedDeltaMessage,
+  type ServerMessage,
+} from '@podium/protocol'
+import WebSocket from 'ws'
+import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
+import { TEST_FLAGGED_JOB, TEST_JOB, TEST_JOB_HOLD_MS } from './test-support/core-test-job-kinds'
+
+type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+async function until<T>(
+  what: string,
+  done: () => T | undefined | false | Promise<T | undefined | false>,
+  timeoutMs = 15_000,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    const value = await done()
+    if (value !== undefined && value !== false) return value
+    if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs} ms: ${what}`)
+    await delay(20)
+  }
+}
+
+const runsOf = async (cluster: Cluster, key: string, via = 0) =>
+  (await cluster.jobRuns(via)).filter((run) => run.key === key)
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** A device: one `/client` socket and the rows it received. */
+async function openDevice(route: CoreTestRoute) {
+  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const frames: ServerMessage[] = []
+  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
+  await once(socket, 'open')
+  socket.send(
+    JSON.stringify({
+      type: 'hello',
+      clientId: '',
+      viewport: { cols: 80, rows: 24, dpr: 1 },
+      caps: [CAP_SYNC_HTTP_V1],
+      wireVersion: CLIENT_WIRE_VERSION,
+    }),
+  )
+  await until('feedResume', () => frames.some((frame) => frame.type === 'feedResume'))
+  return {
+    rows: (entity: string) =>
+      frames
+        .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
+        .flatMap((frame) => frame.changes.filter((change) => change.entity === entity)),
+    async close() {
+      if (socket.readyState === WebSocket.CLOSED) return
+      const closed = once(socket, 'close')
+      socket.close()
+      await closed
+    },
+  }
+}
+
+test.each([
+  ['pg', 3],
+  ['sqlite', 3],
+] as const)(
+  'two workers polling the same due jobs run each exactly once (%s)',
+  async (engine, size) => {
+    const cluster = await startCoreTestCluster(engine, {
+      postgresProcesses: size,
+      sqliteProcesses: size,
+      // Process 0 serves; 1 and 2 are worker-only and race for every job.
+      roles: { 0: 'api,sync', 1: 'worker', 2: 'worker' },
+      jobPollMs: 200,
+    })
+    try {
+      const keys = Array.from({ length: 30 }, (_, i) => `race-${i}`)
+      await Promise.all(keys.map((key) => cluster.scheduleTestJob(0, { key })))
+      const runs = await until('every job ran', async () => {
+        const all = (await cluster.jobRuns(0)).filter((run) => run.key.startsWith('race-'))
+        return all.length >= keys.length ? all : undefined
+      })
+      // Settle, then count again: a second run would show up as a second marker.
+      await delay(1_000)
+      const settled = (await cluster.jobRuns(0)).filter((run) => run.key.startsWith('race-'))
+      expect(settled).toHaveLength(keys.length)
+      for (const key of keys) expect(settled.filter((run) => run.key === key)).toHaveLength(1)
+      // Both workers took part, and the serving process ran none.
+      const pids = new Set(runs.map((run) => run.pid))
+      expect(pids.has(cluster.route(0).pid)).toBe(false)
+      expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+    } finally {
+      await cluster.close()
+    }
+  },
+  180_000,
+)
+
+test('a worker that dies holding a job: another runs it after the hold, with a higher attempt', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api,sync', 1: 'worker', 2: 'worker' },
+    jobPollMs: 200,
+  })
+  try {
+    // Only process 1 polls when the job is scheduled.
+    await cluster.kill(2)
+    await cluster.scheduleTestJob(0, { key: 'orphan', payload: { sleepMs: 60_000 } })
+    const held = await until('process 1 holds the job', async () => {
+      const row = await cluster.jobRow(0, TEST_JOB, 'orphan')
+      return row?.holder ? row : undefined
+    })
+    expect(held.attempt).toBe(1)
+    await cluster.kill(1)
+    // The other worker comes up; it may take the row only once the hold ran out.
+    await cluster.start(2)
+    const row = await until('process 2 holds it', async () => {
+      const current = await cluster.jobRow(0, TEST_JOB, 'orphan')
+      return current?.holder && current.holder !== held.holder ? current : undefined
+    })
+    expect(row.attempt).toBe(2)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('a job scheduled on A starts on B, the only worker, within the wake-up; lost, within the poll', async () => {
+  const pollMs = 2_000
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api,sync', 1: 'worker' },
+    jobPollMs: pollMs,
+  })
+  try {
+    // Past the first polls of a fresh runner.
+    await delay(pollMs * 1.5)
+    let at = Date.now()
+    await cluster.scheduleTestJob(0, { key: 'woken' })
+    await until('the woken job ran', async () => (await runsOf(cluster, 'woken')).length > 0)
+    expect(Date.now() - at).toBeLessThan(1_000)
+
+    await cluster.setWakeUpsDropped(1, true)
+    at = Date.now()
+    await cluster.scheduleTestJob(0, { key: 'polled' })
+    await until('the polled job ran', async () => (await runsOf(cluster, 'polled')).length > 0)
+    // A fifth of jitter either way, and a run.
+    expect(Date.now() - at).toBeLessThan(pollMs * 1.2 + 1_000)
+    expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('a worker-only process runs a whole job; the serving process runs no job code; a flagged kind waits for a process with daemon links', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    // 0 serves with no worker role; 1 is worker-only; 2 holds daemon links and the worker role.
+    roles: { 0: 'api,sync', 1: 'worker', 2: 'sync,worker' },
+    jobPollMs: 200,
+  })
+  try {
+    await cluster.scheduleTestJob(0, { key: 'whole' })
+    const [run] = await until('the job ran', async () => {
+      const runs = await runsOf(cluster, 'whole')
+      return runs.length > 0 ? runs : undefined
+    })
+    expect(run?.pid).toBe(cluster.route(1).pid)
+    // The serving process has no runner at all.
+    expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+    const worker = await cluster.jobDiagnostics(1)
+    expect(worker.runners.map((runner) => runner.lane)).toEqual(['worker'])
+    expect(worker.runners[0]?.kinds[TEST_JOB]?.runs).toBe(1)
+    // The flagged kind: listed as not taken by the worker-only process ...
+    expect(worker.runners[0]?.notTakenHere).toContainEqual({
+      kind: TEST_FLAGGED_JOB,
+      reason: expect.stringMatching(/needsMachineLink/),
+    })
+    // ... and run on the main loop of the process with daemon links, nowhere else.
+    await cluster.scheduleTestJob(0, { kind: TEST_FLAGGED_JOB, key: 'flagged' })
+    const [flagged] = await until('the flagged job ran', async () => {
+      const runs = await runsOf(cluster, 'flagged')
+      return runs.length > 0 ? runs : undefined
+    })
+    expect(flagged?.pid).toBe(cluster.route(2).pid)
+    const linked = await cluster.jobDiagnostics(2)
+    const lanes = linked.runners.map((runner) => runner.lane)
+    expect(lanes).toContain('machine-link')
+    const machineLink = linked.runners.find((runner) => runner.lane === 'machine-link')
+    expect(machineLink?.kinds[TEST_FLAGGED_JOB]?.runs).toBe(1)
+    expect(machineLink?.kinds[TEST_FLAGGED_JOB]?.maxLoopBlockMs).toBeLessThan(50)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test.each([
+  ['pg'],
+  ['sqlite'],
+] as const)('a write by a job in the worker reaches a device on the serving process (%s)', async (engine) => {
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 2,
+    sqliteProcesses: 2,
+    roles: { 0: 'api,sync', 1: 'worker' },
+    jobPollMs: 200,
+  })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    const device = await openDevice(cluster.route(0))
+    const sessionId = `sess-job-${mintDeviceId('jb_')}`
+    const at = Date.now()
+    await cluster.scheduleTestJob(0, {
+      key: 'device',
+      payload: { session: { sessionId, machineId: daemon.machineId } },
+    })
+    await until('the device has the job write', () =>
+      device.rows('session').some((row) => row.entityId === sessionId),
+    )
+    expect(Date.now() - at).toBeLessThan(2_000)
+    expect((await runsOf(cluster, 'device'))[0]?.pid).toBe(cluster.route(1).pid)
+    await device.close()
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('the sweep runs as jobs: a command past start_by expires with no machine and no device', async () => {
+  const pollMs = 500
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api,sync', 1: 'worker' },
+    jobPollMs: pollMs,
+  })
+  try {
+    // A machine of the workspace that never connects.
+    const daemon = await cluster.enrollDaemon(0)
+    const startBy = Date.now() + 1_000
+    await cluster.machineCommand(0, {
+      op: 'create',
+      command: {
+        id: 'expires-alone',
+        machineId: daemon.machineId,
+        partition: 'session:none',
+        body: { n: 1 },
+        startBy,
+      },
+    })
+    const command = await until('the command expired', async () => {
+      const view = (await cluster.machineCommand(0, { op: 'get', commandId: 'expires-alone' })) as {
+        state: string
+        reason: string | null
+      }
+      return view.state === 'expired' ? view : undefined
+    })
+    expect(command.reason).toBe('start-by-passed')
+    // Due at start_by; the worker woke for it then, or found it at its next poll.
+    expect(Date.now() - startBy).toBeLessThan(pollMs * 1.2 + 1_500)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('self-hosted: one worker child runs the jobs, and the server answers while it computes', async () => {
+  const cluster = await startCoreTestCluster('sqlite', {
+    sqliteProcesses: 1,
+    backgroundWorker: { 0: 'child' },
+    jobPollMs: 200,
+  })
+  try {
+    const child = await until('the background worker is running', async () => {
+      const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+      return status?.state === 'running' ? status : undefined
+    })
+    expect(child.name).toBe('background worker')
+    // No runner of lane `worker` in the serving process.
+    expect(
+      (await cluster.jobDiagnostics(0)).runners.filter((runner) => runner.lane === 'worker'),
+    ).toEqual([])
+    const version = (await (await fetch(`${cluster.route(0).httpUrl}/version`)).json()) as {
+      components: { backgroundWorker?: { name: string; state: string } }
+    }
+    expect(version.components.backgroundWorker).toMatchObject({
+      name: 'background worker',
+      state: 'running',
+    })
+
+    // The sweep runs in the child.
+    const daemon = await cluster.enrollDaemon(0)
+    await cluster.machineCommand(0, {
+      op: 'create',
+      command: {
+        id: 'expires-in-child',
+        machineId: daemon.machineId,
+        partition: 'session:none',
+        body: { n: 1 },
+        startBy: Date.now() + 300,
+      },
+    })
+    await until('the command expired', async () => {
+      const view = (await cluster.machineCommand(0, {
+        op: 'get',
+        commandId: 'expires-in-child',
+      })) as { state: string }
+      return view.state === 'expired'
+    })
+
+    // A job computes for 2 s and writes; the server answers every request meanwhile.
+    await cluster.scheduleTestJob(0, { key: 'compute', payload: { computeMs: 2_000 } })
+    await until('the child holds the job', async () =>
+      Boolean((await cluster.jobRow(0, TEST_JOB, 'compute'))?.holder),
+    )
+    const slowest = await (async () => {
+      let max = 0
+      const end = Date.now() + 1_500
+      while (Date.now() < end) {
+        const at = performance.now()
+        const response = await fetch(`${cluster.route(0).httpUrl}/health`)
+        expect(response.status).toBe(200)
+        max = Math.max(max, performance.now() - at)
+        await delay(50)
+      }
+      return max
+    })()
+    expect(slowest).toBeLessThan(100)
+    const [run] = await until('the compute job ran', async () => {
+      const runs = await runsOf(cluster, 'compute')
+      return runs.length > 0 ? runs : undefined
+    })
+    expect(run?.pid).toBe(child.pid)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('a killed or stalled worker child restarts and the job is retried; a killed server takes its child with it, writing nothing after', async () => {
+  const stallMs = 1_500
+  const cluster = await startCoreTestCluster('sqlite', {
+    sqliteProcesses: 1,
+    backgroundWorker: { 0: 'child' },
+    jobPollMs: 200,
+    workerStallMs: stallMs,
+  })
+  try {
+    const running = async () =>
+      await until('the background worker is running', async () => {
+        const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+        return status?.state === 'running' && status.pid ? status : undefined
+      })
+    const first = await running()
+    // KILLED mid-job: the job is retried by the next child, after its hold.
+    await cluster.scheduleTestJob(0, { key: 'killed', payload: { sleepMs: 30_000 } })
+    await until('the child holds the job', async () =>
+      Boolean((await cluster.jobRow(0, TEST_JOB, 'killed'))?.holder),
+    )
+    process.kill(first.pid as number, 'SIGKILL')
+    const version = async () =>
+      (
+        (await (await fetch(`${cluster.route(0).httpUrl}/version`)).json()) as {
+          components: { backgroundWorker?: { state: string; restarts: number } }
+        }
+      ).components.backgroundWorker
+    // Requests are served while the child is down.
+    expect((await fetch(`${cluster.route(0).httpUrl}/health`)).status).toBe(200)
+    const second = await until('a new child runs', async () => {
+      const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+      return status?.state === 'running' && status.pid && status.pid !== first.pid
+        ? status
+        : undefined
+    })
+    expect(second.restarts).toBeGreaterThanOrEqual(1)
+    expect(await version()).toMatchObject({ state: 'running' })
+    await until(
+      'the job is retried with attempt 2',
+      async () => (await cluster.jobRow(0, TEST_JOB, 'killed'))?.attempt === 2,
+      TEST_JOB_HOLD_MS + 10_000,
+    )
+
+    // STALLED: no heartbeat for stallMs, so the child is killed and started again.
+    process.kill(second.pid as number, 'SIGSTOP')
+    const third = await until(
+      'the stalled child was replaced',
+      async () => {
+        const status = (await cluster.jobDiagnostics(0)).backgroundWorker
+        return status?.state === 'running' && status.pid && status.pid !== second.pid
+          ? status
+          : undefined
+      },
+      stallMs + 15_000,
+    )
+    expect(alive(second.pid as number)).toBe(false)
+
+    // THE SERVER KILLED: the child exits by itself, at once, writing nothing after.
+    await cluster.scheduleTestJob(0, { key: 'orphaned', payload: { sleepMs: 2_000 } })
+    const held = await until('the child holds it', async () => {
+      const row = await cluster.jobRow(0, TEST_JOB, 'orphaned')
+      return row?.holder ? row : undefined
+    })
+    await cluster.kill(0)
+    const killedAt = Date.now()
+    await until('the child exited', () => !alive(third.pid as number), 5_000)
+    expect(Date.now() - killedAt).toBeLessThan(2_000)
+    // Past the job's sleep: had the child lived on, it would have finished the job by now.
+    await delay(3_000)
+    await cluster.start(0)
+    expect((await runsOf(cluster, 'orphaned')).filter((run) => run.pid === third.pid)).toEqual([])
+    // Nor did it hand the job back: the row still names the dead child's hold.
+    const row = await cluster.jobRow(0, TEST_JOB, 'orphaned')
+    expect(row?.attempt).toBeGreaterThanOrEqual(held.attempt)
+  } finally {
+    await cluster.close()
+  }
+}, 240_000)
+
+test('shutdown ends within its bound with a job running, and the job runs again after the restart; an explicit role list starts no child', async () => {
+  const cluster = await startCoreTestCluster('sqlite', {
+    sqliteProcesses: 2,
+    // Process 0 names its roles, all of them: it starts no child. Process 1 names none and
+    // starts one, as a self-hosted server does.
+    roles: { 0: 'api,sync,worker' },
+    backgroundWorker: { 1: 'child' },
+    jobPollMs: 200,
+  })
+  try {
+    const named = await cluster.jobDiagnostics(0)
+    expect(named.backgroundWorker).toBeUndefined()
+    expect(named.runners.map((runner) => runner.lane)).not.toContain('worker')
+    await until('the background worker is running', async () => {
+      const status = (await cluster.jobDiagnostics(1)).backgroundWorker
+      return status?.state === 'running'
+    })
+    await cluster.scheduleTestJob(1, { key: 'interrupted', payload: { sleepMs: 60_000 } })
+    await until('the child holds the job', async () =>
+      Boolean((await cluster.jobRow(0, TEST_JOB, 'interrupted'))?.holder),
+    )
+    // SIGTERM: the server stops its child, which hands the running job back, then itself.
+    const at = Date.now()
+    await cluster.stop(1)
+    expect(Date.now() - at).toBeLessThan(10_000)
+    expect(await cluster.jobRow(0, TEST_JOB, 'interrupted')).toMatchObject({
+      holder: null,
+      attempt: 1,
+    })
+    await cluster.start(1)
+    await until('the job runs again in the new child', async () => {
+      const row = await cluster.jobRow(0, TEST_JOB, 'interrupted')
+      return row?.holder !== null && row?.attempt === 2
+    })
+  } finally {
+    await cluster.close()
+  }
+}, 240_000)

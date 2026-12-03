@@ -1,0 +1,193 @@
+/**
+ * THE BACKGROUND WORKER PROCESS (POD-7291; POD-6954 design 4.7).
+ *
+ * A server process that runs background jobs and nothing else: the store, the job runner on lane
+ * `worker`, and the lifecycle line to the server that started it. No listener, no socket to a
+ * device or a daemon, no janitor, no request handling, and no call to another server process:
+ * everything a job changes reaches others through the database (the log tail, machine commands,
+ * job wake-ups).
+ *
+ * HOW IT STARTS. A self-hosted server with no role list starts ONE of these as its child
+ * ({@link backgroundWorkerCommand}, supervised by `ChildSupervisor`). The child is the same
+ * program as its parent: the compiled `podium` binary in an installation and in the desktop
+ * app (whose sidecar is that binary), or `bun` with the CLI's source entry in a checkout. Both
+ * entries (`scripts/cli.ts`, `scripts/cli-compiled.ts`) answer {@link BACKGROUND_WORKER_ENV}
+ * before the CLI runs, so the child claims no instance state and starts no daemon. On a SQLite
+ * file it opens the store as a second writer (POD-7704).
+ *
+ * HOW IT STOPS. `stop` on the lifecycle line: the runner stops taking jobs, gives a running job
+ * its bound to finish, hands back what is still running, and the store closes. The line
+ * closing (the parent died, or was killed) ends the process AT ONCE, with no further write: a
+ * job it held is taken over by another worker when its hold runs out.
+ */
+
+import { fileURLToPath } from 'node:url'
+import { createLogger } from '@podium/logger'
+import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
+import type { ChildCommand } from '@podium/runtime/child-supervisor'
+import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtime/lifecycle-channel'
+import { unsupervisedEnv } from '@podium/runtime/supervisor'
+import { captureServerBuildVersion } from './build-version'
+import type { HostMachine } from './host-machine'
+import { JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
+import { loadServerJobKinds } from './modules/jobs/server-kinds'
+import {
+  STORE_SECOND_WRITER_ENV,
+  StoreDatabase,
+  storeIsSecondWriter,
+  storeWakeUpOptions,
+} from './store'
+import { storeEngineFor } from './store-database'
+
+const log = createLogger('server:background-worker')
+
+/** Set to `1` in the child's environment: the entry runs the background worker. */
+export const BACKGROUND_WORKER_ENV = 'PODIUM_BACKGROUND_WORKER'
+/** The workspace the child's store boots (its parent's loaded workspace). */
+export const BACKGROUND_WORKER_WORKSPACE_ENV = 'PODIUM_BACKGROUND_WORKER_WORKSPACE'
+/** The parent's host machine id, so the child never mints one. */
+export const BACKGROUND_WORKER_HOST_MACHINE_ENV = 'PODIUM_BACKGROUND_WORKER_HOST_MACHINE'
+/** The child's heartbeat, in ms (tests shorten it to make a stall quick to see). */
+export const BACKGROUND_WORKER_HEARTBEAT_ENV = 'PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS'
+
+/** How long a stopping worker gives a running job before it hands the job back. */
+export const BACKGROUND_WORKER_STOP_BOUND_MS = 5_000
+
+export interface BackgroundWorkerOptions {
+  /** The store's location: a SQLite file path or a Postgres URL. */
+  readonly location: string
+  readonly bootWorkspace: WorkspaceId
+  readonly hostMachine: HostMachine
+  /** SQLite: open as a second writer of the file the server serves. */
+  readonly secondWriter: boolean
+  readonly runner?: Omit<JobRunnerOptions, 'database' | 'lane'>
+}
+
+export interface BackgroundWorker {
+  readonly database: StoreDatabase
+  readonly runner: JobRunner
+  /** Stop taking jobs, let running ones settle within `boundMs`, close the store. */
+  close(boundMs?: number): Promise<void>
+}
+
+/** Open the store and start the runner on lane `worker`. */
+export async function startBackgroundWorker(
+  options: BackgroundWorkerOptions,
+): Promise<BackgroundWorker> {
+  await loadServerJobKinds()
+  const database = await StoreDatabase.open(options.location, options.hostMachine, {
+    bootWorkspace: options.bootWorkspace,
+    // Migrating is the serving process's boot (SQLite) or the deploy step (Postgres).
+    migrateAtBoot: false,
+    wakeUp: storeWakeUpOptions(),
+    ...(options.secondWriter ? { secondWriter: true } : {}),
+  })
+  await database.localWakeUps?.start()
+  const runner = new JobRunner({ ...options.runner, database, lane: 'worker' })
+  runner.start()
+  log.info('background worker running', { holder: runner.holder })
+  let closing: Promise<void> | undefined
+  return {
+    database,
+    runner,
+    close: (boundMs = BACKGROUND_WORKER_STOP_BOUND_MS) => {
+      closing ??= (async () => {
+        await runner.close(boundMs)
+        await database.close()
+      })()
+      return closing
+    },
+  }
+}
+
+/**
+ * The command that starts the child: this program again, with {@link BACKGROUND_WORKER_ENV}.
+ * `process.execPath` is the compiled `podium` binary in an installation (and in the desktop
+ * app) and `bun` in a source checkout, where the CLI's source entry follows.
+ */
+export function backgroundWorkerCommand(input: {
+  readonly location: string
+  readonly workspaceId: WorkspaceId
+  readonly hostMachine: HostMachine
+  readonly env?: NodeJS.ProcessEnv
+  readonly execPath?: string
+  readonly compiled?: boolean
+}): ChildCommand {
+  const compiled = input.compiled ?? import.meta.url.includes('/$bunfs/')
+  const args = compiled
+    ? ['background-worker']
+    : [
+        '--conditions=@podium/source',
+        fileURLToPath(new URL('../../../scripts/cli.ts', import.meta.url)),
+        'background-worker',
+      ]
+  const env: NodeJS.ProcessEnv = {
+    // Not the parent's own lifecycle line or supervisor: the child's line is its own.
+    ...withoutLifecycleChannel(unsupervisedEnv({ ...(input.env ?? process.env) })),
+    [BACKGROUND_WORKER_ENV]: '1',
+    [BACKGROUND_WORKER_WORKSPACE_ENV]: input.workspaceId,
+    ...(input.hostMachine ? { [BACKGROUND_WORKER_HOST_MACHINE_ENV]: input.hostMachine.id } : {}),
+    ...(storeEngineFor(input.location) === 'pg' ? {} : { [STORE_SECOND_WRITER_ENV]: '1' }),
+  }
+  return { file: input.execPath ?? process.execPath, args, env }
+}
+
+/**
+ * The child's entry. Returns false when {@link BACKGROUND_WORKER_ENV} is not set, so the CLI
+ * goes on; otherwise runs the worker until its parent stops it or goes away.
+ */
+export async function runBackgroundWorkerChildIfRequested(
+  env: NodeJS.ProcessEnv = process.env,
+): Promise<boolean> {
+  if (env[BACKGROUND_WORKER_ENV] !== '1') return false
+  const { loadConfig } = await import('@podium/runtime/config')
+  const { storeLocation } = await import('./store')
+  const location = storeLocation(env, loadConfig())
+  const workspace = env[BACKGROUND_WORKER_WORKSPACE_ENV]
+  if (!workspace) throw new Error(`${BACKGROUND_WORKER_WORKSPACE_ENV} is not set`)
+  const machine = env[BACKGROUND_WORKER_HOST_MACHINE_ENV]
+  const heartbeat = Number(env[BACKGROUND_WORKER_HEARTBEAT_ENV])
+  const lifecycle = connectLifecycleChannel({
+    role: 'server',
+    version: captureServerBuildVersion(),
+    ...(Number.isFinite(heartbeat) && heartbeat > 0 ? { heartbeatMs: heartbeat } : {}),
+  })
+  // Without a line (started by hand, or by a process manager) it runs until SIGTERM.
+  // Ending AT ONCE on a lost parent: no job is handed back and nothing else is written.
+  lifecycle?.onSupervisorGone(() => {
+    log.warn('the server that started this background worker is gone; exiting')
+    process.exit(0)
+  })
+  // A stop may come while the worker is still starting (the server stops early): it holds no
+  // job yet, so it ends at once. Afterwards a stop hands the running jobs back first.
+  let worker: BackgroundWorker | undefined
+  let stopping = false
+  const stop = (reason: string) => {
+    if (stopping) return
+    stopping = true
+    log.info('background worker stopping', { reason })
+    if (!worker) process.exit(0)
+    void worker.close().then(
+      () => process.exit(0),
+      (error: unknown) => {
+        log.error('background worker did not close cleanly', { err: error })
+        process.exit(1)
+      },
+    )
+  }
+  lifecycle?.onStop(stop)
+  process.once('SIGTERM', () => stop('SIGTERM'))
+  process.once('SIGINT', () => stop('SIGINT'))
+  worker = await startBackgroundWorker({
+    location,
+    bootWorkspace: asWorkspaceId(workspace),
+    hostMachine: machine ? { id: asMachineId(machine) } : null,
+    secondWriter: storeIsSecondWriter(location, env),
+  })
+  if (stopping) {
+    await worker.close()
+    process.exit(0)
+  }
+  lifecycle?.ready()
+  return true
+}

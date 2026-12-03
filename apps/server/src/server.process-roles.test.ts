@@ -187,9 +187,10 @@ describe('server process roles', () => {
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => false))
   })
 
-  it('worker alone runs the janitor and the sweeps behind a loopback-only listener', async () => {
+  it('worker alone runs the janitor, the sweeps and the background jobs behind a loopback-only listener', async () => {
     const server = await boot(['worker'])
     await settled(server, 'worker.janitor')
+    await settled(server, 'worker.jobs')
     expect(await surfaces()).toEqual({ health: 200, api: 404, sync: 404, worker: 401 })
     // No public port: the listener is the janitor's private channel.
     expect(server.started()).toContain('listener.loopback')
@@ -200,9 +201,13 @@ describe('server process roles', () => {
       'worker.messaging',
       'worker.updateTargetRefresh',
       'worker.tempFileSweep',
+      // POD-7291: a worker-only process runs lane `worker` of the background jobs itself.
+      'worker.jobs',
     ]) {
       expect(server.started(), part).toContain(part)
     }
+    // ... and starts no background worker child.
+    expect(server.started()).not.toContain('worker.backgroundWorker')
     expectOnlyRoles(server, ['worker'])
     expect(janitorStarts).toBe(1)
     expect(server.localDaemonLink).toBeUndefined()

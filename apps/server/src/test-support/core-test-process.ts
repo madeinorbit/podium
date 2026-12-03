@@ -1,10 +1,14 @@
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import { setTimeout } from 'node:timers/promises'
+import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
 import { asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
+import { backgroundWorkerCommand } from '../background-worker'
 import type { FeedServing } from '../gateway/feed-serving'
+import { jobKinds } from '../modules/jobs/kinds'
+import { scheduleJob } from '../modules/jobs/schedule'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -15,6 +19,7 @@ import { machineSettingsRegistry } from '../modules/machine-settings'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import type { CoreMemberConnection, CoreTestCommand, CoreTestReply } from './core-test-cluster'
+import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import {
   defineTestSettings,
   TEST_MACHINE_SETTING,
@@ -30,6 +35,42 @@ addSink(createConsoleSink({ minLevel: 'info' }))
 if (process.env.PODIUM_CORE_TEST_MACHINE_SETTINGS === '1')
   defineTestSettings(machineSettingsRegistry)
 
+// The tests' background job kinds (POD-7291), as a feature defines its own before the boot.
+defineCoreTestJobKinds()
+
+// Where this Core runs lane `worker` of the background jobs (POD-7291). Unset: a worker-only
+// Core runs them itself and any other runs none, so a test that asks for no worker gets none.
+const backgroundWorkerMode = process.env.PODIUM_CORE_TEST_BACKGROUND_WORKER
+const stallMs = Number(process.env.PODIUM_CORE_TEST_WORKER_STALL_MS)
+const backgroundWorker =
+  backgroundWorkerMode === 'child'
+    ? {
+        // The production command, with this test's entry, which defines the test kinds first.
+        command: () => {
+          const command = backgroundWorkerCommand({
+            // Only its engine matters here: the child reads its store's location from the
+            // environment it inherits, as the parent did.
+            location: process.env.PODIUM_DATABASE_URL ?? 'podium.db',
+            workspaceId: SELF_HOSTED_WORKSPACE_ID,
+            hostMachine: null,
+          })
+          return {
+            ...command,
+            args: [
+              '--no-env-file',
+              '--conditions=@podium/source',
+              fileURLToPath(new URL('./core-test-worker-child.ts', import.meta.url)),
+            ],
+          }
+        },
+        ...(Number.isFinite(stallMs) && stallMs > 0 ? { stallMs } : {}),
+      }
+    : backgroundWorkerMode === 'inline' || backgroundWorkerMode === 'off'
+      ? backgroundWorkerMode
+      : process.env.PODIUM_SERVER_ROLES === undefined
+        ? ('off' as const)
+        : undefined
+
 // The one machine-command kind, in tests only (POD-7688): no production kind exists yet.
 defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).passthrough() })
 
@@ -42,6 +83,7 @@ const server = await startServer({
   mode: 'hosted',
   trustedProxyHops: 1,
   workspaceId: SELF_HOSTED_WORKSPACE_ID,
+  ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
 })
 const store = server.registry.sessionStore
 let dropWakeUps = false
@@ -304,6 +346,37 @@ process.on('message', (command: CoreTestCommand) => {
       } satisfies CoreTestReply),
   )
 })
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'job') return
+  const run = async (): Promise<unknown> => {
+    if (command.op === 'schedule') {
+      const kind = jobKinds.get(command.kind)
+      if (!kind) throw new Error(`unknown job kind ${command.kind}`)
+      return await scheduleJob(store.database, kind, {
+        workspaceId: store.workspaceId,
+        key: command.key,
+        payload: command.payload,
+        ...(command.delayMs === undefined ? {} : { due: { delayMs: command.delayMs } }),
+      })
+    }
+    if (command.op === 'row') {
+      return (await store.database.jobs.get(store.workspaceId, command.kind, command.key)) ?? null
+    }
+    if (command.op === 'marks') {
+      return (await store.database.jobs.ofKind('', TEST_MARK)).map((row) => row.key)
+    }
+    return server.jobs()
+  }
+  void run().then(
+    (value) => process.send?.({ type: 'jobDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'jobDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
 process.once('SIGTERM', () => {
   void server.close().then(
     () => process.exit(0),
@@ -334,7 +407,8 @@ if (process.env.PODIUM_CORE_TEST_SIGN_IN === '1') {
 // nor the routes that report them.
 const servesApi = server.roles.has('api')
 while (servesApi && server.syncWorker()?.state() !== 'running') await setTimeout(25)
-while (servesApi) {
+// The janitor runs with the `worker` role only.
+while (servesApi && server.roles.has('worker')) {
   const response = await fetch(`http://127.0.0.1:${server.port}/version`)
   const version = (await response.json()) as { components?: { janitor?: { state: string } } }
   if (version.components?.janitor?.state === 'running') break

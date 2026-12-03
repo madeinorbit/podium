@@ -26,6 +26,7 @@ import {
   hashPassword,
   readLegacyInstancePasswordHash,
 } from '@podium/runtime/auth-store'
+import type { ChildSupervisor } from '@podium/runtime/child-supervisor'
 import {
   assertAppUrlCompatible,
   loadConfig,
@@ -151,6 +152,7 @@ import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
+import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
 import { registerMaintenanceRoute } from './modules/maintenance/route'
@@ -333,6 +335,14 @@ export interface ServerHandle {
    * root and the rings live in the process, not in the store.
    */
   loopAccounting?: LoopAccountingHandle
+  /**
+   * This process's background jobs (POD-7291): the diagnostics of its runners, and its
+   * background worker child's state when it supervises one.
+   */
+  jobs(): {
+    readonly runners: readonly import('./modules/jobs/runner').JobRunnerDiagnostics[]
+    readonly backgroundWorker?: import('@podium/runtime/child-supervisor').SupervisedChildStatus
+  }
   close(): Promise<void>
 }
 
@@ -485,6 +495,10 @@ export function registerVersionRoute(
      * every self-hosted install.
      */
     appUrl?: () => string | undefined
+    /** The background worker child (POD-7291): absent when this process starts none. */
+    backgroundWorker?: () =>
+      | import('@podium/runtime/child-supervisor').SupervisedChildStatus
+      | undefined
     /** Janitor co-host status for DEGRADED projection [POD-2505]. */
     janitor?: () =>
       | {
@@ -567,8 +581,11 @@ export function registerVersionRoute(
     )
     const daemonConnected = deps.daemonConnected?.() === true
     const janitor = deps.janitor?.()
+    const backgroundWorker = deps.backgroundWorker?.()
     const components = {
       ...(janitor ? { janitor } : {}),
+      // Named as the operator reads it: "background worker", with its state and restarts.
+      ...(backgroundWorker ? { backgroundWorker } : {}),
       daemon: { state: daemonConnected ? ('connected' as const) : ('disconnected' as const) },
     }
     return c.json({
@@ -716,6 +733,22 @@ export async function startServer(
      * every server process hosts a janitor. Production callers must not set it.
      */
     janitorWorkerForTests?: import('./janitor-host').StartJanitorWorkerFn
+    /**
+     * Where this process's background jobs of lane `worker` run (POD-7291), when it holds the
+     * worker role. A process with no role list starts ONE background worker child (`child`);
+     * a worker-only process runs them inline; any other explicit role list runs none. Tests
+     * choose: `off` (the default under a test runner, so a unit test spawns no process),
+     * `inline`, `child`, or a child started by their own command.
+     */
+    backgroundWorker?:
+      | 'child'
+      | 'inline'
+      | 'off'
+      | {
+          readonly command: () => import('@podium/runtime/child-supervisor').ChildCommand
+          /** No heartbeat for this long restarts the child (`ChildSupervisor`'s default). */
+          readonly stallMs?: number
+        }
   } = {},
 ): Promise<ServerHandle> {
   // The process age here is what came before the server's own boot: the CLI,
@@ -729,6 +762,10 @@ export async function startServer(
   // asks `runs`, and names itself in `started` when it starts.
   const roles = resolveServerProcessRoles(opts.roles, process.env)
   const runs = { api: roles.has('api'), sync: roles.has('sync'), worker: roles.has('worker') }
+  // A process named by no role list runs everything, its background jobs in a child of its
+  // own (POD-7291); a list names exactly what this process runs.
+  const rolesNamed =
+    opts.roles !== undefined || (process.env.PODIUM_SERVER_ROLES ?? '').trim() !== ''
   const started = new Set<string>()
   // A promoted server's durable listen contract outranks the target daemon's
   // process environment; an explicit caller option still wins.
@@ -1794,6 +1831,11 @@ export async function startServer(
   let syncWorker: SyncWorkerClient | undefined
   let janitorHostClosing = false
   let janitorHostStarting: Promise<void> | undefined
+  // BACKGROUND JOBS (POD-7291): the runners of this process and its background worker child.
+  const jobRunners: JobRunner[] = []
+  let backgroundWorkerChild: ChildSupervisor | undefined
+  let jobsStarting: Promise<void> | undefined
+  let jobsClosing = false
   // RESOLVED ONCE, AT BOOT. This is a trust decision — which other origins may
   // make credentialed calls and open sockets — and re-reading it per request
   // would let it change under a socket that is already open. Empty on every
@@ -1839,6 +1881,7 @@ export async function startServer(
      */
     daemonConnected: () =>
       hostMachine === null || registry.modules.machines.onlineMachineIds().includes(hostMachine.id),
+    backgroundWorker: () => backgroundWorkerChild?.status(),
     janitor: () =>
       janitorHost
         ? {
@@ -2540,6 +2583,68 @@ export async function startServer(
 
     settled = true
     boundPort = server.port
+    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path like the janitor below. With
+    // the worker role: the kinds flagged `needsMachineLink` on this loop when it holds daemon
+    // links, and lane `worker` inline in a worker-only process or in ONE supervised child.
+    jobsStarting = (async () => {
+      if (rehearsal || recoveryOnly || !runs.worker || jobsClosing) return
+      const { jobKinds, JobRunner, jobPollMsFromEnvironment, loadServerJobKinds } = await import(
+        './modules/jobs'
+      )
+      const pollMs = jobPollMsFromEnvironment(process.env)
+      const jobPoll = pollMs === undefined ? {} : { pollMs }
+      await loadServerJobKinds()
+      if (jobsClosing) return
+      if (runs.sync && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
+        const runner = new JobRunner({ database, lane: 'machine-link', ...jobPoll })
+        jobRunners.push(runner)
+        runner.start()
+        started.add('worker.machineLinkJobs')
+      }
+      const workerOnly = !runs.api && !runs.sync
+      const placement =
+        opts.backgroundWorker ??
+        (workerOnly
+          ? 'inline'
+          : rolesNamed
+            ? 'off'
+            : process.env.VITEST !== undefined || process.env.NODE_ENV === 'test'
+              ? 'off'
+              : 'child')
+      if (placement === 'off') return
+      if (placement === 'inline') {
+        const runner = new JobRunner({ database, lane: 'worker', ...jobPoll })
+        jobRunners.push(runner)
+        runner.start()
+        started.add('worker.jobs')
+        return
+      }
+      const { ChildSupervisor } = await import('@podium/runtime/child-supervisor')
+      const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS } = await import(
+        './background-worker'
+      )
+      if (jobsClosing) return
+      backgroundWorkerChild = new ChildSupervisor({
+        name: 'background worker',
+        command:
+          placement === 'child'
+            ? () =>
+                backgroundWorkerCommand({
+                  location: databaseLocation,
+                  workspaceId: loadedWorkspaceId,
+                  hostMachine,
+                })
+            : placement.command,
+        stopGraceMs: BACKGROUND_WORKER_STOP_BOUND_MS + 3_000,
+        ...(placement !== 'child' && placement.stallMs !== undefined
+          ? { stallMs: placement.stallMs }
+          : {}),
+      })
+      started.add('worker.backgroundWorker')
+    })().catch((error) => {
+      log.warn('background jobs failed to start', { err: error })
+    })
+    void jobsStarting
     // EVERY server process owns a janitor worker thread (PDM-27) — dev,
     // self-hosted and cloud are the same composition, and there is no mode or
     // ordinary environment that turns it off. Rehearsal deliberately omits it.
@@ -3129,6 +3234,10 @@ export async function startServer(
         roles,
         started: () => started,
         ...(loopAccounting ? { loopAccounting } : {}),
+        jobs: () => ({
+          runners: jobRunners.map((runner) => runner.diagnostics()),
+          ...(backgroundWorkerChild ? { backgroundWorker: backgroundWorkerChild.status() } : {}),
+        }),
         // Deterministic fast shutdown (POD-611): terminate WS intake, persist
         // state unconditionally, THEN force-close lingering http sockets —
         // see closeServerFast for the full ordering rationale. Step order
@@ -3143,6 +3252,14 @@ export async function startServer(
               await ws?.close()
             },
             drainStore: async (persist) => {
+              // Background jobs first (POD-7291): the runners hand back what they hold and the
+              // child stops, while this store still takes their writes.
+              jobsClosing = true
+              await jobsStarting
+              await Promise.all([
+                ...jobRunners.map((runner) => runner.close()),
+                backgroundWorkerChild?.close(),
+              ])
               // A timer pass keeps its original executor context: awaiting it
               // inside persistence cannot grant it shutdown admission. Stop and
               // join it BEFORE store.close marks the scheduler as draining.

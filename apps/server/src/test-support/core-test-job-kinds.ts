@@ -1,0 +1,115 @@
+/**
+ * The job kinds of the core-process tests (POD-7291), defined in every Core and in every
+ * background worker child before they start, as a feature would define its own.
+ *
+ * - `test.job` records each run as a marker row (`test.mark`, key `<job key>|<pid>|<attempt>`),
+ *   in the same transaction as its finish. Its payload can make it compute (block its loop),
+ *   sleep (honouring the abort signal), or write a session row a device sees.
+ * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way.
+ */
+import { asMachineId, asSessionId, asUserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { z } from 'zod'
+import { defineJobKind, type JobRunContext } from '../modules/jobs/kinds'
+import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
+
+export const TEST_JOB = 'test.job'
+export const TEST_FLAGGED_JOB = 'test.flagged'
+export const TEST_MARK = 'test.mark'
+/** A test job's hold: short, so a takeover after a crash is quick to see. */
+export const TEST_JOB_HOLD_MS = 3_000
+
+export const TestJobPayload = z
+  .object({
+    /** Keep the loop busy this long before the write. */
+    computeMs: z.number().optional(),
+    /** Wait this long (ended early by the abort signal) before the write. */
+    sleepMs: z.number().optional(),
+    /** Write this session row (of the job's workspace) with the marker. */
+    session: z.object({ sessionId: z.string(), machineId: z.string() }).optional(),
+  })
+  .strict()
+export type TestJobPayload = z.infer<typeof TestJobPayload>
+
+async function run(ctx: JobRunContext<TestJobPayload>) {
+  const { computeMs, sleepMs, session } = ctx.payload
+  if (computeMs !== undefined) {
+    const until = performance.now() + computeMs
+    while (performance.now() < until) {
+      // Compute: the loop of this process does nothing else meanwhile.
+    }
+  }
+  if (sleepMs !== undefined) {
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(resolve, sleepMs)
+      ctx.signal.addEventListener('abort', () => {
+        clearTimeout(timer)
+        reject(ctx.signal.reason)
+      })
+    })
+  }
+  return await ctx.commit(async () => {
+    await ctx.database.jobs.schedule({
+      workspace: '',
+      kind: TEST_MARK,
+      key: `${ctx.key}|${process.pid}|${ctx.attempt}`,
+      lane: 'worker',
+      // Never due: a record, not work.
+      delayMs: 365 * 24 * 3_600_000,
+      payloadJson: null,
+    })
+    if (session !== undefined && ctx.store !== undefined) {
+      const owner = await ctx.store.users.earliestAdmin()
+      if (!owner) throw new Error('the workspace has no administrator')
+      await ctx.store.sessions.upsertSession(fixtureWriteScope(), {
+        id: asSessionId(session.sessionId),
+        ownerUserId: asUserId(owner.id),
+        agentKind: 'claude-code',
+        cwd: '/core-test',
+        title: 'Written by a background job',
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'exited',
+        exitCode: null,
+        durableLabel: `podium-${session.sessionId}`,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        lastOutputAt: null,
+        lastInputAt: null,
+        lastResumedAt: null,
+        archived: false,
+        workState: null,
+        machineId: asMachineId(session.machineId),
+      })
+    }
+  }, 'done')
+}
+
+let defined = false
+
+/** Define both kinds with the server's registry, once per process. */
+export function defineCoreTestJobKinds(): void {
+  if (defined) return
+  defined = true
+  defineJobKind({
+    kind: TEST_JOB,
+    payload: TestJobPayload,
+    maxItems: 1,
+    holdMs: TEST_JOB_HOLD_MS,
+    retry: { limit: 3, baseMs: 200 },
+    run,
+  })
+  // A test's flagged kind needs its allowlist line like any other.
+  ;(MACHINE_LINK_ALLOWLIST as Map<string, string>).set(TEST_FLAGGED_JOB, 'POD-7291')
+  defineJobKind({
+    kind: TEST_FLAGGED_JOB,
+    payload: TestJobPayload,
+    maxItems: 1,
+    holdMs: TEST_JOB_HOLD_MS,
+    needsMachineLink: { removedBy: 'POD-7291' },
+    run,
+  })
+}
