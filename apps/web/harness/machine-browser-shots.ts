@@ -64,7 +64,7 @@ try {
       page.on('pageerror', (error) => errors.push(error.message))
       await page.goto(`${base}&theme=${theme}`)
       await page.getByRole('heading', { name: /^Machines\b/ }).waitFor({ timeout: 60_000 })
-      await page.getByText('Studio', { exact: true }).first().click()
+      await page.getByRole('button', { name: /^Studio\b/ }).first().click()
       await page.getByText('Signed in to 4 sites').waitFor()
       await page.evaluate(() => document.fonts.ready)
       await page.screenshot({ path: join(out, `browser-row-${theme}.png`) })
