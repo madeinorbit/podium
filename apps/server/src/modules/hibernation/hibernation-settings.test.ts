@@ -4,7 +4,7 @@
  * case changes one thing the way people and agents change it and reads what reached the machine.
  * Runs on the lane's engine (SQLite by default, Postgres in `server-store-pg`).
  */
-import { asMutationId, firstAdminMemberId, type SessionId } from '@podium/model'
+import { asMutationId, asUserId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS, CAP_TOPICS_V1, topicKey } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
@@ -169,7 +169,7 @@ describe('the parking facts of a session', () => {
     )
   })
 
-  it('follow its issue: closed, reopened, deleted (acceptance 4, 6)', async () => {
+  it('follow its issue: closed by another member, reopened, deleted (acceptance 4, 6)', async () => {
     const w = await world()
     const issue = await w.reg.issues.crud.create(w.writer, {
       repoPath: '/r',
@@ -178,12 +178,31 @@ describe('the parking facts of a session', () => {
     })
     const id = await w.bound({ issueId: issue.id })
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
-    await w.reg.issues.crud.close(w.writer, issue.id)
+    // Another member's close stops only that member's sessions: this one runs on.
+    await w.reg.issues.crud.close(w.writer, issue.id, 'done', { caller: asUserId('u-another') })
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('closed'))
     await w.reg.issues.crud.update(w.writer, issue.id, { stage: 'backlog' } as never)
     await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
     // Deleting the issue deletes its sessions: their facts are dropped on the machine.
     await w.reg.modules.issueSessionLifecycle.deleteIssue(w.writer, issue.id)
+    await vi.waitFor(() =>
+      expect(w.settingFrames(HIBERNATION_SESSION_SETTING_KEY, id).at(-1)?.type).toBe(
+        'machineSettingDrop',
+      ),
+    )
+    expect(await w.store.parkingFacts.get(id)).toBeUndefined()
+  })
+
+  it('are gone once the session ended: its owner closed the issue and the close stopped it (acceptance 6)', async () => {
+    const w = await world()
+    const issue = await w.reg.issues.crud.create(w.writer, {
+      repoPath: '/r',
+      title: 'Facts end',
+      startNow: false,
+    })
+    const id = await w.bound({ issueId: issue.id })
+    await vi.waitFor(() => expect(w.factsOf(id)?.issue).toBe('open'))
+    await w.reg.issues.crud.close(w.writer, issue.id)
     await vi.waitFor(() =>
       expect(w.settingFrames(HIBERNATION_SESSION_SETTING_KEY, id).at(-1)?.type).toBe(
         'machineSettingDrop',

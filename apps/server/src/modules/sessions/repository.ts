@@ -871,9 +871,10 @@ export class SessionRepository {
           cwd: session.cwd,
         })
       }
-      if (persisted.status !== session.status || persisted.machineId !== session.machineId) {
-        this.ports.onStatusChanged?.(session.sessionId)
-      }
+      // Read before the install, fired after it: a listener with no span open runs at once and
+      // must read the new status from the live object.
+      const statusChanged =
+        persisted.status !== session.status || persisted.machineId !== session.machineId
       const preserved =
         raced !== undefined && raced.version > installedVersion ? raced.preserve : undefined
       this.trackLiveInstall(
@@ -884,6 +885,7 @@ export class SessionRepository {
       )
       session.installDurableState(persisted, preserved)
       this.commitDurableBaseline(session.sessionId, persisted)
+      if (statusChanged) this.ports.onStatusChanged?.(session.sessionId)
     })
     this.publishSessionProjection(changes)
     return changes

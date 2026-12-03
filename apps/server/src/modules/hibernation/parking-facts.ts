@@ -79,6 +79,9 @@ export class ParkingFacts {
   async refresh(sessionIds: Iterable<SessionId>): Promise<void> {
     for (const id of sessionIds) this.waiting.add(id)
     if (this.waiting.size === 0) return
+    // A session write's hooks fire around the install of its new fields on the live session (the
+    // routing one before it); one turn later the live session holds what the row holds.
+    await Promise.resolve()
     while (this.draining) await this.draining
     if (this.waiting.size === 0) return
     const batch = [...this.waiting]
