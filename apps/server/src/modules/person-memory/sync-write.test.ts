@@ -13,6 +13,7 @@ import {
 } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { seedRows } from '../../test-support/seed-rows'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
@@ -271,11 +272,19 @@ describe('podium memory on the entry point', () => {
   it("the person's memory switch, set as a preference, refuses an agent's write", async () => {
     const o = await makeOracle()
     const sessionId = await agent(o)
-    await o.call.preferences.setPreferences({ memory: { enabled: false } })
+    const owner = firstAdminMemberId()
+    const at = new Date().toISOString()
+    // A setting the test sets up, below the change log (spawn-credential.test.ts).
+    await seedRows(o.store, async () => {
+      await o.store.settings.userPreferences.set(owner, 'memory.enabled', false, at)
+    })
     const refused = await write(o, sessionId, { text: 'Lives in CET.' })
     expect(refused.outcome).toBe('rejected')
     expect(refused.refusal?.message).toMatch(/turned memory off/)
-    await o.call.preferences.setPreferences({ memory: { enabled: true } })
+    // A setting the test sets up, below the change log (spawn-credential.test.ts).
+    await seedRows(o.store, async () => {
+      await o.store.settings.userPreferences.set(owner, 'memory.enabled', true, at)
+    })
     expect((await write(o, sessionId, { text: 'Lives in CET.' })).outcome).toBe('applied')
   })
 
