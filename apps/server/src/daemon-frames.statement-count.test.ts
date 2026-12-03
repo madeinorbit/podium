@@ -608,7 +608,9 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // engines (795bd717b7 re-pinned the other frames, not this one).
     // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 29 -> 28.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 28 -> 27.
-    const counts = await expectConstantStatements(exit, 27)
+    // POD-7681: the exit drops the session's parking facts: one DELETE per trigger (the status
+    // change and the exit), and the drop's settings notice reads the session's machine: 27 -> 30.
+    const counts = await expectConstantStatements(exit, 30)
     expectGrantReads(counts, 0)
   })
 
