@@ -278,13 +278,13 @@
       "wire": {
         "type": "desktopHomeRequest",
         "requestId": "requestId",
-        "person": "person",
+        "person": "member-1",
         "op": "summary"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopHomeRequest\",\"requestId\":\"requestId\",\"person\":\"person\",\"op\":\"summary\"}"
+      "encoded": "{\"type\":\"desktopHomeRequest\",\"requestId\":\"requestId\",\"person\":\"member-1\",\"op\":\"summary\"}"
     },
     {
       "schema": "DesktopHomeRequestMessage",
@@ -292,13 +292,13 @@
       "wire": {
         "type": "desktopHomeRequest",
         "requestId": "requestId",
-        "person": "person",
+        "person": "member-1",
         "op": "summary"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopHomeRequest\",\"requestId\":\"requestId\",\"person\":\"person\",\"op\":\"summary\"}"
+      "encoded": "{\"type\":\"desktopHomeRequest\",\"requestId\":\"requestId\",\"person\":\"member-1\",\"op\":\"summary\"}"
     },
     {
       "schema": "DesktopHomeResultMessage",
@@ -431,22 +431,20 @@
     {
       "schema": "DesktopPerson",
       "variant": "minimal",
-      "wire": "",
+      "wire": "member-1",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "",
-      "parseError": "<root>: Invalid"
+      "encoded": "\"member-1\""
     },
     {
       "schema": "DesktopPerson",
       "variant": "full",
-      "wire": "",
+      "wire": "member-1",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "",
-      "parseError": "<root>: Invalid"
+      "encoded": "\"member-1\""
     },
     {
       "schema": "DesktopRequestMessage",
@@ -472,7 +470,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "status"
         }
@@ -480,7 +478,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"status\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"status\"}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -490,7 +488,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "start"
         }
@@ -498,7 +496,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"start\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"start\"}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -508,7 +506,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "stop"
         }
@@ -516,7 +514,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"stop\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"stop\"}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -526,7 +524,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "screenshot"
         }
@@ -534,7 +532,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"screenshot\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"screenshot\"}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -544,7 +542,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "click",
           "x": 5,
@@ -557,7 +555,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"click\",\"x\":5,\"y\":5,\"button\":\"right\",\"count\":3,\"modifiers\":\"action.modifiers\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"click\",\"x\":5,\"y\":5,\"button\":\"right\",\"count\":3,\"modifiers\":\"action.modifiers\"}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -567,7 +565,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "move",
           "x": 6,
@@ -577,7 +575,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"move\",\"x\":6,\"y\":6}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"move\",\"x\":6,\"y\":6}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -587,7 +585,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "drag",
           "fromX": 7,
@@ -600,7 +598,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"drag\",\"fromX\":7,\"fromY\":7,\"toX\":7,\"toY\":7,\"button\":\"right\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"drag\",\"fromX\":7,\"fromY\":7,\"toX\":7,\"toY\":7,\"button\":\"right\"}}"
     },
     {
       "schema": "DesktopRequestMessage",
@@ -610,7 +608,7 @@
         "requestId": "requestId",
         "sessionId": "sessionId",
         "cwd": "cwd",
-        "person": "person",
+        "person": "member-1",
         "action": {
           "kind": "type",
           "text": "action.text"
@@ -619,7 +617,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"person\",\"action\":{\"kind\":\"type\",\"text\":\"action.text\"}}"
+      "encoded": "{\"type\":\"desktopRequest\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\",\"person\":\"member-1\",\"action\":{\"kind\":\"type\",\"text\":\"action.text\"}}"
     },
     {
       "schema": "DesktopResultMessage",
@@ -731,22 +729,20 @@
     {
       "schema": "DesktopStreamPath",
       "variant": "minimal",
-      "wire": "",
+      "wire": "/api/status",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "",
-      "parseError": "<root>: Invalid desktop stream resource"
+      "encoded": "\"/api/status\""
     },
     {
       "schema": "DesktopStreamPath",
       "variant": "full",
-      "wire": "",
+      "wire": "/api/status",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "",
-      "parseError": "<root>: Invalid desktop stream resource"
+      "encoded": "\"/api/status\""
     },
     {
       "schema": "DesktopTopicPayload",
