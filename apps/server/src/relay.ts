@@ -2849,6 +2849,7 @@ export class SessionRegistry {
     this.gitRefWatchRefresh = new GitRefWatchRefresh({
       readDefaultBase: async () =>
         (await this.store.settings.getSettings()).gitWorkflow.defaultParentBranch,
+      invalidateRepos: async () => await this.store.repos.invalidateRegistry(),
       localRefresh: localRefreshOf(this.store),
       watch: gitRefWatch,
       connectedHere: () => machines.onlineMachineIds(),

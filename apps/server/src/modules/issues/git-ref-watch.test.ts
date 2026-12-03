@@ -103,6 +103,9 @@ it.each([5, 200])('measures a connected-machine recheck with %i live issues', as
     watch.landingBasesChanged([TEST_MACHINE_ID]),
   )
   expect(send).not.toHaveBeenCalled()
+  await h.store.repos.invalidateRegistry()
+  const cold = await countStatements(h.store, () => watch.landingBasesChanged([TEST_MACHINE_ID]))
+  expect(send).not.toHaveBeenCalled()
   await seedRows(h.store, () =>
     h.store.repos.setRepoDefaultParentBranch(TEST_MACHINE_ID, REPO, 'develop'),
   )
@@ -120,11 +123,12 @@ it.each([5, 200])('measures a connected-machine recheck with %i live issues', as
   const offline = await countStatements(h.store, () => watch.landingBasesChanged([]))
   expect(offline.statements).toBe(0)
   console.info(
-    `git watch recheck: issues=${size} unchanged=${unchanged.statements} changed=${changed.statements}`,
+    `git watch recheck: issues=${size} unchanged=${unchanged.statements} cold=${cold.statements} changed=${changed.statements}`,
   )
   // Both sizes share one repository: the existing per-repository reads do not grow with issues.
-  expect(unchanged.statements).toBeGreaterThan(0)
-  expect(changed.statements).toBeGreaterThan(unchanged.statements)
+  expect(unchanged.statements).toBe(6)
+  expect(cold.statements).toBe(8)
+  expect(changed.statements).toBe(14)
 })
 
 /**
@@ -592,7 +596,13 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
     let fail = false
     const gitStateProbe = vi.fn(async (): Promise<IssueGitState> => {
       if (fail) throw new Error('the machine could not read the git state')
-      return { updatedAt: 't', branch: 'issue/1', shared: false, dirtyFiles: 0, ahead: 3 }
+      return {
+        updatedAt: '2026-07-20T00:00:00.000Z',
+        branch: 'issue/1',
+        shared: false,
+        dirtyFiles: 0,
+        ahead: 3,
+      }
     })
     const h = await harness({ strict: true, gitStateProbe })
     const id = await h.create('one')

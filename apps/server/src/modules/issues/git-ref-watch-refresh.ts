@@ -17,6 +17,7 @@ export class GitRefWatchRefresh {
   constructor(
     private readonly deps: {
       readDefaultBase: () => Promise<string>
+      invalidateRepos: () => Promise<void>
       localRefresh: Pick<LocalRefreshFeed, 'on'>
       watch: Pick<GitRefWatch, 'landingBasesChanged'>
       connectedHere: () => Iterable<MachineId>
@@ -26,7 +27,12 @@ export class GitRefWatchRefresh {
   async start(): Promise<void> {
     let applied = await this.defaultBase()
     this.off.push(
-      this.deps.localRefresh.on(['issueProjection', 'repo'], () => this.recheck()),
+      this.deps.localRefresh.on(['issueProjection', 'repo'], async (change) => {
+        // The registry holds base branches too. SQLite sees foreign commits through
+        // data_version; Postgres needs this saved-record notification to drop that read.
+        if (change.kind === 'repo') await this.deps.invalidateRepos()
+        this.recheck()
+      }),
       this.deps.localRefresh.on(['instancePreferences'], async () => {
         const now = await this.defaultBase()
         if (now === applied) return

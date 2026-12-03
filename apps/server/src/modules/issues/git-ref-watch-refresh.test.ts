@@ -14,8 +14,10 @@ async function harness(run = vi.fn(async (_ids: Iterable<string>) => {})) {
   const listeners = new Map<LocalRefreshListener, readonly string[]>()
   let base = 'main'
   const machine = asMachineId('mac_connected_here')
+  const invalidateRepos = vi.fn(async () => {})
   const refresh = new GitRefWatchRefresh({
     readDefaultBase: async () => base,
+    invalidateRepos,
     connectedHere: () => [machine],
     watch: { landingBasesChanged: run },
     localRefresh: {
@@ -33,6 +35,7 @@ async function harness(run = vi.fn(async (_ids: Iterable<string>) => {})) {
     refresh,
     listeners,
     machine,
+    invalidateRepos,
     run,
     setBase: (value: string) => {
       base = value
@@ -65,6 +68,8 @@ it('keeps one trailing pass for 50 changes while a pass is running, without over
   const run = vi.fn(async (_ids: Iterable<string>) => await held)
   const h = await harness(run)
   await h.emit({ kind: 'repo', all: true })
+  expect(h.invalidateRepos).toHaveBeenCalledOnce()
+  expect(run).not.toHaveBeenCalled()
   await vi.advanceTimersByTimeAsync(GIT_WATCH_REFRESH_MS)
   for (let i = 0; i < 50; i++) await h.emit({ kind: 'issueProjection', ids: [`iss_${i}`] })
   await vi.advanceTimersByTimeAsync(GIT_WATCH_REFRESH_MS * 2)
