@@ -134,6 +134,38 @@ describe('Vault', () => {
     }
   })
 
+  it('refuses to seal after reset committed while its key reload is still pending', async () => {
+    const { vault, credential, store: s } = await setup()
+    const bound = { credentialId: credential.id, type: credential.type, version: 1 }
+    await vault.seal(bound, Buffer.from(CANARY))
+    let release = () => {}
+    let reading = () => {}
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const ready = new Promise<void>((resolve) => {
+      reading = resolve
+    })
+    const original = s.credentials.readVaultKey.bind(s.credentials)
+    const read = vi.spyOn(s.credentials, 'readVaultKey').mockImplementationOnce(async () => {
+      reading()
+      await blocked
+      return await original()
+    })
+    const reset = vault.reset()
+    try {
+      await ready
+      await expect(vault.seal(bound, Buffer.from('FAKE-during-reset'))).rejects.toBeInstanceOf(
+        VaultLockedError,
+      )
+    } finally {
+      release()
+      await reset
+      read.mockRestore()
+    }
+    expect(vault.state()).toBe('empty')
+  })
+
   describe('when the key file is gone', () => {
     async function lockedSetup() {
       const ready = await setup()

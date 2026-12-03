@@ -297,6 +297,8 @@ export class Vault implements VaultKeyCheck {
   async reset(): Promise<CredentialId[]> {
     const affected = await this.store.deleteVaultKeyAndSecrets(RESET_REASON)
     this.dataKey?.fill(0)
+    this.dataKey = null
+    this.dataKeyId = null
     await this.load()
     return affected
   }

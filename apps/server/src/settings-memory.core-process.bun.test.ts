@@ -67,7 +67,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           read,
           (now) =>
             now.networksChanged > before.networksChanged &&
-            now.conditions.includes(daemon.machineId),
+            now.conditions.slice(before.conditions.length).includes(daemon.machineId),
         )
         expect(
           await cluster.memoryRefresh(1, { op: 'linkKind', machineId: daemon.machineId }),
