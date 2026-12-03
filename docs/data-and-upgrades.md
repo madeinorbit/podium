@@ -234,6 +234,13 @@ To restore the path named by the update failure: stop Podium (`podium stop`), re
 `podium.db` with that snapshot, remove any stale `podium.db-wal` /
 `podium.db-shm`, and start the matching older binary version again.
 
+Files outside the database survive a restore. When 0.4.0 gives an attachment stored under
+a name with spaces or accents its encoded blob key, it adds that key as a hard link and
+keeps the original name, so 0.3.1 still serves the file from the restored database. Going
+back to 0.3.1 also means deleting `artifact-key-conversion.done` and
+`pending-upload-records.done` from the state directory: those markers would otherwise keep
+the next update from converting what 0.3.1 stored in between.
+
 ## Rehearse a candidate against real state
 
 From the candidate checkout, install its own dependencies with `bun run setup:worktree`, then:

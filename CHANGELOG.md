@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading from 0.3.1
+- **Going back to 0.3.1.** The update keeps your 0.3.1 database as `~/.podium/podium.db.backup-v<version>-<time>` and leaves attachment files where 0.3.1 looks for them. Everything you did on 0.4.0 is lost when you go back. To go back:
+  1. Stop Podium: `podium stop`.
+  2. Take the newest `~/.podium/podium.db.backup-v*` file from the update (not one ending in `.partial-…`) and, if the `sqlite3` tool is installed, check it: `sqlite3 <file> 'PRAGMA integrity_check'` must print `ok`.
+  3. Copy it over `~/.podium/podium.db`, then delete `~/.podium/podium.db-wal` and `~/.podium/podium.db-shm`.
+  4. Delete `~/.podium/artifact-key-conversion.done` and `~/.podium/pending-upload-records.done`, so a later update converts the attachments you add on 0.3.1.
+  5. Install 0.3.1 and start it.
+  6. Add your provider keys, the Linear key and the Telegram bot token again: the copy no longer holds them. Attachments you had not sent yet in a message box must be attached again.
+
 ## [0.4.0-edge.1] - 2026-12-03
 
 **Podium for teams: several people on one server, each with their own sessions, credentials and machines. Also new: Podium installs harnesses for you, and much less resource usage and faster starts.**
