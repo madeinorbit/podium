@@ -214,10 +214,12 @@ const IDENTITY_STATEMENTS = 27
 const ACTIVITY_STATEMENTS = 6
 
 /**
- * The last-active report of one session (POD-7678): the mechanism's statements and the session
- * row's write, as the activity report's.
+ * The last-active report of one session (POD-7678), measured on vega3: the mechanism's
+ * statements, the session row's write and, because the session record carries the time, its
+ * capture and publication (the projection's reads of the record's other sources). At most one
+ * per session per `SESSION_LAST_ACTIVE_MIN_GAP_MS`.
  */
-const LAST_ACTIVE_STATEMENTS = 6
+const LAST_ACTIVE_STATEMENTS = 17
 
 const pin = (
   name: string,
@@ -308,8 +310,9 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
           return f
         },
       },
-      // The mechanism's statements alone: the time is compared with the session in memory.
-      LAST_ACTIVE_STATEMENTS - 1,
+      // The session's read and the mechanism's bookkeeping alone: the time is compared with the
+      // session in memory and nothing is written.
+      3,
     )
   })
 
