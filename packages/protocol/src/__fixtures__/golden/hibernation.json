@@ -1,0 +1,86 @@
+{
+  "family": "hibernation",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "HibernationSessionFacts",
+      "variant": "minimal",
+      "wire": {
+        "issue": "closed",
+        "heldByDevice": true,
+        "wakeAt": null,
+        "childrenRunning": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issue\":\"closed\",\"heldByDevice\":true,\"wakeAt\":null,\"childrenRunning\":true}"
+    },
+    {
+      "schema": "HibernationSessionFacts",
+      "variant": "full",
+      "wire": {
+        "issue": "closed",
+        "heldByDevice": true,
+        "wakeAt": "wakeAt",
+        "childrenRunning": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issue\":\"closed\",\"heldByDevice\":true,\"wakeAt\":\"wakeAt\",\"childrenRunning\":true}"
+    },
+    {
+      "schema": "HibernationSettingValue",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {
+        "enabled": true,
+        "memoryPct": 80,
+        "loadPerCore": 1.5,
+        "maxIdleSessions": 8,
+        "idleMinutes": 30,
+        "idleShellMinutes": 60,
+        "backstopMinutes": 2880
+      },
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"enabled\":true,\"memoryPct\":80,\"loadPerCore\":1.5,\"maxIdleSessions\":8,\"idleMinutes\":30,\"idleShellMinutes\":60,\"backstopMinutes\":2880}"
+    },
+    {
+      "schema": "HibernationSettingValue",
+      "variant": "full",
+      "wire": {
+        "enabled": true,
+        "memoryPct": 50,
+        "loadPerCore": 1,
+        "maxIdleSessions": 1,
+        "idleMinutes": 1,
+        "idleShellMinutes": 1,
+        "backstopMinutes": 60
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"enabled\":true,\"memoryPct\":50,\"loadPerCore\":1,\"maxIdleSessions\":1,\"idleMinutes\":1,\"idleShellMinutes\":1,\"backstopMinutes\":60}"
+    },
+    {
+      "schema": "ParkReason",
+      "variant": "minimal",
+      "wire": "memory",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"memory\""
+    },
+    {
+      "schema": "ParkReason",
+      "variant": "full",
+      "wire": "memory",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"memory\""
+    }
+  ]
+}

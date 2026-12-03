@@ -25,6 +25,7 @@
  */
 import { AgentKind, Geometry, SessionIdField } from '@podium/model'
 import { z } from 'zod'
+import { ParkReason } from './hibernation'
 
 /** The daemon holds and reports its sessions: handshake and build-report capability. */
 export const CAP_MACHINE_SESSIONS_HELD_V1 = 'machine.sessions-held.v1' as const
@@ -42,8 +43,10 @@ export type MachineSessionsHeldRequestMessage = z.infer<typeof MachineSessionsHe
  * - `running`: the process runs and the daemon is bound to it.
  * - `recovering`: the daemon is picking it up again after its own restart, or waits for the
  *   session's credential before a recovery may start a process.
+ * - `parking`: the daemon decided to park or retire it (POD-7681) and is ending its process; its
+ *   `sessionEnded` report follows.
  */
-export const HELD_SESSION_STATES = ['starting', 'running', 'recovering'] as const
+export const HELD_SESSION_STATES = ['starting', 'running', 'recovering', 'parking'] as const
 export const HeldSessionState = z.enum(HELD_SESSION_STATES)
 export type HeldSessionState = z.infer<typeof HeldSessionState>
 
@@ -95,6 +98,24 @@ export const SessionEnd = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('start-failed'), message: z.string() }),
   /** Its recovery failed: nothing the daemon could attach to runs. */
   z.object({ kind: z.literal('recovery-failed'), reason: z.string() }),
+  /**
+   * The daemon parked it by its own decision (POD-7681): the process ended, the conversation is
+   * kept and the session can be woken. `detail` is the rule's own reason text, for the log.
+   */
+  z.object({
+    kind: z.literal('parked'),
+    because: ParkReason,
+    detail: z.string().max(200).optional(),
+  }),
+  /**
+   * The daemon retired it by its own decision (POD-7681): a shell nobody used ended, and its row
+   * goes. `detail` is the rule's own reason text, for the log.
+   */
+  z.object({
+    kind: z.literal('retired'),
+    because: ParkReason,
+    detail: z.string().max(200).optional(),
+  }),
 ])
 export type SessionEnd = z.infer<typeof SessionEnd>
 

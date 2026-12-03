@@ -47,6 +47,7 @@ import * as github from '../messages/github'
 import * as handoff from '../messages/handoff'
 import * as harness from '../messages/harness'
 import * as headless from '../messages/headless'
+import * as hibernation from '../messages/hibernation'
 import * as homes from '../messages/homes'
 import * as host from '../messages/host'
 import * as installs from '../messages/installs'
@@ -102,6 +103,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['github', github],
   // Git watching on the daemon (POD-7677): the setting value, the tip report and the probe query.
   ['git-watch', gitWatch],
+  // Hibernation decided on the daemon (POD-7681): the two setting values and the park reasons.
+  ['hibernation', hibernation],
   ['handoff', handoff],
   ['harness', harness],
   ['headless', headless],

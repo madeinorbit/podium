@@ -222,6 +222,32 @@
       "encoded": "{\"kind\":\"recovery-failed\",\"reason\":\"reason\"}"
     },
     {
+      "schema": "SessionEnd",
+      "variant": "full/arm3",
+      "wire": {
+        "kind": "parked",
+        "because": "backstop",
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"parked\",\"because\":\"backstop\",\"detail\":\"detail\"}"
+    },
+    {
+      "schema": "SessionEnd",
+      "variant": "full/arm4",
+      "wire": {
+        "kind": "retired",
+        "because": "shell-idle",
+        "detail": "detail"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"retired\",\"because\":\"shell-idle\",\"detail\":\"detail\"}"
+    },
+    {
       "schema": "SessionEndedReport",
       "variant": "minimal",
       "wire": {
@@ -283,6 +309,40 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":3,\"end\":{\"kind\":\"recovery-failed\",\"reason\":\"end.reason\"}}"
+    },
+    {
+      "schema": "SessionEndedReport",
+      "variant": "full/arm3",
+      "wire": {
+        "sessionId": "sessionId",
+        "observerGeneration": 4,
+        "end": {
+          "kind": "parked",
+          "because": "backstop",
+          "detail": "end.detail"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":4,\"end\":{\"kind\":\"parked\",\"because\":\"backstop\",\"detail\":\"end.detail\"}}"
+    },
+    {
+      "schema": "SessionEndedReport",
+      "variant": "full/arm4",
+      "wire": {
+        "sessionId": "sessionId",
+        "observerGeneration": 5,
+        "end": {
+          "kind": "retired",
+          "because": "shell-idle",
+          "detail": "end.detail"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":5,\"end\":{\"kind\":\"retired\",\"because\":\"shell-idle\",\"detail\":\"end.detail\"}}"
     }
   ]
 }
