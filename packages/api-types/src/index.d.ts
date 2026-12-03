@@ -542,12 +542,27 @@ declare const PodiumSettings: z.ZodObject<{
     }>>;
     /** The person's time zone, as their browser last reported it (POD-7719). */
     timeZone: z.ZodDefault<z.ZodString>;
+    /** The person's memory switch and section budget (POD-7746). */
+    memory: z.ZodDefault<z.ZodObject<{
+        enabled: z.ZodDefault<z.ZodBoolean>;
+        budgetTokens: z.ZodDefault<z.ZodNumber>;
+    }, "strip", z.ZodTypeAny, {
+        enabled: boolean;
+        budgetTokens: number;
+    }, {
+        enabled?: boolean | undefined;
+        budgetTokens?: number | undefined;
+    }>>;
 }, "strip", z.ZodTypeAny, {
     issues: {
         assistantEnabled: boolean;
     };
     concertmaster: {
         activityLabels: boolean;
+    };
+    memory: {
+        enabled: boolean;
+        budgetTokens: number;
     };
     roles: {
         superagent: {
@@ -649,6 +664,10 @@ declare const PodiumSettings: z.ZodObject<{
     } | undefined;
     concertmaster?: {
         activityLabels?: boolean | undefined;
+    } | undefined;
+    memory?: {
+        enabled?: boolean | undefined;
+        budgetTokens?: number | undefined;
     } | undefined;
     roles?: {
         superagent?: {
