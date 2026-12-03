@@ -57,6 +57,9 @@ const CREATED_AFTER_M1 = new Set([
   // (POD-7725).
   'machine_report_heads',
   'machine_reports_parked',
+  // Created already keyed by workspace: git watching on the daemon (POD-7677).
+  'git_watch_lists',
+  'git_ref_tips',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

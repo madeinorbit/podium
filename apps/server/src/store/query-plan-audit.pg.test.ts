@@ -118,6 +118,10 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['credential_secrets', 'Only the newest secret version of each person-configured credential.'],
   ['automations', 'Schedules people define by hand; a handful per person.'],
   ['machines', 'The fleet: one row per enrolled machine.'],
+  [
+    'git_watch_lists',
+    "One list of watched refs per machine of the workspace (POD-7677): the fleet's size.",
+  ],
   ['maintenance_commands', 'The maintenance ledger, held to a fixed size by pruneOldestCommands.'],
   ['repos', 'One row per repository checkout per machine.'],
   ['repo_prefixes', 'One row per repository.'],
