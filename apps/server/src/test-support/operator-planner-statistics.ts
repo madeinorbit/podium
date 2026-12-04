@@ -140,7 +140,6 @@ export const OPERATOR_PLANNER_STATISTICS: readonly (readonly [
   ['sessions', 'idx_sessions_issue', '6941 7'],
   ['sessions', 'idx_sessions_lifecycle_pending', '0 0'],
   ['sessions', 'idx_sessions_machine', '6941 167'],
-  ['sessions', 'idx_sessions_pending_activity', '0 0 0'],
   ['sessions', 'idx_sessions_ref_draft', '6941 4'],
   ['sessions', 'idx_sessions_ref_issue', '6112 2'],
   ['sessions', 'idx_sessions_refless_issue', '0 0'],
