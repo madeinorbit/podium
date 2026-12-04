@@ -3130,6 +3130,11 @@ type Output_credentials_login = Pick<{
     status: "exited" | "hibernated" | "live" | "starting";
     stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
     stoppedAt?: string | undefined;
+    stopping?: undefined | {
+        by?: string | undefined;
+        for: "credential" | "member";
+        when: "at-turn-end" | "now";
+    };
     title: string;
     transcriptAvailable?: boolean | undefined;
     upstreamStale?: boolean | undefined;
@@ -3362,6 +3367,11 @@ type Output_credentials_login = Pick<{
     status: "exited" | "hibernated" | "live" | "starting";
     stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
     stoppedAt?: string | undefined;
+    stopping?: undefined | {
+        by?: string | undefined;
+        for: "credential" | "member";
+        when: "at-turn-end" | "now";
+    };
     title: string;
     transcriptAvailable?: boolean | undefined;
     upstreamStale?: boolean | undefined;
@@ -5509,6 +5519,11 @@ type Output_issues_get = (null) | ({
         status: "exited" | "hibernated" | "live" | "starting";
         stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
         stoppedAt?: string | undefined;
+        stopping?: undefined | {
+            by?: string | undefined;
+            for: "credential" | "member";
+            when: "at-turn-end" | "now";
+        };
         title: string;
         transcriptAvailable?: boolean | undefined;
         upstreamStale?: boolean | undefined;
