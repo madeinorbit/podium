@@ -15,7 +15,7 @@
  */
 
 import { createLogger } from '@podium/logger'
-import { AgentKind, asUserId, type MachineId, type SessionId, type UserId } from '@podium/model'
+import { AgentKind, asUserId, type MachineId, type SessionId } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,

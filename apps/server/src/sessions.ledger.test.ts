@@ -8,7 +8,6 @@ import {
 import {
   asCapabilityRef,
   asDeviceId,
-  CLIENT_WIRE_VERSION,
   type MetadataChange,
   type ServerMessage,
 } from '@podium/protocol'
@@ -137,14 +136,10 @@ describe('session writes on the write-seam Ledger (#256)', () => {
   })
 
   async function deltaClient(registry: SessionRegistry): Promise<{ inbox: ServerMessage[] }> {
+    // Saved data arrives on the feed socket, not on `/client` (POD-7769).
     const inbox: ServerMessage[] = []
-    const id = attachTestClient(registry.clientGateway, (msg) => inbox.push(msg))
-    await registry.clientGateway.routeClientFrame(id, {
-      type: 'hello',
-      clientId: '',
-      wireVersion: CLIENT_WIRE_VERSION,
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-      // Admission requires the HTTP sync capability (6b22a3650).
+    // Admission requires the HTTP sync capability (6b22a3650).
+    relayFeed(registry).attach((msg) => inbox.push(msg), {
       caps: ['metadataDelta', 'sync.http.v1'],
     })
     await vi.waitFor(() => {
@@ -1193,14 +1188,7 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     caps: string[],
   ): Promise<{ inbox: ServerMessage[] }> {
     const inbox: ServerMessage[] = []
-    const id = attachTestClient(registry.clientGateway, (msg) => inbox.push(msg))
-    await registry.clientGateway.routeClientFrame(id, {
-      type: 'hello',
-      clientId: '',
-      wireVersion: CLIENT_WIRE_VERSION,
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: ['sync.http.v1', ...caps],
-    })
+    relayFeed(registry).attach((msg) => inbox.push(msg), { caps: ['sync.http.v1', ...caps] })
     await vi.waitFor(() => {
       expect(inbox.some((message) => message.type === 'feedResume')).toBe(true)
     })

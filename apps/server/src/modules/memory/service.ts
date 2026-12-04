@@ -7,7 +7,6 @@ import type {
   SessionId,
 } from '@podium/model'
 import { asSessionId } from '@podium/model'
-import type { MetadataChange } from '@podium/protocol'
 import type { LedgerCommitOp, LedgerCommitResult, LedgerWriter } from '@podium/sync'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import { transcriptRecordMapperFor } from '../../harness-manifest'

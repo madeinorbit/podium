@@ -1,13 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import { firstAdminMemberId } from '@podium/model'
-import {
-  CAP_SYNC_HTTP_V1,
-  CLIENT_WIRE_VERSION,
-  decodeBinaryEnvelope,
-  type ServerMessage,
-  SIGN_IN_ENDED_CLOSE,
-} from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, type ServerMessage, SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
 import { afterEach, describe, expect, test } from 'vitest'
 import { WebSocket } from 'ws'
 import {
