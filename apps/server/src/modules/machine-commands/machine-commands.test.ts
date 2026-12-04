@@ -411,6 +411,7 @@ describe('the hand-over', () => {
 
   it('sends a command created while the machine is online at once, through the wake-up', async () => {
     await mark(M1, 0)
+    clearFrames()
     await create('c1')
     await framesArrive(M1)
     expect(commandsSent(M1).map((c) => c.id)).toEqual(['c1'])
@@ -418,6 +419,13 @@ describe('the hand-over', () => {
 
   it('reads the nudge counters on a nudge, never on an ordinary write', async () => {
     await mark(M1, 0)
+    // Complete a real signal round trip before counting: Postgres's initial
+    // LISTEN also wakes nudges, and settled() waits for sends, not receipt.
+    clearFrames()
+    await create('ready')
+    await framesArrive(M1)
+    await result(M1, 'ready', 'succeeded')
+    clearFrames()
     const reads = vi.spyOn(h.store.machineNudges, 'ofMachines')
     // An ordinary synced write. Its wake-up reaches this process's log listeners...
     let logWakeUps = 0
