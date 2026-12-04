@@ -37,11 +37,7 @@ const crash: CrashReport = {
 
 /** A request carrying every header a real client/edge would attach, including
  *  the IP headers the relay must ignore. */
-const post = (
-  body: unknown,
-  headers: Record<string, string> = {},
-  path = '/v1/u',
-) =>
+const post = (body: unknown, headers: Record<string, string> = {}, path = '/v1/u') =>
   new Request(`https://pulse.meetpodium.com${path}`, {
     method: 'POST',
     headers: {
@@ -189,9 +185,9 @@ describe('method handling', () => {
   })
 })
 
-  it('does not treat the root path as a telemetry endpoint', async () => {
-    expect((await handleRequest(post(usage, {}, '/'), env)).status).toBe(404)
-  })
+it('does not treat the root path as a telemetry endpoint', async () => {
+  expect((await handleRequest(post(usage, {}, '/'), env)).status).toBe(404)
+})
 
 describe('path handling', () => {
   it('does not treat unrelated paths as telemetry endpoints', async () => {
@@ -216,5 +212,122 @@ describe('upstream failure', () => {
 describe('toPostHogEvent', () => {
   it('is a pure mapping — no clock, no randomness, no IO', () => {
     expect(toPostHogEvent(usage)).toEqual(toPostHogEvent(usage))
+  })
+})
+
+describe('the D1 call log', () => {
+  /** A fake D1 binding that keeps each bound row, and a context that keeps each waitUntil. */
+  const logged = () => {
+    const rows: unknown[][] = []
+    const sql: string[] = []
+    const pending: Promise<unknown>[] = []
+    const db = {
+      prepare: (text: string) => {
+        sql.push(text)
+        return {
+          bind: (...values: unknown[]) => ({
+            run: async () => {
+              rows.push(values)
+              return {}
+            },
+          }),
+        }
+      },
+    }
+    const ctx = { waitUntil: (p: Promise<unknown>) => void pending.push(p) }
+    return {
+      env: { ...env, TELEMETRY_LOG: db },
+      ctx,
+      rows,
+      sql,
+      settle: () => Promise.all(pending),
+    }
+  }
+
+  it('records a forwarded report with its labs and development mark, and no IP', async () => {
+    const log = logged()
+    const report = { ...usage, labs: ['podium-development'] }
+    const res = await handleRequest(post(report), log.env, log.ctx)
+    await log.settle()
+    expect(res.status).toBe(204)
+    expect(log.rows).toHaveLength(1)
+    const [receivedAt, ...rest] = log.rows[0] ?? []
+    expect(typeof receivedAt).toBe('string')
+    expect(rest).toEqual([
+      'forwarded',
+      204,
+      'usage',
+      usage.installId,
+      '1.4.2',
+      'linux',
+      'x64',
+      '["podium-development"]',
+      1,
+      JSON.stringify(report),
+    ])
+    expect(JSON.stringify(log.rows)).not.toContain('203.0.113.42')
+    expect(log.sql[0]).toContain('INSERT INTO telemetry_calls')
+  })
+
+  it('records a refused call by its outcome alone, never its body', async () => {
+    const log = logged()
+    await handleRequest(post({ ...usage, repo: 'secret-repo' }), log.env, log.ctx)
+    await handleRequest(post('{nope'), log.env, log.ctx)
+    await log.settle()
+    expect(log.rows.map((row) => row.slice(1, 3))).toEqual([
+      ['schema_rejected', 400],
+      ['invalid_json', 400],
+    ])
+    expect(JSON.stringify(log.rows)).not.toContain('secret-repo')
+    for (const row of log.rows) expect(row.slice(3)).toEqual(Array(8).fill(null))
+  })
+
+  it('records upstream trouble with the report, so nothing the client sent is lost from the log', async () => {
+    const log = logged()
+    fetchMock.mockResolvedValueOnce(new Response('no', { status: 500 }))
+    await handleRequest(post(crash), log.env, log.ctx)
+    await log.settle()
+    expect(log.rows[0]?.slice(1, 4)).toEqual(['upstream_rejected', 502, 'crash'])
+    // A report from a release before Labs flags were sent: no labs, no mark.
+    expect(log.rows[0]?.slice(8, 10)).toEqual([null, null])
+  })
+
+  it('a failing log write never changes the answer', async () => {
+    const failing = {
+      ...env,
+      TELEMETRY_LOG: {
+        prepare: () => ({
+          bind: () => ({
+            run: async () => {
+              throw new Error('d1 down')
+            },
+          }),
+        }),
+      },
+    }
+    const pending: Promise<unknown>[] = []
+    const res = await handleRequest(post(usage), failing, {
+      waitUntil: (p) => void pending.push(p),
+    })
+    await Promise.all(pending)
+    expect(res.status).toBe(204)
+  })
+
+  it('drops Labs ids this relay does not know instead of refusing the report', async () => {
+    const log = logged()
+    const res = await handleRequest(
+      post({ ...usage, labs: ['podium-development', 'flag-from-a-newer-release'] }),
+      log.env,
+      log.ctx,
+    )
+    await log.settle()
+    expect(res.status).toBe(204)
+    expect(forwarded()).toMatchObject({ properties: { labs: ['podium-development'] } })
+    expect(log.rows[0]?.[8]).toBe('["podium-development"]')
+  })
+
+  it('still refuses a labs field that is not a list of ids', async () => {
+    const res = await handleRequest(post({ ...usage, labs: 'podium-development' }), env)
+    expect(res.status).toBe(400)
   })
 })

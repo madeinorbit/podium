@@ -51,6 +51,7 @@ start_box() {
   docker run -d --name "$name" --hostname "$name" \
     --network "$NET" \
     --env PODIUM_UPDATE_FEED_POLLING=off \
+    --env PODIUM_DEVELOPMENT=1 \
     --privileged --cgroupns=host \
     --tmpfs /run --tmpfs /run/lock \
     -v /sys/fs/cgroup:/sys/fs/cgroup:rw \

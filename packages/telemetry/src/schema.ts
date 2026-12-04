@@ -82,6 +82,33 @@ export const TELEMETRY_FEATURES = ['issues'] as const
 export const TelemetryFeature = z.enum(TELEMETRY_FEATURES)
 export type TelemetryFeature = z.infer<typeof TelemetryFeature>
 
+/**
+ * The Labs flags (Settings → Labs) an install has ENABLED, by their stable ids.
+ * A closed enum like `features`: the ids are the protocol registry's
+ * (`FEATURES` in @podium/protocol), and `labs-drift.test.ts` fails when the two
+ * lists differ. Sent so reports from Podium's own development and test
+ * installs, which run with `podium-development` on, can be told apart from
+ * everyone else's. Only on/off per flag leaves the machine, never a setting.
+ */
+export const TELEMETRY_LABS_FLAGS = [
+  'workflows',
+  'automations',
+  'git-panel',
+  'messages-panel',
+  'command-palette',
+  'session-handoff',
+  'shipping',
+  'concertmaster',
+  'runtime-drivers',
+  'podium-development',
+  'shipwright',
+] as const
+export const TelemetryLabsFlag = z.enum(TELEMETRY_LABS_FLAGS)
+export type TelemetryLabsFlag = z.infer<typeof TelemetryLabsFlag>
+/** Enabled Labs flags, in registry order, each at most once. Optional so a report from a
+ *  release before this field still validates. */
+export const TelemetryLabs = z.array(TelemetryLabsFlag).max(TELEMETRY_LABS_FLAGS.length)
+
 /** Where the one-time GitHub star card appeared. The names match the website's
  *  `cta_location` values, so app and site numbers read the same. */
 export const TELEMETRY_STAR_SURFACES = ['finished_task', 'new_prompt'] as const
@@ -170,6 +197,7 @@ export const UsageReport = z
     machines: MachinesBucket,
     sessions: z.record(AgentKind, Count),
     features: z.record(TelemetryFeature, z.boolean()),
+    labs: TelemetryLabs.optional(),
     /** Absent unless the star card did something this window. A report without
      *  it passes a relay built before this field existed. */
     githubStar: z
@@ -210,6 +238,7 @@ export const CrashReport = z
     arch: TelemetryArch,
     errorType: ErrorType,
     frames: z.array(StackFrame).max(20),
+    labs: TelemetryLabs.optional(),
   })
   .strict()
 export type CrashReport = z.infer<typeof CrashReport>
@@ -263,6 +292,12 @@ export function normalizeVersion(version: string | undefined): string {
 }
 
 /** Fold an error constructor name to the closed enum (see {@link ErrorType}). */
+/** Keep only Labs flag ids this schema knows, once each, in registry order. */
+export function normalizeLabs(ids: Iterable<string>): TelemetryLabsFlag[] {
+  const on = new Set(ids)
+  return TELEMETRY_LABS_FLAGS.filter((id) => on.has(id))
+}
+
 export function normalizeErrorType(name: string | undefined): ErrorType {
   return ErrorType.safeParse(name).success ? (name as ErrorType) : 'Other'
 }

@@ -37,6 +37,7 @@ export const EXAMPLE_USAGE_REPORT: UsageReport = {
   machines: '2-5',
   sessions: { 'claude-code': 14, codex: 2 },
   features: { issues: true },
+  labs: [],
   githubStar: { shown: { finished_task: 1 }, clicked: {} },
 }
 
@@ -72,6 +73,7 @@ export const EXAMPLE_USAGE_REPORT_DISPLAY = [
   '  "machines":   "2-5",',
   '  "sessions":   { "claude-code": 14, "codex": 2 },',
   '  "features":   { "issues": true },',
+  '  "labs":       [],  // Labs flags you turned on',
   '  "githubStar": { "shown": { "finished_task": 1 }, "clicked": {} }',
   '}',
 ].join('\n')

@@ -2,14 +2,15 @@
   "name": "@podium/telemetry-relay",
   "version": "0.0.0",
   "private": true,
-  "description": "The Podium-operated telemetry relay: validate against the published schema, drop the source IP, forward to PostHog.",
+  "description": "The Podium-operated telemetry relay: validate against the published schema, drop the source IP, forward to PostHog, log the call in D1.",
   "license": "Apache-2.0",
   "type": "module",
   "main": "./src/index.ts",
   "scripts": {
     "typecheck": "bun ../../scripts/typecheck-project.ts",
     "test": "bun ../../scripts/validation-admission.ts focused --label @podium/telemetry-relay:test -- bun --bun ../../node_modules/vitest/vitest.mjs run --config vitest.config.ts --passWithNoTests",
-    "deploy": "wrangler deploy"
+    "migrate": "wrangler d1 migrations apply podium-telemetry --remote",
+    "deploy": "WRANGLER_BUILD_CONDITIONS=@podium/source,workerd,worker,browser,import wrangler deploy"
   },
   "dependencies": {
     "@podium/telemetry": "workspace:*",

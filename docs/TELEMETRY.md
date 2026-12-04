@@ -82,6 +82,7 @@ install shows up the day it happens; after that, one a day.
   "machines": "2-5",
   "sessions": { "claude-code": 14, "codex": 2 },
   "features": { "issues": true },
+  "labs": [],
   "githubStar": { "shown": { "finished_task": 1 }, "clicked": {} }
 }
 ```
@@ -95,8 +96,9 @@ install shows up the day it happens; after that, one a day.
 | `arch` | `x64` \| `arm64` \| `other` | |
 | `installAge` | `0d` \| `1-7d` \| `8-30d` \| `31-90d` \| `90d+` | **Bucketed.** The raw age never exists in the payload. |
 | `machines` | `1` \| `2-5` \| `6-20` \| `20+` | **Bucketed**, same reason. |
-| `sessions` | counts, keyed by harness | How many sessions you started, per agent kind (`claude-code`, `codex`, `grok`, `opencode`, `cursor`, `pi`, `shell`). Counts only. |
+| `sessions` | counts, keyed by harness | How many sessions you started, per agent kind (`claude-code`, `codex`, `grok`, `opencode`, `cursor`, `pi`, `antigravity`, `shell`). Counts only. |
 | `features` | booleans, keyed by feature | Whether you used `issues` — never what you used it on. |
+| `labs` | flag ids | The Settings → Labs flags that are on, by id: `workflows`, `automations`, `git-panel`, `messages-panel`, `command-palette`, `session-handoff`, `shipping`, `concertmaster`, `runtime-drivers`, `podium-development`, `shipwright`. Only whether each is on — never a setting. It lets reports from Podium's own development and test installs, which have `podium-development` on, be told apart from everyone else's. |
 | `githubStar` | counts, keyed by surface | Only in a report where the star card did something. `shown` and `clicked`, each keyed by `finished_task` or `new_prompt`. Whether you actually starred is not known and not sent. |
 
 ### `crash` — rate-limited, one per distinct crash
@@ -109,6 +111,7 @@ install shows up the day it happens; after that, one a day.
   "os": "linux",
   "arch": "x64",
   "errorType": "TypeError",
+  "labs": [],
   "frames": [
     { "file": "apps/server/src/router.ts", "line": 412, "fn": "handleSession" },
     { "file": "packages/runtime/src/config.ts", "line": 187, "fn": "saveConfig" }
@@ -119,6 +122,7 @@ install shows up the day it happens; after that, one a day.
 | Field | Type | Notes |
 | --- | --- | --- |
 | `errorType` | a fixed list | `Error`, `TypeError`, `RangeError`, `ReferenceError`, `SyntaxError`, `EvalError`, `URIError`, `AggregateError`, or `Other`. A custom error class reports as `Other` — class names never leave your machine. |
+| `labs` | flag ids | The same list as in the usage report, read when the crash happened. |
 | `frames` | up to 20 | `file` is always a path **inside the Podium source tree**; `line` a number; `fn` an identifier, omitted when there isn't one. |
 
 Two things this tier does *not* do:
@@ -148,14 +152,18 @@ adds one. If a field isn't in the tables above, it cannot be sent.
 ## Where it goes
 
 ```
-your machine  ──POST──▶  pulse.meetpodium.com/v1/u  ──▶  PostHog Cloud
+your machine  ──POST──▶  pulse.podium.do/v1/u  ──▶  PostHog Cloud
                          (Podium-operated relay:
-                          validate → drop your IP → forward)
+                          validate → drop your IP → forward → log)
 ```
 
-The relay's job is three steps: validate the body against the published schema (reject anything
-else), **drop the source IP** (never logged, never forwarded), and forward to PostHog with a
-server-side key. It stores nothing.
+The relay's job is four steps: validate the body against the published schema (reject anything
+else), **drop the source IP** (never logged, never forwarded), forward to PostHog with a
+server-side key, and record the call in a database Podium runs on Cloudflare (D1). That record
+holds when the call arrived, what became of it, and the validated report: exactly the fields
+above. It holds no IP address and no request headers, and a body the relay refused is recorded
+only as refused, never stored. Podium keeps it so we have our own copy of what was sent,
+independent of the analytics vendor.
 
 **The vendor is PostHog Cloud**, and we name it here because an undisclosed data processor being
 *discovered* is how these things become scandals. The relay exists so that this stays our

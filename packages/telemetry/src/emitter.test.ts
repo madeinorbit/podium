@@ -27,7 +27,7 @@ afterEach(() => {
 
 /** A harness whose config is a mutable object — the point being that the
  *  emitter re-reads it, so a test can flip consent mid-run like a user would. */
-function harness(initial: PodiumConfig = {}) {
+function harness(initial: PodiumConfig = {}, labs?: () => readonly string[]) {
   let config: PodiumConfig = initial
   const posted: unknown[] = []
   let response: Response = new Response('', { status: 200 })
@@ -47,6 +47,7 @@ function harness(initial: PodiumConfig = {}) {
     fetch: fetchMock as unknown as typeof globalThis.fetch,
     platform: 'linux',
     arch: 'x64',
+    ...(labs ? { labs } : {}),
   })
   return {
     emitter,
@@ -526,6 +527,34 @@ describe('the GitHub star counters', () => {
     for (let i = 0; i < 1_001; i++) emitter.recordGithubStar('clicked', 'new_prompt')
     const report = emitter.buildUsageReport()
     expect(report?.githubStar?.clicked.new_prompt).toBe(1_000)
+    expect(UsageReport.safeParse(report).success).toBe(true)
+  })
+})
+
+describe('Labs flags', () => {
+  it('sends the enabled Labs flags on usage and crash reports, dropping unknown ids', async () => {
+    const h = harness(onBoth, () => ['podium-development', 'not-a-flag', 'workflows'])
+    const err = new TypeError('x')
+    err.stack = ['TypeError: x', `    at run (${INSTALL}/apps/server/src/router.ts:9:1)`].join('\n')
+    h.emitter.recordCrash(err)
+    await h.emitter.flush()
+    expect(h.posted).toHaveLength(2)
+    for (const report of h.posted) {
+      expect(report).toMatchObject({ labs: ['workflows', 'podium-development'] })
+    }
+  })
+
+  it('sends an empty list when no flag is on, and no field when the host does not say', () => {
+    expect(harness(onUsage, () => []).emitter.buildUsageReport()?.labs).toEqual([])
+    expect(harness(onUsage).emitter.buildUsageReport()).not.toHaveProperty('labs')
+  })
+
+  it('a failing Labs read costs the field, not the report', () => {
+    const report = harness(onUsage, () => {
+      throw new Error('settings unavailable')
+    }).emitter.buildUsageReport()
+    expect(report).toBeDefined()
+    expect(report).not.toHaveProperty('labs')
     expect(UsageReport.safeParse(report).success).toBe(true)
   })
 })

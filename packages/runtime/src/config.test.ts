@@ -274,16 +274,28 @@ describe('layered resolvers (#251): env → config.json → default', () => {
     ).toBe('stable')
     expect(resolveUpdateChannel({}, {})).toBe('stable')
   })
-  it('resolveFeatureOverrides: config.features only (no env layer)', () => {
-    expect(resolveFeatureOverrides({})).toEqual({})
-    expect(resolveFeatureOverrides({ features: { 'sample-experiment': true } })).toEqual({
+  it('resolveFeatureOverrides: config.features, plus only the PODIUM_DEVELOPMENT env switch', () => {
+    expect(resolveFeatureOverrides({}, {})).toEqual({})
+    expect(resolveFeatureOverrides({ features: { 'sample-experiment': true } }, {})).toEqual({
       'sample-experiment': true,
     })
+    expect(resolveFeatureOverrides({ features: { a: true, b: false } }, {})).toEqual({
+      a: true,
+      b: false,
+    })
+    // No general env layer: an arbitrary flag cannot be set from the environment.
+    expect(resolveFeatureOverrides({}, { PODIUM_FEATURES: 'workflows' })).toEqual({})
+    expect(resolveFeatureOverrides({}, { PODIUM_DEVELOPMENT: '1' })).toEqual({
+      'podium-development': true,
+    })
+    // The env switch wins over the file, both ways.
     expect(
-      resolveFeatureOverrides({
-        features: { a: true, b: false },
-      }),
-    ).toEqual({ a: true, b: false })
+      resolveFeatureOverrides(
+        { features: { 'podium-development': true, a: true } },
+        { PODIUM_DEVELOPMENT: 'off' },
+      ),
+    ).toEqual({ 'podium-development': false, a: true })
+    expect(resolveFeatureOverrides({}, { PODIUM_DEVELOPMENT: 'maybe' })).toEqual({})
   })
   it('PodiumConfig accepts features record and round-trips via save/load', () => {
     saveConfig({ mode: 'server', features: { 'sample-experiment': true, other: false } })

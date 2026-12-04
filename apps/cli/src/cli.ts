@@ -1169,7 +1169,7 @@ export async function resolveCliFeatures(
         .map((flag) => flag.id as FeatureId),
     )
   } catch {
-    const overrides = resolveFeatureOverrides(config)
+    const overrides = resolveFeatureOverrides(config, env)
     const selectedChannel = resolveUpdateChannel(config, env)
     const channel = selectedChannel === 'stable' ? 'stable' : 'edge'
     const version = env.PODIUM_APP_VERSION ?? process.env.PODIUM_APP_VERSION ?? 'dev'

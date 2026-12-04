@@ -413,9 +413,10 @@ export const PodiumConfig = z.object({
   /**
    * Operator feature-flag overrides. Keys are stable feature ids
    * from the protocol registry (`FEATURES`); values force enable/disable and
-   * lock the Experimental UI toggle. Config-file only — there is deliberately
-   * no `PODIUM_FEATURES` env layer (hidden flags are enableable only via this
-   * file, except in development mode where they are listed).
+   * lock the Experimental UI toggle. There is deliberately no general
+   * `PODIUM_FEATURES` env layer (hidden flags are enableable only via this
+   * file, except in development mode where they are listed); the one env
+   * switch is `PODIUM_DEVELOPMENT` (see `resolveFeatureOverrides`).
    */
   features: z.record(z.string(), z.boolean()).optional(),
   /**
@@ -1443,16 +1444,32 @@ export function resolveEffectiveSampleUs(env: EnvSource = process.env): {
     : { us: JSC_DEFAULT_SAMPLE_US, stated: false }
 }
 
+/** Env switch for the `podium-development` Labs flag on test and development
+ *  instances; see {@link resolveFeatureOverrides}. */
+export const PODIUM_DEVELOPMENT_ENV = 'PODIUM_DEVELOPMENT'
+
 /**
- * Operator feature-flag overrides from config.json.
- * Config-file only — deliberately no env layer (`PODIUM_FEATURES`). Hidden flags
- * are enableable only via this file (except in development mode, where they are
- * listed in Experimental). Returns `{}` when absent.
+ * Operator feature-flag overrides: config.json `features`, plus one env switch.
+ * There is deliberately no general env layer (`PODIUM_FEATURES`): hidden flags
+ * are enableable only via the file (except in development mode, where they are
+ * listed in Experimental).
+ *
+ * The one exception is `PODIUM_DEVELOPMENT=1` (or `0`), which forces Labs →
+ * Podium development on (or off) above the file. Test and development
+ * instances set it so their telemetry reports can be told apart from real
+ * installs; an environment variable is the one setting a VM, lab box or
+ * throwaway instance can carry without editing its config first. Returns `{}`
+ * when neither is set.
  */
 export function resolveFeatureOverrides(
   config: PodiumConfig = loadConfig(),
+  env: EnvSource = process.env,
 ): Record<string, boolean> {
-  return config.features ?? {}
+  const overrides = { ...(config.features ?? {}) }
+  const raw = env[PODIUM_DEVELOPMENT_ENV]?.trim().toLowerCase()
+  if (raw === '1' || raw === 'true' || raw === 'on') overrides['podium-development'] = true
+  else if (raw === '0' || raw === 'false' || raw === 'off') overrides['podium-development'] = false
+  return overrides
 }
 
 /** Self-update feed override: PODIUM_UPDATE_FEED → config.updateFeed → undefined
