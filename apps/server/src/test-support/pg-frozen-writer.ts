@@ -3,13 +3,12 @@
  *
  * Opens the Postgres driver on PG_FROZEN_WRITER_URL with one connection and a write
  * budget of PG_FROZEN_WRITER_BUDGET_MS, and starts a write transaction in workspace
- * `ws_a` that inserts `frozen-1`. With the transaction open it asks the pool for a
- * second lease, which queues behind it, and prints `{"holding":<backend pid>}`. The
- * test then stops this process (SIGSTOP), lets Postgres cut the transaction, resumes
- * it and writes a line to stdin. On that line the body waits for the queued lease
- * (postgres.js reconnects the closed connection for it), then inserts `frozen-2` and
- * returns. Prints `{"outcome":…}`: how the transaction ended, and whether the queued
- * lease could read.
+ * `ws_a` that inserts `frozen-1` and prints `{"holding":<backend pid>}`. The test then
+ * stops this process (SIGSTOP), lets Postgres cut the transaction, resumes it and writes
+ * a line to stdin. On that line the body lets the closed socket be noticed, opens a
+ * second lease (postgres.js reconnects the same pooled connection for it, the one the
+ * transaction's handle still points at), then inserts `frozen-2` and returns. Prints
+ * `{"outcome":…}`: how the transaction ended, and whether the second lease could read.
  */
 import { asWorkspaceId } from '@podium/model'
 import type { QueryClient } from '../store/executor/driver'
@@ -33,8 +32,6 @@ const driver = createPgStoreDriver({
   writeSlots: 1,
   readConcurrency: 0,
   writeBudgetMs: budgetMs,
-  // The queued lease must still be waiting when the process resumes.
-  acquireTimeoutMs: 120_000,
 })
 const executor = createStoreExecutor<QueryClient>({ driver, startOpen: true })
 let queued: ReturnType<typeof driver.open> | undefined
@@ -47,9 +44,11 @@ try {
       const [backend] = (await tx.drizzle.all('SELECT pg_backend_pid() AS pid')) as {
         pid: number
       }[]
-      queued = driver.open('read')
       say({ holding: backend?.pid })
       await resumed
+      // The socket's close and the stdin line arrive together; let the close be handled.
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      queued = driver.open('read')
       await queued
       await tx.drizzle.run('INSERT INTO notes (id, body) VALUES ($1, $2)', 'frozen-2', 'f')
     },

@@ -850,7 +850,7 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
             error: 'PgConnectionLostError',
             code: 'CONNECTION_CLOSED',
           },
-          // The lease that queued behind it got the reconnected connection and reads.
+          // The lease opened after the resume got the reconnected connection and reads.
           queuedRead: [{ one: 1 }],
         })
         // Neither of the frozen transaction's rows: not the one Postgres rolled back, nor
