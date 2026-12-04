@@ -10,7 +10,7 @@
  *
  * WHAT THIS OWNS, and what it deliberately does not:
  *
- *  - It owns `lastWakeAt`, `wakeCooldownTimers` and `spawnCount` outright. No
+ *  - It owns `wakeCooldownTimers` and `spawnCount` outright. No
  *    other module holds a reference to any of them; the timers in particular
  *    never leave, which is why {@link DeliveryBrakes.dispose} can promise the
  *    process is clear of them.
@@ -40,7 +40,7 @@ export const SPAWN_BUDGET_PER_DAY = 10
  * signature here cannot drift from the repository it stands for.
  */
 export interface DeliveryBrakeDeps {
-  messages: Pick<MessagesRepository, 'getWakeCooldown' | 'getWakeCooldowns' | 'recordWakeCooldown'>
+  messages: Pick<MessagesRepository, 'getWakeCooldown' | 'getWakeCooldowns' | 'claimWakeCooldown'>
   events: Pick<EventsRepository, 'listSpawnEventsOfDay'>
   now(): string
   /** A cooldown expired: these targets were waiting on it and may be retried
@@ -49,9 +49,6 @@ export interface DeliveryBrakeDeps {
 }
 
 export class DeliveryBrakes {
-  /** Last wake timestamp per sender+resolved-target brake key. This is a
-   * write-through cache over message_wake_cooldowns; cold reads are keyed. */
-  private readonly lastWakeAt = new Map<string, number>()
   /** One restart-recoverable wake-cooldown timer per sender+target brake key. */
   private readonly wakeCooldownTimers = new Map<
     string,
@@ -73,41 +70,33 @@ export class DeliveryBrakes {
 
   // ---- brake 1: wake cooldown ----------------------------------------------
 
-  /** True while this key's last wake is inside the cooldown window. Cold reads
-   *  fall through to the durable row, so a restart does not reopen the brake. */
-  async isWakeHot(key: string): Promise<boolean> {
-    const cutoff = this.nowMs() - WAKE_COOLDOWN_MS
-    const last = this.lastWakeAt.get(key)
-    if (last !== undefined) return last > cutoff
-    const attemptedAt = await this.deps.messages.getWakeCooldown(key)
-    const parsed = attemptedAt ? Date.parse(attemptedAt) : 0
-    const derived = Number.isFinite(parsed) ? parsed : 0
-    this.lastWakeAt.set(key, derived)
-    return derived > cutoff
+  /** Read the row unless this delivery pass already read it in its batch. */
+  async isWakeHot(key: string, primed?: ReadonlyMap<string, number>): Promise<boolean> {
+    const last = primed
+      ? (primed.get(key) ?? 0)
+      : Date.parse((await this.deps.messages.getWakeCooldown(key)) ?? '')
+    return last > this.nowMs() - WAKE_COOLDOWN_MS
   }
 
-  /** Answer the cold read of every key {@link isWakeHot} has not seen, in one
-   *  read, so a delivery pass over many wake rows does not read them one by
-   *  one [POD-6174]. */
-  async primeWakeCooldowns(keys: Iterable<string>): Promise<void> {
-    const cold = [...new Set(keys)].filter((key) => !this.lastWakeAt.has(key))
-    if (cold.length === 0) return
-    const found = await this.deps.messages.getWakeCooldowns(cold)
-    for (const key of cold) {
-      // A concurrent recordWake while the read was out is newer than the row.
-      if (this.lastWakeAt.has(key)) continue
+  /** One snapshot, owned by ONE delivery pass, never by this brake. Reading
+   *  the whole batch keeps cooldown checks bounded [POD-6174]; the guarded
+   *  write still decides a wake if another process writes after this read. */
+  async primeWakeCooldowns(keys: Iterable<string>): Promise<Map<string, number>> {
+    const unique = [...new Set(keys)]
+    const found = await this.deps.messages.getWakeCooldowns(unique)
+    const primed = new Map<string, number>()
+    for (const key of unique) {
       const parsed = Date.parse(found.get(key) ?? '')
-      this.lastWakeAt.set(key, Number.isFinite(parsed) ? parsed : 0)
+      primed.set(key, Number.isFinite(parsed) ? parsed : 0)
     }
+    return primed
   }
 
   /** Arm one timer for every queued target sharing a sender+issue cooldown key.
-   *  The deadline comes from lastWakeAt, whose cold-path value is reconstructed
-   *  from durable message rows, so reconcileQueued() restores this after restart. */
-  scheduleWakeRetry(key: string, target: DeliveryTarget): void {
-    const last = this.lastWakeAt.get(key)
-    if (last === undefined) return
-    const deadline = last + WAKE_COOLDOWN_MS
+   *  The caller passes the durable row's time, so reconcileQueued() restores
+   *  the same deadline after restart. */
+  scheduleWakeRetry(key: string, target: DeliveryTarget, attemptedAt: number): void {
+    const deadline = attemptedAt + WAKE_COOLDOWN_MS
     const existing = this.wakeCooldownTimers.get(key)
     if (existing && existing.deadline === deadline) {
       existing.targets.set(deliveryTargetKey(target), target)
@@ -129,13 +118,12 @@ export class DeliveryBrakes {
     this.wakeCooldownTimers.set(key, { deadline, timer, targets })
   }
 
-  /** Durable write happens before queueText/spawn, so a crash or transport
-   * failure cannot erase the cooldown attempt. */
-  async recordWake(key: string): Promise<void> {
+  /** Only the caller whose guarded write commits may queueText/spawn. The
+   *  attempt remains charged if that later wake fails, as before. */
+  async claimWake(key: string): Promise<boolean> {
     const attemptedAt = this.deps.now()
-    await this.deps.messages.recordWakeCooldown(key, attemptedAt)
-    const parsed = Date.parse(attemptedAt)
-    this.lastWakeAt.set(key, Number.isFinite(parsed) ? parsed : this.nowMs())
+    const cutoff = new Date(Date.parse(attemptedAt) - WAKE_COOLDOWN_MS).toISOString()
+    return await this.deps.messages.claimWakeCooldown(key, attemptedAt, cutoff)
   }
 
   // ---- brake 2: spawn budget -----------------------------------------------

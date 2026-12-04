@@ -13,6 +13,7 @@ import type { SessionStore } from '../store'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import type { MessageRow } from '../store/types'
 import { seedMessage } from './seed-message'
+import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {
@@ -129,6 +130,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
   ...MESSAGE_HOP_SCENARIOS,
+  ...MESSAGE_WAKE_COOLDOWN_SCENARIOS,
   /**
    * SETTLED ONCE (POD-7911, design POD-7834 D4): the daemon reports the row failed (never typed)
    * to two processes at once. One claims the row and writes the owner's notice; the other finds

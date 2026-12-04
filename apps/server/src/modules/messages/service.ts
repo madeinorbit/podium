@@ -863,16 +863,21 @@ export class MessageDeliveryService {
               message.toKind === 'issue' && message.toId ? [message.toId] : [],
             ),
           )
-          // The cooldown key of every wake row, with the brake's cold reads
-          // answered in one read [POD-6174].
-          const wakeKeys = await this.wakeKeysOf(messages)
+          // The keys and cooldown snapshot live only for this pass [POD-6174].
+          const { keys: wakeKeys, cooldowns } = await this.wakeKeysOf(messages)
           const members = new PassIssueMembers()
           // A row the cooldown held back had its retry armed by the check itself;
           // only the attempted ones are read back afterwards.
           const attempted: MessageRow[] = []
           for (const message of messages) {
             try {
-              if (!(await this.prepareQueuedAttemptSafely(message, wakeKeys.get(message.id))))
+              if (
+                !(await this.prepareQueuedAttemptSafely(
+                  message,
+                  wakeKeys.get(message.id),
+                  cooldowns,
+                ))
+              )
                 continue
               attempted.push(message)
               await this.attemptDelivery(this.deps.writers.delivery, message, {
@@ -888,15 +893,16 @@ export class MessageDeliveryService {
     }
   }
 
-  /** The cooldown key of each row {@link prepareQueuedAttempt} checks, keyed by
-   *  message id, after priming the brake with all of them in one read. */
-  private async wakeKeysOf(messages: readonly MessageRow[]): Promise<Map<string, string>> {
+  /** The keys and one batched snapshot for this pass's checks and retry times. */
+  private async wakeKeysOf(messages: readonly MessageRow[]): Promise<{
+    keys: Map<string, string>
+    cooldowns: Map<string, number>
+  }> {
     const keys = new Map<string, string>()
     for (const message of messages.filter(passChecksWakeCooldown)) {
       keys.set(message.id, await this.wakeKeyOfRow(message))
     }
-    await this.brakes.primeWakeCooldowns(keys.values())
-    return keys
+    return { keys, cooldowns: await this.brakes.primeWakeCooldowns(keys.values()) }
   }
 
   /** Begin a bounded startup walk. The session→issue before-state is this
@@ -950,9 +956,10 @@ export class MessageDeliveryService {
   private async prepareQueuedAttemptSafely(
     message: MessageRow,
     wakeKey?: string,
+    cooldowns?: ReadonlyMap<string, number>,
   ): Promise<boolean> {
     try {
-      return await this.prepareQueuedAttempt(message, wakeKey)
+      return await this.prepareQueuedAttempt(message, wakeKey, cooldowns)
     } catch (error) {
       this.scheduler.recordTriggerFailure(`prepare message ${message.id}`, error)
       return false
@@ -1751,7 +1758,7 @@ export class MessageDeliveryService {
       // `wait`, so fyi (and other wait mail) is HELD for the coordinator's next
       // turn — the parked branch below returns queued without queueText/trySpawn.
       // That is deliberate: every fyi must not spawn a process. lifecycle=wake
-      // still rides the existing parked wake path (recordWake + queueText, then
+      // still rides the existing parked wake path (claimWake + queueText, then
       // trySpawn on 'no resume ref'). Only an exited (or unset/gone) coordinator
       // falls through to today's heuristic. Bare session id on the wire (same
       // format as humanQuestionAskedBy).
@@ -1838,7 +1845,7 @@ export class MessageDeliveryService {
     // wake: durable queue + resurrect (queueText resurrects parked sessions).
     // A parked coordinator chosen above rides this same path — no second wake
     // mechanism. Code execution on the TARGET SESSION's machine — readiness
-    // §3.1.4 M2 / POD-1193. Refuse before recordWake so a denied caller neither
+    // §3.1.4 M2 / POD-1193. Refuse before claimWake so a denied caller neither
     // starts a process nor burns the wake cooldown.
     {
       const denied = await this.refuseWakeUnlessUsable(
@@ -1852,8 +1859,10 @@ export class MessageDeliveryService {
     // A wake resumes the target, or spawns in its place: the pass reads the
     // members again.
     opts?.members?.forget()
-    // record the wake against the cooldown window.
-    await this.recordWake(message, target)
+    // A cold preflight can race another process. Only the claim's winner wakes.
+    if (!(await this.claimWake(message, target))) {
+      return { ok: true, queued: true, reason: 'wake cooldown', disposition: 'held' }
+    }
     const injected = await this.injectAndMark(writer, 'queue', message, target.sessionId, 'queued')
     if (injected.ok) return injected
     if (injected.reason === 'no resume ref') {
@@ -1874,7 +1883,8 @@ export class MessageDeliveryService {
         )
         if (denied) return denied
       }
-      return await this.trySpawn(writer, message, issueId)
+      // The unresumable attempt already claimed this wake's cooldown.
+      return await this.trySpawn(writer, message, issueId, true)
     }
     return injected
   }
@@ -2486,6 +2496,7 @@ export class MessageDeliveryService {
     writer: MessageWriter,
     message: MessageRow,
     issueId: IssueId | null,
+    wakeClaimed = false,
   ): Promise<DeliveryOutcome> {
     const key = issueId ?? 'no-issue'
     const day = this.deps.now().slice(0, 10)
@@ -2507,12 +2518,18 @@ export class MessageDeliveryService {
       )
       return { ok: true, queued: true, reason: 'unresumable', disposition: 'held' }
     }
-    this.brakes.chargeSpawn(key, day, count + 1)
-    // A spawn attempt IS a wake — record it against the cooldown so the sweep
-    // does not re-run the spawn seam every 60s.
-    if (!exemptFromWakeCooldown(principalOfRow(message))) {
-      await this.brakes.recordWake(`${this.senderKeyOfRow(message)}|${issueId ?? ''}`)
+    // A spawn attempt IS a wake. Claim before charging the spawn budget or
+    // calling the seam; a losing caller leaves its row stored for the retry.
+    if (
+      !wakeClaimed &&
+      !exemptFromWakeCooldown(principalOfRow(message)) &&
+      !(await this.brakes.claimWake(
+        `${this.senderKeyOfRow(message)}|${issueId ?? message.toId ?? ''}`,
+      ))
+    ) {
+      return { ok: true, queued: true, reason: 'wake cooldown', disposition: 'held' }
     }
+    this.brakes.chargeSpawn(key, day, count + 1)
     const r = await this.deps.spawnOnWake.spawn({ issueId, message })
     if (r.ok && r.sessionId) {
       // spawnIssue rides the event so the budget survives restarts (see
@@ -2537,7 +2554,11 @@ export class MessageDeliveryService {
   /** Shared idempotency/cooldown gate for every event-triggered or sweep retry.
    *  Duplicate eligibility events cannot re-push a handed-on row, and a stored
    *  wake gets a one-shot retry at the exact durable cooldown boundary. */
-  private async prepareQueuedAttempt(message: MessageRow, wakeKey?: string): Promise<boolean> {
+  private async prepareQueuedAttempt(
+    message: MessageRow,
+    wakeKey?: string,
+    cooldowns?: ReadonlyMap<string, number>,
+  ): Promise<boolean> {
     if (message.toKind === 'operator') return false
     // A row already handed on is never pushed again on a timer [POD-4661]. The
     // server cannot see whether the agent is still working on it, so any window
@@ -2549,8 +2570,9 @@ export class MessageDeliveryService {
     if (await this.cancelStoredRetraction(this.deps.writers.delivery, message)) return false
     if (checksWakeCooldown(message)) {
       const key = wakeKey ?? (await this.wakeKeyOfRow(message))
-      if (await this.brakes.isWakeHot(key)) {
-        this.scheduleWakeRetry(key, message)
+      const primed = cooldowns ?? (await this.brakes.primeWakeCooldowns([key]))
+      if (await this.brakes.isWakeHot(key, primed)) {
+        this.scheduleWakeRetry(key, message, primed.get(key) ?? 0)
         return false
       }
     }
@@ -2568,10 +2590,18 @@ export class MessageDeliveryService {
   private async scheduleQueuedWakeRetries(messages: readonly MessageRow[]): Promise<void> {
     const ids = messages.filter(checksWakeCooldown).map((message) => message.id)
     if (ids.length === 0) return
-    for (const current of await this.deps.messages.getMessages(ids)) {
-      if (current.deliveryStatus !== 'stored') continue
-      const key = await this.wakeKeyOfRow(current)
-      if (await this.brakes.isWakeHot(key)) this.scheduleWakeRetry(key, current)
+    const stored = (await this.deps.messages.getMessages(ids)).filter(
+      (message) => message.deliveryStatus === 'stored',
+    )
+    // Attempts may have won (or lost) a claim since the pass's first snapshot.
+    // Read the still-held keys together, never one cooldown statement per row.
+    const { keys, cooldowns } = await this.wakeKeysOf(stored)
+    for (const current of stored) {
+      const key = keys.get(current.id)
+      if (key === undefined) continue
+      if (await this.brakes.isWakeHot(key, cooldowns)) {
+        this.scheduleWakeRetry(key, current, cooldowns.get(key) ?? 0)
+      }
     }
   }
 
@@ -2930,7 +2960,7 @@ export class MessageDeliveryService {
     return await this.brakes.takeSpawnBudget(issueId)
   }
 
-  /** The cooldown key of a stored row — MUST mirror recordWake/send: session
+  /** The cooldown key of a stored row — MUST mirror claimWake/send: session
    *  targets resolve to their issue. Derived HERE, never inside the brake: this
    *  service owns the session→issue resolution, and a key written by one
    *  derivation and checked by another silently disables the brake. */
@@ -2946,16 +2976,16 @@ export class MessageDeliveryService {
 
   /** Arm the brake's retry for this row's durable target. Resolving the row to
    *  a target is this service's job; arming the timer is the brake's. */
-  private scheduleWakeRetry(key: string, message: MessageRow): void {
+  private scheduleWakeRetry(key: string, message: MessageRow, attemptedAt: number): void {
     const target = this.deliveryTargetOf(message)
     if (!target) return
-    this.brakes.scheduleWakeRetry(key, target)
+    this.brakes.scheduleWakeRetry(key, target, attemptedAt)
   }
 
-  private async recordWake(message: MessageRow, target: SessionMeta | undefined): Promise<void> {
-    if (exemptFromWakeCooldown(principalOfRow(message))) return
+  private async claimWake(message: MessageRow, target: SessionMeta | undefined): Promise<boolean> {
+    if (exemptFromWakeCooldown(principalOfRow(message))) return true
     const issueKey = message.toKind === 'issue' ? message.toId : await this.issueForSession(target)
-    await this.brakes.recordWake(
+    return await this.brakes.claimWake(
       `${this.senderKeyOfRow(message)}|${issueKey ?? message.toId ?? ''}`,
     )
   }
