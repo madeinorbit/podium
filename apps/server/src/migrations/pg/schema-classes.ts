@@ -274,10 +274,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     json: 'result_json',
     text: 'job_kind run_key workspace_id',
   },
-  maintenance_leases: {
-    timestamp: 'expires_at updated_at',
-    text: 'name generation_id schema_version',
-  },
   memory_fact_evidence: {
     timestamp: 'at',
     text: 'id fact_id kind session_id message_id workspace_id',

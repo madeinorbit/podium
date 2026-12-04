@@ -356,12 +356,6 @@ const messagesGroup: Group = {
   ws: messages.WS,
   seed: async (store, tag) => await messages.seed(asSlice<MessageSlice>(store), tag),
   exercises: {
-    janitorReads: {
-      read: async ({ store }) => ({
-        implicit: await store.janitorReads.implicitExpiryPage({ cutoff: LATER, limit: 50 }),
-        explicit: await store.janitorReads.explicitExpiryPage({ now: LATER, limit: 50 }),
-      }),
-    },
     messages: {
       read: async ({ store: { messages: m } }) => ({
         one: await m.getMessage(messages.mid(1)),
@@ -435,11 +429,6 @@ const peopleGroup: Group = {
   ws: people.WS,
   seed: async (store, tag) => await people.seed(asSlice<PeopleSlice>(store), tag),
   exercises: {
-    janitorReads: {
-      read: async ({ store }) => ({
-        remote: await store.janitorReads.remoteMachines({ localMachineId: 'none', limit: 50 }),
-      }),
-    },
     users: {
       read: async ({ store }) => ({
         all: await store.users.listIncludingDisabled(),
@@ -720,19 +709,6 @@ const eventsGroup: Group = {
           LATER,
         )
       },
-    },
-    // Read only: the janitor proposes, the server's repositories write (POD-6993).
-    janitorReads: {
-      read: async ({ store }) => ({
-        max: await store.janitorReads.maxEventId(),
-        cap: await store.janitorReads.eventCapThroughId(1),
-        steward: await store.janitorReads.stewardCursor(),
-        due: await store.janitorReads.dueAutomations({ now: LATER, limit: 10 }),
-        commands: await store.janitorReads.commandPruneCount(LATER),
-        commandHead: await store.janitorReads.commandPruneHead(LATER),
-        pruneHead: await store.janitorReads.eventPruneHead({ cutoff: LATER, capThroughId: 1e9 }),
-        pruneCount: await store.janitorReads.eventPruneCount({ cutoff: LATER, capThroughId: 1e9 }),
-      }),
     },
     maintenance: {
       read: async ({ store }) => ({
@@ -1274,11 +1250,10 @@ const janitorGroup: Group = {
     await store.sessions.markSessionRead(sessions.scope, reader, sessions.sid(7), AT)
   },
   exercises: {
-    janitorReads: {
+    housekeeping: {
       read: async ({ store }) => ({
-        sessions: await store.janitorReads.sessionArchivePage({ cutoffReadAt: LATER, limit: 50 }),
-        issues: await store.janitorReads.issueArchivePage({ cutoffReadAt: LATER, limit: 50 }),
-        worktrees: await store.janitorReads.worktreeGcPage({ cutoffClosedAt: LATER, limit: 50 }),
+        queued: await store.housekeeping.oldestQueued(sessions.sid(7)),
+        worktrees: await store.housekeeping.worktreePolicyPage('', 50),
       }),
     },
   },

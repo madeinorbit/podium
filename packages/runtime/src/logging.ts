@@ -61,9 +61,7 @@ import { developmentLogVersion } from './source-version'
 export type LoggingMode = 'systemd' | 'detached' | 'foreground'
 
 export interface ProcessLoggingOptions {
-  /** `server` | `daemon` | `all-in-one` | `cli` — names the file too. (`janitor`
-   *  is still a RunRole for retiring legacy installs, but no process claims it:
-   *  the janitor is a thread inside the server and logs through its sink.) */
+  /** The process role names the log file; the background worker has its own sink. */
   role: string
   /** Defaults to `resolveLoggingMode(env)`. */
   mode?: LoggingMode

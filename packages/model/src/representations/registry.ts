@@ -482,31 +482,6 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     matrixRow: ROW.sessionIdentity,
     visibility: 'personal',
   },
-  {
-    symbol: 'SessionAutoArchiveObservation',
-    entity: 'session',
-    site: 'packages/protocol/src/maintenance.ts',
-    role: 'R4',
-    purpose: "The steward's observation payload proposing that a session be auto-archived.",
-    distinctSemantics:
-      "Its members look like the aggregate's and are NOT the same schemas: the bounds are " +
-      'input limits on an untrusted payload, and the literal preconditions assert the state the ' +
-      'steward SAW. Composing them from the entity would turn a gate that refuses a ' +
-      'wrong-state payload into one that accepts it.',
-    composition: {
-      state: 'declared-legitimate-restatement',
-      reason:
-        'a validation gate over untrusted input. The divergence class is the point: an audit ' +
-        'that counts this shape must count it as declared-legitimate, because "not yet ' +
-        'composed" and "composing would be wrong" have opposite correct actions.',
-      enforcedBy:
-        'the refusal tests in packages/protocol, each mutating exactly one field of an ' +
-        'otherwise-valid payload with the valid payload asserted to PASS first, at the bound ' +
-        'exactly — so a wrongly-tightened bound cannot pass by accident (POD-367 §2).',
-    },
-    matrixRow: ROW.sessionIdentity,
-    visibility: 'personal',
-  },
   // --- The four the hand inventory missed, found by the structural detector.
   //
   // POD-364 enumerated 24 session representations BY READING; `scripts/
@@ -975,30 +950,6 @@ const ISSUE_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     composition: {
       state: 'composed',
       from: 'a `StartabilityFields<…>` mapped type over the wire members (POD-367)',
-    },
-    matrixRow: ROW.issueCore,
-    visibility: 'personal',
-  },
-  {
-    symbol: 'IssueAutoArchiveObservation',
-    entity: 'issue',
-    site: 'packages/protocol/src/maintenance.ts',
-    role: 'R4',
-    purpose: "The steward's observation payload proposing that an issue be auto-archived.",
-    distinctSemantics:
-      'Same class as its session twin: `.min(1).max(256)` are input bounds on an untrusted ' +
-      'payload and `archived: z.literal(false)` / `deletedAt: z.null()` are preconditions about ' +
-      'the state the steward saw. These are assertions, not entity fields.',
-    composition: {
-      state: 'declared-legitimate-restatement',
-      reason:
-        'a validation gate over untrusted input — composing it from IssueReport would turn a gate ' +
-        'that refuses a wrong-state payload into one that accepts it, and an audit number is ' +
-        'not worth loosening a gate.',
-      enforcedBy:
-        'five tests that make the gate refuse what it exists to refuse, each mutating exactly ' +
-        'one field with the valid payload asserted to pass first, plus the reason recorded ON ' +
-        'the schema (POD-367 §2).',
     },
     matrixRow: ROW.issueCore,
     visibility: 'personal',

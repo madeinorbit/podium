@@ -2627,27 +2627,11 @@ const COORDINATION_ROWS: readonly MatrixRow[] = [
   // is not a column a totality test can check.
   // -------------------------------------------------------------------------
   serverBookkeeping({
-    id: ROW.maintenanceLease,
-    section: 'coordination',
-    title: 'Janitor maintenance lease (`maintenance_leases`)',
-    sites: [
-      '`maintenance_leases`',
-      'apps/server/src/store/maintenance.ts',
-      'packages/janitor/src/janitor.ts',
-    ],
-    idMinting: 'Key `name`; the holder is `(generation_id, fencing_token)`',
-    conflict: 'cmd',
-    conflictNote:
-      'A lease machine with a FENCING TOKEN — acquire / renew / expire, and a stale holder is refused by token rather than merged. The token is what makes a paused janitor’s late write refusable, so nothing here is arbitrable.',
-    tombstoneNote: 'Expiry releases the lease; the row is overwritten by the next holder.',
-    open: [],
-  }),
-  serverBookkeeping({
     id: ROW.maintenanceCommandReceipts,
     section: 'coordination',
-    title: 'Janitor command receipts (`maintenance_commands`)',
+    title: 'Outside-effect receipts (`maintenance_commands`)',
     sites: ['`maintenance_commands`', 'apps/server/src/store/maintenance.ts'],
-    idMinting: 'Key `(job_kind, run_key)`, with the fencing token of the holder that applied it',
+    idMinting: 'Key `(job_kind, run_key)` for an outside-effect occurrence',
     conflictNote:
       'Idempotency bookkeeping: the receipt IS the dedupe, so a second apply of the same run key finds the row and returns the recorded result rather than repeating the effect. The `applied-mutations` shape, one layer up.',
   }),

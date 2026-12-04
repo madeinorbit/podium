@@ -24,9 +24,16 @@
  *     precisely the crash the backoff ladder and the rollback exist for.
  */
 import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
-import { describeGateFailure, rollbackRefusalCode, UpdateGateError, type GateRefusal, type UpdateFailure } from './update-failure'
 import { createLogger } from '@podium/logger'
 import { LOGGING_MODE_ENV, resolveInstallDir, resolveLoggingMode, stateDir } from './config'
 import { readDaemonHealth } from './daemon-health'
@@ -37,18 +44,13 @@ import {
   NODE_CHANNEL_FD_ENV,
   type ParentIdentity,
 } from './lifecycle-channel'
-import {
-  prepareSetupEnrollment,
-  confirmSetupEnrollment,
-  signMachineHello,
-} from './setup-enrollment'
-import {
-  MACHINE_UPDATE_GRANT_ENV,
-  readMachineUpdateJournal,
-  readAppliedUpdateMigrations,
-  type AppliedUpdateMigration,
-} from './machine-update'
 import { PARENT_GENERATION_ENV } from './machine-supervisor'
+import {
+  type AppliedUpdateMigration,
+  MACHINE_UPDATE_GRANT_ENV,
+  readAppliedUpdateMigrations,
+  readMachineUpdateJournal,
+} from './machine-update'
 import {
   clearParentRequest,
   PARENT_HANDOVER_SIGNAL,
@@ -88,7 +90,19 @@ import {
 import { type ParentUpdateSwapResult, parseUpdateTarget } from './parent-update-swap'
 import { liveRecord, logDir } from './run-registry'
 import { sdNotify, watchdogPetIntervalMs } from './sd-notify'
+import {
+  confirmSetupEnrollment,
+  prepareSetupEnrollment,
+  signMachineHello,
+} from './setup-enrollment'
 import { watchSupervisor } from './supervisor'
+import {
+  describeGateFailure,
+  type GateRefusal,
+  rollbackRefusalCode,
+  type UpdateFailure,
+  UpdateGateError,
+} from './update-failure'
 import { oldBundlePresent, pruneOldBundle, restoreOldBundle } from './update-install'
 
 const log = createLogger('runtime:parent')
@@ -451,6 +465,7 @@ async function defaultProbeHealth(port: number): Promise<HandoverHealthProbe> {
       daemonConnected?: boolean
       components?: {
         daemon?: { state?: string }
+        // LEGACY(remove-after: 2027-03): a new parent can supervise an old server during handover.
         janitor?: { state?: string; progressVersion?: number }
       }
     }
@@ -476,7 +491,9 @@ async function defaultProbeHealth(port: number): Promise<HandoverHealthProbe> {
   }
 }
 
-export async function defaultProbeDaemonHealth(own?: { pid: number }): Promise<DaemonHandoverHealthProbe> {
+export async function defaultProbeDaemonHealth(own?: {
+  pid: number
+}): Promise<DaemonHandoverHealthProbe> {
   const connectivity = readDaemonHealth()
   // Our own child when we have one, else whichever daemon holds the role — the
   // run registry is a name two incarnations share, which is exactly why the
@@ -485,7 +502,10 @@ export async function defaultProbeDaemonHealth(own?: { pid: number }): Promise<D
   const isCurrentProcess =
     connectivity?.processId !== undefined && connectivity.processId === expectedPid
   return {
-    blockedReason: isCurrentProcess && connectivity?.state === 'blocked' ? connectivity.blockedReason : undefined,
+    blockedReason:
+      isCurrentProcess && connectivity?.state === 'blocked'
+        ? connectivity.blockedReason
+        : undefined,
     connected: isCurrentProcess && connectivity?.state === 'connected',
     appVersion: isCurrentProcess ? (connectivity?.appVersion ?? null) : null,
     convergedVersion: isCurrentProcess ? (connectivity?.convergedVersion ?? null) : null,
@@ -602,7 +622,11 @@ export class ParentProcess {
       const cap = Number(this.env[PARENT_HANDOVER_DEADLINE_CAP_ENV])
       const stall = Number(this.env[PARENT_HANDOVER_STALL_MS_ENV])
       this.incomingStretch =
-        this.incomingDeadline > 0 && Number.isFinite(cap) && cap > 0 && Number.isFinite(stall) && stall > 0
+        this.incomingDeadline > 0 &&
+        Number.isFinite(cap) &&
+        cap > 0 &&
+        Number.isFinite(stall) &&
+        stall > 0
           ? { capMs: cap, stallMs: stall }
           : undefined
     }
@@ -619,7 +643,10 @@ export class ParentProcess {
   private daemonRefusalReporter: ((reason?: string) => void) | undefined
   private daemonRefusalObservation: Promise<DaemonHandoverHealthProbe> | undefined
 
-  setUpdateReporter(report: (failure: UpdateFailure, version?: string) => void, daemon: (reason?: string) => void): void {
+  setUpdateReporter(
+    report: (failure: UpdateFailure, version?: string) => void,
+    daemon: (reason?: string) => void,
+  ): void {
     this.updateReporter = report
     this.daemonRefusalReporter = daemon
   }
@@ -735,10 +762,14 @@ export class ParentProcess {
       const verdict = JSON.parse(readFileSync(this.gateVerdictPath(pid!), 'utf8'))
       // A stale file from a recycled PID cannot speak for this handover attempt.
       if (verdict.deadline === this.outgoingDeadline) return describeGateFailure(verdict.detail)
-    } catch { /* Older successors have no verdict file. */ }
+    } catch {
+      /* Older successors have no verdict file. */
+    }
     return because
-      ? { reasonCode: because.includes('exited') ? 'successor-exited' : 'successor-unhealthy',
-          detail: `Successor failed its health gate: ${because}.` }
+      ? {
+          reasonCode: because.includes('exited') ? 'successor-exited' : 'successor-unhealthy',
+          detail: `Successor failed its health gate: ${because}.`,
+        }
       : describeGateFailure({})
   }
 
@@ -970,11 +1001,21 @@ export class ParentProcess {
       try {
         if (!request.challenge) throw new Error('missing machine hello challenge')
         const signature = signMachineHello(request.challenge, this.deps.stateDir ?? stateDir())
-        respond({ requestId: request.requestId, kind: request.kind, ok: true, signature,
-          completedAt: new Date(this.deps.now()).toISOString() })
+        respond({
+          requestId: request.requestId,
+          kind: request.kind,
+          ok: true,
+          signature,
+          completedAt: new Date(this.deps.now()).toISOString(),
+        })
       } catch (error) {
-        respond({ requestId: request.requestId, kind: request.kind, ok: false, error: String(error),
-          completedAt: new Date(this.deps.now()).toISOString() })
+        respond({
+          requestId: request.requestId,
+          kind: request.kind,
+          ok: false,
+          error: String(error),
+          completedAt: new Date(this.deps.now()).toISOString(),
+        })
       }
       consume()
       return
@@ -984,15 +1025,26 @@ export class ParentProcess {
         const input = request.enrollment
         if (!input) throw new Error('missing enrollment request')
         const dir = this.deps.stateDir ?? stateDir()
-        const enrollment = input.action === 'prepare'
-          ? prepareSetupEnrollment(input.agentExecution, false, dir)
-          : confirmSetupEnrollment(input.setupRequestId ?? '', input.publicKey ?? '', dir)
+        const enrollment =
+          input.action === 'prepare'
+            ? prepareSetupEnrollment(input.agentExecution, false, dir)
+            : confirmSetupEnrollment(input.setupRequestId ?? '', input.publicKey ?? '', dir)
         this.deps.onEnrollment?.(input.action === 'confirm')
-        respond({ requestId: request.requestId, kind: request.kind, ok: true,
-          enrollment, completedAt: new Date(this.deps.now()).toISOString() })
+        respond({
+          requestId: request.requestId,
+          kind: request.kind,
+          ok: true,
+          enrollment,
+          completedAt: new Date(this.deps.now()).toISOString(),
+        })
       } catch (error) {
-        respond({ requestId: request.requestId, kind: request.kind, ok: false,
-          error: String(error), completedAt: new Date(this.deps.now()).toISOString() })
+        respond({
+          requestId: request.requestId,
+          kind: request.kind,
+          ok: false,
+          error: String(error),
+          completedAt: new Date(this.deps.now()).toISOString(),
+        })
       }
       consume()
       return
@@ -1260,7 +1312,10 @@ export class ParentProcess {
         this.successorDeadline() ??
         Math.min(
           this.coldBootCapMs ?? fixedDeadline,
-          Math.max(fixedDeadline, (this.lastBootProgress()?.atMs ?? 0) + HANDOVER_HEALTH_TIMEOUT_MS),
+          Math.max(
+            fixedDeadline,
+            (this.lastBootProgress()?.atMs ?? 0) + HANDOVER_HEALTH_TIMEOUT_MS,
+          ),
         ),
     )
     if (this.stopping || this.terminating) return
@@ -1515,7 +1570,10 @@ export class ParentProcess {
     const daemon = await this.deps.probeDaemonHealth(own.stack.daemon)
     return {
       healthy: isHandoverHealthy(own, probe, { requiresDaemon: true }),
-      detail: { proved: own.stack, port: server.port, daemonConnected: probe.daemonConnected,
+      detail: {
+        proved: own.stack,
+        port: server.port,
+        daemonConnected: probe.daemonConnected,
         refusedBy: daemon.blockedReason
           ? { child: 'daemon', because: 'refused', reason: daemon.blockedReason }
           : { child: 'daemon', because: 'silent' },
@@ -1856,7 +1914,13 @@ export class ParentProcess {
       because,
       version: restored,
     })
-    this.updateReporter?.({ reasonCode: 'rolled-back', detail: `Update rolled back to ${restored} because ${because}.` }, restored)
+    this.updateReporter?.(
+      {
+        reasonCode: 'rolled-back',
+        detail: `Update rolled back to ${restored} because ${because}.`,
+      },
+      restored,
+    )
     this.snap = clearPostUpdate(emptyParentSnapshot('booting'))
     this.publish()
     try {
@@ -2028,16 +2092,26 @@ export class ParentProcess {
       }
       if (this.stopping || this.terminating) return
       const timedOut = this.handoverTimeoutFailure(successorPid, startedAt)
-      const outcome = await this.abortHandover(successor, expectedVersion, priorPhase, undefined, timedOut, {
-        // Only a slow boot is worth a second attempt; a refusal would repeat.
-        deferUnavailable:
-          timedOut.reasonCode === 'handover-timeout' && this.handoverRetriedFor !== expectedVersion,
-      })
+      const outcome = await this.abortHandover(
+        successor,
+        expectedVersion,
+        priorPhase,
+        undefined,
+        timedOut,
+        {
+          // Only a slow boot is worth a second attempt; a refusal would repeat.
+          deferUnavailable:
+            timedOut.reasonCode === 'handover-timeout' &&
+            this.handoverRetriedFor !== expectedVersion,
+        },
+      )
       if (outcome !== 'deferred') throw new UpdateGateError(timedOut)
       deferred = timedOut
     } finally {
       successor.removeListener('exit', onSuccessorExit)
-      try { unlinkSync(this.gateVerdictPath(successorPid)) } catch {}
+      try {
+        unlinkSync(this.gateVerdictPath(successorPid))
+      } catch {}
     }
     if (deferred) await this.finishHandoverAfterReclaim(expectedVersion, deferred)
   }
@@ -2065,9 +2139,12 @@ export class ParentProcess {
     const healthy = await this.waitForReclaimedHealth(expectedVersion)
     if (this.stopping || this.terminating) return
     if (healthy) {
-      log.warn('the new version is healthy under this parent after a slow handover; handing over again', {
-        expectedVersion,
-      })
+      log.warn(
+        'the new version is healthy under this parent after a slow handover; handing over again',
+        {
+          expectedVersion,
+        },
+      )
       await this.handover(expectedVersion)
       return
     }

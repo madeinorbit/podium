@@ -37,7 +37,8 @@ export interface ReactionDefinition {
   trigger:
     | EventName
     | 'startup'
-    | 'janitor.tick'
+    | 'housekeeping.job'
+    | 'store.messages.insert'
     | 'daemon.discovery'
     | 'mirror.bytes'
     /** The workspace wake-up (`store/workspace-wake-up.ts`): the log tail follows it. */
@@ -429,7 +430,7 @@ export const REACTIONS = [
     id: 'automations.scheduled-runs',
     description:
       'Materialize due durable automation occurrences as delegated sessions and run rows.',
-    trigger: 'janitor.tick',
+    trigger: 'housekeeping.job',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
@@ -440,7 +441,7 @@ export const REACTIONS = [
     ordering:
       'Chronological occurrence order per automation; ledger orders resulting rows globally.',
     retry:
-      'Janitor retries unmaterialized occurrences; terminal failures are recorded as run outcomes.',
+      'The due job retries unmaterialized occurrences; terminal failures are recorded as run outcomes.',
     failureOwner: 'automation scheduler/service',
     observability: {
       registry: true,
@@ -454,7 +455,7 @@ export const REACTIONS = [
   {
     id: 'maintenance.steward',
     description: 'Reconcile durable attention facts and queue steward nudges.',
-    trigger: 'janitor.tick',
+    trigger: 'housekeeping.job',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
@@ -463,8 +464,8 @@ export const REACTIONS = [
     },
     idempotency: { key: 'notification fact + target session', duplicatePolicy: 'deduplicate' },
     ordering: 'Event-log cursor order; deliveries commit before cursor advance.',
-    retry: 'Janitor owns retry and leaves the cursor before a failed fact.',
-    failureOwner: 'steward janitor job',
+    retry: 'The job owns retry and leaves the cursor before a failed fact.',
+    failureOwner: 'steward background job',
     observability: {
       registry: true,
       events: ['steward event cursor'],
@@ -474,9 +475,34 @@ export const REACTIONS = [
     scopeInvariant: 'Writes are system-attributed and remain in the target fact/session scope.',
   },
   {
+    id: 'housekeeping.expiry-producer',
+    description:
+      'Coalesce every inserted expiring message, including mail without a device record, into its workspace expiry job.',
+    trigger: 'store.messages.insert',
+    durability: 'durable',
+    replay: {
+      mode: 'startup-reconcile',
+      sourceOfTruth: 'stored message deadlines and the earliest due job row',
+      reauthorizeAtApply: true,
+    },
+    idempotency: { key: 'workspace + housekeeping.message-expiry', duplicatePolicy: 'coalesce' },
+    ordering:
+      'MessagesRepository.addMessage schedules in the insert transaction; equal or later deadlines do not rewrite the job.',
+    retry:
+      'The guarded claim retries with backoff; a bounded batch re-arms to the next stored deadline.',
+    failureOwner: 'housekeeping background worker',
+    observability: {
+      registry: true,
+      events: ['message.expired'],
+      metrics: ['housekeeping.message-expiry job runs'],
+    },
+    principal: system(),
+    scopeInvariant: 'One job per workspace; every read and write uses that workspace store.',
+  },
+  {
     id: 'maintenance.expiry',
     description: 'Expire retained events, advisory leases, and auto-archive candidates.',
-    trigger: 'janitor.tick',
+    trigger: 'housekeeping.job',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
@@ -485,8 +511,8 @@ export const REACTIONS = [
     },
     idempotency: { key: 'entity id + expiry boundary', duplicatePolicy: 'safe-repeat' },
     ordering: 'Per repository transaction; ledger orders visible entity changes.',
-    retry: 'The next fenced janitor tick retries.',
-    failureOwner: 'maintenance janitor',
+    retry: 'The guarded job claim retries with backoff.',
+    failureOwner: 'housekeeping background worker',
     observability: {
       registry: true,
       events: ['maintenance run records'],
@@ -511,7 +537,7 @@ export const REACTIONS = [
       duplicatePolicy: 'safe-repeat',
     },
     ordering: 'Dependency order declared by the composition graph, then ledger sequence.',
-    retry: 'Component-specific sweep/janitor backstops; boot logs retain failures.',
+    retry: 'Component-specific background jobs; boot logs retain failures.',
     failureOwner: 'server composition root',
     observability: {
       registry: true,

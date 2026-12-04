@@ -1040,7 +1040,7 @@ function collectPerUserSingletons(ctx: AuditContext): AuditSite[] {
  * names any control key that stopped counting, so a later rename reads as "the
  * control went stale" and not as "the detector broke".
  */
-const PER_USER_ANCHOR_FILE = 'packages/protocol/src/maintenance.ts'
+const PER_USER_ANCHOR_FILE = 'packages/protocol/src/housekeeping.ts'
 const PER_USER_ANCHOR_SYMBOL = 'PlantedIssueReadState'
 /** The control's issue keys: the ones that make it entity-shaped. */
 const PER_USER_ANCHOR_ISSUE_KEYS = ['closedReason', 'closedAt', 'parentId'] as const

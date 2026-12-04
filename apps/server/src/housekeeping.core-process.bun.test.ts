@@ -1,7 +1,15 @@
 import { expect, test } from 'bun:test'
+import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
+import {
+  CAP_SYNC_HTTP_V1,
+  CLIENT_WIRE_VERSION,
+  type FeedDeltaMessage,
+  type ServerMessage,
+} from '@podium/protocol'
+import WebSocket from 'ws'
 import { HOUSEKEEPING_NAMES, housekeepingJob } from './modules/housekeeping/schedule'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 
 async function until(check: () => Promise<boolean>, ms = 30_000) {
   const end = Date.now() + ms
@@ -11,10 +19,36 @@ async function until(check: () => Promise<boolean>, ms = 30_000) {
   }
 }
 
+async function openDevice(route: CoreTestRoute) {
+  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const frames: ServerMessage[] = []
+  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
+  await once(socket, 'open')
+  socket.send(
+    JSON.stringify({
+      type: 'hello',
+      clientId: '',
+      viewport: { cols: 80, rows: 24, dpr: 1 },
+      caps: [CAP_SYNC_HTTP_V1],
+      wireVersion: CLIENT_WIRE_VERSION,
+    }),
+  )
+  await until(async () => frames.some((frame) => frame.type === 'feedResume'))
+  return {
+    frames,
+    close: async () => {
+      if (socket.readyState === WebSocket.CLOSED) return
+      const closed = once(socket, 'close')
+      socket.close()
+      await closed
+    },
+  }
+}
+
 test('every housekeeping kind is claimed once across two competing processes on its lane', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 4,
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'worker', 3: 'machine' },
+    roles: { 0: 'api,machine,worker', 1: 'worker', 2: 'worker', 3: 'machine,worker' },
     jobPollMs: 200,
   })
   try {
@@ -50,18 +84,75 @@ test('every housekeeping kind is claimed once across two competing processes on 
 test('hosted worker expires a message with no worker call to the serving process', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
+    roles: { 0: 'api,machine,worker', 1: 'worker' },
     jobPollMs: 200,
   })
   try {
-    await cluster.housekeeping(0, { action: 'seed-message', key: 'hosted-expiry' })
+    const daemon = await cluster.enrollDaemon(0)
+    await cluster.scheduleTestJob(0, {
+      key: 'chat-session',
+      payload: { session: { sessionId: 'expiry-session', machineId: daemon.machineId } },
+    })
+    await until(async () => (await cluster.jobRuns(0)).some((run) => run.key === 'chat-session'))
+    const device = await openDevice(cluster.route(0))
+    await cluster.housekeeping(0, {
+      action: 'seed-message',
+      key: 'hosted-expiry',
+      sessionId: 'expiry-session',
+    })
     await until(
       async () =>
         (await cluster.housekeeping(0, { action: 'message', key: 'hosted-expiry' })) === 'expired',
     )
+    await until(async () =>
+      device.frames
+        .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
+        .some((frame) =>
+          frame.changes.some(
+            (change) =>
+              change.entity === 'message' &&
+              (change.value as { id?: string; status?: string } | undefined)?.id ===
+                'hosted-expiry' &&
+              (change.value as { status?: string }).status === 'expired',
+          ),
+        ),
+    )
+    await device.close()
     expect((await cluster.jobDiagnostics(0)).runners.every((r) => r.lane === 'machine-link')).toBe(
       true,
     )
+
+    test('a due automation records its occurrence with no client connected to its workspace', async () => {
+      const pollMs = 200
+      const cluster = await startCoreTestCluster('pg', {
+        postgresProcesses: 2,
+        roles: { 0: 'api,machine,worker', 1: 'worker' },
+        jobPollMs: pollMs,
+      })
+      try {
+        const due = Date.now() + 500
+        await cluster.housekeeping(0, { action: 'seed-automation', key: 'no-client', due })
+        await until(
+          async () =>
+            (
+              (await cluster.housekeeping(0, {
+                action: 'automation-runs',
+                key: 'no-client',
+              })) as unknown[]
+            ).length > 0,
+        )
+        // Poll jitter is at most 20%; allow one local round trip to read the outcome.
+        expect(Date.now() - due).toBeLessThan(pollMs * 1.2 + 100)
+        const runs = (await cluster.housekeeping(0, {
+          action: 'automation-runs',
+          key: 'no-client',
+        })) as { firedAt: string; outcome: string }[]
+        expect(runs).toHaveLength(1)
+        expect(runs[0]?.firedAt).toBe(new Date(due).toISOString())
+      } finally {
+        await cluster.close()
+      }
+    }, 180_000)
     const worker = await cluster.jobDiagnostics(1)
     expect(
       worker.runners.some((r) => (r.kinds['housekeeping.message-expiry']?.runs ?? 0) > 0),

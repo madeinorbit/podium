@@ -4,7 +4,7 @@
 // explicitly and `legacyPlaintextWorkerTarget` resolves the same path from Bun's virtual
 // filesystem.
 
-import { isCompiledBunfsUrl } from '../janitor-worker-embed'
+import { isCompiledBunfsUrl } from '../bunfs'
 
 /** Repo-relative path passed to `bun build --compile` as an extra entrypoint. */
 export const LEGACY_PLAINTEXT_WORKER_ENTRY = 'apps/server/src/store/legacy-plaintext-worker.ts'

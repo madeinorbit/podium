@@ -244,8 +244,7 @@ describe('resolvePlan — launch matrix', () => {
     // server's, rather than reading "unknown argument".
     expect(plan({}, ['janitor'])).toEqual({
       kind: 'usage-error',
-      message:
-        'podium janitor: the janitor is a worker thread inside every Podium server — there is nothing to start.',
+      message: 'The background worker is owned by the server. This command has been retired.',
     })
     expect(plan({}, ['janitor', '--server', 'http://localhost:23000'])).toMatchObject({
       kind: 'usage-error',

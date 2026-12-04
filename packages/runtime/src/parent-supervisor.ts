@@ -193,7 +193,7 @@ export function markRollbackUnavailable(snap: ParentSnapshot, why: string): Pare
   }
 }
 
-/** Record a janitor refusal reported by the server worker (not an OS child). */
+// LEGACY(remove-after: 2027-03): accept refusal snapshots from the retired component during upgrades.
 export function applyJanitorRefusal(snap: ParentSnapshot, reason: string): ParentSnapshot {
   return {
     ...snap,
@@ -625,14 +625,14 @@ export function componentsProjection(snap: ParentSnapshot): {
   parent: 'running' | 'degraded' | 'handover'
   server: ChildRuntimeState['status'] | 'unknown'
   daemon: ChildRuntimeState['status'] | 'unknown'
-  janitor: 'running' | 'degraded' | 'unknown'
+  // LEGACY(remove-after: 2027-03): old parents may carry a refusal; new snapshots emit no active component.
+  janitor?: 'running' | 'degraded' | 'unknown'
   degraded: Array<SupervisedChild | 'janitor'>
   refusals: Partial<Record<SupervisedChild | 'janitor', string>>
   /** Present when the machine is stuck on a release rollback cannot undo. */
   rollbackUnavailable?: string
 } {
   const degraded = (Object.keys(snap.refusals) as Array<SupervisedChild | 'janitor'>).slice()
-  const janitor = snap.refusals.janitor ? 'degraded' : 'running'
   const parent =
     snap.phase === 'handover_outgoing' || snap.phase === 'handover_incoming'
       ? 'handover'
@@ -643,7 +643,7 @@ export function componentsProjection(snap: ParentSnapshot): {
     parent,
     server: snap.children.server.status,
     daemon: snap.children.daemon.status,
-    janitor,
+    ...(snap.refusals.janitor ? { janitor: 'degraded' as const } : {}),
     degraded,
     refusals: { ...snap.refusals },
     ...(snap.rollbackUnavailable ? { rollbackUnavailable: snap.rollbackUnavailable } : {}),

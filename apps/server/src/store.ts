@@ -56,6 +56,7 @@ import { join } from 'node:path'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
+import { MESSAGE_WAIT_TTL_MS, QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
 import { resolveInstanceId } from '@podium/runtime/instance'
 import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
@@ -1457,6 +1458,15 @@ export class SessionStore {
     // structurally (POD-3338, spec §6 rule 20). It is bound to this workspace:
     // its feed, change log and kind generations are this workspace's.
     this.sync = new SyncRepository(this.queries, syncServerTables, workspaceId)
+    this.sync.queueDeadlineScheduled = async (sessionId, queuedAt) => {
+      await scheduleHousekeeping(
+        this.database,
+        this.workspaceId,
+        'queued-messages-expiry',
+        sessionId,
+        queuedAt + QUEUED_MESSAGE_MAX_AGE_MS,
+      )
+    }
     // Every append to this workspace's log wakes the processes serving it, AFTER the commit:
     // a post-commit effect, never a statement of the write (POD-7292, design 4.2).
     this.sync.onAppended = () =>
@@ -1514,6 +1524,22 @@ export class SessionStore {
     this.quotaHistory = new QuotaHistoryRepository(this.queries)
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
+    this.messages.setExpiryScheduled(async (message) => {
+      const deadline =
+        message.expiresAt !== null
+          ? Date.parse(message.expiresAt)
+          : message.lifecycle === 'wait'
+            ? Date.parse(message.createdAt) + MESSAGE_WAIT_TTL_MS
+            : undefined
+      if (deadline !== undefined)
+        await scheduleHousekeeping(
+          this.database,
+          this.workspaceId,
+          'message-expiry',
+          message.id,
+          deadline,
+        )
+    })
     this.readWatermarks = new ReadWatermarksRepository(this.queries)
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)

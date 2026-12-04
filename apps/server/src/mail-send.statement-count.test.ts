@@ -208,6 +208,51 @@ const plantPerSession = (f: Fixture): (() => void) => {
 // SQLite VM; retain the PG lane's 90-second allowance and give SQLite 60 seconds.
 const fixtureTimeout = testStoreEngine() === 'pg' ? 90_000 : 60_000
 describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () => {
+  it(
+    'expiry scheduling adds one statement per send at 5 and 200 rows',
+    async () => {
+      const measure = async (enabled: boolean) =>
+        await measureAtSizes(
+          pin(
+            'mail expiry producer cost',
+            async (f) => {
+              const spy = vi.spyOn(f.store.database.jobs, 'schedule')
+              try {
+                const result = await f.call.messages.send({
+                  to: f.target,
+                  body: 'counted expiry',
+                  lifecycle: 'wait',
+                })
+                await settle(f.reg)
+                const producers: Record<string, number> = {}
+                for (const [row] of spy.mock.calls)
+                  producers[row.kind] = (producers[row.kind] ?? 0) + 1
+                console.info(
+                  `HOUSEKEEPING-PRODUCERS ${JSON.stringify({ size: f.others.length, expiry: enabled, producers })}`,
+                )
+                return result
+              } finally {
+                spy.mockRestore()
+              }
+            },
+            async (size) => {
+              const f = await fixture(size, false)
+              if (!enabled) f.store.messages.setExpiryScheduled(async () => {})
+              return f
+            },
+          ),
+        )
+      const without = await measure(false)
+      const withExpiry = await measure(true)
+      expect(withExpiry.small.statements - without.small.statements).toBe(1)
+      expect(withExpiry.large.statements - without.large.statements).toBe(1)
+      expect(withExpiry.small.statements).toBe(withExpiry.large.statements)
+      console.info(
+        `HOUSEKEEPING-MAIL-COST ${JSON.stringify({ without: [without.small.statements, without.large.statements], with: [withExpiry.small.statements, withExpiry.large.statements] })}`,
+      )
+    },
+    fixtureTimeout * 2,
+  )
   // POD-7843: a send's saved session changes re-check held issue mail through the
   // independent local refresh. These operation pins stop that refresh; the held-mail
   // fixtures below measure sending beside its queue, whose re-check is pinned separately.

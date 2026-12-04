@@ -131,11 +131,11 @@ export function renderStatus(view: StatusView): string {
         ? ['all-in-one']
         : byRole.has('parent')
           ? ['parent', 'server', 'daemon']
-          : ['server', 'janitor', 'daemon']
+          : ['server', 'daemon']
       : config.mode === 'server'
         ? byRole.has('parent')
           ? ['parent', 'server']
-          : ['server', 'janitor']
+          : ['server']
         : config.mode === 'daemon'
           ? byRole.has('parent')
             ? ['parent', 'daemon']

@@ -34,7 +34,7 @@ import {
 
 const DAY_MS = 24 * 60 * 60_000
 export const HOUSEKEEPING_BATCHES: Readonly<Record<HousekeepingName, number>> = {
-  'message-expiry': 1,
+  'message-expiry': 100,
   'event-log-prune': EVENT_PRUNE_BATCH_ROWS,
   'change-log-prune': CHANGE_PRUNE_BATCH_ROWS,
   'maintenance-commands-prune': MAINTENANCE_COMMAND_PRUNE_BATCH_ROWS,
@@ -105,44 +105,42 @@ export async function runHousekeeping(
   if (name === 'message-expiry')
     return await ctx.commit(
       async () => {
-        const message = await store.messages.getMessage(ctx.key)
-        if (!message || message.deliveryStatus !== 'stored') return 'done'
-        const deadline =
-          message.expiresAt !== null
-            ? Date.parse(message.expiresAt)
-            : message.lifecycle === 'wait'
-              ? Date.parse(message.createdAt) + MESSAGE_WAIT_TTL_MS
-              : undefined
-        if (deadline === undefined || deadline > nowMs) return at(deadline)
+        const ids = await store.housekeeping.dueMessages(nowMs, ctx.maxItems)
+        if (!ids.length) return at(await store.housekeeping.nextMessageExpiry())
+        const messages = await store.messages.getMessages(ids)
         await writer(store).commit({
           write: async (scope) => {
-            if (!moved(await store.messages.expireObserved(scope, message))) return
-            await store.events.appendEvent({
-              ts: now,
-              kind: 'message.expired',
-              subject: message.id,
-              payload: {
-                messageId: message.id,
-                threadId: message.threadId,
-                fromKind: message.fromKind,
-                fromName: message.fromName,
-                fromIssue: message.fromIssue,
-                fromSession: message.fromSession,
-                toKind: message.toKind,
-                toId: message.toId,
-                kind: message.kind,
-                urgency: message.urgency,
-                lifecycle: message.lifecycle,
-                status: 'expired',
-                hop: message.hop,
-                clampedFrom: message.clampedFrom,
-                deliveredTo: message.deliveredTo,
-                attribution: attributionOf(systemPrincipal(store.workspaceId, 'expiry')),
-              },
-            })
+            for (const message of messages) {
+              if (!moved(await store.messages.expireObserved(scope, message))) continue
+              await store.events.appendEvent({
+                ts: now,
+                kind: 'message.expired',
+                subject: message.id,
+                payload: {
+                  messageId: message.id,
+                  threadId: message.threadId,
+                  fromKind: message.fromKind,
+                  fromName: message.fromName,
+                  fromIssue: message.fromIssue,
+                  fromSession: message.fromSession,
+                  toKind: message.toKind,
+                  toId: message.toId,
+                  kind: message.kind,
+                  urgency: message.urgency,
+                  lifecycle: message.lifecycle,
+                  status: 'expired',
+                  hop: message.hop,
+                  clampedFrom: message.clampedFrom,
+                  deliveredTo: message.deliveredTo,
+                  attribution: attributionOf(systemPrincipal(store.workspaceId, 'expiry')),
+                },
+              })
+            }
           },
         })
-        return 'done'
+        return ids.length >= ctx.maxItems
+          ? 'more'
+          : at(await store.housekeeping.nextMessageExpiry())
       },
       (outcome) => outcome as JobOutcome,
     )
@@ -196,7 +194,13 @@ export async function runHousekeeping(
   }
   if (name === 'issue-auto-archive') {
     const row = await store.issues.getIssueLive(ctx.key)
-    if (!row || row.archived || row.parentId || (row.stage !== 'done' && !row.closedReason))
+    if (
+      !row ||
+      !row.ownerUserId ||
+      row.archived ||
+      row.parentId ||
+      (row.stage !== 'done' && !row.closedReason)
+    )
       return 'done'
     const readAt = (await store.issues.getIssueUserState(row.ownerUserId, row.id))?.readAt
     if (!readAt) return 'done'
@@ -218,7 +222,7 @@ export async function runHousekeeping(
   }
   if (name === 'session-auto-archive') {
     const row = await store.sessions.getSession(asSessionId(ctx.key))
-    if (!row || row.archived || !row.stoppedAt) return 'done'
+    if (!row || !row.ownerUserId || row.archived || !row.stoppedAt) return 'done'
     const readAt = await store.sessions.getReadAt(row.ownerUserId, asSessionId(ctx.key))
     if (!readAt || Date.parse(readAt) < Date.parse(row.stoppedAt)) return 'done'
     const due =
@@ -227,7 +231,7 @@ export async function runHousekeeping(
     await modules.sessions.tryAutoArchiveStoppedObserved(
       {
         sessionId: asSessionId(ctx.key),
-        issueId: row.issueId,
+        issueId: row.issueId ?? null,
         stoppedAt: row.stoppedAt,
         readerUserId: row.ownerUserId,
         archived: false,

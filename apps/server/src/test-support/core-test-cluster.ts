@@ -74,9 +74,17 @@ export type CoreJobOp =
   | { op: 'attentionPush'; input: CoreAttentionPushOp }
   | {
       op: 'housekeeping'
-      action: 'seed-events' | 'remaining' | 'seed-message' | 'message'
+      action:
+        | 'seed-events'
+        | 'remaining'
+        | 'seed-message'
+        | 'message'
+        | 'seed-automation'
+        | 'automation-runs'
       rows?: number
       key?: string
+      sessionId?: string
+      due?: number
     }
   | { op: 'schedule'; kind: string; key: string; payload: unknown; delayMs?: number }
   | { op: 'row'; kind: string; key: string }

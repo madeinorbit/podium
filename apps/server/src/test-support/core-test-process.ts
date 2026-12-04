@@ -4,6 +4,7 @@ import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
 import {
+  asAutomationId,
   asCredentialId,
   asIssueId,
   asMachineId,
@@ -48,6 +49,7 @@ import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
+  seedHousekeepingAutomation,
   seedHousekeepingBacklog,
   seedHousekeepingMessage,
 } from './housekeeping'
@@ -752,7 +754,15 @@ process.on('message', (command: CoreTestCommand) => {
         return await seedHousekeepingBacklog(store, command.rows ?? 1)
       if (command.action === 'remaining') return await housekeepingRemaining(store)
       if (command.action === 'seed-message')
-        return await seedHousekeepingMessage(store, command.key ?? 'expiry')
+        return await seedHousekeepingMessage(store, command.key ?? 'expiry', command.sessionId)
+      if (command.action === 'seed-automation')
+        return await seedHousekeepingAutomation(
+          store,
+          command.key ?? 'due',
+          command.due ?? Date.now(),
+        )
+      if (command.action === 'automation-runs')
+        return await store.automations.listRuns(asAutomationId(command.key ?? 'due'))
       return (await store.messages.getMessage(command.key ?? 'expiry'))?.deliveryStatus
     }
     if (command.op === 'schedule') {

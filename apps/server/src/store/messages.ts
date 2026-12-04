@@ -1621,6 +1621,12 @@ export class MessagesRepository {
 
   /** The chat feed's capture, run inside every write's transaction [POD-4764]. */
   private feedCapture: MessageFeedCapture | undefined
+  private expiryScheduled: ((message: MessageRow) => Promise<void>) | undefined
+
+  /** Rows without a device record still owe expiry, in their insert transaction. */
+  setExpiryScheduled(schedule: (message: MessageRow) => Promise<void>): void {
+    this.expiryScheduled = schedule
+  }
 
   constructor(queries: WorkspaceQueries) {
     this.committed = new CommittedRows(queries.createOrJoinTransaction, 'messages')
@@ -1726,7 +1732,11 @@ export class MessagesRepository {
     }
     const { changes } = await this.write(
       scope,
-      async () => await insertMessage(this.db, shapeOf(values)).all(values),
+      async () => {
+        const inserted = await insertMessage(this.db, shapeOf(values)).all(values)
+        if (inserted.length) await this.expiryScheduled?.(m)
+        return inserted
+      },
       'upsert',
     )
     return changes > 0

@@ -27,7 +27,7 @@
 import * as model from '@podium/model'
 import { z } from 'zod'
 import * as binaryEnvelope from '../binary-envelope'
-import * as maintenance from '../maintenance'
+import * as housekeeping from '../housekeeping'
 import * as approvals from '../messages/approvals'
 import * as browserOpen from '../messages/browser-open'
 import * as client from '../messages/client'
@@ -127,7 +127,7 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   // Machine reports (POD-7725): arms of ControlMessage and DaemonMessage, and the report bodies.
   ['machine-reports', machineReports],
   ['machine-sessions-held', machineSessionsHeld],
-  ['maintenance', maintenance],
+  ['housekeeping', housekeeping],
   ['message-class', messageClass],
   ['oauth-loopback', oauthLoopback],
   ['perf', perf],

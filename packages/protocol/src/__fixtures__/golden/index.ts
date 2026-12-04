@@ -24,6 +24,7 @@ import headless from './headless.json' with { type: 'json' }
 import hibernation from './hibernation.json' with { type: 'json' }
 import homes from './homes.json' with { type: 'json' }
 import host from './host.json' with { type: 'json' }
+import housekeeping from './housekeeping.json' with { type: 'json' }
 import installs from './installs.json' with { type: 'json' }
 import inventory from './inventory.json' with { type: 'json' }
 import issues from './issues.json' with { type: 'json' }
@@ -32,7 +33,6 @@ import machineCommands from './machine-commands.json' with { type: 'json' }
 import machineReports from './machine-reports.json' with { type: 'json' }
 import machineSessionsHeld from './machine-sessions-held.json' with { type: 'json' }
 import machineSettings from './machine-settings.json' with { type: 'json' }
-import maintenance from './maintenance.json' with { type: 'json' }
 import model from './model.json' with { type: 'json' }
 import oauthLoopback from './oauth-loopback.json' with { type: 'json' }
 import perf from './perf.json' with { type: 'json' }
@@ -83,6 +83,7 @@ export const GOLDEN: Record<string, unknown> = {
   hibernation: hibernation,
   homes: homes,
   host: host,
+  housekeeping: housekeeping,
   installs: installs,
   inventory: inventory,
   issues: issues,
@@ -91,7 +92,6 @@ export const GOLDEN: Record<string, unknown> = {
   'machine-reports': machineReports,
   'machine-sessions-held': machineSessionsHeld,
   'machine-settings': machineSettings,
-  maintenance: maintenance,
   model: model,
   'oauth-loopback': oauthLoopback,
   perf: perf,

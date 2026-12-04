@@ -1,6 +1,7 @@
 /** Housekeeping reasons are saved jobs; no workspace is polled to discover its deadlines. */
 import type { WorkspaceId } from '@podium/model'
 import type { StoreDatabase } from '../../store'
+import { afterCommit } from '../../store/executor/executor'
 import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 
@@ -45,6 +46,23 @@ export async function scheduleHousekeeping(
   key = '',
   at = 0,
 ): Promise<void> {
+  if (name === 'message-expiry') {
+    const ref = housekeepingJob(name)
+    const result = await database.jobs.schedule(
+      {
+        workspace: workspaceId,
+        kind: ref.kind,
+        key: '',
+        lane: ref.lane,
+        dueAt: at,
+        payloadJson: null,
+      },
+      { onlyEarlier: true },
+    )
+    if (result.dueAt !== null)
+      afterCommit(() => database.wakeUps.publishJob(workspaceId), 'message expiry wake-up')
+    return
+  }
   await scheduleJob(database, housekeepingJob(name), {
     workspaceId,
     key,

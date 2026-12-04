@@ -192,6 +192,9 @@ const scheduleJob = preparedGlobal((db, t) => {
         payloadJson: sql`excluded.payload_json`,
         updatedAt: sql`excluded.updated_at`,
       },
+      where: sql`${int(db, 'onlyEarlier')} = 0 OR CASE
+        WHEN ${j(t).holder} IS NULL THEN ${j(t).dueAt} IS NULL OR ${j(t).dueAt} > excluded.due_at
+        ELSE ${j(t).pendingDueAt} IS NULL OR ${j(t).pendingDueAt} > excluded.due_at END`,
     })
     .returning({ dueAt: j(t).dueAt, pendingDueAt: j(t).pendingDueAt })
     .prepare()
@@ -537,7 +540,10 @@ export class JobsRepository {
   }
 
   /** Insert or update a job row; in the caller's transaction when one is open. */
-  async schedule(row: ScheduleJobRow): Promise<{ dueAt: number | null }> {
+  async schedule(
+    row: ScheduleJobRow,
+    options: { onlyEarlier?: boolean } = {},
+  ): Promise<{ dueAt: number | null }> {
     const [out] = await scheduleJob(this.db).all({
       workspace: row.workspace,
       kind: row.kind,
@@ -546,6 +552,7 @@ export class JobsRepository {
       dueAt: row.dueAt ?? null,
       delayMs: row.delayMs ?? 0,
       payload: row.payloadJson,
+      onlyEarlier: options.onlyEarlier ? 1 : 0,
     })
     return { dueAt: out?.dueAt ?? null }
   }

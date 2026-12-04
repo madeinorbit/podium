@@ -313,7 +313,7 @@ export const PodiumSettings = z.object({
   autoContinue: AutoContinuePreferences.default({}),
   /** User toggles for experimental features. */
   experimental: ExperimentalFlags.default({}),
-  /** How long a closed issue keeps its checkout, and whether the janitor sweep
+  /** How long a closed issue keeps its checkout, and whether the housekeeping job
    *  only proposes the release or applies it (POD-564). Appended rather than
    *  slotted after `hibernation`: the key order here is a persisted blob's
    *  serialized order. */

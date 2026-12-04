@@ -45,6 +45,7 @@ const execSystemctl: SystemctlExec = (command, args) =>
  * from before the migration. On every other host the probe finds no such unit
  * and returns false. It goes when the migration window closes.
  */
+// LEGACY(remove-after: 2027-03): only upgrades from installations with the retired unit use this probe.
 export function reviveCompatibilityBlockedJanitor(
   instanceId: string = resolveInstanceId(),
   exec: SystemctlExec = execSystemctl,

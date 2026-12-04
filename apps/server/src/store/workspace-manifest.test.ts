@@ -268,7 +268,6 @@ describe('workspace table manifest', () => {
     expect([...INSTALL_TABLES].sort()).toEqual([
       '__drizzle_migrations',
       'jobs',
-      'maintenance_leases',
       'member_invites',
       'meta',
       'schema_version',

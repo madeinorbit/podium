@@ -17,6 +17,7 @@ import {
   writerLiveness,
 } from './instance-guard'
 
+// LEGACY(remove-after: 2027-03): the retired role remains readable so upgrade cleanup can find old processes.
 export const RunRole = z.enum(['parent', 'server', 'janitor', 'daemon', 'all-in-one'])
 export type RunRole = z.infer<typeof RunRole>
 

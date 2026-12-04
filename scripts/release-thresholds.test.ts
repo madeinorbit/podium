@@ -52,16 +52,16 @@ interface InheritedRow {
 const INHERITED: readonly InheritedRow[] = [
   {
     what: 'change-log retention rows (§T1 row 2)',
-    file: 'packages/protocol/src/maintenance.ts',
+    file: 'packages/protocol/src/housekeeping.ts',
     pattern: /^export const CHANGE_KEEP_ROWS = (.+)$/m,
     value: '500_000',
     docPhrase: '**CHANGE_KEEP_ROWS (500 000)**',
   },
   {
     what: 'change-log retention age (§T1 row 2)',
-    file: 'packages/protocol/src/maintenance.ts',
+    file: 'packages/protocol/src/housekeeping.ts',
     pattern: /^export const CHANGE_MAX_AGE_MS = (.+)$/m,
-    value: '30 * 24 * 60 * 60 * 1000',
+    value: '30 * 24 * 60 * 60_000',
     docPhrase: '`CHANGE_MAX_AGE_MS = 30 d`',
   },
   {

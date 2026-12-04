@@ -811,15 +811,11 @@ export function resolvePlan(
   if (argv[0] === 'server-transfer-retire-daemon') {
     return { kind: 'server-transfer-retire-daemon' }
   }
-  // The janitor was once a sibling component with its own process and unit
-  // It is now a worker thread every server owns (PDM-27), so
-  // there is nothing here to start — a word an operator or an old script may
-  // still type, answered with the reason rather than "unknown command".
+  // LEGACY(remove-after: 2027-03): explain the retired command to old launcher scripts.
   if (argv[0] === 'janitor') {
     return {
       kind: 'usage-error',
-      message:
-        'podium janitor: the janitor is a worker thread inside every Podium server — there is nothing to start.',
+      message: 'The background worker is owned by the server. This command has been retired.',
     }
   }
   // Thin parent process [POD-2505]: supervises server + daemon OS children.

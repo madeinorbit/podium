@@ -4,7 +4,6 @@ import { defineReaction } from '../reactions/define'
 import { type HousekeepingName, scheduleHousekeeping } from './schedule'
 
 const deadlines = [
-  ['message', ['message-expiry']],
   ['automation', ['automation-fires']],
   ['machine', ['connect-scans']],
   ['issueProjection', ['issue-auto-archive', 'worktree-gc']],

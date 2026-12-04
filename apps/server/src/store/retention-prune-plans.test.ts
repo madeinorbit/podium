@@ -68,7 +68,6 @@ describe('the maintenance receipt prune (POD-7035)', () => {
     const record = async (runKey: string, appliedAt: string) =>
       await s.maintenance.recordCommand(
         { status: 'applied', jobKind: 'connect-scan', runKey },
-        1,
         appliedAt,
       )
     await record('b', '2026-01-01T00:00:00.000Z')

@@ -92,7 +92,6 @@ export const ROW = {
   // POD-1211's coordination-shaped adoptions. Each is server-internal
   // bookkeeping the SWEEP found with no row at all; see `serverBookkeeping`
   // for why they are `personal`-with-no-owner rather than substrate.
-  maintenanceLease: id('maintenance-lease'),
   maintenanceCommandReceipts: id('maintenance-command-receipts'),
   stewardState: id('steward-state'),
   notificationFacts: id('notification-facts'),

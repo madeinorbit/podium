@@ -109,7 +109,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   pending_interactions: unbounded(
     "Every question an agent asked a person, answered ones included: the session's history people read back.",
   ),
-  maintenance_leases: bounded("One row per lease name (the janitor's)."),
   steward_state: bounded('A fixed set of steward keys.'),
   runtime_event_projection_cursors: bounded('One cursor per projector.'),
   sync_feed: bounded('One row per tenant.'),

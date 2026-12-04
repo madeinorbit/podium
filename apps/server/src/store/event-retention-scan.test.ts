@@ -258,7 +258,7 @@ describe('the retention reads plan as bounded ranges on a full-size log (POD-743
     { name: 'few eligible rows', overCap: 83, replayed: 40 },
     { name: 'no eligible row', overCap: 0, replayed: 0 },
   ] as const) {
-    it(`the delete unit and the janitor's head and count, with ${shape.name}`, async () => {
+    it(`the delete unit, with ${shape.name}`, async () => {
       const s = await slice()
       await seedFullLog(s, { rows: FULL_LOG + shape.overCap, replayed: shape.replayed })
       // The fixed corpus must not age against the wall clock running the test.
@@ -267,13 +267,6 @@ describe('the retention reads plan as bounded ranges on a full-size log (POD-743
       const capThroughId = plan.capThroughId
       expect(capThroughId > 0).toBe(shape.overCap > 0)
 
-      const janitor = s.janitorReads
-      const [headSql, countSql] = await statementsOf(s, async () => {
-        const head = await janitor.eventPruneHead(plan)
-        const count = await janitor.eventPruneCount(plan)
-        expect(count).toBe(shape.overCap + shape.replayed)
-        expect(head === null).toBe(count === 0)
-      })
       const [deleteSql] = (
         await statementsOf(s, async () => {
           expect(await s.events.pruneEventBatch(plan, 500)).toBe(shape.overCap + shape.replayed)
@@ -286,7 +279,7 @@ describe('the retention reads plan as bounded ranges on a full-size log (POD-743
         budget: '500',
         batchSize: '500',
       }
-      for (const statement of [deleteSql!, headSql!, countSql!]) {
+      for (const statement of [deleteSql!]) {
         expectBoundedReads(await eventReads(s, statement, values), s.engine, statement)
       }
       // The delete's two arms, each through its own index.

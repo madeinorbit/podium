@@ -1,5 +1,6 @@
 /** Focused fixture for the real housekeeping handlers, over either store engine. */
-import { asThreadId } from '@podium/model'
+import { actorUser, asAutomationId, asThreadId, asUserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import type { MessageRow, SessionStore } from '../store'
@@ -28,7 +29,7 @@ export function expiryMessage(
     toKind: 'operator',
     toId: null,
     kind: 'notification',
-    urgency: 'normal',
+    urgency: 'fyi',
     lifecycle: 'wait',
     body: 'Expiry test',
     expiresAt,
@@ -78,9 +79,55 @@ export async function housekeepingRemaining(store: SessionStore): Promise<number
     (await remaining(workspaceQueries(store.database.queries, store.workspaceId).db).get())?.n ?? 0
   )
 }
-export async function seedHousekeepingMessage(store: SessionStore, id: string): Promise<void> {
+export async function seedHousekeepingMessage(
+  store: SessionStore,
+  id: string,
+  sessionId?: string,
+): Promise<void> {
+  const row = expiryMessage(id)
+  if (sessionId) {
+    const owner = await store.users.earliestAdmin()
+    if (!owner) throw new Error('test workspace needs an owner')
+    row.fromKind = 'operator'
+    row.toKind = 'session'
+    row.toId = sessionId
+    row.attribution = { actor: actorUser(asUserId(owner.id)), onBehalfOf: asUserId(owner.id) }
+  }
   await seedRows(store, async () => {
-    await seedMessage(store.messages, expiryMessage(id))
-    await scheduleHousekeeping(store.database, store.workspaceId, 'message-expiry', id)
+    await seedMessage(store.messages, row)
+  })
+}
+
+export async function seedHousekeepingAutomation(
+  store: SessionStore,
+  id: string,
+  due: number,
+): Promise<void> {
+  const owner = await store.users.earliestAdmin()
+  if (!owner) throw new Error('test workspace needs an owner')
+  const now = new Date().toISOString()
+  await seedRows(store, async () => {
+    await store.automations.insert(fixtureWriteScope(), {
+      id: asAutomationId(id),
+      name: 'No-client occurrence',
+      enabled: true,
+      repoPath: null,
+      scheduleKind: 'once',
+      cron: null,
+      runAt: new Date(due).toISOString(),
+      targetSessionId: null,
+      agentKind: 'claude-code',
+      model: '',
+      effort: '',
+      prompt: 'Scheduled test',
+      sessionMode: 'fresh',
+      nextRunAt: new Date(due).toISOString(),
+      lastRunAt: null,
+      createdAt: now,
+      ownerUserId: asUserId(owner.id),
+      createdByActor: `user:${owner.id}`,
+      createdByOnBehalfOf: asUserId(owner.id),
+    })
+    await scheduleHousekeeping(store.database, store.workspaceId, 'automation-fires', id, due)
   })
 }

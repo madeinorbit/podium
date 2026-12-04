@@ -365,7 +365,7 @@ export type HibernationPolicy = z.infer<typeof HibernationPolicy>
  * which the archive sweep never reaches at all. A first run that size has to be
  * inspectable before it applies, so `propose` records what it WOULD free and
  * leaves the disk alone, and `auto` is the flip a person makes once the list
- * reads right. `off` stops the janitor from proposing at all.
+ * reads right. `off` stops housekeeping from proposing at all.
  *
  * `afterDays` is measured from `closedAt` — the stable close anchor, not
  * `updatedAt`, which any touch moves.

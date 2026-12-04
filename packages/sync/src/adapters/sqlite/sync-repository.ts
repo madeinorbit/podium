@@ -927,6 +927,8 @@ export class SyncRepository {
    * source transaction (POD-6920). Installed by composition.
    */
   sessionRecordWrite?: <T>(write: () => Promise<T>) => Promise<T>
+  /** A queue may have no surviving session record; its own insert still owes retention. */
+  queueDeadlineScheduled?: (sessionId: SessionId, queuedAt: number) => Promise<void>
 
   /**
    * Rows were appended to this workspace's change log. Runs once per append, after its
@@ -938,7 +940,9 @@ export class SyncRepository {
   onAppended?: () => void
 
   private async writeQueue<T>(write: () => Promise<T>): Promise<T> {
-    return this.sessionRecordWrite ? await this.sessionRecordWrite(write) : await write()
+    return this.sessionRecordWrite
+      ? await this.sessionRecordWrite(write)
+      : await this.createOrJoinTransaction(write)
   }
 
   /**
@@ -1349,7 +1353,9 @@ export class SyncRepository {
         delivery: row.delivery ?? 'when-ready',
         attachmentsJson: row.attachmentsJson ?? null,
       })
-      return Number(r.changes) > 0
+      const inserted = Number(r.changes) > 0
+      if (inserted) await this.queueDeadlineScheduled?.(row.sessionId, row.queuedAt)
+      return inserted
     })
   }
 

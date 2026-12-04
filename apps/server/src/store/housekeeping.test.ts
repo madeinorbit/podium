@@ -1,3 +1,4 @@
+import { asSessionId } from '@podium/model'
 import { afterEach, expect, it } from 'vitest'
 import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
@@ -13,6 +14,8 @@ import {
 } from '../test-support/housekeeping'
 import { runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedMessage } from '../test-support/seed-message'
+import { seedRows } from '../test-support/seed-rows'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 
 let store: SessionStore | undefined
@@ -45,10 +48,16 @@ it("provisions sparse retention jobs for every workspace and keeps one workspace
   const run = runner(a)
   try {
     const job = housekeepingJob('message-expiry').kind
-    expect((await run.runNow(job, a.workspaceId, 'same-id'))?.outcome).toBe('done')
+    expect((await run.runNow(job, a.workspaceId))?.outcome).toBe('done')
     expect((await a.messages.getMessage('same-id'))?.deliveryStatus).toBe('expired')
     expect((await b.messages.getMessage('same-id'))?.deliveryStatus).toBe('stored')
-    expect((await run.runNow(job, b.workspaceId, 'same-id'))?.outcome).toBe('done')
+    // One workspace's backlog yields after one batch, so the other's due job runs now.
+    expect(
+      (await run.runNow(housekeepingJob('event-log-prune').kind, a.workspaceId))?.outcome,
+    ).toBe('again')
+    expect(await housekeepingRemaining(a)).toBe(503)
+    expect((await run.runNow(job, b.workspaceId))?.outcome).toBe('done')
+    expect(await housekeepingRemaining(a)).toBe(503)
     for (const ws of [a, b]) {
       let batches = 0
       while (await housekeepingRemaining(ws)) {
@@ -57,7 +66,7 @@ it("provisions sparse retention jobs for every workspace and keeps one workspace
         expect(++batches).toBeLessThan(5)
         if (ws === a) expect(await housekeepingRemaining(b)).toBe(1_003)
       }
-      expect(batches).toBe(3)
+      expect(batches).toBe(ws === a ? 2 : 3)
     }
   } finally {
     await run.close(0)
@@ -67,19 +76,27 @@ it("provisions sparse retention jobs for every workspace and keeps one workspace
 it('expires once on replay, re-arms a future deadline and never expires a handed-on message', async () => {
   store = await openTestStore(':memory:')
   await seedHousekeepingMessage(store, 'once')
+  await seedRows(
+    store,
+    async () =>
+      await seedMessage(store!.messages, {
+        ...expiryMessage('handed'),
+        deliveryStatus: 'dispatched',
+      }),
+  )
   const run = runner(store)
   try {
     await recordWritingStores(store.database, compositionOptions).store(store.workspaceId)
     const result = await runJobTwice(store.database, kinds, {
       kind: housekeepingJob('message-expiry').kind,
       workspace: store.workspaceId,
-      key: 'once',
     })
     expect(result.map((r) => r?.outcome)).toEqual(['done', 'done'])
     const expired = (await store.events.listEventsSince(0)).filter(
       (e) => e.kind === 'message.expired' && e.subject === 'once',
     )
     expect(expired).toHaveLength(1)
+    expect((await store.messages.getMessage('handed'))?.deliveryStatus).toBe('dispatched')
     const future = Date.now() + 60_000
     await composedLedgerOf(store)!
       .writes.system('housekeeping')
@@ -89,26 +106,33 @@ it('expires once on replay, re-arms a future deadline and never expires a handed
             scope,
             expiryMessage('later', new Date(future).toISOString()),
           )
-          await scheduleHousekeeping(store!.database, store!.workspaceId, 'message-expiry', 'later')
         },
       })
     expect(
-      (await run.runNow(housekeepingJob('message-expiry').kind, store.workspaceId, 'later'))
-        ?.outcome,
+      (await run.runNow(housekeepingJob('message-expiry').kind, store.workspaceId))?.outcome,
     ).toBe('again')
     expect(
-      (
-        await store.database.jobs.get(
-          store.workspaceId,
-          housekeepingJob('message-expiry').kind,
-          'later',
-        )
-      )?.dueAt,
+      (await store.database.jobs.get(store.workspaceId, housekeepingJob('message-expiry').kind, ''))
+        ?.dueAt,
     ).toBe(future)
     expect((await store.messages.getMessage('later'))?.deliveryStatus).toBe('stored')
   } finally {
     await run.close(0)
   }
+})
+
+it('coalesces expiry to one row and does not rewrite it for equal or later deadlines', async () => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const kind = housekeepingJob('message-expiry').kind
+  await scheduleHousekeeping(s.database, s.workspaceId, 'message-expiry', '', 10_000)
+  const first = await s.database.jobs.get(s.workspaceId, kind, '')
+  for (let n = 0; n < 200; n++)
+    await scheduleHousekeeping(s.database, s.workspaceId, 'message-expiry', '', 10_000 + n)
+  expect(await s.database.jobs.get(s.workspaceId, kind, '')).toEqual(first)
+  await scheduleHousekeeping(s.database, s.workspaceId, 'message-expiry', '', 5_000)
+  expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(5_000)
+  expect((await s.database.jobs.ofKind(s.workspaceId, kind)).length).toBe(1)
 })
 
 it('retains and prunes outside-effect receipts in bounded oldest-first batches', async () => {
@@ -123,4 +147,34 @@ it('retains and prunes outside-effect receipts in bounded oldest-first batches',
   expect(await store.maintenance.getCommand('worktree-gc', '2')).toBeDefined()
   expect(await store.maintenance.pruneCommandsBatch('2000-01-05T00:00:00.000Z', 100)).toBe(2)
   expect(await store.maintenance.getCommand('worktree-gc', '4')).toBeDefined()
+})
+
+it('schedules orphan queue retention in its insert transaction and drains at most 100 rows per run', async () => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const sessionId = asSessionId('orphan-queue')
+  const kind = housekeepingJob('queued-messages-expiry').kind
+  await expect(
+    s.transact(async () => {
+      await s.sync.enqueueMessage({ id: 'rolled-back', sessionId, text: 'rollback', queuedAt: 0 })
+      throw new Error('rollback reason')
+    }),
+  ).rejects.toThrow('rollback reason')
+  expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeUndefined()
+  await s.transact(async () => {
+    for (let n = 0; n < 253; n++)
+      await s.sync.enqueueMessage({ id: `queue-${n}`, sessionId, text: 'old', queuedAt: n })
+  })
+  expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeDefined()
+  const run = runner(s)
+  try {
+    for (const remaining of [153, 53, 0]) {
+      const result = await run.runNow(kind, s.workspaceId, sessionId)
+      expect(result?.error).toBeUndefined()
+      expect((await s.sync.listQueuedMessages(sessionId)).length).toBe(remaining)
+    }
+    expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeUndefined()
+  } finally {
+    await run.close(0)
+  }
 })

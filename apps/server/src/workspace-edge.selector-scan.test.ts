@@ -72,10 +72,6 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
 
   it('lets no request input name a workspace, except the listed ones', () => {
     expect(readers(WORKSPACE_INPUT)).toEqual([
-      // The janitor's change-log prune observation. The maintenance service
-      // compares it with its own store's workspace and refuses any other
-      // (modules/maintenance/service.ts); it never selects a workspace.
-      'packages/protocol/src/maintenance.ts',
       // The join and pairing envelopes the server WRITES for a device to read;
       // no server route parses them from a request.
       'packages/protocol/src/pairing.ts',
