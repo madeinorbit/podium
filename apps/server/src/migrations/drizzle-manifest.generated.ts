@@ -226,6 +226,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261203213324_sync-capture-changed-columns", sql: "ALTER TABLE `sync_capture` ADD `changed` text;" },
   { name: "20261204004821_message-context", sql: "ALTER TABLE `messages` ADD `context` text;--> statement-breakpoint\nALTER TABLE `messages` ADD `context_at` text;--> statement-breakpoint\nALTER TABLE `messages` ADD `focus_json` text;" },
   { name: "20261204014927_session-tool-tokens", sql: "CREATE TABLE `session_tool_tokens` (\n\t`session_id` text NOT NULL,\n\t`salt` text NOT NULL,\n\t`token_hash` text NOT NULL,\n\t`created_at` integer NOT NULL,\n\t`workspace_id` text NOT NULL,\n\tCONSTRAINT `session_tool_tokens_pk` PRIMARY KEY(`workspace_id`, `session_id`)\n);\n--> statement-breakpoint\nCREATE UNIQUE INDEX `idx_session_tool_tokens_hash` ON `session_tool_tokens` (`workspace_id`,`token_hash`);" },
+  { name: "20261204024613_member-access-removal-state", sql: "ALTER TABLE `users` ADD `removed_at` text;" },
 ]
 
 /**

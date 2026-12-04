@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d7dbfa17-fcdc-4e46-8751-a3178f21a821",
+  "id": "d3cbaab6-80e4-41f0-8462-288b73d10027",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -18681,6 +18681,19 @@
       "generated": null,
       "identity": null,
       "name": "disabled_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "users"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "removed_at",
       "entityType": "columns",
       "schema": "public",
       "table": "users"

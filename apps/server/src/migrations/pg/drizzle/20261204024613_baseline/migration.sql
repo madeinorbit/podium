@@ -1974,6 +1974,7 @@ CREATE TABLE "users" (
 	"role" text COLLATE "C" NOT NULL,
 	"created_at" timestamp(3) with time zone NOT NULL,
 	"disabled_at" timestamp(3) with time zone,
+	"removed_at" timestamp(3) with time zone,
 	"authz_generation" bigint DEFAULT 0 NOT NULL,
 	"authz_changed_at" timestamp(3) with time zone,
 	"membership_version" bigint DEFAULT 0 NOT NULL,
