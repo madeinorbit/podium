@@ -41,6 +41,7 @@ import {
   interactionRowId,
   keyedArgument,
   matchesWhere,
+  memoryFactRowId,
   type RuleArgs,
   recordOf,
   type Scalar,
@@ -352,6 +353,31 @@ async function plant(store: SessionStore): Promise<{ owner: UserId }> {
       })
     }
   }
+  for (const [who, id] of [
+    [owner, 'm-owner'],
+    [BOB, 'm-bob'],
+  ] as const) {
+    for (const factId of [id, `${id}-old`]) {
+      await store.personMemory.insertFact({
+        id: factId,
+        ownerUserId: who,
+        scope: 'user',
+        botId: '',
+        tier: 'profile',
+        text: `Fact ${factId}.`,
+        normalized: `fact ${factId}`,
+        saidByPerson: true,
+        learnedBySessionId: null,
+        learnedByName: null,
+        createdAt: ago(2),
+        halfLifeMs: null,
+        reinforcedAtMs: NOW,
+        fadesAtMs: null,
+        pinned: false,
+      })
+    }
+    await store.personMemory.replaceFact(`${id}-old`, id, ago(1))
+  }
   return { owner }
 }
 
@@ -474,11 +500,12 @@ function membersOf(lines: readonly Line[], collection: string): Change[] {
 }
 
 /** The instance arguments the tests ask each collection with. */
-function argsFor(collection: Collection): Record<string, Scalar> {
+function argsFor(collection: Collection, user: UserId): Record<string, Scalar> {
   const one: Record<string, string> = {
     issueProjection: 'iss_grand',
     session: 's-live',
     automationRun: 'auto-a-run-0',
+    memoryFact: 'm-owner',
   }
   const values: Record<string, Scalar> = {
     root: 'iss_root',
@@ -486,6 +513,7 @@ function argsFor(collection: Collection): Record<string, Scalar> {
     priority: 2,
     issueId: 'iss_root',
     sessionId: 's-live',
+    ownerUserId: user,
     id: one[collection.of] ?? 'absent',
   }
   return Object.fromEntries(resolveRule(collection.id).params.map((name) => [name, values[name]!]))
@@ -579,7 +607,7 @@ describe('every declared collection answers its rule (acceptance 1)', () => {
   for (const collection of COLLECTIONS.values()) {
     it(`${collection.id}, for both people`, async () => {
       for (const { name, user } of viewers) {
-        const args = argsFor(collection)
+        const args = argsFor(collection, user)
         const lines = await fetchLines(user, [
           { collection: collection.id, ...(Object.keys(args).length === 0 ? {} : { args }) },
         ])
@@ -698,6 +726,32 @@ describe('every declared collection answers its rule (acceptance 1)', () => {
 // ---------------------------------------------------------------------------
 
 describe('a person never receives or counts a record of another (acceptance 3)', () => {
+  it('loads memory facts and history by owner only for that person', async () => {
+    for (const [ownerUserId, id] of [
+      [viewers[0]!.user, 'm-owner'],
+      [BOB, 'm-bob'],
+    ] as const) {
+      for (const { user } of viewers) {
+        const lines = await fetchLines(user, [
+          { collection: 'memoryFact.ofOwner', args: { ownerUserId } },
+        ])
+        const facts = membersOf(lines, 'memoryFact.ofOwner')
+        expect(facts.map((fact) => fact.entityId).sort()).toEqual(
+          user === ownerUserId
+            ? [memoryFactRowId(ownerUserId, id), memoryFactRowId(ownerUserId, `${id}-old`)]
+            : [],
+        )
+        if (user === ownerUserId) {
+          expect(facts.find((fact) => fact.value['factId'] === `${id}-old`)?.value).toMatchObject({
+            ownerUserId,
+            replacedBy: id,
+            validUntil: ago(1),
+          })
+        }
+      }
+    }
+  })
+
   it('sends each person only their own sessions, runs and state, and counts only theirs', async () => {
     const [owner] = viewers
     const instances: CollectionInstance[] = [
@@ -1061,7 +1115,10 @@ describe('a keyed collection asked for many keys answers each as if asked alone 
   for (const collection of keyed) {
     it(`${collection.id}: the same records and markers, for both people`, async () => {
       const param = keyedArgument(collection.id)!
-      const keys = KEY_VALUES[param] ?? ['absent']
+      const keys =
+        param === 'ownerUserId'
+          ? [...viewers.map(({ user }) => user), 'absent']
+          : (KEY_VALUES[param] ?? ['absent'])
       for (const { name, user } of viewers) {
         const together = await fetchLines(user, [
           { collection: collection.id, part: 'main', keys: [...keys] },
