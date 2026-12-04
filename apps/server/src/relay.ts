@@ -1575,8 +1575,8 @@ export class SessionRegistry {
       prepareVisibility: prepareRoomVisibility,
       now: this.now,
       windowVisibility: async (conn, visible, windowId) => {
-        if (conn.principal.kind !== 'user') return
-        await this.store.database.memberWindowPresence.update(
+        if (conn.principal.kind !== 'user') return false
+        return await this.store.database.memberWindowPresence.update(
           this.store.workspaceId,
           conn.principal.user,
           windowId,

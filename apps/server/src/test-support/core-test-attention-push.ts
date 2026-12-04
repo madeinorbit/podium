@@ -58,7 +58,13 @@ export function coreTestAttentionPush(registry: SessionRegistry) {
     }
     if (op.action === 'expire') {
       for (const conn of registry.clientGateway.registry.values()) {
-        if (conn.principal.user === owner)
+        if (conn.principal.user === owner) {
+          await store.database.memberWindowPresence.update(
+            store.workspaceId,
+            owner,
+            registry.clientGateway.presence.windowKey(conn),
+            false,
+          )
           await store.database.memberWindowPresence.update(
             store.workspaceId,
             owner,
@@ -66,6 +72,7 @@ export function coreTestAttentionPush(registry: SessionRegistry) {
             true,
             -1,
           )
+        }
       }
     }
     return await store.database.memberWindowPresence.isVisible(store.workspaceId, owner)

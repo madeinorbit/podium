@@ -190,7 +190,7 @@ describe('suspend', () => {
 })
 
 describe('visible window lease renewal', () => {
-  it('sends at most 61 visibility writes in an uninterrupted visible hour, then clears on hide', () => {
+  it('checks visibility 181 times in an uninterrupted hour, then clears and stops checking on hide', () => {
     vi.useFakeTimers()
     const { sockets, hub } = makeHub()
     hub.connect()
@@ -201,13 +201,13 @@ describe('visible window lease renewal', () => {
     for (let tick = 0; tick < 3_600_000 / 2_500; tick++) {
       vi.advanceTimersByTime(2_500)
     }
-    expect(presence()).toHaveLength(61)
+    expect(presence()).toHaveLength(181)
     hub.setVisible(false)
-    expect(presence()).toHaveLength(62)
+    expect(presence()).toHaveLength(182)
     expect(presence().at(-1)).toEqual({ type: 'presence', visible: false })
     for (let tick = 0; tick < 120_000 / 2_500; tick++) {
       vi.advanceTimersByTime(2_500)
     }
-    expect(presence()).toHaveLength(62)
+    expect(presence()).toHaveLength(182)
   })
 })

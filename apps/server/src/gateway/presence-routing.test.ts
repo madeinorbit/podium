@@ -56,6 +56,7 @@ function setup(
     visible?: boolean | ((principal: Principal) => boolean)
     now?: () => number
     prepareVisibility?: PresenceRoutingDeps['prepareVisibility']
+    windowVisibility?: PresenceRoutingDeps['windowVisibility']
   } = {},
 ) {
   const subscriptions = new SubscriptionRegistry()
@@ -70,11 +71,48 @@ function setup(
           typeof opts.visible === 'function' ? opts.visible(principal) : (opts.visible ?? true),
       })),
     ...(opts.now ? { now: opts.now } : {}),
+    ...(opts.windowVisibility ? { windowVisibility: opts.windowVisibility } : {}),
   })
   return { subscriptions, clients, presence }
 }
 
 describe('production presence routing', () => {
+  it('stores the first visible room report even when the connection default was visible', async () => {
+    const write = vi.fn(async () => true)
+    const { clients, presence } = setup({ windowVisibility: write })
+    const client = connection('c0')
+    client.conn.visible = true
+    clients.add(client.conn)
+    await presence.route(client.conn, { type: 'presenceSubscribe', room: ROOM })
+    await presence.route(client.conn, { type: 'presenceUpdate', room: ROOM, visible: true })
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledWith(client.conn, true, presence.windowKey(client.conn))
+  })
+
+  it('uses at most 61 renewal statements for an uninterrupted visible hour', async () => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const write = vi.fn(async () => true)
+    const { clients, presence } = setup({ windowVisibility: write })
+    const client = connection('c0')
+    clients.add(client.conn)
+    try {
+      await presence.setVisible(client.conn, true)
+      for (let tick = 0; tick < 180; tick++) {
+        now += 20_000
+        await presence.setVisible(client.conn, true)
+      }
+      expect(write).toHaveBeenCalledTimes(61)
+      await presence.setVisible(client.conn, false)
+      expect(write).toHaveBeenCalledTimes(62)
+      expect(write).toHaveBeenLastCalledWith(client.conn, false, presence.windowKey(client.conn))
+      await presence.setVisible(client.conn, true)
+      expect(write).toHaveBeenCalledTimes(63)
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   it('joins with a transport-stamped identity and echoes the stream token', async () => {
     const { clients, presence } = setup()
     const alice = connection('alice')

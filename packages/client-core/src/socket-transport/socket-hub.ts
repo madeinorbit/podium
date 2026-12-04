@@ -871,7 +871,7 @@ export class SocketHub {
     this.sendPing()
     this.heartbeatTimer = setInterval(() => {
       this.sendPing()
-      if (this.lastVisible && Date.now() - this.lastWindowVisibilityAt >= 60_000)
+      if (this.lastVisible && Date.now() - this.lastWindowVisibilityAt >= 20_000)
         this.sendWindowVisibility()
       // The retry cadence of a `transient` topic close: a key the server shed
       // or could not decide is asked again here, never at once, so a failure
@@ -1405,7 +1405,7 @@ export class SocketHub {
     }
   }
 
-  /** One lease renewal per minute, on the existing authenticated control socket. */
+  /** Check every 20 seconds; the server renews only in the lease's last 30 seconds. */
   private sendWindowVisibility(): void {
     if (!this.connectedFlag) return
     this.lastWindowVisibilityAt = Date.now()

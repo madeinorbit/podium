@@ -1,6 +1,7 @@
 import { openDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import { serverRecordBuilders } from '../sync/record-builders'
+import { RECORD_SOURCES, sourceTableName } from '../sync/record-sources'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 
 // Data rewrites invalidate every record derived from the touched table.
@@ -77,8 +78,6 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
-  '20261204055039_member-window-presence':
-    'adds only operational member window leases outside the synced data; no record value changes (POD-7342)',
   '20261117054120_session-launch-posture':
     'adds nullable observed_mode and launch_posture_json columns without a backfill; ' +
     'existing sessions still project neither optional value, and no stored record value changes',
@@ -137,6 +136,14 @@ const LATER_GENERATION_BUMPS: Readonly<Record<string, string>> = {
   '20261123165931_remove-draft-sync-engine': '20261123222422_reload-session-kinds-after-draft-sync',
 }
 
+/** Operational additions are audited without exempting any record-bearing rewrite. */
+const OPERATIONAL_ONLY = {
+  '20261204055039_member-window-presence': {
+    tables: ['member_window_presence'],
+    reason: 'adds only database-clock window leases outside the synced data (POD-7342)',
+  },
+} as const
+
 function missingBumps(sql: string): string[] {
   const statements = sql.replace(/--[^\n]*/g, '').split(';')
   const rewritten = new Set<string>()
@@ -159,6 +166,20 @@ function missingBumps(sql: string): string[] {
 
 describe('synced data migration generations', () => {
   const foundation = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_sync-kind-generations'))
+
+  it('operational-only migrations have no record source, capture or generation bump', () => {
+    const sources = new Set(Object.values(RECORD_SOURCES).flat().map(sourceTableName))
+    for (const [name, audit] of Object.entries(OPERATIONAL_ONLY)) {
+      const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === name)
+      expect(migration, audit.reason).toBeDefined()
+      expect(missingBumps(migration?.sql ?? ''), name).toEqual([])
+      expect(migration?.sql).not.toMatch(/\bsync_(?:kind|capture)\b/)
+      for (const table of audit.tables) {
+        expect(migration?.sql).toContain(table)
+        expect(sources.has(table), table).toBe(false)
+      }
+    }
+  })
 
   it('every later model rewrite invalidates the affected record kinds', () => {
     expect(foundation).toBeGreaterThan(0)

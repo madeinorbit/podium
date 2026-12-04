@@ -85,6 +85,7 @@ describe('pushTelegram', () => {
 
     expect(fetch).toHaveBeenCalledWith('https://api.telegram.org/bot123456:secret/sendMessage', {
       method: 'POST',
+      signal: expect.any(AbortSignal),
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({
         chat_id: '-100123',

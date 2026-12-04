@@ -11,6 +11,7 @@ import {
 
 /** Renew once a minute; allow one delayed renewal before a crashed window expires. */
 export const WINDOW_VISIBLE_TTL_MS = 90_000
+export const WINDOW_RENEW_MARGIN_MS = 30_000
 
 const P = (name: string) => sql.placeholder(name)
 const dbNow = (db: StoreDrizzle): SQL<number> =>
@@ -28,6 +29,9 @@ const updateWindow = preparedGlobal((db, t) => {
     ? sql`jsonb_build_object(CAST(${P('window')} AS text), ${until})`
     : sql`json_object(${P('window')}, ${until})`
   const empty = pg ? sql`'{}'::jsonb` : sql`'{}'`
+  const previousExpiry = pg
+    ? sql`CAST(CAST(${table.leasesJson} AS jsonb) ->> CAST(${P('window')} AS text) AS bigint)`
+    : sql`(SELECT CAST(value AS INTEGER) FROM json_each(${table.leasesJson}) WHERE key = ${P('window')})`
   const initial = sql`CASE WHEN ${P('visible')} = 1 THEN ${fresh} ELSE ${empty} END`
   const live = pg
     ? sql`(SELECT COALESCE(jsonb_object_agg(key, value), '{}'::jsonb)
@@ -53,6 +57,9 @@ const updateWindow = preparedGlobal((db, t) => {
     .onConflictDoUpdate({
       target: [table.workspaceId, table.memberId],
       set: { leasesJson: pg ? sql`CAST(${merged} AS json)` : merged, expiresAt: expiry },
+      // Reasserting visibility is cheap: only a lease in its last 30 seconds may
+      // change the row. Each window therefore writes at most once a minute.
+      setWhere: sql`${P('visible')} = 0 OR COALESCE(${previousExpiry}, 0) <= ${now} + ${WINDOW_RENEW_MARGIN_MS}`,
     })
     .prepare()
 })
@@ -85,8 +92,15 @@ export class MemberWindowPresenceRepository {
     window: string,
     visible: boolean,
     ttlMs = WINDOW_VISIBLE_TTL_MS,
-  ): Promise<void> {
-    await updateWindow(this.db).run({ workspace, member, window, visible: visible ? 1 : 0, ttlMs })
+  ): Promise<boolean> {
+    const result = await updateWindow(this.db).run({
+      workspace,
+      member,
+      window,
+      visible: visible ? 1 : 0,
+      ttlMs,
+    })
+    return result.changes === 1
   }
 
   async isVisible(workspace: WorkspaceId, member: UserId): Promise<boolean> {

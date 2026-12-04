@@ -2,6 +2,8 @@ import { type AgentRuntimeState, asSessionId, asUserId, firstAdminMemberId } fro
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
+import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
+import { memberFacts } from '../../store/fixtures/test-support'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -35,7 +37,8 @@ async function change(next: AgentRuntimeState, schedule = true) {
       agentState: next,
       agentStateLive: true,
     })
-    if (schedule) await scheduleAttentionPush(store, id, row.ownerUserId, row.agentState, next)
+    if (schedule)
+      await scheduleAttentionPush(store, id, row.ownerUserId, row.agentState ?? undefined, next)
   })
 }
 
@@ -82,6 +85,7 @@ beforeEach(async () => {
   kinds.define({ ...production, holdMs: 300 })
 })
 afterEach(async () => {
+  vi.unstubAllGlobals()
   await store.close()
 })
 
@@ -157,18 +161,69 @@ describe('attention push jobs', () => {
     expect(ntfy).toHaveBeenCalledTimes(1)
   })
 
-  it('does not deliver to a changed owner or an ambiguous/unbound Telegram route', async () => {
+  it('ignores a mismatched job recipient and never falls back from an unbound Telegram route', async () => {
     await change(state('needs_user'))
     await store.telegramBindings.removeForUser(firstAdminMemberId())
     await runJobNow(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(1)
     expect(telegram).not.toHaveBeenCalled()
-    await change(state('errored'))
-    const row = (await store.sessions.getSession(id))!
-    // The payload still names the former owner; even a new owner without a route is not a fallback.
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...row, ownerUserId: undefined })
+    await change(state('errored'), false)
+    const nextOwner = asUserId('other-member')
+    await memberFacts(store).create(
+      {
+        id: nextOwner,
+        displayName: 'Other member',
+        email: 'other@example.test',
+        role: 'member',
+        createdAt: at,
+        disabledAt: null,
+      },
+      'unused',
+    )
+    const settings = await store.settings.getSettingsFor(nextOwner)
+    await store.settings.setSettingsFor(
+      nextOwner,
+      {
+        ...settings,
+        notifications: { ...settings.notifications, ntfyTopic: 'other-topic' },
+      },
+      at,
+    )
+    // Ownership is immutable. A mismatched durable reason must not notify either member.
+    await scheduleAttentionPush(store, id, nextOwner, state('working'), state('errored'))
     await runJobNow(store.database, kinds, target())
     expect(ntfy).toHaveBeenCalledTimes(1)
+  })
+
+  it('the worker sends Telegram to the current member binding instead of the legacy chat', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValue({ ok: true, status: 200, json: async () => ({ ok: true }) })
+    vi.stubGlobal('fetch', fetch)
+    const workers = createJobKinds()
+    defineAttentionPushJob(workers, {
+      ntfy,
+      telegram: async () => {
+        throw new Error('member Telegram must resolve its binding')
+      },
+    })
+    await change(state('needs_user'))
+    await runJobNow(store.database, workers, target())
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(fetch).toHaveBeenCalledWith(
+      'https://api.telegram.org/botbot-token/sendMessage',
+      expect.objectContaining({
+        method: 'POST',
+        signal: expect.any(AbortSignal),
+        body: JSON.stringify({
+          chat_id: 'owner-chat',
+          text: `${id} needs you\n\nWaiting for permission.`,
+        }),
+      }),
+    )
+    expect(
+      await store.database.jobs.get(store.workspaceId, ATTENTION_PUSH.kind, id),
+    ).toBeUndefined()
   })
 
   it('rolls scheduling back with the state change', async () => {
@@ -209,16 +264,21 @@ describe('attention push jobs', () => {
       lane: 'worker',
       holder: 'idle',
     })
+    const statements: string[] = []
+    const detach = probeStatements(store as unknown as StatementProbeHolder, ({ sql }) => {
+      statements.push(sql)
+    })
     try {
       const tally = await countStatements(store, async () => {
         await runner.pollOnce()
       })
       expect(tally.statements).toBe(1)
-      for (const query of tally.byQuery.keys()) {
+      for (const query of statements) {
         expect(query).toMatch(/jobs/)
         expect(query).not.toMatch(/sessions|member_window_presence|user_preferences/)
       }
     } finally {
+      detach()
       await runner.close(0)
     }
   })

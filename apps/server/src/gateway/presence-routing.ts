@@ -40,7 +40,7 @@ export interface PresenceRoutingDeps {
     conn: ClientConn,
     visible: boolean,
     windowId: string,
-  ) => Promise<void>
+  ) => Promise<boolean>
 }
 
 const identityOf = (principal: Principal): PresenceIdentity => {
@@ -74,6 +74,8 @@ export class PresenceRouting {
   private joiningVisibility: VisibilityResolver | undefined
   private readonly windowWrites = new Map<string, Promise<void>>()
   private readonly windowScope = crypto.randomUUID()
+  /** Connection state only: last successful renewal, never an answer to visibility. */
+  private readonly windowRenewedAt = new WeakMap<ClientConn, number>()
 
   constructor(private readonly deps: PresenceRoutingDeps) {
     this.now = deps.now ?? (() => performance.now())
@@ -115,6 +117,7 @@ export class PresenceRouting {
         this.port.publishPresence(target, frame.room, frame.payload, frame.visible)
         if (frame.visible !== undefined && frame.visible !== conn.visible)
           await this.setVisible(conn, frame.visible)
+        else if (frame.visible) await this.writeWindowVisibility(conn, true)
         this.scheduleFlush()
         return
       default:
@@ -140,7 +143,13 @@ export class PresenceRouting {
     // Disconnect's clear follows any renewal already in flight for this socket.
     const pending = (this.windowWrites.get(conn.id) ?? Promise.resolve())
       .catch(() => {})
-      .then(() => write(conn, visible, this.windowKey(conn)))
+      .then(async () => {
+        const renewedAt = this.windowRenewedAt.get(conn)
+        if (visible && renewedAt !== undefined && performance.now() - renewedAt < 60_000) return
+        const changed = await write(conn, visible, this.windowKey(conn))
+        if (!visible) this.windowRenewedAt.delete(conn)
+        else if (changed) this.windowRenewedAt.set(conn, performance.now())
+      })
     this.windowWrites.set(conn.id, pending)
     void pending
       .finally(() => {

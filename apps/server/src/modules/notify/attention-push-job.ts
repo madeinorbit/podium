@@ -78,8 +78,9 @@ export function defineAttentionPushJob(
           ctx.signal.aborted ||
           (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, ownerUserId)),
       )
-      // No unrelated work after the outside effect: the very next transaction finishes it.
-      return await ctx.commit(async () => {}, 'done')
+      // No model writes: the runner's very next statement is the guarded global finish,
+      // which avoids waiting for this workspace's record-write lock after a send.
+      return 'done'
     },
   })
 }

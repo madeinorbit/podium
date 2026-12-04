@@ -198,8 +198,11 @@ crash between an outside effect and the finish, and assert the loop budget.
 Attention pushes (`notify.attention-push`, POD-7342) are scheduled by the session repository
 inside the state write, because their transition rule needs the prior state. The worker reads
 the current session and member routes, then checks `member_window_presence` by the database
-clock. Devices renew their own window lease through the existing presence socket once per
-minute while visible, with a 90-second expiry. One operational row per workspace/member keeps
+clock. Devices check their own window lease through the existing presence socket every 20
+seconds while visible; the database renews its 90-second expiry only in its last 30 seconds,
+so each visible window writes at most once a minute. The edge remembers the last successful
+renewal on that socket and skips the statement until a minute has passed; it never uses that
+timestamp to answer whether the member is visible. One operational row per workspace/member keeps
 each window's expiry, so hiding one window cannot erase another edge's window. Updates prune
 expired windows, write no change-log row, and take no workspace write lock.
 
