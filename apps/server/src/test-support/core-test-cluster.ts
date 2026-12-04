@@ -136,6 +136,10 @@ export type CoreSessionOp =
    * since it started (POD-7843: the local refresh, whichever process saved it).
    */
   | { op: 'eligibilityChecked' }
+  /** The session's tool token in clear text, made in this process on first use (POD-7776). */
+  | { op: 'toolToken'; sessionId: string }
+  /** The session this process resolves a tool token to, as its `/mcp` route does, or null. */
+  | { op: 'toolTokenSession'; token: string }
 
 export type CoreTestCommand =
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }

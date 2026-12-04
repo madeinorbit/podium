@@ -267,6 +267,14 @@ process.on('message', (command: CoreTestCommand) => {
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
       if (command.op === 'eligibilityChecked') return [...eligibilityChecked]
+      if (command.op === 'toolToken') {
+        return await server.registry.modules.sessionToolTokens.tokenFor(
+          asSessionId(command.sessionId),
+        )
+      }
+      if (command.op === 'toolTokenSession') {
+        return (await server.registry.modules.sessionToolTokens.sessionOf(command.token)) ?? null
+      }
       if (command.op === 'effect') return (await store.effects.get(command.effectId)) ?? null
       if (command.op === 'setHibernation') {
         const owner = await store.users.earliestAdmin()
