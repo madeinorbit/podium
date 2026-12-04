@@ -110,7 +110,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(stopsFor(daemon, sessionId)).toHaveLength(0)
-    await vi.waitFor(async () => expect(await parksOf(reg, sessionId)).toHaveLength(0))
+    expect(await parksOf(reg, sessionId)).toHaveLength(0)
     expect(await meta(reg, sessionId)).toMatchObject({ archived: false, status: 'live' })
   })
 
@@ -177,7 +177,8 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     for (const id of await parksOf(reg, sessionId)) {
       await cancelMachineCommand(reg.sessionStore, id)
     }
-    expect(await parksOf(reg, sessionId)).toHaveLength(0)
+    // A handed-over park ends only when this fixture daemon reports the cancellation.
+    await vi.waitFor(async () => expect(await parksOf(reg, sessionId)).toHaveLength(0))
     const requestId = heldRequest(daemon)
     daemon.length = 0
 
@@ -223,6 +224,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     for (const id of await parksOf(reg, sessionId)) {
       await cancelMachineCommand(reg.sessionStore, id)
     }
+    await vi.waitFor(async () => expect(await parksOf(reg, sessionId)).toHaveLength(0))
     const requestId = heldRequest(daemon)
     daemon.length = 0
 

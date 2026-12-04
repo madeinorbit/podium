@@ -265,6 +265,9 @@ describe('a durable end report', () => {
     const f = await server()
     const first = await connect(f)
     const id = await bound(f, '/r/ends')
+    await endFirstStart(f.reg, f.machine, first.sent, id)
+    // The first start acknowledged its command on this link; only end reports follow.
+    first.sent.length = 0
     // The process exited while the link was down; the report arrives after the reconnect.
     f.reg.gateway.detachDaemon(f.machine)
     const second = await connect(f)
