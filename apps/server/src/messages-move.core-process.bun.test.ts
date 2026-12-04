@@ -1,6 +1,8 @@
 /** The mail re-check is saved with the move and runs where the machine link is (POD-7848). */
+import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import postgres from 'postgres'
 import { type CoreMailMoveAttempt, startCoreTestCluster } from './test-support/core-test-cluster'
 import { MAIL_MOVE_JOB, MAIL_MOVE_MESSAGE, MAIL_MOVE_SESSION } from './test-support/mail-move'
 
@@ -26,6 +28,61 @@ const attempts = async (cluster: Cluster, index: number) =>
 
 const reactionAttempts = async (cluster: Cluster, index: number) =>
   (await attempts(cluster, index)).filter((attempt) => attempt.reaction === REACTION)
+
+/** Whether a connection other than the probe's holds a transaction open (a write lock on SQLite). */
+async function transactionOpen(cluster: Cluster, engine: 'sqlite' | 'pg'): Promise<boolean> {
+  if (engine === 'sqlite') {
+    const db = new Database(cluster.databaseLocation)
+    try {
+      db.run('PRAGMA busy_timeout = 0')
+      db.run('BEGIN IMMEDIATE')
+      db.run('ROLLBACK')
+      return false
+    } catch {
+      return true
+    } finally {
+      db.close()
+    }
+  }
+  const sql = postgres(cluster.databaseLocation, { max: 1, onnotice: () => {} })
+  try {
+    const [row] = await sql<{ open: number }[]>`
+      SELECT count(*)::int AS open FROM pg_stat_activity
+      WHERE datname = current_database() AND pid <> pg_backend_pid() AND xact_start IS NOT NULL`
+    return (row?.open ?? 0) > 0
+  } finally {
+    await sql.end()
+  }
+}
+
+/**
+ * SIGSTOP process `index` between its transactions. Frozen inside one, it keeps that
+ * transaction's locks, and the other process's next write waits on them (the change-capture
+ * drain's `sync_feed` row lock on Postgres). A crash closes the connection and releases them;
+ * a stop does not, so the stop has to land where no transaction is open. Returns the pid.
+ */
+async function freeze(cluster: Cluster, engine: 'sqlite' | 'pg', index: number): Promise<number> {
+  const pid = cluster.route(index).pid
+  for (let attempt = 0; attempt < 100; attempt++) {
+    process.kill(pid, 'SIGSTOP')
+    // Let the database take any statement already sent before looking.
+    await delay(50)
+    if (!(await transactionOpen(cluster, engine))) return pid
+    process.kill(pid, 'SIGCONT')
+    await delay(20 + attempt * 5)
+  }
+  throw new Error(`process ${index} never paused outside a transaction`)
+}
+
+/** Resume a frozen process, so the cluster's close reports the test's own failure. */
+function thaw(pid: number | undefined): void {
+  if (pid === undefined) return
+  try {
+    process.kill(pid, 'SIGCONT')
+  } catch {
+    // Already gone.
+  }
+}
 
 async function fixture(
   engine: 'sqlite' | 'pg',
@@ -109,9 +166,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: a competing machine-link process without workspace links keeps the sweep pending`, async () => {
     const { cluster, socket } = await fixture(engine, false, false, true)
+    let frozen: number | undefined
     try {
       const before = (await reactionAttempts(cluster, 0)).length
-      process.kill(cluster.route(0).pid, 'SIGSTOP')
+      frozen = await freeze(cluster, engine, 0)
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
       await until(
         'the linkless process handed the reaction back twice',
@@ -127,7 +185,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect((await cluster.jobRow(1, REACTION, ''))?.dueAt).toBeGreaterThan(Date.now() + 750)
       // Hand the retained row to the link holder without testing claim-race fairness here.
       await cluster.stop(1)
-      process.kill(cluster.route(0).pid, 'SIGCONT')
+      thaw(frozen)
       await until(
         'the machine-link holder retried the retained mail',
         async () => {
@@ -136,7 +194,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         7_000,
       )
     } finally {
-      process.kill(cluster.route(0).pid, 'SIGCONT')
+      thaw(frozen)
       socket.terminate()
       await cluster.close()
     }
@@ -144,12 +202,14 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
   test(`${engine}: the pending recheck survives the machine-link process dying after the commit`, async () => {
     const { cluster, daemon, socket } = await fixture(engine, false, false)
+    let frozen: number | undefined
     try {
       // Stop the loop before committing, so the saved reaction cannot run before the crash.
-      process.kill(cluster.route(0).pid, 'SIGSTOP')
+      frozen = await freeze(cluster, engine, 0)
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
       expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
       await cluster.kill(0)
+      frozen = undefined
       socket.terminate()
       await cluster.start(0)
       const resumed = await cluster.connectDaemon(0, daemon)
@@ -175,6 +235,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         resumed.terminate()
       }
     } finally {
+      thaw(frozen)
       await cluster.close()
     }
   }, 120_000)
