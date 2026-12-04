@@ -153,7 +153,7 @@ describe('server process roles', () => {
       'listener',
       'api.http',
       'machine.sockets',
-      'worker.identitySweep',
+      'worker.signInCarryOverSweep',
       'machine.messaging',
       'worker.snapshotCatalogue',
       'worker.updateTargetRefresh',
@@ -220,7 +220,7 @@ describe('server process roles', () => {
     expect(server.started()).toContain('listener.loopback')
     expect(server.started()).not.toContain('listener')
     for (const part of [
-      'worker.identitySweep',
+      'worker.signInCarryOverSweep',
       'worker.updateTargetRefresh',
       'worker.tempFileSweep',
       // POD-7291: a worker-only process runs lane `worker` of the background jobs itself.

@@ -13,6 +13,56 @@ import { TranscriptLake } from '../memory/lake'
 import { PortableStateFence } from './portable-fence'
 import { sourceTransferFence } from './source-fence'
 
+it('drains the background worker before the portable snapshot fence, and resumes after release', async () => {
+  const order: string[] = []
+  const fence = sourceTransferFence({
+    background: {
+      pause: async () => {
+        order.push('worker-drained')
+      },
+      resume: () => {
+        order.push('worker-resumed')
+      },
+    },
+    mirror: {
+      pause: async () => {
+        order.push('mirror-paused')
+      },
+      resume: async () => {
+        order.push('mirror-resumed')
+      },
+    },
+    portable: {
+      acquire: async () => {
+        order.push('portable-held')
+      },
+      release: () => {
+        order.push('portable-released')
+      },
+    },
+    store: {
+      begin: async () => {
+        order.push('store-held')
+      },
+      end: async () => {
+        order.push('store-released')
+      },
+    },
+  })
+  await fence.fence()
+  await fence.releaseFence()
+  expect(order).toEqual([
+    'worker-drained',
+    'mirror-paused',
+    'portable-held',
+    'store-held',
+    'store-released',
+    'portable-released',
+    'mirror-resumed',
+    'worker-resumed',
+  ])
+})
+
 /**
  * The transfer fence's order against the transcript mirror (POD-6963 design
  * 2.3). Lake parts are written through the local file storage, which runs every

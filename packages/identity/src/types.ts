@@ -167,6 +167,8 @@ export interface IdentityCore {
 export interface WorkspaceIdentity {
   /** Whether memberships and application member rows commit in the same database. */
   readonly membershipStorage?: 'shared' | 'separate'
+  /** True when expiry creation saves a cleanup job in its own transaction. */
+  readonly expiryScheduled?: boolean
   readonly workspaceId: string
   readonly core: IdentityCore
   resolve(request: Request, facts: ConnectionFacts): Promise<Resolution>

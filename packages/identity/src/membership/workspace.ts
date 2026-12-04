@@ -125,6 +125,7 @@ export function workspaceIdentity(
   return {
     workspaceId,
     membershipStorage: workspace.binding.sameDatabase ? 'shared' : 'separate',
+    expiryScheduled: runtime.config.database.expiryCreated !== undefined,
     core,
     resolve,
 

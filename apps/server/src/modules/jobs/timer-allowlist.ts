@@ -4,6 +4,12 @@
  */
 export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reason: string }[] = [
   {
+    file: 'server.ts',
+    name: 'startServer:externalIdentitySweep',
+    reason:
+      'stays: separate identity DB has no atomic expiry scheduling; source adapter is POD-7947.',
+  },
+  {
     file: 'relay.ts',
     name: 'SessionRegistry.constructor:this.messageSweep',
     reason: 'owned by POD-7917: message delivery retry backstop.',

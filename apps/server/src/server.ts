@@ -1127,6 +1127,25 @@ export async function startServer(
     signInCarryOverSweep.unref?.()
     stopIdentitySweep = () => clearInterval(signInCarryOverSweep)
   }
+  // Separate identity DB has no atomic expiry scheduling; source adapter is POD-7947.
+  // The local/shared store always supplies the transactional expiry port and starts none.
+  let stopExternalIdentitySweep = (): void => {}
+  if (
+    !identity.local &&
+    !identity.workspace.expiryScheduled &&
+    !recoveryOnly &&
+    !rehearsal &&
+    runs.worker
+  ) {
+    started.add('worker.externalIdentitySweep')
+    const externalIdentitySweep = setInterval(() => {
+      void identity.workspace.core
+        .sweep()
+        .catch((err) => log.warn('external identity sweep failed', { err }))
+    }, IDENTITY_SWEEP_INTERVAL_MS)
+    externalIdentitySweep.unref?.()
+    stopExternalIdentitySweep = () => clearInterval(externalIdentitySweep)
+  }
   // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
   // status route, pairing, the tRPC `auth.*` procedures and the exposure
   // warning. It is not a gate: a request is admitted by `memberOfRequest` alone.
@@ -3523,6 +3542,7 @@ export async function startServer(
               ['messaging.stop', () => messaging?.stop()],
               // A sweep that outlives the server would delete against a closed store.
               ['identity.stopSweep', stopIdentitySweep],
+              ['identity.stopExternalSweep', stopExternalIdentitySweep],
               ['serverMove.stopDeferredPromotionPoll', stopDeferredPromotionPoll],
               ['serverMove.stopDeferredSourceMovePoll', stopDeferredSourceMovePoll],
               // An armed refresh timer that outlives the server would resolve a

@@ -4,11 +4,16 @@ import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
 import { asIssueId, asUserId } from '@podium/model'
 import { afterEach, expect, it } from 'vitest'
 import { buildIdentity } from '../../../../packages/identity/src/core'
-import { saveCode, saveInvitation } from '../../../../packages/identity/src/expiry'
+import {
+  saveCode,
+  saveInvitation,
+  sweepIdentityExpiry,
+} from '../../../../packages/identity/src/expiry'
 import { invitationById } from '../../../../packages/identity/src/membership/statements'
 import { codeById } from '../../../../packages/identity/src/statements'
 import { defineIdentityExpiryJobs } from '../identity/expiry-job'
 import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from '../identity/expiry-refs'
+import { identitySeamDeps } from '../identity/server-identity'
 import { recordWritingStores } from '../ledger-composition'
 import { CREDENTIAL_EXPIRY, EXPIRY_NOTICE_MS } from '../modules/credentials/expiry'
 import { defineCredentialExpiry } from '../modules/credentials/expiry-job'
@@ -99,6 +104,39 @@ const refs = [
   IDENTITY_INVITATION_EXPIRY,
   IDENTITY_CODE_EXPIRY,
 ]
+
+it('the separate identity source still catches up durably while shared member rows need no poll', async () => {
+  const f = await fixture()
+  const target = await openTestStore(':memory:')
+  stores.push(target)
+  const deps = identitySeamDeps(target)
+  const workspace = f.identity.core.workspace(target.workspaceId, {
+    rows: deps.memberRows,
+    cursor: deps.appliedCursor,
+    sameDatabase: false,
+  })
+  expect(workspace.membershipStorage).toBe('separate')
+  let memberId = ''
+  await f.identity.core.transaction(async () => {
+    const member = await workspace.memberships.adopt({
+      by: 'setup',
+      role: 'admin',
+      status: 'active',
+      account: { kind: 'new', name: 'New member' },
+    })
+    memberId = member.memberId
+  })
+  expect(await deps.appliedCursor.read()).toBe(0)
+  expect((await workspace.catchUp()).applied).toBe(1)
+  expect((await deps.existingMembers()).some((member) => member.memberId === memberId)).toBe(true)
+  expect((await workspace.catchUp()).applied).toBe(0)
+  const shared = f.identity.core.workspace('shared-identity-test', {
+    rows: { write: async () => {} },
+    sameDatabase: true,
+  })
+  expect(shared.membershipStorage).toBe('shared')
+  expect((await shared.catchUp()).applied).toBe(0)
+})
 for (const ref of refs)
   for (const mode of ['twice', 'crash'] as const) {
     it(`${ref.kind} is repeat safe after ${mode}, without a client app or machine`, async () => {
@@ -315,6 +353,76 @@ it('each producer adds one scheduling statement, and upload cleanup reads a fixe
           label: 'key',
           type: 'anthropic.api-key',
           expiresAt: new Date(f.time()).toISOString(),
+        }),
+      )
+    ).statements,
+  ).toBe(2)
+  const inserted = await s.credentials.insert({
+    ownerUserId: OWNER,
+    label: 'rescheduled',
+    type: 'anthropic.api-key',
+  })
+  expect(
+    (
+      await countStatements(s, () =>
+        s.credentials.setExpiresAt(inserted.id, new Date(f.time() + 1_000).toISOString()),
+      )
+    ).statements,
+  ).toBe(2)
+  const codeInput = {
+    id: randomUUID(),
+    purpose: 'hand-over',
+    accountId: null,
+    codeHash: 'c'.repeat(64),
+    receiverChallenge: null,
+    device: null,
+    createdBy: null,
+    now: new Date(f.time()),
+    expiresAt: new Date(f.time() + 1_000),
+  }
+  expect((await countStatements(s, () => saveCode(f.identity.runtime, codeInput))).statements).toBe(
+    2,
+  )
+  expect(
+    (
+      await countStatements(s, () =>
+        saveInvitation(f.identity.runtime, {
+          id: randomUUID(),
+          workspaceId: s.workspaceId,
+          memberId: 'invited',
+          tokenHash: 'c'.repeat(64),
+          email: null,
+          createdBy: 'setup',
+          now: new Date(),
+          expiresAt: new Date(f.time() + 1_000),
+        }),
+      )
+    ).statements,
+  ).toBe(2)
+  expect(
+    (
+      await countStatements(s, () =>
+        f.files.put(blobKey('artifacts/iss_expiry/new/file'), new Uint8Array([1])),
+      )
+    ).statements,
+  ).toBe(1)
+  expect(
+    (
+      await countStatements(s, () =>
+        sweepIdentityExpiry(s.identityDatabase(), {
+          workspaceId: s.workspaceId,
+          now: new Date(f.time() + 2_000),
+          limit: 100,
+        }),
+      )
+    ).statements,
+  ).toBe(2)
+  expect(
+    (
+      await countStatements(s, () =>
+        sweepIdentityExpiry(s.database.identityCodesDatabase(), {
+          now: new Date(f.time() + 2_000),
+          limit: 100,
         }),
       )
     ).statements,
