@@ -253,7 +253,6 @@
     "apps/server/src/modules/messages/spawn.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messaging/service.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/messaging/session-attachment.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/messaging/telegram-poll.test.ts": "Durable Telegram cursor, inbox, settings pairing and reply transactions must agree on both engines (POD-7296).",
     "apps/server/src/modules/notices/emit.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/notices/mentions.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/notify/attention-push-job.test.ts": "Exercises the background attention push against real store rows on both engines; the job runner import graph places it in services.",

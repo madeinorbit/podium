@@ -27,8 +27,6 @@ import {
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
-import { ATTENTION_PUSH } from './modules/notify/attention-push'
-import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import {
   TELEGRAM_POLL,
   TELEGRAM_REPLIES,
@@ -38,7 +36,9 @@ import {
   TELEGRAM_POLL_HOLD_MS,
   TELEGRAM_UPDATE_MAX_AGE_MS,
 } from './modules/messaging/telegram-jobs'
+import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import { telegramBotId } from './store/telegram-poll'
+import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   TEST_FLAGGED_JOB,
