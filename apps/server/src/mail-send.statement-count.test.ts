@@ -219,7 +219,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (the send and its delivery pass): 90 -> 88 (pg 95 -> 90: on Postgres the commits publish separately, and each publication evaluated the slice).
   // POD-7757: typing queued mail no longer deletes the server's terminal-proof candidate: -1 on both engines.
   // POD-7843: saved-session mail re-checks and their extra PG publications move to the local refresh; both engines now run 86.
-  const trpcSessionStatements = 86
+  // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
+  const trpcSessionStatements = 88
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -284,7 +285,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 132 -> 130 (pg 137 -> 132).
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the saved-session mail re-check leaves the counted operation.
-      128,
+      // POD-7894: three reaction job upserts replace the Concertmaster flag read: 128 -> 130.
+      130,
     )
   })
 
@@ -319,7 +321,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 96 -> 94 (pg 106 -> 101).
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the held-issue mail re-check runs in the independent local refresh.
-      86,
+      // POD-7894: three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
+      88,
     )
   })
 
@@ -339,7 +342,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 88 -> 86 (pg 95 -> 93).
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the held-issue mail re-check runs in the independent local refresh.
-      78,
+      // POD-7894: agent mail has no person's Concertmaster record; its inline flag read is gone: 78 -> 77.
+      77,
     )
   })
 
@@ -401,7 +405,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 82 -> 80 (pg 84 -> 82).
   // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
   // POD-7843: saved-session mail re-checks run in the independent local refresh.
-  const relaySessionStatements = 78
+  // POD-7894: the former Concertmaster watcher no longer reads its flag for agent mail: 78 -> 77.
+  const relaySessionStatements = 77
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -419,7 +424,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 118 -> 116.
     // POD-7678: no 12-second activity tick runs any more, so Postgres has a constant pin too.
     // POD-7757 removes the terminal-proof delete; POD-7843 moves saved-session rechecks and their PG publication reads to local refresh: SQLite 116 -> 114, PG 118 -> 114.
-    await expectConstantRoundTrips(relayToSession, 114)
+    // POD-7894: the removed Concertmaster flag read costs one fewer round trip: 114 -> 113.
+    await expectConstantRoundTrips(relayToSession, 113)
   })
 
   it('through the agent relay, to its own issue', async () => {
