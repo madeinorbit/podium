@@ -3763,7 +3763,8 @@ export class SessionRegistry {
         for (const id of ids) {
           const session = found.get(id)
           await messagesSvc.onSessionEligibilityChanged(id, session)
-          if (session && machines.hasDaemon(session.machineId)) await sessionsSvc.inbox.drain(id)
+          if (session?.machineId && machines.hasDaemon(session.machineId))
+            await sessionsSvc.inbox.drain(id)
         }
       },
     )
