@@ -483,13 +483,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 160,
-    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160.",
+    line: 164,
+    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 442,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it.',
+    line: 450,
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',
@@ -653,6 +653,18 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/store/credentials.ts#CredentialsRepository.expiryChanged': {
+    kind: 'contained',
+    why: 'The workspace-store hook schedules or cancels the credential expiry row in the credential write transaction; rollback discards the job and its worker wake-up waits for the outer commit.',
+  },
+  'apps/server/src/store/pending-uploads.ts#PendingUploadsRepository.expiryCreated': {
+    kind: 'contained',
+    why: 'The workspace-store hook saves the earliest pending-upload expiry in the upload insert transaction; it performs no file I/O and registers its worker wake-up after the outer commit.',
+  },
+  'apps/server/src/store/artifact-uploads.ts#ArtifactUploadsRepository.expiryCreated': {
+    kind: 'contained',
+    why: 'The workspace-store hook saves the earliest artifact-upload expiry in the upload creation transaction; it performs no file I/O and registers its worker wake-up after the outer commit.',
+  },
   'apps/server/src/modules/sessions/inbox.ts#InboxQueuePort.claim': {
     kind: 'contained',
     why: "The settlement's claim (POD-7911): store.sync.claimQueuedMessage, one DELETE ... RETURNING of the queued row through the capture form in the inbox's transaction; its session change commits or rolls back with it, and subscriber delivery follows the outermost commit.",
