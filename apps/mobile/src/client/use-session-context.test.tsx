@@ -25,6 +25,7 @@ import { referenceState } from '../../../../tests/worklist/diagnostics/reference
 import { createHeaderFixture } from '../../../web/test/header-fixture'
 import { mobileSessionSnapshot } from '../../test/pool-snapshots'
 import type { PendingTurn } from '../components/TranscriptList'
+import { markFirstRoute } from './first-route'
 import type { MobilePool } from './mobile-pool'
 
 type ComposerProps = ComponentProps<typeof import('../components/Composer').Composer>
@@ -404,6 +405,8 @@ async function mount(
       </StoreProvider>
     </StrictMode>,
   )
+  // Session context attaches after the launch overlay has revealed its route.
+  act(() => markFirstRoute())
   await waitFor(() => expect(runtime).toBeDefined())
   await waitFor(
     () => expect(seen.at(-1)?.row('mobileSessionReader', 'reader')).toBeTypeOf('object'),

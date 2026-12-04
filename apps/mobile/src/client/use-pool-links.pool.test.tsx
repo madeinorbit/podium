@@ -25,6 +25,7 @@ import {
   setPodiumTargetActivator,
 } from '../lib/podium-link'
 import { AuthStatusContext } from './auth-context'
+import { markFirstRoute } from './first-route'
 import {
   captureMobileHandoffUrl,
   markPendingMobileHandoffProfileSelected,
@@ -262,6 +263,8 @@ async function mount(
       </StoreProvider>
     </AuthStatusContext.Provider>,
   )
+  // Inbox data attaches after the launch overlay has revealed its route.
+  act(() => markFirstRoute())
   await waitFor(() => expect(runtime).toBeTruthy())
   await waitFor(() => expect(pool && mobileInboxViews(pool)).toBeTruthy(), { timeout: 10000 })
   await act(async () => {
