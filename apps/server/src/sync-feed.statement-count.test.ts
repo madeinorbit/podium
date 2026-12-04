@@ -106,7 +106,10 @@ async function world(size: number, delta = false): Promise<World> {
   const path = join(dir, 'podium.db')
   const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'] })
+  // The daemon runs no `session.run`: a run it played would poll its session's state every
+  // 20 ms until the session bound, which a test daemon never does, so a counted window caught
+  // one read per session at the large size, more the longer the window (POD-7769).
+  await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'], runSessionRuns: false })
   // The attach scans the machine's checkouts. Finish that scan here, before the
   // world's head is read: left to its timeout it wrote a checkout change 10 s
   // later, inside the delta's window on a slow enough run (POD-7061).
