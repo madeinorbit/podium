@@ -1,3 +1,4 @@
+import { createLogger } from '@podium/logger'
 import type { RefCallback, RefObject } from 'react'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 
@@ -50,6 +51,44 @@ const POSITION_EPSILON = 0.01
 const SCROLL_ROUNDING_EPSILON = 1
 const HISTORY_EDGE = 120
 
+// Every move of the transcript's scroll offset, and every change of follow
+// intent behind it, is recorded at `trace`. Scroll events fire per frame, so
+// the records are built only when someone raised the level (isLevelRequested).
+const log = createLogger('client-core:transcript-scroll')
+
+function scrollGeometry(scroller: HTMLElement | null | undefined): Record<string, number> {
+  if (!scroller) return {}
+  const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
+  return {
+    scrollTop: Math.round(scroller.scrollTop * 100) / 100,
+    scrollHeight: scroller.scrollHeight,
+    clientHeight: scroller.clientHeight,
+    gapToTail: Math.round((max - scroller.scrollTop) * 100) / 100,
+  }
+}
+
+function traceScroll(
+  event: string,
+  sessionId: string,
+  scroller: HTMLElement | null | undefined,
+  fields?: Record<string, unknown>,
+): void {
+  if (!log.isLevelRequested('trace')) return
+  log.trace(`transcript scroll: ${event}`, {
+    sessionId,
+    ...scrollGeometry(scroller),
+    ...fields,
+  })
+}
+
+/** The frame that called the controller method, so a programmatic jump names
+ *  its origin (minimap, search, shelf, reveal). Read only while tracing. */
+function callerOf(): string | undefined {
+  if (!log.isLevelRequested('trace')) return undefined
+  // [0] message, [1] callerOf, [2] the controller method, [3] its caller.
+  return new Error().stack?.split('\n')[3]?.trim()
+}
+
 /** A reading position outlives its panel: an evicted tab remounts where it was left. */
 const savedPositions = new Map<string, Pick<ReadingAnchor, 'shell' | 'key' | 'offset'>>()
 export function forgetTranscriptPositions(): void {
@@ -83,6 +122,13 @@ export function useDomTranscriptScroll(
   } = opts
 
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const sessionRef = useRef(sessionId)
+  sessionRef.current = sessionId
+  const trace = useCallback(
+    (event: string, fields?: Record<string, unknown>) =>
+      traceScroll(event, sessionRef.current, scrollerRef.current, fields),
+    [scrollerRef],
+  )
   const [content, setContent] = useState<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const followChangeRef = useRef(onFollowChange)
@@ -119,12 +165,18 @@ export function useDomTranscriptScroll(
     [],
   )
 
-  const setFollowing = useCallback((next: boolean) => {
-    if (following.current === next) return
-    following.current = next
-    setAtBottom(next)
-    followChangeRef.current?.(next)
-  }, [])
+  const setFollowing = useCallback(
+    (next: boolean, reason: string) => {
+      if (following.current === next) return
+      traceScroll(next ? 'follow on' : 'follow off', sessionRef.current, scrollerRef.current, {
+        reason,
+      })
+      following.current = next
+      setAtBottom(next)
+      followChangeRef.current?.(next)
+    },
+    [scrollerRef],
+  )
 
   const captureReadingAnchor = useCallback(
     (unappliedOffset = 0) => {
@@ -145,26 +197,43 @@ export function useDomTranscriptScroll(
           offset: retained.getBoundingClientRect().top - viewport.top - unappliedOffset,
           scrollTop: scroller.scrollTop,
         }
+        traceScroll('anchor captured', sessionRef.current, scroller, {
+          anchorKey: readingAnchor.current.key,
+          anchorBlock: row.dataset.block,
+          anchorOffset: readingAnchor.current.offset,
+          unappliedOffset,
+        })
         return
       }
     },
     [scrollerRef],
   )
 
-  const releaseFollow = useCallback(() => {
-    userScrolling.current = true
-    restoring.current = false
-    setFollowing(false)
-    captureReadingAnchor()
-  }, [captureReadingAnchor, setFollowing])
+  const releaseFollow = useCallback(
+    (reason: string) => {
+      userScrolling.current = true
+      restoring.current = false
+      setFollowing(false, reason)
+      captureReadingAnchor()
+    },
+    [captureReadingAnchor, setFollowing],
+  )
 
   const writeOffset = useCallback(
-    (offset: number) => {
+    (offset: number, reason: string, fields?: Record<string, unknown>) => {
       const scroller = scrollerRef.current
       if (!scroller) return
       const max = Math.max(0, scroller.scrollHeight - scroller.clientHeight)
       const target = Math.max(0, Math.min(max, offset))
       if (Math.abs(scroller.scrollTop - target) > POSITION_EPSILON) {
+        traceScroll('write', sessionRef.current, scroller, {
+          reason,
+          from: scroller.scrollTop,
+          requested: offset,
+          to: target,
+          following: following.current,
+          ...fields,
+        })
         scroller.scrollTop = target
         writtenTop.current = scroller.scrollTop
         lastTop.current = scroller.scrollTop
@@ -189,6 +258,7 @@ export function useDomTranscriptScroll(
       // viewport; neither is new transcript content. This also covers duplicate
       // deliveries and a scroll event arriving before the row observation.
       if (editing && !rowsResized && !restoring.current) {
+        trace('reconcile deferred while editing', { following: following.current })
         geometry.current = { height, viewport }
         lastTop.current = scroller.scrollTop
         writtenTop.current = null
@@ -202,7 +272,7 @@ export function useDomTranscriptScroll(
         lastTop.current > max && Math.abs(scroller.scrollTop - max) <= SCROLL_ROUNDING_EPSILON
       if (clamped) lastTop.current = scroller.scrollTop
       if (following.current) {
-        writeOffset(scroller.scrollHeight)
+        writeOffset(scroller.scrollHeight, 'reconcile: keep tail', { rowsResized, clamped })
         readingAnchor.current = null
       } else {
         const anchor = readingAnchor.current
@@ -229,9 +299,10 @@ export function useDomTranscriptScroll(
           // A remembered position waits for the first rows; if they arrive
           // without its row, open at the tail as an unremembered tab does.
           if (scroller.querySelector('[data-block]')) {
+            trace('remembered row missing, opening at tail', { anchorKey: anchor.key })
             readingAnchor.current = null
-            setFollowing(true)
-            writeOffset(scroller.scrollHeight)
+            setFollowing(true, 'remembered row missing')
+            writeOffset(scroller.scrollHeight, 'reconcile: remembered row missing')
           }
         } else {
           let unappliedOffset = 0
@@ -252,7 +323,19 @@ export function useDomTranscriptScroll(
               anchor.offset +
               moved
             const target = Math.max(0, Math.min(max, scroller.scrollTop + delta))
-            if (Math.abs(delta) > POSITION_EPSILON) writeOffset(target)
+            if (Math.abs(delta) > POSITION_EPSILON)
+              writeOffset(target, 'reconcile: hold anchor', {
+                anchorKey: anchor.key,
+                anchorBlock: element.dataset.block,
+                anchorRemembered: !anchor.element,
+                anchorReResolved: anchor.element !== undefined && anchor.element !== element,
+                anchorOffset: anchor.offset,
+                delta,
+                moved,
+                restoring: restoring.current,
+                clamped,
+                rowsResized,
+              })
             // Keep the reachable fraction the browser could not apply. Adopting
             // the rounded row offset would lose it on every small reflow.
             unappliedOffset = target - scroller.scrollTop
@@ -270,39 +353,50 @@ export function useDomTranscriptScroll(
       onPositionChange,
       lookupAnchorRow,
       setFollowing,
+      trace,
       writeOffset,
     ],
   )
 
   const loadOlderAnchored = useCallback(() => {
     if (!moreAbove || loadingOlder) return
-    releaseFollow()
+    trace('load older history')
+    releaseFollow('load older history')
     loadOlder()
-  }, [loadOlder, loadingOlder, moreAbove, releaseFollow])
+  }, [loadOlder, loadingOlder, moreAbove, releaseFollow, trace])
 
   const previousRenderStart = useRef(renderStart)
   useLayoutEffect(() => {
     if (previousRenderStart.current === renderStart) return
+    trace('render window moved', {
+      from: previousRenderStart.current,
+      to: renderStart,
+      following: following.current,
+    })
     previousRenderStart.current = renderStart
     if (following.current) return
     // Revealing a history window moves the mounted head. Conserve the anchor
     // in that commit; waiting for the next resize can paint the empty old tile.
     // Ordinary streaming reflows still use the shared ResizeObserver below.
     reconcileLayout()
-  }, [renderStart, reconcileLayout])
+  }, [renderStart, reconcileLayout, trace])
 
   // A different conversation starts at its own tail, or where it was left if
   // its panel was evicted. Hiding/showing a retained panel leaves the reader's
   // intent and anchor intact.
   useLayoutEffect(() => {
     const saved = savedPositions.get(sessionId)
+    trace(saved ? 'open at remembered position' : 'open at tail', {
+      anchorKey: saved?.key,
+      anchorOffset: saved?.offset,
+    })
     readingAnchor.current = saved ? { ...saved, element: undefined, scrollTop: 0 } : null
     selectionPaused.current = false
     userScrolling.current = false
     writtenTop.current = null
     rowHeights.current = new WeakMap()
-    setFollowing(!saved)
-  }, [sessionId, setFollowing])
+    setFollowing(!saved, saved ? 'remembered position' : 'session opened')
+  }, [sessionId, setFollowing, trace])
 
   // Remember where a hidden or unmounted reader left off. The anchor is current
   // from its last scroll or reconcile; geometry is unreadable once hidden.
@@ -312,10 +406,14 @@ export function useDomTranscriptScroll(
     // scroll is the reader's again (native Find, focus moves, autoscroll).
     let frame = 0
     if (hidden.current) {
+      trace('revealed, ignoring browser scroll for two frames', { following: following.current })
       restoring.current = true
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
           restoring.current = false
+          traceScroll('reveal window closed', sessionId, scrollerRef.current, {
+            following: following.current,
+          })
         })
       })
     }
@@ -323,6 +421,12 @@ export function useDomTranscriptScroll(
       hidden.current = true
       cancelAnimationFrame(frame)
       const anchor = readingAnchor.current
+      traceScroll(
+        following.current || !anchor ? 'hidden, remembering tail' : 'hidden, remembering position',
+        sessionId,
+        scrollerRef.current,
+        { following: following.current, anchorKey: anchor?.key, anchorOffset: anchor?.offset },
+      )
       if (following.current || !anchor) savedPositions.delete(sessionId)
       else
         savedPositions.set(sessionId, {
@@ -331,7 +435,7 @@ export function useDomTranscriptScroll(
           offset: anchor.offset,
         })
     }
-  }, [active, sessionId])
+  }, [active, sessionId, scrollerRef, trace])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: row/session changes must reobserve the mounted DOM even when its refs stay the same.
   useLayoutEffect(() => {
@@ -373,6 +477,23 @@ export function useDomTranscriptScroll(
       geometry.current.height !== element.scrollHeight ||
       geometry.current.viewport !== element.clientHeight
     writtenTop.current = null
+    if (top !== previous && log.isLevelRequested('trace'))
+      trace('scroll event', {
+        previous,
+        source: ownWrite
+          ? 'own write'
+          : restoring.current
+            ? 'browser restore'
+            : layoutChanged
+              ? 'layout change'
+              : userScrolling.current
+                ? 'reader'
+                : 'browser',
+        following: following.current,
+        layoutChanged,
+        restoring: restoring.current,
+        userScrolling: userScrolling.current,
+      })
     // A revealed panel's scroll comes from the browser, not the reader: put the
     // anchor back rather than adopting the restored offset as a new position.
     if (layoutChanged || restoring.current) reconcileLayout()
@@ -381,9 +502,9 @@ export function useDomTranscriptScroll(
       const gap = element.scrollHeight - element.clientHeight - top
       // Upward input already released follow before scrolling. Settling back
       // within the tail (an elastic bounce, subpixel rounding) is not leaving it.
-      if (top < previous && gap > BOTTOM_EPSILON) setFollowing(false)
+      if (top < previous && gap > BOTTOM_EPSILON) setFollowing(false, 'scrolled up')
       else if (top > previous && !selectionPaused.current && gap <= BOTTOM_EPSILON) {
-        setFollowing(true)
+        setFollowing(true, 'scrolled to tail')
       }
     }
     lastTop.current = element.scrollTop
@@ -417,22 +538,28 @@ export function useDomTranscriptScroll(
     scrollerRef,
     setFollowing,
     onPositionChange,
+    trace,
   ])
 
   // Release before the browser scrolls, so streaming cannot swallow the first
   // wheel notch or touch move. Nested code/table scrollers keep their own input.
   useEffect(() => {
     if (!active || !scroller) return
-    const onNativeFind = () => {
+    const onNativeFind = (event: Event) => {
+      trace('native find', { event: event.type })
       userScrolling.current = false
-      setFollowing(false)
+      setFollowing(false, 'native find')
       readingAnchor.current = null
       writtenTop.current = null
     }
-    const onWindowLayout = () => reconcileLayout(true)
+    const onWindowLayout = () => {
+      trace('window layout event')
+      reconcileLayout(true)
+    }
     let touchY: number | undefined
-    const onUpwardInput = (): void => {
-      releaseFollow()
+    const onUpwardInput = (input: string): void => {
+      trace('upward input', { input })
+      releaseFollow(input)
       // A short/collapsed page has no scroll range, and input at the top
       // produces no scroll event. The reader can still request older history.
       if (scroller.scrollTop <= 0) loadOlderAnchored()
@@ -453,7 +580,7 @@ export function useDomTranscriptScroll(
       if (!scrollsFeed(event)) return
       userScrolling.current = true
       restoring.current = false
-      if (event.deltaY < 0) onUpwardInput()
+      if (event.deltaY < 0) onUpwardInput('wheel up')
     }
     const onTouchStart = (event: TouchEvent): void => {
       touchY = event.touches[0]?.clientY
@@ -463,7 +590,7 @@ export function useDomTranscriptScroll(
       const y = event.touches[0]?.clientY
       userScrolling.current = true
       restoring.current = false
-      if (y !== undefined && touchY !== undefined && y > touchY) onUpwardInput()
+      if (y !== undefined && touchY !== undefined && y > touchY) onUpwardInput('touch drag down')
       touchY = y
     }
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -479,7 +606,9 @@ export function useDomTranscriptScroll(
           ['ArrowUp', 'PageUp', 'Home'].includes(event.key) ||
           (event.key === ' ' && event.shiftKey)
         )
-          onUpwardInput()
+          onUpwardInput(
+            `key ${event.shiftKey ? 'Shift+' : ''}${event.key === ' ' ? 'Space' : event.key}`,
+          )
       }
     }
     const onPointerDown = (event: PointerEvent): void => {
@@ -488,8 +617,14 @@ export function useDomTranscriptScroll(
         event.pointerType !== 'touch' &&
         event.target === scroller &&
         (event.clientX >= rect.right - 18 || event.clientX <= rect.left + 18)
-      )
-        releaseFollow()
+      ) {
+        trace('pointer down at scroller edge', {
+          clientX: event.clientX,
+          left: rect.left,
+          right: rect.right,
+        })
+        releaseFollow('pointer down at scroller edge')
+      }
     }
     scroller.addEventListener('wheel', onWheel, { passive: true })
     scroller.addEventListener('touchstart', onTouchStart, { passive: true })
@@ -509,7 +644,7 @@ export function useDomTranscriptScroll(
       scroller.removeEventListener('podium-transcript-layout', onWindowLayout)
       scroller.removeEventListener('beforematch', onNativeFind, true)
     }
-  }, [active, scroller, releaseFollow, loadOlderAnchored, setFollowing, reconcileLayout])
+  }, [active, scroller, releaseFollow, loadOlderAnchored, setFollowing, reconcileLayout, trace])
 
   const onPointerUp = useCallback(() => {
     const selection = window.getSelection()
@@ -521,7 +656,7 @@ export function useDomTranscriptScroll(
       !selectionPaused.current
     ) {
       selectionPaused.current = true
-      releaseFollow()
+      releaseFollow('text selected (pointer up)')
     }
   }, [releaseFollow, scrollerRef])
 
@@ -538,7 +673,7 @@ export function useDomTranscriptScroll(
       const range = selection.getRangeAt(0)
       if (scroller.contains(range.commonAncestorContainer) && !selectionPaused.current) {
         selectionPaused.current = true
-        releaseFollow()
+        releaseFollow('text selected')
       }
     }
     document.addEventListener('selectionchange', onSelectionChange)
@@ -549,16 +684,18 @@ export function useDomTranscriptScroll(
   }, [active, scrollerRef, releaseFollow])
 
   const jumpToBottom = useCallback(() => {
+    trace('jump to bottom', { caller: callerOf() })
     userScrolling.current = false
     readingAnchor.current = null
-    setFollowing(true)
+    setFollowing(true, 'jump to bottom')
     reconcileLayout()
-  }, [reconcileLayout, setFollowing])
+  }, [reconcileLayout, setFollowing, trace])
 
   const scrollToOffset = useCallback(
     (offset: number) => {
       const scroller = scrollerRef.current
       if (!scroller) return
+      trace('scroll to offset', { offset, caller: callerOf() })
       userScrolling.current = true
       restoring.current = false
       // Only a move toward the tail can resume following; a small step up from
@@ -566,12 +703,13 @@ export function useDomTranscriptScroll(
       setFollowing(
         offset >= scroller.scrollTop &&
           offset >= scroller.scrollHeight - scroller.clientHeight - BOTTOM_EPSILON,
+        'scroll to offset',
       )
-      writeOffset(offset)
+      writeOffset(offset, 'scroll to offset')
       captureReadingAnchor()
       onPositionChange?.()
     },
-    [captureReadingAnchor, scrollerRef, setFollowing, onPositionChange, writeOffset],
+    [captureReadingAnchor, scrollerRef, setFollowing, onPositionChange, writeOffset, trace],
   )
 
   const scrollBy = useCallback(
@@ -605,8 +743,16 @@ export function useDomTranscriptScroll(
         opts?.memberKey === undefined
           ? row
           : (member ?? (row?.hasAttribute('data-transcript-placeholder') ? row : undefined))
-      if (!scroller || !target) return
+      if (!scroller || !target) {
+        trace('scroll to block: target not mounted', {
+          index,
+          memberKey: opts?.memberKey,
+          caller: callerOf(),
+        })
+        return
+      }
       if (target.hasAttribute('data-transcript-placeholder')) {
+        trace('scroll to block: expanding placeholder first', { index, memberKey: opts?.memberKey })
         // Called by effects as well as input handlers. Expand outside React's
         // commit, then let this same controller align the real row's geometry.
         requestAnimationFrame(() => {
@@ -616,18 +762,29 @@ export function useDomTranscriptScroll(
         })
         return
       }
-      releaseFollow()
+      releaseFollow('scroll to block')
       userScrolling.current = false
       const viewport = scroller.getBoundingClientRect()
       const rect = target.getBoundingClientRect()
-      scroller.scrollTo({
-        top:
-          scroller.scrollTop + rect.top - viewport.top - (scroller.clientHeight - rect.height) / 2,
-        behavior: opts?.instant ? 'instant' : 'smooth',
+      const top =
+        scroller.scrollTop + rect.top - viewport.top - (scroller.clientHeight - rect.height) / 2
+      trace('scroll to block', {
+        index,
+        memberKey: opts?.memberKey,
+        rowKey: target.dataset.rowKey,
+        to: top,
+        instant: opts?.instant === true,
+        caller: callerOf(),
       })
+      scroller.scrollTo({ top, behavior: opts?.instant ? 'instant' : 'smooth' })
       captureReadingAnchor()
     },
-    [captureReadingAnchor, releaseFollow, scrollerRef],
+    [captureReadingAnchor, releaseFollow, scrollerRef, trace],
+  )
+
+  const releaseFollowExternal = useCallback(
+    () => releaseFollow(`released by caller ${callerOf()}`),
+    [releaseFollow],
   )
 
   return {
@@ -642,6 +799,6 @@ export function useDomTranscriptScroll(
     scrollToBlock,
     scrollToOffset,
     scrollBy,
-    releaseFollow,
+    releaseFollow: releaseFollowExternal,
   }
 }
