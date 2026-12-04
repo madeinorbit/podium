@@ -17,7 +17,11 @@ import { asIssueId, type SessionId, type UserId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { afterCommit } from './store/executor/executor'
 import { clonePgTestDatabase, testStoreEngine } from './test-support/pg-test-database'
-import { countStatements, settledCommand } from './test-support/statement-count'
+import {
+  countStatements,
+  quietBackgroundWork,
+  settledCommand,
+} from './test-support/statement-count'
 import {
   MEMBERS,
   type MemberName,
@@ -218,8 +222,13 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
   it('saving reassignment notices uses no more statements than sending them after commit', async () => {
     const reg = f.handle.registry
     const store = reg.sessionStore
+    await quietBackgroundWork(reg)
+    // Machine attachment starts scans that can finish after the fixture answers.
+    // Await their trailing passes before counting the reassignment's own writes.
+    for (const machine of Object.values(f.machines)) await reg.modules.checkouts.rescan(machine)
     const deps = reg.issues.reports.store.deps
-    const hook = deps.onIssueReassigned!
+    const hook = deps.onIssueReassigned
+    if (!hook) throw new Error('the reassignment notice hook is not composed')
     const measure = async (defer: boolean) => {
       const task = await aliceTask(`notice statement probe ${defer}`)
       const spy = defer
@@ -266,7 +275,7 @@ describe('MU-24: any active member reassigns; both people are told; agents canno
       delta,
     })
     expect(saved.statements, JSON.stringify(delta)).toBeLessThanOrEqual(deferred.statements)
-  })
+  }, 60_000)
 
   it('Alice reassigns her task to Bob by id; a disabled member or a non-member is refused', async () => {
     const task = await aliceTask('reassign to bob by id')

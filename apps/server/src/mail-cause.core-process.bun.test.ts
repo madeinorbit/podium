@@ -2,7 +2,11 @@
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_MACHINE_COMMANDS_V1, type DaemonMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  type ControlMessage,
+  type DaemonMessage,
+} from '@podium/protocol/daemon'
 import type { MessageRow } from './store/types'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
@@ -45,14 +49,26 @@ async function delivered(
   cluster: Cluster,
   index: number,
   recipient: Awaited<ReturnType<typeof target>>,
-  sessionId: string,
+  connected: Awaited<ReturnType<typeof attach>>,
   timeoutMs = 10_000,
 ) {
+  const { sessionId, frames } = connected
   try {
     await until(
       async () => {
         const { mails } = (await lockMail(cluster, index, recipient, 'rows')) as Rows
-        return mails[0]?.deliveredTo === sessionId && mails[0]?.deliveryStatus === 'dispatched'
+        const mail = mails[0]
+        return (
+          mail?.deliveredTo === sessionId &&
+          mail?.deliveryStatus === 'dispatched' &&
+          frames.some(
+            (frame) =>
+              frame.type === 'runtimeDurableSendRequest' &&
+              frame.rowId === mail.id &&
+              frame.sessionId === sessionId &&
+              frame.text.includes('granted to you'),
+          )
+        )
       },
       'the grant mail to reach its session',
       timeoutMs,
@@ -61,7 +77,7 @@ async function delivered(
     const before = await lockMail(cluster, index, recipient, 'rows')
     const afterSweep = await lockMail(cluster, index, recipient, 'sweep')
     const session = await cluster.session(index, { op: 'messages', sessionId })
-    throw new Error(JSON.stringify({ before, afterSweep, session }), { cause })
+    throw new Error(JSON.stringify({ before, afterSweep, session, frames }), { cause })
   }
 }
 
@@ -71,9 +87,9 @@ async function attach(
   recipient: Awaited<ReturnType<typeof target>>,
 ) {
   const socket = await cluster.connectDaemon(index, recipient.daemon, [CAP_MACHINE_COMMANDS_V1])
-  const frames: string[] = []
+  const frames: ControlMessage[] = []
   socket.on('message', (raw, binary) => {
-    if (!binary) frames.push(raw.toString())
+    if (!binary) frames.push(JSON.parse(raw.toString()) as ControlMessage)
   })
   const send = (frame: DaemonMessage) => socket.send(JSON.stringify(frame))
   send({
@@ -133,7 +149,7 @@ test.skipIf(process.platform === 'win32')(
       const connected = await attach(cluster, 0, recipient)
       try {
         await lockMail(cluster, 0, recipient, 'sweep')
-        await delivered(cluster, 0, recipient, connected.sessionId)
+        await delivered(cluster, 0, recipient, connected)
         expect(((await lockMail(cluster, 0, recipient, 'rows')) as Rows).mails[0]?.id).toBe(
           before.mails[0]?.id,
         )
@@ -156,15 +172,8 @@ test('Postgres: a grant on one Core hands its mail to the session connected to a
       await lockMail(cluster, 0, recipient, 'prepare')
       const start = Date.now()
       await lockMail(cluster, 0, recipient, 'grant')
-      await delivered(cluster, 1, recipient, connected.sessionId, 5_000)
+      await delivered(cluster, 1, recipient, connected, 5_000)
       expect(Date.now() - start).toBeLessThan(5_000)
-      expect(
-        (
-          (await cluster.session(1, { op: 'messages', sessionId: connected.sessionId })) as {
-            queued: number
-          }
-        ).queued,
-      ).toBe(1)
     } finally {
       connected.socket.terminate()
     }
