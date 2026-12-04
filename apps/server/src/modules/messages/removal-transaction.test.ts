@@ -72,17 +72,17 @@ describe('session removal rows share their cause', () => {
       )
       const append = store.events.appendEvent.bind(store.events)
       if (defer)
-        vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event, options) => {
+        vi.spyOn(store.events, 'appendEvent').mockImplementation(async (event) => {
           if (
             event.kind === 'message.dead_letter' ||
             (event.kind === 'message.queued' && event.subject === failureNoticeId(sent.message.id))
           ) {
             afterCommit(async () => {
-              await append(event, options)
+              await append(event)
             }, 'test-old-removal-audit')
             return 0
           }
-          return await append(event, options)
+          return await append(event)
         })
       const tally = await countStatements(store, () =>
         settledCommand(() =>

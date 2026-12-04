@@ -3733,17 +3733,22 @@ export class SessionRegistry {
     // SAVED IT (POD-7843, a local refresh): the feed reads which records changed after the
     // workspace wake-up and this re-reads them. Session changes cover bind/live, resume-ref,
     // attachment/CWD and draft changes; issue changes cover worktree/archive/close and machine
-    // placement. Both only queue targets into the scheduler's coalescing map.
+    // placement. Both queue targets into the scheduler's coalescing map. A queued-input
+    // insert also changes its session record: the process holding that machine's daemon
+    // drains the durable inbox, even when another process already dispatched the mail.
     //
     // ISSUE CHANGES GO IN ONE BATCH (POD-1597): per issue, the recompute walks the issue's
     // members, so they are handed over together, after the sessions of the same pass.
-    // When the feed lost track (`all`), the delivery sweep runs once: it re-checks every
-    // waiting message, which covers both kinds.
+    // When the feed lost track (`all`), the delivery and inbox sweeps run once: they
+    // re-check waiting messages and re-arm already queued inputs.
     this.offEligibilityRefresh = localRefreshOf(this.store).on(
       ['session', 'issueProjection'],
       async (change) => {
         if ('all' in change) {
-          if (change.kind === 'session') await messagesSvc.sweep()
+          if (change.kind === 'session') {
+            await messagesSvc.sweep()
+            await sessionsSvc.inbox.sweepQueuedInputs()
+          }
           return
         }
         if (change.kind === 'issueProjection') {
@@ -3755,7 +3760,11 @@ export class SessionRegistry {
         const found = new Map(
           (await sessionsSvc.sessionsById(ids)).map((session) => [session.sessionId, session]),
         )
-        for (const id of ids) await messagesSvc.onSessionEligibilityChanged(id, found.get(id))
+        for (const id of ids) {
+          const session = found.get(id)
+          await messagesSvc.onSessionEligibilityChanged(id, session)
+          if (session && machines.hasDaemon(session.machineId)) await sessionsSvc.inbox.drain(id)
+        }
       },
     )
     const workflows = new WorkflowService(
