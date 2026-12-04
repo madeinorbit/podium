@@ -16,8 +16,8 @@ tests and fixtures.
 Podium is a self-hosted multi-agent workspace: a server, a per-machine daemon that runs agent
 sessions in PTYs, and web, desktop and phone clients. It is a Bun + Turbo monorepo.
 
-- `apps/server`, `apps/daemon`: the backend processes. `packages/janitor`: the server's
-  maintenance worker. `apps/cli`: the `podium` command.
+- `apps/server`, `apps/daemon`: the backend processes. The server's background worker
+  runs housekeeping jobs in its own process. `apps/cli`: the `podium` command.
 - `apps/web`: the web UI. `apps/desktop`: the Tauri shell around it. `apps/mobile`: the phone app.
 - `packages/*`: shared code (`protocol`, `model`, `client-core`, `client-graph`, `pty`,
   `runtime`, …).
