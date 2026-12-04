@@ -3864,6 +3864,7 @@
         "src/test-support/daemon-observer.ts",
         "src/test-support/definition-census.ts",
         "src/test-support/drained-repository.ts",
+        "src/test-support/effects.ts",
         "src/test-support/enrolled-server.ts",
         "src/test-support/execution-facts.ts",
         "src/test-support/features.ts",
