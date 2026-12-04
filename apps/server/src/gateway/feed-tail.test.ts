@@ -365,6 +365,38 @@ describe('a socket is never framed below what the tail handed on', () => {
   })
 })
 
+describe('a hole after the position is a prune, not a number assigned to no row (POD-7944)', () => {
+  it('a fresh workspace whose empty head was raised hands its first row on, no rescope', async () => {
+    const t = await twoProcesses(everyone('s1', 's2'))
+    const bob = await t.connect(t.server, 'bob', BOB)
+    // The tail followed head 0; the boot raises an empty head to 1 with no row at 1.
+    expect(t.server.serving.logTail().position()).toBe(0)
+    await t.writer.store.sync.raiseEmptyHead()
+    expect(await t.writer.store.sync.maxChangeSeq()).toBe(1)
+    await t.commit(t.writer, 's1')
+    await t.wake()
+    expect(bob.received.some((m) => m.type === 'feedRescope')).toBe(false)
+    expect(bob.rows()).toEqual([{ seq: 2, entityId: 's1', op: 'upsert' }])
+    await t.commit(t.writer, 's2')
+    await t.wake()
+    expect(bob.rows().map((row) => row.entityId)).toEqual(['s1', 's2'])
+    bob.expectContiguous()
+  })
+
+  it('rows pruned before the tail read them rescope every socket', async () => {
+    const t = await twoProcesses(everyone('s1', 's2', 's3'))
+    const bob = await t.connect(t.server, 'bob', BOB)
+    const at = t.server.serving.logTail().position() as number
+    await t.commit(t.writer, 's1')
+    await t.commit(t.writer, 's2')
+    await t.commit(t.writer, 's3')
+    await t.writer.store.sync.pruneChangeBatch({ thresholdSeq: at + 2 })
+    await t.wake()
+    expect(bob.received.some((m) => m.type === 'feedRescope')).toBe(true)
+    expect(bob.rows()).toEqual([])
+  })
+})
+
 describe('a permission change of another process rescopes this process without a reconnect', () => {
   it('newly visible rows arrive, and rows no longer visible stop', async () => {
     const readers: Readers = new Map([['shared', new Set([ALICE])]])

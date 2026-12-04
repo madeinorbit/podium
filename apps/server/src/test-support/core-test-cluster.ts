@@ -185,6 +185,11 @@ export type CoreSessionOp =
    * since it started (POD-7843: the local refresh, whichever process saved it).
    */
   | { op: 'eligibilityChecked' }
+  /**
+   * What this process's local refresh told a `session` listener registered after boot: each
+   * pass's ids, or `all` when the feed lost track (POD-7944).
+   */
+  | { op: 'localRefreshTold' }
   /** The session's tool token in clear text, made in this process on first use (POD-7776). */
   | { op: 'toolToken'; sessionId: string }
   /** The session this process resolves a tool token to, as its `/mcp` route does, or null. */

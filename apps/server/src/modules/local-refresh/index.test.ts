@@ -12,6 +12,7 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
   const wakeListeners = new Set<() => void>()
   const effectListeners = new Set<(ids: readonly string[] | undefined) => void>()
   const reads: Array<{ from: number; limit: number }> = []
+  let floorReads = 0
   let failNext = false
   const feed = new LocalRefreshFeed({
     workspaceId: WORKSPACE,
@@ -28,6 +29,10 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
       },
     },
     readHead: async () => head,
+    readFloor: async () => {
+      floorReads += 1
+      return floor
+    },
     readNames: async (from, through, limit) => {
       reads.push({ from, limit })
       if (failNext) {
@@ -42,10 +47,15 @@ function harness(options: { head?: number; pageSize?: number } = {}) {
   return {
     feed,
     reads,
+    floorReads: () => floorReads,
     wakeListeners,
     /** Commit rows (entity, id) at the next log numbers. */
     commit(...rows: Array<[string, string]>) {
       for (const [entity, entityId] of rows) log.push({ seq: ++head, entity, entityId })
+    },
+    /** Assign the next log number to no row, as `raiseEmptyHead` does to an empty log. */
+    skip() {
+      head += 1
     },
     prune(through: number) {
       floor = through + 1
@@ -200,6 +210,28 @@ describe('LocalRefreshFeed (POD-7843)', () => {
     h.commit(['session', 's4'])
     await h.wake()
     expect(seen).toEqual([{ kind: 'session', ids: ['s4'] }])
+  })
+
+  it('a log number assigned to no row is not a lost track (POD-7944)', async () => {
+    // A fresh workspace: the feed reads head 0, the boot raises the empty head to 1 with no row
+    // at 1 (`raiseEmptyHead`), and the first change is 2.
+    const h = harness()
+    const seen: LocalRefreshChange[] = []
+    h.feed.on(['session', 'issueProjection'], (change) => {
+      seen.push(change)
+    })
+    await h.feed.settled()
+    h.skip()
+    h.commit(['session', 's1'])
+    await h.wake()
+    expect(seen).toEqual([{ kind: 'session', ids: ['s1'] }])
+    expect(h.floorReads()).toBe(1)
+    seen.length = 0
+    h.commit(['session', 's2'])
+    await h.wake()
+    expect(seen).toEqual([{ kind: 'session', ids: ['s2'] }])
+    // A contiguous page reads no floor.
+    expect(h.floorReads()).toBe(1)
   })
 
   it('a listener that throws stops neither the others nor the position', async () => {

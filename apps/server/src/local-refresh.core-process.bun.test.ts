@@ -50,6 +50,16 @@ test.each([
     } finally {
       await cluster.setWakeUpsDropped(other, false)
     }
+
+    // POD-7944: a fresh workspace's empty head was raised to 1 at boot with no row at 1, so its
+    // first change is 2. That hole loses nothing: no process was told `all`.
+    for (const index of [writer, other]) {
+      const told = (await cluster.session(index, { op: 'localRefreshTold' })) as Array<
+        readonly string[] | 'all'
+      >
+      expect(told, `process ${index}`).not.toContain('all')
+      expect(told.flat(), `process ${index}`).toContain('ses_local_refresh_signal')
+    }
   } finally {
     await cluster.close()
   }

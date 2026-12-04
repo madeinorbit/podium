@@ -17,6 +17,7 @@ import { backgroundWorkerCommand } from '../background-worker'
 import { composedLedgerOf } from '../ledger-composition'
 import { jobKinds } from '../modules/jobs/kinds'
 import { scheduleJob } from '../modules/jobs/schedule'
+import { localRefreshOf } from '../modules/local-refresh'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -199,6 +200,12 @@ messagesService.onSessionEligibilityChanged = async (sessionId, changed) => {
   eligibilityChecked.push(sessionId)
   await onSessionEligibilityChanged(sessionId, changed)
 }
+// What this process's local refresh told a session listener since the test registered it: the
+// ids, or `all` when the feed lost track (POD-7944).
+const localRefreshTold: Array<readonly string[] | 'all'> = []
+localRefreshOf(store).on(['session'], (change) => {
+  localRefreshTold.push('all' in change ? 'all' : change.ids)
+})
 
 // The event loop's longest block while a test watches it (POD-7767's cost table).
 let loopWatch: { timer: ReturnType<typeof setInterval>; maxMs: number } | undefined
@@ -359,6 +366,7 @@ process.on('message', (command: CoreTestCommand) => {
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
       if (command.op === 'eligibilityChecked') return [...eligibilityChecked]
+      if (command.op === 'localRefreshTold') return [...localRefreshTold]
       if (command.op === 'toolToken') {
         return await server.registry.modules.sessionToolTokens.tokenFor(
           asSessionId(command.sessionId),
