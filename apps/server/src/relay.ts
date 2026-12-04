@@ -1607,12 +1607,14 @@ export class SessionRegistry {
       publish: (id, value) => this.bus.emit('machine.processesChanged', { id, value }),
       onError: (err) => log.warn('process topic failed', { err }),
     })
+    // The desktop picture and murmur labels publish through topic routing, composed further down.
+    const topicPublish = new LifecyclePort<Pick<TopicRouting, 'publish'>>('session topic routing')
     const desktopTopic = new DesktopTopic({
       machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
       online: (machineId) => machines.hasDaemon(machineId),
       supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
       send: (machineId, frame) => machines.toMachine(machineId, frame),
-      publish: (id, value) => topics.publish('session.desktop', id, value),
+      publish: (id, value) => topicPublish.read().publish('session.desktop', id, value),
     })
     // A Concertmaster's activity labels (POD-7528): written by the session
     // person's background model for the call in flight, only while someone
@@ -1637,7 +1639,7 @@ export class SessionRegistry {
         if (!run) throw new InferenceNotConfigured('model calls are not wired yet')
         return await run(input)
       },
-      publish: (id, value) => topics.publish('session.murmurLabel', id, value),
+      publish: (id, value) => topicPublish.read().publish('session.murmurLabel', id, value),
       now: () => this.now(),
     })
     this.bus.on('transcript.delta', ({ sessionId }) => murmurLabels.transcriptChanged(sessionId))
@@ -1709,6 +1711,7 @@ export class SessionRegistry {
       producers: topicProducers,
       now: this.now,
     })
+    topicPublish.install(topics)
     this.bus.on('machine.conditionChanged', ({ machineId, value }) =>
       topics.publish('machine.condition', machineId, value),
     )
@@ -3735,11 +3738,38 @@ export class SessionRegistry {
       // The person's memory switch and budget (POD-7746): personal over instance.
       settingsOf: async (owner) => await memorySettingsOf(this.store.settings, owner),
     })
+    // The memory prompt and the Concertmaster read each other; bind the mark check below.
+    const concertmasterMark = new LifecyclePort<Pick<ConcertmasterService, 'isConcertmaster'>>(
+      'concertmaster mark',
+    )
     const memoryPrompt = new MemoryPrompt({
       memory: personMemory,
-      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      isConcertmaster: async (sessionId) =>
+        await concertmasterMark.read().isConcertmaster(sessionId),
       // The person's composed settings; what they do not hold reads as on, 800.
       settings: async (owner) => await memorySettingsOf(this.store.settings, owner),
+    })
+    // A Concertmaster raises its person's attention (POD-7536) through the one
+    // attention path: an ask opened, and a turn that ended with a say.
+    const resultFacts = new NotificationArbiter(this.store.notificationFacts, () =>
+      new Date(this.now()).toISOString(),
+    )
+    const concertmasterAttention = new ConcertmasterAttention({
+      isConcertmaster: async (sessionId) =>
+        await concertmasterMark.read().isConcertmaster(sessionId),
+      session: async (sessionId) => {
+        const row = await this.store.sessions.getSession(sessionId)
+        if (row === undefined) return undefined
+        return {
+          ...(row.ownerUserId ? { ownerUserId: row.ownerUserId } : {}),
+          name: row.name || row.title || machinePathBasename(row.cwd) || 'Concertmaster',
+        }
+      },
+      latestSay: async (sessionId) => await this.store.concertmaster.latestSay(sessionId),
+      claim: async (factKey, target, ttlMs) =>
+        await asSystemWrite(async () => await resultFacts.claim(factKey, target, { ttlMs })),
+      raise: (notice) => this.bus.emit('attention.raised', notice),
+      now: () => this.now(),
     })
     // THE CONCERTMASTER (POD-7211): the mark on a session, and the curated
     // conversation its person reads instead of the transcript. Behind the
@@ -3776,27 +3806,7 @@ export class SessionRegistry {
       memory: async (sessionId) => await memoryPrompt.forMarkedSession(sessionId),
       memoryOfCreator: async (creatorSessionId) => await memoryPrompt.forPersonOf(creatorSessionId),
     })
-    // A Concertmaster raises its person's attention (POD-7536) through the one
-    // attention path: an ask opened, and a turn that ended with a say.
-    const resultFacts = new NotificationArbiter(this.store.notificationFacts, () =>
-      new Date(this.now()).toISOString(),
-    )
-    const concertmasterAttention = new ConcertmasterAttention({
-      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
-      session: async (sessionId) => {
-        const row = await this.store.sessions.getSession(sessionId)
-        if (row === undefined) return undefined
-        return {
-          ...(row.ownerUserId ? { ownerUserId: row.ownerUserId } : {}),
-          name: row.name || row.title || machinePathBasename(row.cwd) || 'Concertmaster',
-        }
-      },
-      latestSay: async (sessionId) => await this.store.concertmaster.latestSay(sessionId),
-      claim: async (factKey, target, ttlMs) =>
-        await asSystemWrite(async () => await resultFacts.claim(factKey, target, { ttlMs })),
-      raise: (notice) => this.bus.emit('attention.raised', notice),
-      now: () => this.now(),
-    })
+    concertmasterMark.install(concertmaster)
     this.bus.on(
       'session.stateChanged',
       async (event) => await concertmasterAttention.stateChanged(event),
