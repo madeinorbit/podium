@@ -1,6 +1,7 @@
 DROP TABLE `maintenance_leases`;--> statement-breakpoint
 ALTER TABLE `maintenance_commands` DROP COLUMN `fencing_token`;
-
+--> statement-breakpoint
+-- Reactions: none, because only unsynced jobs and outside-effect receipts change.
 -- Every existing workspace gets the sparse recurring retention jobs. The other
 -- rows name an existing reason; each handler rechecks it and its deadline.
 INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
