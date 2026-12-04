@@ -25,6 +25,7 @@ import type { CoreAttentionPushOp } from './core-test-attention-push'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
+import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -71,6 +72,7 @@ export type CoreMachineCommandOp =
  * the Core's runners and background worker child (`ServerHandle.jobs`).
  */
 export type CoreJobOp =
+  | { op: 'recurringTimer'; input: CoreRecurringTimerOp }
   | { op: 'attentionPush'; input: CoreAttentionPushOp }
   | {
       op: 'housekeeping'
@@ -1316,6 +1318,9 @@ export async function startCoreTestCluster(
       op: Omit<Extract<CoreJobOp, { op: 'housekeeping' }>, 'op'>,
     ): Promise<unknown> {
       return await coreAt(index).job({ op: 'housekeeping', ...op })
+    },
+    async recurringTimer(index: number, input: CoreRecurringTimerOp): Promise<boolean> {
+      return (await coreAt(index).job({ op: 'recurringTimer', input })) as boolean
     },
     async scheduleTestJob(
       index: number,

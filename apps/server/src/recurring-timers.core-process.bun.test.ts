@@ -26,13 +26,7 @@ for (const engine of ['sqlite', 'pg'] as const)
           0,
         )
       const before = await snapshots()
-      for (const kind of kinds)
-        await cluster.scheduleTestJob(0, {
-          kind,
-          key: 'absent-timer-work',
-          noPayload: true,
-          install: kind === 'identity.code-expiry',
-        })
+      for (const kind of kinds) await cluster.recurringTimer(0, { action: 'seed', kind })
       const deadline = Date.now() + 30_000
       while (true) {
         const current = await snapshots()
@@ -42,6 +36,8 @@ for (const engine of ['sqlite', 'pg'] as const)
       }
       await delay(300)
       const after = await snapshots()
+      for (const kind of kinds)
+        expect(await cluster.recurringTimer(0, { action: 'state', kind })).toBe(true)
       for (const kind of kinds) {
         expect(count(after, kind) - count(before, kind)).toBe(1)
         for (const process of after)
@@ -52,3 +48,31 @@ for (const engine of ['sqlite', 'pg'] as const)
       await cluster.close()
     }
   }, 180_000)
+
+test('self-hosted SQLite cleanup runs wholly in its supervised background worker child', async () => {
+  const cluster = await startCoreTestCluster('sqlite', {
+    sqliteProcesses: 1,
+    backgroundWorker: { 0: 'child' },
+    jobPollMs: 200,
+  })
+  try {
+    for (const kind of kinds) await cluster.recurringTimer(0, { action: 'seed', kind })
+    const deadline = Date.now() + 30_000
+    for (;;) {
+      if (
+        (
+          await Promise.all(
+            kinds.map((kind) => cluster.recurringTimer(0, { action: 'state', kind })),
+          )
+        ).every(Boolean)
+      )
+        break
+      if (Date.now() > deadline)
+        throw new Error('the background worker child did not finish cleanup')
+      await delay(25)
+    }
+    expect((await cluster.jobDiagnostics(0)).backgroundWorker?.state).toBe('running')
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)

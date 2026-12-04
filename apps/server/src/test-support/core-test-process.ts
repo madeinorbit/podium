@@ -1,3 +1,4 @@
+import { coreTestRecurringTimer } from './core-test-recurring-timers'
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import './core-test-telegram-api'
 import { setTimeout } from 'node:timers/promises'
@@ -746,6 +747,7 @@ process.on('message', (command: CoreTestCommand) => {
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'job') return
   const run = async (): Promise<unknown> => {
+    if (command.op === 'recurringTimer') return await coreTestRecurringTimer(store, command.input)
     if (command.op === 'attentionPush') {
       if (!attentionPush) throw new Error('attention push observation is not enabled')
       return await attentionPush(command.input)

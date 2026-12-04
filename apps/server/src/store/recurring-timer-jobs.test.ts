@@ -39,6 +39,7 @@ import {
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { probeStatements } from './executor/statement-probe'
 
 const OWNER = asUserId('user:expiry-owner')
 const stores: SessionStore[] = []
@@ -448,7 +449,10 @@ it('each producer adds one scheduling statement, and upload cleanup reads a fixe
 })
 
 it('an idle minute with 100 workspaces polls jobs only, with no converted per-workspace statement', async () => {
-  const workspaces = await openWorkspaceStores(Array.from({ length: 100 }, (_, n) => `idle-${n}`))
+  const workspaces = await openWorkspaceStores([
+    'idle-0',
+    ...Array.from({ length: 99 }, (_, n) => `idle-${n + 1}`),
+  ])
   const s = workspaces[0]!
   stores.push(s)
   const kinds = createJobKinds()
@@ -456,11 +460,16 @@ it('an idle minute with 100 workspaces polls jobs only, with no converted per-wo
   defineFileCleanupJobs(kinds)
   defineIdentityExpiryJobs(kinds)
   // Other housekeeping has separate coverage; measure only the converted kinds' empty minute.
+  const rawQueries: string[] = []
+  const detach = probeStatements(s, (statement) => rawQueries.push(statement.sql))
   const result = await countStatements(s, async () => {
     for (let n = 0; n < 20; n++) await s.database.jobs.due('worker', 32)
   })
   expect(result.statements).toBe(20)
-  expect([...result.byQuery.keys()].every((sql) => /from ["`]?jobs/i.test(sql))).toBe(true)
+  detach()
+  expect(rawQueries).toHaveLength(20)
+  expect(rawQueries.every((sql) => /from ["`]?jobs/i.test(sql))).toBe(true)
+  expect(rawQueries.every((sql) => !/workspace_id["`]?\s*=/.test(sql))).toBe(true)
   for (const workspace of workspaces)
     for (const ref of refs)
       expect(await s.database.jobs.get(workspace.workspaceId, ref.kind, '')).toBeUndefined()
