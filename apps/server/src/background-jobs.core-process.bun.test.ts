@@ -23,6 +23,7 @@ import {
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
   type DaemonMessage,
+  type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
@@ -34,6 +35,7 @@ import {
   TEST_REACTION_SESSION_PREFIX,
 } from './test-support/core-test-job-kinds'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { daemonReportHistory } from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -620,12 +622,19 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
     if (!isBinary) frames.push(JSON.parse(raw.toString()) as ControlMessage)
   })
   const send = (message: DaemonMessage) => socket.send(JSON.stringify(message))
+  const databaseId = 'core-test-daemon-db'
+  const reports = daemonReportHistory(databaseId)
+  await reports.attach({
+    send,
+    waitFor: (matches, timeoutMs) =>
+      until('a daemon control frame', () => frames.find(matches), timeoutMs),
+  })
   send({
     type: 'inventoryReport',
     machineId: daemon.machineId,
     inventory: fixtureInventory(),
   } as DaemonMessage)
-  send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
+  send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 })
   const held = await until('the sessions-held request', () =>
     frames.find(
       (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
@@ -650,9 +659,36 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
       return undefined
     }
   })
-  await until('the spawn', () =>
-    frames.some((frame) => frame.type === 'spawn' && frame.sessionId === sessionId),
+  // First start is a session.run command: receive it, ask for material, bind, then report it.
+  const command = await until('the session.run command', () =>
+    frames.find(
+      (frame): frame is MachineCommandMessage =>
+        frame.type === 'machineCommand' &&
+        frame.kind === 'session.run' &&
+        (frame.body as { sessionId?: string }).sessionId === sessionId,
+    ),
   )
+  send({
+    type: 'machineCommandsReceived',
+    databaseId,
+    epoch: command.epoch,
+    mark: command.seq,
+  })
+  const requestId = `material-${randomUUID()}`
+  send({
+    type: 'sessionStartMaterialRequest',
+    requestId,
+    commandId: command.id,
+    sessionId,
+    cwd: '/proj',
+  })
+  const material = await until('the session start material', () =>
+    frames.find(
+      (frame): frame is Extract<ControlMessage, { type: 'sessionStartMaterial' }> =>
+        frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
+    ),
+  )
+  expect(material).toMatchObject({ ok: true })
   send({
     type: 'bind',
     sessionId,
@@ -661,6 +697,18 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
     agentKind: 'codex',
     geometry: { cols: 80, rows: 24 },
   } as DaemonMessage)
+  const saved = await reports.send([
+    {
+      kind: 'machineCommandResult',
+      body: {
+        epoch: command.epoch,
+        id: command.id,
+        state: 'succeeded',
+        result: { cwd: '/proj' },
+      },
+    },
+  ])
+  expect(saved.refused).toEqual([])
   await until(
     'the session is live',
     async () =>
