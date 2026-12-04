@@ -290,6 +290,14 @@ export const SPAN_OPENERS: readonly OpenerSpec[] = [
     label: 'IssueAttachPorts.transact',
   },
   {
+    // The session inbox's one transaction (POD-7911): a queued row's mark or claim and the
+    // effect it guards commit together. The server binds it to SessionStore.transact.
+    file: 'apps/server/src/modules/sessions/inbox.ts',
+    symbol: 'transact',
+    body: 'arg0',
+    label: 'SessionInboxDeps.transact',
+  },
+  {
     // The sync adapter's port over the store's transaction [POD-3338 for the
     // port, POD-3416 for what it carries]. It IS an opener: the server fills it
     // with the nesting-safe runtime helper over the executor's connection, so a
