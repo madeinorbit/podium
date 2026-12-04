@@ -129,7 +129,13 @@ for (const engine of ['pg', 'sqlite'] as const) {
       const once = await until(
         () => rowsOf(cluster, row.sessionId),
         (rows) => rows.conversation.length === 1,
-      )
+        5_000,
+      ).catch(async (cause: unknown) => {
+        throw new Error(
+          `Concertmaster did not record ${messageId}: ${JSON.stringify(await cluster.jobDiagnostics(1))}\n${cluster.output(1)}`,
+          { cause },
+        )
+      })
       await cluster.sessionRow(0, {
         op: 'confirmPersonMessage',
         sessionId: row.sessionId,
