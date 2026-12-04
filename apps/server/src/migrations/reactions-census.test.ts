@@ -24,7 +24,7 @@ import { PG_MIGRATIONS } from './pg/manifest.generated'
 /** The newest migration of each chain when reactions arrived: it and every older one are exempt. */
 const BASELINE = {
   sqlite: '20261203142830_drop-server-terminal-proof',
-  pg: '20261203142830_baseline',
+  pg: '20261203200532_baseline',
 } as const
 
 /** The line a migration that writes a watched table carries. */
