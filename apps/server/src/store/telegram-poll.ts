@@ -74,23 +74,24 @@ const setOffset = prepared((db, t) =>
     .returning({ nextOffset: t.telegramPollState.nextOffset })
     .prepare(),
 )
-const insertInbound = preparedFamily(
-  (size: number) => (db, t) =>
-    db
-      .insert(t.telegramInbox)
-      .values(
-        Array.from({ length: size }, (_, i) => ({
-          workspaceId: WORKSPACE,
-          botId: sql.placeholder(`bot${i}`),
-          updateId: sql.placeholder(`id${i}`),
-          chatId: sql.placeholder(`chat${i}`),
-          updateJson: sql.placeholder(`json${i}`),
-          receivedAt: sql.placeholder(`at${i}`),
-        })),
-      )
-      .onConflictDoNothing()
-      .returning({ chatId: t.telegramInbox.chatId })
-      .prepare(),
+const insertInbound = preparedFamily((db, t, size: number) =>
+  db
+    .insert(t.telegramInbox)
+    .values(
+      Array.from({ length: size }, (_, i) => ({
+        workspaceId: WORKSPACE,
+        botId: sql.placeholder(`bot${i}`),
+        updateId: sql.placeholder(`id${i}`),
+        chatId: sql.placeholder(`chat${i}`),
+        updateJson: sql.placeholder(`json${i}`),
+        receivedAt: sql.placeholder(`at${i}`),
+      })),
+    )
+    .onConflictDoNothing({
+      target: [t.telegramInbox.workspaceId, t.telegramInbox.botId, t.telegramInbox.updateId],
+    })
+    .returning({ chatId: t.telegramInbox.chatId })
+    .prepare(),
 )
 const nextInbound = prepared((db, t) =>
   db
@@ -129,23 +130,29 @@ const finishInbound = prepared((db, t) =>
     .returning({ updateId: t.telegramInbox.updateId })
     .prepare(),
 )
-const insertReplies = preparedFamily(
-  (size: number) => (db, t) =>
-    db
-      .insert(t.telegramReplies)
-      .values(
-        Array.from({ length: size }, (_, i) => ({
-          workspaceId: WORKSPACE,
-          botId: sql.placeholder('botId'),
-          updateId: sql.placeholder('updateId'),
-          ordinal: i,
-          method: sql.placeholder(`method${i}`),
-          bodyJson: sql.placeholder(`body${i}`),
-          state: 'pending',
-        })),
-      )
-      .onConflictDoNothing()
-      .prepare(),
+const insertReplies = preparedFamily((db, t, size: number) =>
+  db
+    .insert(t.telegramReplies)
+    .values(
+      Array.from({ length: size }, (_, i) => ({
+        workspaceId: WORKSPACE,
+        botId: sql.placeholder('botId'),
+        updateId: sql.placeholder('updateId'),
+        ordinal: i,
+        method: sql.placeholder(`method${i}`),
+        bodyJson: sql.placeholder(`body${i}`),
+        state: 'pending',
+      })),
+    )
+    .onConflictDoNothing({
+      target: [
+        t.telegramReplies.workspaceId,
+        t.telegramReplies.botId,
+        t.telegramReplies.updateId,
+        t.telegramReplies.ordinal,
+      ],
+    })
+    .prepare(),
 )
 const pendingReplies = prepared((db, t) =>
   db
@@ -330,7 +337,7 @@ export class TelegramPollRepository {
         [`at${i}`]: row.receivedAt,
       })
     })
-    const inserted = await insertInbound(updates.length)(this.db).all(values)
+    const inserted = await insertInbound(this.db, updates.length).all(values)
     const chats = [...new Set(inserted.map((row) => row.chatId))]
     await this.jobs.scheduleMany(
       chats.map((chatId) => ({
@@ -373,7 +380,7 @@ export class TelegramPollRepository {
           [`body${i}`]: JSON.stringify(reply.body),
         })
       })
-      await insertReplies(replies.length)(this.db).run(values)
+      await insertReplies(this.db, replies.length).run(values)
       await this.schedule(
         TELEGRAM_REPLIES.kind,
         TELEGRAM_REPLIES.lane,

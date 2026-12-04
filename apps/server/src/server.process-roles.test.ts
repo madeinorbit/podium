@@ -275,7 +275,7 @@ describe('server process roles', () => {
     // Only a worker-only process runs lane `worker` when roles are named; this one warns.
     const server = await boot(['api', 'machine', 'worker'])
     await settled(server, 'worker.janitor')
-    await settled(server, 'worker.machineLinkJobs')
+    await settled(server, 'machine.linkJobs')
     expect(server.started()).not.toContain('worker.jobs')
     expect(server.started()).not.toContain('worker.backgroundWorker')
     expect(server.jobs().runners.map((runner) => runner.lane)).toEqual(['machine-link'])

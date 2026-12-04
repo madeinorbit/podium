@@ -79,6 +79,25 @@ const seed = async (updates: unknown[]) => {
 }
 
 describe('Telegram durable polling', () => {
+  it('keeps the existing holder and cursor when the configured token is saved again', async () => {
+    await store.secrets.set('notifications.telegramBotToken', TOKEN, at)
+    await seed([raw(1)])
+    await store.database.jobs.claim({
+      workspace: store.workspaceId,
+      kind: TELEGRAM_POLL.kind,
+      key: '',
+      lane: 'worker',
+      holder: 'same-token-holder',
+      holdMs: 10_000,
+    })
+    await store.secrets.set('notifications.telegramBotToken', TOKEN, at)
+    expect(await store.telegramPoll.state()).toEqual({ botId: BOT, nextOffset: 2 })
+    expect(await store.database.jobs.get(store.workspaceId, TELEGRAM_POLL.kind, '')).toMatchObject({
+      holder: 'same-token-holder',
+      attempt: 1,
+    })
+  })
+
   it('creates/removes its row in the token transaction, with no row for an unconfigured workspace', async () => {
     expect(await store.telegramPoll.state()).toBeUndefined()
     expect(await store.database.jobs.get(store.workspaceId, TELEGRAM_POLL.kind, '')).toBeUndefined()

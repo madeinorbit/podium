@@ -95,7 +95,8 @@ export async function pollTelegram(ctx: JobRunContext<undefined>): Promise<'done
     )
     if (ctx.signal.aborted) return
     const batch = telegramInboxBatch(body.result, botId, Date.now())
-    if (batch.nextOffset === undefined) continue
+    const nextOffset = batch.nextOffset
+    if (nextOffset === undefined) continue
     // The receipt IS the poll's effect. A crash before commit re-reads the same batch;
     // a crash after commit leaves dispatch jobs and resumes at exactly this cursor.
     await ctx.checkpoint(
@@ -104,7 +105,7 @@ export async function pollTelegram(ctx: JobRunContext<undefined>): Promise<'done
           botId,
           state.botId,
           state.nextOffset,
-          Math.max(state.nextOffset, batch.nextOffset!),
+          Math.max(state.nextOffset, nextOffset),
           batch.updates.filter((row) => row.updateId >= state.nextOffset),
         ),
     )
@@ -126,21 +127,23 @@ export function defineTelegramJobs(registry: JobKinds) {
     maxItems: 1,
     needsMachineLink: { removedBy: 'POD-7296' },
     run: async (ctx) => {
-      if (!ctx.store) throw new Error('Telegram dispatch requires a workspace')
-      if (!ctx.modules?.messaging) return { again: { delayMs: 1_000 } }
+      const store = ctx.store
+      const messaging = ctx.modules?.messaging
+      if (!store) throw new Error('Telegram dispatch requires a workspace')
+      if (!messaging) return { again: { delayMs: 1_000 } }
       const [botId, chatId] = JSON.parse(ctx.key) as [string, string]
-      const state = await ctx.store.telegramPoll.state()
+      const state = await store.telegramPoll.state()
       if (!state || state.botId !== botId) return 'done'
-      const row = await ctx.store.telegramPoll.next(botId, chatId)
+      const row = await store.telegramPoll.next(botId, chatId)
       if (!row) return 'done'
       const message = telegramInboxBatch([row.update], botId, Date.now()).updates.length
         ? telegramInbound(row.update)
         : undefined
       const replies = message
-        ? await collectTelegramReplies(async () => await ctx.modules!.messaging!.onInbound(message))
+        ? await collectTelegramReplies(async () => await messaging.onInbound(message))
         : []
       return await ctx.commit(async () => {
-        await ctx.store!.telegramPoll.handled(row, replies, new Date().toISOString())
+        await store.telegramPoll.handled(row, replies, new Date().toISOString())
       }, 'more')
     },
   })
@@ -148,17 +151,18 @@ export function defineTelegramJobs(registry: JobKinds) {
     ...TELEGRAM_REPLIES,
     maxItems: 20,
     run: async (ctx) => {
-      if (!ctx.store) throw new Error('Telegram replies require a workspace')
+      const store = ctx.store
+      if (!store) throw new Error('Telegram replies require a workspace')
       const [botId, chatId] = JSON.parse(ctx.key) as [string, string]
-      const token = await ctx.store.secrets.get('notifications.telegramBotToken')
+      const token = await store.secrets.get('notifications.telegramBotToken')
       if (!token || telegramBotId(token) !== botId) return 'done'
-      const batch = await ctx.store.telegramPoll.replies(botId, chatId, ctx.maxItems)
+      const batch = await store.telegramPoll.replies(botId, chatId, ctx.maxItems)
       for (const reply of batch) {
         // Reserve before HTTP. A crash with an ambiguous result stays 'sending' and is
         // never sent twice; a known success is recorded as 'sent'. No HTTP in a write.
         if (
           !(await ctx.checkpoint(
-            async () => await ctx.store!.telegramPoll.replyState(reply, 'pending', 'sending'),
+            async () => await store.telegramPoll.replyState(reply, 'pending', 'sending'),
           ))
         )
           continue
@@ -182,13 +186,13 @@ export function defineTelegramJobs(registry: JobKinds) {
             )
           }
           await ctx.checkpoint(
-            async () => await ctx.store!.telegramPoll.replyState(reply, 'sending', 'sent'),
+            async () => await store.telegramPoll.replyState(reply, 'sending', 'sent'),
           )
         } catch (error) {
           // Telegram definitively refused it (e.g. flood control): safe for the normal retry.
           if (typeof (error as { status?: number }).status === 'number')
             await ctx.checkpoint(
-              async () => await ctx.store!.telegramPoll.replyState(reply, 'sending', 'pending'),
+              async () => await store.telegramPoll.replyState(reply, 'sending', 'pending'),
             )
           throw error
         }

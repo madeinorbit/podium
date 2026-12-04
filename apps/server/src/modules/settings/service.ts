@@ -43,16 +43,6 @@ export interface TelegramSetupClient {
   sendMessage(config: TelegramConfig, text: string): Promise<void>
 }
 
-/**
- * A pending ceremony: the MINT plus the bot it was minted against.
- *
- * The mint is `TelegramClaimCode`, so the user it confers is a field of the
- * ceremony from the moment the ceremony exists — not something resolved later
- * from whatever the redemption happens to have in scope. That is the whole
- * mechanism (ADR 3 Amendment 1 D22, POD-1080): identity is captured on the
- * authenticated transport at mint time and carried opaquely to redemption.
- */
-
 /** The write half of the binding table, as the narrowest port the ceremony
  *  needs. A port rather than the repository so this module does not depend on
  *  the store, and so a test can observe the binding directly. */
@@ -812,11 +802,18 @@ export class SettingsService {
     }
     // The inbound binding and outgoing routing preference both belong to the
     // user captured by the mint. The observed chat id never comes from the caller.
-    const { previous, next } = await this.writeTelegramRoute(setup.userId, chatId, async () => {
-      if (!(await this.telegramPoll!.removeSetup(setupId)))
-        throw new TRPCError({ code: 'CONFLICT', message: 'Telegram setup was already consumed' })
-      await this.telegramBindings.upsert(binding)
-    })
+    let route: { previous: PodiumSettings; next: PodiumSettings }
+    const consumed = new Error('Telegram setup was already consumed')
+    try {
+      route = await this.writeTelegramRoute(setup.userId, chatId, async () => {
+        if (!(await this.telegramPoll!.removeSetup(setupId))) throw consumed
+        await this.telegramBindings.upsert(binding)
+      })
+    } catch (error) {
+      if (error === consumed) return { status: 'expired' }
+      throw error
+    }
+    const { previous, next } = route
     await this.emitSettingsChanged(previous, next, setup.userId)
     await this.telegramSetup.sendMessage(
       { botToken, chatId },

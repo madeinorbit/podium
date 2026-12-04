@@ -354,9 +354,8 @@ export class MessagingService implements TelegramNoticePort {
         ).flatMap((rows) => rows ?? [])
       : []
 
-    // Publish the resolved snapshot only after every read succeeds. Adapter
-    // admission is an early synchronous filter; onInbound re-reads bindings at
-    // the async producer boundary before it performs any effect.
+    // Publish routing only after every read succeeds. The dispatch job's onInbound
+    // re-reads bindings before performing any effect.
     this.configuredChatIdByUser.clear()
     const chatsByUser = new Map<UserId, string[]>()
     for (const binding of bindings) {

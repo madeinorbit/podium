@@ -3225,13 +3225,13 @@ describe('agent state', () => {
       },
     })
     const getMe = vi.fn().mockResolvedValue({ username: 'mwpodium_bot' })
-    const getUpdates = vi.fn().mockImplementation(async () => [
+    vi.spyOn(store.telegramPoll, 'setupUpdates').mockResolvedValue([
       {
-        updateId: 12,
-        chatId: 129784115,
-        chatType: 'private',
-        chatLabel: 'mikewirth',
-        text: '/start PODIUM123',
+        update_id: 12,
+        message: {
+          chat: { id: 129784115, type: 'private', title: 'Member' },
+          text: '/start PODIUM123',
+        },
       },
     ])
     const sendMessage = vi.fn().mockResolvedValue(undefined)
@@ -3242,7 +3242,7 @@ describe('agent state', () => {
         { ntfy: vi.fn(), telegram: vi.fn() },
         {
           instanceId: 'default',
-          telegramSetup: { getMe, getUpdates, sendMessage },
+          telegramSetup: { getMe, sendMessage },
           generateTelegramSetupCode: () => 'PODIUM123',
           now: () => 1_000,
         },

@@ -265,6 +265,11 @@ test.each([
     await cluster.start(0)
     await cluster.start(1)
     await until('the durable update was dispatched', () => api.replies.length === 1)
+    await until(
+      'the restarted holder resumes at the committed offset',
+      () => api.polls.some((poll) => poll.pid === cluster.route(1).pid && poll.offset === 2),
+      TELEGRAM_POLL_HOLD_MS + 2_000,
+    )
     await delay(500)
     expect(api.replies).toHaveLength(1)
     expect(api.polls.some((poll) => poll.offset === 2)).toBe(true)

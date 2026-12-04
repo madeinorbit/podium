@@ -2845,7 +2845,7 @@ export async function startServer(
         })
         jobRunners.push(runner)
         runner.start()
-        started.add('worker.machineLinkJobs')
+        started.add('machine.linkJobs')
       }
       if (!runs.worker) return
       const workerOnly = !runs.api && !runs.machine
