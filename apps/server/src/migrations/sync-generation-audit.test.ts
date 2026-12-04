@@ -121,6 +121,10 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     '(POD-7777): what the server types to the agent in front of a message, and the sender ' +
     'focus it is composed from. The message record does not carry them (messageRecordOf), ' +
     'and record-sources.ts leaves them out of the message capture',
+  '20261204024613_member-access-removal-state':
+    'adds users.removed_at without a backfill (POD-7850): the retained removal state the ' +
+    'access follow-ups read. The records that read users (machineAccess, sessionUserState) ' +
+    'read only its role and disabled_at, so no record value changes',
 }
 
 // Released migrations are immutable. Each exception names a later corrective
