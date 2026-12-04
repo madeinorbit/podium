@@ -16,6 +16,7 @@ import {
   BUILTIN_HARNESS_KINDS,
   type CredentialId,
   firstAdminMemberId,
+  type UserId,
 } from '@podium/model'
 import { DEFAULT_SESSION_POSTURE, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
@@ -38,6 +39,7 @@ import {
 } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
+import { memberFacts } from './store/fixtures/test-support'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
 import { runStarted } from './test-support/session-run'
@@ -94,9 +96,25 @@ async function reportInventory(registry: SessionRegistry) {
   })
 }
 
-async function harness() {
+/**
+ * `members`: people besides the first admin, made members of the workspace. Only a member may
+ * use a credential, their own or one shared with them (POD-7594).
+ */
+async function harness(opts: { members?: readonly UserId[] } = {}) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   registries.push(registry)
+  for (const id of opts.members ?? []) {
+    await memberFacts(registry.sessionStore).create(
+      {
+        id,
+        displayName: id,
+        role: 'member',
+        createdAt: new Date().toISOString(),
+        disabledAt: null,
+      },
+      'not-a-real-hash',
+    )
+  }
   const host = registry.sessionStore.hostMachine!.id
   await (
     registry.sessionStore as unknown as {
@@ -489,7 +507,7 @@ describe('managed credential on headless turns (two members)', () => {
   }
 
   it('runs on the member’s own key, never another member’s unshared one, then on an explicit share', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     const aliceKey = await connect(h, ALICE, 'managed:anthropic', ALICE_KEY)
 
     // Alice's own key reaches her turn.
@@ -550,7 +568,7 @@ describe('managed credential on headless turns (two members)', () => {
   })
 
   it('a managed:claude-oauth selection with no token is refused, never run on the native login', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     const missing = await turnFor(h, BOB, 'managed:claude-oauth', 'bob-oauth-missing')
     expect(missing.request).toBeUndefined()
     expect(missing.result.error).toBe(ACCESS_REFUSAL_MESSAGES['not-found'])
@@ -565,7 +583,7 @@ describe('managed credential on headless turns (two members)', () => {
   })
 
   it('a native account carries no credential env, as before', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     await connect(h, ALICE, 'managed:anthropic', ALICE_KEY)
     const native = await turnFor(h, ALICE, 'native:claude-code', 'alice-native')
     expect(native.result).toMatchObject({ ok: true })
@@ -573,7 +591,7 @@ describe('managed credential on headless turns (two members)', () => {
   })
 
   it('the superagent role’s managed account serves the superagent turn', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     const aliceKey = await connect(h, ALICE, 'managed:anthropic', ALICE_KEY)
     // The member's own preference row (it wins over the instance blob).
     const current = await h.registry.sessionStore.settings.getSettingsFor(ALICE)
@@ -606,7 +624,7 @@ describe('managed credential on headless turns (two members)', () => {
   })
 
   it('a member’s account switch reaches their existing thread; another member’s stays put; a read error keeps the row (POD-6738)', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     const send = async (owner: typeof ALICE, text: string) => {
       const before = h.turnReqs.length
       await h.sa.sendTurn(h.registry.modules.superagentBridgeWriter, {
@@ -765,7 +783,7 @@ describe('native superagent on a machine someone else looks after (two members)'
   }
 
   it('refuses Bob’s native superagent on Alice’s machine; Alice’s own still runs', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     const host = h.registry.sessionStore.hostMachine!.id
     expect(await h.registry.sessionStore.machines.custodian(host)).toBe(ALICE)
 
@@ -789,7 +807,7 @@ describe('native superagent on a machine someone else looks after (two members)'
   })
 
   it('runs Bob’s superagent on Alice’s machine with his own managed key sent there', async () => {
-    const h = await harness()
+    const h = await harness({ members: [BOB] })
     const host = h.registry.sessionStore.hostMachine!.id
     // Bob's key as the one-time move left it: his credential, sent to the host.
     const bobKey = await seedLegacyKeyCredential(h.registry.sessionStore, {
