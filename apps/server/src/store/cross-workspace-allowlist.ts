@@ -60,23 +60,6 @@ export const PROVISION_WORKSPACE_FEED: CrossWorkspaceAllowlistEntry = Object.fre
 })
 
 /**
- * The janitor's one fleet read: the workspaces with a feed, which is every provisioned workspace.
- * Each of its reads is then made for one listed workspace and reads only that workspace's rows
- * (POD-7021). A definition in the janitor's reads since POD-6993, so it runs on either engine.
- */
-export const LIST_WORKSPACES_WITH_FEED: CrossWorkspaceAllowlistEntry = Object.freeze({
-  use: 'read',
-  file: 'apps/server/src/store/janitor-reads.ts',
-  name: 'listWorkspacesWithFeed',
-  reason:
-    'The janitor finds the workspaces whose maintenance it observes: one row per provisioned ' +
-    'workspace, ids only. Every observation it then makes reads one workspace, and nothing is ' +
-    'written through this read.',
-  index: 'sync_feed primary key (workspace_id)',
-  issue: 'POD-7021',
-})
-
-/**
  * The wake-up poll (POD-7292, POD-6954 design 4.2): the feed heads of the workspaces this
  * process has subscribers for, in one statement per poll tick. A process serves many
  * workspaces; one read per workspace per tick would make the safety net's cost grow with
@@ -130,7 +113,6 @@ export const WORKSPACE_FEED_IDENTITY: CrossWorkspaceAllowlistEntry = Object.free
 /** Every entry, in the order they were added. */
 export const CROSS_WORKSPACE_ALLOWLIST: readonly CrossWorkspaceAllowlistEntry[] = Object.freeze([
   PROVISION_WORKSPACE_FEED,
-  LIST_WORKSPACES_WITH_FEED,
   WAKE_UP_FEED_HEADS,
   JOB_DUE_SCAN,
   WORKSPACE_FEED_IDENTITY,

@@ -1847,9 +1847,6 @@ export const maintenanceCommands = pgTable(
   {
     jobKind: textC('job_kind').notNull().$type<SqliteRow<'maintenanceCommands'>['jobKind']>(),
     runKey: textC('run_key').notNull().$type<SqliteRow<'maintenanceCommands'>['runKey']>(),
-    fencingToken: int8('fencing_token')
-      .notNull()
-      .$type<SqliteRow<'maintenanceCommands'>['fencingToken']>(),
     resultJson: jsonText('result_json')
       .notNull()
       .$type<SqliteRow<'maintenanceCommands'>['resultJson']>(),
@@ -1873,28 +1870,6 @@ export const maintenanceCommands = pgTable(
     ),
   ],
 )
-
-export const maintenanceLeases = pgTable('maintenance_leases', {
-  name: textC('name').primaryKey().$type<SqliteRow<'maintenanceLeases'>['name']>(),
-  generationId: textC('generation_id')
-    .notNull()
-    .$type<SqliteRow<'maintenanceLeases'>['generationId']>(),
-  fencingToken: int8('fencing_token')
-    .notNull()
-    .$type<SqliteRow<'maintenanceLeases'>['fencingToken']>(),
-  expiresAt: isoTimestamp('expires_at')
-    .notNull()
-    .$type<SqliteRow<'maintenanceLeases'>['expiresAt']>(),
-  protocolVersion: int8('protocol_version')
-    .notNull()
-    .$type<SqliteRow<'maintenanceLeases'>['protocolVersion']>(),
-  schemaVersion: textC('schema_version')
-    .notNull()
-    .$type<SqliteRow<'maintenanceLeases'>['schemaVersion']>(),
-  updatedAt: isoTimestamp('updated_at')
-    .notNull()
-    .$type<SqliteRow<'maintenanceLeases'>['updatedAt']>(),
-})
 
 export const memberWindowPresence = pgTable(
   'member_window_presence',

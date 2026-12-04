@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import type { AppRouter } from './router'
 import { startServer } from './server'
 import { installSetupEnrollmentParent } from './test-support/setup-enrollment-parent'
@@ -60,7 +59,7 @@ describe('setup.complete stores the password it was given', () => {
     process.env.PODIUM_STATE_DIR = stateDir
     // Supervised children must enroll through their private parent channel.
     parent = installSetupEnrollmentParent(stateDir)
-    handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
   })
 

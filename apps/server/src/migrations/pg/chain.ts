@@ -196,6 +196,19 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
   const empty = await generateDrizzleJson({})
   const snapshot = await pgTwinSnapshot()
   const statements = patched(await generateMigration(empty, snapshot))
+  // The portable data backfill is also part of a fresh Postgres chain. Before the
+  // baseline freezes there is no deployed older Postgres schema to upgrade.
+  const housekeeping = readFileSync(
+    join(SQLITE_DRIZZLE_DIR, '20261204055905_housekeeping-jobs', 'migration.sql'),
+    'utf8',
+  )
+  const backfill = housekeeping.slice(housekeeping.indexOf('-- Every existing workspace'))
+  statements.push(
+    ...backfill
+      .split(STATEMENT_BREAKPOINT)
+      .map((sql) => sql.trim())
+      .filter(Boolean),
+  )
   // The key order and layout drizzle-kit's `generate` writes, so a later
   // `drizzle-kit generate --config drizzle.config.pg.ts` reads this as its own.
   const written = {

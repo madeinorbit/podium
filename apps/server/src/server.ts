@@ -161,12 +161,11 @@ import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
+import { registerMachineHousekeeping } from './modules/housekeeping/machine-work'
 import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
 import { localRefreshOf } from './modules/local-refresh'
-import { registerMaintenanceRoute } from './modules/maintenance/route'
-import { MaintenanceService } from './modules/maintenance/service'
 import { directSessionPort, MessagingService } from './modules/messaging'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { serverMoveAuthorization } from './modules/server-transfer/authorization'
@@ -336,8 +335,6 @@ export interface ServerHandle {
   signInCarryOver?: SignInCarryOver
   /** True when this process exposes only durable server-move recovery APIs. */
   recoveryOnly: boolean
-  /** Server-owned maintenance channel credential; never accepted for machine authentication. */
-  maintenanceToken: string
   /**
    * In-process daemon seam [POD-196]: hands the all-in-one daemon a direct
    * message channel so per-frame traffic skips the loopback WebSocket + JSON +
@@ -525,15 +522,6 @@ export function registerVersionRoute(
       | undefined
     /** The Sync child (POD-7767): absent when this process starts none. */
     sync?: () => SyncChildComponent | undefined
-    /** Janitor co-host status for DEGRADED projection [POD-2505]. */
-    janitor?: () =>
-      | {
-          state: 'running' | 'degraded' | 'stopped'
-          reason?: string
-          /** Advance token the parent's watchdog reads (§8, gap 9). */
-          progressVersion?: number
-        }
-      | undefined
   },
 ): void {
   /**
@@ -606,11 +594,9 @@ export function registerVersionRoute(
       mobileWeb,
     )
     const daemonConnected = deps.daemonConnected?.() === true
-    const janitor = deps.janitor?.()
     const backgroundWorker = deps.backgroundWorker?.()
     const sync = deps.sync?.()
     const components = {
-      ...(janitor ? { janitor } : {}),
       // Named as the operator reads it: "background worker", with its state and restarts.
       ...(backgroundWorker ? { backgroundWorker } : {}),
       // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
@@ -687,7 +673,7 @@ export async function startServer(
     /**
      * THE PARTS THIS PROCESS RUNS (POD-7332; POD-6954 design 4.1): any of
      * `api` (the HTTP app), `sync` (client sync sockets and daemon links) and
-     * `worker` (the janitor and every background job). Absent:
+     * `worker` (background jobs). Absent:
      * PODIUM_SERVER_ROLES, else all of them, which is every self-hosted server.
      * A role this process does not run opens none of its listeners or loops.
      * `room` is reserved for POD-7313; migrating is `podium server migrate`.
@@ -740,12 +726,8 @@ export async function startServer(
      * → 'on', which is every install that exists today.
      */
     transcriptLake?: 'on' | 'off'
-    /**
-     * TEST ONLY. Replaces the janitor worker client so server tests never spawn
-     * a thread (PDM-27). It is not an opt-out: absent means the real client, and
-     * every server process hosts a janitor. Production callers must not set it.
-     */
-    janitorWorkerForTests?: import('./janitor-host').StartJanitorWorkerFn
+    /** TEST ONLY: suppress the sync bootstrap thread in the unit-test runtime. */
+    skipSyncWorkerForTests?: unknown
     /**
      * Where this process's background jobs of lane `worker` run (POD-7291), when it holds the
      * worker role. A process with no role list starts ONE background worker child (`child`);
@@ -882,7 +864,7 @@ export async function startServer(
   // One database, and this install's one workspace over it (POD-7010). Its
   // location names its engine (POD-6994): the state directory's SQLite file, or
   // the Postgres database PODIUM_DATABASE_URL names. The sync worker and the
-  // janitor open their read sessions on the same location.
+  // background worker opens its own connections on the same location.
   const databaseLocation = storeLocation(process.env, config)
   const database = await StoreDatabase.open(databaseLocation, hostMachine, {
     queryOnly: recoveryOnly,
@@ -962,7 +944,7 @@ export async function startServer(
     })
     if (bootPrune.metrics.exceededPlacementThreshold) {
       log.warn(
-        'boot retention exceeded the placement threshold — candidate for janitor placement',
+        'boot retention exceeded the placement threshold — candidate for background worker placement',
         {
           durationMs: bootPrune.metrics.totalDurationMs,
         },
@@ -1150,14 +1132,6 @@ export async function startServer(
   }
   const adoptionStarted = performance.now()
   const bootTargetPromotion = readNewestTargetPromotionMetadata(stateDir())
-  // The owned worker receives this capability only through workerData. Each
-  // generation replaces it, so neither a persisted fleet secret nor an old
-  // worker's credential authorizes the private maintenance channel.
-  let maintenanceToken = recoveryOnly ? '' : randomBytes(32).toString('base64url')
-  const rotateMaintenanceToken = (): string => {
-    maintenanceToken = randomBytes(32).toString('base64url')
-    return maintenanceToken
-  }
   const setupStarted = performance.now()
   if (!recoveryOnly) {
     const supervisorSetup = hostMachine ? loadSupervisorState(stateDir()) : undefined
@@ -1242,7 +1216,7 @@ export async function startServer(
   })
   const repos = new RepoRegistry(registry, store)
   // Automatic connect-scan orchestration RETIRED from the bus path [POD-925]:
-  // janitor issues connect-scan commands; deep scans stay interactive via API.
+  // Housekeeping schedules connect scans; deep scans stay interactive via API.
   const superagent = await SuperagentService.create(registry.modules, repos, store)
   // The registry owns disposal on failed listen and in test harnesses. Normal
   // shutdown also settles its reaper before store.close starts scheduler drain.
@@ -1877,10 +1851,9 @@ export async function startServer(
       clientAddressForRequest(request, requestPeerAddresses.get(request), trustedProxyHops),
   })
   devPublisher.registerRoute(app)
-  let janitorHost: Awaited<ReturnType<typeof import('./janitor-host').startJanitorHost>> | undefined
   let syncWorker: SyncWorkerClient | undefined
-  let janitorHostClosing = false
-  let janitorHostStarting: Promise<void> | undefined
+  let syncWorkerClosing = false
+  let syncWorkerStarting: Promise<void> | undefined
   // BACKGROUND JOBS (POD-7291): the runners of this process and its background worker child.
   const jobRunners: JobRunner[] = []
   /** The stores this process's job runners write through (POD-7755); flushed at the close. */
@@ -1972,49 +1945,12 @@ export async function startServer(
       hostMachine === null || registry.modules.machines.onlineMachineIds().includes(hostMachine.id),
     backgroundWorker: () => backgroundWorkerChild?.status(),
     sync: () => syncChildComponent(),
-    janitor: () =>
-      janitorHost
-        ? {
-            state: janitorHost.state(),
-            progressVersion: janitorHost.progressVersion(),
-            ...(janitorHost.reason() ? { reason: janitorHost.reason() } : {}),
-          }
-        : undefined,
   })
-  registerMaintenanceRoute(app, {
-    authenticateToken: async (token) => {
-      const expected = Buffer.from(maintenanceToken)
-      const received = Buffer.from(token)
-      return (
-        expected.length > 0 &&
-        expected.length === received.length &&
-        timingSafeEqual(expected, received)
-      )
-    },
-    service: new MaintenanceService(store, registry.modules.funnel, {
-      issues: registry.modules.issues,
-      sessions: registry.modules.sessions,
-      automations: registry.modules.automations,
-      messages: registry.modules.messages,
-      // Read per handshake, never captured: a settings flip must reach the next
-      // lease, not wait for a server restart (POD-564).
-      worktreeGcPolicy: async () => (await store.settings.getSettings()).worktreeGc,
-      liveSessionIds: async () =>
-        new Set(registry.modules.sessions.runningSessionFacts().map((s) => s.sessionId)),
-      stewardTick: async () => await registry.runStewardTick(),
-      // A `machine.scan` effect record under a system principal (POD-6396).
-      connectScan: async (machineId) => await connectScanThroughEffect(registry.modules, machineId),
-      localMachineId: hostMachine?.id,
-      // A projector the janitor found lagging is told to every active admin's
-      // inbox; a notice is the server's own write (POD-7765).
-      projectorLagNotices: {
-        admins: async () => [...(await store.users.activeAdminIds())].map(asUserId),
-        emit: async (notice) =>
-          await asSystemWrite(async () => await registry.modules.notices.emitNotice(notice)),
-        resolve: async (key) =>
-          await asSystemWrite(async () => await registry.modules.notices.resolveNotices(key)),
-      },
-    }),
+  registerMachineHousekeeping(store, {
+    modules: registry.modules,
+    ...(hostMachine ? { localMachineId: hostMachine.id } : {}),
+    stewardTick: async () => await registry.runStewardTick(),
+    connectScan: async (machineId) => await connectScanThroughEffect(registry.modules, machineId),
   })
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)
   // differs from the local server — same cross-origin case as /trpc. Without CORS the fetch is
@@ -2628,7 +2564,7 @@ export async function startServer(
   const requestedPort = opts.port ?? 0
   /**
    * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health` on every
-   * listener, the janitor's maintenance channel with the `worker` role, and
+   * listener, background jobs with the `worker` role, and
    * the rest of the HTTP app with the `api` role. Socket upgrades are the
    * `machine` role's and are answered before this; a socket path that reaches
    * here (no such role, or `/feed`, the Sync process's: POD-7766) is 404. The path
@@ -2639,7 +2575,6 @@ export async function startServer(
     const path = routedPath(request)
     if (path === '/health') return true
     if (SOCKET_ENTRY_PATHS.has(path)) return false
-    if (path === '/maintenance' || path.startsWith('/maintenance/')) return runs.worker
     return runs.api
   }
   const listen = async (
@@ -2662,7 +2597,7 @@ export async function startServer(
       // the store about to close — and a port-in-use start, the routine outcome
       // with a stale backend on :18787, takes exactly this path. Same call and
       // same order as the shutdown persist list below.
-      registry.modules.operations.cleanupJanitor.stop()
+      registry.modules.operations.cleanupWorker.stop()
       registry.modules.operations.engine.stop()
       await store.close()
       reject(
@@ -2739,7 +2674,7 @@ export async function startServer(
     let server: Pick<NativeServer<never>, 'port' | 'stop'>
     const listenStarted = performance.now()
     // A process with neither `api` nor `machine` serves nobody from outside. Its
-    // janitor still reaches the maintenance channel over HTTP, so it listens
+    // A worker-only test process exposes only its loopback health listener
     // on loopback alone, on a port of its own: no public port is opened.
     const servesNetwork = runs.api || runs.machine
     try {
@@ -2811,7 +2746,7 @@ export async function startServer(
         `no /mcp URL for session tool mounts: agents started here get no Podium tools; set ${MCP_URL_ENV} or the public URL`,
       )
     }
-    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path like the janitor below. With
+    // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path. With
     // the worker role: the kinds flagged `needsMachineLink` on this loop when it holds daemon
     // links, and lane `worker` inline in a worker-only process or in ONE supervised child.
     jobsStarting = (async () => {
@@ -2927,17 +2862,10 @@ export async function startServer(
       })
       started.add('sync.child')
     }
-    // EVERY server process owns a janitor worker thread (PDM-27) — dev,
-    // self-hosted and cloud are the same composition, and there is no mode or
-    // ordinary environment that turns it off. Rehearsal deliberately omits it.
-    // Construction stays off the listen path,
-    // and the client turns faults/stalls into observable degraded state plus
-    // automatic replacement rather than request-loop failure.
-    janitorHostStarting = (async () => {
+    // Bootstrap reads have their own thread; jobs run in the background worker process.
+    syncWorkerStarting = (async () => {
       if (rehearsal) return
-      // Existing worker test seam suppresses real threads in vitest's fork runtime.
-      // The sync worker thread answers `/sync/*` bootstrap and pages: the api's.
-      if (runs.api && !opts.janitorWorkerForTests && !janitorHostClosing) {
+      if (runs.api && !opts.skipSyncWorkerForTests && !syncWorkerClosing) {
         const { SyncWorkerClient } = await import('./sync-worker/worker-client')
         syncWorker = new SyncWorkerClient({
           dbPath: databaseLocation,
@@ -2947,25 +2875,11 @@ export async function startServer(
         })
         started.add('api.syncWorker')
       }
-      if (!runs.worker) return
-      started.add('worker.janitor')
-      const { startJanitorHost } = await import('./janitor-host')
-      const startedJanitorHost = await startJanitorHost({
-        port: boundPort,
-        token: rotateMaintenanceToken,
-        dbPath: databaseLocation,
-        localMachineId: hostMachine?.id ?? null,
-        ...(opts.janitorWorkerForTests ? { start: opts.janitorWorkerForTests } : {}),
-      })
-      if (janitorHostClosing) {
-        const closing: Promise<void> = startedJanitorHost.close()
-        await closing
-      } else janitorHost = startedJanitorHost
     })().catch((error) => {
-      log.warn('janitor worker host failed to start', { err: error })
+      log.warn('sync bootstrap worker failed to start', { err: error })
     })
     // Startup stays off the listen path; ordered shutdown awaits this retained work.
-    void janitorHostStarting
+    void syncWorkerStarting
     // The in-process MCP issue surface is the trusted superagent orchestrator. It calls
     // the issue command registry DIRECTLY (not the cookie-gated HTTP /trpc, which would
     // 401 it) as the OPERATOR — router-equal authz, no router caller involved. This is
@@ -3509,9 +3423,6 @@ export async function startServer(
         capabilities,
         ...(signInCarryOver ? { signInCarryOver } : {}),
         recoveryOnly,
-        get maintenanceToken() {
-          return maintenanceToken
-        },
         ...(runs.machine ? { localDaemonLink } : {}),
         roles,
         started: () => started,
@@ -3599,7 +3510,7 @@ export async function startServer(
               [
                 'operations.stopTimers',
                 () => {
-                  registry.modules.operations.cleanupJanitor.stop()
+                  registry.modules.operations.cleanupWorker.stop()
                   registry.modules.operations.engine.stop()
                 },
               ],
@@ -3615,24 +3526,11 @@ export async function startServer(
               // The same, for the per-machine fleet descriptors (POD-3156).
               ['fleetLogs.close', () => registry.modules.fleetLogs.close()],
               [
-                'janitorHost.close',
-                // AWAIT THE START FIRST. The host is constructed off the listen
-                // path, so at shutdown it may still be starting and `janitorHost`
-                // still undefined -- in which case `janitorHost?.close()` is a
-                // no-op, shutdown completes, and a worker THREAD comes up behind
-                // it and keeps the process alive. That is the hang: server.janitor
-                // and server.role were timing out in afterEach on handle.close().
-                // dev/mw's version of this step was synchronous, which was correct
-                // on its base; this epic made close async and the merge took the
-                // sync one.
+                'syncWorker.close',
                 async () => {
-                  janitorHostClosing = true
-                  await janitorHostStarting
+                  syncWorkerClosing = true
+                  await syncWorkerStarting
                   await syncWorker?.close()
-                  if (janitorHost) {
-                    const closing: Promise<void> = janitorHost.close()
-                    await closing
-                  }
                 },
               ],
               // Stop the sample/probe timers and release the minute file's fd.

@@ -57,7 +57,6 @@ import {
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
-import { noJanitorWorkerForTests } from '../janitor-host'
 import { startServer } from '../server'
 import { attachHostDaemon } from '../test-support/host-daemon'
 
@@ -89,7 +88,7 @@ describe('a daemon reattach storm', () => {
     // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
     // process serves no saved data); a test runner turns it off unless asked.
     handle = await startServer({
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       port: 0,
       syncChild: 'child',
     })

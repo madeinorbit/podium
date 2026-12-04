@@ -5,7 +5,6 @@ import { join } from 'node:path'
 import { saveConfig } from '@podium/runtime/config'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import type { AppRouter } from './router'
 import { startServer } from './server'
 import { attachHostDaemon } from './test-support/host-daemon'
@@ -28,7 +27,7 @@ describe('outbox write path e2e (live server)', () => {
     tmpDirs.push(stateDir)
     process.env.PODIUM_STATE_DIR = stateDir
     saveConfig({ mode: 'all-in-one' })
-    server = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     await attachHostDaemon(server.registry, () => {}, { repos: ['/repo'] })
     trpc = createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: `http://127.0.0.1:${server.port}/trpc` })],

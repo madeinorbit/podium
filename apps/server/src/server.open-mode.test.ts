@@ -7,7 +7,6 @@ import { CAP_SYNC_HTTP_V1, CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { stagePasswordForFirstBoot } from '@podium/runtime/auth-store'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { runDrizzleMigrations } from './migrations'
 import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
 import { startServer } from './server'
@@ -74,7 +73,7 @@ it('keeps the all-in-one server’s shared password and a pending legacy invitat
     }
     process.env.PODIUM_STATE_DIR = dir
     server = await startServer({
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       host: '127.0.0.1',
       port: 0,
     })
@@ -140,7 +139,7 @@ describe('open mode acts as the sole active member', () => {
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
     )
     process.env.PODIUM_STATE_DIR = stateDir
-    handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
   })
 
   afterAll(async () => {
@@ -267,7 +266,7 @@ describe('open mode ends once a second active member exists (MU-01)', () => {
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd', ...config }),
     )
     process.env.PODIUM_STATE_DIR = dir
-    const server = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    const server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     const status = async () =>
       (await (await fetch(`http://127.0.0.1:${server.port}/auth/status`)).json()) as {
         needsAuth: boolean

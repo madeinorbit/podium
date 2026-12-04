@@ -15,8 +15,8 @@ import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import {
   isAcceptedLiveTerminalEvent,
-  JANITOR_STEWARD_EVENT_LIMIT,
   noticeMessageId,
+  STEWARD_EVENT_LIMIT,
   type StewardDeps,
   StewardService,
   subscriptionEventKinds,
@@ -432,10 +432,12 @@ describe('StewardService cursor', () => {
     await issues.crud.close(issues.reports.store.serverWriter, blocker.id)
     const darkHead = await store.events.maxEventId()
 
-    await steward.tick({ owner: 'janitor', limit: JANITOR_STEWARD_EVENT_LIMIT })
+    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
 
     expect(await store.events.getStewardState('cursor')).toBe(String(darkHead))
-    expect(await store.events.getStewardState('janitor-ownership-v1')).toBe(String(darkHead))
+    expect(await store.events.getStewardState('background-worker-ownership-v1')).toBe(
+      String(darkHead),
+    )
     expect(await stewardComments(issues, dependent.id)).toEqual([])
     expect(sendNotice).not.toHaveBeenCalled()
 
@@ -445,7 +447,7 @@ describe('StewardService cursor', () => {
       subject: 'iss_live',
       repoPath: '/r',
     })
-    await steward.tick({ owner: 'janitor', limit: JANITOR_STEWARD_EVENT_LIMIT })
+    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
     expect(await store.events.getStewardState('cursor')).toBe(String(liveEvent))
   })
 
@@ -453,9 +455,9 @@ describe('StewardService cursor', () => {
     const { store, steward } = await harness()
     // Establish ownership at an empty head, then create a genuine post-activation
     // backlog. The first bounded pass must not consume beyond its budget.
-    await steward.tick({ owner: 'janitor', limit: JANITOR_STEWARD_EVENT_LIMIT })
+    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
     const ids: number[] = []
-    for (let index = 0; index < JANITOR_STEWARD_EVENT_LIMIT + 2; index++) {
+    for (let index = 0; index < STEWARD_EVENT_LIMIT + 2; index++) {
       ids.push(
         await store.events.appendEvent({
           ts: T,
@@ -467,14 +469,12 @@ describe('StewardService cursor', () => {
     }
     const listSpy = vi.spyOn(store.events, 'listEventsSince')
 
-    await steward.tick({ owner: 'janitor', limit: JANITOR_STEWARD_EVENT_LIMIT })
+    await steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
 
-    expect(listSpy).toHaveBeenLastCalledWith(0, { limit: JANITOR_STEWARD_EVENT_LIMIT })
-    expect(await store.events.getStewardState('cursor')).toBe(
-      String(ids[JANITOR_STEWARD_EVENT_LIMIT - 1]),
-    )
+    expect(listSpy).toHaveBeenLastCalledWith(0, { limit: STEWARD_EVENT_LIMIT })
+    expect(await store.events.getStewardState('cursor')).toBe(String(ids[STEWARD_EVENT_LIMIT - 1]))
     await steward.tick()
-    expect(listSpy).toHaveBeenLastCalledWith(ids[JANITOR_STEWARD_EVENT_LIMIT - 1], undefined)
+    expect(listSpy).toHaveBeenLastCalledWith(ids[STEWARD_EVENT_LIMIT - 1], undefined)
     expect(await store.events.getStewardState('cursor')).toBe(String(ids.at(-1)))
   })
 
@@ -2472,7 +2472,7 @@ describe('StewardService session-parent wake (POD-904 / §07b)', () => {
     const steward = new StewardService(h.deps)
     const logs = captureLogs()
     try {
-      await steward.tick({ limit: JANITOR_STEWARD_EVENT_LIMIT })
+      await steward.tick({ limit: STEWARD_EVENT_LIMIT })
       expect(logs.at('info')).toContainEqual(
         expect.objectContaining({
           ns: 'server:steward',
@@ -2530,7 +2530,7 @@ describe('StewardService session-parent wake (POD-904 / §07b)', () => {
     h.advanceTime(Date.parse('2026-07-02T22:05:27.495Z') - Date.parse('2026-07-02T00:00:00.000Z'))
     const logs = captureLogs()
     try {
-      await new StewardService(h.deps).tick({ limit: JANITOR_STEWARD_EVENT_LIMIT })
+      await new StewardService(h.deps).tick({ limit: STEWARD_EVENT_LIMIT })
       expect(logs.at('info')).toContainEqual(
         expect.objectContaining({
           ns: 'server:steward',

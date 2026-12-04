@@ -44,7 +44,6 @@ import {
 } from '@podium/protocol/daemon'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
-import { noJanitorWorkerForTests } from '../janitor-host'
 import { startServer } from '../server'
 import { loginTestClient } from '../test-support/client-auth'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -197,7 +196,7 @@ describe('viewer catch-up through a real server', () => {
   }
 
   async function boot(): Promise<void> {
-    handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     machineId = handle.registry.modules.machines.hostMachine!.id
     cookieHeader = (
       await loginTestClient({

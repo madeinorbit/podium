@@ -47,8 +47,6 @@
         "$TURBO_ROOT$/packages/identity/src/**",
         "$TURBO_ROOT$/packages/issue-client/package.json",
         "$TURBO_ROOT$/packages/issue-client/src/**",
-        "$TURBO_ROOT$/packages/janitor/package.json",
-        "$TURBO_ROOT$/packages/janitor/src/**",
         "$TURBO_ROOT$/packages/logger/package.json",
         "$TURBO_ROOT$/packages/logger/src/**",
         "$TURBO_ROOT$/packages/model/package.json",
@@ -483,24 +481,6 @@
         "$TURBO_ROOT$/packages/commands/src/**",
         "$TURBO_ROOT$/packages/model/src/**",
         "$TURBO_ROOT$/packages/protocol/src/**"
-      ],
-      "outputs": []
-    },
-    "@podium/janitor#test": {
-      "dependsOn": [],
-      "inputs": [
-        "$TURBO_DEFAULT$",
-        "$TURBO_ROOT$/vitest.config.ts",
-        "$TURBO_ROOT$/vitest.unit.config.ts",
-        "$TURBO_ROOT$/vitest.smoke-requirements.ts",
-        "$TURBO_ROOT$/scripts/package-vitest-config.ts",
-        "$TURBO_ROOT$/test-hermetic-env.ts",
-        "$TURBO_ROOT$/test-hermetic-vitest-hooks.ts",
-        "$TURBO_ROOT$/test-hermetic-state-guard.ts",
-        "$TURBO_ROOT$/test-side-state-guard.ts",
-        "$TURBO_ROOT$/packages/model/src/**",
-        "$TURBO_ROOT$/packages/protocol/src/**",
-        "$TURBO_ROOT$/packages/runtime/src/**"
       ],
       "outputs": []
     },

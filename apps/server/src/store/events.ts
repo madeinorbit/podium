@@ -150,8 +150,8 @@ export { RUNTIME_EVENT_LOG_KIND }
 /** The projector whose head fences runtime-event pruning. */
 const RUNTIME_BOARD_PROJECTOR = 'runtime.board.v1'
 
-/** The steward-state key whose presence records the janitor's claim. */
-const JANITOR_OWNERSHIP_KEY = 'janitor-ownership-v1'
+/** The steward-state key whose presence records the background worker's ownership. */
+const BACKGROUND_OWNERSHIP_KEY = 'background-worker-ownership-v1'
 
 // Every query this repository runs, prepared once per store [POD-6147].
 
@@ -787,11 +787,11 @@ const upsertStewardValue = prepared((db, t) =>
     .prepare(),
 )
 
-const janitorOwnership = prepared((db, t) =>
+const backgroundOwnership = prepared((db, t) =>
   db
     .select({ present: sql<number>`1` })
     .from(t.stewardState)
-    .where(inWorkspace(t.stewardState, eq(t.stewardState.key, JANITOR_OWNERSHIP_KEY)))
+    .where(inWorkspace(t.stewardState, eq(t.stewardState.key, BACKGROUND_OWNERSHIP_KEY)))
     .prepare(),
 )
 
@@ -1061,6 +1061,12 @@ export type EventLogCommit = ChangeLogCommit
 
 export class EventsRepository {
   private logCommit: EventLogCommit | undefined
+  private eventAppended: (() => Promise<void>) | undefined
+
+  /** All events, including runtime-only events, wake the durable steward cursor job. */
+  setEventAppended(schedule: () => Promise<void>): void {
+    this.eventAppended = schedule
+  }
 
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
@@ -1253,6 +1259,7 @@ export class EventsRepository {
         })
         if (inserted === undefined) throw new Error('podium event insert returned no row')
         const id = Number(inserted.id)
+        await this.eventAppended?.()
         return id
       },
     )
@@ -1621,10 +1628,10 @@ export class EventsRepository {
    * Returns the seeded head only for the caller that made the claim. A crash
    * cannot leave a new cursor without its ownership watermark (or vice versa).
    */
-  async activateJanitorSteward(): Promise<number | undefined> {
+  async activateBackgroundSteward(): Promise<number | undefined> {
     return await this.createOrJoinTransaction(async () => {
-      const ownershipKey = JANITOR_OWNERSHIP_KEY
-      const owned = await janitorOwnership(this.db).get()
+      const ownershipKey = BACKGROUND_OWNERSHIP_KEY
+      const owned = await backgroundOwnership(this.db).get()
       if (owned) return undefined
       const head = await this.maxEventId()
       await this.setStewardState('cursor', String(head))

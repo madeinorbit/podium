@@ -72,6 +72,12 @@ export type CoreMachineCommandOp =
  */
 export type CoreJobOp =
   | { op: 'attentionPush'; input: CoreAttentionPushOp }
+  | {
+      op: 'housekeeping'
+      action: 'seed-events' | 'remaining' | 'seed-message' | 'message'
+      rows?: number
+      key?: string
+    }
   | { op: 'schedule'; kind: string; key: string; payload: unknown; delayMs?: number }
   | { op: 'row'; kind: string; key: string }
   | { op: 'marks' }
@@ -1280,6 +1286,12 @@ export async function startCoreTestCluster(
       return await coreAt(index).memoryRefresh(op)
     },
     /** Schedule a test job kind in process `index`'s workspace (POD-7291); its due time. */
+    async housekeeping(
+      index: number,
+      op: Omit<Extract<CoreJobOp, { op: 'housekeeping' }>, 'op'>,
+    ): Promise<unknown> {
+      return await coreAt(index).job({ op: 'housekeeping', ...op })
+    },
     async scheduleTestJob(
       index: number,
       job: { kind?: string; key: string; payload?: unknown; delayMs?: number },
@@ -1288,7 +1300,7 @@ export async function startCoreTestCluster(
         op: 'schedule',
         kind: job.kind ?? 'test.job',
         key: job.key,
-        payload: job.payload ?? {},
+        payload: job.kind?.startsWith('housekeeping.') ? undefined : (job.payload ?? {}),
         ...(job.delayMs === undefined ? {} : { delayMs: job.delayMs }),
       })) as number | null
     },

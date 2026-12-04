@@ -55,6 +55,10 @@ export interface SystemWriteOriginSpec {
 }
 
 export const SYSTEM_WRITE_ORIGINS = {
+  housekeeping: {
+    what: 'background message expiry and bounded queue retention',
+    kind: 'server',
+  },
   'boot.reconcile': {
     what: 'boot truth for kinds whose rows can change while the server is down (machines, the order plane, layout)',
     kind: 'server',

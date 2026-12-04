@@ -10,7 +10,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { firstAdminMemberId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { sealCredentialSecret, VaultLockedError, withSecret } from './modules/credentials/vault'
 import { startServer } from './server'
 import { installSetupEnrollmentParent } from './test-support/setup-enrollment-parent'
@@ -50,7 +49,7 @@ describe('booting with a vault key that cannot be used', () => {
   }
 
   async function boot() {
-    const handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    const handle = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     let closed = false
     const close = async () => {
       if (closed) return

@@ -14,7 +14,6 @@
  *  - a second boot applies nothing and changes nothing.
  */
 
-import { MessageExpiryReader } from '@podium/janitor'
 import { asIssueId, asSessionId, type MessageDeliveryStatus } from '@podium/model'
 import { bunSqliteClient, openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { getTableConfig } from 'drizzle-orm/sqlite-core'
@@ -22,7 +21,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { createBunStoreExecutor } from '../store/executor'
 import { legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
-import { JanitorReadsRepository } from '../store/janitor-reads'
 import { MessagesRepository } from '../store/messages'
 import { runDrizzleMigrations } from '.'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -268,48 +266,6 @@ describe('the drop-legacy-message-status migration', () => {
     expect(runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)).toEqual([])
     expect(allRows(db)).toEqual(rows)
     expect(shape(db)).toEqual(tableShape)
-  })
-
-  it('keeps the janitor expiry scans on their indexes', async () => {
-    const db = legacyDatabase()
-    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
-    const prepare = vi.spyOn(db, 'prepare')
-    // The janitor reads one workspace's messages (POD-7020); every index leads with it
-    // (POD-7024). Its reads are the store's definitions since POD-6993, built here over
-    // this database as the janitor's worker builds them over its read session.
-    const queries = createBunStoreExecutor({ database: db }).queries
-    const reads = new JanitorReadsRepository(
-      legacyWorkspaceQueries(queries, SELF_HOSTED_WORKSPACE_ID),
-    )
-    const due = await new MessageExpiryReader({ scan: async (fn) => await fn(reads) }).read({
-      now: '2026-07-21T00:00:00.000Z',
-      waitImplicitCutoff: '2026-07-31T00:00:00.000Z',
-      limit: 100,
-    })
-    // Only the row the server still holds is a candidate; the rest were handed
-    // on or ended, so they cannot expire.
-    expect(due.map((row) => row.messageId)).toEqual(['held'])
-    const scans = prepare.mock.calls
-      .map(([sql]) => sql)
-      .filter((sql) => /\bfrom "?messages"?\b/i.test(sql))
-    expect(scans).toHaveLength(2)
-    const plan = (sql: string) =>
-      (
-        db
-          .prepare(`EXPLAIN QUERY PLAN ${sql}`)
-          .all(
-            'local',
-            ...Array.from({ length: (sql.match(/\?/g) ?? []).length - 1 }, () => null),
-          ) as Array<{ detail: string }>
-      )
-        .map((row) => row.detail)
-        .join('\n')
-    expect(scans.map(plan).join('\n')).toMatch(
-      /SEARCH messages USING (COVERING )?INDEX idx_messages_delivery_expiry_implicit/,
-    )
-    expect(scans.map(plan).join('\n')).toMatch(
-      /SEARCH messages USING (COVERING )?INDEX idx_messages_delivery_expiry_explicit/,
-    )
   })
 
   it('keeps every repository read that had an index on one', async () => {

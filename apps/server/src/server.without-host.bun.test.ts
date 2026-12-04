@@ -5,20 +5,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { shellCommand } from '@podium/harness'
-import { createMaintenanceHttpClient } from '@podium/janitor'
 import { asMachineId, asUserId } from '@podium/model'
 import { directPtyDurableForTests } from '@podium/process/durable'
-import {
-  MAINTENANCE_PROTOCOL_VERSION,
-  MAINTENANCE_SCHEMA_VERSION,
-  SERVER_MOVE_CAPABILITY,
-  stewardPollRunKey,
-  wireSchemaDigest,
-} from '@podium/protocol'
+import { SERVER_MOVE_CAPABILITY, wireSchemaDigest } from '@podium/protocol'
 import { type DaemonHandle, startDaemon } from '../../daemon/src/daemon'
 import { userCommandPrincipal } from './command-principal'
 import { createMemberOfRequest } from './identity/member-of-request'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { sha256 } from './modules/machines/enrollment'
 import { SuperagentService } from './modules/superagent'
 import { RepoRegistry } from './repo-registry'
@@ -42,8 +34,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
     let server: ServerHandle
     let daemon: DaemonHandle | undefined
     let pg: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
-    let token: string
-    let workerLocalMachine: string | null | undefined
     let caller: ReturnType<typeof appRouter.createCaller>
     const machineId = asMachineId('remote-daemon')
     const machineToken = 'remote-daemon-test-token'
@@ -72,13 +62,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
       server = await startServer({
         port: 0,
         hostMachine: false,
-        janitorWorkerForTests: async (options) => {
-          token = typeof options.token === 'function' ? options.token() : options.token
-          workerLocalMachine = options.localMachineId
-          return await noJanitorWorkerForTests(options)
-        },
+        skipSyncWorkerForTests: true,
       })
-      await until(() => token !== undefined)
       const admin = await server.registry.sessionStore.users.earliestAdmin()
       if (!admin) throw new Error('Missing boot administrator')
       const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(admin.id), 'admin')
@@ -114,39 +99,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(await (await fetch(origin() + '/version')).json()).toMatchObject({
         daemonConnected: true,
       })
-    })
-
-    it('authenticates the janitor and applies an HTTP maintenance command without a machine row', async () => {
-      expect(workerLocalMachine).toBeNull()
-      expect(await server.registry.sessionStore.machines.listMachines()).toEqual([])
-      const client = createMaintenanceHttpClient(origin(), token)
-      const lease = await client.handshake({
-        protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
-        schemaVersion: MAINTENANCE_SCHEMA_VERSION,
-        generationId: 'no-host-janitor',
-      })
-      expect(lease.status).toBe('ready')
-      if (lease.status !== 'ready') throw new Error('Janitor handshake refused')
-      const observed = { fromCursor: 0, toEventId: 1 }
-      const command = {
-        protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
-        schemaVersion: MAINTENANCE_SCHEMA_VERSION,
-        jobKind: 'steward-poll' as const,
-        runKey: stewardPollRunKey(observed),
-        fencingToken: lease.fencingToken,
-        observed,
-      }
-      expect(await client.apply(command)).toMatchObject({ status: 'applied' })
-      expect(await client.apply(command)).toMatchObject({ status: 'already-applied' })
-      expect(
-        (
-          await fetch(origin() + '/maintenance/handshake', {
-            method: 'POST',
-            headers: { authorization: `Bearer ${token.slice(1)}` },
-            body: '{}',
-          })
-        ).status,
-      ).toBe(401)
     })
 
     it('connects a separate daemon and starts a real session on it', async () => {

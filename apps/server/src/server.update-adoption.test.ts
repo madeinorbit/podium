@@ -3,12 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { runDrizzleMigrations } from './migrations'
 import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
 import { OperationStore } from './modules/operations/store'
 import { UPDATE_OPERATION_KIND, UPDATE_STEP_SERVER } from './modules/updates/operation'
-import { startServer, type ServerHandle } from './server'
+import { type ServerHandle, startServer } from './server'
 import { selfHostedQueriesOver } from './test-support/self-hosted-queries'
 
 it('startServer adopts a durable update using resolved production fleet records', async () => {
@@ -19,9 +18,14 @@ it('startServer adopts a durable update using resolved production fleet records'
   try {
     process.env.PODIUM_STATE_DIR = root
     process.env.PODIUM_APP_VERSION = '2.0.0'
-    writeFileSync(join(root, 'config.json'), JSON.stringify({
-      configVersion: 2, mode: 'server', persistence: 'detached',
-    }))
+    writeFileSync(
+      join(root, 'config.json'),
+      JSON.stringify({
+        configVersion: 2,
+        mode: 'server',
+        persistence: 'detached',
+      }),
+    )
     // Persist the outgoing coordinator's unfinished operation, then close its
     // database. Only startServer assembles the successor's adoption callback.
     const db = openDatabase(join(root, 'podium.db'))
@@ -49,7 +53,7 @@ it('startServer adopts a durable update using resolved production fleet records'
       db.close()
     }
 
-    handle = await startServer({ port: 0, janitorWorkerForTests: noJanitorWorkerForTests })
+    handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
     const engine = handle.registry.modules.operations.engine
     await engine.whenSettled('update-before-restart')
     const adopted = (await engine.get('update-before-restart'))?.operation

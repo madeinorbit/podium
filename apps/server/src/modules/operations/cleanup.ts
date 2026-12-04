@@ -1,9 +1,9 @@
 import type { OperationClock, OperationEngine, OperationTimerHandle } from './engine'
 import type { OperationRow } from './store'
 
-export const DEFAULT_CLEANUP_JANITOR_INTERVAL_MS = 60_000
+export const DEFAULT_CLEANUP_INTERVAL_MS = 60_000
 
-export class OperationCleanupJanitor {
+export class OperationCleanupWorker {
   private running = false
   private timer: OperationTimerHandle | undefined
 
@@ -41,7 +41,7 @@ export class OperationCleanupJanitor {
           this.timer = undefined
           void this.tick()
         },
-        this.deps.intervalMs ?? DEFAULT_CLEANUP_JANITOR_INTERVAL_MS,
+        this.deps.intervalMs ?? DEFAULT_CLEANUP_INTERVAL_MS,
       )
     }
   }

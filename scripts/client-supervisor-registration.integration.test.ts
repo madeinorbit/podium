@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
 import { wireSchemaDigest } from '@podium/protocol'
 import { expect, it, vi } from 'vitest'
-import { noJanitorWorkerForTests } from '../apps/server/src/janitor-host'
 import { startServer } from '../apps/server/src/server'
 import { loadConfig, saveConfig } from '../packages/runtime/src/config'
 import { clearConnectivity } from '../packages/runtime/src/connectivity'
@@ -38,7 +37,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
   let connection: ReturnType<typeof createMachineSupervisorConnection> | undefined
   let parent: ParentProcess | undefined
   try {
-    server = await startServer({ port: 0, janitorWorkerForTests: noJanitorWorkerForTests })
+    server = await startServer({ port: 0, skipSyncWorkerForTests: true })
     if (previous === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = previous
     const coordinator = server

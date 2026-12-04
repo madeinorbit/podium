@@ -82,6 +82,7 @@ import {
 import { syncServerTables } from './migrations/sync-server-tables'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
 import { Vault } from './modules/credentials/vault'
+import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -111,10 +112,10 @@ import {
 } from './store/executor/sync-drizzle'
 import { GitWatchRepository } from './store/git-watch'
 import { GrantsRepository } from './store/grants'
+import { HousekeepingRepository } from './store/housekeeping'
 import { IdentityUpgradeRepository } from './store/identity-upgrade'
 import { InteractionsRepository } from './store/interactions'
 import { IssuesRepository } from './store/issues'
-import { JanitorReadsRepository } from './store/janitor-reads'
 import { JobsRepository } from './store/jobs'
 import {
   applyLegacyDestruction,
@@ -777,6 +778,7 @@ export class StoreDatabase {
         epoch: randomUUID(),
         mintedAt: Date.now(),
       })
+      await seedHousekeepingJobs(this, workspaceId)
     })
   }
 
@@ -1371,20 +1373,9 @@ export class SessionStore {
   readonly artifactUploads: ArtifactUploadsRepository
   /** Files picked in a composer (POD-6963 design 2.5): their records; the bytes are blobs. */
   readonly pendingUploads: PendingUploadsRepository
-  /**
-   * Janitor generation fencing + deterministic command outcomes.
-   * A workspace repository: its command ledger (`maintenance_commands`) is
-   * workspace data, and the install-wide lease (`maintenance_leases`) is an
-   * install table a workspace transaction may write.
-   */
+  /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
-  /**
-   * The facts the janitor observes (POD-6993). The janitor's worker builds its
-   * own over a read session per scan (`janitor-database.ts`); the store's set
-   * holds one so the server reads the same facts the janitor does, and the
-   * query audits plan its definitions with every other repository's.
-   */
-  readonly janitorReads: JanitorReadsRepository
+  readonly housekeeping: HousekeepingRepository
   /** Scheduled automations + their run history (#470). */
   readonly automations: AutomationsRepository
   /** One-shot effects as data (ADR 12 D5 E2, POD-6357). */
@@ -1537,7 +1528,10 @@ export class SessionStore {
     this.artifactUploads = new ArtifactUploadsRepository(this.queries)
     this.pendingUploads = new PendingUploadsRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
-    this.janitorReads = new JanitorReadsRepository(this.queries)
+    this.housekeeping = new HousekeepingRepository(this.queries)
+    this.events.setEventAppended(async () => {
+      await scheduleHousekeeping(this.database, this.workspaceId, 'steward-poll')
+    })
     this.automations = new AutomationsRepository(this.queries)
     this.effects = new EffectsRepository(this.queries, (ids) =>
       database.wakeUps.publishEffects(workspaceId, ids),

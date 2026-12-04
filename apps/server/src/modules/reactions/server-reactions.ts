@@ -13,6 +13,7 @@ import '../interactions/reactions'
 import '../sessions/reactions'
 import '../concertmaster/reactions'
 import '../messages/reactions'
+import '../housekeeping/reactions'
 import { type ReactionRegistry, reactions } from './define'
 
 /** The server's reaction registry, with every reaction declared. */

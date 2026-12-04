@@ -6,7 +6,6 @@ import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId, type MachineId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type DaemonHandle, startDaemon } from '../apps/daemon/src/daemon'
-import { noJanitorWorkerForTests } from '../apps/server/src/janitor-host'
 import { type ServerHandle, startServer } from '../apps/server/src/server'
 
 const DONOR_ID = asMachineId('00000000-0000-4000-8000-000000001708')
@@ -159,7 +158,7 @@ describe('real daemon-to-daemon login propagation', () => {
       process.env.PATH = join(donorHome, '.local', 'bin') + ':' + process.env.PATH
 
       server = await startServer({
-        janitorWorkerForTests: noJanitorWorkerForTests,
+        skipSyncWorkerForTests: true,
         host: '127.0.0.1',
         port: 0,
       })

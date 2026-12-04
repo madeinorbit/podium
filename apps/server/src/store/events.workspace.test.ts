@@ -282,11 +282,11 @@ describe('the events repository writes only its own workspace', () => {
     const { stores, seeded } = await twoSeeded()
     const [a, b] = stores
     const before = await rowsOf(a, 'b')
-    expect(await a.events.activateJanitorSteward()).toBe(Math.max(...seeded.a.events))
+    expect(await a.events.activateBackgroundSteward()).toBe(Math.max(...seeded.a.events))
     expect(await a.events.getStewardState('cursor')).toBe(String(Math.max(...seeded.a.events)))
     expect(await b.events.getStewardState('cursor')).toBeUndefined()
     expect(await rowsOf(a, 'b')).toEqual(before)
-    expect(await b.events.activateJanitorSteward()).toBe(Math.max(...seeded.b.events))
+    expect(await b.events.activateBackgroundSteward()).toBe(Math.max(...seeded.b.events))
     expect(await b.events.getStewardState('cursor')).toBe(String(Math.max(...seeded.b.events)))
     expect(await a.events.getStewardState('cursor')).toBe(String(Math.max(...seeded.a.events)))
   })
@@ -786,25 +786,9 @@ describe('the maintenance repository: the ledger is per workspace, the lease is 
       expect(await m.getCommand('message-expiry', runKey(1))).toEqual(applied(tag, 1))
       const before = await rowsOf(store, other)
       expect(await m.pruneCommandsBatch(LATER, 100)).toBe(2)
-      await m.recordCommand(applied(tag, 3), 8, AT)
+      await m.recordCommand(applied(tag, 3), AT)
       expect(await rowsOf(store, other)).toEqual(before)
     }
-  })
-
-  it('shares the one lease between workspaces', async () => {
-    const { stores } = await twoSeeded()
-    const [a, b] = stores
-    const lease = {
-      name: 'maintenance',
-      generationId: 'gen-1',
-      fencingToken: 7,
-      expiresAt: LATER,
-      protocolVersion: 3,
-      schemaVersion: 'v1',
-      updatedAt: AT,
-    }
-    await a.maintenance.putLease(lease)
-    expect(await b.maintenance.getLease('maintenance')).toEqual(lease)
   })
 })
 

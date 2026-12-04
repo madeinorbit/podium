@@ -24,7 +24,6 @@ import {
 } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { DISCOVERY_WORKER_ENTRY } from '../../apps/daemon/src/discovery-worker-embed.js'
-import { JANITOR_WORKER_ENTRY } from '../../apps/server/src/janitor-worker-embed.js'
 import {
   bunVersion,
   hasBunTerminal,
@@ -102,7 +101,6 @@ function main(): void {
       `process.env.PODIUM_APP_VERSION="${version}"`,
       'scripts/cli-compiled.ts',
       DISCOVERY_WORKER_ENTRY,
-      JANITOR_WORKER_ENTRY,
       '--outfile',
       `${out}/podium`,
     ],

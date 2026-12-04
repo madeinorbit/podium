@@ -17,7 +17,6 @@ import { fileURLToPath } from 'node:url'
 import { asUserId, asWorkspaceId } from '@podium/model'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { userCommandPrincipal } from './command-principal'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { SuperagentService } from './modules/superagent'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -73,7 +72,7 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
       port: 0,
       mode,
       ...(mode === 'hosted' ? { workspaceId: HOSTED_WORKSPACE, workspaceSlug: HOSTED_SLUG } : {}),
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
     })
     // A hosted workspace is created with its first admin by the root (in the
     // cloud, together with the creator's membership). Only the self-hosted

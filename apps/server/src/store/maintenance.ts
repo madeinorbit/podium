@@ -2,58 +2,9 @@
 import { MaintenanceCommandReply, type MaintenanceCommandReply as Reply } from '@podium/protocol'
 import { asc, eq, lt, sql } from 'drizzle-orm'
 import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, preparedGlobal, WORKSPACE } from './executor/sync-drizzle'
+import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
 
-export interface MaintenanceLeaseRow {
-  name: string
-  generationId: string
-  fencingToken: number
-  expiresAt: string
-  protocolVersion: number
-  schemaVersion: string
-  updatedAt: string
-}
-
-/** Server-owned durable fence and maintenance idempotency ledger. */
-// Every query this repository runs, prepared once per store [POD-6147].
-//
-// TWO KINDS OF ROW (POD-6959 design 2.1). The lease is the installation's (an
-// install table, so its definitions are global); the idempotency ledger is the
-// workspace's, so a job's receipts and their prune are this workspace's only.
-
-const leaseByName = preparedGlobal((db, t) =>
-  db
-    .select()
-    .from(t.maintenanceLeases)
-    .where(eq(t.maintenanceLeases.name, param(t.maintenanceLeases.name, 'name')))
-    .prepare(),
-)
-
-const upsertLease = preparedGlobal((db, t) =>
-  db
-    .insert(t.maintenanceLeases)
-    .values({
-      name: sql.placeholder('name'),
-      generationId: sql.placeholder('generationId'),
-      fencingToken: sql.placeholder('fencingToken'),
-      expiresAt: sql.placeholder('expiresAt'),
-      protocolVersion: sql.placeholder('protocolVersion'),
-      schemaVersion: sql.placeholder('schemaVersion'),
-      updatedAt: sql.placeholder('updatedAt'),
-    })
-    .onConflictDoUpdate({
-      target: t.maintenanceLeases.name,
-      set: {
-        generationId: sql.placeholder('generationId'),
-        fencingToken: sql.placeholder('fencingToken'),
-        expiresAt: sql.placeholder('expiresAt'),
-        protocolVersion: sql.placeholder('protocolVersion'),
-        schemaVersion: sql.placeholder('schemaVersion'),
-        updatedAt: sql.placeholder('updatedAt'),
-      },
-    })
-    .prepare(),
-)
+/** Durable receipts only for outside effects that need an occurrence key. */
 
 const commandResult = prepared((db, t) =>
   db
@@ -76,7 +27,6 @@ const insertCommand = prepared((db, t) =>
       workspaceId: WORKSPACE,
       jobKind: sql.placeholder('jobKind'),
       runKey: sql.placeholder('runKey'),
-      fencingToken: sql.placeholder('fencingToken'),
       resultJson: sql.placeholder('resultJson'),
       appliedAt: sql.placeholder('appliedAt'),
     })
@@ -137,25 +87,6 @@ export class MaintenanceRepository {
     return this.scope
   }
 
-  async getLease(name: string): Promise<MaintenanceLeaseRow | undefined> {
-    // `.get()` returns undefined for no row, which is the contract this method
-    // already had — and deliberately NOT the `null` LocksRepository returns from
-    // the same shape one file over.
-    return await leaseByName(this.db).get({ name })
-  }
-
-  async putLease(lease: MaintenanceLeaseRow): Promise<void> {
-    await upsertLease(this.db).run({
-      name: lease.name,
-      generationId: lease.generationId,
-      fencingToken: lease.fencingToken,
-      expiresAt: lease.expiresAt,
-      protocolVersion: lease.protocolVersion,
-      schemaVersion: lease.schemaVersion,
-      updatedAt: lease.updatedAt,
-    })
-  }
-
   async getCommand(jobKind: string, runKey: string): Promise<Reply | undefined> {
     const row = await commandResult(this.db).get({ jobKind, runKey })
     if (!row) return undefined
@@ -165,11 +96,10 @@ export class MaintenanceRepository {
     return MaintenanceCommandReply.parse(JSON.parse(row.resultJson))
   }
 
-  async recordCommand(reply: Reply, fencingToken: number, appliedAt: string): Promise<void> {
+  async recordCommand(reply: Reply, appliedAt: string): Promise<void> {
     await insertCommand(this.db).run({
       jobKind: reply.jobKind,
       runKey: reply.runKey,
-      fencingToken,
       resultJson: JSON.stringify(reply),
       appliedAt,
     })

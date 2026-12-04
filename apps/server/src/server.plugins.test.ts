@@ -2,7 +2,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import type { PodiumPluginHooks } from './plugins'
 import { startServer } from './server'
 
@@ -23,7 +22,7 @@ describe('startServer plugin seam', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-plugin-'))
     process.env.PODIUM_STATE_DIR = stateDir
     handle = await startServer({
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       port: 0,
       plugins: [
         {
@@ -33,7 +32,10 @@ describe('startServer plugin seam', () => {
             seen = hooks
             registered.push('test-cloud')
             hooks.hono.get('/cloud/ping', async (c) =>
-              c.json({ pong: true, sessions: (await hooks.modules.sessions.listSessions(undefined, 'rpc')).length }),
+              c.json({
+                pong: true,
+                sessions: (await hooks.modules.sessions.listSessions(undefined, 'rpc')).length,
+              }),
             )
           },
         },

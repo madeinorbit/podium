@@ -27,7 +27,6 @@ import { makeIssueClient } from '@podium/issue-client'
 import { firstAdminMemberId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { runWorkflowCli, type WorkflowCliDeps } from '../../cli/src/workflow-cli'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { startServer } from './server'
 import { attachHostDaemon } from './test-support/host-daemon'
 
@@ -48,7 +47,7 @@ describe('podium workflow CLI ↔ live server over the derived surface (e2e)', (
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
     )
     process.env.PODIUM_STATE_DIR = stateDir
-    server = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
     const registry = server.registry
     await attachHostDaemon(registry, () => {}, { repos: ['/repo/wt'] })
     await registry.modules.settings.setSettingsFor(

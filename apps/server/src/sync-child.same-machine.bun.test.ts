@@ -18,7 +18,6 @@ import { fileURLToPath } from 'node:url'
 import { CAP_SYNC_HTTP_V1 } from '@podium/protocol'
 import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { type ServerHandle, startServer } from './server'
 import { DATABASE_URL_ENV } from './store'
 import { openFeedClient } from './test-support/core-test-cluster'
@@ -89,7 +88,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         port: 0,
         // The production command: `scripts/cli.ts` answers PODIUM_SYNC_CHILD, self-hosted.
         syncChild: 'child',
-        janitorWorkerForTests: noJanitorWorkerForTests,
+        skipSyncWorkerForTests: true,
       })
       await until('the Sync child to be ready', () => server.syncChild?.status().ready === true)
     }, 120_000)

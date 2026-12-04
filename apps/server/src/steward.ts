@@ -384,7 +384,7 @@ export interface StewardDeps {
     | 'hasRelationshipSubscription'
     | 'listMatchingSubscriptions'
     | 'markDelivered'
-    | 'activateJanitorSteward'
+    | 'activateBackgroundSteward'
   >
   facts: SessionStore['notificationFacts']
   /** Ledger read for the "already-communicated" suppression [POD-913, design
@@ -456,11 +456,11 @@ const CURSOR_KEY = 'cursor'
 /** A janitor tick is background work: bound one request tightly enough that the
  * coordinating server can keep serving while a genuinely interrupted janitor
  * catches up. The first ownership claim skips dark-run history entirely. */
-export const JANITOR_STEWARD_EVENT_LIMIT = 10
+export const STEWARD_EVENT_LIMIT = 10
 const COMPLETION_NOTE_TAG = '[completion-note]'
 
 export interface StewardTickOptions {
-  owner?: 'janitor'
+  owner?: 'job'
   limit?: number
 }
 
@@ -498,7 +498,6 @@ export class StewardService {
    *  (issue, target) pair must never suppress a fresh one. */
   private static readonly COMMUNICATED_GRACE_MS = 5 * 60_000
 
-  private timer: ReturnType<typeof setInterval> | undefined
   /** True while a poll is running — see {@link StewardService.tick}. */
   private ticking = false
   private readonly arbiter: NotificationArbiter
@@ -560,17 +559,6 @@ export class StewardService {
     return false
   }
 
-  start(): void {
-    if (this.timer) return
-    this.timer = setInterval(() => void this.tick(), this.deps.intervalMs ?? 15_000)
-    this.timer.unref?.()
-  }
-
-  dispose(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = undefined
-  }
-
   /** The cursor to read past, seeding/healing the persisted row when needed:
    *  - absent (first enable): seed to MAX(id) — the log accumulated while the
    *    steward ran dark, and weeks of stale events must never replay as fresh
@@ -614,10 +602,10 @@ export class StewardService {
 
   private async runTick(options: StewardTickOptions): Promise<void> {
     if (!(await this.deps.getSettings()).steward?.enabled) return
-    if (options.owner === 'janitor') {
-      const seededAt = await this.deps.store.activateJanitorSteward()
+    if (options.owner === 'job') {
+      const seededAt = await this.deps.store.activateBackgroundSteward()
       if (seededAt !== undefined) {
-        log.info('janitor steward ownership activated — seeded to current event head', {
+        log.info('background worker steward ownership activated — seeded to current event head', {
           cursor: seededAt,
         })
         return

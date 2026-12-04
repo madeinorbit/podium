@@ -57,7 +57,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId, type MachineId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from '../apps/server/src/janitor-host'
 import { type ServerHandle, startServer } from '../apps/server/src/server'
 import { readMachineState, readOrCreateLocalMachineId } from '../packages/runtime/src/local-machine'
 import { createMachineCredential } from '../packages/runtime/src/machine-credential'
@@ -212,7 +211,7 @@ class Coordinator {
     process.env.PODIUM_STATE_DIR = stateDir
     try {
       const handle = await startServer({
-        janitorWorkerForTests: noJanitorWorkerForTests,
+        skipSyncWorkerForTests: true,
         port: 0,
       })
       servers.push(handle)

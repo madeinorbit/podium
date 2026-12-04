@@ -3602,23 +3602,11 @@ export const messageReads = sqliteTable(
   ],
 )
 
-/** Durable janitor lease/fence and command idempotency. */
-export const maintenanceLeases = sqliteTable('maintenance_leases', {
-  name: text().primaryKey(),
-  generationId: text('generation_id').notNull(),
-  fencingToken: integer('fencing_token').notNull(),
-  expiresAt: text('expires_at').notNull(),
-  protocolVersion: integer('protocol_version').notNull(),
-  schemaVersion: text('schema_version').notNull(),
-  updatedAt: text('updated_at').notNull(),
-})
-
 export const maintenanceCommands = sqliteTable(
   'maintenance_commands',
   {
     jobKind: text('job_kind').notNull(),
     runKey: text('run_key').notNull(),
-    fencingToken: integer('fencing_token').notNull(),
     resultJson: text('result_json').notNull(),
     appliedAt: text('applied_at').notNull(),
     ...workspaceColumn(),

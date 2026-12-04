@@ -31,7 +31,6 @@ import { createHandshakeDialer } from '@podium/protocol'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import WebSocket from 'ws'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { MACHINE_PRESENCE_GRACE_MS } from './modules/machines/service'
 import { startServer } from './test-support/enrolled-server'
 
@@ -64,7 +63,7 @@ describe('machine presence (live server, real daemon socket)', () => {
   beforeAll(async () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-presence-'))
     process.env.PODIUM_STATE_DIR = stateDir
-    server = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
   })
   afterAll(async () => {
     await server.close()

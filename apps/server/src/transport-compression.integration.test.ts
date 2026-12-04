@@ -7,7 +7,6 @@ import { constants, gunzipSync, gzipSync, inflateRawSync } from 'node:zlib'
 import { asSessionId } from '@podium/model'
 import { saveConfig } from '@podium/runtime/config'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import type { ServerHandle } from './server'
 import { startServer } from './test-support/enrolled-server'
 
@@ -290,7 +289,7 @@ describe('transport compression on real Bun wires', () => {
     process.env.PODIUM_WEB_DIR = webDir
     process.env.PODIUM_MOBILE_WEB_DIR = mobileDir
     server = await startServer({
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       port: 0,
       plugins: [
         {

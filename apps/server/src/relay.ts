@@ -126,7 +126,6 @@ import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
 import { automationPromptSender } from './modules/automations/prompt'
-import { AutomationScheduler } from './modules/automations/scheduler'
 import { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
@@ -166,7 +165,6 @@ import { awaitEffectSettled } from './modules/effects/await'
 import { EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
-import { EventLogRetention } from './modules/events/retention'
 import { type FileStorageJobName, fileStorageJobs } from './modules/files/file-jobs'
 import { ORPHAN_AUDIT_EVERY_MS, OrphanAudit } from './modules/files/orphan-audit'
 import { registerFileWriteEffect } from './modules/files/write-effect'
@@ -199,7 +197,6 @@ import {
 } from './modules/issues/artifact-effects'
 import { IssueArtifactStore } from './modules/issues/artifact-store'
 import { IssueAuthorityArbitration } from './modules/issues/authority-arbitration'
-import { IssueAutoArchive } from './modules/issues/auto-archive'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/hibernation/settings'
@@ -362,7 +359,7 @@ import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
-import { JANITOR_STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
+import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
@@ -857,8 +854,6 @@ export class SessionRegistry {
 
   /** Steward trigger queue over the event log; polls only while settings-enabled. */
   private readonly steward: StewardService
-  /** Event-log retention timers (issue #61) — modules/events. */
-  private readonly eventRetention: EventLogRetention
   /**
    * The quota window ledger's writer (POD-1571). STARTED, unlike the two retired
    * timers near it, and it has to be: quota is a live pull-through read that
@@ -910,8 +905,6 @@ export class SessionRegistry {
   private readonly queuedInputSweep: ReturnType<typeof setInterval> | undefined
   /** Unclaimed composer uploads past their day (POD-2148). */
   private readonly pendingUploadSweep: ReturnType<typeof setInterval> | undefined
-  /** Read-gated auto-archive timers (issue #127) — modules/issues. */
-  private readonly issueAutoArchive: IssueAutoArchive
   private readonly effectsRunner: EffectsRunner
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
@@ -926,8 +919,6 @@ export class SessionRegistry {
   readonly machineNudges: MachineNudges
   /** A member's access change, made on any process, reaches their sockets here (POD-7288). */
   readonly memberAccess: MemberAccessFollower
-  /** Cron tick for scheduled automations (#470) — modules/automations. */
-  private readonly automationScheduler: AutomationScheduler
   private readonly store: SessionStore
   private readonly now: () => number
   private localDaemonPortableState: LocalPortableStateControl | undefined
@@ -5259,7 +5250,7 @@ export class SessionRegistry {
     >('update transition reconciliation')
     const operationsModule = createOperations({
       store: this.store.operations,
-      startCleanupJanitor: !backgroundDisabled,
+      startCleanupWorker: !backgroundDisabled,
       onChanged: updateOperationObserver(updatesService, updateReconciliation.read),
     })
     operationsModule.kinds.register(updateOperationKind())
@@ -6000,19 +5991,6 @@ export class SessionRegistry {
       ? undefined
       : setInterval(sweepFiles, PENDING_UPLOAD_SWEEP_MS)
     this.pendingUploadSweep?.unref?.()
-    // Event-log retention + issue auto-archive timers RETIRED [POD-925]: both
-    // jobs now run on the fenced janitor surface (parity-proven in unit tests).
-    // Classes remain for tests / manual pruneNow; start() is no longer called.
-    this.eventRetention = new EventLogRetention(this.store.events, {
-      onMetrics: (metrics) => {
-        perf.record('phase', 'eventLogPrune.total', metrics.totalDurationMs, DEPLOYMENT)
-        perf.record('phase', 'eventLogPrune.maxSlice', metrics.maxUninterruptedSliceMs, DEPLOYMENT)
-      },
-    })
-    this.issueAutoArchive = new IssueAutoArchive(
-      issues.attention,
-      systemPrincipal(this.store.workspaceId, 'expiry'),
-    )
     // Reads through the same fan-out `quota.summary` serves, so the sampler adds
     // no new path to the daemons — only a clock behind the one that exists.
     // A recorded window belongs to the reporting machine's custodian (POD-6300).
@@ -6066,9 +6044,6 @@ export class SessionRegistry {
       { ownerOf: quotaOwnerOf },
     )
     if (!backgroundDisabled) this.quotaBackfill.start()
-    // Automations scheduler timer RETIRED [POD-925]: janitor owns automation-fire.
-    this.automationScheduler = new AutomationScheduler(automationService)
-    // this.automationScheduler.start()
 
     // THE GATEWAY (POD-317 / POD-389). The daemon socket mux is composed HERE,
     // over the feature ports, so no feature module owns another feature's
@@ -6395,7 +6370,6 @@ export class SessionRegistry {
     await this.effectsRunner.stop()
     await this.machineCommands.close()
     await this.machineNudges.close()
-    this.eventRetention.dispose()
     this.quotaSampler.dispose()
     this.accountQuota.dispose()
     this.accountUsage.dispose()
@@ -6412,12 +6386,9 @@ export class SessionRegistry {
     clearInterval(this.pendingUploadSweep)
     this.modules.messages.dispose()
     this.modules.machines.dispose()
-    this.issueAutoArchive.dispose()
-    this.automationScheduler.dispose()
     this.shipping.dispose()
     // Also drains any coalesced session broadcast + pending delta batch (the
     // durable change log is already complete — commits happen at persist time).
-    this.steward.dispose()
     this.configChangedBridge()
     await this.modules.sessions.dispose()
     // POD-7585: last, once nothing else commits: the next start has no tail to replay.
@@ -6428,6 +6399,6 @@ export class SessionRegistry {
    * deliveries-before-cursor-advance. First ownership seeds past the source
    * topology's intentionally dark history. */
   async runStewardTick(): Promise<void> {
-    return await this.steward.tick({ owner: 'janitor', limit: JANITOR_STEWARD_EVENT_LIMIT })
+    return await this.steward.tick({ owner: 'job', limit: STEWARD_EVENT_LIMIT })
   }
 }

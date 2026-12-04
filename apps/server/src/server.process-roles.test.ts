@@ -3,7 +3,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseServerProcessRoles, type ServerProcessRole } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import type { JanitorHost, StartJanitorWorkerFn } from './janitor-host'
 import { startServer } from './server'
 
 /**
@@ -36,30 +35,14 @@ const REGISTRY_SWEEPS = [
   'pendingUploadSweep',
 ] as const
 
-function fakeJanitor(): JanitorHost {
-  return {
-    progressVersion: () => 1,
-    state: () => 'running',
-    reason: () => undefined,
-    close: async () => {},
-  }
-}
-
 describe('server process roles', () => {
   let stateDir: string
   let handle: Awaited<ReturnType<typeof startServer>> | undefined
-  let janitorStarts: number
-
-  const janitor: StartJanitorWorkerFn = async () => {
-    janitorStarts += 1
-    return fakeJanitor()
-  }
 
   beforeEach(() => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-server-roles-'))
     process.env.PODIUM_STATE_DIR = stateDir
     delete process.env.PODIUM_SERVER_ROLES
-    janitorStarts = 0
   })
 
   afterEach(async () => {
@@ -81,7 +64,7 @@ describe('server process roles', () => {
   ): Promise<NonNullable<typeof handle>> {
     handle = await startServer({
       port: 0,
-      janitorWorkerForTests: janitor,
+      skipSyncWorkerForTests: true,
       ...(roles ? { roles } : {}),
       ...extra,
     })
@@ -157,7 +140,6 @@ describe('server process roles', () => {
   it('runs every role when none is named: the self-hosted default, its background jobs in one child', async () => {
     // The child is what a server with no role list starts outside a test runner (POD-7291).
     const server = await boot(undefined, { backgroundWorker: STUB_CHILD })
-    await settled(server, 'worker.janitor')
     await settled(server, 'worker.backgroundWorker')
     expect([...server.roles].sort()).toEqual([...ALL].sort())
     expect(await surfaces()).toEqual({
@@ -165,13 +147,12 @@ describe('server process roles', () => {
       api: 200,
       machine: 426,
       feed: 404,
-      worker: 401,
+      worker: 404,
     })
     for (const part of [
       'listener',
       'api.http',
       'machine.sockets',
-      'worker.janitor',
       'worker.identitySweep',
       'machine.messaging',
       'worker.snapshotCatalogue',
@@ -184,7 +165,6 @@ describe('server process roles', () => {
     expect(server.started()).toContain('worker.backgroundWorker')
     expect(server.started()).not.toContain('worker.jobs')
     expect(server.jobs().backgroundWorker?.name).toBe('background worker')
-    expect(janitorStarts).toBe(1)
     expect(server.localDaemonLink).toBeDefined()
     expect(server.registry.backgroundWork).toBe(true)
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
@@ -200,7 +180,6 @@ describe('server process roles', () => {
     expect(server.started()).toContain('listener')
     expect(server.started()).toContain('api.http')
     expectOnlyRoles(server, ['api'])
-    expect(janitorStarts).toBe(0)
     expect(server.localDaemonLink).toBeUndefined()
     expect(server.registry.backgroundWork).toBe(false)
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => false))
@@ -221,7 +200,6 @@ describe('server process roles', () => {
     expect(server.started()).toContain('machine.sockets')
     expect(server.started()).toContain('machine.messaging')
     expectOnlyRoles(server, ['machine'])
-    expect(janitorStarts).toBe(0)
     // The in-process daemon link is a daemon link: the machine role's.
     expect(server.localDaemonLink).toBeDefined()
     expect(server.registry.backgroundWork).toBe(false)
@@ -230,20 +208,18 @@ describe('server process roles', () => {
 
   it('worker alone runs the janitor, the sweeps and the background jobs behind a loopback-only listener', async () => {
     const server = await boot(['worker'])
-    await settled(server, 'worker.janitor')
     await settled(server, 'worker.jobs')
     expect(await surfaces()).toEqual({
       health: 200,
       api: 404,
       machine: 404,
       feed: 404,
-      worker: 401,
+      worker: 404,
     })
     // No public port: the listener is the janitor's private channel.
     expect(server.started()).toContain('listener.loopback')
     expect(server.started()).not.toContain('listener')
     for (const part of [
-      'worker.janitor',
       'worker.identitySweep',
       'worker.updateTargetRefresh',
       'worker.tempFileSweep',
@@ -255,7 +231,6 @@ describe('server process roles', () => {
     // ... and starts no background worker child.
     expect(server.started()).not.toContain('worker.backgroundWorker')
     expectOnlyRoles(server, ['worker'])
-    expect(janitorStarts).toBe(1)
     expect(server.localDaemonLink).toBeUndefined()
     expect(server.registry.backgroundWork).toBe(true)
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
@@ -274,7 +249,6 @@ describe('server process roles', () => {
   it('an explicit list of every role runs machine-link jobs without a child', async () => {
     // Only a worker-only process runs lane `worker` when roles are named; this one warns.
     const server = await boot(['api', 'machine', 'worker'])
-    await settled(server, 'worker.janitor')
     await settled(server, 'machine.linkJobs')
     expect(server.started()).not.toContain('worker.jobs')
     expect(server.started()).not.toContain('worker.backgroundWorker')

@@ -621,7 +621,6 @@ export function isHarnessFixturePath(file: string): boolean {
 /** Sync's cursor vocabulary is unrelated to the Cursor harness. Classify syntax, never a whole file. */
 function syncCursorLiteralPositions(file: string, source: string): ReadonlySet<number> {
   const homes = new Set([
-    'apps/server/src/store/janitor-reads.ts',
     'packages/sync/src/replica/cache-state.ts',
     'packages/sync/src/adapters/sqlite/sync-repository.ts',
     'packages/sync/src/replica/loader.ts',
@@ -662,23 +661,18 @@ function syncCursorLiteralPositions(file: string, source: string): ReadonlySet<n
           true
       )
     }
-    if (
-      file === 'apps/server/src/store/janitor-reads.ts' ||
-      file === 'packages/sync/src/adapters/sqlite/sync-repository.ts'
-    ) {
+    if (file === 'packages/sync/src/adapters/sqlite/sync-repository.ts') {
       if (
         !ts.isCallExpression(parent) ||
         parent.arguments.length !== 2 ||
         parent.arguments[1] !== node
       )
         return false
-      return file === 'apps/server/src/store/janitor-reads.ts'
-        ? path(parent.expression) === 'eq' &&
-            path(parent.arguments[0]) === 't.stewardState.key' &&
-            variableOf(node) === 'stewardCursorOf'
-        : path(parent.expression) === 'param' &&
-            path(parent.arguments[0]) === 't.changes.seq' &&
-            variableOf(node) === 'changesAfter'
+      return (
+        path(parent.expression) === 'param' &&
+        path(parent.arguments[0]) === 't.changes.seq' &&
+        variableOf(node) === 'changesAfter'
+      )
     }
     if (file === 'packages/sync/src/replica/loader.ts') {
       if (!ts.isCaseClause(parent) || !ts.isCaseBlock(parent.parent)) return false

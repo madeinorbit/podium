@@ -165,6 +165,15 @@ function missingBumps(sql: string): string[] {
 }
 
 describe('synced data migration generations', () => {
+  it('housekeeping jobs changes no synced record generation', () => {
+    const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === '20261204055905_housekeeping-jobs')
+    expect(migration).toBeDefined()
+    // Install jobs and private occurrence receipts only: no model values change.
+    expect(missingBumps(migration!.sql)).toEqual([])
+    expect(migration!.sql).not.toMatch(
+      /(?:UPDATE|INSERT INTO|DELETE FROM)\s+[`"]?(?:sessions|issues|messages)\b/i,
+    )
+  })
   const foundation = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_sync-kind-generations'))
 
   it('operational-only migrations have no record source, capture or generation bump', () => {

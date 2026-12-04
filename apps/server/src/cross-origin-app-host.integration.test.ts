@@ -28,7 +28,6 @@ import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { WebSocket } from 'ws'
 import { memberCredentials } from './identity/member-credentials'
-import { noJanitorWorkerForTests } from './janitor-host'
 import type { AppRouter } from './router'
 import { startServer } from './server'
 
@@ -98,7 +97,7 @@ describe('a same-site app host talking to an API on another host', () => {
     // Read once at boot, so it has to be here rather than in a test.
     process.env.PODIUM_ALLOWED_ORIGINS = APP_ORIGIN
     process.env.PODIUM_TRUSTED_PROXY_HOPS = '1'
-    handle = await startServer({ port: 0, janitorWorkerForTests: noJanitorWorkerForTests })
+    handle = await startServer({ port: 0, skipSyncWorkerForTests: true })
     const trpc = createTRPCClient<AppRouter>({ links: [httpBatchLink({ url: url('/trpc') })] })
     await trpc.setup.complete.mutate({ publicUrl: 'https://api.localtest.me', password: PASSWORD })
     const store = handle.registry.sessionStore

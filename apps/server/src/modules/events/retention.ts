@@ -9,8 +9,6 @@ const log = createLogger('server:events')
 // as a setting when the steward goes always-on.
 const EVENT_RETENTION_MAX_AGE_DAYS = 14
 const EVENT_RETENTION_MAX_ROWS = 50_000
-const EVENT_PRUNE_BOOT_DELAY_MS = 60_000
-const EVENT_PRUNE_INTERVAL_MS = 6 * 60 * 60 * 1000
 const EVENT_PRUNE_BATCH_ROWS = 500
 
 export interface EventLogRetentionOptions {
@@ -27,8 +25,6 @@ export interface EventLogRetentionOptions {
  * logged, never thrown.
  */
 export class EventLogRetention {
-  private bootTimer: ReturnType<typeof setTimeout> | undefined
-  private timer: ReturnType<typeof setInterval> | undefined
   private readonly shutdown = new AbortController()
   private pruneFlight: Promise<{ deleted: number; metrics: TimeBudgetedJobMetrics }> | undefined
   private pruneRerunRequested = false
@@ -38,20 +34,9 @@ export class EventLogRetention {
     private readonly options: EventLogRetentionOptions = {},
   ) {}
 
-  start(): void {
-    this.bootTimer = setTimeout(async () => {
-      await this.schedulePrune()
-      this.timer = setInterval(async () => await this.schedulePrune(), EVENT_PRUNE_INTERVAL_MS)
-      this.timer.unref?.()
-    }, EVENT_PRUNE_BOOT_DELAY_MS)
-    this.bootTimer.unref?.()
-  }
-
   dispose(): void {
     this.pruneRerunRequested = false
     this.shutdown.abort()
-    if (this.bootTimer) clearTimeout(this.bootTimer)
-    if (this.timer) clearInterval(this.timer)
   }
 
   /**

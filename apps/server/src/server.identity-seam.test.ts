@@ -12,7 +12,6 @@ import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { IdentitySeamDeps } from './identity/server-identity'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { startServer } from './server'
 import { SessionStore } from './store'
 
@@ -29,7 +28,7 @@ describe('startServer identity seam', () => {
     stateDir = mkdtempSync(join(tmpdir(), 'podium-identity-seam-'))
     process.env.PODIUM_STATE_DIR = stateDir
     handle = await startServer({
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       port: 0,
       identity: async (deps) => {
         events.push('identity')
@@ -137,7 +136,7 @@ describe('startServer identity seam: memberships pending at boot', () => {
     readOrCreateUpdateSigningKey(stateDir)
 
     handle = await startServer({
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       port: 0,
       identity: async (deps) =>
         ({

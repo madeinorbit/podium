@@ -656,20 +656,6 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
       'packages/logger',
     ],
   },
-  // Maintenance/steward jobs (change-log + event prune, auto-archive, message
-  // expiry, connect scan) and the worker client that hosts them. node-only:
-  // node:crypto/node:worker_threads plus @podium/runtime's time-budget and
-  // task-attribution subpaths. It holds no SQL: its reads are a port the server
-  // implements on the store's engine, and its worker's entry is the server's
-  // (POD-6993).
-  //
-  // L3 RATHER THAN AN APP (PDM-27): the loop is an ENGINE, not a composition
-  // root — its dependency profile has always been a package's (logger, model,
-  // protocol, runtime and nothing else), and `apps/server` now owns its
-  // lifecycle, which as an app-to-app edge rule 1 forbids. The same engine is
-  // what a future shared out-of-process janitor service would run, reaching its
-  // servers over the `/maintenance/*` HTTP seam it already uses.
-  'packages/janitor': { layer: 3, platform: 'node-only', features: ['maintenance-jobs'] },
   'packages/terminal-client-react': {
     layer: 3,
     platform: 'browser-safe',

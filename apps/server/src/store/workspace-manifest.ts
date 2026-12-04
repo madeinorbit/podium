@@ -233,15 +233,8 @@ export const TABLE_MANIFEST = {
   },
   maintenance_commands: workspace(
     'natural',
-    'idempotency of janitor jobs, which act on workspace data (prune, archive, connect scan) and run per workspace in a fleet (POD-6962)',
+    'outside-effect occurrence receipts for worktree collection and connect scans; other jobs finish with their writes (POD-7293)',
   ),
-  maintenance_leases: {
-    class: 'install',
-    origin: 'schema',
-    idgen: 'natural',
-    reason:
-      'the janitor lease and fencing token: one per installation or fleet, not per workspace (POD-6962 decides per-workspace leases)',
-  },
   concertmaster_entries: workspace(
     'random',
     "one entry of a Concertmaster session's curated conversation (POD-7211); a session's entries stream to the devices that show it",
@@ -558,7 +551,6 @@ export const INSTALL_TABLES: ReadonlySet<InstallTableName> = namesOf('install')
 export const INSTALL_TABLE_EXPORTS = {
   meta: 'meta',
   server_secrets: 'serverSecrets',
-  maintenance_leases: 'maintenanceLeases',
   jobs: 'jobs',
   member_window_presence: 'memberWindowPresence',
 } as const satisfies Partial<Record<InstallTableName, string>>
@@ -633,13 +625,6 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         "a workspace's update recovery store; the fleet execution checkpoint it reads and writes is an install key of meta (updates.execution.v1)",
-    },
-  ],
-  [
-    'apps/server/src/store/maintenance.ts',
-    {
-      reason:
-        "a workspace's maintenance repository; the maintenance lease it reads and renews is the install's fence (maintenance_leases, an install table)",
     },
   ],
   [

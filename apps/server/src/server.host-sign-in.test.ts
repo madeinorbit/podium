@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { LOCAL_DEVICE_SIGN_IN_COOKIE } from '@podium/protocol'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
-import { noJanitorWorkerForTests } from './janitor-host'
 import { startServer } from './server'
 
 let dir: string
@@ -35,7 +34,7 @@ beforeAll(async () => {
       persistence: 'systemd',
     }),
   )
-  server = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+  server = await startServer({ skipSyncWorkerForTests: true, port: 0 })
 }, 30_000)
 
 afterAll(async () => {

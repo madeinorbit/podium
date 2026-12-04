@@ -8,7 +8,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
-import { noJanitorWorkerForTests } from '../apps/server/src/janitor-host'
 import { startServer } from '../apps/server/src/server'
 import { hashPassword } from '../packages/runtime/src/auth-store'
 import { loadSupervisorState } from '../packages/runtime/src/machine-supervisor'
@@ -63,7 +62,7 @@ it.skipIf(!enabled)(
       mkdirSync(state, { recursive: true })
       process.env.PODIUM_STATE_DIR = serverDir
       applyLocalSetupDefault()
-      coordinator = await startServer({ port: 0, janitorWorkerForTests: noJanitorWorkerForTests })
+      coordinator = await startServer({ port: 0, skipSyncWorkerForTests: true })
       const admin = await firstAdminMemberId(coordinator.registry.sessionStore)
       await coordinator.identity.core.accounts.setPasswordHash(
         (await coordinator.registry.sessionStore.users.get(admin))!.accountId!,

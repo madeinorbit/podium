@@ -38,6 +38,14 @@ A reaction is admitted only for a semantically asynchronous effect. Atomic calle
 | `sessions.activity-close-for-ended-session` | session | session: sessions (u,d; u of status) | record | worker | Close the activity segment of a session once it has ended. |
 | `concertmaster.record-delivered` | message | message: messages (i,u; u of delivery_status) | record | worker | Add a person's confirmed message to the Concertmaster conversation once. |
 | `messages.recheck-after-move` | session, issueProjection | session: sessions (u,d; u of issue_id, cwd, deleted_at); issueProjection: issues (u; u of worktree_path, deleted_at) | workspace | machine-link | A session or an issue worktree moved: look at all waiting mail again. |
+| `housekeeping.message-deadline` | message | message: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.automation-deadline` | automation | automation: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.machine-deadline` | machine | machine: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.issueProjection-deadline` | issueProjection | issueProjection: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.issueUserState-deadline` | issueUserState | issueUserState: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.session-deadline` | session | session: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.sessionUserState-deadline` | sessionUserState | sessionUserState: every change | record | worker | Re-arm housekeeping when the saved reason changes. |
+| `housekeeping.policy-changed` | instancePreferences | instancePreferences: every change | workspace | worker | Re-arm housekeeping after a policy change. |
 
 ## Startup reconciliation
 

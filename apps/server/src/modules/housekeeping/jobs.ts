@@ -1,0 +1,346 @@
+/** One bounded run, using the worker's own store and Ledger. */
+import { asAutomationId, asIssueId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import {
+  APPLIED_MUTATION_PRUNE_BATCH_ROWS,
+  AUTO_ARCHIVE_READ_WINDOW_MS,
+  CHANGE_KEEP_ROWS,
+  CHANGE_MAX_AGE_MS,
+  CHANGE_PRUNE_BATCH_ROWS,
+  connectScanRunKey,
+  EVENT_PRUNE_BATCH_ROWS,
+  EVENT_RETENTION_MAX_AGE_DAYS,
+  EVENT_RETENTION_MAX_ROWS,
+  MAINTENANCE_COMMAND_MAX_AGE_MS,
+  MAINTENANCE_COMMAND_PRUNE_BATCH_ROWS,
+  MESSAGE_WAIT_TTL_MS,
+  QUEUED_MESSAGE_MAX_AGE_MS,
+  worktreeGcRunKey,
+} from '@podium/protocol'
+import { attributionOf, systemPrincipal } from '../../command-principal'
+import { composedLedgerOf } from '../../ledger-composition'
+import type { SessionStore } from '../../store'
+import { moved } from '../../store/messages'
+import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
+import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
+import { machineHousekeeping } from './machine-work'
+import {
+  HOUSEKEEPING_INTERVAL_MS,
+  HOUSEKEEPING_NAMES,
+  type HousekeepingName,
+  housekeepingJob,
+  MACHINE_HOUSEKEEPING,
+  scheduleHousekeeping,
+} from './schedule'
+
+const DAY_MS = 24 * 60 * 60_000
+export const HOUSEKEEPING_BATCHES: Readonly<Record<HousekeepingName, number>> = {
+  'message-expiry': 1,
+  'event-log-prune': EVENT_PRUNE_BATCH_ROWS,
+  'change-log-prune': CHANGE_PRUNE_BATCH_ROWS,
+  'maintenance-commands-prune': MAINTENANCE_COMMAND_PRUNE_BATCH_ROWS,
+  'applied-mutations-prune': APPLIED_MUTATION_PRUNE_BATCH_ROWS,
+  'queued-messages-expiry': 100,
+  'issue-auto-archive': 1,
+  'session-auto-archive': 1,
+  'worktree-gc': 1,
+  'automation-fires': 1,
+  'steward-poll': 10,
+  'connect-scans': 1,
+}
+const full = (n: number, max: number): JobOutcome => (n >= max ? 'more' : 'done')
+const at = (deadline: number | undefined): JobOutcome =>
+  deadline === undefined ? 'done' : { again: { at: deadline } }
+function writer(store: SessionStore) {
+  const composition = composedLedgerOf(store)
+  if (!composition) throw new Error('housekeeping needs its workspace ledger composition')
+  return composition.writes.system('housekeeping')
+}
+
+export async function runHousekeeping(
+  name: HousekeepingName,
+  ctx: JobRunContext<undefined>,
+  nowMs = Date.now(),
+): Promise<JobOutcome | undefined> {
+  const store = ctx.store
+  if (!store) throw new Error(`${ctx.kind} requires a workspace`)
+  const now = new Date(nowMs).toISOString()
+  if (name === 'event-log-prune')
+    return await ctx.commit(
+      async () => {
+        const plan = await store.events.planEventPrune({
+          maxAgeDays: EVENT_RETENTION_MAX_AGE_DAYS,
+          maxRows: EVENT_RETENTION_MAX_ROWS,
+        })
+        return await store.events.pruneEventBatch(plan, ctx.maxItems)
+      },
+      (n) => full(n, ctx.maxItems),
+    )
+  if (name === 'change-log-prune')
+    return await ctx.commit(
+      async () => {
+        const plan = await store.sync.planChangePrune({
+          keepRows: CHANGE_KEEP_ROWS,
+          maxAgeMs: CHANGE_MAX_AGE_MS,
+          now: nowMs,
+        })
+        return await store.sync.pruneChangeBatch(plan, ctx.maxItems)
+      },
+      (n) => full(n, ctx.maxItems),
+    )
+  if (name === 'maintenance-commands-prune')
+    return await ctx.commit(
+      () =>
+        store.maintenance.pruneCommandsBatch(
+          new Date(nowMs - MAINTENANCE_COMMAND_MAX_AGE_MS).toISOString(),
+          ctx.maxItems,
+        ),
+      (n) => full(n, ctx.maxItems),
+    )
+  if (name === 'applied-mutations-prune')
+    return await ctx.commit(
+      () =>
+        store.sync.pruneAppliedMutationsBatch(nowMs - APPLIED_MUTATIONS_MAX_AGE_MS, ctx.maxItems),
+      (n) => full(n, ctx.maxItems),
+    )
+  if (name === 'message-expiry')
+    return await ctx.commit(
+      async () => {
+        const message = await store.messages.getMessage(ctx.key)
+        if (!message || message.deliveryStatus !== 'stored') return 'done'
+        const deadline =
+          message.expiresAt !== null
+            ? Date.parse(message.expiresAt)
+            : message.lifecycle === 'wait'
+              ? Date.parse(message.createdAt) + MESSAGE_WAIT_TTL_MS
+              : undefined
+        if (deadline === undefined || deadline > nowMs) return at(deadline)
+        await writer(store).commit({
+          write: async (scope) => {
+            if (!moved(await store.messages.expireObserved(scope, message))) return
+            await store.events.appendEvent({
+              ts: now,
+              kind: 'message.expired',
+              subject: message.id,
+              payload: {
+                messageId: message.id,
+                threadId: message.threadId,
+                fromKind: message.fromKind,
+                fromName: message.fromName,
+                fromIssue: message.fromIssue,
+                fromSession: message.fromSession,
+                toKind: message.toKind,
+                toId: message.toId,
+                kind: message.kind,
+                urgency: message.urgency,
+                lifecycle: message.lifecycle,
+                status: 'expired',
+                hop: message.hop,
+                clampedFrom: message.clampedFrom,
+                deliveredTo: message.deliveredTo,
+                attribution: attributionOf(systemPrincipal(store.workspaceId, 'expiry')),
+              },
+            })
+          },
+        })
+        return 'done'
+      },
+      (outcome) => outcome as JobOutcome,
+    )
+  if (name === 'queued-messages-expiry')
+    return await ctx.commit(
+      async () => {
+        const session = await store.sessions.getSession(asSessionId(ctx.key))
+        // A live session owns delivery. Its next state change re-arms retention.
+        if (session?.status === 'live' || session?.status === 'starting') return 'done'
+        const oldest = await store.housekeeping.oldestQueued(ctx.key)
+        if (oldest === undefined) return 'done'
+        if (oldest + QUEUED_MESSAGE_MAX_AGE_MS > nowMs)
+          return at(oldest + QUEUED_MESSAGE_MAX_AGE_MS)
+        const { result: n } = await writer(store).commit({
+          write: async () =>
+            await store.housekeeping.expireQueued(
+              ctx.key,
+              nowMs - QUEUED_MESSAGE_MAX_AGE_MS,
+              ctx.maxItems,
+            ),
+        })
+        if (n >= ctx.maxItems) return 'more'
+        const next = await store.housekeeping.oldestQueued(ctx.key)
+        return at(next === undefined ? undefined : next + QUEUED_MESSAGE_MAX_AGE_MS)
+      },
+      (outcome) => outcome as JobOutcome,
+    )
+
+  // Temporary machine-link kinds: slow calls happen outside a transaction. Their last
+  // transaction finishes the job; repeat safety belongs to the underlying durable operation.
+  const work = machineHousekeeping(store)
+  const modules = work.modules
+  if (name === 'automation-fires') {
+    const automation = await store.automations.get(ctx.key)
+    if (!automation?.enabled || !automation.nextRunAt) return 'done'
+    if (Date.parse(automation.nextRunAt) > nowMs) return at(Date.parse(automation.nextRunAt))
+    await modules.automations.applyObservedOccurrence({
+      automationId: asAutomationId(automation.id),
+      enabled: true,
+      nextRunAt: automation.nextRunAt,
+      now: new Date(nowMs),
+      liveSessionIds: new Set(modules.sessions.runningSessionFacts().map((s) => s.sessionId)),
+    })
+    return await ctx.commit(
+      async () => {
+        const current = await store.automations.get(ctx.key)
+        return at(current?.enabled && current.nextRunAt ? Date.parse(current.nextRunAt) : undefined)
+      },
+      (outcome) => outcome,
+    )
+  }
+  if (name === 'issue-auto-archive') {
+    const row = await store.issues.getIssueLive(ctx.key)
+    if (!row || row.archived || row.parentId || (row.stage !== 'done' && !row.closedReason))
+      return 'done'
+    const readAt = (await store.issues.getIssueUserState(row.ownerUserId, row.id))?.readAt
+    if (!readAt) return 'done'
+    const due = Date.parse(readAt) + AUTO_ARCHIVE_READ_WINDOW_MS
+    if (due > nowMs) return at(due)
+    await modules.issues.attention.tryAutoArchiveObserved(
+      {
+        issueId: asIssueId(row.id),
+        stage: row.stage,
+        closedReason: row.closedReason,
+        readerUserId: asUserId(row.ownerUserId),
+        archived: false,
+        deletedAt: null,
+      },
+      nowMs,
+      systemPrincipal(store.workspaceId, 'expiry'),
+    )
+    return await ctx.commit(async () => undefined, 'done')
+  }
+  if (name === 'session-auto-archive') {
+    const row = await store.sessions.getSession(asSessionId(ctx.key))
+    if (!row || row.archived || !row.stoppedAt) return 'done'
+    const readAt = await store.sessions.getReadAt(row.ownerUserId, asSessionId(ctx.key))
+    if (!readAt || Date.parse(readAt) < Date.parse(row.stoppedAt)) return 'done'
+    const due =
+      Math.max(Date.parse(readAt), Date.parse(row.stoppedAt)) + AUTO_ARCHIVE_READ_WINDOW_MS
+    if (due > nowMs) return at(due)
+    await modules.sessions.tryAutoArchiveStoppedObserved(
+      {
+        sessionId: asSessionId(ctx.key),
+        issueId: row.issueId,
+        stoppedAt: row.stoppedAt,
+        readerUserId: row.ownerUserId,
+        archived: false,
+      },
+      nowMs,
+    )
+    return await ctx.commit(async () => undefined, 'done')
+  }
+  if (name === 'worktree-gc') {
+    const policy = (await store.settings.getSettings()).worktreeGc
+    if (ctx.key.startsWith('@')) {
+      if (policy.mode === 'off') return 'done'
+      const page = await store.housekeeping.worktreePolicyPage(ctx.key.slice(1), ctx.maxItems)
+      return await ctx.commit(async () => {
+        for (const id of page) await scheduleHousekeeping(ctx.database, store.workspaceId, name, id)
+        if (page.length >= ctx.maxItems)
+          await scheduleHousekeeping(ctx.database, store.workspaceId, name, `@${page.at(-1)}`)
+      }, 'done')
+    }
+    const row = await store.issues.getIssueLive(ctx.key)
+    if (
+      policy.mode === 'off' ||
+      !row?.worktreePath ||
+      !row.closedAt ||
+      (row.stage !== 'done' && !row.closedReason)
+    )
+      return 'done'
+    const due = Date.parse(row.closedAt) + policy.afterDays * DAY_MS
+    if (due > nowMs) return at(due)
+    const observed = {
+      issueId: asIssueId(row.id),
+      worktreePath: row.worktreePath,
+      closedAt: row.closedAt,
+      stage: row.stage,
+      closedReason: row.closedReason,
+      deletedAt: null,
+      mode: policy.mode,
+      afterDays: policy.afterDays,
+    }
+    const runKey = worktreeGcRunKey(observed)
+    if (await store.maintenance.getCommand('worktree-gc', runKey))
+      return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
+    const result = await modules.issues.gitWorkflow.tryWorktreeGcObserved(
+      observed,
+      nowMs,
+      systemPrincipal(store.workspaceId, 'expiry'),
+    )
+    return await ctx.commit(
+      async () => {
+        if (result.outcome !== 'not-due' && result.outcome !== 'precondition')
+          await store.maintenance.recordCommand(
+            { status: 'applied', jobKind: 'worktree-gc', runKey },
+            now,
+          )
+      },
+      {
+        again: {
+          delayMs:
+            result.outcome === 'precondition'
+              ? HOUSEKEEPING_INTERVAL_MS
+              : MAINTENANCE_COMMAND_MAX_AGE_MS,
+        },
+      },
+    )
+  }
+  if (name === 'connect-scans') {
+    const machine = await store.machines.getMachine(asMachineId(ctx.key))
+    if (!machine || machine.revokedAt || machine.id === work.localMachineId) return 'done'
+    if (!modules.machines.onlineMachineIds().includes(machine.id))
+      return { again: { delayMs: 60_000 } }
+    const runKey = connectScanRunKey({
+      machineId: machine.id,
+      lastSeenAt: machine.lastSeenAt,
+      deep: false,
+    })
+    if (await store.maintenance.getCommand('connect-scan', runKey)) return 'done'
+    await work.connectScan(machine.id)
+    return await ctx.commit(
+      async () =>
+        await store.maintenance.recordCommand(
+          { status: 'applied', jobKind: 'connect-scan', runKey },
+          now,
+        ),
+      'done',
+    )
+  }
+  if (name === 'steward-poll') {
+    await work.stewardTick()
+    return await ctx.commit(
+      async () => {
+        const cursor = Number((await store.events.getStewardState('cursor')) ?? 0)
+        return cursor < (await store.events.maxEventId()) &&
+          (await store.settings.getSettings()).steward.enabled
+          ? 'more'
+          : 'done'
+      },
+      (outcome) => outcome as JobOutcome,
+    )
+  }
+  throw new Error(`unknown housekeeping kind ${name}`)
+}
+
+export function defineHousekeepingJobs(registry: JobKinds, now: () => number = Date.now) {
+  return HOUSEKEEPING_NAMES.map((name) =>
+    registry.define({
+      ...housekeepingJob(name),
+      maxItems: HOUSEKEEPING_BATCHES[name],
+      ...(MACHINE_HOUSEKEEPING.has(name)
+        ? { needsMachineLink: { removedBy: MACHINE_HOUSEKEEPING.get(name)! } }
+        : {}),
+      ...(name.endsWith('-prune') ? { recurring: { everyMs: HOUSEKEEPING_INTERVAL_MS } } : {}),
+      run: (ctx) => runHousekeeping(name, ctx, now()),
+    }),
+  )
+}
+export const HOUSEKEEPING_JOBS = defineHousekeepingJobs(jobKinds)

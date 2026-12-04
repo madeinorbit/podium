@@ -1,10 +1,10 @@
-import { OperationCleanupJanitor } from './cleanup-janitor'
+import { OperationCleanupWorker } from './cleanup'
 import { type OperationClock, OperationEngine, systemOperationClock } from './engine'
 import { OperationKindRegistry } from './kinds'
 import type { OperationRow, OperationStore } from './store'
 
 export * from './actor'
-export * from './cleanup-janitor'
+export * from './cleanup'
 export * from './engine'
 export * from './kinds'
 export * from './lifecycle'
@@ -28,7 +28,7 @@ export * from './trpc'
 export interface OperationsModule {
   readonly kinds: OperationKindRegistry
   readonly engine: OperationEngine
-  readonly cleanupJanitor: OperationCleanupJanitor
+  readonly cleanupWorker: OperationCleanupWorker
 }
 
 export function createOperations(deps: {
@@ -36,7 +36,7 @@ export function createOperations(deps: {
   clock?: OperationClock
   onChanged?: (row: OperationRow, previousState: string | undefined) => void | Promise<void>
   cleanupContextFor?: (row: OperationRow) => unknown | Promise<unknown>
-  startCleanupJanitor?: boolean
+  startCleanupWorker?: boolean
 }): OperationsModule {
   const kinds = new OperationKindRegistry()
   const clock = deps.clock ?? systemOperationClock
@@ -46,11 +46,11 @@ export function createOperations(deps: {
     clock,
     ...(deps.onChanged ? { onChanged: deps.onChanged } : {}),
   })
-  const cleanupJanitor = new OperationCleanupJanitor({
+  const cleanupWorker = new OperationCleanupWorker({
     engine,
     clock,
     contextFor: deps.cleanupContextFor ?? (() => undefined),
   })
-  if (deps.startCleanupJanitor ?? true) cleanupJanitor.start()
-  return { kinds, engine, cleanupJanitor }
+  if (deps.startCleanupWorker ?? true) cleanupWorker.start()
+  return { kinds, engine, cleanupWorker }
 }

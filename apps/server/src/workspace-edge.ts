@@ -315,12 +315,6 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
   },
   {
     transport: 'http',
-    path: '/maintenance/',
-    binding: 'unbound',
-    why: "the process's janitor worker, with a token that never leaves the process",
-  },
-  {
-    transport: 'http',
     path: '/updates/',
     binding: 'unbound',
     why: "the installation's development release feed; off on a hosted server",

@@ -71,7 +71,6 @@ import { runIssueCli } from '../../../cli/src/issue-cli'
 import { createAgentRelayHub, startAgentRelayServer } from '../../../daemon/src/agent-relay'
 import { userCommandPrincipal } from '../command-principal'
 import { IssueToolProvider } from '../issue-mcp'
-import { noJanitorWorkerForTests } from '../janitor-host'
 import type { AppRouter } from '../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
@@ -327,7 +326,7 @@ export async function startTwoMemberInstance(
   const handle = await startServer({
     port: 0,
     // Unit runners suppress threads; real browsers need the production sync worker too.
-    ...(options.runtimeWorkers ? {} : { janitorWorkerForTests: noJanitorWorkerForTests }),
+    ...(options.runtimeWorkers ? {} : { skipSyncWorkerForTests: true }),
     newMemberIdForTests: () => fixtureIds.shift() ?? newMemberId(),
     ...(options.syncChild ? { syncChild: 'child' as const } : {}),
   })

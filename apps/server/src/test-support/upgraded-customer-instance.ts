@@ -40,7 +40,6 @@ import {
   writeIdentityShape,
 } from '../../../../packages/runtime/src/fixtures/customer-upgrade'
 import type { IdentitySeam } from '../identity/server-identity'
-import { noJanitorWorkerForTests } from '../janitor-host'
 import { runDrizzleMigrations } from '../migrations'
 import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
 import { startServer } from '../server'
@@ -225,7 +224,7 @@ export async function startUpgradedInstance(
   try {
     handle = await startServer({
       port: 0,
-      janitorWorkerForTests: noJanitorWorkerForTests,
+      skipSyncWorkerForTests: true,
       ...(opts.identity ? { identity: opts.identity } : {}),
     })
   } catch (error) {

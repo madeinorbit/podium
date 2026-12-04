@@ -47,6 +47,11 @@ import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
+  housekeepingRemaining,
+  seedHousekeepingBacklog,
+  seedHousekeepingMessage,
+} from './housekeeping'
+import {
   defineTestSettings,
   TEST_MACHINE_SETTING,
   writeTestSetting,
@@ -742,6 +747,14 @@ process.on('message', (command: CoreTestCommand) => {
       if (!attentionPush) throw new Error('attention push observation is not enabled')
       return await attentionPush(command.input)
     }
+    if (command.op === 'housekeeping') {
+      if (command.action === 'seed-events')
+        return await seedHousekeepingBacklog(store, command.rows ?? 1)
+      if (command.action === 'remaining') return await housekeepingRemaining(store)
+      if (command.action === 'seed-message')
+        return await seedHousekeepingMessage(store, command.key ?? 'expiry')
+      return (await store.messages.getMessage(command.key ?? 'expiry'))?.deliveryStatus
+    }
     if (command.op === 'schedule') {
       const kind = jobKinds.get(command.kind)
       if (!kind) throw new Error(`unknown job kind ${command.kind}`)
@@ -841,13 +854,6 @@ if (process.env.PODIUM_CORE_TEST_SIGN_IN === '1') {
 // nor the routes that report them.
 const servesApi = server.roles.has('api')
 while (servesApi && server.syncWorker()?.state() !== 'running') await setTimeout(25)
-// The janitor runs with the `worker` role only.
-while (servesApi && server.roles.has('worker')) {
-  const response = await fetch(`http://127.0.0.1:${server.port}/version`)
-  const version = (await response.json()) as { components?: { janitor?: { state: string } } }
-  if (version.components?.janitor?.state === 'running') break
-  await setTimeout(25)
-}
 process.send({
   type: 'ready',
   port: server.port,

@@ -8,7 +8,7 @@
  * effect of something else, never named by an assertion:
  * `saveRuntimeEventCheckpoint`, `listRuntimeEventsAfter`,
  * `saveRuntimeEventProjectionCursor` and
- * `activateJanitorSteward`. A method in either group has no oracle, so a
+ * `activateBackgroundSteward`. A method in either group has no oracle, so a
  * conversion could change its behaviour and the suite would stay green. These
  * pin today's behaviour against today's synchronous implementation, so the
  * conversion has something to be judged against.
@@ -377,38 +377,38 @@ describe('EventsRepository: the mode: boolean columns (spec rule 28)', () => {
   })
 })
 
-describe('EventsRepository: activateJanitorSteward (executed, never named)', () => {
+describe('EventsRepository: activateBackgroundSteward (executed, never named)', () => {
   it('claims once, seeding both the cursor and its ownership watermark at the log head', async () => {
     const store = await openEventStoreSlice()
     await store.events.appendEvent({ ts: 't', kind: 'issue.created', subject: 'iss_1' })
     const head = await store.events.maxEventId()
 
-    const claimed = await store.events.activateJanitorSteward()
+    const claimed = await store.events.activateBackgroundSteward()
 
     expect(claimed).toBe(head)
     expect(await store.events.getStewardState('cursor')).toBe(String(head))
-    expect(await store.events.getStewardState('janitor-ownership-v1')).toBe(String(head))
+    expect(await store.events.getStewardState('background-worker-ownership-v1')).toBe(String(head))
     await store.close()
   })
 
   it('a second activation returns undefined and does not rewind the cursor', async () => {
     const store = await openEventStoreSlice()
     await store.events.appendEvent({ ts: 't', kind: 'issue.created', subject: 'iss_1' })
-    await store.events.activateJanitorSteward()
+    await store.events.activateBackgroundSteward()
     // The steward has since advanced its own cursor. A second activation must
     // not reseed it at the (now much higher) head, or the events between are
     // skipped; and must not reseed at the old head either.
     await store.events.setStewardState('cursor', '1')
     await store.events.appendEvent({ ts: 't', kind: 'issue.created', subject: 'iss_2' })
 
-    expect(await store.events.activateJanitorSteward()).toBeUndefined()
+    expect(await store.events.activateBackgroundSteward()).toBeUndefined()
     expect(await store.events.getStewardState('cursor')).toBe('1')
     await store.close()
   })
 
   it('seeds at 0 on an empty log', async () => {
     const store = await openEventStoreSlice()
-    expect(await store.events.activateJanitorSteward()).toBe(0)
+    expect(await store.events.activateBackgroundSteward()).toBe(0)
     expect(await store.events.getStewardState('cursor')).toBe('0')
     await store.close()
   })

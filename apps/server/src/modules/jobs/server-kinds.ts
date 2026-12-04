@@ -4,6 +4,7 @@
  * build knows. A new kind's module goes here.
  */
 export async function loadServerJobKinds(): Promise<void> {
+  await import('../housekeeping/jobs')
   await import('../messaging/telegram-jobs')
   await import('../machine-commands/sweep-job-kinds')
   await import('../members/access-follow-up-job')

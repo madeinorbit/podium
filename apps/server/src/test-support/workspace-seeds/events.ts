@@ -582,8 +582,8 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
     ],
     AT,
   )
-  await store.maintenance.recordCommand(applied(tag, 1), 7, EARLIER)
-  await store.maintenance.recordCommand(applied(tag, 2), 7, AT)
+  await store.maintenance.recordCommand(applied(tag, 1), EARLIER)
+  await store.maintenance.recordCommand(applied(tag, 2), AT)
   await store.locks.upsertLock({
     repoId: REPO,
     name: LOCK,
