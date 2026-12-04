@@ -64,6 +64,8 @@ export async function expectReactionsSettle(
         database: store.database,
         kinds,
         lane,
+        // A machine-link runner serves one workspace (POD-7886).
+        ...(lane === 'machine-link' ? { workspace: store.workspaceId } : {}),
         holder: `reactions-settle-${lane}`,
         workspaceStore: async (id) => {
           if (id !== store.workspaceId) throw new Error(`a reaction of another workspace (${id})`)

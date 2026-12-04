@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
 import { JobRunner } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
+import type { RegistryModules } from '../relay'
 import type { SessionStore, StoreDatabase } from '../store'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
@@ -750,6 +751,18 @@ describe('a machine-link runner serves one workspace (POD-7886)', () => {
     expect(() => new JobRunner({ database: shared, kinds, lane: 'machine-link' })).toThrow(
       /serves one workspace/,
     )
+    // Its modules must be its own workspace's: another workspace's are refused at construction.
+    const modulesOfB = { workspaceId: B } as unknown as RegistryModules
+    expect(
+      () =>
+        new JobRunner({
+          database: shared,
+          kinds,
+          lane: 'machine-link',
+          workspace: A,
+          modules: modulesOfB,
+        }),
+    ).toThrow(/modules serve workspace/)
     await flagged(B, 'theirs')
     await flagged('', 'install')
     const linkedA = new JobRunner({ database: shared, kinds, lane: 'machine-link', workspace: A })

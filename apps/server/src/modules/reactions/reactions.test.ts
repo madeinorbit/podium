@@ -912,11 +912,15 @@ describe('the handler', () => {
     expect(reaction.jobKind.lane).toBe('machine-link')
     await writeSession('s-1')
     expect((await scheduled())[0]?.lane).toBe('machine-link')
-    const registryModules = { marker: true } as unknown as RegistryModules
+    const registryModules = {
+      marker: true,
+      workspaceId: store.workspaceId,
+    } as unknown as RegistryModules
     const runner = new JobRunner({
       database: store.database,
       kinds,
       lane: 'machine-link',
+      workspace: store.workspaceId,
       holder: 'reactions-linked',
       workspaceStore: async () => store,
       modules: registryModules,

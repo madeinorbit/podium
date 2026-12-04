@@ -147,7 +147,13 @@ export async function crashBetweenEffectAndFinish(
   // The crashed runner's hold runs out by the database's clock.
   const deadline = Date.now() + kind.holdMs + 10_000
   for (;;) {
-    const takeover = new JobRunner({ database, kinds, lane: kind.lane, holder: 'takeover-runner' })
+    const takeover = new JobRunner({
+      database,
+      kinds,
+      lane: kind.lane,
+      ...(kind.lane === 'machine-link' ? { workspace: workspace as WorkspaceId } : {}),
+      holder: 'takeover-runner',
+    })
     const result = await takeover
       .runNow(target.kind, workspace, key)
       .finally(() => takeover.close(0))

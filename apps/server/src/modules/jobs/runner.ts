@@ -206,6 +206,13 @@ export class JobRunner {
       // Its runs reach this process's modules and links: one workspace's (POD-7886).
       throw new Error('a machine-link job runner serves one workspace: pass `workspace`')
     }
+    if (options.modules && options.modules.workspaceId !== options.workspace) {
+      // A run gets these modules: they must be the bound workspace's (POD-7886).
+      throw new Error(
+        `a job runner's modules serve workspace '${options.modules.workspaceId}', ` +
+          `not its own '${options.workspace ?? 'every workspace'}'`,
+      )
+    }
     this.kinds = options.kinds ?? jobKinds
     this.holder = options.holder ?? `${options.lane}:${process.pid}:${randomUUID().slice(0, 8)}`
     this.pollMs = options.pollMs ?? DEFAULT_JOB_POLL_MS
