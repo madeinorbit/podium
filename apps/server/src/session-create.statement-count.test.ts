@@ -157,7 +157,10 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     })
   }
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+  // Focus and route adapters need the service, but these operations run no superagent turn.
+  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore, {
+    reapIntervalMs: 0,
+  })
   const call = appRouter.createCaller({
     registry: reg,
     repos,
@@ -215,7 +218,7 @@ const pin = (
     expect(row?.credentialId ?? null).toBeNull()
   },
   teardown: async (f) => {
-    f.superagent.dispose()
+    await f.superagent.dispose()
     await f.reg.dispose()
     await f.store.close()
   },
@@ -243,7 +246,7 @@ const focusPin: StatementPin<Fixture> = {
     expect(String(result).match(/ · codex · /g)).toHaveLength(size)
   },
   teardown: async (f) => {
-    f.superagent.dispose()
+    await f.superagent.dispose()
     await f.reg.dispose()
     await f.store.close()
   },

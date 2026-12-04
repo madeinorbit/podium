@@ -110,7 +110,10 @@ async function fixture(size: number, issueMail = true): Promise<Fixture> {
   const others: SessionId[] = []
   for (let i = 0; i < size; i++) others.push(await start(`/other/w${i}`))
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+  // This fixture sends no superagent turn; its recovery timer is outside the mail operation.
+  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore, {
+    reapIntervalMs: 0,
+  })
   const call = appRouter.createCaller({
     registry: reg,
     repos,
@@ -183,7 +186,7 @@ const pin = (
     if (reply?.type === 'agentRelayResult') expect(reply.ok, JSON.stringify(reply.error)).toBe(true)
   },
   teardown: async (f) => {
-    f.superagent.dispose()
+    await f.superagent.dispose()
     await f.reg.dispose()
     await f.store.close()
   },
