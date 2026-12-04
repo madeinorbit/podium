@@ -17,7 +17,13 @@ import {
 import { machineSettingsRegistry } from '../modules/machine-settings'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
-import type { CoreMemberConnection, CoreTestCommand, CoreTestReply } from './core-test-cluster'
+import { syncChildCommand } from '../sync-child'
+import type {
+  CoreMemberConnection,
+  CoreSyncChild,
+  CoreTestCommand,
+  CoreTestReply,
+} from './core-test-cluster'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import {
   defineTestSettings,
@@ -70,6 +76,21 @@ const backgroundWorker =
         ? ('off' as const)
         : undefined
 
+// The Sync child (POD-7767): the production command, with this test's entry (hosted mode).
+const syncChild =
+  process.env.PODIUM_CORE_TEST_SYNC_CHILD === '1'
+    ? {
+        command: () => ({
+          ...syncChildCommand(),
+          args: [
+            '--no-env-file',
+            '--conditions=@podium/source',
+            fileURLToPath(new URL('./core-test-sync-child.ts', import.meta.url)),
+          ],
+        }),
+      }
+    : undefined
+
 // The one machine-command kind, in tests only (POD-7688): no production kind exists yet.
 defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).passthrough() })
 
@@ -83,6 +104,7 @@ const server = await startServer({
   trustedProxyHops: 1,
   workspaceId: SELF_HOSTED_WORKSPACE_ID,
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
+  ...(syncChild === undefined ? {} : { syncChild }),
 })
 const store = server.registry.sessionStore
 let dropWakeUps = false
@@ -112,6 +134,52 @@ wakeUps.subscribe = (workspaceId, listener) => {
     unsubscribe()
   }
 }
+
+// The event loop's longest block while a test watches it (POD-7767's cost table).
+let loopWatch: { timer: ReturnType<typeof setInterval>; maxMs: number } | undefined
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'loopLag') return
+  if (command.op === 'start') {
+    if (loopWatch) clearInterval(loopWatch.timer)
+    const watch = { maxMs: 0, timer: undefined as unknown as ReturnType<typeof setInterval> }
+    let last = performance.now()
+    watch.timer = setInterval(() => {
+      const now = performance.now()
+      watch.maxMs = Math.max(watch.maxMs, now - last - 5)
+      last = now
+    }, 5)
+    loopWatch = watch
+  }
+  const maxMs = loopWatch?.maxMs ?? 0
+  if (command.op === 'stop' && loopWatch) {
+    clearInterval(loopWatch.timer)
+    loopWatch = undefined
+  }
+  process.send?.({ type: 'loopLagDone', id: command.id, maxMs } satisfies CoreTestReply)
+})
+
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'syncChild') return
+  const run = async (): Promise<CoreSyncChild> => {
+    const child = server.syncChild
+    if (child === undefined) throw new Error('this Core runs no Sync child')
+    const component = child.status()
+    if (!component.ready) return { component, version: null }
+    const version = (await (await child.fetch('/version')).json()) as CoreSyncChild['version']
+    const address = child.address()
+    return { component, version, ...(address && 'unix' in address ? { address } : {}) }
+  }
+  void run().then(
+    (value) =>
+      process.send?.({ type: 'syncChildDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'syncChildDone',
+        id: command.id,
+        error: String(error),
+      } satisfies CoreTestReply),
+  )
+})
 
 process.on('message', (command: CoreTestCommand) => {
   if (command.type === 'setWakeUpsDropped') {

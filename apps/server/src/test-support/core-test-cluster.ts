@@ -155,6 +155,10 @@ export type CoreTestCommand =
   | { type: 'syncWrite'; id: number }
   /** Delete the change log at and below `thresholdSeq` on a writing process (POD-7766). */
   | { type: 'pruneLog'; id: number; thresholdSeq: number }
+  /** The Sync child's state on the Core's `/version`, and the child's own `/version` (POD-7767). */
+  | { type: 'syncChild'; id: number }
+  /** Watch this Core's event loop (`start`), or stop and answer its longest block (`stop`). */
+  | { type: 'loopLag'; id: number; op: 'start' | 'stop' }
 export type CoreTestReply =
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
@@ -171,6 +175,29 @@ export type CoreTestReply =
   | { type: 'syncStatementsDone'; id: number; value: string[] }
   | { type: 'syncWriteDone'; id: number; error?: string }
   | { type: 'pruneLogDone'; id: number; deleted: number }
+  | { type: 'syncChildDone'; id: number; value?: CoreSyncChild; error?: string }
+  | { type: 'loopLagDone'; id: number; maxMs: number }
+
+/** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
+export interface CoreSyncChild {
+  readonly component: {
+    state: string
+    ready: boolean
+    restarts: number
+    sockets: number
+    pid?: number
+    reason?: string
+  }
+  /** Where the child listens while it is ready. */
+  readonly address?: { unix?: string; port?: number }
+  /** The child's `/version` over its private listener; null while it is not ready. */
+  readonly version: {
+    role: string
+    sockets: number
+    compositions: number
+    started: string[]
+  } | null
+}
 
 /** A Core's log tail of its workspace (POD-7288), as `feedTail` reports it. */
 export interface CoreFeedTailState {
@@ -187,6 +214,8 @@ export interface CoreFeedTailState {
 /** How a Core runs its background jobs (POD-7291); see `startCoreTestCluster`. */
 interface CoreJobOptions {
   readonly backgroundWorker?: 'child' | 'inline' | 'off'
+  /** Start the Sync child and relay `/feed` to it, as a self-hosted server does (POD-7767). */
+  readonly syncChild?: boolean
   readonly pollMs?: number
   readonly stallMs?: number
   readonly reactions?: boolean
@@ -364,6 +393,7 @@ function spawnCore(
         ...(jobs.backgroundWorker === undefined
           ? {}
           : { PODIUM_CORE_TEST_BACKGROUND_WORKER: jobs.backgroundWorker }),
+        ...(jobs.syncChild ? { PODIUM_CORE_TEST_SYNC_CHILD: '1' } : {}),
         ...(jobs.pollMs === undefined ? {} : { PODIUM_JOB_POLL_MS: String(jobs.pollMs) }),
         // `CORE_TEST_REACTIONS_ENV` of core-test-job-kinds.ts, which this file does not load.
         ...(jobs.reactions === true ? { PODIUM_CORE_TEST_REACTIONS: '1' } : {}),
@@ -483,6 +513,32 @@ function spawnCore(
       )
       child.send({ type: 'pruneLog', id, thresholdSeq } satisfies CoreTestCommand)
       return (await reply).deleted
+    },
+    async loopLag(op: 'start' | 'stop'): Promise<number> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'loopLagDone' }> =>
+          reply.type === 'loopLagDone' && reply.id === id,
+        () => describe('watching the event loop'),
+        5000,
+      )
+      child.send({ type: 'loopLag', id, op } satisfies CoreTestCommand)
+      return (await reply).maxMs
+    },
+    async syncChild(): Promise<CoreSyncChild> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'syncChildDone' }> =>
+          reply.type === 'syncChildDone' && reply.id === id,
+        () => describe('reading the Sync child'),
+        5000,
+      )
+      child.send({ type: 'syncChild', id } satisfies CoreTestCommand)
+      const { value, error } = await reply
+      if (error !== undefined || value === undefined) throw new Error(error ?? 'no Sync child')
+      return value
     },
     async syncWrite(): Promise<string | undefined> {
       const id = ++requestId
@@ -666,6 +722,7 @@ export async function startCoreTestCluster(
     jobPollMs,
     workerStallMs,
     reactions = false,
+    syncChild = {},
   }: {
     postgresProcesses?: number
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
@@ -691,6 +748,11 @@ export async function startCoreTestCluster(
     workerStallMs?: number
     /** Define the test reaction `test.session-saved` (POD-7842) in every Core and worker child. */
     reactions?: boolean
+    /**
+     * The Cores, by index, that start their Sync child and relay `/feed` to it (POD-7767), as a
+     * self-hosted server does. On SQLite only one of them may: the child's socket is the file's.
+     */
+    syncChild?: Readonly<Record<number, boolean>>
   } = {},
 ) {
   const size = engine === 'pg' ? postgresProcesses : sqliteProcesses
@@ -753,6 +815,7 @@ export async function startCoreTestCluster(
         ...(jobPollMs === undefined ? {} : { pollMs: jobPollMs }),
         ...(workerStallMs === undefined ? {} : { stallMs: workerStallMs }),
         ...(reactions ? { reactions } : {}),
+        ...(syncChild[index] ? { syncChild: true } : {}),
       })
     cores.set(index, core)
     try {
@@ -875,6 +938,21 @@ export async function startCoreTestCluster(
     /** A write through Sync process `index`'s own store connection; the error it failed with. */
     async syncWrite(index: number): Promise<string | undefined> {
       return await coreAt(index).syncWrite()
+    },
+    /** Core `index`'s Sync child (POD-7767): its `/version` component and its own `/version`. */
+    async syncChild(index: number): Promise<CoreSyncChild> {
+      return await coreAt(index).syncChild()
+    },
+    /** Watch Core `index`'s event loop, or stop and get its longest block in ms. */
+    async loopLag(index: number, op: 'start' | 'stop'): Promise<number> {
+      return await coreAt(index).loopLag(op)
+    },
+    /** Kill Core `index`'s Sync child with SIGKILL; its supervisor restarts it. */
+    async killSyncChild(index: number): Promise<number> {
+      const { component } = await coreAt(index).syncChild()
+      if (component.pid === undefined) throw new Error('the Sync child has no process')
+      process.kill(component.pid, 'SIGKILL')
+      return component.pid
     },
     /** Sync process `index`'s `/version`: its role, sockets and compositions (POD-7766). */
     async syncStatus(index: number): Promise<{
