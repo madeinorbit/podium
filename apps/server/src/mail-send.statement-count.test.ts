@@ -238,11 +238,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
             async (size) => {
               const f = await fixture(size, false)
               if (!enabled) f.store.messages.setExpiryScheduled(async () => {})
-              if (steward) {
-                const settings = await f.store.settings.getSettings()
-                settings.steward.enabled = true
-                await f.store.settings.setSettings(settings)
-              }
+              const settings = await f.store.settings.getSettings()
+              settings.steward.enabled = steward
+              await f.store.settings.setSettings(settings)
               return f
             },
           ),
@@ -263,13 +261,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         },
         testStoreEngine(),
       )
-      expect(withExpiry.small.statements).toBeLessThanOrEqual(base + 2)
-      expect(withExpiry.large.statements).toBeLessThanOrEqual(base + 2)
       const withSteward = await measure(true, true)
       expect(withSteward.small.statements).toBe(withSteward.large.statements)
       console.info(
         `HOUSEKEEPING-STEWARD-COST ${JSON.stringify({ total: [withSteward.small.statements, withSteward.large.statements] })}`,
       )
+      expect(withExpiry.small.statements).toBeLessThanOrEqual(base + 2)
+      expect(withExpiry.large.statements).toBeLessThanOrEqual(base + 2)
     },
     fixtureTimeout * 3,
   )
@@ -288,7 +286,10 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7757: typing queued mail no longer deletes the server's terminal-proof candidate: -1 on both engines.
   // POD-7843: saved-session mail re-checks and their extra PG publications move to the local refresh; both engines now run 86.
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
-  const trpcSessionStatements = 88
+  // Housekeeping: the default-enabled steward schedules its four event transactions;
+  // expiry and queue retention each add their own reason. Measured on both engines.
+  // The explicitly disabled budget is pinned separately above against the prior 88/90.
+  const trpcSessionStatements = 95
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
