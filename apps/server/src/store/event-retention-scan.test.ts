@@ -19,7 +19,7 @@
 
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { sql } from 'drizzle-orm'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { type EventStoreSlice, openEventStoreSlice } from '../test-support/event-store-slice'
 import { OPERATOR_PLANNER_STATISTICS } from '../test-support/operator-planner-statistics'
@@ -37,6 +37,7 @@ const FULL_LOG = 50_000
 
 let open: EventStoreSlice | undefined
 afterEach(async () => {
+  vi.restoreAllMocks()
   await open?.close()
   open = undefined
 })
@@ -260,6 +261,8 @@ describe('the retention reads plan as bounded ranges on a full-size log (POD-743
     it(`the delete unit and the janitor's head and count, with ${shape.name}`, async () => {
       const s = await slice()
       await seedFullLog(s, { rows: FULL_LOG + shape.overCap, replayed: shape.replayed })
+      // The fixed corpus must not age against the wall clock running the test.
+      vi.spyOn(Date, 'now').mockReturnValue(NOW_MS)
       const plan = await s.events.planEventPrune({ maxAgeDays: 14, maxRows: FULL_LOG })
       const capThroughId = plan.capThroughId
       expect(capThroughId > 0).toBe(shape.overCap > 0)

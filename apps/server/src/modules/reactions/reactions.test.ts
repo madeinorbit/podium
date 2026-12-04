@@ -434,6 +434,8 @@ describe('column filters (POD-7844)', () => {
 
   beforeEach(() => {
     named = CAPTURE_COLUMNS.snapshot()
+    // This registry tests its own column declarations, independently of server reactions.
+    CAPTURE_COLUMNS.restore(new Map())
   })
   afterEach(() => {
     CAPTURE_COLUMNS.restore(named)

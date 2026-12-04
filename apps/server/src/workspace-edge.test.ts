@@ -11,7 +11,7 @@
 
 import { createHash } from 'node:crypto'
 import { createIdentityCore, type WorkspaceIdentity } from '@podium/identity'
-import { asUserId, newMemberId } from '@podium/model'
+import { asSessionId, asUserId, newMemberId } from '@podium/model'
 import { decodePairingEnvelope } from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { Hono } from 'hono'
@@ -519,6 +519,7 @@ describe('hosted edge, two workspaces in one database', () => {
     const SECRET = Buffer.alloc(32, 7)
     const CLAIM_HASH = createHash('sha256').update(SECRET).digest('hex')
     const MCP_TOKEN = { ws_a: 'mcp-token-of-a', ws_b: 'mcp-token-of-b' } as const
+    const SESSION_TOKEN = { ws_a: 'mcp-session-of-a', ws_b: 'mcp-session-of-b' } as const
 
     function workspaceApp(store: SessionStore, identity: WorkspaceIdentity): Hono {
       const sub = new Hono()
@@ -552,6 +553,12 @@ describe('hosted edge, two workspaces in one database', () => {
         sub,
         { mcpToolSpecs: async () => [], callMcpTool: async () => 'called' },
         MCP_TOKEN[store.workspaceId as keyof typeof MCP_TOKEN],
+        {
+          resolveSession: async (token) =>
+            token === SESSION_TOKEN[store.workspaceId as keyof typeof SESSION_TOKEN]
+              ? asSessionId(`session-${store.workspaceId}`)
+              : undefined,
+        },
       )
       return sub
     }
@@ -684,16 +691,17 @@ describe('hosted edge, two workspaces in one database', () => {
     })
 
     it("refuses A's MCP token at B's /mcp", async () => {
-      const call = (naming: string, token: string) =>
+      const call = (naming: string, token: string, sessionToken: string) =>
         post(
           '/mcp',
           naming,
           { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-          { authorization: `Bearer ${token}` },
+          { authorization: `Bearer ${token}`, 'x-podium-mcp-session': sessionToken },
         )
-      expect((await call('beta', MCP_TOKEN.ws_a)).status).toBe(401)
-      expect((await call('acme', MCP_TOKEN.ws_a)).status).toBe(200)
-      expect((await call('beta', MCP_TOKEN.ws_b)).status).toBe(200)
+      expect((await call('beta', MCP_TOKEN.ws_a, SESSION_TOKEN.ws_a)).status).toBe(401)
+      expect((await call('acme', MCP_TOKEN.ws_a, SESSION_TOKEN.ws_a)).status).toBe(200)
+      expect((await call('beta', MCP_TOKEN.ws_b, SESSION_TOKEN.ws_b)).status).toBe(200)
+      expect((await call('beta', MCP_TOKEN.ws_b, SESSION_TOKEN.ws_a)).status).toBe(401)
     })
   })
 })

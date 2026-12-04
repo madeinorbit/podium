@@ -17,6 +17,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
 import { feedDelta } from './test-support/feed-delta'
+import { grantMachineUse } from './test-support/host-daemon'
 
 const NOW = Date.parse('2026-10-02T12:00:00.000Z')
 const B = asUserId('user:b')
@@ -47,6 +48,7 @@ async function fixture() {
       'fixture-hash',
     )
   const sessions = o.reg.modules.sessions
+  await grantMachineUse(o.store, o.machineId, B, A)
   // Sessions are private (POD-6283): B's session and A's session, each seen by
   // its owner only, so every per-user row below is its owner's.
   const { sessionId } = await sessions.createSession({

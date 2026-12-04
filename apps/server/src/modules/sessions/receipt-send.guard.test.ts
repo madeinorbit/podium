@@ -53,6 +53,8 @@ const ALLOWED = new Map<string, string>([
     'a type fixture, never executed: it proves the verbs refuse a send without its writer (POD-6602)',
   ],
   ['gateway/ws-server.ts', 'a WebSocket frame write — a different sendText entirely'],
+  ['gateway/native-socket.ts', 'the native WebSocket adapter sends transport frames'],
+  ['gateway/sync-pipe.ts', 'the Sync child proxy forwards unread WebSocket frames'],
 ])
 
 function* tsFiles(dir: string): Generator<string> {
