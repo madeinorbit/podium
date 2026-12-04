@@ -332,7 +332,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 42 -> 43.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 43 -> 42.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 42 -> 41.
-    const counts = await expectConstantStatements(draft, 41)
+    // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 41 -> 45.
+    const counts = await expectConstantStatements(draft, 45)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -361,7 +362,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 50 -> 51.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 51 -> 50.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 50 -> 49.
-    await expectConstantRoundTrips(draft, 49)
+    // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 49 -> 55.
+    await expectConstantRoundTrips(draft, 55)
   }, 60_000)
 
   it('in process, a session on an issue', async () => {
@@ -379,7 +381,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // POD-7594 (db531e59bf, review N4): a launch re-reads its owner's membership whether or not it carries a secret: 47 -> 48.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 48 -> 47.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 47 -> 46.
-      46,
+      // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 46 -> 50.
+      50,
     )
   })
 
@@ -436,7 +439,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-6890: the same removed accounts environment read applies over tRPC: 106 -> 105.
     // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 107 -> 106.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 106 -> 104.
-    await expectConstantStatements(trpc, 104)
+    // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 104 -> 108.
+    await expectConstantStatements(trpc, 108)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
@@ -450,7 +454,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // the create outlasts its delay, and its root read lands inside the window.
       // POD-7682: the session record no longer reads the runtime checkpoint's turn state: 145 -> 144.
       // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets (two commits): 144 -> 142.
-      await expectConstantRoundTrips(trpc, 142, undefined, /idx_sessions_pending_activity/)
+      // POD-7759: a run's hand-over defers once to take its session's write turn before its lease (one more pass: heads, expiry, waiting rows, commit): 142 -> 148.
+      await expectConstantRoundTrips(trpc, 148, undefined, /idx_sessions_pending_activity/)
     },
     60_000,
   )
