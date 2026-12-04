@@ -1,9 +1,8 @@
 /**
  * WHAT THE SYNC CHILD COSTS (POD-7767, design 7). A measurement, not a check: it runs only with
  * `PODIUM_MEASURE_SYNC_CHILD=1` and prints the table report.md quotes. Process 0 runs every role
- * and its Sync child; one client app holds `/client` on process 0 (the same-process path every
- * self-hosted install uses until part D) and another `/feed` through the pipe and the child.
- * Every write is measured on both sockets at once.
+ * and its Sync child; a client app holds `/feed` through the pipe and the child. Since POD-7769
+ * there is no same-process path to compare with: `/client` carries no saved data.
  */
 import { expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
@@ -67,31 +66,25 @@ const submitProfile = async (cluster: Cluster) => {
   expect(receipt).toMatchObject({ outcome: 'applied' })
 }
 
-/** Time `write` until a new change reaches each socket, `count` times. */
+/** Time `write` until a new change reaches the socket, `count` times. */
 async function measure(
-  sockets: { feed: FeedTestClient; client: FeedTestClient },
+  socket: FeedTestClient,
   count: number,
   write: () => Promise<void>,
-): Promise<{ feed: number[]; client: number[] }> {
-  const feed: number[] = []
-  const client: number[] = []
+): Promise<number[]> {
+  const times: number[] = []
   for (let i = 0; i < count; i++) {
-    const beforeFeed = sockets.feed.changes().length
-    const beforeClient = sockets.client.changes().length
+    const before = socket.changes().length
     const started = performance.now()
-    let feedAt: number | undefined
-    let clientAt: number | undefined
+    let at: number | undefined
     await write()
-    await until('both sockets', () => {
-      const now = performance.now()
-      if (feedAt === undefined && sockets.feed.changes().length > beforeFeed) feedAt = now
-      if (clientAt === undefined && sockets.client.changes().length > beforeClient) clientAt = now
-      return feedAt !== undefined && clientAt !== undefined
+    await until('the socket', () => {
+      if (at === undefined && socket.changes().length > before) at = performance.now()
+      return at !== undefined
     })
-    feed.push((feedAt as number) - started)
-    client.push((clientAt as number) - started)
+    times.push((at as number) - started)
   }
-  return { feed, client }
+  return times
 }
 
 test.skipIf(!MEASURE).each([['sqlite'], ['pg']] as const)(
@@ -114,28 +107,16 @@ test.skipIf(!MEASURE).each([['sqlite'], ['pg']] as const)(
       )
 
       const feed = await openFeedClient(route.feedSocketUrl, route.clientHeaders)
-      const client = await openFeedClient(route.clientSocketUrl, route.clientHeaders)
       await feed.frame('feedResume')
-      await client.frame('feedResume')
-      // Warm both paths before measuring.
-      await measure({ feed, client }, 20, () => writeSession(cluster, daemon.machineId))
+      // Warm the path before measuring.
+      await measure(feed, 20, () => writeSession(cluster, daemon.machineId))
 
-      const commits = await measure({ feed, client }, WRITES, () =>
-        writeSession(cluster, daemon.machineId),
-      )
+      const commits = await measure(feed, WRITES, () => writeSession(cluster, daemon.machineId))
       log(`commit-to-frame, ${WRITES} writes (write call included)`)
-      log(`  /client same process: ${row(commits.client)}`)
-      log(`  /feed via pipe+child: ${row(commits.feed)}`)
-      const submits = await measure({ feed, client }, WRITES, () => submitProfile(cluster))
+      log(`  /feed via pipe+child: ${row(commits)}`)
+      const submits = await measure(feed, WRITES, () => submitProfile(cluster))
       log(`submit-to-frame, ${WRITES} tRPC submits`)
-      log(`  /client same process: ${row(submits.client)}`)
-      log(`  /feed via pipe+child: ${row(submits.feed)}`)
-      const added = (a: number[], b: number[], p: number) =>
-        (percentile(a, p) - percentile(b, p)).toFixed(2)
-      log(
-        `added by the child: commit p95 ${added(commits.feed, commits.client, 95)} p99 ${added(commits.feed, commits.client, 99)} ms; submit p95 ${added(submits.feed, submits.client, 95)} p99 ${added(submits.feed, submits.client, 99)} ms`,
-      )
-      await client.close()
+      log(`  /feed via pipe+child: ${row(submits)}`)
 
       // 50 sockets: the child's memory, and the main process's loop while it relays a burst.
       const many = [feed]
