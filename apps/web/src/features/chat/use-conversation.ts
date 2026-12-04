@@ -202,7 +202,8 @@ export function createWebConversation(
         pageLimit: PAGE_LIMIT,
         retainHistory: () => conversation?.retainHistory ?? false,
         retainFrom: () => conversation?.retainFrom,
-        collapseMachineContext: headless,
+        // Every conversation folds context blocks (POD-7777), headless or not.
+        collapseMachineContext: true,
         visible: () => typeof document === 'undefined' || document.visibilityState !== 'hidden',
         source: {
           read: async (request) => {
@@ -328,6 +329,9 @@ export function createWebConversation(
               asMutationId(turn.deliveryId),
             )
           if (route.kind === 'session' || route.kind === 'resume') {
+            // What is on screen goes with every send, to every session: the
+            // server hands it to its message context providers (POD-7777).
+            const focus = runtime.ui.getUserFocus()
             runtime.ui.setPanelMode(sessionId, 'chat')
             return chatSends.sendChat(
               {
@@ -335,6 +339,7 @@ export function createWebConversation(
                 text: turn.wire,
                 wake: route.kind === 'resume',
                 ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+                ...(focus ? { focus } : {}),
               },
               asMutationId(turn.deliveryId),
             )

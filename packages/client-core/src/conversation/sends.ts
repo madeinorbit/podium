@@ -1,3 +1,4 @@
+import type { SenderFocus } from '@podium/commands'
 import { lazy } from '@podium/mobx-helpers'
 import type { MessageRecordWire, SessionId, SessionOffer, TranscriptItem } from '@podium/model'
 import { formatAgentError } from '@podium/model'
@@ -1116,6 +1117,8 @@ export interface ChatSendInput {
   readonly attachments?: readonly RuntimeAttachmentRef[]
   /** The session is parked: the send wakes it first (`sessions.resumeAndSend`). */
   readonly wake: boolean
+  /** What the sender has on screen (POD-7777); kept with the queued send. */
+  readonly focus?: SenderFocus
 }
 
 /** What the server said it did with the message. */
@@ -1195,6 +1198,7 @@ function payloadOf(input: ChatSendInput): {
         sessionId: input.sessionId,
         text: input.text,
         ...(input.attachments?.length ? { attachments: [...input.attachments] } : {}),
+        ...(input.focus ? { focus: input.focus } : {}),
       },
     }
   }
@@ -1204,6 +1208,7 @@ function payloadOf(input: ChatSendInput): {
       sessionId: input.sessionId,
       text: input.text,
       ...(input.attachments?.length ? { attachments: [...input.attachments] } : {}),
+      ...(input.focus ? { focus: input.focus } : {}),
     },
   }
 }

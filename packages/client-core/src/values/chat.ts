@@ -7,7 +7,7 @@ import {
   mailRecipientLabel,
 } from '@podium/commands/mail-command'
 import type { MessageRecordWire, TranscriptItem } from '@podium/model'
-import { machinePathBasename } from '@podium/model'
+import { machinePathBasename, splitMessageContext } from '@podium/model'
 import {
   isOperatorQuestion,
   type ParsedEnvelopeBatch,
@@ -333,7 +333,12 @@ export function transcriptActivityFacts(item: TranscriptItem): TranscriptActivit
     held.toolExecution === item.toolExecution
   )
     return held.facts
-  const envelopes = item.role === 'user' ? parseEnvelopeBatch(item.text) : null
+  // A message context block in front is the server's, not mail (POD-7777):
+  // the envelopes are read from what follows it.
+  const envelopes =
+    item.role === 'user'
+      ? parseEnvelopeBatch(splitMessageContext(item.text)?.body ?? item.text)
+      : null
   const mailCommand = readToolMailCommand(item)
   const quietNote =
     envelopes !== null &&
@@ -982,10 +987,38 @@ export function resultPreview(
   return { line: lines[firstIdx]!.trim(), more }
 }
 
-/** Machine-authored superagent context blocks (seed / re-entry delta), matched
- *  by their leading marker — collapsed into a quiet disclosure row instead of
- *  a giant "You" bubble. */
+// LEGACY(remove-after: 2027-06): the superagent's own context blocks, typed as a whole user item before message context existed (POD-7777); removing it shows those old blocks as "You" bubbles in transcripts written before then.
 export const MACHINE_CONTEXT_RE = /^\[(BTW|CONCIERGE) (CONTEXT|UPDATE)/
+
+/**
+ * THE FOLD RULE, for every conversation (POD-7777). A user item that opens with
+ * a message context block (the server's text, between the markers in
+ * `@podium/model`) reads as the block, folded into one quiet row, and the
+ * person's message after it. Web and phone both read this one rule.
+ *
+ * Answers null for an item with no block. A legacy superagent block (above) is
+ * the whole item: its `body` is empty.
+ */
+export interface MessageContextSplit {
+  /** The block's text, shown only when the folded row is opened. */
+  readonly context: string
+  /** A pre-POD-7777 superagent block (no markers): folded only where asked. */
+  readonly legacy: boolean
+  /** What the person (or a mail envelope) said after the block; may be empty. */
+  readonly body: string
+  /** The folded row's label. */
+  readonly label: string
+}
+
+export function messageContextOf(item: Pick<TranscriptItem, 'role' | 'text'>): MessageContextSplit | null {
+  if (item.role !== 'user') return null
+  const split = splitMessageContext(item.text)
+  if (split)
+    return { context: split.context, body: split.body, legacy: false, label: 'message context' }
+  if (MACHINE_CONTEXT_RE.test(item.text))
+    return { context: item.text, body: '', legacy: true, label: machineContextLabel(item.text) }
+  return null
+}
 
 /** Label for a collapsed machine-context row: repo vs session, context vs update. */
 export function machineContextLabel(text: string): string {

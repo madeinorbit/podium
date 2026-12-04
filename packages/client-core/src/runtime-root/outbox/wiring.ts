@@ -6,7 +6,7 @@
  * half of the old engine wiring is the connection service's (`../connection/hub.ts`).
  */
 
-import type { ConfirmationRule } from '@podium/commands'
+import type { ConfirmationRule, SenderFocus } from '@podium/commands'
 import { isStoppedSend, isUnaddressableSend, type MutationId, type SessionId } from '@podium/model'
 import {
   isMissingSyncSubmit,
@@ -80,10 +80,22 @@ export type OutboxKinds = {
    * agent; `resumeAndSend` wakes a parked one first. Neither collapses: two
    * sends are two sends.
    */
-  sendText: { sessionId: SessionId; text: string; attachments?: RuntimeAttachmentRef[] }
+  sendText: {
+    sessionId: SessionId
+    text: string
+    attachments?: RuntimeAttachmentRef[]
+    /** What was on screen when the message was written (POD-7777). It rides
+     *  the entry, so a send held offline keeps the focus of its moment. */
+    focus?: SenderFocus
+  }
   /** Attachments ride a wake too: the server holds the files and stages them
    *  when the woken agent is handed the message (POD-2148). */
-  resumeAndSend: { sessionId: SessionId; text: string; attachments?: RuntimeAttachmentRef[] }
+  resumeAndSend: {
+    sessionId: SessionId
+    text: string
+    attachments?: RuntimeAttachmentRef[]
+    focus?: SenderFocus
+  }
   /**
    * THE OFFER DISMISSAL (POD-1110) — "none of these", and only that.
    *

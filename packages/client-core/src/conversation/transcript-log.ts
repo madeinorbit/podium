@@ -25,7 +25,7 @@ import {
   sameTranscriptItems,
 } from '../transcript/merge'
 import { isAskUserQuestion } from '../values/ask-question'
-import { MACHINE_CONTEXT_RE, transcriptActivityFacts } from '../values/chat'
+import { messageContextOf, transcriptActivityFacts } from '../values/chat'
 import {
   compareCursorPositions,
   cursorInsertionIndex,
@@ -270,10 +270,16 @@ export class TranscriptLog {
   private fileHandoffFacts(item: TranscriptItem): void {
     let prompt = false
     if (item.role === 'user' && item.event !== 'interrupt' && item.text.trim().length > 0) {
-      const machineSeed =
-        this.options.collapseMachineContext === true && MACHINE_CONTEXT_RE.test(item.text)
+      // A message context block is the server's (POD-7777): the prompt is the
+      // person's message after it (the same rule as `isOperatorPrompt`).
+      const split = messageContextOf(item)
+      const folded =
+        split !== null && (this.options.collapseMachineContext === true || !split.legacy)
+      const machineSeed = folded && split !== null && !split.body.trim()
       if (!machineSeed) {
-        const operatorText = transcriptActivityFacts(item).envelopes?.operatorText
+        const operatorText =
+          transcriptActivityFacts(item).envelopes?.operatorText ??
+          (folded && split !== null ? split.body : undefined)
         prompt = operatorText === undefined || operatorText !== ''
         if (prompt) this.handoffOperatorText.set(item.id, operatorText)
         else this.handoffOperatorText.delete(item.id)

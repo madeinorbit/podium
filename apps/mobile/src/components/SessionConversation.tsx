@@ -353,12 +353,16 @@ export function useSessionConversation(props: {
                   ? { kind: 'send' as const, wake: false }
                   : chatSendTransport(composer)
                 if (transport.kind === 'refused') throw new Error(transport.reason)
+                // The top screen's focus goes with the send, as on the web
+                // (POD-7777): the server's message context providers read it.
+                const focus = owner.userFocusNow()
                 return await conversationSends.sendChat(
                   {
                     sessionId,
                     text: turn.wire,
                     wake: transport.wake,
                     ...(turn.attachments?.length ? { attachments: turn.attachments } : {}),
+                    focus,
                   },
                   asMutationId(turn.deliveryId),
                 )

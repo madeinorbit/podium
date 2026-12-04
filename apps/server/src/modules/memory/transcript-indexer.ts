@@ -1,5 +1,10 @@
 import { createLogger } from '@podium/logger'
-import { type MachineId, machineScopedKey, type TranscriptItem } from '@podium/model'
+import {
+  type MachineId,
+  machineScopedKey,
+  splitMessageContext,
+  type TranscriptItem,
+} from '@podium/model'
 import type { TranscriptMirrorRepository } from '../../store/conversations/mirror'
 import type { TranscriptIndexRepository } from '../../store/conversations/transcript-index'
 
@@ -339,7 +344,11 @@ function toMessageRows(
   for (const item of items) {
     if (item.role !== 'user' && item.role !== 'assistant') continue
     if (item.toolName !== undefined) continue // a tool call, not prose
-    const content = item.text.trim()
+    // A message context block is the server's, not the person's words
+    // (POD-7777): only the message after it is searchable.
+    const content = (
+      item.role === 'user' ? (splitMessageContext(item.text)?.body ?? item.text) : item.text
+    ).trim()
     if (!content) continue
     rows.push({
       content,

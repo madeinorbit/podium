@@ -3,7 +3,7 @@ import {
   formatTokens,
   isInteractiveTool,
   isInterviewQuestion,
-  MACHINE_CONTEXT_RE,
+  messageContextOf,
   mcpLabel,
   messageAttachmentText,
   type TranscriptAttribution,
@@ -438,7 +438,7 @@ function CompactionNote({
 // is stable across renders that don't change `items` (the compute client reuses
 // its indexed graph), so memo skips the expensive markdown re-render for
 // unaffected rows.
-export const ChatBlockView = observer(function ChatBlockView({
+const ChatBlockRow = observer(function ChatBlockRow({
   block,
   index,
   highlighted,
@@ -477,8 +477,8 @@ export const ChatBlockView = observer(function ChatBlockView({
   askLivePending: boolean
   answerInteractionId?: string
   onAnswerAsk: (answer: import('./AskUserQuestionCard').AskUserQuestionAnswer) => Promise<void>
-  /** Headless superagent sessions: collapse machine-authored [BTW/CONCIERGE
-   *  CONTEXT/UPDATE] user blocks into a quiet disclosure row. */
+  /** Fold the superagent's pre-POD-7777 [BTW/CONCIERGE CONTEXT/UPDATE] user
+   *  blocks too. A message context block (POD-7777) folds in every view. */
   collapseContext?: boolean
   /** Superagent-column treatment: shared Flat Field messages at narrow-column
    * dimensions, with mono clocks, context labels, and an amber `→ next:` row. */
@@ -583,8 +583,19 @@ export const ChatBlockView = observer(function ChatBlockView({
   // agent sees them, but they're machine-authored context — collapse instead of
   // showing a giant "You" bubble (ported from the old SuperagentView renderer).
   if (item.role === 'system' && !item.systemKind && !displayText) return null
-  if (collapseContext && item.role === 'user' && MACHINE_CONTEXT_RE.test(item.text))
-    return <MachineContextRow item={item} cls={rowClass} index={index} />
+  // A block with no message after it is the whole row (a context-only turn, a
+  // legacy superagent block); one with a message is split by ChatBlockView.
+  const contextOnly = messageContextOf(item)
+  if (contextOnly && (collapseContext || !contextOnly.legacy) && !contextOnly.body.trim())
+    return (
+      <MachineContextRow
+        item={item}
+        text={contextOnly.context}
+        label={contextOnly.label}
+        cls={rowClass}
+        index={index}
+      />
+    )
 
   if (item.role === 'system' && item.systemKind === 'compaction')
     return (
@@ -916,6 +927,42 @@ export const ChatBlockView = observer(function ChatBlockView({
           </MessageActions>
         </div>
       </div>
+    </>
+  )
+})
+
+type ChatBlockViewProps = Parameters<typeof ChatBlockRow>[0]
+
+/**
+ * One transcript row. A user item that opens with a message context block
+ * (POD-7777, the server's text in front of the person's message) renders as
+ * the block folded into one quiet row, then the person's message as the
+ * ordinary row: in EVERY conversation, not only the superagent's.
+ */
+export const ChatBlockView = observer(function ChatBlockView(
+  props: ChatBlockViewProps,
+): JSX.Element | null {
+  const { block, collapseContext = false } = props
+  const split = useMemo(() => {
+    const found = messageContextOf(block.item)
+    return found && (collapseContext || !found.legacy) && found.body.trim() ? found : null
+  }, [block.item, collapseContext])
+  const bodyBlock = useMemo(
+    () => (split ? { ...block, item: { ...block.item, text: split.body } } : null),
+    [block, split],
+  )
+  if (!split || !bodyBlock) return <ChatBlockRow {...props} />
+  return (
+    <>
+      <MachineContextRow
+        item={block.item}
+        text={split.context}
+        label={split.label}
+        cls="group transcript-row isolate"
+        index={props.index}
+        indexed={false}
+      />
+      <ChatBlockRow {...props} block={bodyBlock} />
     </>
   )
 })

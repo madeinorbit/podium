@@ -65,6 +65,7 @@ import {
   liveAssistantRow,
   type MobileTranscriptRow,
   machineContextLabel,
+  messageContextOf,
   matchMobileTranscript,
   parseAskQuestions,
   positionMobileTranscriptSearch,
@@ -749,15 +750,18 @@ function EnvelopeGroup({
   )
 }
 
-/** A machine-authored context block in headless sessions. Keep the transcript
- * quiet by default, while preserving the complete source behind a disclosure. */
+/** A context block the server put in front of a message (POD-7777), or a
+ * pre-POD-7777 superagent block, in every conversation. Keep the transcript
+ * quiet by default, while preserving the block's text behind a disclosure. */
 function MachineContextDisclosure({ item }: { item: TranscriptItem }) {
   const [open, setOpen] = useState(false)
+  const block = messageContextOf(item)
+  const label = block?.label ?? machineContextLabel(item.text)
   return (
     <View>
       <PressableScale
         accessibilityRole="button"
-        accessibilityLabel={machineContextLabel(item.text)}
+        accessibilityLabel={label}
         // `aria-expanded` beside `accessibilityState`: react-native-web 0.21 reads
         // only the former, so the web build announced no state at all. [POD-1664]
         accessibilityState={{ expanded: open }}
@@ -766,12 +770,12 @@ function MachineContextDisclosure({ item }: { item: TranscriptItem }) {
         style={({ pressed }) => [styles.contextToggle, pressed && styles.contextPressed]}
       >
         <Text style={styles.contextGlyph}>{open ? '▾' : '▸'}</Text>
-        <Text style={styles.contextLabel}>{machineContextLabel(item.text)}</Text>
+        <Text style={styles.contextLabel}>{label}</Text>
       </PressableScale>
       {open ? (
         <ScrollView style={styles.contextScroll} nestedScrollEnabled>
           <Text selectable style={styles.contextBody}>
-            {item.text}
+            {block?.context ?? item.text}
           </Text>
         </ScrollView>
       ) : null}
@@ -1556,7 +1560,8 @@ export const TranscriptList = observer(function TranscriptList({
   onSearchChange,
   onRefPress,
   assetContext,
-  collapseContext = false,
+  // Every conversation folds context blocks (POD-7777), the superagent's or not.
+  collapseContext = true,
   pendingTurns,
   pendingAsk,
   onRetryPending,
