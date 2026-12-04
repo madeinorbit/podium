@@ -61,6 +61,7 @@ import { quietBackgroundWork } from '../test-support/statement-count'
 import type { WriteContexts } from '../write-contexts'
 import currentTokens from './__fixtures__/kind-tokens.json'
 import frozen from './__fixtures__/one-row-oracles.json'
+import { NO_CAPTURE_COLUMNS } from './capture-columns'
 import { captureTriggerStatements, installChangeCapture } from './capture-triggers'
 import { readKindTokens } from './kind-tokens'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
@@ -761,9 +762,13 @@ describe('record sources (POD-6920)', () => {
     // settings blob is captured on `workspace_meta`. With exactly those taken out,
     // the agent state's checkpoint sources (POD-7682) and the lease read in place of
     // the checkpoint's (POD-7757), every trigger is the frozen text; and every
-    // trigger keys its row's workspace.
+    // trigger keys its row's workspace. The frozen text predates the reactions'
+    // named columns (POD-7844), whose update triggers also write
+    // `sync_capture.changed`: which reactions this file's imports define is no
+    // property of the declarations, so the comparison renders none, and the
+    // capture oracle holds the `changed` form on both engines.
     it('keeps every generated capture trigger textually equal to before, with the workspace added', () => {
-      const triggers = captureTriggerStatements()
+      const triggers = captureTriggerStatements(RECORD_SOURCES, NO_CAPTURE_COLUMNS)
       expect(
         triggers
           .filter(
