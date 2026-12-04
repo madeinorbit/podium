@@ -271,7 +271,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       console.info(
         `HOUSEKEEPING-STEWARD-COST ${JSON.stringify({ total: [withSteward.small.statements, withSteward.large.statements] })}`,
       )
-      // Fresh a0a956fd28 baseline: 88 at 5/200 on both engines. One live policy
+      // Fresh 4021c3750a baseline: 88 at 5/200 on both engines. One live policy
       // read + one expiry upsert + one queue upsert = 91 with steward off.
       // With the default-enabled steward, four event transactions each upsert:
       // 95. Operation-wide suppression could lose work if a worker finishes the
