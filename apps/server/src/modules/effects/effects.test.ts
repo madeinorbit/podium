@@ -195,6 +195,8 @@ describe('creating an effect record', () => {
     // The control: the same write, committed, is announced and run.
     const committed = newId()
     appliedReply(await submit(h.o, createEnv(committed)))
+    // The Postgres sender can settle before its notification reaches this process.
+    await vi.waitFor(() => expect(seen).toContain(committed))
     await settledEffects(h.o.store, h.effects.runner)
     expect(seen).toContain(committed)
     expect(h.runs).toEqual([committed])
@@ -387,6 +389,7 @@ describe('the recovery sweep', () => {
             kind: 'machine.scan',
             target: { kind: 'machine', id: 'mch_one' },
             input: {},
+            deadlineAt: undefined,
             createdBy: null,
           },
           t,

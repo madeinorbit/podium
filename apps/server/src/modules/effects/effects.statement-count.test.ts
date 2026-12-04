@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { probeStatements } from '../../store/executor/statement-probe'
 import { settledEffects } from '../../test-support/effects'
+import { testStoreEngine } from '../../test-support/pg-test-database'
 import {
   countStatements,
   type EngineStatementCounts,
@@ -31,8 +32,8 @@ const KIND = 'test.count'
 
 const COMPLETE_RUN: EngineStatementCounts = {
   sqlite: 34,
-  pg: 46,
-  reason: 'Postgres capture and publication execute additional fixed reads.',
+  pg: 45,
+  reason: 'Postgres refresh and access publication observe each lifecycle write separately.',
 }
 
 interface Fixture {
@@ -135,6 +136,8 @@ describe('statement counts of effect records', () => {
     // Local refresh adds nine fixed reads: the shared log follower and the
     // current effect batches, including the settlement's trailing delivery.
     // Measured at b201ad113c: 34 at both 5 and 200 records.
+    // With publication drained, Postgres is 45 at every measured size: each
+    // lifecycle commit has its own refresh and access-publication reads.
     await expectConstantStatements(createAndRun, COMPLETE_RUN)
   })
 
@@ -188,7 +191,11 @@ describe('statement counts of effect records', () => {
         if (query.startsWith('select coalesce(max("id"), 0) from "sync_capture"'))
           groups.captureBoundary += n
       }
-      expect(groups).toEqual({ names: 2, batches: 2, tail: 2, bounds: 2, captureBoundary: 1 })
+      expect(groups).toEqual(
+        testStoreEngine() === 'pg'
+          ? { names: 3, batches: 3, tail: 3, bounds: 4, captureBoundary: 1 }
+          : { names: 2, batches: 2, tail: 2, bounds: 2, captureBoundary: 1 },
+      )
       console.log(
         'effect run statement groups',
         JSON.stringify({ size, total: tally.statements, ...groups }),
@@ -216,10 +223,6 @@ describe('statement counts of effect records', () => {
     // the sweep is its own statements only: its delete, two updates, two effects
     // reads and the change-capture drain of its three commits (8). The ninth is
     // the purge of the server's own ended scans (POD-6970).
-    await expectConstantStatements(idleSweep, {
-      sqlite: 9,
-      pg: 11,
-      reason: 'Postgres uses a capture-boundary read for each of the sweep’s three commits.',
-    })
+    await expectConstantStatements(idleSweep, 9)
   })
 })
