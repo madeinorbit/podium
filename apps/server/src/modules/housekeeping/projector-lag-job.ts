@@ -7,7 +7,7 @@ import {
   PROJECTOR_LAG_MAX_ROWS,
   type ProjectorLagObservation,
 } from '@podium/protocol'
-import { asSystemWrite } from '../../write-provenance'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { JobRunContext } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import type { EmitNoticeInput } from '../notices/emit'

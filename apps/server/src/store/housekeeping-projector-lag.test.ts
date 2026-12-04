@@ -63,7 +63,9 @@ async function fixture() {
   let now = T0
   const kinds = createJobKinds()
   defineHousekeepingJobs(kinds, () => now)
-  const reads = vi.spyOn(s.housekeeping, 'projectorLagFacts').mockResolvedValue(stalled)
+  const reads = vi
+    .spyOn(s.housekeeping, 'projectorLagFacts')
+    .mockResolvedValue({ cursors: [...stalled.cursors] })
   const emit = vi.spyOn(reg.modules.notices, 'emitNotice')
   const resolve = vi.spyOn(reg.modules.notices, 'resolveNotices')
   const run = async () =>
@@ -104,7 +106,7 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     f.advance()
     expect((await f.run())?.error).toBeUndefined()
     expect(f.reads).toHaveBeenLastCalledWith(PROJECTOR_LAG_MAX_ROWS + 1)
-    expect(f.emit).toHaveBeenCalledTimes((await f.s.users.activeAdminIds()).length)
+    expect(f.emit).toHaveBeenCalledTimes((await f.s.users.activeAdminIds()).size)
     const notices = (await f.s.notices.allOpen()).filter((n) => n.kind === 'projector-lagging')
     expect(notices).toHaveLength(1)
     expect(notices[0]).toMatchObject({ subjectId: BOARD, dedupeKey: projectorLagNoticeKey(BOARD) })
