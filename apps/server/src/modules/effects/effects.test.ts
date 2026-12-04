@@ -10,12 +10,10 @@
 
 import { type EffectStatus, mintDeviceId, type UserId } from '@podium/model'
 import type { SyncSubmitReply } from '@podium/protocol'
-import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { EffectsModule } from '../../relay'
-import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { settledEffects } from '../../test-support/effects'
 import { localRefreshOf } from '../local-refresh'
@@ -375,23 +373,34 @@ describe('the recovery sweep', () => {
   it("drains a backlog of the server's own ended scans a batch per write, ten batches a sweep (POD-7031)", async () => {
     const h = await harness()
     const runner = await manualRunner(h)
-    const db = (h.o.store as unknown as { db: SqlDatabase }).db
-    const insert = db.prepare(
-      `INSERT INTO effects (workspace_id, id, kind, target_kind, target_id, input_json, result_json, status,
-         finished_at, created_at, updated_at, revision)
-       VALUES (?, ?, 'machine.scan', 'machine', 'mch_one', '{}', '{}', 'succeeded', ?, ?, ?, 1)`,
-    )
+    const repo = h.o.store.effects
+    const scope = fixtureWriteScope()
     const BACKLOG = 1_150
-    for (let at = 0; at < BACKLOG; at++) {
-      const t = h.clock - 2 * SYSTEM_EFFECT_RETENTION_MS + at
-      insert.run(SELF_HOSTED_WORKSPACE_ID, `eff_backlog_${String(at).padStart(5, '0')}`, t, t, t)
+    await h.o.store.transact(async () => {
+      for (let at = 0; at < BACKLOG; at++) {
+        const t = h.clock - 2 * SYSTEM_EFFECT_RETENTION_MS + at
+        const id = `eff_backlog_${String(at).padStart(5, '0')}`
+        await repo.insert(
+          scope,
+          {
+            id,
+            kind: 'machine.scan',
+            target: { kind: 'machine', id: 'mch_one' },
+            input: {},
+            createdBy: null,
+          },
+          t,
+        )
+        await repo.claim(scope, id, t)
+        await repo.settle(scope, id, 'succeeded', { result: {} }, t)
+      }
+    })
+    const left = async () => {
+      let n = 0
+      for await (const page of repo.livePages())
+        n += page.filter((row) => row.kind === 'machine.scan').length
+      return n
     }
-    const left = () =>
-      (
-        db.prepare("SELECT count(*) AS n FROM effects WHERE kind = 'machine.scan'").get() as {
-          n: number
-        }
-      ).n
     const purge = vi.spyOn(h.o.store.effects, 'purgeOffFeedFinished')
     const batches = async () =>
       await Promise.all(purge.mock.results.map(async (result) => await result.value))
@@ -399,12 +408,12 @@ describe('the recovery sweep', () => {
     await runner.sweep()
     // Ten writes of a hundred each; the rest waits for the next sweep.
     expect(await batches()).toEqual(Array(10).fill(100))
-    expect(left()).toBe(BACKLOG - 1_000)
+    expect(await left()).toBe(BACKLOG - 1_000)
     purge.mockClear()
     await runner.sweep()
     // A short batch ends the drain; the machine's newest succeeded scan stays.
     expect(await batches()).toEqual([100, BACKLOG - 1_000 - 100 - 1])
-    expect(left()).toBe(1)
+    expect(await left()).toBe(1)
     expect(
       (
         await h.o.store.effects.newestOnTarget(

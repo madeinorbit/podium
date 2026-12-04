@@ -15,6 +15,7 @@ import { probeStatements } from '../../store/executor/statement-probe'
 import { settledEffects } from '../../test-support/effects'
 import {
   countStatements,
+  type EngineStatementCounts,
   expectArmed,
   expectConstantStatements,
   type StatementPin,
@@ -27,6 +28,12 @@ import type { EffectsRunner } from './runner'
 afterEach(() => disposeOracles())
 
 const KIND = 'test.count'
+
+const COMPLETE_RUN: EngineStatementCounts = {
+  sqlite: 34,
+  pg: 46,
+  reason: 'Postgres capture and publication execute additional fixed reads.',
+}
 
 interface Fixture {
   readonly o: Oracle
@@ -76,6 +83,11 @@ async function settled(f: Fixture): Promise<void> {
   await f.o.reg.changeLedger.authority.settled()
   await settledEffects(f.o.store, f.runner)
   await f.o.reg.changeLedger.authority.settled()
+  // Admission/access publication and the socket's log tail can still be
+  // scoping a batch after the authority and executor have finished on Postgres.
+  await f.o.reg.memberAccess.settled()
+  await f.o.reg.feedServing.logTail().settled()
+  await f.o.reg.feedServing.flushPending()
 }
 
 const createAndRun: StatementPin<Fixture> = {
@@ -123,13 +135,13 @@ describe('statement counts of effect records', () => {
     // Local refresh adds nine fixed reads: the shared log follower and the
     // current effect batches, including the settlement's trailing delivery.
     // Measured at b201ad113c: 34 at both 5 and 200 records.
-    await expectConstantStatements(createAndRun, 34)
+    await expectConstantStatements(createAndRun, COMPLETE_RUN)
   })
 
   it.each([
     [1, 10],
     [10, 100],
-  ] as const)('keeps the complete run at 34 statements with %i and %i other effects', async (small, large) => {
+  ] as const)('keeps the complete run fixed with %i and %i other effects', async (small, large) => {
     const counts = await expectConstantStatements(
       {
         ...createAndRun,
@@ -149,7 +161,7 @@ describe('statement counts of effect records', () => {
           }
         },
       },
-      34,
+      COMPLETE_RUN,
     )
     for (const [size, tally] of [
       [small, counts.small],
@@ -185,7 +197,7 @@ describe('statement counts of effect records', () => {
   })
 
   it('is armed: a read per stored record on the run path fails it', async () => {
-    await expectArmed(createAndRun, 34, (f, size) => {
+    await expectArmed(createAndRun, COMPLETE_RUN, (f, size) => {
       const repo = f.o.store.effects
       const original = repo.get.bind(repo)
       repo.get = async (id) => {
@@ -204,6 +216,10 @@ describe('statement counts of effect records', () => {
     // the sweep is its own statements only: its delete, two updates, two effects
     // reads and the change-capture drain of its three commits (8). The ninth is
     // the purge of the server's own ended scans (POD-6970).
-    await expectConstantStatements(idleSweep, 9)
+    await expectConstantStatements(idleSweep, {
+      sqlite: 9,
+      pg: 11,
+      reason: 'Postgres uses a capture-boundary read for each of the sweep’s three commits.',
+    })
   })
 })
