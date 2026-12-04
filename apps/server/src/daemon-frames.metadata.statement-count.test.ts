@@ -222,8 +222,8 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   const metrics = pin('hostMetrics', async (f) => await route(f, hostSample()))
 
   // The sample's own reads are pinned in relay.host-sample.statement-count.test.ts;
-  // the readiness is held in memory and announced with the machines. The serving edge's
-  // read on publication went with it (POD-7769: no process that writes serves saved data): 2 -> 1.
+  // the readiness is held in memory and announced with the machines. No process that
+  // writes serves saved data any more (POD-7769), so no serving-edge read joins it either.
   it('hostMetrics as the daemon sends it, with its readiness', async () => {
     // POD-7681: daemon-decided hibernation removes the server's reap scan; only the machine name is read: 2 -> 1.
     await expectConstantStatements(metrics, 1)

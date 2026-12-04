@@ -50,6 +50,12 @@ export interface RelayFeed {
    * "socket has log number N" (it replaces the in-process flush of the combined socket).
    */
   flush(): Promise<void>
+  /**
+   * Detach every socket attached here, so the registry's process serves no saved data, as a
+   * writing process does not: its log tail stops. For a statement count of a writer's own
+   * operation, which a test feed's passes would otherwise join on some runs and not others.
+   */
+  stop(): Promise<void>
 }
 
 const feeds = new WeakMap<SessionRegistry, RelayFeed>()
@@ -72,11 +78,13 @@ export function relayFeed(registry: SessionRegistry): RelayFeed {
     position,
     subscriptions: new SubscriptionRegistry(),
   })
+  const attached = new Set<string>()
   const feed: RelayFeed = {
     serving,
     attach(send, options = {}) {
       minted += 1
       const id = `feed-${minted}`
+      attached.add(id)
       const caps = options.caps ?? [CAP_METADATA_DELTA, CAP_SYNC_HTTP_V1]
       const principal = userClientPrincipal(
         id,
@@ -96,10 +104,16 @@ export function relayFeed(registry: SessionRegistry): RelayFeed {
         principal,
         options.cursor,
       )
-      if (refusal !== null) throw new Error(`feed admission refused: ${JSON.stringify(refusal)}`)
+      if (refusal !== null) {
+        attached.delete(id)
+        throw new Error(`feed admission refused: ${JSON.stringify(refusal)}`)
+      }
       return id
     },
-    detach: (id) => serving.detach(id),
+    detach(id) {
+      attached.delete(id)
+      serving.detach(id)
+    },
     async flush() {
       await authority.settled()
       const head = await authority.cursor()
@@ -114,6 +128,11 @@ export function relayFeed(registry: SessionRegistry): RelayFeed {
       }
       await serving.admissionSettled()
       await serving.flushPending()
+    },
+    async stop() {
+      for (const id of [...attached]) feed.detach(id)
+      await serving.admissionSettled()
+      await serving.logTail().settled()
     },
   }
   feeds.set(registry, feed)

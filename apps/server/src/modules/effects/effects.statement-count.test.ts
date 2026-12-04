@@ -14,6 +14,7 @@ import { z } from 'zod'
 import { probeStatements } from '../../store/executor/statement-probe'
 import { settledEffects } from '../../test-support/effects'
 import { testStoreEngine } from '../../test-support/pg-test-database'
+import { relayFeed } from '../../test-support/relay-feed'
 import {
   countStatements,
   type EngineStatementCounts,
@@ -21,6 +22,7 @@ import {
   expectConstantStatements,
   type StatementPin,
 } from '../../test-support/statement-count'
+import { localRefreshOf } from '../local-refresh'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { appliedReply, envelope, submit } from '../sync-write/outbox-test-support'
 import { NO_TARGET } from '../sync-write/registry'
@@ -31,9 +33,10 @@ afterEach(() => disposeOracles())
 const KIND = 'test.count'
 
 const COMPLETE_RUN: EngineStatementCounts = {
-  sqlite: 34,
-  pg: 45,
-  reason: 'Postgres refresh and access publication observe each lifecycle write separately.',
+  sqlite: 31,
+  pg: 33,
+  reason:
+    "Postgres's local refresh observes each lifecycle commit separately: a name read and an effect batch per commit.",
 }
 
 interface Fixture {
@@ -44,6 +47,15 @@ interface Fixture {
 async function fixture(size: number): Promise<Fixture> {
   const clock = Date.parse('2026-11-04T10:00:00.000Z')
   const o = await makeOracle({ now: () => clock })
+  // The oracle's client app also holds a `/feed` socket on a test edge in this process. A
+  // writing process serves no saved data (POD-7769), and that edge's log tail, woken after
+  // each commit, ran its passes inside the window on some runs and not others.
+  await relayFeed(o.reg).stop()
+  // The machine-nudge and member-access healing polls read every few seconds; a long
+  // Postgres window caught a nudge read at one size and not the other. Signals still wake
+  // both (see quietBackgroundWork, which also stops the local refresh these runs need).
+  o.reg.machineNudges.stopPolling()
+  o.reg.memberAccess.stopPolling()
   const effects = o.reg.modules.effects
   if (effects === undefined) throw new Error('no effects module')
   effects.executors.register({
@@ -84,11 +96,15 @@ async function settled(f: Fixture): Promise<void> {
   await f.o.reg.changeLedger.authority.settled()
   await settledEffects(f.o.store, f.runner)
   await f.o.reg.changeLedger.authority.settled()
-  // Admission/access publication and the socket's log tail can still be
-  // scoping a batch after the authority and executor have finished on Postgres.
+  // Admission/access publication can still be scoping a batch after the
+  // authority and executor have finished on Postgres.
   await f.o.reg.memberAccess.settled()
-  await f.o.reg.feedServing.logTail().settled()
-  await f.o.reg.feedServing.flushPending()
+  // The process's own change-log reader is the local refresh feed: the fixture
+  // stopped the test feed, so no log tail follows the log here (POD-7769). Its pass
+  // trails the commits, and before POD-7769 the wait on the feed's tail happened to
+  // cover it.
+  await localRefreshOf(f.o.store).settled()
+  await f.o.reg.changeLedger.authority.settled()
 }
 
 const createAndRun: StatementPin<Fixture> = {
@@ -138,6 +154,10 @@ describe('statement counts of effect records', () => {
     // Measured at b201ad113c: 34 at both 5 and 200 records.
     // With publication drained, Postgres is 45 at every measured size: each
     // lifecycle commit has its own refresh and access-publication reads.
+    // POD-7769: a writing process serves no saved data, and the fixture stops the
+    // oracle's test feed; its log tail's page reads, batch preparation and head
+    // read leave the window. Measured at ff09cc7f5e: 31 (SQLite) and 33 (Postgres)
+    // at 5 and 200 records and at 1/10 and 10/100.
     await expectConstantStatements(createAndRun, COMPLETE_RUN)
   })
 
@@ -191,10 +211,12 @@ describe('statement counts of effect records', () => {
         if (query.startsWith('select coalesce(max("id"), 0) from "sync_capture"'))
           groups.captureBoundary += n
       }
+      // POD-7769: no feed log tail in a writing process, so no page reads (`tail`) and
+      // only the operation's own head read (`bounds`).
       expect(groups).toEqual(
         testStoreEngine() === 'pg'
-          ? { names: 3, batches: 3, tail: 3, bounds: 4, captureBoundary: 1 }
-          : { names: 2, batches: 2, tail: 2, bounds: 2, captureBoundary: 1 },
+          ? { names: 3, batches: 3, tail: 0, bounds: 1, captureBoundary: 1 }
+          : { names: 2, batches: 2, tail: 0, bounds: 1, captureBoundary: 1 },
       )
       console.log(
         'effect run statement groups',
