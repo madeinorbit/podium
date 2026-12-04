@@ -29,12 +29,16 @@ import {
 import WebSocket from 'ws'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
-import { TELEGRAM_POLL, TELEGRAM_REPLIES } from './modules/messaging/telegram-job-refs'
+import {
+  TELEGRAM_POLL,
+  TELEGRAM_REPLIES,
+  telegramChatJobKey,
+} from './modules/messaging/telegram-job-refs'
 import {
   TELEGRAM_POLL_HOLD_MS,
   TELEGRAM_UPDATE_MAX_AGE_MS,
 } from './modules/messaging/telegram-jobs'
-import { telegramBotId, telegramChatJobKey } from './store/telegram-poll'
+import { telegramBotId } from './store/telegram-poll'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   TEST_FLAGGED_JOB,
@@ -178,6 +182,17 @@ test.each([
       async () =>
         ((await cluster.memoryRefresh(0, { op: 'telegramState' })) as { nextOffset: number })
           ?.nextOffset === 3,
+    )
+    // The fake records an HTTP reply before the reply job commits and releases its own
+    // hold. Finish that job before killing the poll holder: this case times poll failover.
+    await until(
+      'the initial reply job finished',
+      async () =>
+        (await cluster.jobRow(
+          0,
+          TELEGRAM_REPLIES.kind,
+          telegramChatJobKey(telegramBotId('test:token'), '42'),
+        )) === null,
     )
 
     const held = await cluster.jobRow(0, TELEGRAM_POLL.kind, '')
