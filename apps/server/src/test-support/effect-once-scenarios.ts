@@ -129,20 +129,6 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
   ...MESSAGE_HOP_SCENARIOS,
-  'messages.needs-attention': {
-    seed: async (registry, { machineId }) => {
-      const store = registry.sessionStore
-      await seedQueuedFailure(store, machineId)
-      const composition = composedLedgerOf(store)
-      if (!composition) throw new Error('the attention fixture needs the writing composition')
-      await composition.writes.system('boot.reconcile').commit({
-        write: async () => await seedMessage(store.messages, EFFECT_ONCE_ATTENTION_MESSAGE),
-      })
-    },
-    trigger: async (registry) =>
-      await registry.modules.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
-    count: async (registry) => await attentionEvents(registry.sessionStore),
-  },
   /**
    * SETTLED ONCE (POD-7911, design POD-7834 D4): the daemon reports the row failed (never typed)
    * to two processes at once. One claims the row and writes the owner's notice; the other finds
@@ -163,5 +149,19 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
     },
     count: async (registry) =>
       await promptFailureEvents(registry.sessionStore, EFFECT_ONCE_SESSION),
+  },
+  'messages.needs-attention': {
+    seed: async (registry, { machineId }) => {
+      const store = registry.sessionStore
+      await seedQueuedFailure(store, machineId)
+      const composition = composedLedgerOf(store)
+      if (!composition) throw new Error('the attention fixture needs the writing composition')
+      await composition.writes.system('boot.reconcile').commit({
+        write: async () => await seedMessage(store.messages, EFFECT_ONCE_ATTENTION_MESSAGE),
+      })
+    },
+    trigger: async (registry) =>
+      await registry.modules.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
+    count: async (registry) => await attentionEvents(registry.sessionStore),
   },
 }
