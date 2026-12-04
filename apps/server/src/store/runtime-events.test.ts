@@ -9,8 +9,10 @@ import {
 import { mergeLatestTranscriptPage, mergeTranscriptItems } from '../modules/sessions/terminal'
 import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
+import { attachCommandDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
+import { started } from '../test-support/session-run'
 import { RUNTIME_EVENT_LOG_KIND, type RuntimeEventLogRecord } from './events'
 import { afterCommit } from './executor/executor'
 
@@ -128,11 +130,17 @@ async function bindContract(
     ownerUserId: firstAdminMemberId(),
     assignment: { server: true, agentExecution: true },
   })
-  await registry.gateway.attachDaemon(store.hostMachine!.id, onCommand)
-  const { sessionId } = await registry.modules.sessions.createSession({
-    agentKind: 'codex',
-    cwd: '/project',
-  })
+  // A daemon that runs machine commands: a new session's first start is a `session.run` it runs
+  // (POD-7758), and the hand-over allocates the observation lease the reports below are checked
+  // against. A daemon that never ran the first start would bind a session without one.
+  await attachCommandDaemon(registry, store.hostMachine!.id, onCommand)
+  const { sessionId } = await started(
+    registry,
+    registry.modules.sessions.createSession({
+      agentKind: 'codex',
+      cwd: '/project',
+    }),
+  )
   const bindCompletion: Promise<void> = registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
     type: 'bind',
     sessionId,
