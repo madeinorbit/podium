@@ -1,16 +1,28 @@
 /** Capture the cold-start update notice: bun harness/boot-trouble-shoot.mjs <outDir>. */
-import { mkdir } from 'node:fs/promises'
+import { mkdir, realpath } from 'node:fs/promises'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 
 const webRequire = createRequire(new URL('../../web/package.json', import.meta.url))
+const mobileRequire = createRequire(new URL('../package.json', import.meta.url))
 const { createServer } = await import(webRequire.resolve('vite'))
+// Bun may keep linked fonts outside the checkout; allow those two packages only.
+const fonts = await Promise.all(
+  ['@expo-google-fonts/geist', '@expo-google-fonts/geist-mono'].map(async (name) =>
+    dirname(await realpath(mobileRequire.resolve(`${name}/package.json`))),
+  ),
+)
 process.env.HARNESS_ENTRY = 'boot-trouble-harness.html'
 const server = await createServer({
   configFile: fileURLToPath(new URL('../vite.harness.config.ts', import.meta.url)),
-  server: { host: '127.0.0.1', port: 0, strictPort: false },
+  server: {
+    host: '127.0.0.1',
+    port: 0,
+    strictPort: false,
+    fs: { allow: [fileURLToPath(new URL('../../../', import.meta.url)), ...fonts] },
+  },
 })
 const out = process.argv[2] ?? '/tmp/phone-update-notice'
 await mkdir(out, { recursive: true })
