@@ -6,6 +6,7 @@ import { asIssueId, asMachineId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { emptyLocalRefreshStore } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
 import { DaemonRpcService } from '../machines/rpc'
 import { type MachinesDeps, MachinesService } from '../machines/service'
@@ -751,6 +752,7 @@ describe('ServerTransferService vault key hand-over', () => {
       instanceId: 'default',
       daemonLinkKind: async () => 'encrypted',
       store: {
+        ...emptyLocalRefreshStore(),
         machines: {
           getMachine: async () => ({ revokedAt: null }),
           addMachineComponent: () => false,

@@ -3,8 +3,12 @@ import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import { signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { describe, expect, it, vi } from 'vitest'
+import { composeLedger } from './ledger-composition'
 import { MachinesService } from './modules/machines/service'
+import { asSystemWrite } from './plain-command-scope'
+import { changeLogCommit } from './store/change-log-commit'
 import { memberFacts } from './store/fixtures/test-support'
+import { settleLocalRefresh } from './test-support/local-refresh'
 import { openTestStore } from './test-support/open-test-store'
 
 const oldId = asMachineId('old-machine'),
@@ -47,11 +51,20 @@ async function fixture() {
       onBehalfOf: member,
     })
   }
+  await store.attachChangeLog()
+  const { writes } = composeLedger(store, {
+    effectExecutors: { get: () => undefined },
+    now: Date.now,
+  })
+  const commit = changeLogCommit(writes.system('machines.records'))
+  store.grants.machineRecordWrites.compare = async (write) =>
+    await asSystemWrite(() => commit(write))
   const service = new MachinesService({
     store,
     hostMachine: { id: store.hostMachine!.id },
     instanceId: 'supersede-test',
   })
+  await settleLocalRefresh(store)
   const close = vi.fn()
   service.registerCredentialConnection(oldId, close)
   service.toMachine(oldId, queued)
@@ -73,6 +86,7 @@ describe('explicit machine supersession', () => {
       const replacement = await f.store.machines.getMachine(newId)
       const grants = await f.store.grants.listForResource('machine', newId)
       await f.service.supersedeMachine(oldId, newId, admin)
+      await settleLocalRefresh(f.store)
       expect(await f.store.machines.getMachine(oldId)).toMatchObject({
         supersededBy: newId,
         revokedAt: expect.any(String),

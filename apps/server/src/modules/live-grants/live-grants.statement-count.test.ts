@@ -36,6 +36,7 @@ import {
   type StatementPin,
 } from '../../test-support/statement-count'
 import { session } from '../../test-support/workspace-seeds/sessions'
+import { localRefreshOf } from '../local-refresh'
 import { issueClientGrant } from './route'
 
 interface Fixture {
@@ -72,7 +73,10 @@ async function fixture(size: number): Promise<Fixture> {
     ...[M_ALICE, M_SHARED, M_PRIVATE].slice(0, size),
     ...Array.from({ length: Math.max(0, size - 3) }, (_, i) => asMachineId(`unknown-${i}`)),
   ]
-  return { store, sources: grantSources(store), sessions, machines }
+  const sources = grantSources(store)
+  // The machine service follows writes after commits; its follower is not part of issuing a grant.
+  await localRefreshOf(store).stopReading()
+  return { store, sources, sessions, machines }
 }
 
 const pin: StatementPin<Fixture> = {

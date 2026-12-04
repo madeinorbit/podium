@@ -18,6 +18,7 @@ import { ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements } from '../../test-support/statement-count'
+import { localRefreshOf } from '../local-refresh'
 import { type MachinesDeps, MachinesService } from './service'
 
 const stores: SessionStore[] = []
@@ -149,14 +150,18 @@ describe('machine reads follow the machines table', () => {
     await expectConstantStatements(
       {
         name: 'machineNames',
-        setup: async (size) =>
-          await setup(
+        setup: async (size) => {
+          const fixture = await setup(
             Array.from({ length: size }, (_, i) => ({
               id: `m-${i}`,
               name: `Machine ${i}`,
               hostname: `m-${i}.local`,
             })),
-          ),
+          )
+          // The service's follower startup and healing poll are not machineNames reads.
+          await localRefreshOf(fixture.store).stopReading()
+          return fixture
+        },
         target: (f) => f.store,
         run: async (f) => await f.service.machineNames(f.ids.map(asMachineId)),
         check: (names, f) => {
