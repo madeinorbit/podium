@@ -269,8 +269,12 @@ export class SessionRuntimeGateway {
   >()
   /** Pending work only; a session leaves this map as soon as its queue drains. */
   private readonly inbound = new Map<SessionId, PendingRuntimeEvent[]>()
+  /** Ingress work since the event loop last ran a timer: one budget shared by
+   *  every session (POD-7429). A slice ends at a pacing yield, or when a timer
+   *  runs on its own because ingress went quiet (POD-7892). */
   private sliceItems = 0
   private sliceStarted = 0
+  private sliceId = 0
   private sliceYield: Promise<void> | undefined
 
   constructor(private readonly ports: SessionRuntimeGatewayPorts) {}
@@ -554,7 +558,7 @@ export class SessionRuntimeGateway {
     // one actual timer yield across sessions, including their post-commit folds.
     if (!this.sliceYield && this.sliceItemsCharged()) {
       this.sliceYield = new Promise<void>((resolve) => setTimeout(resolve, 0)).then(() => {
-        this.sliceItems = 0
+        this.endSlice()
         this.sliceYield = undefined
       })
     }
@@ -562,8 +566,24 @@ export class SessionRuntimeGateway {
   }
 
   private chargeIngress(items: number): void {
-    if (this.sliceItems === 0) this.sliceStarted = performance.now()
+    if (this.sliceItems === 0) {
+      this.sliceStarted = performance.now()
+      // A slice measures how long ingress holds the event loop, not wall time.
+      // Once a timer gets to run, the loop has turned and the budget is fresh;
+      // without this, quiet time counted and every event after more than 8 ms
+      // of quiet waited for a timer of its own (POD-7892). A burst that holds
+      // the loop keeps this timer from running, so its budget still runs out.
+      const id = this.sliceId
+      setTimeout(() => {
+        if (this.sliceId === id) this.endSlice()
+      }, 0)
+    }
     this.sliceItems += items
+  }
+
+  private endSlice(): void {
+    this.sliceItems = 0
+    this.sliceId++
   }
 
   private async recordAndPublish(

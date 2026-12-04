@@ -194,6 +194,61 @@ describe('paced runtime ingress', () => {
     }
   })
 
+  it('does not count quiet time: an event after a quiet gap waits for no timer (POD-7892)', async () => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const { gateway } = makeGateway()
+    try {
+      for (let n = 0; n < 3; n++) {
+        // The event loop turns while the session is quiet, and quiet lasts
+        // far past the 8 ms slice.
+        await new Promise((resolve) => setTimeout(resolve, 0))
+        now += 100
+        let timerRan = false
+        const timer = setTimeout(() => {
+          timerRan = true
+        }, 0)
+        await gateway.record(MACHINE, { sessionId: SESSION, event: event(n) })
+        clearTimeout(timer)
+        expect(timerRan).toBe(false)
+      }
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  it('still yields after 32 items in a burst that follows a quiet gap (POD-7892)', async () => {
+    let now = 0
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const { gateway } = makeGateway()
+    const folded: number[] = []
+    gateway.onEvent(async (_sessionId, value) => {
+      folded.push(Number(value.cursor.components.seq))
+    })
+    let heartbeat: ReturnType<typeof setTimeout> | undefined
+    try {
+      await gateway.record(MACHINE, { sessionId: SESSION, event: event(0) })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      now += 100
+      let atHeartbeat = -1
+      heartbeat = setTimeout(() => {
+        atHeartbeat = folded.length
+      }, 0)
+      await Promise.all(
+        Array.from({ length: 70 }, (_, n) =>
+          gateway.record(MACHINE, { sessionId: SESSION, event: event(n + 1) }),
+        ),
+      )
+      // The quiet event's slice ended with the loop turn; the burst gets a
+      // fresh budget of 32, no more.
+      expect(atHeartbeat).toBe(33)
+      expect(folded).toEqual(Array.from({ length: 71 }, (_, n) => n))
+    } finally {
+      clearTimeout(heartbeat)
+      clock.mockRestore()
+    }
+  })
+
   it('waits for commit and folding in order, propagates failure, then accepts a retry', async () => {
     const pending = () => {
       let resolve = () => {}
