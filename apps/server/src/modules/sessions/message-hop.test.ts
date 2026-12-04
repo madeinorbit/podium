@@ -1,9 +1,10 @@
 /** The hop row ends in the same transaction as the agent's non-replayed idle edge. */
 import { asMachineId, asSessionId } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { applySessionAgentState } from '../../test-support/machine-reports'
 import {
+  countHopStatements,
   HOP_AT,
   HOP_IDLE,
   HOP_SESSION,
@@ -13,11 +14,7 @@ import {
   seedMessageHop,
 } from '../../test-support/message-hop'
 import { openTestStore } from '../../test-support/open-test-store'
-import {
-  countStatements,
-  expectConstantStatements,
-  quietBackgroundWork,
-} from '../../test-support/statement-count'
+import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 
 const MACHINE = asMachineId('message-hop-machine')
 
@@ -61,6 +58,8 @@ describe('the state report ends a message-triggered turn', () => {
       ).rejects.toThrow('roll back report batch')
       expect((await f.store.sessions.loadSession(HOP_SESSION))?.agentState).toEqual(HOP_WORKING)
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBe(2)
+      // The real report batch repairs rolled-back live drafts before a retry.
+      reports.freshen([HOP_SESSION])
       await applySessionAgentState(f.registry, MACHINE, { sessionId: HOP_SESSION, state: HOP_IDLE })
       expect((await f.store.sessions.loadSession(HOP_SESSION))?.agentState?.phase).toBe('idle')
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()
@@ -105,17 +104,10 @@ describe('the state report ends a message-triggered turn', () => {
           },
           target: (f) => f.store,
           count: async (f, run) => {
-            const tally = await countStatements(f.store, run)
-            const byQuery = new Map(
-              [...tally.byQuery].filter(([sql]) => sql.includes('session_message_hops')),
-            )
-            for (const sql of byQuery.keys())
+            const tally = await countHopStatements(f.store, run)
+            for (const sql of tally.byQuery.keys())
               expect(sql).toMatch(/^delete .* where .*workspace_id.*session_id/is)
-            return {
-              result: tally.result,
-              byQuery,
-              statements: [...byQuery.values()].reduce((a, b) => a + b, 0),
-            }
+            return tally
           },
           run: async (f) =>
             await applySessionAgentState(f.registry, MACHINE, {
@@ -144,6 +136,10 @@ describe('the state report ends a message-triggered turn', () => {
   it('removing the session deletes its hop row', async () => {
     const f = await fixture()
     try {
+      vi.spyOn(f.registry.modules.rpc, 'runtimeLifecycle').mockImplementation(async (input) => ({
+        sessionId: input.sessionId,
+        result: { ok: true, retirement: 'confirmed' },
+      }))
       await f.registry.modules.sessions.killSession(hopWriter(f.store), { sessionId: HOP_SESSION })
       expect((await f.store.sessions.loadSession(HOP_SESSION))?.deletedAt).toBeTruthy()
       expect(await f.store.messages.turnHopOf(HOP_SESSION)).toBeUndefined()

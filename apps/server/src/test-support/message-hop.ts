@@ -5,6 +5,7 @@ import type { MessageDeliveryService } from '../modules/messages/service'
 import type { MessageWriter } from '../modules/messages/writer'
 import type { SessionRegistry } from '../relay'
 import type { MessageRow, SessionStore } from '../store'
+import { probeStatements } from '../store/executor/statement-probe'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { applySessionAgentState } from './machine-reports'
 
@@ -18,6 +19,22 @@ export const HOP_IDLE = {
   since: '2026-12-01T00:01:00.000Z',
   nativeSubagentCount: 0,
 } as const
+
+/** Count hop statements using full SQL; profiler keys truncate before the session predicate. */
+export async function countHopStatements<T>(store: SessionStore, run: () => T | Promise<T>) {
+  const byQuery = new Map<string, number>()
+  let statements = 0
+  const detach = probeStatements(store, ({ sql }) => {
+    if (!sql.includes('session_message_hops')) return
+    byQuery.set(sql, (byQuery.get(sql) ?? 0) + 1)
+    statements++
+  })
+  try {
+    return { result: await run(), statements, byQuery }
+  } finally {
+    detach()
+  }
+}
 
 export function hopMessage(): MessageRow {
   return {
@@ -125,7 +142,7 @@ function sendScenario(id: string): EffectOnceScenario {
       await registry.modules.messages.send(
         hopWriter(registry.sessionStore),
         { kind: 'agent', sessionId: HOP_SESSION },
-        { correlationId: id, to: { kind: 'session', id: HOP_PEER }, body: id, lifecycle: 'wait' },
+        { messageId: id, to: { kind: 'session', id: HOP_PEER }, body: id, lifecycle: 'wait' },
       )
     },
     count: async (registry) => (await registry.sessionStore.messages.getMessage(id))?.hop ?? -1,

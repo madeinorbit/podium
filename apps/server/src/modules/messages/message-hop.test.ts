@@ -7,6 +7,7 @@ import {
   TransactionFault,
 } from '../../test-support/effect-once'
 import {
+  countHopStatements,
   HOP_AT,
   HOP_SESSION,
   type HopMark,
@@ -192,12 +193,11 @@ describe('saved message turn hop', () => {
         },
         target: (h) => h.store,
         count: async (h, run) => {
-          const tally = await countStatements(h.store, run)
-          const hops = hopOnly(tally)
-          expect([...hops.byQuery.keys()][0]).toMatch(
+          const tally = await countHopStatements(h.store, run)
+          expect([...tally.byQuery.keys()][0]).toMatch(
             /^select .* where .*workspace_id.*session_id/is,
           )
-          return { result: tally.result, ...hops }
+          return tally
         },
         run: async (h) =>
           await h.svc.send(
