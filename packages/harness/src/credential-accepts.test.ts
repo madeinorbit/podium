@@ -192,18 +192,23 @@ describe('hideFromCommands', () => {
     })
   })
 
-  it('Codex excludes exactly the variables its env lines deliver, and nothing else', () => {
+  it('Codex excludes the variables its env lines deliver and the MCP header variables, nothing else', () => {
     expect(harnessHideFromCommands('codex')).toEqual({
-      args: ['-c', 'shell_environment_policy.exclude=["OPENAI_API_KEY","ACCESS_TOKEN"]'],
+      args: [
+        '-c',
+        'shell_environment_policy.exclude=["OPENAI_API_KEY","ACCESS_TOKEN","PODIUM_MCP_BEARER_*","PODIUM_MCP_HEADER_*"]',
+      ],
     })
-    // Derived, not restated: the excluded names are the env deliveries of its accepts.
+    // Derived, not restated: the excluded names start with the env deliveries of its accepts.
+    // The two patterns after them are the MCP header variables, which the MCP mount sets the
+    // same list for: a second exclude replaces the first, so both write all of it (POD-7893).
     const [flag, setting] = harnessHideFromCommands('codex')?.args ?? []
     expect(flag).toBe('-c')
     const excluded = JSON.parse(setting?.replace('shell_environment_policy.exclude=', '') ?? '[]')
     const delivered = harnessAccepts('codex').flatMap((line) =>
       line.deliver.kind === 'env' ? [line.deliver.variable] : [],
     )
-    expect(excluded).toEqual(delivered)
+    expect(excluded).toEqual([...delivered, 'PODIUM_MCP_BEARER_*', 'PODIUM_MCP_HEADER_*'])
     expect(excluded).not.toContain('GH_TOKEN')
   })
 

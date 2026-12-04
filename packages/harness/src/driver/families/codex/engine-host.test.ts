@@ -212,6 +212,10 @@ describe('the spawn config', () => {
     expect(flat).toContain('bearer_token_env_var')
     expect(Object.values(env)).toContain('secret-token')
     expect(flat).not.toContain('secret-token')
+    // The commands the agent runs do not inherit it (POD-7893).
+    expect(args).toContainEqual(
+      expect.stringMatching(/^shell_environment_policy\.exclude=.*"PODIUM_MCP_BEARER_\*"/),
+    )
   })
 
   it('reads a path-transport config through the injected reader', () => {

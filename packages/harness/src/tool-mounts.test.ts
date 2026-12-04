@@ -13,7 +13,7 @@ import type { AgentKind } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { testHarnessContext, testLaunchPosture } from './driver/testing/harness-context.js'
 import { agentLaunchCommand, type LaunchSpec } from './launch'
-import { harnessSupportsMcp } from './registry.js'
+import { harnessHideFromCommands, harnessSupportsMcp } from './registry.js'
 
 const RUNTIME_DIR = '/run/podium-test/session'
 const SESSION_TOKEN = 'session-token-s1'
@@ -54,6 +54,28 @@ const argsOf = (spec: LaunchSpec): string[] => spec.args
 const filesOf = (spec: LaunchSpec) => ('files' in spec ? (spec.files ?? []) : [])
 const envOf = (spec: LaunchSpec): Record<string, string> =>
   ('env' in spec ? spec.env : undefined) ?? {}
+
+const EXCLUDE = 'shell_environment_policy.exclude='
+
+/**
+ * What Codex keeps out of the commands the agent runs, as `args` set it: the LAST
+ * `shell_environment_policy.exclude`, since a later `-c` of a key replaces an earlier one.
+ * Each entry is a case-insensitive glob.
+ */
+function codexCommandExclude(args: readonly string[]): RegExp[] {
+  const last = args.filter((arg) => arg.startsWith(EXCLUDE)).at(-1)
+  const patterns: string[] = last ? JSON.parse(last.slice(EXCLUDE.length)) : []
+  return patterns.map(
+    (pattern) =>
+      new RegExp(
+        `^${pattern
+          .split('*')
+          .map((part) => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&'))
+          .join('.*')}$`,
+        'i',
+      ),
+  )
+}
 
 describe('tool mounts in the terminal launch', () => {
   it('claude-code: --mcp-config names an owner-only file in the runtime dir, the server is allowed', () => {
@@ -118,6 +140,41 @@ describe('tool mounts in the terminal launch', () => {
     for (const name of ['test tools', 'test.tools', '"test-tools"']) {
       const config = JSON.stringify({ mcpServers: { [name]: MOUNT.mcpServers['test-tools'] } })
       expect(() => launchWithMount('codex', config), name).toThrow(/not one codex mounts/)
+    }
+  })
+
+  it('codex: the commands the agent runs inherit no variable a header value rides in (POD-7893)', () => {
+    const spec = launchWithMount('codex')
+    const args = argsOf(spec)
+    const secretVariables = Object.entries(envOf(spec))
+      .filter(([, value]) => value === SESSION_TOKEN || value === 'server-token')
+      .map(([name]) => name)
+    // The server-wide token and the session's tool token, each in its own variable.
+    expect(secretVariables).toHaveLength(2)
+    const exclude = codexCommandExclude(args)
+    for (const name of secretVariables) {
+      expect(
+        exclude.some((pattern) => pattern.test(name)),
+        name,
+      ).toBe(true)
+    }
+    // Every exclude a launch can carry is the one full list, so a credential overlay's exclude
+    // and the mount's agree whichever comes last.
+    const settings = args.filter((arg) => arg.startsWith(EXCLUDE))
+    expect(settings.length).toBeGreaterThan(0)
+    for (const setting of settings)
+      expect(setting).toBe(harnessHideFromCommands('codex')?.args?.[1])
+    // The variables an agent relies on stay.
+    expect(exclude.some((pattern) => pattern.test('GH_TOKEN'))).toBe(false)
+  })
+
+  it('claude-code and antigravity: no header value rides the launch env (POD-7893)', () => {
+    // Neither has a switch that keeps a named variable out of the commands it runs; with a
+    // runtime dir their values sit in an owner-only file instead, so there is nothing to keep out.
+    for (const kind of ['claude-code', 'antigravity'] as const) {
+      const values = Object.values(envOf(launchWithMount(kind)))
+      expect(values, kind).not.toContain(SESSION_TOKEN)
+      expect(values, kind).not.toContain('server-token')
     }
   })
 

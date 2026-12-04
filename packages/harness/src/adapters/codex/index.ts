@@ -19,7 +19,7 @@ import {
   unsupported,
 } from '../../manifest.js'
 import { classifyCodexLoginStatus } from '../../manifests/codex-login-status.js'
-import { mcpHeaderEnvVariable } from '../../mcp-header-env.js'
+import { MCP_HEADER_ENV_PREFIX, mcpHeaderEnvVariable } from '../../mcp-header-env.js'
 import { scheduleStatPoll } from '../../transcript-types.js'
 import { CODEX_VERSION_POLICY, harnessVersionFloor } from '../../version-policy.js'
 import { readFreshnessFromAuthContents, readIdentityFromAuthContents } from './auth-identity.js'
@@ -118,9 +118,10 @@ const CODEX_ACCEPTS: readonly AcceptedCredential[] = [
 ]
 
 /**
- * The environment variables these lines deliver: exactly what Codex's
+ * The environment variables these lines deliver: the credentials Codex's
  * `shell_environment_policy.exclude` must keep out of the commands the agent
- * runs, and nothing else. Read off the lines so the names are stated once.
+ * runs (with the MCP header variables, `CODEX_COMMAND_ENV_EXCLUDE`), and no
+ * other credential. Read off the lines so the names are stated once.
  * (Its `ignore_default_excludes=false` would also strip every other *KEY*,
  * *SECRET* and *TOKEN* variable, such as GH_TOKEN, which agents rely on.)
  */
@@ -128,10 +129,33 @@ function deliveredEnvVariables(lines: readonly AcceptedCredential[]): string[] {
   return lines.flatMap((line) => (line.deliver.kind === 'env' ? [line.deliver.variable] : []))
 }
 
+/** The prefix of the per-server variable carrying the bearer token to codex. */
+const MCP_BEARER_ENV_PREFIX = 'PODIUM_MCP_BEARER_'
+
 /** Deterministic per-server env var carrying the bearer token to codex. */
 function bearerEnvVar(serverName: string): string {
-  return `PODIUM_MCP_BEARER_${serverName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+  return `${MCP_BEARER_ENV_PREFIX}${serverName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 }
+
+/**
+ * Codex's `shell_environment_policy.exclude`: what the commands the agent runs do not inherit.
+ * The delivered credential's variable, and every variable an MCP header value rides in: the
+ * server-wide token, a session's tool token, the superagent's thread token (POD-7893). Codex
+ * reads those itself when it connects to the server; the exclude reaches only the commands it
+ * runs. Each entry is a case-insensitive glob (codex 0.169.0 source:
+ * `EnvironmentVariablePattern::new_case_insensitive`).
+ *
+ * ONE LIST FOR EVERY LAUNCH THAT SETS IT. A second `-c shell_environment_policy.exclude=`
+ * replaces the first rather than adding to it (codex applies `-c` overrides in order, each one
+ * setting the key), and a launch can get this from the credential overlay and from its MCP
+ * servers both. So both write this same list, and whichever comes last keeps all of it out.
+ * It also replaces an `exclude` in the person's own config.toml for this run.
+ */
+const CODEX_COMMAND_ENV_EXCLUDE = `shell_environment_policy.exclude=${JSON.stringify([
+  ...deliveredEnvVariables(CODEX_ACCEPTS),
+  `${MCP_BEARER_ENV_PREFIX}*`,
+  `${MCP_HEADER_ENV_PREFIX}*`,
+])}`
 
 /**
  * A server name as Codex's `-c mcp_servers.<name>` takes it: a bare TOML key. Codex splits a
@@ -227,6 +251,8 @@ export function codexMcpArgs(
       args.push('-c', `${key}.env_http_headers={${toml}}`)
     }
   }
+  // The values ride codex's env; the commands the agent runs must not inherit them (POD-7893).
+  if (Object.keys(env).length > 0) args.push('-c', CODEX_COMMAND_ENV_EXCLUDE)
   return { args, env }
 }
 export function codexTranscriptPlacement(
@@ -355,12 +381,7 @@ export const codexManifest: AgentManifest = {
       'OPENAI_BASE_URL',
     ],
     accepts: CODEX_ACCEPTS,
-    hideFromCommands: {
-      args: [
-        '-c',
-        `shell_environment_policy.exclude=${JSON.stringify(deliveredEnvVariables(CODEX_ACCEPTS))}`,
-      ],
-    },
+    hideFromCommands: { args: ['-c', CODEX_COMMAND_ENV_EXCLUDE] },
     // What a started session is on, in Codex's own words (credential
     // management §9 "Launching"). It reads the stored login, not the key in
     // the environment, which is exactly the disagreement worth reporting.
