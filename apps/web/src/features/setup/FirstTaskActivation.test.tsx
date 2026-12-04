@@ -22,6 +22,7 @@ let codexInstalled = true
 let codexInstall: AgentInventory['install']
 let codexInstallable = true
 let codexLogin: 'in' | 'out' | 'unknown' = 'in'
+let otherInstalledAgents: AgentInventory['kind'][] = []
 let machineOnline = true
 let inventoryReady = true
 const machineId = asMachineId('machine-a')
@@ -85,7 +86,7 @@ function store() {
                 },
                 ...BUILTIN_HARNESS_KINDS.filter((kind) => kind !== 'codex').map((kind) => ({
                   kind,
-                  installed: false,
+                  installed: otherInstalledAgents.includes(kind),
                   login: { state: 'out' as const },
                   management: { installable: true },
                 })),
@@ -181,6 +182,7 @@ afterEach(() => {
   codexInstalled = true
   codexInstall = undefined
   codexInstallable = true
+  otherInstalledAgents = []
   machineOnline = true
   inventoryReady = true
   harnessAction.mockReset()
@@ -315,7 +317,11 @@ describe('FirstTaskActivation', () => {
     expect(harnessAction).not.toHaveBeenCalled()
   })
 
-  it('can skip selected installs when an agent is already ready', () => {
+  it.each([
+    'in',
+    'out',
+  ] as const)('can skip selected installs with an installed agent signed %s', (state) => {
+    codexLogin = state
     const onRouteChange = vi.fn()
     render(<FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />)
     fireEvent.click(screen.getByRole('checkbox', { name: 'Install OpenCode' }))
@@ -339,6 +345,80 @@ describe('FirstTaskActivation', () => {
     expect(harnessAction).not.toHaveBeenCalled()
   })
 
+  it('keeps Continue enabled after an install completes signed out and setup reopens', () => {
+    codexInstalled = false
+    codexLogin = 'out'
+    codexInstall = { managed: { paused: false, installing: { version: '0.173.0' } } }
+    const onRouteChange = vi.fn()
+    const { unmount } = render(
+      <FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />,
+    )
+    expect(screen.getByRole('region', { name: 'Installing' })).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+
+    codexInstalled = true
+    codexInstall = {
+      managed: {
+        paused: false,
+        active: { path: '/state/harnesses/codex/0.173.0/codex', version: '0.173.0', release: 1 },
+      },
+    }
+    act(() => publishPoolFixture())
+    expect(screen.getByRole('region', { name: 'Needs sign-in' })).toBeTruthy()
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+
+    unmount()
+    render(<FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(onRouteChange).toHaveBeenCalledWith('first-task')
+    expect(harnessAction).not.toHaveBeenCalled()
+    expect(login).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { name: 'Codex alone', others: [] },
+    { name: 'Codex, Claude Code and Grok', others: ['claude-code', 'grok'] },
+  ] as const)('finishes setup with $name installed and signed out', async ({ others }) => {
+    codexLogin = 'out'
+    otherInstalledAgents = [...others]
+    const onRouteChange = vi.fn()
+    const onComplete = vi.fn()
+    const { rerender } = render(
+      <FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={onComplete} />,
+    )
+    expect(screen.getByRole('region', { name: 'Needs sign-in' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Ready' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Sign in' })).toHaveLength(1 + others.length)
+    expect(screen.getAllByRole('checkbox').every((box) => !(box as HTMLInputElement).checked)).toBe(
+      true,
+    )
+    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
+      false,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(onRouteChange).toHaveBeenCalledWith('first-task')
+
+    rerender(
+      <FirstTaskActivation
+        route="first-task"
+        onRouteChange={onRouteChange}
+        onComplete={onComplete}
+      />,
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Finish setup' }))
+    await waitFor(() => expect(onComplete).toHaveBeenCalledOnce())
+    expect(finishRequest).toHaveBeenCalledWith(
+      expect.stringContaining('/auth/admin/setup/finish'),
+      expect.objectContaining({ method: 'POST' }),
+    )
+    expect(harnessAction).not.toHaveBeenCalled()
+    expect(login).not.toHaveBeenCalled()
+  })
+
   it('waits for inventory before choosing suggestions', () => {
     codexInstalled = false
     inventoryReady = false
@@ -353,7 +433,11 @@ describe('FirstTaskActivation', () => {
     expect(harnessAction).not.toHaveBeenCalled()
   })
 
-  it('cannot continue using an offline machine', () => {
+  it.each([
+    'in',
+    'out',
+  ] as const)('cannot continue using an offline machine with an agent signed %s', (state) => {
+    codexLogin = state
     machineOnline = false
     render(<FirstTaskActivation route="agent" onRouteChange={vi.fn()} onComplete={vi.fn()} />)
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
@@ -384,13 +468,13 @@ describe('FirstTaskActivation', () => {
     expect(screen.getByRole('heading', { name: 'Finish agent sign-in' })).toBeTruthy()
   })
 
-  it('lets an installed agent sign in later before continuing', () => {
+  it('keeps the explicit sign-in-later choice available before continuing', () => {
     codexLogin = 'out'
     const onRouteChange = vi.fn()
     render(<FirstTaskActivation route="agent" onRouteChange={onRouteChange} onComplete={vi.fn()} />)
     expect(screen.getByRole('region', { name: 'Needs sign-in' })).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
-      true,
+      false,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
     fireEvent.click(screen.getByRole('radio', { name: /Later/ }))

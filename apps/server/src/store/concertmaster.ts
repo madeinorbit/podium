@@ -20,7 +20,7 @@
  */
 
 import type { MessageRecordAttachment, SessionId, UserId } from '@podium/model'
-import { asc, desc, eq, gt, isNotNull, sql } from 'drizzle-orm'
+import { asc, count, desc, eq, gt, isNotNull, isNull, sql } from 'drizzle-orm'
 import type { concertmasterEntries } from '../migrations/schema'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, inChangeLogTransaction } from './change-log-commit'
@@ -61,6 +61,12 @@ export interface ConcertmasterEntryRow {
   readonly answer: string | null
   readonly settledAt: string | null
   readonly settledBy: string | null
+}
+
+/** A session's open asks: when the oldest was opened, and how many there are. */
+export interface OpenAsks {
+  readonly since: string
+  readonly count: number
 }
 
 /** Runs every write as one change-log commit (POD-6920). */
@@ -199,6 +205,44 @@ const askOfNumber = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * When the oldest still-open ask of each of a set of sessions was opened, and
+ * how many are open: the session record's `concertmasterAskedAt` (POD-7536)
+ * and `concertmasterAskCount` (POD-7705). One statement per chunk of ids,
+ * sought by `idx_concertmaster_entries_session`.
+ */
+const openAsksOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: t.concertmasterEntries.sessionId,
+      since: sql<string>`min(${t.concertmasterEntries.createdAt})`.as('since'),
+      count: count().as('count'),
+    })
+    .from(t.concertmasterEntries)
+    .where(
+      inWorkspace(
+        t.concertmasterEntries,
+        inListOf(t.concertmasterEntries.sessionId, size, 'ids'),
+        eq(t.concertmasterEntries.status, 'open'),
+      ),
+    )
+    .groupBy(t.concertmasterEntries.sessionId)
+    .prepare(),
+)
+
+/** One session's newest `say` (never an ack): what a turn's result notice names. */
+const latestSayOfSession = prepared((db, t) =>
+  db
+    .select(ENTRY_COLUMNS(t))
+    .from(t.concertmasterEntries)
+    .where(
+      inWorkspace(t.concertmasterEntries, sessionIs(t), eq(t.concertmasterEntries.kind, 'say')),
+    )
+    .orderBy(desc(t.concertmasterEntries.id))
+    .limit(1)
+    .prepare(),
+)
+
 const entryOfId = prepared((db, t) =>
   db
     .select(ENTRY_COLUMNS(t))
@@ -286,6 +330,32 @@ const settleOpenAsk = prepared((db, t) =>
   ).prepare(),
 )
 
+/**
+ * Take back a memory receipt (person memory design G5): its status becomes
+ * `undone`, once. Guarded on a receipt not yet undone, so of two Undos the
+ * first wins and the second changes nothing.
+ */
+const undoMemoryReceipt = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.concertmasterEntries)
+      .set({
+        status: sql.placeholder('status'),
+        settledAt: sql.placeholder('settledAt'),
+        settledBy: sql.placeholder('settledBy'),
+      })
+      .where(
+        inWorkspace(
+          t.concertmasterEntries,
+          eq(t.concertmasterEntries.id, param(t.concertmasterEntries.id, 'id')),
+          eq(t.concertmasterEntries.kind, 'memory'),
+          isNull(t.concertmasterEntries.status),
+        ),
+      )
+      .returning(ENTRY_COLUMNS(t)),
+  ).prepare(),
+)
+
 /** A message the agent sends its person. */
 export interface NewConcertmasterSay {
   readonly id: string
@@ -293,6 +363,12 @@ export interface NewConcertmasterSay {
   readonly body: string
   readonly artifacts?: readonly string[]
   readonly createdAt: string
+  /**
+   * `say`; `ack`, the one-line receipt of a message from the person; or
+   * `memory`, the server's receipt of a fact the agent saved (G5), whose id
+   * names the fact (`concertmasterMemoryEntryId`).
+   */
+  readonly kind?: 'say' | 'ack' | 'memory'
 }
 
 /** A message the person sent, as the agent received it. */
@@ -394,6 +470,31 @@ export class ConcertmasterRepository {
     return newestFirst.reverse().map(rowOf)
   }
 
+  /**
+   * The open asks of each session among `sessionIds`: when the oldest was
+   * opened and how many there are. A session with no open ask has no entry.
+   * One statement per 500 ids.
+   */
+  async openAsks(sessionIds: readonly SessionId[]): Promise<Map<SessionId, OpenAsks>> {
+    const out = new Map<SessionId, OpenAsks>()
+    const unique = [...new Set(sessionIds)]
+    for (let at = 0; at < unique.length; at += 500) {
+      const chunk = unique.slice(at, at + 500)
+      const size = inListSize(chunk.length)
+      for (const row of await openAsksOfIds(this.db, size).all(inListValues(chunk, size, 'ids'))) {
+        if (row.since && row.count > 0)
+          out.set(row.sessionId, { since: row.since, count: row.count })
+      }
+    }
+    return out
+  }
+
+  /** The session's newest `say`, or undefined when it has sent none. */
+  async latestSay(sessionId: SessionId): Promise<ConcertmasterEntryRow | undefined> {
+    const stored = await latestSayOfSession(this.db).get({ sessionId })
+    return stored === undefined ? undefined : rowOf(stored)
+  }
+
   async addSay(say: NewConcertmasterSay): Promise<ConcertmasterEntryRow> {
     const [stored] = await this.write(
       async () =>
@@ -401,7 +502,7 @@ export class ConcertmasterRepository {
           ...NO_ASK,
           id: say.id,
           sessionId: say.sessionId,
-          kind: 'say',
+          kind: say.kind ?? 'say',
           body: say.body,
           createdAt: say.createdAt,
           artifactsJson: jsonOrNull(say.artifacts),
@@ -472,6 +573,17 @@ export class ConcertmasterRepository {
           detail: words.detail,
           optionsJson: jsonOrNull(words.options),
         }),
+    )
+    return stored === undefined ? null : rowOf(stored)
+  }
+
+  /** Mark a memory receipt undone; `null` when it is undone already, or no receipt. */
+  async undoMemoryReceipt(
+    id: string,
+    outcome: { status: string; settledAt: string; settledBy: string },
+  ): Promise<ConcertmasterEntryRow | null> {
+    const [stored] = await this.write(
+      async () => await undoMemoryReceipt(this.db).all({ id, ...outcome }),
     )
     return stored === undefined ? null : rowOf(stored)
   }

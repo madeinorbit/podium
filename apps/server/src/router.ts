@@ -50,6 +50,7 @@ import { cloudFamilyProcedures } from './modules/cloud/trpc'
 import { conversationFamilyProcedures } from './modules/conversations/trpc'
 import { credentialFamilyProcedures } from './modules/credentials/trpc'
 import { familyState, queryProcedures } from './modules/derived-family'
+import { desktopFamilyProcedures } from './modules/desktop/trpc'
 import { fileFamilyProcedures } from './modules/files/trpc'
 import { REPO_QUERIES } from './modules/fleet/queries'
 import { hostFamilyProcedures } from './modules/hosts/trpc'
@@ -80,6 +81,7 @@ import { modelFamilyProcedures } from './modules/models/trpc'
 import { NOTICE_QUERIES } from './modules/notices/queries'
 import { operationProcedures } from './modules/operations/trpc'
 import { perfFamilyProcedures } from './modules/perf/trpc'
+import { MEMORY_QUERIES } from './modules/person-memory/queries'
 import { SESSION_QUERIES, SNOOZE_QUERIES } from './modules/sessions/queries'
 import { settingsAuthzDeps, settingsCommandsPermitted } from './modules/settings/authz'
 import { settingsFamilyProcedures } from './modules/settings/trpc'
@@ -282,6 +284,11 @@ export const appRouter = t.router({
    * tRPC caller.
    */
   cloud: t.router(cloudFamilyProcedures()),
+  /**
+   * A Concertmaster's desktop, the person's side (POD-7526): start, stop, take
+   * over and input. The live screen is the `session.desktop` topic.
+   */
+  desktop: t.router(desktopFamilyProcedures()),
   sessions: t.router({
     // WRITES — THE DERIVED SURFACE (POD-382). create · resume · kill · handoff ·
     // continue · sendText · answerAskUserQuestion · resumeAndSend · hibernate ·
@@ -318,6 +325,10 @@ export const appRouter = t.router({
   // A person's notice inbox (POD-6881): their own open notices. The read marks
   // are `notices.markRead` / `notices.markAllRead` on `sync.submit`.
   notices: t.router(queryProcedures('notices', NOTICE_QUERIES)),
+  // A person's own memory (POD-7748): the Memory screen's preview, search and
+  // export. Its writes are `memory.*` on `sync.submit`; an agent's reads go
+  // through the relay (`podium memory recall | show`).
+  memory: t.router(queryProcedures('memory', MEMORY_QUERIES)),
   // shells: server-owned dock-shell mapping (POD-4436) — per user, per worktree
   // → shell session, so the same dock shell opens on every device. Tab shells
   // stay unmapped by design (SP-75b1) and go through sessions.create directly.

@@ -983,6 +983,29 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       done,
       accepted,
       exited,
+      steer: async ({ turn, userMessageUuid, onTypingStarted }) => {
+        const open = streamTurn
+        if (!open || tornDown) {
+          throw markNeverSent(new HeadlessTurnFailure('no open Claude turn to steer'))
+        }
+        // An attachment that cannot be read fails a line never written.
+        let content: ClaudeUserContent
+        try {
+          content = await claudeUserContentFor(turn)
+        } catch (error) {
+          throw markNeverSent(error instanceof Error ? error : new Error(String(error)))
+        }
+        const acceptance = await open.steer(content, {
+          userMessageUuid,
+          ...(onTypingStarted ? { onTypingStarted } : {}),
+        })
+        if (acceptance.duplicate) {
+          log.info('Claude skipped a steered line it already held', {
+            sessionId,
+            uuid: acceptance.uuid,
+          })
+        }
+      },
       interrupt: () => {
         tornDown = true
         try {

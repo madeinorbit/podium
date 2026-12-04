@@ -932,6 +932,8 @@ A request with no valid credential is the sole active member when all of these h
 
 This is today's rule, term for term: `credentialsRequired` is "cloud, or several active members, or (not `authOpenMode` and somebody has a password)", and the open-mode principal is `soleActiveMember()` for an `isHostLocalRequest`. `facts.sameMachine` is `isHostLocalRequest`, computed by the server from the socket's peer address. The rule ends when a second membership becomes active. It is one statement of the package (the first two active memberships and whether any password login method exists).
 
+The rule's end must not sign out the person it served (POD-7838). A request it admitted holds no sign-in, so an admin who never set a password would lose this machine too when the first invitation is accepted, and the sign-in screen would then ask for a password they do not have. `POST /auth/members/invite` therefore gives a caller the rule admitted a device sign-in of its own, as a cookie in the same answer. The caller is already the sole member with every right, so this grants nothing new; it only outlives the rule. The People screen asks such an admin to set a password, which they need to sign in anywhere else.
+
 ## 6. Today's `client_sessions` labels
 
 The list was produced at `f92564c0d7` with:

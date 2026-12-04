@@ -175,6 +175,11 @@ export interface LocalFacts {
   canReload: boolean
   /** Is this surface the desktop shell, with a signed update it may install? */
   canInstallDesktop: boolean
+  /**
+   * The desktop shell has not yet answered whether a newer build of ITSELF exists. Until it
+   * does, a finished update is not "done" for this surface (POD-7823).
+   */
+  appCheckPending?: boolean
 }
 
 export interface DesktopInstallProgress {
@@ -1032,6 +1037,22 @@ function computeView(input: OperationViewInput): UpdatePanelView {
         indicator: 'attention',
         indicatorLabel:
           primary?.kind === 'install-desktop' ? 'Restart to finish' : 'Reload to finish',
+      }
+    }
+    /**
+     * NOT DONE UNTIL THIS APP HAS ANSWERED (POD-7823). After the services restart, the desktop
+     * shell's check of its own feed answers a few seconds after the operation reads `done`. A
+     * success card in that gap told a 0.3.1 app "You're on Podium 0.4.0" while the app itself
+     * was still 0.3.1, and the user dismissed it before "Restart to finish" could appear.
+     */
+    if (input.local.appCheckPending) {
+      return {
+        ...base,
+        state: 'running',
+        title: version ? `Updating to ${displayVersion(version)}` : 'Updating…',
+        subtitle: 'Your server and machines are updated. Checking this app.',
+        indicator: 'animating',
+        indicatorLabel: 'Checking this app',
       }
     }
     const permanentlyDeferred = (operation.deferred ?? []).some(

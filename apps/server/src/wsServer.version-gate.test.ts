@@ -27,14 +27,18 @@ afterEach(async () => {
 })
 
 /** Start a real native Bun server with an open client surface. */
-async function start(): Promise<string> {
+async function start(deps: { outdatedClientLingerMs?: number } = {}): Promise<string> {
   store = await openTestStore(':memory:')
   registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  handle = attachWebSockets(registry, {
-    bindWorkspace: bindToRegistry(registry),
-    userForClient: () => firstAdminMemberId(),
-    roleForClient: () => 'admin',
-  })
+  handle = attachWebSockets(
+    registry,
+    {
+      bindWorkspace: bindToRegistry(registry),
+      userForClient: () => firstAdminMemberId(),
+      roleForClient: () => 'admin',
+    },
+    deps,
+  )
   server = serveNative({
     port: 0,
     hostname: '127.0.0.1',
@@ -63,9 +67,48 @@ function attempt(url: string): Promise<'open' | 'rejected'> {
 }
 
 describe('WS version gate (?v with ?pv alias)', () => {
-  test('rejects a too-old wire version (below MIN_CLIENT_WIRE_VERSION) with 426', async () => {
-    const base = await start()
-    expect(await attempt(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}`)).toBe('rejected')
+  test('tells a too-old client on an open socket, then closes it (POD-7841)', async () => {
+    // A browser cannot read a 426, so an outdated tab would dial forever. Its
+    // only frame is the handshake rejection, which an old build cannot parse:
+    // it counts a refused frame, re-checks /version and reloads.
+    const base = await start({ outdatedClientLingerMs: 50 })
+    const ws = new WebSocket(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`)
+    const frames: unknown[] = []
+    ws.on('message', (data) => frames.push(JSON.parse(String(data))))
+    const closed = await new Promise<{ code: number; reason: string }>((resolve, reject) => {
+      ws.on('close', (code, reason) => resolve({ code, reason: String(reason) }))
+      ws.on('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)))
+    })
+    expect(frames).toEqual([
+      {
+        type: 'peerHelloRejected',
+        reason: 'unsupported-version',
+        message: 'peer wire version too old',
+        support: { wire: CLIENT_WIRE_VERSION, min: MIN_CLIENT_WIRE_VERSION },
+      },
+    ])
+    expect(closed).toEqual({ code: 1008, reason: 'client wire version too old' })
+  })
+
+  test('keeps a too-old client socket open after its frame instead of closing in the upgrade tick (POD-7877)', async () => {
+    // Behind the lab's tunnel every 0.3.1 tab saw the handshake succeed and
+    // then a 1006 close with no frame: the origin had closed in the same tick
+    // as the upgrade, and the frame that makes the tab reload never arrived.
+    const base = await start({ outdatedClientLingerMs: 60_000 })
+    const ws = new WebSocket(`${base}/client?v=${MIN_CLIENT_WIRE_VERSION - 1}&cap=sync.http.v1`)
+    const firstFrame = await new Promise<unknown>((resolve, reject) => {
+      ws.once('message', (data) => resolve(JSON.parse(String(data))))
+      ws.on('unexpected-response', (_req, res) => reject(new Error(`HTTP ${res.statusCode}`)))
+    })
+    expect(firstFrame).toMatchObject({ type: 'peerHelloRejected', reason: 'unsupported-version' })
+    // What a 0.3.1 hub sends next is ignored, and the server does not hang up.
+    ws.send(JSON.stringify({ type: 'hello', clientId: 'old-tab', wireVersion: 4 }))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(ws.readyState).toBe(WebSocket.OPEN)
+    // The tab reloading closes it from its side.
+    const closed = new Promise<number>((resolve) => ws.on('close', (code) => resolve(code)))
+    ws.close(1001)
+    expect(await closed).toBe(1001)
   })
 
   test('rejects a too-new wire version (above CLIENT_WIRE_VERSION) with 426', async () => {

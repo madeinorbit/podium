@@ -5,16 +5,26 @@
  * reaching the agent, and the conversation as synced records.
  */
 
-import { asThreadId, INSTANCE_PREFERENCES_ROW_ID, type SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asThreadId,
+  firstAdminMemberId,
+  INSTANCE_PREFERENCES_ROW_ID,
+  type SessionId,
+} from '@podium/model'
+import type { ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { attachTestClient } from '../../test-support/client-transport'
+import { applySessionAgentState } from '../../test-support/machine-reports'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { FAMILY_COMMAND_NAMES } from '../sync-write/family-commands'
 import {
   appliedReply,
   changeRows,
   envelope,
+  head,
   rowsOf,
   submit,
 } from '../sync-write/outbox-test-support'
@@ -77,7 +87,7 @@ const mark = async (o: Oracle, sessionId: SessionId, on = true) =>
 describe('the concertmaster commands on the entry point', () => {
   it('are registered sync writes', async () => {
     const o = await makeOracle()
-    for (const name of ['say', 'ask', 'update', 'resolve', 'retract', 'assign', 'respond']) {
+    for (const name of ['say', 'ack', 'ask', 'update', 'resolve', 'retract', 'assign', 'respond']) {
       expect(o.reg.modules.syncWrite.registry.names()).toContain(`concertmaster.${name}`)
       expect(FAMILY_COMMAND_NAMES).toContain(`concertmaster.${name}`)
     }
@@ -113,6 +123,39 @@ describe('the concertmaster commands on the entry point', () => {
     expect((await o.reg.modules.sessions.sessionById(sessionId))?.concertmaster).toBeUndefined()
   })
 
+  it("briefs a marked session with its person's memory section, and prime carries the same block (POD-7747)", async () => {
+    const o = await makeOracle()
+    await enable(o)
+    const sessionId = await agent(o)
+    const owner = (await o.store.sessions.getSession(sessionId))?.ownerUserId
+    expect(owner).toBeDefined()
+    await o.reg.modules.personMemory!.write(
+      { kind: 'person', userId: owner! },
+      { text: 'Prefers squash merges.', said: true },
+    )
+    // Not a Concertmaster yet: phase 1 gives it nothing (D2).
+    expect(await o.reg.modules.memoryPrompt!.forSession(sessionId)).toBe('')
+
+    appliedReply(await mark(o, sessionId))
+    const section = await o.reg.modules.memoryPrompt!.forSession(sessionId)
+    expect(section).toContain('(said) Prefers squash merges.')
+    const ledger = await o.store.messages.listLedger({ sessionId, limit: 20 })
+    const briefing = ledger.find(
+      (m) => m.fromKind === 'system' && /podium concertmaster say/.test(m.body),
+    )
+    expect(briefing?.body).toContain(section)
+
+    // A fresh or compacted context: the prime carries the same block.
+    const primed = await relay(o, sessionId, 'issues', 'prime', {})
+    expect(primed.ok).toBe(true)
+    expect(String(primed.result)).toContain(section)
+    // Another session of the same person, not marked: nothing.
+    const other = await agent(o)
+    expect(String((await relay(o, other, 'issues', 'prime', {})).result)).not.toContain(
+      'Prefers squash merges.',
+    )
+  })
+
   it("writes the agent's messages and asks as records of its own session, and lists them", async () => {
     const o = await makeOracle()
     await enable(o)
@@ -123,6 +166,8 @@ describe('the concertmaster commands on the entry point', () => {
       body: 'The fix is merged.',
     })
     expect(said).toMatchObject({ outcome: 'applied', result: { ok: true } })
+    const acked = await agentSubmit(o, sessionId, 'concertmaster.ack', { body: 'On it.' })
+    expect(acked).toMatchObject({ outcome: 'applied', result: { ok: true } })
     const asked = await agentSubmit(o, sessionId, 'concertmaster.ask', {
       kind: 'decision',
       title: 'Ship today?',
@@ -137,10 +182,17 @@ describe('the concertmaster commands on the entry point', () => {
     expect(bad.refusal?.message).toMatch(/two options/)
 
     const conversation = await o.reg.modules.concertmaster?.conversation(sessionId)
-    expect(conversation?.map((entry) => [entry.kind, entry.body, entry.status])).toEqual([
-      ['say', 'The fix is merged.', undefined],
-      ['ask', 'Ship today?', 'open'],
-    ])
+    // Entries said within one millisecond order by their minted ids, so the
+    // three are compared as a set; conversation order has its own unit test.
+    const said3 = conversation?.map((entry) => [entry.kind, entry.body, entry.status])
+    expect(said3).toHaveLength(3)
+    expect(said3).toEqual(
+      expect.arrayContaining([
+        ['say', 'The fix is merged.', undefined],
+        ['ack', 'On it.', undefined],
+        ['ask', 'Ship today?', 'open'],
+      ]),
+    )
     // The entries are on the change log as `concertmasterEntry` records.
     expect((await changeRows(o)).map((row) => row.entity)).toContain('concertmasterEntry')
 
@@ -238,5 +290,211 @@ describe('the concertmaster commands on the entry point', () => {
       },
       { timeout: 3000 },
     )
+  })
+
+  describe("raising its person's attention (POD-7536)", () => {
+    const owner = firstAdminMemberId()
+    async function owned(o: Oracle): Promise<SessionId> {
+      const { sessionId } = await o.reg.modules.sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/w',
+        ownerUserId: owner,
+      })
+      appliedReply(await mark(o, sessionId))
+      return sessionId
+    }
+    function attention(o: Oracle) {
+      const raised: { sessionId: string; title: string; body: string; ownerUserId: string }[] = []
+      o.reg.bus.on('attention.raised', (event) => {
+        raised.push(event)
+      })
+      return raised
+    }
+    const askedAt = async (o: Oracle, sessionId: SessionId) =>
+      (await o.reg.modules.sessions.sessionById(sessionId))?.concertmasterAskedAt
+    // How many asks the record counts open (POD-7705): its sidebar row's words.
+    const askCount = async (o: Oracle, sessionId: SessionId) =>
+      (await o.reg.modules.sessions.sessionById(sessionId))?.concertmasterAskCount
+
+    it('an open ask makes the session record wait for its person, until it is settled', async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      const raised = attention(o)
+      expect(await askedAt(o, sessionId)).toBeUndefined()
+
+      // A say is no ask: nothing waits, nothing is raised.
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'Looking into it.' })
+      expect(await askedAt(o, sessionId)).toBeUndefined()
+
+      const before = await head(o)
+      await agentSubmit(o, sessionId, 'concertmaster.ask', { title: 'Which database?' })
+      const ask = ((await o.reg.modules.concertmaster?.conversation(sessionId)) ?? []).find(
+        (entry) => entry.kind === 'ask',
+      )
+      const opened = await askedAt(o, sessionId)
+      expect(opened).toBe(ask?.createdAt)
+      expect(await askCount(o, sessionId)).toBe(1)
+      // The ask's own write republished the session record.
+      const after = (await changeRows(o)).filter((row) => row.seq > before)
+      expect(after.some((row) => row.entity === 'session' && row.entityId === sessionId)).toBe(true)
+      await vi.waitFor(() =>
+        expect(raised).toEqual([
+          {
+            sessionId,
+            ownerUserId: owner,
+            title: expect.stringMatching(/ needs you$/),
+            body: 'Which database?',
+          },
+        ]),
+      )
+
+      // A second ask keeps the oldest as the anchor.
+      await agentSubmit(o, sessionId, 'concertmaster.ask', {
+        kind: 'todo',
+        title: 'Rotate the key',
+      })
+      expect(await askedAt(o, sessionId)).toBe(opened)
+      expect(await askCount(o, sessionId)).toBe(2)
+
+      // Settled, by the person and by the agent: the session stops waiting.
+      appliedReply(
+        await submit(
+          o,
+          envelope(
+            'concertmaster.respond',
+            { sessionId, entryId: ask?.entryId, response: 'answered', text: 'Postgres' },
+            'mut-respond-attention',
+          ),
+        ),
+      )
+      // The to-do is still open.
+      expect(await askedAt(o, sessionId)).toEqual(expect.any(String))
+      expect(await askCount(o, sessionId)).toBe(1)
+      await agentSubmit(o, sessionId, 'concertmaster.retract', { number: 2 })
+      expect(await askedAt(o, sessionId)).toBeUndefined()
+      expect(await askCount(o, sessionId)).toBeUndefined()
+    })
+
+    it('a turn that ends with a say notifies once; an ack, or no new say, notifies nothing', async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      const raised = attention(o)
+      const at = new Date().toISOString()
+      const working: AgentRuntimeState = { phase: 'working', since: at, nativeSubagentCount: 0 }
+      const done: AgentRuntimeState = {
+        phase: 'idle',
+        since: at,
+        nativeSubagentCount: 0,
+        idle: { kind: 'done' },
+      }
+      const turnEnds = () =>
+        o.reg.bus.emit('session.stateChanged', {
+          sessionId,
+          ownerUserId: owner,
+          prev: working,
+          next: done,
+        })
+
+      await agentSubmit(o, sessionId, 'concertmaster.ack', { body: 'On it.' })
+      turnEnds()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(raised).toEqual([])
+
+      await agentSubmit(o, sessionId, 'concertmaster.say', {
+        body: 'Done: the fix is merged.\nDetails…',
+      })
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'Also: tests are green.' })
+      turnEnds()
+      await vi.waitFor(() =>
+        expect(raised).toEqual([
+          {
+            sessionId,
+            ownerUserId: owner,
+            title: expect.any(String),
+            body: 'Also: tests are green.',
+          },
+        ]),
+      )
+      // The next turn ends with no new say: nothing more.
+      turnEnds()
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(raised).toHaveLength(1)
+    })
+
+    it("reaches its person's hidden window as a notification: the ask, then the turn's say", async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      // The person's window, in the background: the in-app notice is what the
+      // client turns into a browser or desktop notification.
+      const sent: ServerMessage[] = []
+      const client = attachTestClient(o.reg.clientGateway, (message) => sent.push(message))
+      await o.reg.clientGateway.routeClientFrame(client, { type: 'presence', visible: false })
+      const notices = () =>
+        sent.filter(
+          (message) => message.type === 'attentionEvent' && message.sessionId === sessionId,
+        )
+
+      await agentSubmit(o, sessionId, 'concertmaster.ask', { title: 'Ship the sidebar today?' })
+      await vi.waitFor(() =>
+        expect(notices()).toEqual([
+          {
+            type: 'attentionEvent',
+            sessionId,
+            title: expect.stringMatching(/ needs you$/),
+            body: 'Ship the sidebar today?',
+          },
+        ]),
+      )
+
+      // A turn reported by the daemon: working, a say, then idle.
+      const state = (phase: 'working' | 'idle'): AgentRuntimeState => ({
+        phase,
+        since: new Date().toISOString(),
+        nativeSubagentCount: 0,
+        ...(phase === 'idle' ? { idle: { kind: 'done' as const } } : {}),
+      })
+      // The daemon's `sessionAgentState` machine report (POD-7682), applied as the batch path does.
+      const report = (next: AgentRuntimeState) =>
+        applySessionAgentState(o.reg, o.store.hostMachine!.id, { sessionId, state: next })
+      await report(state('working'))
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'The sidebar is merged.' })
+      await report(state('idle'))
+      await vi.waitFor(() =>
+        expect(notices().map((notice) => 'body' in notice && notice.body)).toEqual([
+          'Ship the sidebar today?',
+          'The sidebar is merged.',
+        ]),
+      )
+    })
+
+    it('raises nothing while the feature is off', async () => {
+      const o = await makeOracle()
+      await enable(o)
+      const sessionId = await owned(o)
+      await agentSubmit(o, sessionId, 'concertmaster.say', { body: 'Result.' })
+      appliedReply(
+        await submit(
+          o,
+          envelope(
+            'records.instancePreferences.edit',
+            { id: INSTANCE_PREFERENCES_ROW_ID, patch: { experimental: { concertmaster: false } } },
+            'mut-flag-off',
+          ),
+        ),
+      )
+      const raised = attention(o)
+      const at = new Date().toISOString()
+      o.reg.bus.emit('session.stateChanged', {
+        sessionId,
+        ownerUserId: owner,
+        prev: { phase: 'working', since: at, nativeSubagentCount: 0 },
+        next: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+      })
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(raised).toEqual([])
+    })
   })
 })

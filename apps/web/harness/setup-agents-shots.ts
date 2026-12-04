@@ -52,28 +52,34 @@ try {
     ...(executablePath ? { executablePath } : {}),
     args: ['--no-sandbox'],
   })
-  const shots: [state: string, theme: string, width: number][] = process.argv.includes(
-    '--machine-settings',
-  )
+  const shots: [state: string, theme: string, width: number][] = process.argv.includes('--login')
     ? [
-        ['embedded', 'light', 1440],
-        ['embedded', 'light', 390],
+        ['login-signed-in', 'light', 1280],
+        ['login-signed-in', 'dark', 390],
+        ['login-checking', 'light', 1280],
+        ['login-failed', 'light', 1280],
+        ['login-failed', 'dark', 390],
       ]
-    : [
-        ['list', 'light', 1100],
-        ['list', 'dark', 1100],
-        ['list', 'light', 390],
-        ['installing', 'light', 1100],
-        ['failed', 'light', 1100],
-        ['detail', 'light', 1100],
-        ['detail', 'dark', 390],
-        ['signin', 'light', 1100],
-        ['signin', 'dark', 390],
-        ['signin-select', 'light', 1100],
-        ['signin-select', 'light', 390],
-        ['embedded', 'light', 1280],
-        ['embedded', 'dark', 390],
-      ]
+    : process.argv.includes('--machine-settings')
+      ? [
+          ['embedded', 'light', 1440],
+          ['embedded', 'light', 390],
+        ]
+      : [
+          ['list', 'light', 1100],
+          ['list', 'dark', 1100],
+          ['list', 'light', 390],
+          ['installing', 'light', 1100],
+          ['failed', 'light', 1100],
+          ['detail', 'light', 1100],
+          ['detail', 'dark', 390],
+          ['signin', 'light', 1100],
+          ['signin', 'dark', 390],
+          ['signin-select', 'light', 1100],
+          ['signin-select', 'light', 390],
+          ['embedded', 'light', 1280],
+          ['embedded', 'dark', 390],
+        ]
   try {
     for (const [state, theme, width] of shots) {
       const page = await browser.newPage({ viewport: { width, height: 900 } })
@@ -86,6 +92,8 @@ try {
       try {
         await page.locator('[data-setup-agents]').waitFor()
         if (state.startsWith('signin')) await page.getByText('How should Codex sign in?').waitFor()
+        if (state.startsWith('login-'))
+          await page.locator(`[data-login-ending="${state.slice('login-'.length)}"]`).waitFor()
         if (selecting) {
           await page.getByRole('radio', { name: /Later/ }).click()
           await page.getByRole('button', { name: 'Use Codex' }).waitFor()

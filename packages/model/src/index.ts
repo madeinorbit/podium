@@ -95,6 +95,9 @@ export * from './entities/loop'
 // (docs/multi-user-readiness.md §3.1.1/§3.1.4) — see the file header.
 export * from './entities/machine'
 export * from './entities/machine-projection'
+// Person memory: facts about the person and the fading numbers (POD-7745).
+export * from './entities/memory-fact'
+export * from './entities/memory-fading'
 export * from './entities/message-delivery'
 export { MessageLedgerWire } from './entities/message-ledger'
 export * from './entities/message-record'

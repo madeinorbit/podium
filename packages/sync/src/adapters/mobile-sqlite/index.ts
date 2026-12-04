@@ -14,6 +14,8 @@
  * imports `node:fs`/`node:os` to build a real temp-file database, which is
  * exactly the reachability rule 12b exists to keep out of a client bundle.
  */
+
+export * from './batch'
 export * from './schema'
 export * from './sql'
 export * from './store'

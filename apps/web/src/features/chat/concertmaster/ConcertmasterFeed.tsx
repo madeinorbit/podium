@@ -7,13 +7,18 @@
  *  - what the agent chose to send (`podium concertmaster say`), as prose on the
  *    sheet at the reading measure;
  *  - what its person sent, as the same right-hand card the transcript uses;
+ *  - the agent's acknowledgement of a message (`podium concertmaster ack`), a
+ *    one-line receipt under it: it understood, and says what it will do;
  *  - the agent's asks, inline where they were asked: an open one is a card to
- *    act on, a settled one a line that keeps the question and its answer.
+ *    act on, a settled one a line that keeps the question and its answer;
+ *  - the server's receipt of each fact the agent saved about the person
+ *    (`podium memory write`), "Remembered: … · Undo" (person memory design G5).
  *
  * A message the person just sent is the chat's own pending bubble
  * ({@link PendingBubbles}) until the agent has it; then the conversation holds
- * its entry and the bubble steps aside for it. The tail is the transcript's:
- * the working mark while the agent computes, and stillness otherwise.
+ * its entry and the bubble steps aside for it. The tail is the agent's murmur
+ * ({@link ConcertmasterMurmur}): what it is doing, in plain words, beside its
+ * mark, and nothing while it is idle.
  *
  * The transcript still loads behind this view (the conversation service owns
  * that); it is not drawn. Clearing the mark shows it again.
@@ -23,14 +28,20 @@ import {
   concertmasterConversationHeld,
   concertmasterEntryIds,
   respondToConcertmasterAsk,
+  undoConcertmasterMemory,
 } from '@podium/client-graph/concertmaster'
 import { here } from '@podium/client-graph/lookup'
 import type { ConcertmasterEntryModel, SessionModel } from '@podium/client-graph/models'
 import { observer } from '@podium/client-graph/react'
 import type { SessionId } from '@podium/model/browser'
-import { concertmasterMessageIdOf, isConcertmasterResponseMessageId } from '@podium/model/browser'
+import {
+  CONCERTMASTER_MEMORY_UNDONE,
+  concertmasterMemoryOf,
+  concertmasterMessageIdOf,
+  isConcertmasterResponseMessageId,
+} from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
-import { ArrowDownToLine } from 'lucide-react'
+import { ArrowDownToLine, Brain, CheckCheck } from 'lucide-react'
 import { type JSX, memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { renderMarkdown } from '@/lib/markdown'
 import { useKnownRefPrefixesVersion } from '@/lib/use-known-ref-prefixes'
@@ -40,10 +51,10 @@ import { ItemAttachments } from '../ChatUploadThumb'
 import { OfferArtifactStrip } from '../OfferArtifactStrip'
 import { TranscriptCold } from '../TranscriptCold'
 import { PendingBubbles } from '../TranscriptFeed'
-import { TranscriptTail } from '../TranscriptTail'
 import { clockLabel, dayKey, dayLabel, fullTimeLabel } from '../transcript-time'
 import type { ChatSurface } from '../use-chat-layout'
 import { ConcertmasterAskCard, type RespondToAsk } from './ConcertmasterAskCard'
+import { ConcertmasterMurmur } from './ConcertmasterMurmur'
 
 /** Within this of the end, the feed counts as at the end and follows new entries. */
 const PINNED_SLACK_PX = 56
@@ -170,17 +181,120 @@ const UserEntry = observer(function UserEntry({
   )
 })
 
+/**
+ * The agent's receipt of a message: one quiet line, not a message of its own.
+ * It sits under the person's card it answers, so it reads as "seen, and this is
+ * what I took from it" rather than as the start of a reply.
+ */
+const AckEntry = observer(function AckEntry({
+  entry,
+}: {
+  entry: ConcertmasterEntryModel
+}): JSX.Element {
+  return (
+    <div className="transcript-row cm-ack" data-testid="concertmaster-ack">
+      <div className="transcript-body">
+        <p className="cm-ack-line">
+          <CheckCheck className="cm-ack-glyph" size={13} strokeWidth={2} aria-hidden="true" />
+          <span className="sr-only">Acknowledged: </span>
+          <span className="cm-ack-text">{entry.body}</span>
+          <Clock iso={entry.createdAt} />
+        </p>
+      </div>
+    </div>
+  )
+})
+
+/** Take back what one memory receipt recorded; resolves `false` when it was undone already. */
+export type UndoMemory = (entry: ConcertmasterEntryModel) => Promise<boolean>
+
+/**
+ * The server's receipt of a fact the agent saved (G5): one quiet line, like an
+ * ack, with Undo. Undo forgets the fact, or for a correction brings back the
+ * fact it replaced. Once undone, the line says so and the button goes.
+ * "Memory" opens the Memory screen on the fact (POD-7748).
+ */
+export const MemoryEntry = observer(function MemoryEntry({
+  entry,
+  onUndo,
+  onOpen,
+}: {
+  entry: ConcertmasterEntryModel
+  onUndo: UndoMemory
+  /** Open the Memory screen on this fact (design §10). */
+  onOpen?: (factId: string) => void
+}): JSX.Element {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const undone = entry.status === CONCERTMASTER_MEMORY_UNDONE
+  const remembered = concertmasterMemoryOf(entry.entryId)
+  const corrects = remembered?.replacedFactId != null
+  const factId = remembered?.factId
+  const undo = useCallback(() => {
+    setBusy(true)
+    setError(null)
+    onUndo(entry)
+      .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)))
+      .finally(() => setBusy(false))
+  }, [entry, onUndo])
+  return (
+    <div className="transcript-row cm-ack cm-memory" data-testid="concertmaster-memory">
+      <div className="transcript-body">
+        <p className="cm-ack-line" data-undone={undone || undefined}>
+          <Brain className="cm-ack-glyph" size={13} strokeWidth={2} aria-hidden="true" />
+          <span className="cm-ack-text">
+            {undone ? 'Undone: ' : 'Remembered: '}
+            <span className="cm-memory-fact">{entry.body}</span>
+            {corrects && !undone && <span className="cm-memory-note"> (a correction)</span>}
+          </span>
+          {!undone && (
+            <button
+              type="button"
+              data-pressable
+              className="cm-memory-undo"
+              data-testid="concertmaster-memory-undo"
+              disabled={busy}
+              onClick={undo}
+            >
+              Undo
+            </button>
+          )}
+          {!undone && factId !== undefined && onOpen !== undefined && (
+            <button
+              type="button"
+              data-pressable
+              className="cm-memory-undo"
+              data-testid="concertmaster-memory-open"
+              onClick={() => onOpen(factId)}
+            >
+              Memory
+            </button>
+          )}
+          <Clock iso={entry.createdAt} />
+        </p>
+        {error !== null && (
+          <p className="cm-memory-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+    </div>
+  )
+})
+
 /** One entry by its pool id; a row that left the pool draws nothing. */
 const Entry = observer(function Entry({
   id,
   chat,
   sessionId,
   onRespond,
+  onUndoMemory,
 }: {
   id: string
   chat: ChatSurface
   sessionId: SessionId
   onRespond: RespondToAsk
+  onUndoMemory: UndoMemory
 }): JSX.Element | null {
   const entry = here(chat.conversation.pool.model('concertmasterEntry', id))
   if (!entry) return null
@@ -192,6 +306,16 @@ const Entry = observer(function Entry({
           <ConcertmasterAskCard entry={entry} onRespond={onRespond} />
         </div>
       </div>
+    )
+  }
+  if (entry.kind === 'ack') return <AckEntry entry={entry} />
+  if (entry.kind === 'memory') {
+    return (
+      <MemoryEntry
+        entry={entry}
+        onUndo={onUndoMemory}
+        onOpen={(factId) => chat.conversation.runtime.ui.openMemory(factId)}
+      />
     )
   }
   if (entry.kind === 'user') {
@@ -300,6 +424,10 @@ export const ConcertmasterFeed = observer(function ConcertmasterFeed({
       }),
     [transport, sessionId],
   )
+  const undoMemory = useCallback<UndoMemory>(
+    (entry) => undoConcertmasterMemory(transport, { sessionId, entryId: entry.entryId }),
+    [transport, sessionId],
+  )
 
   // FOLLOW THE END WHILE THE READER IS AT IT. A reader who scrolled up to read
   // back stays where they are and gets the way down instead.
@@ -358,7 +486,13 @@ export const ConcertmasterFeed = observer(function ConcertmasterFeed({
                   <span className="transcript-daymark-label">{marks.get(id)}</span>
                 </div>
               )}
-              <Entry id={id} chat={chat} sessionId={sessionId} onRespond={respond} />
+              <Entry
+                id={id}
+                chat={chat}
+                sessionId={sessionId}
+                onRespond={respond}
+                onUndoMemory={undoMemory}
+              />
             </div>
           ))}
           <PendingBubbles
@@ -377,11 +511,7 @@ export const ConcertmasterFeed = observer(function ConcertmasterFeed({
           {/* The slot stands whether or not a tail is due, so a phase change at
               the end of a pinned feed moves no geometry (the transcript's rule). */}
           <div className="feed-tail-slot" data-testid="feed-tail-slot">
-            <TranscriptTail
-              activity={chat.view.activity}
-              since={session?.agentState?.since}
-              session={session}
-            />
+            <ConcertmasterMurmur chat={chat} sessionId={sessionId} />
           </div>
         </div>
       </div>

@@ -1808,3 +1808,97 @@ it('keeps admitted runtime identity on the gateway after the session delivery mo
   expect(h.typedAtMenu).toEqual([])
   expect(h.delivered).toEqual([])
 })
+
+describe('a driver ask id another session owns (POD-7763)', () => {
+  // The live shape: Codex numbered its asks per connection, so session A's
+  // permission '0' (2026-10-01) and session B's elicitation '0' (2026-11-30)
+  // carried the same id, and the aggregate refused B's as an identity collision.
+  const A = asSessionId('ab07c50f-0000-4000-8000-000000000001')
+  const B = asSessionId('b6e7506f-0000-4000-8000-000000000002')
+  const permission = (sessionId: SessionId) =>
+    ({
+      ev: 'asked',
+      interaction: {
+        id: '0',
+        sessionId,
+        kind: 'permission',
+        payload: { v: 1, toolName: 'Bash', canAlwaysAllow: false },
+        askedAt: '2026-10-01T00:00:00.000Z',
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    }) as const
+  const elicitation = (sessionId: SessionId) =>
+    ({
+      ev: 'asked',
+      interaction: {
+        id: '0',
+        sessionId,
+        kind: 'elicitation',
+        payload: { v: 1, message: 'Computer Use wants to continue', requestedSchema: {} },
+        askedAt: '2026-11-30T09:52:30.000Z',
+        source: 'protocol',
+        answerable: 'structured',
+      },
+    }) as const
+
+  it('records the second ask as its own interaction, under a session-scoped id', async () => {
+    const { svc, store } = harness()
+    await svc.onInteractionResolved({ sessionId: A, ev: permission(A) })
+    await expect(
+      svc.onInteractionResolved({ sessionId: B, ev: elicitation(B) }),
+    ).resolves.toBeUndefined()
+
+    expect(await store.get('0')).toMatchObject({ sessionId: A, kind: 'permission' })
+    expect(await store.get(`0@${B}`)).toMatchObject({
+      sessionId: B,
+      kind: 'elicitation',
+      status: 'asked',
+      fingerprint: `runtime:0@${B}`,
+    })
+    expect((await svc.listOpen()).map((row) => row.sessionId).sort()).toEqual([A, B].sort())
+  })
+
+  it('is safe to replay, and enriches the scoped row rather than adding another', async () => {
+    const { svc } = harness()
+    await svc.onInteractionResolved({ sessionId: A, ev: permission(A) })
+    await svc.onInteractionResolved({ sessionId: B, ev: elicitation(B) })
+    await svc.onInteractionResolved({ sessionId: B, ev: elicitation(B) })
+    expect(await svc.listOpen(B)).toHaveLength(1)
+  })
+
+  it("retires each session's own row when its driver resolves '0'", async () => {
+    const { svc } = harness()
+    await svc.onInteractionResolved({ sessionId: A, ev: permission(A) })
+    await svc.onInteractionResolved({ sessionId: B, ev: elicitation(B) })
+    await svc.onInteractionResolved({
+      sessionId: B,
+      ev: { ev: 'expired', id: '0', at: '2026-11-30T10:00:00.000Z' },
+    })
+    expect(await svc.get(`0@${B}`)).toMatchObject({ status: 'expired' })
+    expect(await svc.get('0')).toMatchObject({ sessionId: A, status: 'asked' })
+  })
+
+  it("answers the scoped row through the driver under the driver's own id", async () => {
+    const { svc, answeredThroughContract } = harness({ structured: true })
+    await svc.onInteractionResolved({ sessionId: A, ev: permission(A) })
+    await svc.onInteractionResolved({ sessionId: B, ev: permission(B) })
+    const outcome = await svc.answer({
+      id: `0@${B}`,
+      answer: { kind: 'permission', decision: 'allow-once' },
+      answeredBy: 'human',
+      principal: PRINCIPAL,
+    })
+    expect(outcome).toEqual({ ok: true })
+    expect(answeredThroughContract.map((each) => each.interactionId)).toEqual(['0'])
+  })
+
+  it('places an ask arriving on the frame path the same way', async () => {
+    const { svc, store } = harness()
+    await svc.onInteractionResolved({ sessionId: A, ev: permission(A) })
+    const { row, inserted } = await svc.ask({ interaction: { ...permission(B).interaction } })
+    expect(inserted).toBe(true)
+    expect(row).toMatchObject({ id: `0@${B}`, sessionId: B })
+    expect(await store.get('0')).toMatchObject({ sessionId: A })
+  })
+})

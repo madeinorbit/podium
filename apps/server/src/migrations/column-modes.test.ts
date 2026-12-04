@@ -50,6 +50,10 @@ const BOOLEAN_COLUMNS = [
   // effects.cancel_requested: written `true`, matched `= true`.
   'machine_commands.cancel_requested',
   'machines.podium_managed',
+  // Person memory (POD-7745): who said a fact, a pinned fact, and evidence the person gave.
+  'memory_fact_evidence.said_by_person',
+  'memory_facts.pinned',
+  'memory_facts.said_by_person',
   'messages.expects_response',
   'quota_windows.partial',
   // The daemon's last activity report: active and busy (POD-7679).

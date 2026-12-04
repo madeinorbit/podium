@@ -101,6 +101,9 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     ['deployment', model.DeploymentPreferences],
     ['daemonLink', model.DaemonLinkPolicy],
     ['credentialDefaults', model.CredentialDefaults],
+    ['concertmaster', model.ConcertmasterPreferences],
+    ['timeZone', model.PersonTimeZone],
+    ['memory', model.MemoryPreferences],
   ]
 
   it('pins EVERY composable member, not a sample', () => {
@@ -208,6 +211,9 @@ describe('the composed blob still parses exactly as before', () => {
       deployment: {},
       daemonLink: { trustedNetworks: [] },
       credentialDefaults: {},
+      concertmaster: { activityLabels: true },
+      timeZone: '',
+      memory: { enabled: true, budgetTokens: 800 },
     })
   })
 
@@ -231,6 +237,9 @@ describe('the composed blob still parses exactly as before', () => {
       'deployment',
       'daemonLink',
       'credentialDefaults',
+      'concertmaster',
+      'timeZone',
+      'memory',
     ])
     expect(Object.keys(parsed.notifications)).toEqual([
       'web',

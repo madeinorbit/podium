@@ -34,6 +34,7 @@ import { MachinesRepository } from '../store/machines'
 import { MessagesRepository } from '../store/messages'
 import { NoticesRepository } from '../store/notices'
 import { ObservationCheckpointsRepository } from '../store/observation-checkpoints'
+import { PersonMemoryRepository } from '../store/person-memory'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
@@ -85,6 +86,7 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
       checkouts: new CheckoutsRepository(q),
       notices: new NoticesRepository(q),
       concertmaster: new ConcertmasterRepository(q),
+      personMemory: new PersonMemoryRepository(q),
       settings: new SettingsRepository(q),
       // The session record's satellites and joins (POD-6764): reads only.
       observationCheckpoints: new ObservationCheckpointsRepository(q),

@@ -148,6 +148,8 @@ import { codexAppServerCapabilities } from './capabilities.js'
 import { type CodexClient, type CodexClientConfig, createCodexClient } from './client.js'
 import {
   answerAction,
+  askIdOf,
+  askScope,
   commandApprovalAsk,
   describeTurnError,
   elicitationAsk,
@@ -408,6 +410,9 @@ export interface CodexRuntimeHost {
   mintSessionId(): SessionId
   /** Injected only by tests, which point the client at an in-process server. */
   makeClient?(config: CodexClientConfig): CodexClient
+  /** Injected only by tests, which must name an ask id before the driver sees
+   *  the ask. The default is a fresh random scope per driver session. */
+  mintAskScope?(sessionId: SessionId): string
 }
 
 /** What survives a supervisor restart, as this family reports it. The
@@ -623,6 +628,9 @@ interface DriverSession {
   pendingStatus: { change: AgentStateEvent; at: string } | undefined
   /** Provider turn ids whose terminal notification has already been folded. */
   fencedTurnIds: Set<CodexTurnId>
+  /** This connection's ask-id scope (`askIdOf`, POD-7763): the app-server's
+   *  request ids restart at 0 with every process, so the bare id is no identity. */
+  askScope: string
   asks: Map<string, OpenAsk>
   /** Asks this driver saw CLOSE, so a second answer is `already-answered`
    *  rather than `unknown-interaction`. */
@@ -994,7 +1002,7 @@ export function createCodexRuntime(
         // something other than us, or cancelled because the turn ended. The
         // aggregate must see it close either way, or the session reports itself
         // blocked while it works.
-        closeAsk(session, String(note.params.requestId), iso(), 'human')
+        closeAsk(session, askIdOf(session.askScope, note.params.requestId), iso(), 'human')
         break
       }
       case 'error': {
@@ -1052,7 +1060,12 @@ export function createCodexRuntime(
     request: { id: number | string; method: string; params: unknown },
   ): void {
     const at = iso()
-    const base = { requestId: request.id, sessionId: session.sessionId, askedAt: at }
+    const base = {
+      requestId: request.id,
+      askScope: session.askScope,
+      sessionId: session.sessionId,
+      askedAt: at,
+    }
     const params = (request.params ?? {}) as Record<string, unknown>
     // WHAT THE SERVER SAID IT WOULD ACCEPT, read once and carried onto the ask.
     // Absent on requests that carry no decision list (the MCP elicitation), and
@@ -2108,11 +2121,14 @@ export function createCodexRuntime(
       async send(input: TurnInput, options: SendOptions): Promise<TurnReceipt> {
         if (options.signal?.aborted)
           return { outcome: 'refused', refusal: { reason: 'not_running' } }
-        if (
-          options.deliveryAttempt &&
-          (busy(session) || session.lease?.kind === 'human-controller')
-        ) {
-          return { outcome: 'refused', refusal: { reason: busy(session) ? 'busy' : 'lease_held' } }
+        // The daemon queue hands this driver a row only at a boundary, except a
+        // `steer` row into a running turn (POD-7707): that one goes on to
+        // `turn/steer` below, and is refused `busy` there if it cannot steer.
+        if (options.deliveryAttempt && session.lease?.kind === 'human-controller') {
+          return { outcome: 'refused', refusal: { reason: 'lease_held' } }
+        }
+        if (options.deliveryAttempt && busy(session) && options.delivery !== 'steer') {
+          return { outcome: 'refused', refusal: { reason: 'busy' } }
         }
         if (session.disposed) return refuse('not_running')
         // ORDER MATTERS AND IS NOT ARBITRARY. An open ask blocks EVERY delivery,
@@ -2195,6 +2211,9 @@ export function createCodexRuntime(
               // is what a steer with no turn to steer actually is.
             }
           }
+          // A daemon queue row never takes this driver's own queue: refused
+          // `busy`, it stays the daemon's to retry at the boundary (POD-7707).
+          if (options.deliveryAttempt) return refuse('busy', 'no open turn to steer')
           session.queue.push({ input, options })
           return {
             outcome: 'queued',
@@ -2670,7 +2689,8 @@ export function createCodexRuntime(
       undefined,
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
-      undefined,
+      // `turn/steer` puts a person's chat into the running turn (POD-7707).
+      () => true,
       // A failed turn leaves the program at rest: the next row opens a new
       // turn over the protocol (POD-7624).
       true,
@@ -2887,6 +2907,7 @@ export function createCodexRuntime(
       pendingTurnId: undefined,
       pendingStatus: undefined,
       fencedTurnIds: new Set(),
+      askScope: host.mintAskScope?.(input.sessionId) ?? askScope(),
       asks: new Map(),
       answered: new Set(),
       queue: [],

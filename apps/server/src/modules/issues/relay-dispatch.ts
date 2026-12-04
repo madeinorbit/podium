@@ -43,20 +43,23 @@ import {
   type SessionMeta,
   type WorkspaceId,
 } from '@podium/model'
-import { SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
+import { DesktopAction, SyncSubmitInput, sessionTitleRule } from '@podium/protocol'
 import { capabilityActsInOrReport, foreignPrincipalRefusal } from '../../command-principal'
 import type { getFeatureStates, isFeatureEnabled } from '../../features'
 import { type Capability, checkIssueAccess } from '../../issue-authz'
 import type { RegistryModules } from '../../relay'
 import { isGenericClaudeTitle, isTransientTitle } from '../../title-filter'
 import type { ApprovalService } from '../approvals/service'
-import { concertmasterPrime } from '../concertmaster/briefing'
 import {
   ConcertmasterRefusal,
   CONCERTMASTER_NOT_SERVED as NOT_SERVED,
 } from '../concertmaster/service'
+import { DesktopRefusal } from '../desktop/service'
 import type { LockCommandDispatcher } from '../lock/registry'
 import type { MessageGate } from '../messages/gate'
+import { memoryRelayRead } from '../person-memory/relay-reads'
+import { MemoryRefusal } from '../person-memory/service'
+import { PERSON_MEMORY_NOT_SERVED } from '../person-memory/sync-write'
 import {
   fleetViewFor,
   lifecycleEditsFor,
@@ -410,6 +413,43 @@ export function makeAgentRelayDispatch(
       if (service === undefined) throw new ConcertmasterRefusal('unauthorized', NOT_SERVED)
       return await service.list(actor, concertmasterListInput.parse(input ?? {}))
     }
+    // Person memory (POD-7746): `podium memory recall | show` read the CALLING
+    // session's person's memory (and a bot's own). Its writes are sync commands.
+    if (router === 'memory') {
+      const actor = capability.actorSessionId
+      if (!actor)
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: '`podium memory` is only callable by an agent session',
+        })
+      // The service's refusal reaches the agent in its own sentence (POD-7617).
+      const service = modules().personMemory
+      if (service === undefined) throw new MemoryRefusal('unauthorized', PERSON_MEMORY_NOT_SERVED)
+      return (
+        (await memoryRelayRead(service, modules().memoryPrompt, actor, proc, input)) ??
+        NO_SUCH_PROCEDURE
+      )
+    }
+    // A Concertmaster's desktop (POD-7526): `podium desktop …` acts on the
+    // CALLING session's desktop, never one named in the input.
+    if (router === 'desktop') {
+      if (proc !== 'act') return NO_SUCH_PROCEDURE
+      const actor = capability.actorSessionId
+      if (!actor) throw new Error('`podium desktop` is only callable by an agent session')
+      const service = modules().desktop
+      if (service === undefined) throw new Error('Desktop control is not available on this server.')
+      const parsed = DesktopAction.safeParse((input as { action?: unknown } | undefined)?.action)
+      if (!parsed.success) {
+        throw new Error(`invalid desktop action: ${parsed.error.issues[0]?.message ?? 'malformed'}`)
+      }
+      try {
+        return await service.agent(actor, parsed.data)
+      } catch (error) {
+        // The service's refusal reaches the agent in its own sentence.
+        if (error instanceof DesktopRefusal) throw new Error(error.message)
+        throw error
+      }
+    }
     if (router === 'sessions') {
       // Read toolkit tiers 1–2 (#237): status is
       // a structured snapshot (no transcript text); read is a bounded
@@ -654,11 +694,11 @@ export function makeAgentRelayDispatch(
         const titlePrime = await sessionTitlePrime(sessionsSvc, issues, actorSessionId)
         // A Concertmaster's rules (POD-7211), for a fresh or compacted context:
         // its person reads only what it sends, so it must not learn that late.
-        const concertmaster =
-          (await modules().concertmaster?.isConcertmaster(actorSessionId)) === true
-            ? concertmasterPrime()
-            : ''
-        return [String(issuePrime), workflowPrime, titlePrime, concertmaster]
+        const concertmaster = (await modules().concertmaster?.rulesFor(actorSessionId)) ?? ''
+        // The memory section (POD-7747, design G1): a harness's prompt is fixed at
+        // start, so a fresh or compacted context reads the person's facts as of now.
+        const memory = (await modules().memoryPrompt?.forSession(actorSessionId)) ?? ''
+        return [String(issuePrime), workflowPrime, titlePrime, concertmaster, memory]
           .filter(Boolean)
           .join('\n\n')
       })

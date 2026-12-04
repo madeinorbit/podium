@@ -11,6 +11,7 @@ import { MachineFailureReason } from '@/features/updates/MachineFailureReason'
 import { formatDisplayedVersion, machineVersionSkew } from '@/lib/machine-version-skew'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
 import { useServerAppVersion } from '@/lib/version-skew'
+import { MachineBrowserRow } from './machine-browser'
 import { MachineCustody } from './machine-custody'
 import { useEnableHosting } from './machine-hosting'
 import { MachineCustodianName, MachineStatus } from './machine-list'
@@ -212,6 +213,7 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
             </Button>
           )}
         </Row>
+        <MachineBrowserRow view={view} />
       </Section>
       <MachineAgentSetup machine={machine} />
       {machine.unowned !== true && !machine.revokedAt && (

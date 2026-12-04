@@ -17,9 +17,11 @@
  * (`screen-budgets.lean.test.ts`): a per-row read costs a wire instance per
  * row at any size.
  */
+
+import { memoryFactRowId } from '@podium/model/browser'
 import { expect } from 'vitest'
 import type { CollectionServer } from '../../../sync/src/conformance/collection-server'
-import { session } from '../../../sync/src/conformance/collection-server'
+import { session, WORLD_NOW } from '../../../sync/src/conformance/collection-server'
 import type { RecordedLoad } from '../../../sync/src/conformance/load-recorder'
 import { LOADING } from '../loading'
 import { closedValue, type Device, ISSUE, issueValue } from './device.test.fixture'
@@ -27,6 +29,7 @@ import {
   boardReaders,
   deckReaders,
   issuePageReaders,
+  memoryReaders,
   openScreen,
   type ScreenReaders,
   sidebarReaders,
@@ -40,6 +43,32 @@ export interface WorkspaceSize {
 
 const EPICS = 10
 
+/** The device's person (`openDevice`'s principal). */
+export const DEVICE_USER = 'u-ada'
+
+/** A log fact of `owner`'s, as the server syncs it (`MemoryFactWire`). */
+export function memoryFactValue(
+  owner: string,
+  factId: string,
+  fields: Record<string, unknown> = {},
+) {
+  const at = WORLD_NOW - 86_400_000
+  return {
+    factId,
+    ownerUserId: owner,
+    scope: 'user',
+    text: `Fact ${factId} about the person.`,
+    tier: 'log',
+    saidByPerson: false,
+    createdAt: new Date(at).toISOString(),
+    halfLifeMs: 60 * 86_400_000,
+    reinforcedAtMs: at,
+    fadesAtMs: at + 180 * 86_400_000,
+    pinned: false,
+    ...fields,
+  }
+}
+
 /**
  * A workspace: `issues` closed issues under one mission `R` (ten epics, the
  * rest under them), each with an ended session, every tenth depending on the
@@ -50,6 +79,10 @@ const EPICS = 10
  */
 export function budgetWorkspace(server: CollectionServer, size: WorkspaceSize): readonly string[] {
   server.pageRows = 50
+  // The person's memory (POD-7748): a fact per tenth issue, and another person's.
+  for (let n = 0; n < Math.max(4, size.issues / 10); n += 1)
+    for (const owner of [DEVICE_USER, 'u-other'])
+      server.put('memoryFact', memoryFactRowId(owner, `m${n}`), memoryFactValue(owner, `m${n}`))
   server.put(ISSUE, 'R', issueValue('R', { stage: 'in_progress', title: 'Mission R' }))
   for (let n = 0; n < size.open; n += 1)
     server.put(ISSUE, `W${n}`, issueValue(`W${n}`, { stage: 'in_progress' }))
@@ -108,7 +141,7 @@ function rowRelations(device: Device, ids: readonly string[]): boolean {
 }
 
 export interface BudgetCase {
-  readonly name: 'deck' | 'board' | 'sidebar' | 'issuePage'
+  readonly name: 'deck' | 'board' | 'sidebar' | 'issuePage' | 'memory'
   readonly readers: (device: Device, ids: readonly string[]) => ScreenReaders
   /** At most this many fetches, and wire instances across them, at any size. */
   readonly fetches: number
@@ -153,6 +186,13 @@ export const BUDGETS: readonly BudgetCase[] = [
     readers: (d) => issuePageReaders(d, 'T15'),
     fetches: 2,
     wire: 5,
+  },
+  {
+    // The Memory screen (POD-7748): the person's facts, one collection, history included.
+    name: 'memory',
+    readers: (d) => memoryReaders(d, DEVICE_USER),
+    fetches: 1,
+    wire: 1,
   },
 ]
 

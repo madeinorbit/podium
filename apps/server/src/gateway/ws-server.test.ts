@@ -114,16 +114,10 @@ describe('HTTP sync capability cutover', () => {
         timers: SILENT_TIMERS,
       },
     )
-    const upgrade = vi.fn(() => true)
+    const upgrade = vi.fn((_request: Request, _options: { data: { outdated?: unknown } }) => true)
     const server = { upgrade, port: 0, stop() {} }
     try {
-      for (const query of [
-        '',
-        '?v=2',
-        '?v=3',
-        `?v=${CLIENT_WIRE_VERSION}&cap=other`,
-        '?v=3&cap=sync.http.v1',
-      ]) {
+      for (const query of ['', `?v=${CLIENT_WIRE_VERSION}&cap=other`]) {
         const response = await handle.handleRequest(
           new Request(`http://localhost/client${query}`),
           server,
@@ -131,6 +125,18 @@ describe('HTTP sync capability cutover', () => {
         expect(response?.status).toBe(426)
       }
       expect(upgrade).not.toHaveBeenCalled()
+      // A build below the floor is upgraded only to be told so (POD-7841),
+      // with or without the capability: it never becomes a client.
+      for (const query of ['?v=2', '?v=3', '?v=3&cap=sync.http.v1']) {
+        expect(
+          await handle.handleRequest(new Request(`http://localhost/client${query}`), server),
+        ).toBeUndefined()
+        expect(upgrade.mock.lastCall?.[1].data.outdated).toMatchObject({
+          type: 'peerHelloRejected',
+          reason: 'unsupported-version',
+        })
+      }
+      upgrade.mockClear()
       expect(
         await handle.handleRequest(
           new Request(`http://localhost/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`),

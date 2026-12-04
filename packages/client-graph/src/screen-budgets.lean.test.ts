@@ -17,9 +17,9 @@ afterEach(() => {
 /** Thirty rows, each reading two relations: far more than any budget below, so a per-row read fails. */
 const WORKSPACE = { issues: 30, open: 4 } as const
 
-describe('the deck and the issue page open with a fixed number of fetches (POD-7602)', () => {
+describe('the deck, the issue page and the Memory screen open with a fixed number of fetches (POD-7602)', () => {
   for (const screen of BUDGETS.filter(
-    (entry) => entry.name === 'deck' || entry.name === 'issuePage',
+    (entry) => entry.name === 'deck' || entry.name === 'issuePage' || entry.name === 'memory',
   ))
     it(`${screen.name}: at most ${screen.fetches} fetches and ${screen.wire} wire instances`, async () => {
       await expectWithinBudget(screen, WORKSPACE, async (world) => {

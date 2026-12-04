@@ -277,81 +277,83 @@ describe('the box opens on the harness the sidebar chip would have', () => {
   })
 })
 
-describe('cold-start runtime driver choice', () => {
-  it('keeps the headed default with the experiment disabled', async () => {
+describe('cold-start run mode: Chat or CLI (POD-7516)', () => {
+  const terminal = { harness: 'opencode', id: 'generic-pty', family: 'terminal' } as const
+  const server = { harness: 'opencode', id: 'opencode-server', family: 'server' } as const
+  const second = { harness: 'opencode', id: 'opencode2-server', family: 'server' } as const
+  const runChip = () => screen.getByTestId('cold-start-run-mode')
+  // A pick closes the menu; reopening before it has gone is ignored.
+  const pick = async (mode: 'chat' | 'cli') => {
+    fireEvent.click(runChip())
+    fireEvent.click(await screen.findByTestId(`cold-start-run-mode-${mode}`))
+    await waitFor(() => expect(screen.queryByTestId(`cold-start-run-mode-${mode}`)).toBeNull())
+  }
+
+  it('keeps the CLI default and shows no run chip with the experiment disabled', async () => {
     state.accountId = 'native:opencode'
     state.installed = ['opencode']
-    state.runtimeDrivers = [{ harness: 'opencode', id: 'opencode-server', family: 'server' }]
+    state.runtimeDrivers = [terminal, server]
     render(<ColdStartComposer first={false} />)
     await waitFor(() => expect(chip().textContent).toContain('OpenCode'))
-    expect(screen.queryByRole('button', { name: 'Session interface' })).toBeNull()
+    expect(screen.queryByTestId('cold-start-run-mode')).toBeNull()
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ requestedDriverId: expect.anything() }),
     )
   })
 
-  it('defaults to headless when the machine reports a headless driver', async () => {
+  it('shows the chip only once the harness can run both ways, then defaults to Chat', async () => {
     feature.enabled = true
     state.accountId = 'native:opencode'
     state.installed = ['opencode']
-    state.runtimeDrivers = [{ harness: 'opencode', id: 'generic-pty', family: 'terminal' }]
+    state.runtimeDrivers = [terminal]
     render(<ColdStartComposer first={false} />)
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Session interface' }).textContent).toContain(
-        'Headed',
-      ),
-    )
-    publishDrivers([{ harness: 'opencode', id: 'opencode-server', family: 'server' }])
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Session interface' }).textContent).toContain(
-        'OpenCode 1 (headless)',
-      ),
-    )
+    await waitFor(() => expect(chip().textContent).toContain('OpenCode'))
+    expect(screen.queryByTestId('cold-start-run-mode')).toBeNull()
+    // Two headless drivers still make one Chat choice: the first one listed.
+    publishDrivers([terminal, server, second])
+    await waitFor(() => expect(runChip().textContent).toContain('Chat'))
+    expect(runChip().textContent).not.toContain('opencode')
     fireEvent.change(screen.getByLabelText('What do you want to work on?'), {
-      target: { value: 'Start a headless task' },
+      target: { value: 'Start a chat task' },
     })
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenLastCalledWith(
       expect.objectContaining({
         agentKind: 'opencode',
         requestedDriverId: 'opencode-server',
-        firstPrompt: 'Start a headless task',
+        firstPrompt: 'Start a chat task',
       }),
     )
   })
 
-  it('offers headed and headless choices, and headed sends no override', async () => {
+  it('explains both ways, marks Chat recommended, and CLI sends no override', async () => {
     feature.enabled = true
     state.accountId = 'native:opencode'
     state.installed = ['opencode']
-    state.runtimeDrivers = [
-      { harness: 'opencode', id: 'generic-pty', family: 'terminal' },
-      { harness: 'opencode', id: 'opencode-server', family: 'server' },
-    ]
+    state.runtimeDrivers = [terminal, server]
     render(<ColdStartComposer first={false} />)
 
-    await waitFor(() =>
-      expect(screen.getByRole('button', { name: 'Session interface' }).textContent).toContain(
-        'OpenCode 1 (headless)',
-      ),
+    await waitFor(() => expect(runChip().textContent).toContain('Chat'))
+    fireEvent.click(runChip())
+    const chatRow = await screen.findByTestId('cold-start-run-mode-chat')
+    expect(chatRow.textContent).toContain('Recommended')
+    expect(chatRow.textContent).toContain('Podium talks to OpenCode directly')
+    expect(screen.getByTestId('cold-start-run-mode-cli').textContent).toContain(
+      'OpenCode’s own terminal app',
     )
-    expect(screen.getByRole('button', { name: 'Session interface' }).textContent).not.toContain(
-      'contract',
-    )
-    fireEvent.click(screen.getByRole('button', { name: 'Session interface' }))
-    expect(await screen.findByRole('menuitem', { name: 'Headed' })).toBeTruthy()
-    expect(screen.getByRole('menuitem', { name: 'OpenCode 1 (headless)' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Headed' }))
+    fireEvent.click(screen.getByTestId('cold-start-run-mode-cli'))
+    await waitFor(() => expect(screen.queryByTestId('cold-start-run-mode-cli')).toBeNull())
+    expect(runChip().textContent).toContain('CLI')
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenLastCalledWith(
       expect.not.objectContaining({ requestedDriverId: expect.anything() }),
     )
     expect(store.setPanelMode).toHaveBeenLastCalledWith(asSessionId('session-new'), 'native')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Session interface' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'OpenCode 1 (headless)' }))
+    await pick('chat')
+    expect(runChip().textContent).toContain('Chat')
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenLastCalledWith(
       expect.objectContaining({ agentKind: 'opencode', requestedDriverId: 'opencode-server' }),
@@ -359,47 +361,22 @@ describe('cold-start runtime driver choice', () => {
     expect(store.setPanelMode).toHaveBeenLastCalledWith(asSessionId('session-new'), 'chat')
   })
 
-  it('refuses a selected driver that disappears from inventory', async () => {
+  it('refuses a picked Chat whose driver disappears, until CLI is picked', async () => {
     feature.enabled = true
     state.accountId = 'native:opencode'
     state.installed = ['opencode']
-    state.runtimeDrivers = [{ harness: 'opencode', id: 'opencode-server', family: 'server' }]
+    state.runtimeDrivers = [terminal, server]
     render(<ColdStartComposer first={false} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Session interface' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'OpenCode 1 (headless)' }))
-    publishDrivers([])
-    expect((await screen.findByRole('status')).textContent).toContain(
-      'This session interface is unavailable. Choose another interface to start.',
-    )
+    await screen.findByTestId('cold-start-run-mode')
+    await pick('chat')
+    publishDrivers([terminal])
+    expect((await screen.findByRole('status')).textContent).toContain('Chat is not available')
     expect((screen.getByTestId('cold-start-launch') as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).not.toHaveBeenCalled()
-  })
 
-  it('reports a vanished headless driver while a headed recovery driver remains', async () => {
-    feature.enabled = true
-    state.accountId = 'native:opencode'
-    state.installed = ['opencode']
-    const headed = { harness: 'opencode', id: 'generic-pty', family: 'terminal' } as const
-    state.runtimeDrivers = [
-      headed,
-      { harness: 'opencode', id: 'opencode-server', family: 'server' },
-    ]
-    render(<ColdStartComposer first={false} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Session interface' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'OpenCode 1 (headless)' }))
-    publishDrivers([headed])
-    expect((await screen.findByRole('status')).textContent).toContain(
-      'This session interface is unavailable. Choose another interface to start.',
-    )
-    // The remaining headed driver keeps a recovery menu beside the refusal.
-    expect(screen.getByRole('button', { name: 'Session interface' })).toBeTruthy()
-    expect((screen.getByTestId('cold-start-launch') as HTMLButtonElement).disabled).toBe(true)
-    fireEvent.click(screen.getByTestId('cold-start-launch'))
-    expect(store.spawnDraftAgent).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Session interface' }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: 'Headed' }))
-    expect(screen.queryByRole('status')).toBeNull()
+    await pick('cli')
+    await waitFor(() => expect(screen.queryByRole('status')).toBeNull())
     expect((screen.getByTestId('cold-start-launch') as HTMLButtonElement).disabled).toBe(false)
     fireEvent.click(screen.getByTestId('cold-start-launch'))
     expect(store.spawnDraftAgent).toHaveBeenCalledWith(
@@ -415,7 +392,7 @@ describe('driver override reaches the wire through the real spawn path', () => {
   // is not excess-property-checked, so a wrong field name here compiles and
   // is then silently dropped on the wire: exactly the defect this issue fixes.
   // This guard pins the second half of the chain (store arg → wire field);
-  // the component tests above pin the first half (Driver chip → store arg).
+  // the component tests above pin the first half (run chip → store arg).
   it('forwards requestedDriverId to the launch, and omits it when absent', () => {
     // POD-6408: a draft start is a session.launch effect; its input is what the
     // server's `sessions.create` code runs with.

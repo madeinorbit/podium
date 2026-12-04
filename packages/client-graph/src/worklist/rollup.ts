@@ -127,6 +127,8 @@ export function attentionGroup(
   withOffer = true,
 ): 'needsYou' | 'working' | 'idle' {
   if (withOffer && session.offer) return 'needsYou'
+  // A Concertmaster's open ask (POD-7536): a non-offer ask.
+  if (session.concertmasterAskedAt) return 'needsYou'
   const phase = stateOf(session)?.phase
   if (phase === 'needs_user' || phase === 'errored') return 'needsYou'
   if (phase === 'idle') return idleNeedsHuman(idleKindOf(session)) ? 'needsYou' : 'idle'
@@ -139,7 +141,7 @@ export function attentionGroup(
 
 /** `agentBadge(meta).tone` on an unfinished issue (`session-status.ts:154-230`). */
 function badgeTone(session: SliceSession): string | null {
-  if (session.offer) return 'attention'
+  if (session.offer || session.concertmasterAskedAt) return 'attention'
   const state = stateOf(session)
   if (state === undefined) return null
   switch (state.phase) {

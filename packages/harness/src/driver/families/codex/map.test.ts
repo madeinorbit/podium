@@ -14,6 +14,7 @@ import type { PendingInteraction } from '../../interactions.js'
 import {
   answerAction,
   askIdOf,
+  askScope,
   commandApprovalAsk,
   describeTurnError,
   PLAN_TOKEN_EXPIRED_TEXT,
@@ -265,6 +266,7 @@ describe('answers', () => {
   const ask = (offers: readonly unknown[]): PendingInteraction =>
     commandApprovalAsk({
       requestId: 0,
+      askScope: 'codex-conn',
       sessionId: 'sess',
       params: {
         threadId: 't',
@@ -276,11 +278,15 @@ describe('answers', () => {
       askedAt: AT,
     })
 
-  it('uses the JSON-RPC request id as the ask id, stringified', () => {
-    // Zero is a real id, and `String(0)` is `'0'` — the driver's namespace IS the
-    // connection's request-id space, because replying means answering that id.
-    expect(askIdOf(0)).toBe('0')
-    expect(ask(OFFERS_ACCEPT_CANCEL).id).toBe('0')
+  it('names the connection and its JSON-RPC request id in the ask id (POD-7763)', () => {
+    // Zero is a real request id. The app-server restarts its numbering with
+    // every process, so the bare `'0'` of two sessions (or two processes of one
+    // session) collided in the workspace's interaction table; the connection's
+    // scope makes each ask id its own.
+    expect(askIdOf('codex-conn', 0)).toBe('codex-conn:0')
+    expect(ask(OFFERS_ACCEPT_CANCEL).id).toBe('codex-conn:0')
+    expect(askScope()).not.toBe(askScope())
+    expect(askScope()).toMatch(/^codex-[0-9a-f-]{36}$/)
   })
 
   it('sends `accept` for an allow, when accept is on offer', () => {

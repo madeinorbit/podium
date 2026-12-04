@@ -91,6 +91,14 @@ interface SpawnPlan {
   readonly sessionOwner: UserId
   /** The credential `--credential` named (`null`: none); absent: the default. */
   readonly credentialId: CredentialId | null | undefined
+  /** The child's first turn: `--prompt`, or a teammate's briefing. */
+  readonly prompt: string
+  /** The child's curated session name: `--title`, or a teammate's name. */
+  readonly name: string | undefined
+  /** The issue whose daily budget the spawn takes (a teammate's: its creator's). */
+  readonly budgetIssueId: string
+  /** Born a Concertmaster: a teammate (POD-7720). */
+  readonly concertmaster: boolean
 }
 
 /** The direct spawn: a fixture's gate, or one with no record port. */
@@ -111,7 +119,7 @@ async function spawnOnce(
     ownerUserId: plan.sessionOwner,
     cwd,
     agentKind: harness,
-    initialPrompt: input.prompt,
+    initialPrompt: plan.prompt,
     // `issue.id` (branded), NOT the local `issueId`: that local may hold
     // UNADDRESSABLE, a DELIBERATE non-id sentinel (see packages/commands'
     // ceiling.ts). Branding it would launder the sentinel, the same mistake the
@@ -123,8 +131,9 @@ async function spawnOnce(
     ...(effort ? { effort } : {}),
     ...(input.force ? { forceUnknownModel: true } : {}),
     ...(machineId ? { machineId } : {}),
-    // CLI `--title` → curated name slot (not derived title).
-    ...(input.title ? { name: input.title } : {}),
+    // CLI `--title` (or a teammate's name) → curated name slot (not derived title).
+    ...(plan.name ? { name: plan.name } : {}),
+    ...(plan.concertmaster ? { concertmaster: true } : {}),
     ...(input.workflowRunId ? { workflowRunId: input.workflowRunId } : {}),
     ...(input.workflowStepId ? { workflowStepId: input.workflowStepId } : {}),
     ...(agentProfileId ? { agentProfileId } : {}),
@@ -200,7 +209,7 @@ async function spawnThroughRecord(
     input: {
       ...(harness ? { agentKind: harness } : {}),
       cwd,
-      initialPrompt: input.prompt,
+      initialPrompt: plan.prompt,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
       ...(input.force ? { forceUnknownModel: true } : {}),
@@ -209,7 +218,8 @@ async function spawnThroughRecord(
       spawnAgent: {
         ownerUserId: plan.sessionOwner,
         spawnedBy,
-        ...(input.title ? { name: input.title } : {}),
+        ...(plan.name ? { name: plan.name } : {}),
+        ...(plan.concertmaster ? { concertmaster: true } : {}),
         ...(input.workflowRunId ? { workflowRunId: input.workflowRunId } : {}),
         ...(input.workflowStepId ? { workflowStepId: input.workflowStepId } : {}),
         ...(agentProfileId ? { agentProfileId } : {}),
@@ -264,7 +274,7 @@ function spawnedEvent(
       spawnedBy: plan.spawnedBy,
       // budgetIssue rides the durable event so brake 2 survives restarts
       // (spawnCountFor counts it); absent on unbudgeted operator spawns.
-      ...(plan.budgeted ? { budgetIssue: plan.issueId } : {}),
+      ...(plan.budgeted ? { budgetIssue: plan.budgetIssueId } : {}),
       harness: actual.harness,
       ...(actual.model ? { model: actual.model } : {}),
       ...(actual.effort ? { effort: actual.effort } : {}),
@@ -298,7 +308,15 @@ async function planSpawn(
   if (input.issue && input.newTitle) {
     throw new MailRefusal('invalid', 'pass --issue OR --new, not both')
   }
+  // A LASTING TEAMMATE (POD-7720): a Concertmaster's, on a new issue under its
+  // own, named and briefed by the Concertmaster service, which refuses any
+  // other caller (and everything while the feature is off) before a write.
+  const teammate = input.teammate ? await teammateLaunch(ctx, input) : undefined
+  const prompt = teammate?.prompt ?? input.prompt
+  if (!prompt) throw new MailRefusal('invalid', 'spawn needs --prompt')
+  const newTitle = input.teammate?.name ?? input.newTitle
   let issueId: string
+  let scopeIssueId: string | undefined
   if (input.issue) {
     // Under the human ceiling, exactly as on the send path: an issue beyond the
     // delegating human's visibility must fail as an unknown issue, so it takes
@@ -306,7 +324,7 @@ async function planSpawn(
     const resolved = await access.resolveIssueAddress(input.issue)
     issueId = resolved.kind === 'issue' ? resolved.id : UNADDRESSABLE
     await checkIssueAccess(caller, commandAccess(issues), 'agent.spawn', 'write', issueId)
-  } else if (input.newTitle) {
+  } else if (newTitle) {
     if (!deps.createIssue) throw new Error('issue creation is not wired on this server')
     // Deliberate --new: inherit the caller's repo/parent from its own issue
     // scope when it has one (keeps the child inside the parent's subtree);
@@ -324,17 +342,25 @@ async function planSpawn(
         ? await issues.reports.getMeta(caller.capability.scope.rootId ?? '')
         : null
     const repoPath = input.repo ?? scopeIssue?.repoPath
+    if (teammate && !scopeIssue) {
+      throw new MailRefusal(
+        'invalid',
+        'a teammate is created under your own issue, and this session is on none',
+      )
+    }
     if (!repoPath) {
       throw new MailRefusal('invalid', '--new needs --repo (no issue scope to inherit a repo from)')
     }
+    scopeIssueId = scopeIssue?.id
     issueId = (
       await deps.createIssue(mailWriter(ctx, 'mail.spawnAgent'), {
         ownerUserId: callerOwner,
         createdByActor: attribution.actor,
         createdByOnBehalfOf: callerOwner,
         repoPath,
-        title: input.newTitle,
-        description: input.prompt,
+        title: newTitle,
+        description: teammate?.description ?? prompt,
+        ...(teammate ? { brief: teammate.brief } : {}),
         ...(scopeIssue ? { parentId: scopeIssue.id } : {}),
         origin: isPersonCapability(caller.capability) ? 'human' : 'agent',
       })
@@ -349,13 +375,20 @@ async function planSpawn(
   // agent (or its spawned children re-spawning) fork-bombs the host with
   // full PTY sessions. Human intent is never braked (contract: the exemption
   // attaches to a human principal, not to an admin grade).
+  //
+  // A teammate is charged to its CREATOR's issue (POD-7720): the new issue it
+  // lands on always has room, so a looping Concertmaster would otherwise make
+  // teammates without bound.
   const budgeted = !isPersonCapability(caller.capability)
-  const budget = budgeted ? await deps.messages.takeSpawnBudget(asIssueId(issueId)) : null
+  const budgetIssueId = (teammate ? scopeIssueId : undefined) ?? issueId
+  const budgetIssue =
+    budgetIssueId === issueId ? issue : await issues.reports.getMeta(budgetIssueId)
+  const budget = budgeted ? await deps.messages.takeSpawnBudget(asIssueId(budgetIssueId)) : null
   if (budget && !budget.ok) {
     const exhausted = new SpawnBudgetExhausted(
-      issueId,
+      budgetIssueId,
       caller.capability.actorSessionId ?? null,
-      `spawn budget exhausted for issue #${issue.seq} (${SPAWN_BUDGET_PER_DAY}/day, resets 00:00 UTC); ` +
+      `spawn budget exhausted for issue #${budgetIssue?.seq ?? issue.seq} (${SPAWN_BUDGET_PER_DAY}/day, resets 00:00 UTC); ` +
         'nothing was spawned. Mail a live session on the issue, or ask your coordinator or the operator',
     )
     // In a write, the trail is written after it rolled back (`rolledBack`).
@@ -522,5 +555,40 @@ async function planSpawn(
     agentProfileId,
     sessionOwner,
     credentialId,
+    prompt,
+    name: input.teammate?.name ?? input.title,
+    budgetIssueId,
+    concertmaster: teammate !== undefined,
   }
+}
+
+/**
+ * A teammate's launch (POD-7720), from the Concertmaster service: refused
+ * unless the calling session is a Concertmaster and the feature is on. The
+ * teammate gets its own issue and its name, so a spawn that names an issue or
+ * a title beside it is refused rather than half-honoured.
+ */
+async function teammateLaunch(
+  ctx: MailHandlerContext,
+  input: ContractInput<typeof spawnAgentContract>,
+): Promise<{ prompt: string; description: string; brief: string }> {
+  const teammate = input.teammate
+  if (teammate === undefined) throw new Error('teammateLaunch: no teammate')
+  if (input.issue || input.newTitle || input.title) {
+    throw new MailRefusal(
+      'invalid',
+      'a teammate gets a new issue of its own and its name as its session name: drop --issue, --new and --title',
+    )
+  }
+  const creator = ctx.caller.capability.actorSessionId
+  if (!creator) {
+    throw new MailRefusal('unauthorized', 'only a Concertmaster session can create a teammate')
+  }
+  const launch = ctx.deps.concertmasterTeammate
+  if (!launch) throw new MailRefusal('unauthorized', 'teammates are not available on this server')
+  return await launch(creator, {
+    name: teammate.name,
+    role: teammate.role,
+    ...(input.prompt ? { task: input.prompt } : {}),
+  })
 }

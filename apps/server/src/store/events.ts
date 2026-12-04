@@ -52,6 +52,7 @@ import {
   preparedFamily,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { bareColumns, throughIndex } from './index-hints'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 import type { Subscription } from './types'
 
@@ -620,6 +621,39 @@ const eventsAboveId = dialectPrepared<{ readonly guess: number }, { n: number }>
       .prepare(),
   pg: (db, t) =>
     db.select({ n: count() }).from(t.podiumEvents).where(eventsAboveIdWhere(t)).prepare(),
+})
+
+/** The event kinds that charge the per-issue daily spawn budget (brake 2). */
+export const SPAWN_BUDGET_EVENT_KINDS = ['message.spawned', 'agent.spawned'] as const
+
+/**
+ * ONE UTC DAY'S SPAWN EVENTS, READ BY KIND (POD-7764). The spawn budget used to
+ * count today's spawns with `listEventsSince(0, { kinds, limit: 5000 })`: SQLite
+ * took the (workspace_id, id) key and walked the whole log, payloads and all,
+ * to find a few dozen rows (42 s and 50 s server stalls on 2026-12-03), and the
+ * ascending limit kept the OLDEST spawns, so a long history hid today's.
+ *
+ * This reads the two spawn kinds' entries of `idx_podium_events_kind` and keeps
+ * the rows of the day's `[from, to)` ts range. Spawns are few (the budget caps
+ * them) and the log is held to the retention cap, so the kinds' entries are a
+ * few hundred at most, whatever else the log holds. SQLite is told the index:
+ * `idx_podium_events_ts` would read every event of the day, payloads and all.
+ */
+const spawnEventsOfDay = prepared((db, t) => {
+  // Bare column names: on SQLite the FROM is an INDEXED BY clause.
+  const { kind, ts, payload } = bareColumns(t.podiumEvents)
+  return db
+    .select({ kind, ts, payload })
+    .from(throughIndex(db, t.podiumEvents, 'idx_podium_events_kind'))
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        inArray(t.podiumEvents.kind, [...SPAWN_BUDGET_EVENT_KINDS]),
+        gte(t.podiumEvents.ts, param(t.podiumEvents.ts, 'from')),
+        lt(t.podiumEvents.ts, param(t.podiumEvents.ts, 'to')),
+      ),
+    )
+    .prepare()
 })
 
 const eventIdAtOrBelow = prepared((db, t) =>
@@ -1362,6 +1396,28 @@ export class EventsRepository {
     ].join('|')
     const rows = await eventsSince(this.db, shape).all(values)
     return rows.map(rowToEvent)
+  }
+
+  /**
+   * The spawn events ({@link SPAWN_BUDGET_EVENT_KINDS}) of one UTC day
+   * (`YYYY-MM-DD`), every one of them, read by kind (see {@link spawnEventsOfDay}).
+   * Serves the spawn budget's count after a restart or at a day's first spawn.
+   */
+  async listSpawnEventsOfDay(
+    day: string,
+  ): Promise<{ kind: string; ts: string; payload: unknown }[]> {
+    const start = Date.parse(`${day}T00:00:00.000Z`)
+    if (!Number.isFinite(start)) throw new RangeError(`not a UTC day: ${day}`)
+    // ts is an ISO-8601 string, so the day is the range [day, next day).
+    const to = new Date(start + 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
+    const rows = await spawnEventsOfDay(this.db).all({ from: day, to })
+    return rows.map((r) => {
+      let payload: unknown = {}
+      try {
+        payload = JSON.parse(r.payload)
+      } catch {}
+      return { kind: r.kind, ts: r.ts, payload }
+    })
   }
 
   /**

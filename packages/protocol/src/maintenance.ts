@@ -44,6 +44,11 @@ import { z } from 'zod'
 // left the server's boot path for the janitor, so a v6 janitor facing a v7
 // server would leave `applied_mutations` unpruned; the handshake refuses it.
 // The planners also read `idx_maintenance_commands_applied_at` (same migration).
+// NOT bumped for POD-7765's `projector-lag` kind: the janitor is a worker thread of
+// the server it serves (POD-2505, PDM-27; no janitor process or unit is started any
+// more), so a janitor that sends the kind always talks to a server that parses it.
+// The v4 bump guarded a janitor of one release against a server of another, which
+// can no longer meet.
 export const MAINTENANCE_PROTOCOL_VERSION = 7
 export const MAINTENANCE_SCHEMA_VERSION = 'maintenance-v7'
 export const MESSAGE_WAIT_TTL_MS = 7 * 24 * 60 * 60_000
@@ -78,6 +83,34 @@ export const APPLIED_MUTATION_PRUNE_BATCH_ROWS = 100
  * nobody is waiting for, into a session nobody has resumed in two weeks.
  */
 export const QUEUED_MESSAGE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000
+
+/**
+ * WHEN A PROJECTOR COUNTS AS LAGGING (POD-7765).
+ *
+ * `runtime.board.v1` sat on one event from 2026-11-30 to 2026-12-03. Retention
+ * is fenced on its cursor, so the event log grew to 15 times its cap and every
+ * scan of it slowed the server, and the only sign was a repeated warn line. The
+ * janitor now compares each projector's cursor with the event log every
+ * {@link PROJECTOR_LAG_CHECK_EVERY_MS}. A projector is lagging when runtime
+ * events it has not applied were waiting at two checks in a row and either the
+ * oldest of them has waited {@link PROJECTOR_LAG_MAX_MS} or there are
+ * {@link PROJECTOR_LAG_MAX_ROWS} of them or more. An idle workspace leaves the
+ * cursor still with nothing waiting: that is not lag.
+ *
+ * The oldest event's wait runs from the later of its own time and the cursor's
+ * last move. Its own time alone would overstate it for a historical transcript
+ * replay, which appends old timestamps under new ids; the cursor's last move
+ * alone would call an idle workspace's first new event long overdue.
+ */
+export const PROJECTOR_LAG_CHECK_EVERY_MS = 5 * 60_000
+/** The oldest unprojected runtime event waiting this long is a stall. */
+export const PROJECTOR_LAG_MAX_MS = 15 * 60_000
+/**
+ * This many unprojected runtime events is lagging even while the cursor moves.
+ * The janitor counts at most one more than this (a capped index walk), never
+ * the whole backlog: the 2026-12-03 stall was about 680,000 rows behind.
+ */
+export const PROJECTOR_LAG_MAX_ROWS = 10_000
 
 const VersionClaim = {
   protocolVersion: z.number().int().positive(),
@@ -346,6 +379,31 @@ export const ConnectScanObservation = z.object({
 })
 export type ConnectScanObservation = z.infer<typeof ConnectScanObservation>
 
+/**
+ * One projector's position against the event log (POD-7765), sent when the
+ * janitor's verdict on it changes. `lagging` opens a notice for the
+ * workspace's admins; `caught-up` resolves it. The server re-reads the cursor:
+ * a `lagging` observation of a cursor that has since moved is stale.
+ */
+export const ProjectorLagObservation = z.object({
+  projector: z.string().min(1).max(128),
+  state: z.enum(['lagging', 'caught-up']),
+  /** The cursor as observed. */
+  lastEventId: z.number().int().nonnegative(),
+  cursorUpdatedAt: z.string().datetime(),
+  /** The oldest runtime event the projector has not applied, null with none. */
+  pendingEventId: z.number().int().positive().nullable(),
+  /** Since when it has waited: the later of its own time and the cursor's last move. */
+  pendingSince: z.string().datetime().nullable(),
+  /** Unprojected runtime events, counted up to {@link PROJECTOR_LAG_MAX_ROWS} + 1. */
+  unprojectedRows: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(PROJECTOR_LAG_MAX_ROWS + 1),
+})
+export type ProjectorLagObservation = z.infer<typeof ProjectorLagObservation>
+
 const MessageExpiryCommand = z.object({
   ...VersionClaim,
   jobKind: z.literal('message-expiry'),
@@ -442,6 +500,14 @@ const WorktreeGcCommand = z.object({
   observed: WorktreeGcObservation,
 })
 
+const ProjectorLagCommand = z.object({
+  ...VersionClaim,
+  jobKind: z.literal('projector-lag'),
+  runKey: z.string().min(1).max(1024),
+  fencingToken: z.number().int().positive(),
+  observed: ProjectorLagObservation,
+})
+
 export const MaintenanceCommand = z.discriminatedUnion('jobKind', [
   MessageExpiryCommand,
   EventLogPruneCommand,
@@ -455,6 +521,7 @@ export const MaintenanceCommand = z.discriminatedUnion('jobKind', [
   StewardPollCommand,
   ConnectScanCommand,
   WorktreeGcCommand,
+  ProjectorLagCommand,
 ])
 export type MaintenanceCommand = z.infer<typeof MaintenanceCommand>
 
@@ -471,6 +538,7 @@ export const MaintenanceJobKind = z.enum([
   'steward-poll',
   'connect-scan',
   'worktree-gc',
+  'projector-lag',
 ])
 export type MaintenanceJobKind = z.infer<typeof MaintenanceJobKind>
 
@@ -636,4 +704,19 @@ export function stewardPollRunKey(observed: StewardPollObservation): string {
 
 export function connectScanRunKey(observed: ConnectScanObservation): string {
   return ['connect-scan', encode(observed.machineId), encode(observed.lastSeenAt)].join('/')
+}
+
+/**
+ * One verdict on one projector position. The pending event is in the key, so a
+ * projector that catches up and later stalls on the same cursor raises a new
+ * notice; the same stall seen again (a janitor restart) is already applied.
+ */
+export function projectorLagRunKey(observed: ProjectorLagObservation): string {
+  return [
+    'projector-lag',
+    encode(observed.projector),
+    observed.state,
+    String(observed.lastEventId),
+    String(observed.pendingEventId ?? 'none'),
+  ].join('/')
 }

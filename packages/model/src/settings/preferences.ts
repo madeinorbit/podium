@@ -156,6 +156,47 @@ export const AutoContinuePreferences = z.object({
 export type AutoContinuePreferences = z.infer<typeof AutoContinuePreferences>
 
 /**
+ * A PERSON'S TIME ZONE (POD-7719): an IANA name ("Europe/Berlin"), recorded by
+ * the web client from the browser, never typed. Empty: no client has reported
+ * one yet. It reaches an agent's instructions, so it admits only the
+ * characters a zone name uses.
+ */
+export const PersonTimeZone = z
+  .string()
+  .max(64)
+  .regex(/^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)?$/, 'not an IANA time zone name')
+export type PersonTimeZone = z.infer<typeof PersonTimeZone>
+
+/**
+ * A PERSON'S MEMORY (POD-7746, person memory design §7.1, §8.3, D4).
+ *
+ * `enabled`: the one switch that turns memory off for the person. Off, no
+ * memory goes into an agent's prompt and `podium memory write` is refused.
+ * `budgetTokens`: the size of the memory section in the prompt, 300 to 1,500
+ * tokens (about four characters a token); the profile's budget is the same.
+ * Both are changed on the Memory screen.
+ */
+export const MemoryPreferences = z.object({
+  enabled: z.boolean().default(true),
+  budgetTokens: z.number().int().min(300).max(1_500).default(800),
+})
+export type MemoryPreferences = z.infer<typeof MemoryPreferences>
+
+/**
+ * A Concertmaster's chat, as its person wants it (POD-7528).
+ *
+ * `activityLabels`: the murmur at the end of the chat may use short labels the
+ * person's background model writes for what the agent is doing, in place of
+ * the fixed phrases. On by default; it only takes effect when a background
+ * model is chosen, and each label spends that model's credential, so it is the
+ * person's own choice.
+ */
+export const ConcertmasterPreferences = z.object({
+  activityLabels: z.boolean().default(true),
+})
+export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
+
+/**
  * WHERE A NOTIFICATION GOES — routing, not secrets (ADR 9 D8 S4).
  *
  * `telegramChatId` is on this side deliberately and the matrix records the
@@ -181,6 +222,8 @@ export const NoticePushPreferences = z.object({
   credentialShared: z.boolean().default(false),
   /** Updates of a Podium-installed harness failing for three days, a rebuilt install ledger. */
   harnessInstalls: z.boolean().default(true),
+  /** The server's own health needs an admin: a runtime projection stopped (POD-7765). */
+  serverHealth: z.boolean().default(true),
 })
 export type NoticePushPreferences = z.infer<typeof NoticePushPreferences>
 
@@ -224,6 +267,12 @@ export const PersonalPreferences = PerUserSingletonKey.extend({
    *  management §9 "Choosing for a session"). A harness absent here falls back
    *  to no credential: its own login on the machine. */
   credentialDefaults: CredentialDefaults.default({}),
+  /** A Concertmaster's chat (POD-7528). */
+  concertmaster: ConcertmasterPreferences.default({}),
+  /** The person's time zone (POD-7719), as their browser last reported it. */
+  timeZone: PersonTimeZone.default(''),
+  /** The person's memory: the on/off switch and the section's budget (POD-7746). */
+  memory: MemoryPreferences.default({}),
 })
 export type PersonalPreferences = z.infer<typeof PersonalPreferences>
 

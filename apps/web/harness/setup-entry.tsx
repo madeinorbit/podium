@@ -3,6 +3,8 @@
  *
  * `bunx vite --config vite.setup.config.ts` in apps/web, then open
  * `/setup-harness.html#agent` (no harnesses), `?scene=installed#agent`, or `#first-task`.
+ * Use `?theme=light#welcome` for the first screen, or any activation route as
+ * the hash to inspect another step. The default theme remains dark.
  * Capture the agent layouts with `bun apps/web/harness/setup-shots.ts` from the repo root.
  *
  * The new-VPS step is here too (POD-1288), one hash per answer the channel query
@@ -20,6 +22,7 @@
 import { useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Trpc } from '@/app/trpc'
+import { readActivationState } from '@/features/setup/activation-route'
 import { FirstTaskActivation } from '@/features/setup/FirstTaskActivation'
 import { OnboardingWizard } from '@/features/setup/OnboardingWizard'
 import type { ShellRestart } from '@/features/setup/restart-shell'
@@ -30,8 +33,30 @@ import '@/index.css'
 import '@/styles.css'
 
 document.documentElement.setAttribute('data-theme', 'podium')
-document.documentElement.classList.add('dark')
+document.documentElement.classList.toggle(
+  'dark',
+  new URLSearchParams(location.search).get('theme') !== 'light',
+)
 const hash = window.location.hash.slice(1)
+
+function WizardPreview() {
+  const [route, setRoute] = useState(
+    hash === 'connected'
+      ? ('server-connected' as const)
+      : readActivationState(`?activation=${hash}`).route,
+  )
+  return (
+    <OnboardingWizard
+      route={route}
+      onRouteChange={setRoute}
+      onComplete={() => {}}
+      onConnectionConfigured={onConfigured}
+      onEnterVps={async () => setRoute('vps-intro')}
+      trpc={vpsTrpc()}
+      vps={vps}
+    />
+  )
+}
 
 function FirstTaskPreview() {
   const [route, setRoute] = useState<'agent' | 'first-task'>(
@@ -95,25 +120,17 @@ if (root) {
       })) as typeof fetch
   }
   createRoot(root).render(
-    hash === 'connected' ? (
-      <OnboardingWizard
-        route="server-connected"
-        onRouteChange={() => {}}
-        onComplete={() => {}}
-        onConnectionConfigured={onConfigured}
-        onEnterVps={async () => {}}
-        trpc={vpsTrpc()}
-        vps={vps}
-      />
-    ) : hash.startsWith('vps') ? (
+    hash.startsWith('vps') && hash !== 'vps-choice' ? (
       <VpsFirstActivation
         trpc={vpsTrpc()}
         vps={vps}
         onRouteChange={() => {}}
         onConfigured={onConfigured}
       />
-    ) : (
+    ) : hash === '' || hash === 'agent' || hash === 'first-task' ? (
       <FirstTaskPreview />
+    ) : (
+      <WizardPreview />
     ),
   )
 }

@@ -100,6 +100,7 @@ export type ModelSchemaName =
   | 'SuperagentThreadWire'
   | 'NoticeWire'
   | 'ConcertmasterEntryWire'
+  | 'MemoryFactWire'
   | 'AgentProfileWire'
   | 'WorkflowWire'
   | 'WorkflowRevisionWire'
@@ -180,7 +181,7 @@ export interface FieldSpec {
 // Relations
 // ---------------------------------------------------------------------------
 
-export type EntityName = 'issueBrief' | 'issueDescription' | 'issuePanelTodo' | 'issuePanelArtifact' | 'issuePanelDeferred' | 'issuePanelState' | 'credential' | 'member' | 'device' | 'repository' | 'issue' | 'session' | 'worktree' | 'repo' | 'machine' | 'automation' | 'automationRun' | 'messageRecord' | 'pendingInteraction' | 'effect' | 'pin' | 'userLayout' | 'tabOrder' | 'userPreferences' | 'userReadPosition' | 'superagentThread' | 'inboxNotice' | 'concertmasterEntry' | 'agentProfile' | 'workflow' | 'workflowRevision' | 'workflowBinding' | 'workflowRun' | 'subscription' | 'instancePreferences'
+export type EntityName = 'issueBrief' | 'issueDescription' | 'issuePanelTodo' | 'issuePanelArtifact' | 'issuePanelDeferred' | 'issuePanelState' | 'credential' | 'member' | 'device' | 'repository' | 'issue' | 'session' | 'worktree' | 'repo' | 'machine' | 'automation' | 'automationRun' | 'messageRecord' | 'pendingInteraction' | 'effect' | 'pin' | 'userLayout' | 'tabOrder' | 'userPreferences' | 'userReadPosition' | 'superagentThread' | 'inboxNotice' | 'concertmasterEntry' | 'memoryFact' | 'agentProfile' | 'workflow' | 'workflowRevision' | 'workflowBinding' | 'workflowRun' | 'subscription' | 'instancePreferences'
 
 /**
  * Four kinds, and no more.
@@ -806,6 +807,8 @@ const DECLARED = defineSchema({
       harnessHandoff: { type: 'boolean', optional: true, source: meta(), note: 'Manifest capability used by the task menu handoff relation.' },
       headless: { type: 'boolean', optional: true, source: meta(), note: 'Structural membership filter on both session relations.' },
       concertmaster: { type: 'boolean', optional: true, source: meta(), note: 'The Concertmaster mark (POD-7211): with the feature on, its pane shows the curated chat.' },
+      concertmasterAskedAt: { type: 'isoDate', optional: true, source: meta(), note: "When a Concertmaster's oldest open ask was opened (POD-7536): the session waits for its person, like a standing offer, and this anchors the wait. The model answers it only while the `concertmaster` feature is on." },
+      concertmasterAskCount: { type: 'number', optional: true, source: meta(), note: "How many of a Concertmaster's asks are open (POD-7705): its sidebar row says \"2 things need you\". The model answers it only while the `concertmaster` feature is on." },
       status: { type: 'string', optional: true, nullable: true, source: meta() },
       archived: { type: 'boolean', optional: true, source: meta(), note: 'Read-side filter (L1b), NOT a membership filter: the unread rollup must see the same seats (arms/hand/indexes.ts:26).' },
       lastActiveAt: { type: 'isoDate', source: meta() },
@@ -1255,6 +1258,35 @@ const DECLARED = defineSchema({
       answer: { type: 'string', note: '`ask`: what it was settled with.' },
       settledAt: { type: 'isoDate', note: '`ask`: when it was settled.' },
       settledBy: { type: 'string', note: '`ask`: `user` or `agent`.' },
+    },
+  ),
+  /**
+   * MY FACTS IN PERSON MEMORY (POD-7745, person memory design §9.2): one row per
+   * fact, keyed by its feed id (`memoryFactRowId`, which names its owner), mine
+   * alone. Held while the Memory screen or a receipt reads them (the
+   * `memoryFact.ofOwner` collection); never in the always-loaded set.
+   */
+  memoryFact: perUser(
+    'MemoryFactWire',
+    'replica:memoryFacts',
+    'One fact an agent learned about me: in my shared memory or one bot’s own.',
+    {
+      factId: { type: 'id', note: 'Its own id, `m…`: what forget, --replaces and the prompt name it by.' },
+      ownerUserId: { type: 'id', note: 'Its person: always the principal.' },
+      scope: { type: 'string', note: '`user` (my shared memory) or `agent` (one bot’s own).' },
+      botId: { type: 'id', note: '`agent`: the bot’s session.' },
+      text: { type: 'string', note: 'One self-contained sentence.' },
+      tier: { type: 'string', note: '`profile`, `log` or `note`.' },
+      saidByPerson: { type: 'boolean', note: 'I said it; otherwise an agent inferred it.' },
+      learnedBySessionId: { type: 'id', note: 'The session that learned it.' },
+      learnedByName: { type: 'string', note: 'That session’s or bot’s name.' },
+      createdAt: { type: 'isoDate', note: 'When it was first written.' },
+      halfLifeMs: { type: 'number', note: 'Its half-life; absent on a profile fact, which never fades.' },
+      reinforcedAtMs: { type: 'number', note: 'When it was last written (epoch ms): retention counts from here.' },
+      fadesAtMs: { type: 'number', note: 'When it fades (epoch ms); absent on a profile fact.' },
+      replacedBy: { type: 'id', note: 'History: the fact that corrected it.' },
+      validUntil: { type: 'isoDate', note: 'History: when it was corrected.' },
+      pinned: { type: 'boolean', note: 'I put it in the profile from the Memory screen.' },
     },
   ),
   /**

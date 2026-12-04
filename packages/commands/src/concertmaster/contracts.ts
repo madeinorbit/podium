@@ -5,7 +5,8 @@
  * (the synced record `concertmasterEntry`). Three parties write it:
  *
  *  - THE AGENT, from inside its own session, through the relay only:
- *    `say` (a message to its person), `ask` (something it needs from them),
+ *    `say` (a message to its person), `ack` (its one-line receipt of a message
+ *    from the person, sent first thing), `ask` (something it needs from them),
  *    `update`, `resolve` (the person answered in the chat's text) and `retract`
  *    (no longer relevant). The target is always the calling session, taken from
  *    the capability and never from the input.
@@ -31,6 +32,9 @@ export const concertmasterSayInput = z.object({
   body: z.unknown(),
   artifacts: z.unknown().optional(),
 })
+
+/** `ack`: one line saying what the agent understood and will do. */
+export const concertmasterAckInput = z.object({ body: z.unknown() })
 
 /** `ask`: a question, a decision or a to-do for the person. */
 export const concertmasterAskInput = z.object({
@@ -110,6 +114,10 @@ const personWrite = <In extends z.ZodTypeAny>(input: In, summary: string): Comma
 
 export const concertmasterCommands = defineCommands('concertmaster', {
   say: agentWrite(concertmasterSayInput, "Send a message to the calling session's person."),
+  ack: agentWrite(
+    concertmasterAckInput,
+    'Acknowledge a message from the person in one line, first thing.',
+  ),
   ask: agentWrite(concertmasterAskInput, 'Open an ask for the person.'),
   update: agentWrite(concertmasterUpdateInput, "Rewrite an open ask's words."),
   resolve: agentWrite(concertmasterResolveInput, 'Settle an ask the person answered in the chat.'),
@@ -117,12 +125,13 @@ export const concertmasterCommands = defineCommands('concertmaster', {
   assign: personWrite(concertmasterAssignInput, 'Mark a session as a Concertmaster, or clear it.'),
   respond: personWrite(concertmasterRespondInput, 'Answer, complete or dismiss an open ask.'),
 } satisfies Record<
-  'say' | 'ask' | 'update' | 'resolve' | 'retract' | 'assign' | 'respond',
+  'say' | 'ack' | 'ask' | 'update' | 'resolve' | 'retract' | 'assign' | 'respond',
   CommandDef
 >)
 
 export const CONCERTMASTER_SYNC_COMMANDS = [
   'concertmaster.say',
+  'concertmaster.ack',
   'concertmaster.ask',
   'concertmaster.update',
   'concertmaster.resolve',

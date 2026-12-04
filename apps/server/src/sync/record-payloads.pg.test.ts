@@ -56,6 +56,7 @@ import { MachinesRepository } from '../store/machines'
 import { MessagesRepository } from '../store/messages'
 import { NoticesRepository } from '../store/notices'
 import { ObservationCheckpointsRepository } from '../store/observation-checkpoints'
+import { PersonMemoryRepository } from '../store/person-memory'
 import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
@@ -273,6 +274,7 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     checkouts: new CheckoutsRepository(queries),
     // The Concertmaster's conversation entries are a record kind (a1277c5057).
     concertmaster: new ConcertmasterRepository(queries),
+    personMemory: new PersonMemoryRepository(queries),
     settings: new SettingsRepository(queries),
     machines,
     grants,

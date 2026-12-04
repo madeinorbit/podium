@@ -39,6 +39,11 @@ import type {
   CredentialExportResultMessage,
   CredentialInstallResultMessage,
   CredentialRemoveResultMessage,
+  DesktopAction,
+  DesktopActionResult,
+  DesktopBrowserSummary,
+  DesktopHomeResultMessage,
+  DesktopResultMessage,
   DevArtifactProbeResultMessage,
   DirListResultMessage,
   DirOp,
@@ -77,6 +82,8 @@ import type {
   WorkspaceImportResultMessage,
 } from '@podium/protocol'
 import {
+  CAP_DESKTOP_HOME_V1,
+  CAP_DESKTOP_V1,
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
   CAP_REPO_ROOT_CHECK,
@@ -329,6 +336,12 @@ const FILE_READ = daemonRequestKind<Payload<FileReadResultMessage>>('fr')
 const FILE_ASSET = daemonRequestKind<Payload<FileAssetResultMessage>>('fa')
 const FILE_WRITE = daemonRequestKind<Payload<FileWriteResultMessage>>('fw')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
+const DESKTOP = daemonRequestKind<Payload<DesktopResultMessage>>('dk')
+/** Starting Xvfb waits up to 10 s; typing a long text takes a few. Under the relay's 30 s. */
+const DESKTOP_TIMEOUT_MS = 25_000
+const DESKTOP_HOME = daemonRequestKind<Payload<DesktopHomeResultMessage>>('dh')
+/** Clear quits the person's browsers normally first (up to a few seconds each). */
+const DESKTOP_HOME_TIMEOUT_MS = 60_000
 const HANDOFF_EXPORT = daemonRequestKind<Payload<HandoffExportResultMessage>>('he')
 const HANDOFF_READ = daemonRequestKind<Payload<HandoffChunkReadResultMessage>>('hr')
 const HANDOFF_WRITE = daemonRequestKind<Payload<HandoffImportChunkResultMessage>>('hw')
@@ -548,6 +561,10 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(HARNESS_REMOVE, msg.requestId, machineId, payloadOf(msg)),
   harnessCancelInstallResult: (broker, machineId, msg) =>
     void broker.settle(HARNESS_CANCELINSTALL, msg.requestId, machineId, payloadOf(msg)),
+  desktopResult: (broker, machineId, msg) =>
+    void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
+  desktopHomeResult: (broker, machineId, msg) =>
+    void broker.settle(DESKTOP_HOME, msg.requestId, machineId, payloadOf(msg)),
   harnessHomeInfoResult: (broker, machineId, msg) =>
     void broker.settle(HARNESS_HOMEINFO, msg.requestId, machineId, payloadOf(msg)),
   harnessHomeRemoveResult: (broker, machineId, msg) =>
@@ -2247,6 +2264,76 @@ export class DaemonRpcService {
       perf.record('phase', 'transcriptRead.items', projected.items.length, DEPLOYMENT)
     }
     return projected
+  }
+
+  /**
+   * One action on a Concertmaster's desktop (POD-7526), on the session's own
+   * machine. The caller has decided who may send it and found the live
+   * session; this only routes.
+   */
+  async desktop(
+    session: { sessionId: SessionId; machineId: MachineId; cwd?: string; person?: string },
+    action: DesktopAction,
+  ): Promise<DesktopActionResult> {
+    const sessionId = session.sessionId
+    const machineId = session.machineId
+    if (!this.deps.hasDaemon(machineId)) {
+      return {
+        ok: false,
+        error: "The session's machine is offline.",
+        desktop: { state: 'unavailable', reason: "The session's machine is offline." },
+      }
+    }
+    if (!this.deps.daemonSupports?.(machineId, CAP_DESKTOP_V1)) {
+      const reason = 'Update Podium on this machine to use a desktop.'
+      return { ok: false, error: reason, desktop: { state: 'unavailable', reason } }
+    }
+    return await this.request(
+      DESKTOP,
+      DESKTOP_TIMEOUT_MS,
+      () => ({
+        ok: false,
+        error: 'The machine did not answer in time.',
+        desktop: { state: 'failed', reason: 'The machine did not answer in time.' },
+      }),
+      (requestId) => ({
+        type: 'desktopRequest',
+        requestId,
+        sessionId,
+        ...(session.cwd ? { cwd: session.cwd } : {}),
+        ...(session.person && this.deps.daemonSupports?.(machineId, CAP_DESKTOP_HOME_V1)
+          ? { person: session.person }
+          : {}),
+        action,
+      }),
+      machineId,
+    )
+  }
+
+  /**
+   * A person's browser sign-ins on a machine (POD-7732): the summary, or Clear
+   * sign-ins. The caller has decided that `person` is the caller's own key;
+   * this only routes. Never throws: an offline or older machine is a state.
+   */
+  async desktopHome(
+    machineId: MachineId,
+    person: string,
+    op: 'summary' | 'clear',
+  ): Promise<DesktopBrowserSummary> {
+    if (!this.deps.hasDaemon(machineId)) return { state: 'offline' }
+    if (!this.deps.daemonSupports?.(machineId, CAP_DESKTOP_HOME_V1)) return { state: 'unsupported' }
+    const answer = await this.request(
+      DESKTOP_HOME,
+      DESKTOP_HOME_TIMEOUT_MS,
+      () => ({ ok: false, state: 'ready' as const, error: 'The machine did not answer in time.' }),
+      (requestId) => ({ type: 'desktopHomeRequest', requestId, person, op }),
+      machineId,
+    )
+    return {
+      state: answer.state,
+      ...(answer.signedInSites !== undefined ? { signedInSites: answer.signedInSites } : {}),
+      ...(answer.error ? { error: answer.error } : {}),
+    }
   }
 
   /**

@@ -41,6 +41,7 @@ import { open, rename, rm } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import { fsyncPathAsync } from '@podium/runtime/fsync'
+import { streamLiveFile } from './live-file-child'
 
 const log = createLogger('server:migrations')
 
@@ -185,13 +186,17 @@ export async function writeBackupSeed(
 /**
  * Stream `from` into a new file at `to`, fsynced. Stops early when the budget expires
  * (the prefix is kept and flushed) or the disk runs short (the caller removes it).
+ *
+ * `from` is the LIVE database, so a child process reads it (`live-file-child.ts`,
+ * POD-7865): closing a descriptor of it here would release the SHARED lock SQLite
+ * holds on it for this server, which keeps serving after the seed.
  */
 async function copyWithin(
   from: string,
   to: string,
   checks: { expired: () => boolean; roomFor: (copied: number) => boolean },
 ): Promise<{ bytes: number; stopped?: 'budget' | 'disk' }> {
-  const source = await open(from, 'r')
+  const source = streamLiveFile(from)
   try {
     const target = await open(to, 'wx')
     try {
@@ -203,7 +208,7 @@ async function copyWithin(
           stopped = 'budget'
           break
         }
-        const { bytesRead } = await source.read(buffer, 0, buffer.length, position)
+        const bytesRead = await source.read(buffer)
         if (bytesRead === 0) break
         let written = 0
         while (written < bytesRead) {

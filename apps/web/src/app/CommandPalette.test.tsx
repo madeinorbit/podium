@@ -306,7 +306,7 @@ describe('settings page commands', () => {
     const entries = screen
       .getAllByRole('option')
       .filter((entry) => entry.textContent?.includes('Settings ·'))
-    expect(entries).toHaveLength(13)
+    expect(entries).toHaveLength(14)
     expect(entries.map((entry) => entry.textContent).join(' ')).toContain('Credentials')
     expect(entries.map((entry) => entry.textContent).join(' ')).toContain('Audit log')
     fireEvent.click(entries.find((entry) => entry.textContent?.includes('Agents'))!)
@@ -319,9 +319,9 @@ describe('settings page commands', () => {
     const entries = screen
       .getAllByRole('option')
       .filter((entry) => entry.textContent?.includes('Settings ·'))
-    expect(entries).toHaveLength(9)
+    expect(entries).toHaveLength(10)
     const labels = entries.map((entry) => entry.textContent).join(' ')
-    for (const label of ['Machines', 'Projects', 'Members', 'Updates'])
+    for (const label of ['Memory', 'Machines', 'Projects', 'Members', 'Updates'])
       expect(labels).toContain(label)
     for (const label of ['Access', 'Audit log', 'Privacy', 'Labs'])
       expect(labels).not.toContain(`Settings · ${label}`)

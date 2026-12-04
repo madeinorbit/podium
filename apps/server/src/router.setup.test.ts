@@ -123,6 +123,7 @@ async function caller() {
 async function activationHarness(opts: {
   readiness: () => ServerReadiness
   requestCoordinatorRestart?: () => void | Promise<void>
+  handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
 }) {
   const store = await openTestStore(':memory:', readOrCreateLocalMachineId())
   const registry = await SessionRegistry.create(store, undefined, {
@@ -147,6 +148,7 @@ async function activationHarness(opts: {
     ...(opts.requestCoordinatorRestart
       ? { requestCoordinatorRestart: opts.requestCoordinatorRestart }
       : {}),
+    ...(opts.handOffActivation ? { handOffActivation: opts.handOffActivation } : {}),
   })
 }
 
@@ -215,6 +217,51 @@ describe('setup tRPC', () => {
       firstAdminMemberId(),
     )
     expect(loadSupervisorState(dir).enrolledPublicKey).toBeTruthy()
+  })
+
+  /**
+   * "SKIP FOR NOW" IS A FINISHED SETUP OF THIS MACHINE (POD-7924). The browser's
+   * skip calls `setup.connect({ mode: 'all-in-one' })`, and on a fresh box that
+   * saved the mode and nothing else: no host enrollment, so the same-machine
+   * daemon flapped on "no machine credential; pair it first" for good.
+   */
+  it('connect to a host mode enrolls this machine and grants it to the caller', async () => {
+    const api = await caller()
+    const machines = harness!.registry.modules.machines
+    await api.setup.connect({ mode: 'all-in-one' })
+    expect(loadSupervisorState(dir).enrolledPublicKey).toBeTruthy()
+    expect(await harness!.registry.sessionStore.machines.custodian(machines.hostMachine!.id)).toBe(
+      firstAdminMemberId(),
+    )
+  })
+  it('connect to client mode enrolls nothing', async () => {
+    await (await caller()).setup.connect({ mode: 'client', serverUrl: 'ws://host:18787' })
+    expect(loadSupervisorState(dir).enrolledPublicKey).toBeUndefined()
+  })
+  it('connect on a first run records the systemd choice on headless Linux (POD-7924)', async () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'linux' })
+    vi.stubEnv('PODIUM_DESKTOP_SUPERVISED', '')
+    try {
+      await (await caller()).setup.connect({ mode: 'all-in-one' })
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      vi.unstubAllEnvs()
+    }
+    expect(loadConfig().persistence).toBe('systemd')
+  })
+  it('connect leaves the persistence answer of an already configured box alone', async () => {
+    saveConfig({ mode: 'server', publicUrl: 'https://box.ts.net' })
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    Object.defineProperty(process, 'platform', { value: 'linux' })
+    vi.stubEnv('PODIUM_DESKTOP_SUPERVISED', '')
+    try {
+      await (await caller()).setup.connect({ mode: 'all-in-one' })
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      vi.unstubAllEnvs()
+    }
+    expect(loadConfig().persistence).toBeUndefined()
   })
 
   it('lists network options', async () => {
@@ -788,6 +835,49 @@ describe('setup.activate — the restart an operator can actually reach [POD-276
     await expect(
       (await activationHarness({ readiness: () => pendingOn(['mode']) })).setup.activate(),
     ).rejects.toThrow(/cannot restart itself/i)
+  })
+
+  /**
+   * THE TEMPORARY SETUP PROCESS (POD-7924). A `podium` started by hand after an
+   * install without a terminal has no supervising parent, so it has no
+   * coordinator restart. Its launcher can still hand the activation to a fresh
+   * `podium restart`, which replaces this process with the managed install.
+   */
+  it('hands the activation to the launcher when no parent can restart it', async () => {
+    const handOff = vi.fn(async () => 'handed-off' as const)
+    const result = await (
+      await activationHarness({
+        readiness: () => pendingOn(['mode', 'persistence']),
+        handOffActivation: handOff,
+      })
+    ).setup.activate()
+    expect(handOff).toHaveBeenCalledTimes(1)
+    expect(result).toMatchObject({ state: 'restarting', stale: ['mode', 'persistence'] })
+  })
+
+  it('prefers the supervising parent over the launcher hand-off', async () => {
+    const restart = vi.fn()
+    const handOff = vi.fn(async () => 'handed-off' as const)
+    await (
+      await activationHarness({
+        readiness: () => pendingOn(['persistence']),
+        requestCoordinatorRestart: restart,
+        handOffActivation: handOff,
+      })
+    ).setup.activate()
+    expect(restart).toHaveBeenCalledTimes(1)
+    expect(handOff).not.toHaveBeenCalled()
+  })
+
+  it('names the one command to run when nothing here can restart', async () => {
+    await expect(
+      (
+        await activationHarness({
+          readiness: () => pendingOn(['mode']),
+          handOffActivation: async () => 'unavailable',
+        })
+      ).setup.activate(),
+    ).rejects.toThrow(/run `podium restart` on the server/i)
   })
 
   it('refuses a member: a session must not let anyone drop everyone else transport', async () => {

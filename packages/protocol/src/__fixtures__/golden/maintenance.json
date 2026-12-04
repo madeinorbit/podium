@@ -634,6 +634,40 @@
       "encoded": "{\"messageId\":\"messageId\",\"deliveryStatus\":\"stored\",\"lifecycle\":\"wait\",\"createdAt\":\"2026-01-02T03:04:05.000Z\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
+      "schema": "ProjectorLagObservation",
+      "variant": "minimal",
+      "wire": {
+        "projector": "projector",
+        "state": "lagging",
+        "lastEventId": 1,
+        "cursorUpdatedAt": "2026-01-02T03:04:05.000Z",
+        "pendingEventId": null,
+        "pendingSince": null,
+        "unprojectedRows": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"projector\":\"projector\",\"state\":\"lagging\",\"lastEventId\":1,\"cursorUpdatedAt\":\"2026-01-02T03:04:05.000Z\",\"pendingEventId\":null,\"pendingSince\":null,\"unprojectedRows\":1}"
+    },
+    {
+      "schema": "ProjectorLagObservation",
+      "variant": "full",
+      "wire": {
+        "projector": "projector",
+        "state": "lagging",
+        "lastEventId": 1,
+        "cursorUpdatedAt": "2026-01-02T03:04:05.000Z",
+        "pendingEventId": 1,
+        "pendingSince": "2026-01-02T03:04:05.000Z",
+        "unprojectedRows": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"projector\":\"projector\",\"state\":\"lagging\",\"lastEventId\":1,\"cursorUpdatedAt\":\"2026-01-02T03:04:05.000Z\",\"pendingEventId\":1,\"pendingSince\":\"2026-01-02T03:04:05.000Z\",\"unprojectedRows\":1}"
+    },
+    {
       "schema": "QueuedMessagesExpiryObservation",
       "variant": "minimal",
       "wire": {

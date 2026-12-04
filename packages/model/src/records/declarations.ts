@@ -38,6 +38,7 @@ import {
   MachineProjection,
   machineAccessRowId,
 } from '../entities/machine-projection'
+import { MemoryFactWire, memoryFactRowId } from '../entities/memory-fact'
 import { MessageRecordWire } from '../entities/message-record'
 import { NoticeWire, noticeRowId } from '../entities/notice'
 import { PendingInteractionWire } from '../entities/pending-interaction'
@@ -74,6 +75,7 @@ import { type CollectionSpec, defineRecord } from './define-record'
 import {
   MachineConditionLive,
   SessionConditionLive,
+  SessionMurmurLabelLive,
   SessionTerminalStateLive,
 } from './live-payloads'
 import { ruleParam as param } from './rule'
@@ -194,6 +196,8 @@ const session = defineRecord({
   liveReadings: {
     'session.condition': SessionConditionLive,
     'session.terminalState': SessionTerminalStateLive,
+    // A Concertmaster's activity label for the call in flight (POD-7528).
+    'session.murmurLabel': SessionMurmurLabelLive,
   },
   derived: [
     'resumable',
@@ -209,6 +213,8 @@ const session = defineRecord({
     'viaHub',
     'upstreamStale',
     'queuedMessageCount',
+    'concertmasterAskedAt',
+    'concertmasterAskCount',
   ],
   links: {
     issueId: { to: 'issueProjection', why: 'The issue the session works on.' },
@@ -960,6 +966,28 @@ const concertmasterEntry = defineRecord({
   why: "One entry of a Concertmaster's curated conversation (POD-7211): a message the agent sent, one its person sent, or an ask.",
 })
 
+const memoryFact = defineRecord({
+  builderShape: 'row',
+  kind: 'memoryFact',
+  replicaKind: 'memoryFacts',
+  schema: MemoryFactWire,
+  rowKey: (row) => memoryFactRowId(row.ownerUserId, row.factId),
+  // Not in the always-loaded set: only the Memory screen and the chat receipt
+  // read facts, and the screen's read of `ofOwner` holds them (design §9.2).
+  group: 'byRule',
+  links: { learnedBySessionId: { to: 'session', why: 'The session that learned it.' } },
+  collections: {
+    ofOwner: {
+      part: 'main',
+      where: { ownerUserId: { eq: param('ownerUserId') } },
+      why: "One person's facts, history included, held while their Memory screen or a receipt shows them.",
+    },
+    // Named by no policy step: a view's read holds facts, never the device's policy.
+    ...historyCollections('createdAt', 'factId', 'facts about the person'),
+  },
+  why: 'One fact an agent learned about its person (POD-7745, person memory design §5): visible to that person only.',
+})
+
 /** Every record type, in wire order. */
 export const RECORDS = [
   session,
@@ -1002,4 +1030,5 @@ export const RECORDS = [
   issuePanelState,
   inboxNotice,
   concertmasterEntry,
+  memoryFact,
 ] as const

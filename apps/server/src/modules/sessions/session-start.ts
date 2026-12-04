@@ -297,6 +297,9 @@ export interface SessionStartInput {
   requestedDriverId?: string
   /** Non-picker producers request the advertised headed driver after placement. */
   requestTerminalDriver?: boolean
+  /** Born a Concertmaster (POD-7720): a Concertmaster's teammate. The row is
+   *  written marked, so the session never shows unmarked. */
+  concertmaster?: boolean
 }
 
 /** The home a sign-in pane runs in: the credential it is for and the daemon's home id. */
@@ -546,6 +549,7 @@ export class SessionStart {
       ...(input.workflowStepId ? { workflowStepId: input.workflowStepId } : {}),
       ...(agentProfileId ? { agentProfileId } : {}),
       ...(issueId ? { issueId } : {}),
+      ...(input.concertmaster ? { concertmaster: true } : {}),
       binding,
       createdBy,
       sessionId,
@@ -651,6 +655,8 @@ export class SessionStart {
     /** The operator's per-spawn driver choice — see `create()`'s field of the
      *  same name. Carried straight into the run's wish; absent changes nothing. */
     requestedDriverId?: string
+    /** Born a Concertmaster (POD-7720): see `create()`'s field of the same name. */
+    concertmaster?: boolean
   }): Promise<SessionSpawnResult> {
     if (process.env.PODIUM_REHEARSAL === '1')
       throw new TRPCError({
@@ -804,6 +810,7 @@ export class SessionStart {
       ...(input.name ? { name: input.name } : {}),
       ...(input.nameSource ? { nameSource: input.nameSource } : {}),
       ...(requestedDriverId ? { requestedDriverId } : {}),
+      ...(input.concertmaster ? { concertmaster: true } : {}),
     })
     // A LAUNCH IN FLIGHT ACROSS A MEMBER'S LEAVING (POD-7594, security review
     // F6). The credential above may have been resolved before a removal or a

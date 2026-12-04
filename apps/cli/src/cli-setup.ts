@@ -18,6 +18,7 @@ import {
 import { clearConnectivity, readLiveConnectivity } from '@podium/runtime/connectivity'
 import { decodeJoin } from '@podium/runtime/join'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
+import { httpOriginOf } from '@podium/runtime/server-follow'
 import {
   assertModeWritable,
   assertPublicUrlWritable,
@@ -80,6 +81,11 @@ export interface SetupDeps {
   startBackend?: (opts: StartBackendOpts) => Promise<StartBackendResult>
   /** Injected for testing; defaults to observing the daemon cross-process connectivity. */
   waitForEnrollment?: () => Promise<void>
+  /**
+   * Injected for testing; defaults to {@link probeJoinServer}: a sentence when the join code's
+   * server address cannot work (it does not resolve, or refuses the connection), else undefined.
+   */
+  probeJoinServer?: (serverUrl: string) => Promise<string | undefined>
   /**
    * `--confirm-url-change` (PDM-26): the operator has already said that replacing
    * a live public URL — and stranding every machine that joined at the old one —
@@ -194,6 +200,7 @@ export async function waitForDaemonEnrollment(
     opts.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
   const deadline = now() + timeoutMs
   let lastError: string | undefined
+  let serverUrl: string | undefined
   while (now() < deadline) {
     // `.status` only: whether the fence could VERIFY the writer's identity does
     // not change what a join should do. A record it let through is the best fact
@@ -213,10 +220,11 @@ export async function waitForDaemonEnrollment(
       )
     }
     lastError = status?.lastError ?? lastError
+    serverUrl = status?.serverUrl ?? serverUrl
     await sleep(pollMs)
   }
   throw new Error(
-    `daemon did not connect within ${Math.ceil(timeoutMs / 1_000)} seconds${
+    `daemon did not connect${serverUrl ? ` to ${serverUrl}` : ''} within ${Math.ceil(timeoutMs / 1_000)} seconds${
       lastError ? ` (${lastError})` : ''
     }`,
   )
@@ -1014,11 +1022,61 @@ export async function runJoinSetup(
 ): Promise<{ name: string; warning?: string; result: StartBackendResult }> {
   const startBackend = deps.startBackend ?? startBackendEngine
   const waitForEnrollment = deps.waitForEnrollment ?? waitForDaemonEnrollment
+  const probe = deps.probeJoinServer ?? probeJoinServer
+  // Before anything is written or started: a wrong address must fail here, in seconds.
+  const unreachable = await probe(decodeJoin(token.trim()).serverUrl)
+  if (unreachable) throw new Error(`${unreachable} Nothing was changed on this machine.`)
   const { name, warning } = await applyJoinToken(token)
   const result = await startBackend({ persistence, mode: 'daemon', port })
   savePersistence(result.effectivePersistence)
-  await waitForEnrollment()
+  try {
+    await waitForEnrollment()
+  } catch (error) {
+    // A failed join must not leave a daemon retrying in the background, or a service that
+    // brings it back at every boot (POD-7807).
+    await (deps.stopServer ?? stopBackend)().catch(() => {})
+    throw new Error(
+      `${(error as Error).message}. Stopped the daemon this join started; run the join again once that is fixed.`,
+    )
+  }
   return { name, ...(warning ? { warning } : {}), result }
+}
+
+const JOIN_PROBE_TIMEOUT_MS = 5_000
+
+/**
+ * CHECK THE ADDRESS IN A JOIN CODE BEFORE STARTING ANYTHING (POD-7807). A join with a wrong
+ * server address used to start the daemon anyway; the daemon then retried in silence while
+ * the terminal waited for it. Asks the server's `/version` once.
+ *
+ * Returns a sentence only for failures that settle the question: the host name does not
+ * resolve, or nothing accepts the connection. Anything else (a timeout, a TLS or HTTP error,
+ * any answer at all) proves nothing about the daemon's link, so it returns `undefined` and
+ * the join goes on to the daemon's own handshake.
+ */
+export async function probeJoinServer(
+  serverUrl: string,
+  opts: { fetch?: typeof fetch; timeoutMs?: number } = {},
+): Promise<string | undefined> {
+  const origin = httpOriginOf(serverUrl)
+  if (!origin) return undefined
+  try {
+    const res = await (opts.fetch ?? fetch)(`${origin}/version`, {
+      redirect: 'manual',
+      signal: AbortSignal.timeout(opts.timeoutMs ?? JOIN_PROBE_TIMEOUT_MS),
+    })
+    await res.body?.cancel().catch(() => {})
+    return undefined
+  } catch (error) {
+    const e = error as { code?: string; cause?: { code?: string } }
+    const code = e?.code ?? e?.cause?.code
+    const host = new URL(origin).hostname
+    if (code === 'ENOTFOUND' || code === 'EAI_NONAME' || code === 'DNSException')
+      return `Cannot reach the server in this join code: the name ${host} does not resolve (${code}). Check the address ${serverUrl}.`
+    if (code === 'ConnectionRefused' || code === 'ECONNREFUSED')
+      return `Cannot reach the server in this join code: ${serverUrl} refused the connection (${code}). Check the address and that the server is running.`
+    return undefined
+  }
 }
 
 /** The checks the flow runs once the server is up: the injected ones, or the real ones. */
@@ -1120,7 +1178,7 @@ async function hostStep(
       await undo()
       return
     }
-    spin.stop('Podium is running. Until it has a password, only this machine can use it.')
+    spin.stop('Podium is running.')
 
     if (
       (await reachLoop(io, port, mode, reachabilityChecks(io, options), urlStepOpts(options))) ===
@@ -1204,6 +1262,8 @@ async function joinStep(
   port: number,
   startBackend: (opts: StartBackendOpts) => Promise<StartBackendResult>,
   waitForEnrollment: () => Promise<void>,
+  probe: (serverUrl: string) => Promise<string | undefined> = probeJoinServer,
+  stop: () => Promise<void> = stopBackend,
 ): Promise<void> {
   io.note('Find it on the server, under Machines \u2192 Add machine.', 'Paste the join code')
   // Validated in the prompt, so a typo is corrected in place rather than restarting the step.
@@ -1224,6 +1284,8 @@ async function joinStep(
     return
   }
   try {
+    const unreachable = await probe(decodeJoin(token.trim()).serverUrl)
+    if (unreachable) throw new Error(`${unreachable} Nothing was changed on this machine.`)
     const { name, warning } = await applyJoinToken(token.trim())
     if (warning) io.warn(warning)
     await persistenceStep(io, port, 'daemon', startBackend)
@@ -1234,7 +1296,11 @@ async function joinStep(
       spin.stop(`Joined as "${name}".`)
     } catch (e) {
       spin.error((e as Error).message)
-      throw e
+      // Same as `setup --join`: no daemon left retrying a server that never accepted it.
+      await stop().catch(() => {})
+      throw new Error(
+        'Stopped the daemon this join started; run the join again once that is fixed.',
+      )
     }
   } catch (e) {
     io.error((e as Error).message)
@@ -1333,7 +1399,7 @@ export async function runCliSetup(io: SetupIO, port: number, deps: SetupDeps = {
     await hostStep(io, port, 'server', setPassword, startBackend, hostOptions)
   } else if (choice === 'daemon') {
     if (deploymentOwns(io, 'mode')) return
-    await joinStep(io, port, startBackend, waitForEnrollment)
+    await joinStep(io, port, startBackend, waitForEnrollment, deps.probeJoinServer, deps.stopServer)
   } else if (choice === 'url' && hostsServer) {
     if (deploymentOwns(io, 'publicUrl')) return
     // This box already runs its server, so each new address is checked as it is set.

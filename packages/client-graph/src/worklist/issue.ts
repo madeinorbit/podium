@@ -26,7 +26,9 @@ import type { IssueModel, ModelHost } from '../models'
 import type { Worklist } from './view-model'
 import { AttentionFields } from './attention'
 import { issueDisplayRef } from '@podium/protocol'
-import { rowVoice } from './voice'
+import { type ConcertmasterVoice, concertmasterVoice, rowVoiceDetail, rowVoiceState, type RowVoiceInput } from './voice'
+import { concertmasterRowMurmur } from '@podium/client-core/values'
+import { isConcertmasterSession } from '../concertmaster'
 import { DEFER_NEXT_MESSAGE } from '@podium/model/browser'
 
 /** A formal child counts in its parent's closure when cold (its load is queued) or past `proposed`. */
@@ -56,24 +58,50 @@ export class WorklistIssue implements HeldIssue, RowView {
     const viewer = this.worklist.viewerMemberId, owner = this.issue.assignee
     return viewer && owner && owner !== viewer ? owner : undefined
   }
-  @lazy({ equals: compareStructural }) get voice() {
-    const progress = this.progress
-    return rowVoice({
+  /** Keep optional detail reads behind the voice branch that needs them. */
+  private voiceInput(): RowVoiceInput {
+    const row = this
+    return {
       issue: this.issue,
-      decision: this.decision,
-      phase: this.timing.phase,
-      working: this.visibleWorking,
-      awaitingFirstPrompt: this.awaitingFirstPrompt,
-      showsChildProgress: this.showsChildProgress,
-      progress: typeof progress === 'symbol' ? null : progress,
-      continuation: this.continuation,
-    })
+      get decision() { return row.decision },
+      get phase() { return row.visiblePhase },
+      get working() { return row.visibleWorking },
+      get awaitingFirstPrompt() { return row.awaitingFirstPrompt },
+      get showsChildProgress() { return row.showsChildProgress },
+      get progress() { const progress = row.progress; return typeof progress === 'symbol' ? null : progress },
+      get continuation() { return row.continuation },
+    }
+  }
+  @lazy({ equals: compareStructural }) private get voiceState() {
+    return rowVoiceState(this.voiceInput())
+  }
+  @lazy({ equals: compareStructural }) get voice() {
+    return rowVoiceDetail(this.voiceState, this.voiceInput())
   }
   @lazy get statusWord() {
-    return this.voice.word
+    return this.voiceState.word
+  }
+
+  // Concertmaster (POD-7705)
+
+  /** The row's own seat that is a Concertmaster (marked, the feature on), if any. */
+  @lazy get concertmasterSession(): import('../models').SessionModel | null {
+    for (const session of this.sessions) if (isConcertmasterSession(this.host, session)) return session
+    return null
+  }
+  /** A Concertmaster's row voice: its face for the dot, its murmur or its
+   *  open asks for the word. Null on every other row, which keeps its own. */
+  @lazy({ equals: compareStructural }) get concertmasterVoice(): ConcertmasterVoice | null {
+    const session = this.concertmasterSession
+    if (session === null) return null
+    return concertmasterVoice(this.voice, this.voiceInput(), {
+      asks: session.concertmasterAskCount,
+      murmur: concertmasterRowMurmur(session),
+      working: this.visibleWorking,
+    })
   }
   @lazy get statusTone() {
-    return this.voice.tone
+    return this.voiceState.tone
   }
   @lazy get snoozeLabel() {
     const until = this.issue.deferUntil

@@ -14,25 +14,14 @@
 
 import { spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import {
-  copyFileSync,
-  existsSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  statfsSync,
-  statSync,
-} from 'node:fs'
+import { existsSync, readdirSync, renameSync, rmSync, statfsSync, statSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { createLogger } from '@podium/logger'
 import { fsyncPath } from '@podium/runtime/fsync'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
-import {
-  backupSeedBytes,
-  refreshFromSeed,
-  SeedIdentityError,
-  usableBackupSeed,
-} from './backup-seed'
+import { backupSeedBytes, usableBackupSeed } from './backup-seed'
+import { type LiveFileStep, runLiveFileSteps } from './live-file-child'
+import { SNAPSHOT_SIDECARS } from './snapshot-catalogue'
 
 const log = createLogger('server:migrations')
 
@@ -135,8 +124,24 @@ export function backupSpaceShortfall(space: BackupSpace): string | undefined {
 }
 
 /**
- * Copies the on-disk database (plus -wal/-shm sidecars when present) to a
- * timestamped sibling, then prunes old usable snapshots.
+ * Copies the on-disk database (plus its -wal when present) to a timestamped
+ * sibling, then prunes old usable snapshots.
+ *
+ * NEVER A DESCRIPTOR OF THIS PROCESS ON THE LIVE FILES (POD-7865). The copy, and
+ * the seed refresh, run in a child process (`live-file-child.ts`): closing a
+ * descriptor of the live `podium.db` here would release the SHARED lock SQLite holds
+ * on it, which a WAL connection never takes again, and leave this server open to a
+ * read-write closer in another process unlinking `-wal` and `-shm` beneath it.
+ *
+ * NEVER THE LIVE `-shm` (POD-7839). `-shm` is SQLite's derived shared-memory
+ * index, not snapshot content ({@link SNAPSHOT_SIDECARS}), and opening it here
+ * is what crashed the first 0.4.0 start with SIGBUS. POSIX advisory locks belong
+ * to the process, and closing ANY descriptor of a file releases all of them, so
+ * the copy's close silently dropped the lock SQLite holds on `-shm` while this
+ * process keeps it mapped. The next process to open the database (the parent's
+ * migration receipt read, the daemon's ledger check, a CLI) then saw no holder,
+ * truncated `-shm` as the first opener does, and this process's next touch of
+ * the mapping faulted past the end of the file.
  *
  * Safety: called while this process owns the live connection, after
  * `PRAGMA wal_checkpoint(TRUNCATE)` folded the WAL into the main file. The main
@@ -179,18 +184,29 @@ export function backupDatabase(
   const stamp = new Date().toISOString().replace(/[:.]/g, '-')
   const backupPath = `${dbPath}.backup-v${label}-${stamp}`
   const partialPath = `${backupPath}.partial-${randomUUID()}`
-  const suffixes = ['', '-wal', '-shm'].filter(
+  const suffixes = ['', ...SNAPSHOT_SIDECARS].filter(
     (suffix) => suffix === '' || existsSync(`${dbPath}${suffix}`),
   )
   try {
-    for (const suffix of suffixes) {
-      const temp = `${partialPath}${suffix}`
-      const seed = suffix === '' ? usableBackupSeed(dbPath) : undefined
-      if (seed === undefined || !refreshedFromSeed(seed, dbPath, temp, backupPath)) {
-        copyFileSync(`${dbPath}${suffix}`, temp)
+    // The seed becomes the main file's temporary copy and is brought level in the child.
+    const seed = usableBackupSeed(dbPath)
+    if (seed !== undefined) renameSync(seed, partialPath)
+    const steps: LiveFileStep[] = suffixes.map((suffix) => ({
+      op: suffix === '' && seed !== undefined ? 'refresh' : 'copy',
+      from: `${dbPath}${suffix}`,
+      to: `${partialPath}${suffix}`,
+    }))
+    for (const result of runLiveFileSteps(steps)) {
+      if (result.op !== 'refresh') continue
+      if ('refused' in result) {
+        log.warn('pre-migration backup seed refused; copied the database in full', {
+          reason: result.refused,
+        })
+      } else {
+        log.info('pre-migration backup refreshed from its seed', { path: backupPath, ...result })
       }
-      fsyncPath(temp)
     }
+    for (const suffix of suffixes) fsyncPath(`${partialPath}${suffix}`)
 
     // Sidecars become visible first; the main filename is the trust marker and
     // is published last, only after every byte of the snapshot set is durable.
@@ -224,31 +240,6 @@ export function backupDatabase(
     log.warn('database snapshot retention could not be applied', { path: dbPath, err })
   }
   return backupPath
-}
-
-/**
- * Take the seed over as the backup's main copy and bring it level with the database.
- * False, with the seed's name removed and nothing written, when the opened seed turns
- * out not to be a file of its own; the caller then copies in full.
- */
-function refreshedFromSeed(
-  seed: string,
-  dbPath: string,
-  temp: string,
-  backupPath: string,
-): boolean {
-  renameSync(seed, temp)
-  try {
-    const refreshed = refreshFromSeed(dbPath, temp)
-    log.info('pre-migration backup refreshed from its seed', { path: backupPath, ...refreshed })
-    return true
-  } catch (err) {
-    if (!(err instanceof SeedIdentityError)) throw err
-    log.warn('pre-migration backup seed refused; copying the database in full', { err })
-    // Removes only this name: a link to the database leaves the database in place.
-    rmSync(temp, { force: true })
-    return false
-  }
 }
 
 /**

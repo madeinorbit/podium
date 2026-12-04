@@ -27,9 +27,9 @@ import { TerminalKeyboardDismiss } from './TerminalKeyboardDismiss'
 import { LEGACY_MOBILE_KEYBOARD_THEME, MOBILE_APPEARANCE } from './terminal-appearance'
 import { type TerminalControlView, terminalControlView } from './terminal-control'
 import {
-  type BridgeConnectionState,
   createTerminalBridge,
   type TerminalDomActions,
+  type TerminalDomBatch,
   type TerminalDomControlEvent,
   type TerminalDomHandle,
 } from './terminal-dom-bridge'
@@ -79,6 +79,7 @@ export default function TerminalDom({
   rows,
   onAttachTerminal,
   onDetachTerminal,
+  onOutputConsumed,
   onSendInput,
   onViewportRequest,
   onControlState,
@@ -89,12 +90,14 @@ export default function TerminalDom({
   const actionsRef = useRef<TerminalDomActions>({
     onAttachTerminal,
     onDetachTerminal,
+    onOutputConsumed,
     onSendInput,
     onViewportRequest,
   })
   actionsRef.current = {
     onAttachTerminal,
     onDetachTerminal,
+    onOutputConsumed,
     onSendInput,
     onViewportRequest,
   }
@@ -143,17 +146,13 @@ export default function TerminalDom({
   useDOMImperativeHandle(
     ref as Ref<never>,
     () => ({
-      frame(b64: JSONValue) {
-        bridge.push.frame(b64 as string)
-      },
-      connState(state: JSONValue) {
-        bridge.push.state(state as unknown as BridgeConnectionState)
-      },
-      reset() {
-        bridge.push.reset()
-      },
-      attached() {
-        bridge.push.attached()
+      output(batch: JSONValue) {
+        bridge.push.batch(batch as unknown as TerminalDomBatch, (parsed) => {
+          const view = mountedRef.current?.view
+          // An empty write is a parser fence; it emits no terminal bytes.
+          if (view) view.write('', parsed)
+          else parsed()
+        })
       },
       takeControl() {
         mountedRef.current?.takeControl()

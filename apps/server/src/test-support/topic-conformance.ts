@@ -28,6 +28,7 @@ import {
   asUserId,
   type HostMetricsWire,
   type MachineId,
+  type TranscriptItem,
   type UserId,
 } from '@podium/model'
 import {
@@ -53,6 +54,8 @@ import { userClientPrincipal } from '../gateway/client-principal'
 import { type ClientConn, ClientRegistry } from '../gateway/client-registry'
 import { createDaemonTopicIngress } from '../gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
+import { DesktopTopic } from '../modules/desktop/topic'
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
 import { type SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
@@ -99,6 +102,21 @@ export const hostSample = (n: number): HostMetricsWire => ({
  * watch: it survives a link loss (reporting nothing while no link is up) and
  * stops only with the process.
  */
+/** A desktop frame per host sample: each sample is a new screen. */
+const desktopSample = (
+  sample: HostMetricsWire,
+): import('@podium/protocol').DesktopTopicPublish => ({
+  state: 'live',
+  width: 1280,
+  height: 800,
+  frame: {
+    seq: sample.memory.totalBytes - sample.memory.availableBytes,
+    width: 1280,
+    height: 800,
+    png: `frame-${sample.memory.availableBytes}`,
+  },
+})
+
 export class FakeDaemon {
   connected = false
   /** Every topicWatch the server sent, in order. */
@@ -270,6 +288,11 @@ export interface TopicWorld {
   readonly session: {
     readonly live: SessionLiveTopics
     produce(kind: SessionLiveKind): Promise<void>
+  }
+  /** The `session.murmurLabel` producer over a fake model: each produce is a new call in flight. */
+  readonly murmur: {
+    readonly topic: MurmurLabelTopic
+    produce(): Promise<void>
   }
   /** The `account.usage` producer: `usage.harvests` counts transcript reads. */
   readonly usage: {
@@ -463,7 +486,40 @@ export async function createTopicWorld(
     stop: (id) => sessionLive.stop(kind, asSessionId(id)),
     snapshot: (id) => sessionLive.snapshot(kind, asSessionId(id)),
   })
+  // POD-7526: a session's desktop, produced by the session's machine.
+  const desktopTopic = new DesktopTopic({
+    machineOf: (id) => (id === SESSION || id === OTHER_SESSION ? MACHINE : undefined),
+    online: () => daemon.connected,
+    supports: () => daemon.topics,
+    send: (_machine, frame) => daemon.receive(frame),
+    publish: (id, value) => topics.publish('session.desktop', id, value),
+  })
+  // POD-7528: activity labels, over a fake background model that answers at once.
+  const murmurTranscripts = new Map<string, TranscriptItem[]>()
+  let murmurCalls = 0
+  const murmurTopic = new MurmurLabelTopic({
+    actor: async () => USER,
+    transcript: (id) => murmurTranscripts.get(id),
+    conversation: async () => [{ kind: 'user', body: 'Fix the login test' }],
+    complete: async () => ({ text: `Checking login step ${murmurCalls}` }),
+    publish: (id, value) => topics.publish('session.murmurLabel', id, value),
+    now: () => Date.now(),
+    minGapMs: 0,
+  })
   const producers: TopicProducers = {
+    'session.murmurLabel': counted('session.murmurLabel', {
+      start: (id) => murmurTopic.start(id),
+      stop: (id) => murmurTopic.stop(id),
+      snapshot: (id) => murmurTopic.snapshot(id),
+    }),
+    // A class producer: its methods live on the prototype, which `counted`'s
+    // spread would drop, so the table names each one.
+    'session.desktop': counted('session.desktop', {
+      start: (id) => desktopTopic.start(id),
+      stop: (id) => desktopTopic.stop(id),
+      snapshot: (id) => desktopTopic.snapshot(id),
+      machineOf: (id) => desktopTopic.machineOf(id),
+    }),
     'session.terminalState': counted(
       'session.terminalState',
       sessionProducer('session.terminalState'),
@@ -534,6 +590,8 @@ export async function createTopicWorld(
     sinks: {
       'checkout.changed': (_machine, payload, id) =>
         topics.publish('checkout.changed', id, payload),
+      'session.desktop': (_machine, payload, id) =>
+        desktopTopic.receive(id, payload as import('@podium/protocol').DesktopTopicPublish),
       'machine.processes': (_machine, payload, id) => {
         const value = { breakdown: payload as import('@podium/protocol').HostMemoryBreakdown }
         latestProcesses.set(id, value)
@@ -555,7 +613,9 @@ export async function createTopicWorld(
               ? null
               : parseTopicKey(key ?? '')?.kind === 'machine.processes'
                 ? { ...sample, supported: true, agents: [], projects: [], otherBytes: 0 }
-                : sample,
+                : parseTopicKey(key ?? '')?.kind === 'session.desktop'
+                  ? desktopSample(sample)
+                  : sample,
         })
       } else {
         // The pre-topics `hostMetrics` frame: the same sink, the old envelope.
@@ -583,6 +643,23 @@ export async function createTopicWorld(
       async produce() {
         quotaReading += 1
         await quotaTopic.pass()
+      },
+    },
+    murmur: {
+      topic: murmurTopic,
+      async produce() {
+        murmurCalls += 1
+        const items = murmurTranscripts.get(SESSION) ?? []
+        items.push({
+          id: `murmur-call-${murmurCalls}`,
+          role: 'tool',
+          text: '',
+          toolName: 'Bash',
+          toolInput: 'bun test login',
+          toolUseId: `toolu_murmur_${murmurCalls}`,
+        })
+        murmurTranscripts.set(SESSION, items)
+        murmurTopic.transcriptChanged(SESSION)
       },
     },
     session: {

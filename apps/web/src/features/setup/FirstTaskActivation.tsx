@@ -128,9 +128,9 @@ export const FirstTaskActivation = observer(function FirstTaskActivation({
             data-pressable
             disabled={finishing}
             onClick={() => onRouteChange('agent')}
-            className="inline-flex items-center gap-2 text-[13px] leading-none text-[#a8adb6] hover:text-[#f2f3f5] disabled:opacity-50"
+            className="inline-flex items-center gap-2 text-[13px] leading-none text-muted-foreground hover:text-text-strong disabled:opacity-50"
           >
-            <ArrowLeft size={16} className="text-[#6f757f]" aria-hidden="true" />
+            <ArrowLeft size={16} aria-hidden="true" />
             Back to agents
           </button>
           <span className="flex-1" />
@@ -156,7 +156,7 @@ export const FirstTaskActivation = observer(function FirstTaskActivation({
       description={
         <>
           Podium runs coding agents on{' '}
-          <code className="font-mono text-[13.5px] text-[#c3c8d0]">
+          <code className="font-mono text-[13.5px] text-foreground">
             {selectedMachine?.hostname ?? selectedMachine?.name ?? 'this machine'}
           </code>
           . Pick the ones you want and Podium installs its own copy of each; your own installs stay
@@ -200,8 +200,9 @@ const OnboardingAgentSetup = observer(function OnboardingAgentSetup({
   }, [view, checking])
 
   const selectedCount = view.selectedKinds.length
-  const ready = view.reachable && view.items.some((item) => item.readyToStart)
-  const canContinue = ready || (view.reachable && view.items.some((item) => item.installing))
+  // Setup can finish before sign-in; the first session can ask for it later.
+  const installed = view.reachable && view.items.some((item) => item.usable)
+  const canContinue = installed || (view.reachable && view.items.some((item) => item.installing))
   const continueSetup = () => onRouteChange('first-task')
 
   return (
@@ -215,12 +216,12 @@ const OnboardingAgentSetup = observer(function OnboardingAgentSetup({
       <div className="mt-8 flex flex-wrap items-center gap-3.5">
         <ActivationBack label="Change project" onBack={() => onRouteChange('local-project')} />
         <span className="flex-1" />
-        {ready && selectedCount > 0 && (
+        {installed && selectedCount > 0 && (
           <button
             type="button"
             data-pressable
             onClick={continueSetup}
-            className="min-h-11 text-[13px] text-[#a8adb6] hover:text-[#f2f3f5] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#d9b477]"
+            className="min-h-11 text-[13px] text-muted-foreground hover:text-text-strong focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             Continue without installing
           </button>
@@ -239,7 +240,7 @@ const OnboardingAgentSetup = observer(function OnboardingAgentSetup({
           <ArrowRight size={16} aria-hidden="true" />
         </button>
       </div>
-      <p className="mt-3 text-right text-xs text-[#6f757f]">
+      <p className="mt-3 text-right text-xs text-muted-foreground">
         Installs keep running while you finish setup.
       </p>
     </>

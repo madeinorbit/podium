@@ -206,12 +206,7 @@ describe('the permitted-failures table', () => {
     for (const family of ['server', 'terminal'] as const) {
       expect(permits(family, 'no-native-steer')).toBe(true)
     }
-    expect([...NO_NATIVE_STEER_DRIVERS]).toEqual([
-      'generic-pty',
-      'claude-sdk',
-      'opencode-server',
-      'grok-acp',
-    ])
+    expect([...NO_NATIVE_STEER_DRIVERS]).toEqual(['generic-pty', 'opencode-server', 'grok-acp'])
     // The absence with a date on it: W6's driver has `turn/steer` in its own
     // protocol, so a codex-server declining steer is a bug in the driver, not a
     // weakness of its harness.
@@ -282,7 +277,8 @@ describe('the corpus has teeth', () => {
     // open turn. Both arguments are in `../../permitted-failures.ts`.
     expect(() => assertNoNativeSteerEntitled('server', 'opencode-server')).not.toThrow()
     expect(() => assertNoNativeSteerEntitled('terminal', 'generic-pty')).not.toThrow()
-    expect(() => assertNoNativeSteerEntitled('server', 'claude-sdk')).not.toThrow()
+    // claude-sdk steers since POD-7707, so it is no longer entitled to decline.
+    expect(() => assertNoNativeSteerEntitled('server', 'claude-sdk')).toThrow()
   })
 
   /**

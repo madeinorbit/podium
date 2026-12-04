@@ -41,6 +41,7 @@ import {
   TextInput,
   View,
 } from 'react-native'
+import { ActivityModal as Modal } from '../components/ActivityModal'
 import { KeyboardAvoidingRoot } from '../components/KeyboardAvoidingRoot'
 import { MembershipDeniedView } from '../components/MembershipDeniedView'
 import { PairingScanner } from '../components/PairingScanner'
@@ -332,7 +333,6 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     pendingMobileHandoffSnapshot,
   )
   const [activationRetry, setActivationRetry] = useState(0)
-  const [profileSwitchSettled, setProfileSwitchSettled] = useState(0)
   const [credentialOwnerRevision, setCredentialOwnerRevision] = useState(0)
   const switchOperation = useRef(0)
   const switchInFlight = useRef(false)
@@ -490,7 +490,9 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         !initialNativePairingConsumed && !initialNativeUrlConsumed.current
       initialNativeUrlConsumed.current = true
       const initialUrlGeneration = startupLinkGeneration.current
-      const resolvedInitialUrl = shouldReadInitialUrl ? await readInitialAppUrl() : null
+      const resolvedInitialUrl = shouldReadInitialUrl
+        ? await startupTiming.measure('profile.initial-url', readInitialAppUrl)
+        : null
       startupTiming.mark('profile.initial-url.end')
       if (!alive) return
       // A live Linking event that arrived while the cold URL was pending is
@@ -554,22 +556,28 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       // A restart must not observe the transient half of an older queued
       // activation write. The older owner restores its saved state before this
       // read is allowed to choose any profile or release any credential.
-      await profileWrites.run(() =>
-        drainProfileCleanups({
-          profiles: mobileServerProfiles,
-          credentials: mobileAccountCredentials,
-          erasePrincipal: mobileAccountEraser.erase,
-        }),
+      await startupTiming.measure('profile.cleanup', () =>
+        profileWrites.run(() =>
+          drainProfileCleanups({
+            profiles: mobileServerProfiles,
+            credentials: mobileAccountCredentials,
+            erasePrincipal: mobileAccountEraser.erase,
+          }),
+        ),
       )
       startupTiming.mark('profile.cleanup.end')
-      const stored = await profileWrites.run(() => loadServerProfiles())
+      const stored = await startupTiming.measure('profile.storage', () =>
+        profileWrites.run(() => loadServerProfiles()),
+      )
       startupTiming.mark('profile.storage.end')
       // Pairing can finish while cold startup is still draining. Keep orphan
       // cleanup in the same order as every credential read/write so a purge
       // based on the older profile snapshot cannot erase the newly paired
       // profile's bearer or registry entry.
-      await credentialWrites.run(() =>
-        purgeOrphanedProfileCredentials(stored.profiles.map((row) => row.id)),
+      await startupTiming.measure('profile.credentials-purge', () =>
+        credentialWrites.run(() =>
+          purgeOrphanedProfileCredentials(stored.profiles.map((row) => row.id)),
+        ),
       )
       startupTiming.mark('profile.credentials-purge.end')
       if (!alive || setupOwnsStartup.current) return
@@ -714,16 +722,19 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         setReady(true)
         return
       }
-    })().catch((error) => {
-      if (alive) {
-        setActivationFailure({
-          title: 'Could not open this server',
-          detail: error instanceof Error ? error.message : String(error),
-        })
-        setCredentialReleased(false)
-        setReady(true)
-      }
-    })
+    })()
+      .catch((error) => {
+        startupTiming.mark('profile.restore.error')
+        if (alive) {
+          setActivationFailure({
+            title: 'Could not open this server',
+            detail: error instanceof Error ? error.message : String(error),
+          })
+          setCredentialReleased(false)
+          setReady(true)
+        }
+      })
+      .finally(() => startupTiming.mark('profile.restore.settled'))
     const subscription = subscribeAppUrls(handleLink)
     return () => {
       alive = false
@@ -1069,6 +1080,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     [profileState, profileWrites],
   )
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: credentialOwnerRevision deliberately rebinds credential callbacks to switchOperation.current after same-profile intents.
   const context = useMemo<ServerProfileContextValue | null>(() => {
     if (!profile || !config) return null
     const credentialOwnerOperation = switchOperation.current
@@ -1125,7 +1137,6 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             savedProfileRestartPending.current = false
             setActivationRetry((value) => value + 1)
           }
-          setProfileSwitchSettled((value) => value + 1)
         }
       },
       renameProfile: async (profileId, name) => {
@@ -1497,18 +1508,21 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
     credentialReleased,
     pendingHandoff,
     profile?.id,
-    profileSwitchSettled,
+    profileState.activeProfileId,
     profileState.profiles,
     ready,
     restartSavedProfile,
-    router,
   ])
 
   // A newer pairing link must be able to replace and cancel a withheld cold
   // handoff even while the older profile write is still draining.
+  if (ready) {
+    startupTiming.mark('profile.ready')
+    startupTiming.context({ activation })
+  }
   if (membershipRefusal) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="membership-denied">
         <MembershipDeniedView
           reason={membershipRefusal.reason}
           workspaceId={membershipRefusal.workspaceId}
@@ -1521,7 +1535,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   if (!ready && !setupOpen) return null
   if (activationFailure && !setupOpen) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="server-unavailable">
         <HandoffStatus text={handoffStatus} />
         <ActivationFailureView
           failure={activationFailure}
@@ -1571,25 +1585,26 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       </LaunchReadyView>
     )
   }
-  if (!profile || !config || setupOpen) {
-    return (
-      <LaunchReadyView>
+  const cancelSetup = () => {
+    switchOperation.current += 1
+    setCredentialOwnerRevision((value) => value + 1)
+    setHostedReturn(null)
+    void hostedSignIn.cancel().catch(() => {})
+    setHandoffStatus('')
+    setIncoming(null)
+    setSetupOpen(false)
+    setLinkError(null)
+    if (Platform.OS !== 'web' && !credentialReleased) restartSavedProfile()
+  }
+  const setup =
+    !profile || !config || setupOpen ? (
+      <LaunchReadyView screen="server-setup">
         <HandoffStatus text={handoffStatus} />
         <PairingSetup
           incoming={incoming}
           initialError={linkError}
           canCancel={profile !== null}
-          onCancel={() => {
-            switchOperation.current += 1
-            setCredentialOwnerRevision((value) => value + 1)
-            setHostedReturn(null)
-            void hostedSignIn.cancel().catch(() => {})
-            setHandoffStatus('')
-            setIncoming(null)
-            setSetupOpen(false)
-            setLinkError(null)
-            if (Platform.OS !== 'web' && !credentialReleased) restartSavedProfile()
-          }}
+          onCancel={cancelSetup}
           onPairingStart={() => {
             switchOperation.current += 1
             setCredentialOwnerRevision((value) => value + 1)
@@ -1601,7 +1616,9 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           onSaveOffline={saveOfflineProfile}
         />
       </LaunchReadyView>
-    )
+    ) : null
+  if (!profile || !config || (setupOpen && (Platform.OS === 'web' || !credentialReleased))) {
+    return setup
   }
   // `ready` also lets gate-owned fallback effects run with a saved profile but
   // no activated runtime. Keep readiness, auth and route readers unmounted
@@ -1610,7 +1627,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   return (
     <ServerProfileContext.Provider value={context}>
       <View style={styles.fill} key={context?.runtimeKey}>
-        <HandoffStatus text={handoffStatus} />
+        <HandoffStatus text={setupOpen ? '' : handoffStatus} />
         {config.override ? (
           <View style={styles.overrideBanner}>
             <Text style={styles.overrideText}>SERVER OVERRIDE · NOT SAVED</Text>
@@ -1618,6 +1635,13 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         ) : null}
         {children}
       </View>
+      {/* Keep the activated navigator mounted: replacing it with setup resets
+          NativeTabs to Work and loses the presenting Servers stack on Cancel. */}
+      {setupOpen ? (
+        <Modal visible presentationStyle="fullScreen" onRequestClose={cancelSetup}>
+          {setup}
+        </Modal>
+      ) : null}
     </ServerProfileContext.Provider>
   )
 }
@@ -1738,7 +1762,8 @@ function PairingSetup({
   onSaveOffline(httpOrigin: string): Promise<void>
 }) {
   const [step, setStep] = useState<SetupStep>(incoming ? 'checking' : 'welcome')
-  const [manual, setManual] = useState('')
+  const [manual, setManualValue] = useState('')
+  const checkRevision = useRef(0)
   const [deviceName, setDeviceName] = useState(
     Platform.OS === 'ios'
       ? 'My iPhone'
@@ -1752,20 +1777,24 @@ function PairingSetup({
   const [claim, setClaim] = useState<PairingClaim | null>(null)
   const [error, setError] = useState<string | null>(initialError?.message ?? null)
   const [offlineCandidate, setOfflineCandidate] = useState<string | null>(null)
+  const manualSubmitInFlight = useRef(false)
   const connectInFlight = useRef(false)
 
   const returnToWelcome = () => {
+    checkRevision.current += 1
     setError(null)
     setOfflineCandidate(null)
     setStep('welcome')
   }
 
   const check = useCallback(async (origin: string, nextEnvelope: MobilePairingEnvelope | null) => {
+    const revision = ++checkRevision.current
     setStep('checking')
     setError(null)
     setOfflineCandidate(null)
     try {
       const result = await preflightServer(origin, nextEnvelope?.workspaceId)
+      if (revision !== checkRevision.current) return
       if (!result.ok) {
         pairingLog.warn('pairing server check failed', { kind: result.kind, title: result.title })
         setError(`${result.title}\n${result.detail}`)
@@ -1806,10 +1835,21 @@ function PairingSetup({
       setPreflight(withPairingIdentity(result, nextEnvelope))
       setStep('confirm')
     } catch (cause) {
+      if (revision !== checkRevision.current) return
       setError(cause instanceof Error ? cause.message : String(cause))
       setStep(nextEnvelope ? 'welcome' : 'manual')
     }
   }, [])
+
+  const setManual = (value: string) => {
+    // A queued native edit may arrive after a check started hiding the input.
+    // That check's result belongs to the old value, even if it finishes later.
+    checkRevision.current += 1
+    setManualValue(value)
+    setError(null)
+    setOfflineCandidate(null)
+    setStep('manual')
+  }
 
   // Once per delivered envelope: StrictMode's dev double-effect and a repeated
   // render must not re-run the server check for the same link (POD-2364).
@@ -1863,7 +1903,7 @@ function PairingSetup({
     try {
       const parsed = parsePairingLink(raw)
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-      void check(parsed.envelope.serverUrl, parsed.envelope)
+      return check(parsed.envelope.serverUrl, parsed.envelope)
     } catch (cause) {
       // Open mode's QR is intentionally URL-only: no secret, claim, approval,
       // or envelope is meaningful when network reachability already grants the
@@ -1881,11 +1921,30 @@ function PairingSetup({
           throw cause
         }
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-        void check(url.origin, null)
+        return check(url.origin, null)
       } catch {
         setError(cause instanceof Error ? cause.message : String(cause))
         setStep(failedStep)
       }
+    }
+  }
+
+  const submitManual = async () => {
+    if (step !== 'manual' || manualSubmitInFlight.current) return
+    manualSubmitInFlight.current = true
+    try {
+      const value = manual.trim()
+      // A pasted pairing link (podium://pair…, …/mobile#pair=…) takes
+      // the same path as a scanned code instead of the origin check.
+      if (isPastedPairingLink(value)) {
+        await scan(value, 'manual')
+      } else {
+        await check(normalizeManualServer(value), null)
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      manualSubmitInFlight.current = false
     }
   }
 
@@ -1961,32 +2020,19 @@ function PairingSetup({
           <>
             <Text style={styles.setupBody}>Enter the address your phone can reach.</Text>
             <TextInput
+              accessibilityLabel="Server address"
               style={styles.urlInput}
               value={manual}
               onChangeText={setManual}
+              onSubmitEditing={submitManual}
               placeholder="https://podium.example"
               placeholderTextColor={color.textMicro}
               autoCapitalize="none"
               autoCorrect={false}
               keyboardType="url"
+              returnKeyType="go"
             />
-            <PrimaryButton
-              label="Check server"
-              onPress={() => {
-                const value = manual.trim()
-                // A pasted pairing link (podium://pair…, …/mobile#pair=…) takes
-                // the same path as a scanned code instead of the origin check.
-                if (isPastedPairingLink(value)) {
-                  scan(value, 'manual')
-                  return
-                }
-                try {
-                  void check(normalizeManualServer(value), null)
-                } catch (cause) {
-                  setError(cause instanceof Error ? cause.message : String(cause))
-                }
-              }}
-            />
+            <PrimaryButton label="Check server" onPress={submitManual} />
             <SecondaryButton label="Back" onPress={returnToWelcome} />
           </>
         ) : null}

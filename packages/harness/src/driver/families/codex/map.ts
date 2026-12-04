@@ -345,21 +345,33 @@ export function describeTurnError(
 // ---------------------------------------------------------------------------
 
 /**
- * THE ASK ID IS THE JSON-RPC REQUEST ID, stringified.
+ * THE ASK ID NAMES THE CONNECTION AND ITS JSON-RPC REQUEST ID (POD-7763).
  *
  * `INTERACTION_HEAD.id` says the id is minted "by the driver that observed the
- * ask, in that driver's namespace", and this driver's namespace IS the
- * connection's request-id space: replying means answering that exact JSON-RPC
- * id, and `serverRequest/resolved` reports closure by that same id. Minting a
- * second id would mean carrying a private map whose only purpose is to be looked
- * up on every answer and whose only failure mode is stranding a blocked session.
+ * ask, in that driver's namespace". This driver's request-id space is ONE
+ * CONNECTION's: the app-server numbers its server→client requests 0, 1, 2, …
+ * from every start. The bare request id is therefore not an identity. Every
+ * Codex session's first approval was `'0'`, while the server keys its
+ * interactions by id across the whole workspace. On 2026-11-30 a second
+ * session's elicitation `'0'` collided with another session's permission `'0'`
+ * and stalled the server's board projection for three days.
  *
- * IDS START AT ZERO on this server, so `String(0)` — `'0'` — is a real ask id.
- * Any code that treats an interaction id as truthy breaks on the first approval
- * of every session; stringifying here is what keeps that hazard inside this one
- * function.
+ * So the id is `<scope>:<requestId>`, where the scope is minted once per driver
+ * session (one connection) by {@link askScope}. A restart is a new connection
+ * and a new scope, so an answer meant for a dead process's request `'0'` is
+ * `unknown-interaction` rather than a reply to the new process's request `'0'`.
+ * The request id the reply must carry stays on the open ask, which the runtime
+ * already keeps; `serverRequest/resolved` names the request id, and the same
+ * function maps it back to the ask id.
+ *
+ * IDS START AT ZERO on this server, so `'<scope>:0'` is a real ask id; the
+ * request id is stringified here, so no caller tests a number for truthiness.
  */
-export const askIdOf = (requestId: number | string): string => String(requestId)
+export const askIdOf = (scope: string, requestId: number | string): string =>
+  `${scope}:${String(requestId)}`
+
+/** A fresh ask scope for one driver session's connection (see {@link askIdOf}). */
+export const askScope = (): string => `codex-${globalThis.crypto.randomUUID()}`
 
 /**
  * `item/commandExecution/requestApproval` → the contract's `permission` ask.
@@ -373,6 +385,8 @@ export const askIdOf = (requestId: number | string): string => String(requestId)
  */
 export function commandApprovalAsk(input: {
   requestId: number | string
+  /** The connection's ask scope ({@link askScope}). */
+  askScope: string
   sessionId: string
   params: CodexCommandApprovalParams
   askedAt: string
@@ -380,7 +394,7 @@ export function commandApprovalAsk(input: {
   const { params } = input
   const summary = str(params.command) ?? str(params.reason)
   return {
-    id: askIdOf(input.requestId),
+    id: askIdOf(input.askScope, input.requestId),
     sessionId: input.sessionId as PendingInteraction['sessionId'],
     kind: 'permission',
     payload: {
@@ -398,6 +412,8 @@ export function commandApprovalAsk(input: {
 /** `item/fileChange/requestApproval` → a `permission` ask over a patch. */
 export function fileChangeApprovalAsk(input: {
   requestId: number | string
+  /** The connection's ask scope ({@link askScope}). */
+  askScope: string
   sessionId: string
   params: CodexFileChangeApprovalParams
   askedAt: string
@@ -405,7 +421,7 @@ export function fileChangeApprovalAsk(input: {
   const { params } = input
   const summary = str(params.reason) ?? str(params.grantRoot)
   return {
-    id: askIdOf(input.requestId),
+    id: askIdOf(input.askScope, input.requestId),
     sessionId: input.sessionId as PendingInteraction['sessionId'],
     kind: 'permission',
     payload: {
@@ -432,13 +448,15 @@ export function fileChangeApprovalAsk(input: {
  */
 export function permissionsApprovalAsk(input: {
   requestId: number | string
+  /** The connection's ask scope ({@link askScope}). */
+  askScope: string
   sessionId: string
   params: CodexPermissionsApprovalParams
   askedAt: string
 }): PendingInteraction {
   const summary = str(input.params.reason) ?? str(input.params.cwd)
   return {
-    id: askIdOf(input.requestId),
+    id: askIdOf(input.askScope, input.requestId),
     sessionId: input.sessionId as PendingInteraction['sessionId'],
     kind: 'permission',
     payload: {
@@ -457,6 +475,8 @@ export function permissionsApprovalAsk(input: {
  *  the first harness in the fleet with a channel for one. */
 export function elicitationAsk(input: {
   requestId: number | string
+  /** The connection's ask scope ({@link askScope}). */
+  askScope: string
   sessionId: string
   params: unknown
   askedAt: string
@@ -464,7 +484,7 @@ export function elicitationAsk(input: {
   const params = isRecord(input.params) ? input.params : {}
   const message = str(params.message) ?? 'The MCP server is asking for input.'
   return {
-    id: askIdOf(input.requestId),
+    id: askIdOf(input.askScope, input.requestId),
     sessionId: input.sessionId as PendingInteraction['sessionId'],
     kind: 'elicitation',
     payload: {

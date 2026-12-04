@@ -124,6 +124,7 @@ import {
   type PendingProfileCleanup,
 } from './server-profiles'
 import type { MobileShell, NoticeTone } from './shell'
+import { useShellNoticeChannel } from './shell-notice-channel'
 import { MobileShellSurface, useShellErrorChannel } from './shell-surface'
 import { watchWorkspaceResume } from './workspace-refresh'
 
@@ -177,6 +178,7 @@ export const MOBILE_OUTBOX_COMMANDS = OUTBOX_COMMANDS
 export type MobileEntityStore = ReplicaDataStore
 
 export interface MobileReplicaDeps {
+  readonly onBootPhase?: import('@podium/client-core/replica-assembly').OpenReplicaAssemblyOptions<MobileEntityStore>['onBootPhase']
   /**
    * Open the durable store. Native injects SQLite; web injects IndexedDB
    * (POD-541). Tests inject a file-backed SQLite the same way as before.
@@ -292,6 +294,7 @@ export async function openMobileReplica(deps: MobileReplicaDeps): Promise<Mobile
   startupTiming.mark('replica.assembly.end')
   const noteProgress = () => {
     const snapshot = assembly.progress.getSnapshot()
+    startupTiming.context({ cache: snapshot.firstSync ? 'empty' : 'restored' })
     startupTiming.mark(`sync.${snapshot.phase}`)
     if (snapshot.rowsSeen > 0) startupTiming.mark('sync.first-rows')
     if (!snapshot.blocking) startupTiming.mark('sync.usable')
@@ -545,7 +548,7 @@ function MobileHubAttach({
   onDisconnected: () => void
   httpOrigin: string
   bearer: string | null
-  onVersionNotice: (message: string, update: MobileVersionNotice['update']) => void
+  onVersionNotice: (message: string | null, update: MobileVersionNotice['update']) => void
   /** How this client follows a moved server (POD-5921); absent in demo mode. */
   follow: FollowPorts | undefined
   /** Asks the server after every lost link whether this sign-in still holds (POD-6910). */
@@ -627,9 +630,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
   const connectivity = useMemo(() => createPlatformConnectivity(), [])
   useEffect(() => () => connectivity?.dispose(), [connectivity])
   const { error, report: reportError, notices } = useShellErrorChannel()
-  const [notice, setNotice] = useState<
-    { message: string; tone: NoticeTone } | (MobileVersionNotice & { tone: NoticeTone }) | null
-  >(null)
+  const { notice, versionNotice, reportNotice, reportVersionNotice } = useShellNoticeChannel()
   // FOLLOWING A MOVED SERVER (POD-5921). Native: the identity lives on the
   // saved profile and a move is the SAME profile at the new origin, so the
   // SecureStore bearer comes along. Web: the page came from the server, so the
@@ -647,7 +648,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
         },
         adopt: browserFollowAdopt({
           location: window.location,
-          notify: (message) => setNotice({ message, tone: 'info' }),
+          notify: (message) => reportNotice(message, 'info'),
         }),
       }
     }
@@ -667,10 +668,10 @@ function LiveProvider({ children }: { children: ReactNode }) {
         // A transfer's claim token is for a browser session; the phone's own
         // bearer lives in the moved database and keeps working (POD-5921).
         await moveServer(move.origin)
-        setNotice({ message: `Podium moved to ${new URL(move.origin).host}`, tone: 'info' })
+        reportNotice(`Podium moved to ${new URL(move.origin).host}`, 'info')
       },
     }
-  }, [])
+  }, [reportNotice])
   const authExpiryHandled = useRef(false)
   // biome-ignore lint/correctness/useExhaustiveDependencies: a different credential or workspace resets expiry handling
   useEffect(() => {
@@ -779,11 +780,6 @@ function LiveProvider({ children }: { children: ReactNode }) {
       }),
     [bearer, config.httpOrigin],
   )
-  const reportVersionNotice = useCallback(
-    (message: string, update: MobileVersionNotice['update']) =>
-      setNotice({ message, update, tone: 'warning' }),
-    [],
-  )
   // AsyncStorage is Promise-only; hydrate the side-cache bridge before the store
   // boots. The migration and SQLite open then run BEFORE the store answers a
   // read and the app does not paint until they resolve — a replica read mid-
@@ -854,7 +850,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
                 return held
               },
             ),
-          Platform.OS === 'web' ? Promise.resolve([]) : loadPendingProfileCleanups(),
+          Platform.OS === 'web'
+            ? Promise.resolve([])
+            : startupTiming.measure('replica.pending-cleanups', loadPendingProfileCleanups),
         ])
         const identity = classifyAuthStatus(status)
         if (!('principal' in identity))
@@ -889,17 +887,17 @@ function LiveProvider({ children }: { children: ReactNode }) {
           // to async open/delete; keeping that experiment outside this
           // composition root also keeps each shipped bundle on one engine.
           openStore: () =>
-            startupTiming.measure('replica.sqlite', () =>
+            startupTiming.measure('replica.entity-store', () =>
               openMobileEntityStore(MOBILE_REPLICA_DB, (cause) =>
-                setNotice({
-                  message: `Offline changes may not survive a restart on this device (${cause}).`,
-                  tone: 'warning',
-                }),
+                reportNotice(
+                  `Offline changes may not survive a restart on this device (${cause}).`,
+                ),
               ),
             ),
           // The same client the store gets, so the queue sends through the
           // transport the rest of the app is authenticated on (POD-2073).
           api: memberTrpc,
+          onBootPhase: (phase) => startupTiming.mark(`replica.${phase}`),
           memorySignals: platformMemorySignals,
           broadcastChannelFactory: platformFeedChannel(),
           transcripts: mobileTranscriptDatabases,
@@ -924,13 +922,15 @@ function LiveProvider({ children }: { children: ReactNode }) {
               member,
             ),
           },
-          onDegraded: (message, tone) => setNotice({ message, tone: tone ?? 'warning' }),
+          onDegraded: reportNotice,
         })
         try {
+          startupTiming.mark('replica.record-member.start')
           await recordUserRef.current?.(status.memberId!, {
             syncBoundaryId: status.syncBoundaryId!,
             memberId: status.memberId!,
           })
+          startupTiming.mark('replica.record-member.end')
         } catch (error) {
           await opened.dispose()
           throw error
@@ -952,10 +952,12 @@ function LiveProvider({ children }: { children: ReactNode }) {
           setBootCause(null)
           setBootStalled(false)
         } else if (state.status === 'failed') {
+          startupTiming.mark('replica.boot.error')
           setBootFailure(state.failure)
           setBootCause(state.cause)
           setBootStalled(false)
         } else {
+          if (state.status === 'stalled') startupTiming.mark('replica.boot.stalled')
           setAssembly(null)
           setBootFailure(null)
           setBootCause(null)
@@ -979,6 +981,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
     trpc,
     inheritedAuthStatus,
     networkEnabled,
+    reportNotice,
     bootAttempt,
     retryBoot,
   ])
@@ -1021,7 +1024,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
   const shell = useMemo<MobileShell>(
     () => ({
       error,
-      notice: notice === null ? null : { ...notice, dismiss: () => setNotice(null) },
+      notice,
       eraseLocalData: erase ?? (async () => {}),
     }),
     [error, notice, erase],
@@ -1032,7 +1035,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
   // wordmark shimmering over a boot that was never coming back.
   if (!openedReplica && (bootFailure !== null || bootStalled)) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="boot-trouble">
         <BootTroubleScreen
           kind={bootFailure !== null ? 'failed' : 'stalled'}
           detail={bootFailure}
@@ -1110,7 +1113,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
           store={openedReplica.syncProgress}
           visibility={connectivity?.visibility}
           onRetry={openedReplica.syncProgress.retry}
-          versionNotice={notice !== null && 'update' in notice ? notice : null}
+          versionNotice={versionNotice}
         >
           {children}
         </MobileSyncBoundary>

@@ -159,7 +159,7 @@ export interface AgentBadge {
 /** Map harness-observed runtime state to the little badge on a session row.
  *  Null = nothing to show (uninstrumented agent kinds stay clean). */
 export function agentBadge(
-  meta: Pick<SessionView, 'agentState' | 'offer'>,
+  meta: Pick<SessionView, 'agentState' | 'offer' | 'concertmasterAskedAt'>,
   issue?: Pick<IssueProjection, 'stage' | 'closedReason'>,
   offer = meta.offer,
 ): AgentBadge | null {
@@ -170,6 +170,12 @@ export function agentBadge(
   const issueFinished = issue !== undefined && isFinished(issue)
   if (offer && !issueFinished) {
     return { label: 'waiting on decision', tone: 'attention', showContinue: false }
+  }
+  // A Concertmaster's open ask (POD-7536): its person is needed, whatever the
+  // agent does meanwhile. Not retired by a finished issue: the ask is open
+  // until its person or its agent settles it.
+  if (meta.concertmasterAskedAt) {
+    return { label: 'needs you', tone: 'attention', showContinue: false }
   }
   const s = meta.agentState
   if (!s) return null

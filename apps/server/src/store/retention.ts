@@ -175,6 +175,12 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   concertmaster_entries: unbounded(
     "One row per message or ask of a Concertmaster session's curated conversation, settled asks included: the conversation its person reads back. Nothing removes them.",
   ),
+  memory_facts: bounded(
+    "Each person's facts about them: a few hundred per person. A forget deletes one; the daily job (POD-7745 design 9.3) deletes faded notes and faded log entries a year after they faded; a removed member's go with them.",
+  ),
+  memory_fact_evidence: bounded(
+    'One row per write that made or kept a fact; deleted with its fact.',
+  ),
   telegram_chat_bindings: bounded('One row per person who bound a chat.'),
   machines: bounded('The fleet: one row per enrolled machine.'),
   repos: bounded('One row per repository checkout per machine.'),
@@ -310,6 +316,8 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     "The transcript search index (79 MB of content and 24 MB of index on the operator's database); it follows the mirrored transcripts, which are kept.",
   ),
   conversations_fts: bounded('The conversation search index: one entry per conversation row.'),
+  // Person memory's search (POD-7745), made at boot: one entry per fact.
+  memory_facts_search: bounded('The person memory search index: one entry per memory_facts row.'),
 }
 
 /**
@@ -333,6 +341,7 @@ export const CREATED_OUTSIDE_MIGRATIONS: ReadonlySet<string> = new Set([
   'schema_version',
   'transcript_fts',
   'conversations_fts',
+  'memory_facts_search',
 ])
 
 /** The shadow tables an FTS5 table `name` creates. */

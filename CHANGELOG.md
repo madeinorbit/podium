@@ -7,10 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Upgrading
+## [0.4.0-edge.4] - 2026-12-04
 
-- **Provider accounts become personal.** A managed account (an API key or a Claude setup-token under Settings → AI accounts) now belongs to one person. Nobody else runs with it unless its owner or an admin shares it under **Share with**. A new account starts private. Podium does not know which machine an existing account came from, so on upgrade every existing managed account goes to the earliest admin and is shared with everyone, so everyone's agents keep working as before and their use is billed to that admin's key. On a one-person instance that is you, and nothing changes. On an instance with several people, the admin can set **Share with** to **Only you** or to specific people; members it is no longer shared with connect their own.
-- **Copying CLI logins to your other machines is now your choice, per account.** Each Claude or Codex login Podium finds on your machines has a box: "Use on all my machines". Ticked, Podium copies it to every machine you look after, now and in future, and never over a different login already there. An upgrade ticks it for every login already on your machines, so copying carries on as before. On a new install the box starts unticked, so nothing is copied until you tick it.
+## [0.4.0-edge.3] - 2026-12-04
+
+## [0.4.0-edge.2] - 2026-12-03
+
+### Upgrading from 0.3.1
+- **Going back to 0.3.1.** Restore the pre-update database, clear the conversion markers, and reinstall with `--version 0.3.1`; changes made on 0.4.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-031).
+
+## [0.4.0-edge.1] - 2026-12-03
+
+**Podium for teams: several people on one server, each with their own sessions, credentials and machines. Also new: Podium installs harnesses for you, and much less resource usage and faster starts.**
+
+### Added
+- **Several people on one server.** Invite members under Settings → Members. Tasks are shared, and each has one assignee. Sessions, mail and usage belong to whoever started them. Admins manage roles, removals and password recovery.
+- **Credentials.** Settings → Credentials holds your API keys and subscriptions, including ChatGPT plans for Codex. Share one with everyone or chosen people, see which credential each session runs on, and switch it there.
+- **Podium installs your agents.** Codex, Grok, OpenCode, Pi, Cursor and Antigravity can be installed and kept up to date by Podium, without touching your own installs.
+- **Context gauge** with one-click compaction, a list of your sign-ins under Settings → Account, and `podium uninstall`.
+
+### Upgrading from 0.3.1
+- **Signing in from another computer needs HTTPS.** Plain-HTTP addresses other than `localhost` stop working; run `podium setup` to choose Tailscale, Cloudflare Tunnel or your own proxy. Machines connecting over plain `ws://` get no credentials, and are refused after February 2027.
+- **Stored keys move into an encrypted vault.** Back up `~/.config/podium/vault-default.key` separately.
+- **The first start takes longer** and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.3.1 keeps running.
 
 ## [0.3.1] - 2026-11-06
 

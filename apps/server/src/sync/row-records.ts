@@ -14,6 +14,7 @@ import {
   parseIssueDepId,
   parseIssueUserStateRowId,
   parseLayoutRowId,
+  parseMemoryFactRowId,
   parseNoticeRowId,
   parsePinRowId,
   parseReadPositionRowId,
@@ -42,6 +43,7 @@ import {
   issueRowToProjection,
 } from '../modules/issues/projection'
 import { noticeWireOf } from '../modules/notices/records'
+import { memoryFactWireOf } from '../modules/person-memory/records'
 import { superagentThreadWireOf } from '../modules/superagent/thread-records'
 import { checkoutWireOf } from '../store/checkout-record'
 import { bindingFor } from '../store/executor/binding'
@@ -62,6 +64,7 @@ const {
   issueDeps,
   issues,
   issueUserState,
+  memoryFacts,
   notices,
   pins,
   subscriptions,
@@ -477,5 +480,20 @@ export const ROW_RECORDS = {
       all: ({ store }) => store.concertmaster.entryPages(RECORD_PAGE_SIZE),
     },
     concertmasterEntryWireOf,
+  ),
+  memoryFact: rowRecord(
+    'memoryFact',
+    {
+      table: memoryFacts,
+      // The feed id names the owner first: a fact reaches its owner's devices
+      // only, answered from the id (`feed-visibility.ts`).
+      key: { ownerUserId: memoryFacts.ownerUserId, factId: memoryFacts.id },
+    },
+    {
+      byIds: ({ store }, ids) =>
+        store.personMemory.factsByIds(parsed(ids, parseMemoryFactRowId).map((key) => key.factId)),
+      all: ({ store }) => store.personMemory.factPages(RECORD_PAGE_SIZE),
+    },
+    memoryFactWireOf,
   ),
 } as const

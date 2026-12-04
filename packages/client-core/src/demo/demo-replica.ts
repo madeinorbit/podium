@@ -25,9 +25,9 @@ import {
   issueBriefText,
   issueDepId,
   issueDescriptionText,
-  SlimIssueProjection,
   issueUserStateRowId,
   pinRowId,
+  SlimIssueProjection,
   type SuperagentThreadWire,
   superagentThreadRowId,
   type UserId,
@@ -87,12 +87,21 @@ export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityR
     if (brief) put(records, 'issueBrief', issue.id, { id: issue.id, text: brief })
     const description = issueDescriptionText(issue.description)
     if (description) put(records, 'issueDescription', issue.id, { id: issue.id, text: description })
-    for (const [collection, kind] of [['todos', 'issuePanelTodo'], ['artifacts', 'issuePanelArtifact'], ['deferred', 'issuePanelDeferred']] as const)
+    for (const [collection, kind] of [
+      ['todos', 'issuePanelTodo'],
+      ['artifacts', 'issuePanelArtifact'],
+      ['deferred', 'issuePanelDeferred'],
+    ] as const)
       for (const [position, item] of (issue.panel?.[collection] ?? []).entries()) {
         const id = `00000000-0000-4000-8000-${String(++panelId).padStart(12, '0')}`
         put(records, kind, id, { ...item, id, issueId: issue.id, position })
       }
-    if (issue.activityNotes) put(records, 'issuePanelState', issue.id, { id: issue.id, text: issue.activityNotes, updatedAt: issue.notesUpdatedAt ?? issue.updatedAt })
+    if (issue.activityNotes)
+      put(records, 'issuePanelState', issue.id, {
+        id: issue.id,
+        text: issue.activityNotes,
+        updatedAt: issue.notesUpdatedAt ?? issue.updatedAt,
+      })
     put(records, 'issueUserState', issueUserStateRowId(userId, issue.id as never), {
       userId,
       entityId: issue.id,
@@ -214,6 +223,7 @@ const DEMO_SLICE_KINDS = [
   'checkouts',
   'inboxNotices',
   'concertmasterEntries',
+  'memoryFacts',
 ] as const
 
 /**

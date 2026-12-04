@@ -6,6 +6,7 @@ import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from './browser-op
 import { CodexCompleteResultMessage } from './codex'
 import { ConversationPrepareResultMessage } from './conversation'
 import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
+import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import {
   BrowseDirsResultMessage,
   ConversationsChangedMessage,
@@ -339,6 +340,10 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** A server call of a `session.run` command (POD-7680): the start material, asked at process
    *  start. Appended at the END for index stability. */
   SessionStartMaterialRequestMessage,
+  /** Reply to `desktopRequest` (POD-7526), appended at the END for index stability. */
+  DesktopResultMessage,
+  /** Reply to `desktopHomeRequest` (POD-7732), appended at the END for index stability. */
+  DesktopHomeResultMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

@@ -125,7 +125,7 @@ export function MobileSyncBoundary({
 
   if (sync.blocking && onRetry !== undefined && (sync.failure !== null || coldStalled)) {
     return (
-      <LaunchReadyView>
+      <LaunchReadyView screen="boot-trouble">
         <BootTroubleScreen
           kind={sync.failure === null ? 'stalled' : 'failed'}
           detail={sync.failure}

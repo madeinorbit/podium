@@ -8,10 +8,10 @@ vi.mock('expo/fetch', () => ({ fetch: expoFetch }))
 vi.mock('react-native', () => ({ Platform: runtimePlatform }))
 
 import {
+  AUTHENTICATED_TEXT_PREVIEW_CAP,
   authenticatedAssetHeaders,
   authenticatedImageSource,
   authenticatedVideoSource,
-  AUTHENTICATED_TEXT_PREVIEW_CAP,
   fetchAuthenticatedAsset,
   readAuthenticatedTextPreview,
 } from './authenticated-assets'
@@ -91,6 +91,20 @@ describe('protected file transport', () => {
       headers: undefined,
     })
     expect(expoFetch).not.toHaveBeenCalled()
+  })
+
+  it('passes cancellation through the authenticated native fetch', async () => {
+    const controller = new AbortController()
+    await fetchAuthenticatedAsset(
+      'https://podium.example/files/report.pdf',
+      'phone-token',
+      controller.signal,
+    )
+    expect(expoFetch).toHaveBeenCalledWith('https://podium.example/files/report.pdf', {
+      credentials: 'omit',
+      headers: { Authorization: 'Bearer phone-token' },
+      signal: controller.signal,
+    })
   })
 })
 

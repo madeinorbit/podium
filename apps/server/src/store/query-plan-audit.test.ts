@@ -126,6 +126,10 @@ function prefixStatistics(
 const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['accounts', 'Provider accounts the operator configures by hand.'],
   [
+    'runtime_event_projection_cursors',
+    'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
+  ],
+  [
     'credentials',
     'Credentials people add by hand or sign in to, a few per person and provider. Only a vault reset updates them all.',
   ],
@@ -316,6 +320,28 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'apps/server/src/store/conversations/index.ts:searchConversations [fts|any]',
     'Sorts the full-text matches, which the FTS index found.',
   ],
+  // Person memory (POD-7745): each reads one person's facts in one or two scopes, at most
+  // a few hundred, and sorts only those.
+  [
+    'apps/server/src/store/person-memory.ts:sectionOfScope',
+    "Sorts one person's facts in one scope by retention, computed from the clock: a few hundred at most (the section reads 200).",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [fts|current]',
+    "Sorts one person's full-text matches, which the FTS5 index found, by rank: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [fts|all]',
+    "Sorts one person's full-text matches, which the FTS5 index found, by rank: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [substring|current]',
+    "Sorts one person's substring matches in one or two scopes, newest first: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [substring|all]',
+    "Sorts one person's substring matches in one or two scopes, newest first: a few hundred facts at most.",
+  ],
   [
     'apps/server/src/store/conversations/index.ts:searchConversations [fts|posix]',
     'Sorts the full-text matches, which the FTS index found.',
@@ -478,6 +504,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
   ],
   [
     'apps/server/src/store/collections.ts:collectionRows [|conversation.page#sorted#]',
+    'The first page of a history collection (POD-7085, brief item 5): the whole collection in its order, walked on its time index, because the page carries the total the viewer may see. Fetched on demand when a history view opens, never in the first download; later pages seek below their position.',
+  ],
+  [
+    'apps/server/src/store/collections.ts:collectionRows [|memoryFact.page#sorted#]',
     'The first page of a history collection (POD-7085, brief item 5): the whole collection in its order, walked on its time index, because the page carries the total the viewer may see. Fetched on demand when a history view opens, never in the first download; later pages seek below their position.',
   ],
   [
@@ -1341,6 +1371,26 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
       const [inner, outer] = plans.get('runtimeTranscriptPayloads')!.split('SCAN recent')
       expect(`${picture}: ${inner}`).not.toMatch(/TEMP B-TREE|SCAN/)
       expect(`${picture}: ${outer}`).toMatch(/TEMP B-TREE FOR ORDER BY/)
+    }
+  })
+
+  it("counts a day's spawns from the spawn kinds' index entries, never the log (POD-7764)", () => {
+    // The spawn budget read the log from id 0 along (workspace_id, id), payloads and
+    // all: 42 s and 50 s server stalls on the operator's database.
+    const pictures: [string, () => void][] = [
+      ['defaults', () => modelLowSelectivity(database)],
+      ['large', () => writeStatistics(database, analysedAt(1_000_000))],
+      ['floor', () => writeStatistics(database, analysedAt(PLANNER_STATISTICS_ROW_FLOOR))],
+    ]
+    for (const [picture, apply] of pictures) {
+      apply()
+      const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+      const plans = auditDefinitions(keyed)
+        .audited.filter((entry) => entry.key === 'apps/server/src/store/events.ts:spawnEventsOfDay')
+        .map((entry) => `${picture}: ${entry.plan.join(' | ')}`)
+      expect(plans).toEqual([
+        `${picture}: SEARCH podium_events USING INDEX idx_podium_events_kind (workspace_id=? AND kind=?)`,
+      ])
     }
   })
 })

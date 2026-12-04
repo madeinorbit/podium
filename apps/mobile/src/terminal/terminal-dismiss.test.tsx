@@ -51,6 +51,7 @@ const page = (connected = true) => (
     spawnPending={false}
     onAttachTerminal={async () => {}}
     onDetachTerminal={async () => {}}
+    onOutputConsumed={async () => {}}
     onSendInput={async () => {}}
     onViewportRequest={async () => {}}
     onControlState={async () => {}}

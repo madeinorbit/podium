@@ -360,7 +360,10 @@ Updating forward again later migrates the restored file again, after a new snaps
 
 The recovery point for a migration is the snapshot the **new** server takes when it starts
 with migrations pending, before it applies any of them. Nothing else is writing at that
-moment, so it checkpoints the WAL and copies the database file. Every way of reaching a new
+moment, so it checkpoints the WAL and copies the database file. The copy (and the seed copy
+described below) is made by a short-lived child process: the server never opens the live
+database files itself, because closing such a file would release the locks SQLite holds
+on them, and another process could then delete the WAL under the running server. Every way of reaching a new
 binary takes it: a managed update, a desktop update, a manual install or a source run. A
 routine restart with no pending migrations does not.
 
@@ -401,6 +404,68 @@ turn a successfully snapshotted update into a failed update.
 To restore the path named by the update failure: stop Podium (`podium stop`), replace
 `podium.db` with that snapshot, remove any stale `podium.db-wal` /
 `podium.db-shm`, and start the matching older binary version again.
+
+## Going back to 0.3.1
+
+Everything you did on 0.4.0 is lost when you restore the pre-update database. These
+commands are for a Linux headless install using the default instance; for a named
+instance, use its command and state directory, and pass the same `--instance <id>`
+to the installer.
+
+1. Stop Podium: `podium stop`. If systemd supervises the install, stop its services
+   with `systemctl --user stop podium-server podium-daemon`.
+2. Select the completed `podium.db.backup-v*` snapshot taken just before the
+   0.3.1 → 0.4.0 update. Do not use a `.partial-…` file or `podium.db.backup-seed`.
+   If `sqlite3` is installed, check the selected file:
+   `sqlite3 /path/to/snapshot 'PRAGMA integrity_check'` must print `ok`.
+3. Restore that snapshot and remove stale SQLite sidecars. Replace the snapshot
+   path below with the file selected in step 2:
+
+   ```sh
+   rollback_state_dir="${PODIUM_STATE_DIR:-$HOME/.podium}"
+   cp -- /path/to/snapshot "$rollback_state_dir/podium.db"
+   rm -f -- "$rollback_state_dir/podium.db-wal" "$rollback_state_dir/podium.db-shm"
+   ```
+
+4. Clear all three conversion markers so the next update converts attachments
+   and transcripts that 0.3.1 writes after the restore:
+
+   ```sh
+   rm -f -- "$rollback_state_dir/artifact-key-conversion.done" \
+     "$rollback_state_dir/pending-upload-records.done" \
+     "$rollback_state_dir/lake-parts-conversion.done"
+   ```
+
+5. Install exactly 0.3.1 and start it:
+
+   ```sh
+   curl -fsSL https://podium.do/install.sh | sh -s -- --version 0.3.1
+   podium --version
+   podium
+   ```
+
+   The installer downloads the platform's headless bundle and its `.sig` from
+   the [v0.3.1 release](https://github.com/madeinorbit/podium/releases/tag/v0.3.1),
+   verifies the Ed25519 signature before extraction, and checks the bundle's
+   version before replacing the install. Origin fallback uses the same tag.
+   `PODIUM_VERSION=0.3.1` in the installer's environment also selects this release;
+   `--version` takes precedence and accepts an optional `v` prefix. This selects
+   the installed version only: `--channel` still chooses future updates and
+   defaults to `stable`.
+6. Add your provider keys, the Linear key and the Telegram bot token again: the
+   snapshot no longer holds them. Attachments you had not sent yet in a message
+   box must be attached again.
+
+Files outside the database survive a restore. When 0.4.0 gives an attachment
+stored under a name with spaces or accents its encoded blob key, it adds that
+key as a hard link and keeps the original name, so 0.3.1 still serves the file.
+
+Keep the transcript parts when rolling back. Removing `lake-parts-conversion.done`
+allows the next 0.4.0 boot to convert the legacy transcript files that 0.3.1 wrote
+in between. Repeating the conversion is safe: absent legacy files leave existing
+parts untouched; present files replace their own parts byte for byte, remove
+stale trailing parts, and are deleted only after read-back verification. A
+completed pass writes the marker again.
 
 ## Rehearse a candidate against real state
 

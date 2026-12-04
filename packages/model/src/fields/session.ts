@@ -553,6 +553,10 @@ export const SessionDerived = z.object({
   machineName: z.string().optional(),
   conversationPodiumId: ConversationIdField.optional(),
   queuedMessageCount: z.number().int().nonnegative().optional(),
+  /** From the curated conversation's open asks (POD-7536). */
+  concertmasterAskedAt: z.string().optional(),
+  /** How many of those asks are open (POD-7705). */
+  concertmasterAskCount: z.number().int().nonnegative().optional(),
 })
 export type SessionDerived = z.infer<typeof SessionDerived>
 

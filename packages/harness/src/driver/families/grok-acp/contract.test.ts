@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest'
 import promptAck from './__fixtures__/prompt-ack.json' with { type: 'json' }
 import recording from './__fixtures__/recording.json' with { type: 'json' }
 import { createGrokAcpClient, type GrokAcpTransport } from './client.js'
-import { grokPermissionAction, grokPermissionAsk } from './map.js'
+import { grokAskIdOf, grokAskScope, grokPermissionAction, grokPermissionAsk } from './map.js'
 import {
   GrokAcpFrame,
   GrokAcpInitializeResult,
@@ -340,6 +340,7 @@ describe('Grok ACP protocol pins', () => {
 describe('Grok permission authority', () => {
   const ask = grokPermissionAsk({
     requestId: 9,
+    askScope: 'grok-conn',
     podiumSessionId: 'pod-1' as SessionId,
     at: '2026-08-16T00:00:00.000Z',
     request: {
@@ -351,6 +352,13 @@ describe('Grok permission authority', () => {
         { optionId: 'nope', name: 'Reject', kind: 'reject_once' },
       ],
     },
+  })
+
+  it('names the connection and its JSON-RPC request id in the ask id (POD-7763)', () => {
+    // The request id restarts per connection, so it alone is no identity.
+    expect(ask.interaction.id).toBe('grok-conn:9')
+    expect(grokAskIdOf('grok-conn', 0)).toBe('grok-conn:0')
+    expect(grokAskScope()).not.toBe(grokAskScope())
   })
 
   it('projects the request_permission options into the structured ask', () => {

@@ -304,6 +304,90 @@ describe('the lake parts conversion', () => {
     expect(await f.run()).toMatchObject({ skipped: true, converted: 0 })
   })
 
+  it('reconverts rollback-era files after clearing the marker and safely repeats', async () => {
+    const f = await fixture()
+    const existing = {
+      unchanged: bytesOf(1200, 40),
+      resumed: bytesOf(1600, 41),
+      shortened: bytesOf(3200, 42),
+    }
+    for (const [nativeId, bytes] of Object.entries(existing)) {
+      await f.segment(nativeId, bytes.length)
+      f.legacy(`${nativeId}.jsonl`, bytes)
+    }
+    const archived = bytesOf(1400, 43)
+    const active = bytesOf(1800, 44)
+    await f.segment('rotated', archived.length)
+    await f.rotate('rotated', 1, archived.length, active.length)
+    f.legacy('rotated.incarnation-1.jsonl', archived)
+    f.legacy('rotated.jsonl', active)
+    expect(await f.run()).toMatchObject({ converted: 5 })
+
+    // After restoring the old DB, 0.3.1 mirrors legacy files again, including
+    // appended, shortened and newly discovered transcripts. Parts still exist.
+    const afterRollback = {
+      resumed: Buffer.concat([existing.resumed, bytesOf(1300, 45)]),
+      shortened: bytesOf(250, 46),
+      rotated: Buffer.concat([active, bytesOf(500, 47)]),
+      'new-after-rollback': bytesOf(2200, 48),
+    }
+    for (const [nativeId, before, after] of [
+      ['resumed', existing.resumed, afterRollback.resumed],
+      ['shortened', existing.shortened, afterRollback.shortened],
+      ['rotated', active, afterRollback.rotated],
+    ] as const) {
+      expect(
+        await f.store.conversations.mirror.setMirrorCursor(
+          machineId,
+          nativeId,
+          before.length,
+          after.length,
+          AT,
+        ),
+      ).toBe(true)
+    }
+    // Pre-incarnation rows are also supported when the restored DB has none.
+    await f.segment('new-after-rollback', afterRollback['new-after-rollback'].length, false)
+    const paths = Object.entries(afterRollback).map(([nativeId, bytes]) =>
+      f.legacy(`${nativeId}.jsonl`, bytes),
+    )
+    paths.push(f.legacy('rotated.incarnation-1.jsonl', archived))
+    const segment = (nativeId: string) => ({
+      machineId,
+      nativeId,
+      incarnation: nativeId === 'rotated' ? 2 : 1,
+    })
+    const marker = join(f.stateDir, LAKE_PARTS_CONVERSION_MARKER)
+
+    // Keeping the marker reproduces the lost conversion on the next 0.4.0 boot.
+    expect(await f.run()).toMatchObject({ skipped: true, converted: 0 })
+    expect(await f.stored(segment('resumed'))).toEqual(existing.resumed)
+    for (const path of paths) expect(existsSync(path)).toBe(true)
+
+    rmSync(marker)
+    expect(await f.run()).toMatchObject({ converted: 5, absent: 1 })
+    for (const [nativeId, bytes] of Object.entries(afterRollback)) {
+      expect(await f.stored(segment(nativeId))).toEqual(bytes)
+    }
+    expect(await f.stored(segment('unchanged'))).toEqual(existing.unchanged)
+    expect(await f.stored({ machineId, nativeId: 'rotated', incarnation: 1 })).toEqual(archived)
+    expect(await f.blobs.head(f.lake.partKey(segment('shortened'), 1))).toBeUndefined()
+    for (const path of paths) expect(existsSync(path)).toBe(false)
+    expect(existsSync(marker)).toBe(true)
+
+    // Clearing it a second time must leave all already converted parts intact.
+    rmSync(marker)
+    const put = vi.spyOn(f.blobs, 'put')
+    expect(await f.run()).toMatchObject({ converted: 0, absent: 6 })
+    expect(put).not.toHaveBeenCalled()
+    put.mockRestore()
+    for (const [nativeId, bytes] of Object.entries(afterRollback)) {
+      expect(await f.stored(segment(nativeId))).toEqual(bytes)
+    }
+    expect(await f.stored(segment('unchanged'))).toEqual(existing.unchanged)
+    expect(await f.stored({ machineId, nativeId: 'rotated', incarnation: 1 })).toEqual(archived)
+  })
+
   it('resumes a run killed mid-segment and ends byte-identical', async () => {
     const f = await fixture()
     const first = bytesOf(1500, 4)

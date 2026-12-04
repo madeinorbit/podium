@@ -472,6 +472,22 @@ describe('operationView — the seven states', () => {
     expect(view(payload).subtitle).toContain('Updated, except 2 machines')
   })
 
+  it('does not call an update done while the desktop app has not answered (POD-7823)', () => {
+    const pending = view(operationPayload({ state: 'done', finishedAt: NOW }), {
+      surface: 'desktop-all-in-one',
+      local: { ...NOT_BEHIND, appCheckPending: true },
+    })
+    expect(pending.state).toBe('running')
+    expect(pending.title).toBe('Updating to 0.4.3')
+    expect(pending.subtitle).toContain('Checking this app')
+    expect(pending.cancel).toBeUndefined()
+
+    const answered = view(operationPayload({ state: 'done', finishedAt: NOW }), {
+      surface: 'desktop-all-in-one',
+    })
+    expect(answered.state).toBe('done')
+  })
+
   it('does not tell a surface that cannot reload to reload', () => {
     const result = view(operationPayload({ state: 'done', finishedAt: NOW }), {
       local: { behind: true, canReload: false, canInstallDesktop: false },

@@ -54,13 +54,17 @@ export interface EmitNoticeInput {
   readonly dedupeKey: string
 }
 
-/** Which preference switches each kind's push. */
-const PUSH_SWITCH: Readonly<Record<NoticeKind, keyof NoticePushPreferences>> = {
+/** Which preference switches each kind's push. A kind with no switch is never
+ *  pushed: it is in the inbox only. */
+const PUSH_SWITCH: Readonly<Record<NoticeKind, keyof NoticePushPreferences | null>> = {
   mention: 'mention',
   'credential-attention': 'credentialAttention',
   'credential-shared': 'credentialShared',
   'harness-install-failing': 'harnessInstalls',
   'harness-ledger-rebuilt': 'harnessInstalls',
+  'projector-lagging': 'serverHealth',
+  // A server fault for the operator to look into, not a call to act now.
+  'runtime-event-set-aside': null,
 }
 
 export interface NoticeServiceDeps {
@@ -154,8 +158,10 @@ export class NoticeService {
   private async pushIfWanted(kind: NoticeKind, notice: NoticeRow): Promise<void> {
     try {
       const recipient = notice.recipientUserId
+      const toggle = PUSH_SWITCH[kind]
+      if (toggle === null) return
       const prefs = await this.deps.pushPreferences(recipient)
-      if (!prefs[PUSH_SWITCH[kind]]) return
+      if (!prefs[toggle]) return
       await this.deps.push(recipient, { title: notice.title, body: notice.body ?? '' })
     } catch (error) {
       log.warn('notices: push failed', { kind, error: describeError(error) })

@@ -21,10 +21,21 @@ that, and nothing typed there exists on anyone else's machine.
 template's `1` and `1.0`. That is not a drift to fix: the generated `Info.plist` carries literal
 values rather than `$(…)` references, so the build settings are unread.
 
+For temporary native acceptance overlays and A/B bundles, follow
+[native bundle validation](mobile-native-bundle-validation.md) for configuration selection and
+source-map verification.
+
 The scheme is **`Podium`**. Builds 1–10 came off a project generated under the older target name
 `PodiumMobile`; a command that still says `-scheme PodiumMobile` predates 2026-08-28.
 
+If dependency setup used a custom `BUN_INSTALL_CACHE_DIR`, follow
+[custom Bun install caches](#custom-bun-install-caches) before running the native build commands.
+
 ## Cutting a build
+
+If prebuild, CocoaPods or Xcode stops making progress without an error, follow
+[child launch stall diagnostics](mobile-ios-build-stalls.md) before retrying or
+changing the host.
 
 ```bash
 cd apps/mobile
@@ -53,6 +64,31 @@ the `.p8` private key is the secret and lives only in `~/.appstoreconnect/privat
 
 Processing on Apple's side takes a few minutes, after which the build appears for the internal
 testing group. Testers are invited by Apple ID email in App Store Connect → TestFlight.
+
+### Custom Bun install caches
+
+If `bun run setup:worktree` used `BUN_INSTALL_CACHE_DIR`, export the **same absolute path** in
+the shell running Expo and Xcode. For example, from the checkout root:
+
+```sh
+export BUN_INSTALL_CACHE_DIR=/absolute/path/to/custom-bun-cache
+bun run setup:worktree
+cd apps/mobile
+# Run the prebuild and xcodebuild commands above from this shell.
+# Keep the export for Expo simulator builds (expo run:ios) too.
+```
+
+[Metro's config](../apps/mobile/metro.config.js) uses that setting to watch Bun's `links` store.
+During the native simulator clicktest (POD-7632), omitting the install-time override from Xcode's
+environment made Metro report `whatwg-fetch` as missing from `@expo/metro-runtime`, although
+Node resolved the installed dependency through the Bun link store. Passing the same cache path
+to Xcode produced a successful native Release bundle. The default cache workflow was outside
+that reproduction.
+
+An Xcode app launched independently does not inherit a Terminal-only export. Its bundling
+process needs the same setting; use the exported shell and `xcodebuild` above when checking
+this mismatch. Keep the cache path local to the build environment, rather than committing a
+machine-specific path to app config or a native plugin.
 
 ## When a clean build fails on ExpoSQLite
 

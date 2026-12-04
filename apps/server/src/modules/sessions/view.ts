@@ -10,6 +10,7 @@ import { TRPCError } from '@trpc/server'
 import { userCommandPrincipal } from '../../command-principal'
 import { harnessCapabilitiesFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
+import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
 import { readIssue, readIssues } from '../issues/issue-reader'
 import { DEPLOYMENT, perf } from '../perf/registry'
@@ -26,6 +27,9 @@ import type {
 /** Immutable inputs for one projection. No live service is reachable by wireSession. */
 export interface ProjectionPass {
   queuedMessageCounts: ReadonlyMap<SessionId, number>
+  /** Each Concertmaster's open asks: when the oldest was opened (POD-7536) and
+   *  how many (POD-7705); absent = none open. */
+  concertmasterAsks?: ReadonlyMap<SessionId, OpenAsks>
   issues: Map<string, IssueRow | null>
   refRepoIds?: ReadonlyMap<string, RepoId | undefined>
   /** The candidates' owners and issues, for the visibility check (POD-6160). */
@@ -314,7 +318,10 @@ export class SessionView {
 }
 
 /** What a projection pass reads: issues, the repo registry and the message queue. */
-export type SessionProjectionStore = Pick<SessionStore, 'issues' | 'repos' | 'sync'>
+export type SessionProjectionStore = Pick<
+  SessionStore,
+  'issues' | 'repos' | 'sync' | 'concertmaster'
+>
 
 /**
  * THE PROJECTION PASS, FROM THE DATABASE ALONE (POD-6764): the per-session
@@ -348,6 +355,11 @@ export async function sessionProjectionPass(
     for (const path of paths) refRepoIds.set(path, repoIdForPath(path) ?? undefined)
   }
   const queuedMessageCounts = await store.sync.queuedMessageCounts(ids)
+  // Only a marked session has asks worth reading (POD-7536).
+  const marked = sessions.filter((s) => s.concertmaster).map((s) => s.sessionId)
+  const concertmasterAsks = marked.length
+    ? await store.concertmaster.openAsks(marked)
+    : new Map<SessionId, OpenAsks>()
   // The owner each candidate already carries (a record, a resident session):
   // the visibility check reads it here rather than the row again.
   const owners = new Map<SessionId, SessionOwnerFacts | null>()
@@ -359,6 +371,7 @@ export async function sessionProjectionPass(
     issues,
     refRepoIds,
     queuedMessageCounts,
+    concertmasterAsks,
     sessions: owners,
   }
 }
@@ -384,6 +397,8 @@ function wireProjected(
   pass: ProjectionPass,
 ): SessionMeta {
   const queuedMessageCount = pass.queuedMessageCounts.get(session.sessionId) ?? 0
+  // An open ask of a Concertmaster: the session waits for its person (POD-7536).
+  const asks = d.concertmaster ? pass.concertmasterAsks?.get(session.sessionId) : undefined
   const harnessCapabilities = harnessCapabilitiesFor(session.agentKind)
   let refRepoId: RepoId | undefined
   let refSeq: number | undefined
@@ -397,6 +412,7 @@ function wireProjected(
   return {
     ...meta,
     ...(queuedMessageCount > 0 ? { queuedMessageCount } : {}),
+    ...(asks ? { concertmasterAskedAt: asks.since, concertmasterAskCount: asks.count } : {}),
     ...(harnessCapabilities
       ? {
           harnessHandoff: harnessCapabilities.handoff,

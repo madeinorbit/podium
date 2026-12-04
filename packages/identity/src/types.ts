@@ -461,7 +461,12 @@ export interface DeviceSignInOperations {
   ): Promise<{ revoked: boolean; accountId: string | null }>
   /** Ends every sign-in of the account but `except`, and answers the ids ended. */
   revokeAllForAccount(accountId: string, except?: string): Promise<string[]>
-  /** Used by code redemption and by tests. Never reachable from a request without a code or a password. */
+  /**
+   * Used by code redemption and by tests. Never reachable from a request without
+   * a code or a password, but for one: a request the same-machine rule admitted
+   * as the sole member takes a sign-in of its own before that rule ends, when it
+   * invites a second person (apps/server/src/member-routes.ts, POD-7838).
+   */
   create(
     accountId: string,
     device: DeviceDescription,

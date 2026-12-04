@@ -20,7 +20,7 @@ function Harness() {
     const version = mobileVersionObservers({
       credentials: cookieCredentials,
       fetchVersion: async () => ({ wireVersion: CLIENT_WIRE_VERSION + 1 }),
-      report: (message, update) => setNotice({ message, update }),
+      report: (message, update) => setNotice(message === null ? null : { message, update }),
     })
     version.onReconnect?.()
     return () => version.dispose()

@@ -15,6 +15,7 @@ import { observable, runInAction } from 'mobx'
 import { useMemo, useSyncExternalStore } from 'react'
 import { headerEntities } from '../../../packages/client-graph/src/header-entities'
 import { liveFixture } from '../../../packages/client-graph/src/live-fixture'
+import { passwordCapabilities } from '../src/test-support/auth-capabilities'
 
 const params = new URLSearchParams(location.search)
 export const member = params.get('as') === 'member'
@@ -139,6 +140,9 @@ const answers: Record<string, unknown> = {
     installId: '49967f2f-f791-481f-910b-709bfa0a07e7',
   },
   'telemetry.preview.query': { version: '0.3.1', os: 'linux', machines: 0 },
+  // The Browser row (POD-7732): the viewer's sign-ins on a machine.
+  'desktop.browser.mutate': { state: 'ready', signedInSites: 4 },
+  'desktop.clearBrowser.mutate': { state: 'ready', signedInSites: 0 },
 }
 const calls: { key: string; input?: unknown }[] = []
 // Reproduce the deployed Connect's 443-only refusal in the real address flow.
@@ -192,6 +196,8 @@ function endpoint(path: string[] = []): unknown {
         }
         return Promise.resolve({ ok: true, enabled: input.enabled })
       }
+      if (key === 'desktop.clearBrowser.mutate')
+        answers['desktop.browser.mutate'] = answers['desktop.clearBrowser.mutate']
       if (key === 'setup.setChannel.mutate') return Promise.resolve(answers['setup.channel.query'])
       return Promise.resolve(answers[key] ?? {})
     },
@@ -254,7 +260,11 @@ export const useDeviceState = () => deviceState
 export const useRequestClient = () => trpc
 export const useUi = () => ({ setSettingsTab, setView: noop })
 export const useClientRuntime = () => ({})
-export const useCommands = () => ({ machines: { rename: noop, setUpdateChannel: noop } })
+// A machine's detail also draws its agent setup (POD-6858), which saves preferences.
+export const useCommands = () => ({
+  machines: { rename: noop, setUpdateChannel: noop },
+  preferences: { setPreferences: client.setPreferences },
+})
 export const useModelCatalog = () => ({})
 export const useModelCatalogState = () => ({ catalog: {}, status: 'unavailable' })
 export const useHarnessDescriptors = () => ({ served: undefined, status: 'unavailable' })
@@ -279,6 +289,8 @@ const members = [
   { id: 'member', displayName: 'Sam Lee', email: 'member@example.com', role: 'member' },
 ]
 const populated = params.has('populated')
+/** An admin the same-machine rule serves, who never set a password (POD-7838). */
+const passwordless = params.has('nopassword')
 const signIns = populated
   ? [
       {
@@ -500,6 +512,17 @@ window.fetch = (async (input: RequestInfo | URL) => {
           ]
         : [],
     })
+  if (path === '/auth/status' && passwordless)
+    return Response.json({
+      needsAuth: false,
+      authed: true,
+      userId: 'demo',
+      memberId: 'demo',
+      capabilities: passwordCapabilities,
+      prompt: 'email-password',
+    })
+  if (path === '/auth/admin/sign-ins')
+    return Response.json({ signIns, signInsTotal: signIns.length })
   if (path === '/auth/members/directory')
     return Response.json({ members, currentMemberId: member ? 'member' : 'demo' })
   if (path === '/auth/members/list')
@@ -517,7 +540,7 @@ window.fetch = (async (input: RequestInfo | URL) => {
         : [],
       currentMemberId: 'demo',
       mailAvailable: false,
-      hasOwnCredential: true,
+      hasOwnCredential: !passwordless,
       actions: { demo: [], member: ['setRole', 'disable', 'remove', 'recovery'] },
     })
   if (path === '/auth/admin/access')

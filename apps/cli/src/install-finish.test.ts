@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { loadConfig, type PodiumConfig, saveConfig } from '@podium/runtime/config'
 import { encodeJoin } from '@podium/runtime/join'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -131,7 +132,8 @@ describe('runInstallFinish', () => {
     // Pinned, and never left to the default: without it the report would read the REAL
     // ~/.podium/config.json, so these tests would say different things on a developer's
     // machine than on a bare one.
-    readConfig: vi.fn(() => ({}) as { mode?: string; publicUrl?: string }),
+    readConfig: vi.fn(() => ({})),
+    passwordIsSet: vi.fn(async () => false),
     isTTY: () => true,
     home: dir,
     port: 18787,
@@ -254,7 +256,10 @@ describe('runInstallFinish', () => {
     // that had not JOINED. The two-container run printed exactly that one line under a setup
     // flow that had configured and started a hub.
     const d = deps({
-      readConfig: vi.fn(() => ({ mode: 'server', publicUrl: 'https://hub.example' })),
+      readConfig: vi
+        .fn()
+        .mockReturnValueOnce({})
+        .mockReturnValue({ mode: 'server', publicUrl: 'https://hub.example' }),
     })
     const { io, output, commands } = scriptedIO([])
     await runInstallFinish(io, opts(), d)
@@ -265,6 +270,66 @@ describe('runInstallFinish', () => {
     expect(commands).toContain('https://hub.example')
     expect(commands).toContain('podium status')
     expect(all).toContain('Ready.')
+  })
+
+  it.each([
+    {
+      scenario: 'stopped service',
+      mode: 'all-in-one',
+      persistence: 'systemd',
+      password: false,
+      vps: false,
+    },
+    {
+      scenario: 'authenticated foreground server',
+      mode: 'server',
+      persistence: undefined,
+      password: true,
+      vps: false,
+    },
+    {
+      scenario: 'configured VPS',
+      mode: 'all-in-one',
+      persistence: 'systemd',
+      password: true,
+      vps: true,
+    },
+  ] as const)('keeps settings when reinstalling over a $scenario', async ({
+    mode,
+    persistence,
+    password,
+    vps,
+  }) => {
+    const config: PodiumConfig = {
+      mode,
+      persistence,
+      networkOption: 'cloudflare-tunnel',
+      publicUrl: 'https://hub.example',
+    }
+    saveConfig(config)
+    const d = deps({
+      applyChannel: undefined,
+      readConfig: undefined,
+      passwordIsSet: vi.fn(async () => password),
+    })
+    const { io, output, prompts, commands } = scriptedIO([])
+    await runInstallFinish(io, opts({ vps, channel: 'edge' }), d)
+    expect(loadConfig()).toMatchObject({ ...config, updateChannel: 'edge' })
+    expect(d.runCliSetup).not.toHaveBeenCalled()
+    expect(d.runVpsSetup).not.toHaveBeenCalled()
+    expect(prompts).toEqual([])
+    expect(output.join('\n')).toContain('Existing server settings kept')
+    expect(commands).toContain('https://hub.example')
+  })
+
+  it('continues setup when an interrupted run only saved a role and URL', async () => {
+    const d = deps({
+      readConfig: vi.fn(() => ({ mode: 'server', publicUrl: 'https://hub.example' })),
+    })
+    const { io } = scriptedIO([])
+    await runInstallFinish(io, opts(), d)
+    expect(d.passwordIsSet).toHaveBeenCalled()
+    expect(d.runCliSetup).toHaveBeenCalled()
   })
 
   it('still points an UNCONFIGURED box at `podium`', async () => {

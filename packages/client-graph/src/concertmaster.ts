@@ -164,3 +164,20 @@ export async function respondToConcertmasterAsk(
   })
   return result.settled
 }
+
+/**
+ * Undo a memory receipt (`memory.undo`, person memory design G5): the fact the
+ * agent saved is forgotten, or for a correction the fact it replaced is current
+ * again. The receipt alone names what to undo. Answers `false` when it was undone
+ * already (another device of mine got there first).
+ */
+export async function undoConcertmasterMemory(
+  transport: SyncSubmitTransport,
+  input: { sessionId: SessionId; entryId: string },
+): Promise<boolean> {
+  const result = await submitNow<{ undone: boolean }>(transport, 'memory.undo', {
+    sessionId: input.sessionId,
+    entryId: input.entryId,
+  })
+  return result.undone
+}

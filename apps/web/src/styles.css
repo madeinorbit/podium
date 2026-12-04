@@ -16401,6 +16401,234 @@ button.waterfall-fold:hover {
   padding-top: 8px;
   padding-bottom: 8px;
 }
+/* THE CONCERTMASTER TAB (POD-7524). One scroll of four sections: now, needs
+   you, working on, desktop. Sections are separated by space and a hairline,
+   not boxes; the only filled colour is the signal on what needs the person. */
+.cm-dock {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 18px;
+  overflow-y: auto;
+  padding: 14px 16px 22px;
+}
+.cm-dock-now {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.cm-dock-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background: var(--muted);
+  color: var(--text-strong);
+}
+.cm-dock-notes {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--foreground);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-dock-notes--clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.cm-dock-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.cm-dock-section-head {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.cm-dock-section-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--muted-foreground);
+}
+.cm-dock-count {
+  min-width: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+.cm-dock-count--signal {
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-weight: 600;
+}
+.cm-dock-aside {
+  font-size: 11.5px;
+  color: var(--text-dim);
+  transition: color 120ms ease;
+}
+.cm-dock-aside:hover {
+  color: var(--foreground);
+}
+.cm-dock-empty {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+.cm-task-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cm-task-list .cm-task-list {
+  margin-left: 15px;
+  padding-left: 8px;
+  border-left: 1px solid var(--hairline-soft);
+}
+.cm-task-list--done {
+  opacity: 0.8;
+}
+.cm-task {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 6px;
+  margin: 0 -6px;
+  border-radius: var(--radius-md);
+  font-size: 12.5px;
+  line-height: 18px;
+  text-align: left;
+  color: var(--foreground);
+}
+.cm-task:hover {
+  background: var(--accent);
+}
+.cm-task--nested {
+  font-size: 12px;
+  color: var(--text-dim);
+}
+.cm-task--done {
+  color: var(--muted-foreground);
+}
+.cm-task-word {
+  flex: none;
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.cm-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-faint);
+}
+.cm-dot--live {
+  background: var(--live);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--live) 18%, transparent);
+}
+.cm-dot--signal {
+  background: var(--primary);
+}
+.cm-dot--error {
+  background: var(--destructive);
+}
+.cm-dot--blocked {
+  background: var(--warning);
+}
+.cm-dot--idle {
+  background: var(--text-dim);
+}
+.cm-dot--quiet {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--text-faint);
+}
+.cm-dot--done {
+  background: var(--success);
+}
+.cm-desktop-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 12px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-dim);
+}
+/* The agent's receipt of a message (POD-7525): one quiet line under it. */
+.cm-ack {
+  padding-top: 2px;
+  padding-bottom: 6px;
+}
+.cm-ack-line {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  max-width: 62ch;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--muted-foreground);
+}
+.cm-ack-glyph {
+  flex: none;
+  align-self: center;
+  color: var(--primary);
+}
+.cm-ack-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.cm-ack-line .chat-clk {
+  flex: none;
+  margin-left: 2px;
+}
+.cm-memory-fact {
+  color: var(--foreground);
+}
+.cm-ack-line[data-undone] .cm-memory-fact {
+  text-decoration: line-through;
+  color: var(--muted-foreground);
+}
+.cm-memory-undo {
+  flex: none;
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--primary);
+  cursor: pointer;
+}
+.cm-memory-undo:hover {
+  text-decoration: underline;
+}
+.cm-memory-undo:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.cm-memory-error {
+  margin: 2px 0 0 20px;
+  font-size: 12px;
+  color: var(--destructive);
+}
 .cm-ask {
   box-sizing: border-box;
   min-width: 0;
@@ -16575,5 +16803,317 @@ button.waterfall-fold:hover {
     animation: none;
     width: 100%;
     opacity: 0.5;
+  }
+}
+
+/* ── Settings > Memory (POD-7748, person memory design §10) ─────────────────
+   One column of sections: what a Concertmaster gets, recently learned, all
+   facts, and the footer with export and the switch. Settings scrolls it. At phone width the rows
+   stack their actions under the text and the footer wraps. */
+.memory-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.memory-empty {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+.memory-section {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.memory-section[hidden] {
+  display: none;
+}
+.memory-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0;
+  color: var(--text-strong);
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.memory-hint {
+  margin: 0;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+.memory-size {
+  margin-left: auto;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-size[data-over] {
+  color: var(--destructive);
+}
+.memory-search {
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  font-size: 12px;
+  padding: 0 6px;
+}
+.memory-disclosure {
+  display: inline-flex;
+  align-self: flex-start;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memory-disclosure svg {
+  transition: transform 120ms ease-out;
+}
+.memory-disclosure[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+.memory-preview {
+  margin: 0;
+  max-height: 320px;
+  overflow: auto;
+  border: 1px solid var(--hairline-soft);
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  padding: 10px 12px;
+  color: var(--foreground);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.memory-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: start;
+  border-top: 1px solid var(--hairline-soft);
+  padding: 8px 0;
+}
+.memory-row:first-child {
+  border-top: 0;
+}
+.memory-row.is-selected {
+  background: var(--accent);
+  border-radius: var(--radius-row);
+  margin: 0 -8px;
+  padding: 8px;
+}
+.memory-row-main {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+.memory-row-select {
+  grid-column: 1 / -1;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.memory-text {
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.memory-said {
+  margin-right: 5px;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+}
+.memory-pin {
+  display: inline-block;
+  margin-right: 5px;
+  vertical-align: -1px;
+  color: var(--primary);
+}
+.memory-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  color: var(--text-dim);
+  font-size: 11.5px;
+}
+.memory-fading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-fading-bar {
+  position: relative;
+  display: inline-block;
+  width: 38px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--hairline-soft);
+}
+.memory-fading-bar > span {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--muted-foreground);
+}
+.memory-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.memory-row-actions,
+.memory-editor {
+  grid-column: 1 / -1;
+}
+.memory-action {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  color: var(--primary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memory-action:hover {
+  text-decoration: underline;
+}
+.memory-action:disabled {
+  opacity: 0.5;
+  cursor: default;
+  text-decoration: none;
+}
+.memory-action.is-danger {
+  color: var(--destructive);
+}
+.memory-action.is-primary {
+  font-weight: 600;
+}
+.memory-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.memory-editor textarea {
+  min-height: 56px;
+  resize: vertical;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  padding: 6px 8px;
+  color: var(--foreground);
+  font: inherit;
+  font-size: 13px;
+}
+.memory-problem {
+  grid-column: 1 / -1;
+  margin: 0;
+  color: var(--destructive);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+.memory-all-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+}
+.memory-all-bar .memory-section-head {
+  margin-right: auto;
+}
+.memory-search {
+  width: 180px;
+}
+.memory-scope {
+  min-width: 140px;
+}
+.memory-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+  border-bottom: 1px solid var(--hairline-soft);
+}
+.memory-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  padding: 5px 8px;
+  color: var(--muted-foreground);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.memory-tab[aria-selected="true"] {
+  border-bottom-color: var(--primary);
+  color: var(--text-strong);
+}
+.memory-count {
+  color: var(--text-dim);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.memory-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  border-top: 1px solid var(--hairline-soft);
+  padding-top: 12px;
+}
+.memory-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--foreground);
+  font-size: 12.5px;
+}
+.memory-switch-state {
+  min-width: 2ch;
+  color: var(--muted-foreground);
+}
+@media (max-width: 520px) {
+  .memory-search {
+    flex: 1 1 100%;
+    width: auto;
+    order: 3;
+  }
+  .memory-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .memory-switch {
+    margin-left: 0;
   }
 }

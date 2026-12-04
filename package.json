@@ -1,7 +1,7 @@
 {
   "name": "podium",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.4.0-edge.4",
   "description": "Mission control for coding agents \u2014 run, observe, and steer Claude Code, Codex, and other agent CLIs from one self-hosted web UI.",
   "license": "Apache-2.0",
   "homepage": "https://github.com/madeinorbit/podium#readme",
@@ -202,6 +202,7 @@
     "vitest": "5.0.0-beta.6"
   },
   "patchedDependencies": {
+    "expo-modules-core@57.0.22": "patches/expo-modules-core@57.0.22.patch",
     "@xterm/addon-web-links@0.11.0": "patches/@xterm%2Faddon-web-links@0.11.0.patch",
     "expo-symbols@57.0.3": "patches/expo-symbols@57.0.3.patch",
     "expo-sqlite@57.0.4": "patches/expo-sqlite@57.0.4.patch",

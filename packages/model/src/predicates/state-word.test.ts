@@ -106,6 +106,46 @@ describe('sessionWord (D5)', () => {
 
 const open: TaskWordFacts = { type: 'task', stage: 'backlog' }
 
+describe("a Concertmaster's open ask (POD-7536)", () => {
+  const ASKED = '2026-12-02T10:00:00.000Z'
+  it('is Needs you while the agent works, idles or is parked, and asks as a delegate too', () => {
+    expect(sessionWord(live('working', { concertmasterAskedAt: ASKED }))).toBe('needs-you')
+    expect(
+      sessionWord(
+        live('idle', {
+          agentState: { phase: 'idle', idle: { kind: 'done' } },
+          concertmasterAskedAt: ASKED,
+        }),
+      ),
+    ).toBe('needs-you')
+    expect(sessionWord({ status: 'exited', stopReason: 'self', concertmasterAskedAt: ASKED })).toBe(
+      'needs-you',
+    )
+    expect(seatWords(live('idle', { concertmasterAskedAt: ASKED }), {}, false).delegate).toBe(
+      'needs-you',
+    )
+    // Closing still outranks it, as it does every ask.
+    expect(sessionWord(live('idle', { concertmasterAskedAt: ASKED }), { issueClosed: true })).toBe(
+      'done',
+    )
+    // No open ask: the word it had before.
+    expect(sessionWord(live('working'))).toBe('working')
+  })
+
+  it('waits from when the oldest open ask was opened', () => {
+    const seat = coordinatedSeat(
+      {
+        status: 'live',
+        agentState: { phase: 'idle', since: '2026-12-02T11:00:00.000Z', idle: { kind: 'done' } },
+        concertmasterAskedAt: ASKED,
+      } satisfies SeatSessionFacts,
+      'delegate',
+    )
+    expect(seat.asks).toBe(true)
+    expect(seat.asksSince).toBe(Date.parse(ASKED))
+  })
+})
+
 describe('taskWord (D6)', () => {
   it('ranks Error > Needs you > Working > Idle', () => {
     const all: SessionWord[] = ['idle', 'working', 'needs-you', 'error']

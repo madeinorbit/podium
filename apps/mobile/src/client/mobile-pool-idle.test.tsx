@@ -9,9 +9,10 @@ import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { observer } from 'mobx-react-lite'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { createHeaderFixture } from '../../../web/test/header-fixture'
+import { useSessionContextSessions } from '../../test/roster-hooks'
+import { markFirstRoute } from './first-route'
 import { attachMobilePool, useMobilePool } from './mobile-pool'
 import { useSessionContextSession } from './use-session-context'
-import { useSessionContextSessions } from '../../test/roster-hooks'
 
 beforeEach(() => localStorage.clear())
 afterEach(() => {
@@ -56,6 +57,8 @@ it.each([
       <Surface />
     </StoreProvider>,
   )
+  // This idle-work fixture starts after the app's launch reveal.
+  act(() => markFirstRoute())
   await waitFor(
     () => expect(omitGone(pool?.row('mobileSessionReader', 'reader'))).toBeTypeOf('object'),
     {

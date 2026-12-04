@@ -26,6 +26,7 @@ import {
   MIN_DAEMON_WIRE_VERSION,
   memberFenceRefuses,
   negotiateVersion,
+  type PeerHelloRejected,
   WireVersionOffer,
 } from '@podium/protocol'
 
@@ -162,6 +163,24 @@ export function wireVersionRefusal(url: URL, support: WireSupport): Response | u
     return undefined
   }
   return new Response(wireWindowRefusalBody(support), { status: 426 })
+}
+
+/**
+ * A client app BELOW the window (POD-7841): the rejection it is sent as its socket's only frame,
+ * instead of the 426 a browser never sees. Undefined for every other offer, which step 1 judges.
+ * `/client` only: a client app that old never opens `/feed`.
+ */
+export function outdatedClientRejection(url: URL): PeerHelloRejected | undefined {
+  const rawVersion = url.searchParams.get('v') ?? url.searchParams.get('pv')
+  if (rawVersion === null) return undefined
+  const offered = {
+    min: Number(url.searchParams.get('vmin') ?? rawVersion),
+    max: Number(rawVersion),
+  }
+  if (!WireVersionOffer.safeParse(offered).success) return undefined
+  if (offered.max >= CLIENT_WIRE_SUPPORT.min) return undefined
+  const outcome = negotiateVersion(offered, CLIENT_WIRE_SUPPORT)
+  return outcome.ok ? undefined : outcome.rejection
 }
 
 /** What the Origin check needs: the deployment's allow-list and who hears of a refusal. */

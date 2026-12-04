@@ -151,6 +151,10 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
   [
+    'runtime_event_projection_cursors',
+    'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
+  ],
+  [
     'sync_capture',
     'Change capture rows live only inside the transaction that wrote them: the drain empties the table before every commit.',
   ],
@@ -270,6 +274,28 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store/conversations/index.ts:searchConversations [fts|windows]',
     'Sorts the full-text matches, which the FTS index found.',
+  ],
+  // Person memory (POD-7745): each reads one person's facts in one or two scopes through
+  // idx_memory_facts_owner, at most a few hundred, and sorts only those.
+  [
+    'apps/server/src/store/person-memory.ts:sectionOfScope',
+    "Sorts one person's facts in one scope by retention, computed from the clock: a few hundred at most (the section reads 200).",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [fts|current]',
+    "Sorts one person's full-text matches in one or two scopes by rank: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [fts|all]',
+    "Sorts one person's full-text matches in one or two scopes by rank: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [substring|current]',
+    "Sorts one person's substring matches in one or two scopes, newest first: a few hundred facts at most.",
+  ],
+  [
+    'apps/server/src/store/person-memory.ts:recallFacts [substring|all]',
+    "Sorts one person's substring matches in one or two scopes, newest first: a few hundred facts at most.",
   ],
   [
     'apps/server/src/store/conversations/registry.ts:nativeIdsOf',
@@ -448,7 +474,7 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'The inboxNotice record builder streams all open notices during client bootstrap. The open index excludes resolved history; never run at server startup or per write.',
   ],
   // The first page of a history collection (POD-7085), as the SQLite audit lists them.
-  ...(['automationRun', 'conversation', 'workflowRun'] as const).map(
+  ...(['automationRun', 'conversation', 'memoryFact', 'workflowRun'] as const).map(
     (kind) =>
       [
         `apps/server/src/store/collections.ts:collectionRows [|${kind}.page#sorted#]`,
@@ -763,6 +789,14 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
       ] as const,
   ),
   [
+    'apps/server/src/store/events.ts:spawnEventsOfDay [undefined]',
+    {
+      alsoReads: 'idx_podium_events_kind_subject_ts',
+      reason:
+        "One UTC day's spawn events for the spawn budget (POD-7764). SQLite is told idx_podium_events_kind; Postgres reads idx_podium_events_kind_subject_ts, whose key starts with the same workspace and kind and carries ts, so it tests the day's range in the index: the same spawn-kind entries, never the log.",
+    },
+  ],
+  [
     'apps/server/src/store/events.ts:matchingSubscriptions [a|1]',
     {
       alsoReads: 'idx_sessions_issue_archived',
@@ -942,6 +976,7 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
       'automationRun.recent',
       'conversation.recent',
       'issueProjection.recent',
+      'memoryFact.recent',
       'session.recent',
     ] as const
   ).map(
@@ -1030,6 +1065,22 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
       off: NESTED_LOOP_ONLY,
       reason:
         'One kind of event after a cursor, a page: the generic plan cannot know the cursor and sorts the range it takes for a third of the log; with no sort allowed it reads the primary key in order from the cursor.',
+    },
+  ],
+  [
+    'apps/server/src/store/janitor-reads.ts:firstRuntimeEventAboveOf',
+    {
+      off: NESTED_LOOP_ONLY,
+      reason:
+        "The oldest runtime event after a projector's cursor (POD-7765), the drain's shape cut to one row: the generic plan cannot know the cursor and sorts; with no sort allowed it reads the primary key in order from the cursor.",
+    },
+  ],
+  [
+    'apps/server/src/store/janitor-reads.ts:runtimeEventsAboveCappedOf',
+    {
+      off: NESTED_LOOP_ONLY,
+      reason:
+        "Runtime events after a projector's cursor, cut at the cap and counted (POD-7765): the drain's shape again; with no sort allowed it reads the primary key in order from the cursor and stops at the cap.",
     },
   ],
 ])

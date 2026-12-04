@@ -22,6 +22,7 @@ import { identitySeamDeps } from './identity/server-identity'
 import { registerMcpRoute } from './mcp-route'
 import { registerMemberRoutes } from './member-routes'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import { isDesktopViewPath } from './modules/desktop/stream-transport'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
@@ -45,6 +46,8 @@ const ORIGIN = 'https://podium.test'
 
 /** A concrete path an entry point answers. */
 function samplePath(entry: EntryPoint): string {
+  if (entry.path === '/desktop-stream/view/')
+    return `/desktop-stream/view/${'v'.repeat(43)}/session/s1/${entry.transport === 'socket' ? 'api/websockets' : ''}`
   if (entry.path.endsWith('/')) return `${entry.path}sample`
   return entry.path
 }
@@ -109,6 +112,35 @@ describe('reading the selector', () => {
     expect(read('/trpc/x', { 'Podium-Workspace': ' ' }).kind).toBe('invalid')
     expect(read('/trpc/x?workspace=a&workspace=b').kind).toBe('invalid')
     expect(read('/files/artifact/workspace/%E0%A4%A/iss/art/x').kind).toBe('invalid')
+  })
+
+  it('binds embedded desktop assets and sockets through their workspace path', () => {
+    const url = `${ORIGIN}/desktop-stream/workspace/ws_a/session/session-a/selkies-core.js`
+    expect(readWorkspaceSelectors(new Request(url))).toEqual({
+      kind: 'selectors',
+      selectors: [{ source: 'desktop-path', value: 'ws_a' }],
+    })
+    expect(
+      entryPointOf(
+        'GET',
+        '/desktop-stream/workspace/ws_a/session/session-a/api/websockets',
+        true,
+        'hosted',
+      ).binding,
+    ).toBe('member')
+    expect(entryPointOf('GET', '/desktop-stream/attach', true, 'hosted').binding).toBe('credential')
+    expect(
+      entryPointOf(
+        'GET',
+        `/desktop-stream/workspace/ws_a/view/${'v'.repeat(43)}/session/s1/`,
+        false,
+        'hosted',
+      ).binding,
+    ).toBe('credential')
+    expect(entryPointOf('GET', '/desktop', false, 'hosted').binding).toBe('unbound')
+    expect(
+      readWorkspaceSelectors(new Request(`${ORIGIN}/desktop-stream/workspace/%/session-a/`)),
+    ).toEqual({ kind: 'invalid', source: 'desktop-path' })
   })
 })
 
@@ -209,6 +241,9 @@ describe('hosted edge, two workspaces in one database', () => {
     hono.use('*', edge.middleware)
     const guard = clientAuthGuard({ memberOfRequest, renew: async () => new Headers() })
     for (const prefix of ['/trpc/*', '/sync/*', '/live/*', '/files/*']) hono.use(prefix, guard)
+    hono.use('/desktop-stream/*', (c, next) =>
+      isDesktopViewPath(c.req.path) ? next() : guard(c, next),
+    )
     hono.use('/auth/*', edge.signedInGate)
     // A route nobody listed is bound and members only, by the same guard.
     hono.use('/some/*', guard)

@@ -112,6 +112,8 @@ export interface MessageGateDeps {
     agentProfileId?: string
     /** The credential the spawn named, already resolved (`null`: none). */
     credentialId?: CredentialId | null
+    /** Born a Concertmaster (POD-7720): a teammate's spawn. */
+    concertmaster?: boolean
   }): Promise<{
     sessionId: SessionId
     agentId?: string
@@ -159,10 +161,22 @@ export interface MessageGateDeps {
       repoPath: string
       title: string
       description?: string
+      /** The agent-facing brief: a teammate's standing (POD-7720). */
+      brief?: string
       parentId?: IssueId
       origin: 'human' | 'agent'
     },
   ): Promise<{ id: string }>
+  /**
+   * A LASTING TEAMMATE (POD-7720): `mail.spawnAgent` with `teammate`. Refuses
+   * (a {@link MailRefusal}) unless the calling session is a Concertmaster and
+   * the feature is on; answers the teammate's first prompt and its issue's
+   * summary and brief. Absent = no teammates on this server.
+   */
+  concertmasterTeammate?(
+    creatorSessionId: SessionId,
+    input: { name: string; role: string; task?: string },
+  ): Promise<{ prompt: string; description: string; brief: string }>
   /** The applied-mutation ledger, keyed here by a spawn's `requestId`
    *  (POD-4763): a rerun of `agent spawn` after a lost answer is answered with
    *  the child the first run started. Absent = no dedupe (bare fixtures). */

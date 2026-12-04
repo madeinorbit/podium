@@ -89,6 +89,8 @@ const CLOCK_MS = 1_000
  * the server has not answered. The wait itself does not end there (POD-7154).
  */
 const OBSERVATION_WAIT_MS = 90_000
+/** How long a finished update waits for the desktop shell to say whether it is behind. */
+const APP_CHECK_WAIT_MS = 30_000
 
 /** What the panel says once {@link OBSERVATION_WAIT_MS} has passed without a reading. */
 export const UNCONFIRMED_UPDATE_NOTE =
@@ -212,6 +214,37 @@ export function desktopChannelOf(channel: unknown): NativeDesktopUpdateChannel |
 const UNKNOWN_DESKTOP_CHANNEL = 'The desktop update channel could not be determined.'
 
 /**
+ * ONE UPDATE INCLUDES THIS APP (POD-7823).
+ *
+ * The services of a desktop all-in-one update through the operation, but the app itself
+ * installs only when the page asks its shell to. The old shell's page cannot ask: it is
+ * replaced by the restart the operation requests. So the page that loads afterwards finishes
+ * the job. It does that only for an operation this app watched run, only once that operation is
+ * `done`, only when the shell has found a newer build of itself, and only once per operation:
+ * an install that leaves the old app running falls back to the "Restart Podium" button instead
+ * of retrying on every launch.
+ */
+export function continuesIntoAppInstall(input: {
+  surface: UpdateSurface
+  operationState: Operation['state'] | undefined
+  watched: boolean
+  appBehind: boolean
+  pending: PanelActionKind | null
+  failed: boolean
+  attempted: () => boolean
+}): boolean {
+  return (
+    input.surface.startsWith('desktop') &&
+    input.operationState === 'done' &&
+    input.watched &&
+    input.appBehind &&
+    input.pending === null &&
+    !input.failed &&
+    !input.attempted()
+  )
+}
+
+/**
  * Leave restart recovery to the query transport: it waits for readiness and
  * replays this idempotent read. A failure or an unfamiliar payload stays
  * unread; neither is permission to choose a feed.
@@ -333,25 +366,55 @@ function terminalToShow(
 const WATCHED_KEY = 'podium.update.watched-operation'
 const WATCHED_HANDOFF_MS = 5 * 60_000
 
-function rememberWatched(id: string, now: number): void {
+/**
+ * The same record also says whether this app already continued that operation into its own
+ * install (`appInstall`, POD-7823). It is a field of the one key, not a second key: it exists
+ * only so an install that leaves the old app running is offered by button rather than
+ * retried by itself on every relaunch.
+ */
+function readWatchedRecord(): { id: string; at: number; appInstall?: true } | undefined {
   try {
-    globalThis.localStorage?.setItem(WATCHED_KEY, JSON.stringify({ id, at: now }))
+    const raw = globalThis.localStorage?.getItem(WATCHED_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as { id?: unknown; at?: unknown; appInstall?: unknown }
+    if (typeof parsed.id !== 'string' || typeof parsed.at !== 'number') return undefined
+    return {
+      id: parsed.id,
+      at: parsed.at,
+      ...(parsed.appInstall === true ? { appInstall: true } : {}),
+    }
+  } catch {
+    return undefined
+  }
+}
+
+function writeWatchedRecord(record: { id: string; at: number; appInstall?: true }): void {
+  try {
+    globalThis.localStorage?.setItem(WATCHED_KEY, JSON.stringify(record))
   } catch {
     // Private mode or a storage-less embedder: the handoff degrades to nothing,
     // which is exactly the behaviour that shipped before it existed.
   }
 }
 
+function rememberWatched(id: string, now: number): void {
+  const prior = readWatchedRecord()
+  const appInstall = prior?.id === id && prior.appInstall === true
+  writeWatchedRecord({ id, at: now, ...(appInstall ? { appInstall: true as const } : {}) })
+}
+
+function appInstallAttempted(id: string): boolean {
+  const record = readWatchedRecord()
+  return record?.id === id && record.appInstall === true
+}
+
+function rememberAppInstallAttempt(id: string, now: number): void {
+  writeWatchedRecord({ id, at: now, appInstall: true })
+}
+
 function watchedHandoff(now: number): string[] {
-  try {
-    const raw = globalThis.localStorage?.getItem(WATCHED_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as { id?: unknown; at?: unknown }
-    if (typeof parsed.id !== 'string' || typeof parsed.at !== 'number') return []
-    return now - parsed.at <= WATCHED_HANDOFF_MS ? [parsed.id] : []
-  } catch {
-    return []
-  }
+  const record = readWatchedRecord()
+  return record && now - record.at <= WATCHED_HANDOFF_MS ? [record.id] : []
 }
 
 /**
@@ -441,6 +504,8 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
   }, [lastWatched])
   const [desktopUpdate, setDesktopUpdate] = useState<DesktopUpdateInfo | undefined>()
   const [desktopChannel, setDesktopChannel] = useState<NativeDesktopUpdateChannel | undefined>()
+  /** The shell has answered (or could not) whether a newer build of itself exists. */
+  const [desktopChecked, setDesktopChecked] = useState(false)
   const [desktopProgress, setDesktopProgress] = useState<NativeDesktopUpdateProgress | undefined>()
   const [actionError, setActionError] = useState<ActionError | undefined>()
   const [note, setNote] = useState<string | undefined>()
@@ -462,6 +527,8 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
     if (claim) void claim().catch(() => {})
 
     let cancelled = false
+    // A check that never answers must not hold a finished update open forever.
+    const giveUp = window.setTimeout(() => setDesktopChecked(true), APP_CHECK_WAIT_MS)
     void readDesktopChannel(queryChannel)
       .then(async (selection) => {
         if (cancelled) return
@@ -470,9 +537,13 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
         if (!cancelled) setDesktopUpdate(info)
       })
       .catch(() => {})
+      .finally(() => {
+        if (!cancelled) setDesktopChecked(true)
+      })
 
     return () => {
       cancelled = true
+      window.clearTimeout(giveUp)
     }
   }, [queryChannel])
 
@@ -735,6 +806,10 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
    */
   const appBehind =
     surface.startsWith('desktop') && canInstallDesktop && desktopUpdate !== undefined
+  const appCheckPending =
+    surface.startsWith('desktop') &&
+    typeof nativeDesktopBridge()?.checkUpdate === 'function' &&
+    !desktopChecked
   const minimumDesktopBridge = target?.minRequired?.desktopBridge
   const shellBridgeVersion = nativeDesktopBridge()?.bridgeVersion ?? 0
   const bridgeIncompatibility =
@@ -772,6 +847,7 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
       behind: behind || appBehind,
       canReload: options.reload !== undefined,
       canInstallDesktop,
+      ...(appCheckPending ? { appCheckPending } : {}),
     },
     surface,
     now,
@@ -1007,6 +1083,30 @@ export function useUpdateState(options: UseUpdateStateOptions): UpdateStateResul
       trpc,
     ],
   )
+
+  const appInstallStarted = useRef<Set<string>>(new Set())
+  const continueIntoApp = continuesIntoAppInstall({
+    surface,
+    operationState: operation?.state,
+    watched: operation !== null && operation !== undefined && wasWatched(operation.id),
+    appBehind,
+    pending,
+    failed: actionError !== undefined,
+    attempted: () =>
+      operationId === undefined ||
+      appInstallStarted.current.has(operationId) ||
+      appInstallAttempted(operationId),
+  })
+  useEffect(() => {
+    if (!continueIntoApp || operationId === undefined) return
+    appInstallStarted.current.add(operationId)
+    rememberAppInstallAttempt(operationId, Date.now())
+    updatesLog.info('continuing the finished update into this app', {
+      operationId,
+      desktopUpdate: expectedDesktopVersion ?? 'unknown',
+    })
+    void run('install-desktop')
+  }, [continueIntoApp, operationId, expectedDesktopVersion, run])
 
   const checkNow = useCallback(async (): Promise<void> => {
     updatesLog.info('update action started', { action: 'check', surface })

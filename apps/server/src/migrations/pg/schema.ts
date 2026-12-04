@@ -1909,6 +1909,73 @@ export const maintenanceLeases = pgTable('maintenance_leases', {
     .$type<SqliteRow<'maintenanceLeases'>['updatedAt']>(),
 })
 
+export const memoryFactEvidence = pgTable(
+  'memory_fact_evidence',
+  {
+    id: textC('id').notNull().$type<SqliteRow<'memoryFactEvidence'>['id']>(),
+    factId: textC('fact_id').notNull().$type<SqliteRow<'memoryFactEvidence'>['factId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'memoryFactEvidence'>['kind']>(),
+    at: isoTimestamp('at').notNull().$type<SqliteRow<'memoryFactEvidence'>['at']>(),
+    atMs: int8('at_ms').notNull().$type<SqliteRow<'memoryFactEvidence'>['atMs']>(),
+    sessionId: textC('session_id').$type<SqliteRow<'memoryFactEvidence'>['sessionId']>(),
+    messageId: textC('message_id').$type<SqliteRow<'memoryFactEvidence'>['messageId']>(),
+    saidByPerson: boolean('said_by_person')
+      .notNull()
+      .$type<SqliteRow<'memoryFactEvidence'>['saidByPerson']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'memoryFactEvidence'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'memory_fact_evidence_pk', columns: [table.workspaceId, table.id] }),
+    index('idx_memory_fact_evidence_fact').on(table.workspaceId, table.factId, table.at),
+    index('idx_memory_fact_evidence_session').on(table.workspaceId, table.sessionId, table.atMs),
+  ],
+)
+
+export const memoryFacts = pgTable(
+  'memory_facts',
+  {
+    id: textC('id').notNull().$type<SqliteRow<'memoryFacts'>['id']>(),
+    ownerUserId: textC('owner_user_id').notNull().$type<SqliteRow<'memoryFacts'>['ownerUserId']>(),
+    scope: textC('scope').notNull().$type<SqliteRow<'memoryFacts'>['scope']>(),
+    botId: textC('bot_id').notNull().$type<SqliteRow<'memoryFacts'>['botId']>(),
+    tier: textC('tier').notNull().$type<SqliteRow<'memoryFacts'>['tier']>(),
+    text: textC('text').notNull().$type<SqliteRow<'memoryFacts'>['text']>(),
+    normalized: textC('normalized').notNull().$type<SqliteRow<'memoryFacts'>['normalized']>(),
+    saidByPerson: boolean('said_by_person')
+      .notNull()
+      .$type<SqliteRow<'memoryFacts'>['saidByPerson']>(),
+    learnedBySessionId:
+      textC('learned_by_session_id').$type<SqliteRow<'memoryFacts'>['learnedBySessionId']>(),
+    learnedByName: textC('learned_by_name').$type<SqliteRow<'memoryFacts'>['learnedByName']>(),
+    createdAt: isoTimestamp('created_at').notNull().$type<SqliteRow<'memoryFacts'>['createdAt']>(),
+    halfLifeMs: int8('half_life_ms').$type<SqliteRow<'memoryFacts'>['halfLifeMs']>(),
+    reinforcedAtMs: int8('reinforced_at_ms')
+      .notNull()
+      .$type<SqliteRow<'memoryFacts'>['reinforcedAtMs']>(),
+    fadesAtMs: int8('fades_at_ms').$type<SqliteRow<'memoryFacts'>['fadesAtMs']>(),
+    replacedBy: textC('replaced_by').$type<SqliteRow<'memoryFacts'>['replacedBy']>(),
+    validUntil: isoTimestamp('valid_until').$type<SqliteRow<'memoryFacts'>['validUntil']>(),
+    pinned: boolean('pinned').notNull().$type<SqliteRow<'memoryFacts'>['pinned']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'memoryFacts'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'memory_facts_pk', columns: [table.workspaceId, table.id] }),
+    index('idx_memory_facts_owner').on(
+      table.workspaceId,
+      table.ownerUserId,
+      table.scope,
+      table.botId,
+      table.tier,
+      table.fadesAtMs,
+    ),
+    index('idx_memory_facts_owner_id').on(table.workspaceId, table.ownerUserId, table.id),
+    index('idx_memory_facts_normalized').on(table.workspaceId, table.ownerUserId, table.normalized),
+    index('idx_memory_facts_created').on(table.workspaceId, table.createdAt, table.id),
+  ],
+)
+
 export const messageReads = pgTable(
   'message_reads',
   {

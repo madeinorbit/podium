@@ -1,0 +1,80 @@
+/**
+ * A CONCERTMASTER'S OPEN ASK MAKES ITS SESSION WAIT FOR ITS PERSON (POD-7536),
+ * on the shared session model every surface reads (sidebar row, tab dot, deck
+ * word, motion timer), and only while the `concertmaster` feature is on.
+ */
+import { agentBadge, sessionDotTone } from '@podium/client-core/values'
+import { describe, expect, it } from 'vitest'
+import { seedInstancePreferences } from './instance-preferences-fixture'
+import { MobxPool } from './pool'
+import type { SliceSession } from './shared/slice-types'
+import { attentionGroup, motionPhase } from './worklist/rollup'
+import { sidebarSessionFacts } from './worklist/sidebar-row'
+
+const stamp = '2026-12-02T11:00:00.000Z'
+const asked = '2026-12-02T10:00:00.000Z'
+const row = (patch: object = {}) =>
+  ({
+    sessionId: 'cm',
+    cwd: '/lane',
+    agentKind: 'claude-code',
+    status: 'live',
+    archived: false,
+    createdAt: stamp,
+    lastActiveAt: stamp,
+    concertmaster: true,
+    agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' }, nativeSubagentCount: 0 },
+    ...patch,
+  }) as SliceSession
+
+function poolWith(value: SliceSession, feature: boolean) {
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  pool.apply({
+    type: 'replace',
+    rows: [{ kind: 'session', id: value.sessionId, value: value as never }],
+  })
+  // After the replace, which clears the pool. An edge feature: listed on the
+  // edge channel, then on as its person set it.
+  seedInstancePreferences(pool, {
+    deployment: { updateChannel: 'edge' },
+    experimental: { concertmaster: feature },
+  })
+  return pool.sessionObject(value.sessionId)
+}
+
+describe("a Concertmaster's open ask", () => {
+  it('reads as waiting for its person on the session model, anchored at the ask', () => {
+    const model = poolWith(row({ concertmasterAskedAt: asked }), true)
+    expect(model.concertmasterAskedAt).toBe(asked)
+    expect(model.attentionGroup).toBe('needsYou')
+    expect(model.motion).toBe('waiting')
+    expect(model.waitingTimer.sinceMs).toBe(Date.parse(asked))
+    expect(sessionDotTone(model as never)).toBe('attention')
+  })
+
+  it('raises nothing while the feature is off', () => {
+    const model = poolWith(row({ concertmasterAskedAt: asked }), false)
+    expect(model.concertmasterAskedAt).toBeUndefined()
+    expect(model.attentionGroup).toBe('idle')
+    expect(model.motion).toBe('done')
+  })
+
+  it('is gone when no ask is open', () => {
+    const model = poolWith(row(), true)
+    expect(model.concertmasterAskedAt).toBeUndefined()
+    expect(model.motion).toBe('done')
+  })
+
+  it('the sidebar rules read it as a non-offer ask, even while the agent works', () => {
+    const working = row({
+      concertmasterAskedAt: asked,
+      agentState: { phase: 'working', since: stamp, nativeSubagentCount: 0 },
+    })
+    expect(attentionGroup(working)).toBe('needsYou')
+    expect(attentionGroup(working, false)).toBe('needsYou')
+    // Under a finished row too: unlike an offer, closing does not retire it.
+    expect(motionPhase(working, true)).toBe('waiting')
+    expect(sidebarSessionFacts(working).waitingOpen?.sinceMs).toBe(Date.parse(asked))
+    expect(agentBadge(working as never)).toMatchObject({ tone: 'attention', label: 'needs you' })
+  })
+})

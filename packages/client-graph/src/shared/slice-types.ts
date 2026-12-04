@@ -115,6 +115,9 @@ export interface SliceSession extends Partial<Pick<SessionValues, 'displayRef' |
   agentState?: SliceAgentState
   /** Standing offer; only its `createdAt` participates in the slice (waiting-age anchor). */
   offer?: { createdAt?: string } | null
+  /** A Concertmaster's oldest open ask (POD-7536): the session waits for its
+   *  person, as a non-offer ask does; also the waiting-age anchor. */
+  concertmasterAskedAt?: string
   /** Native resume ref. Sessions sharing one collapse per `dedupeSessionsByResume` (POD-4551). */
   resume?: { kind: string; value: string }
 }

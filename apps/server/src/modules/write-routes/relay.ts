@@ -164,11 +164,24 @@ export const RELAY_ARMS: Readonly<Record<string, RelayArm>> = {
   // A Concertmaster's own conversation (POD-7211). The writes are reached only
   // inside a `sync.submit` envelope: there is no direct arm.
   'concertmaster.say': entry('concertmaster.say'),
+  'concertmaster.ack': entry('concertmaster.ack'),
   'concertmaster.ask': entry('concertmaster.ask'),
   'concertmaster.update': entry('concertmaster.update'),
   'concertmaster.resolve': entry('concertmaster.resolve'),
   'concertmaster.retract': entry('concertmaster.retract'),
   'concertmaster.list': READ,
+  // Person memory (POD-7746): an agent's `podium memory`. The writes are reached
+  // only inside a `sync.submit` envelope; `recall` and `show` are reads.
+  'memory.write': entry('memory.write'),
+  'memory.forget': entry('memory.forget'),
+  'memory.recall': READ,
+  'memory.show': READ,
+  // A Concertmaster's desktop (POD-7526): the calling session's own desktop on
+  // its machine. Nothing synced: each call is a request to that daemon.
+  'desktop.act': {
+    kind: 'not-synced',
+    reason: "drives the calling session's desktop on its machine; stores nothing",
+  },
   // The human's own issue pin, from `podium issue update --pinned` (POD-6692).
   // Reached only inside a `sync.submit` envelope: there is no direct arm.
   'records.pin.create': entry('records.pin.create'),

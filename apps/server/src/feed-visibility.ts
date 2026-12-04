@@ -47,6 +47,7 @@ import {
   parseIssueUserStateRowId,
   parseLayoutRowId,
   parseMachineAccessRowId,
+  parseMemoryFactRowId,
   parseMessageRecordRowId,
   parseNoticeRowId,
   parsePinRowId,
@@ -338,6 +339,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (entity === 'machineAccess') return 'per-user-state'
         // A notice (POD-6881, spec §13): private to its recipient.
         if (entity === 'inboxNotice') return 'per-user-state'
+        // A fact of person memory (POD-7745): its owner's alone; no admin read (D7).
+        if (entity === 'memoryFact') return 'per-user-state'
         if (
           entity === 'session' ||
           entity === 'issueProjection' ||
@@ -589,6 +592,13 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (ref.entity === 'inboxNotice') {
           try {
             return parseNoticeRowId(ref.entityId).userId
+          } catch {
+            return null
+          }
+        }
+        if (ref.entity === 'memoryFact') {
+          try {
+            return parseMemoryFactRowId(ref.entityId).userId
           } catch {
             return null
           }

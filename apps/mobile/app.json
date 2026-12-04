@@ -65,6 +65,7 @@
       "./plugins/with-ios-release-contract",
       "./plugins/with-patched-react-native",
       "./plugins/with-scene-lifecycle",
+      "./plugins/with-startup-timing",
       "expo-router",
       [
         "expo-font",

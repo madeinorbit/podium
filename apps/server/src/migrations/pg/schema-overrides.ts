@@ -280,6 +280,16 @@ export const conversationSearchVector = (column: (name: string) => string): stri
   )
 
 /**
+ * The `tsvector` person memory's recall matches on Postgres: a fact's text, with `column`
+ * naming it as the statement needs (POD-7745). No GIN index is over it: recall reads one
+ * person's facts in one or two scopes through `idx_memory_facts_owner` (a few hundred at
+ * most), and the planner seeks that index rather than a text index over every person's
+ * facts, so the vector is computed over those rows. SQLite ranks through FTS5.
+ */
+export const memoryFactSearchVector = (column: (name: string) => string): string =>
+  searchVectorOf(column('text'))
+
+/**
  * An index only the Postgres twin has: its method, what it is over, and why. An index over
  * plain columns names them in `columns`, so the twin declares them as columns and every
  * rule that reads an index's columns (the workspace-key rule among them) reads this one as

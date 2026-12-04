@@ -276,6 +276,37 @@ describe('SessionStore event log', () => {
     expect(plan).not.toContain('TEMP B-TREE')
   })
 
+  // POD-7764: the spawn budget counted today's spawns from the OLDEST 5000 spawn
+  // events, so a longer history hid today's and the brake let spawns through.
+  it('reads every spawn event of one UTC day, whatever history precedes it', async () => {
+    const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+    await store.transact(async () => {
+      for (let n = 0; n < 5001; n++)
+        await store.events.appendEvent({
+          ts: '2026-12-02T12:00:00.000Z',
+          kind: n % 2 ? 'agent.spawned' : 'message.spawned',
+          subject: `old${n}`,
+          payload: { spawnIssue: 'POD-1', budgetIssue: 'POD-1' },
+        })
+    })
+    const append = (ts: string, kind: string, subject: string) =>
+      store.events.appendEvent({ ts, kind, subject, payload: { spawnIssue: 'POD-1' } })
+    await append('2026-12-02T23:59:59.999Z', 'message.spawned', 'eve')
+    await append('2026-12-03T00:00:00.000Z', 'message.spawned', 'first')
+    await append('2026-12-03T09:00:00.000Z', 'message.delivered', 'other-kind')
+    await append('2026-12-03T23:59:59.999Z', 'agent.spawned', 'last')
+    await append('2026-12-04T00:00:00.000Z', 'message.spawned', 'tomorrow')
+
+    const day = await store.events.listSpawnEventsOfDay('2026-12-03')
+    expect(day.map((e) => [e.kind, e.ts]).sort()).toEqual([
+      ['agent.spawned', '2026-12-03T23:59:59.999Z'],
+      ['message.spawned', '2026-12-03T00:00:00.000Z'],
+    ])
+    expect(day[0]!.payload).toEqual({ spawnIssue: 'POD-1' })
+    expect(await store.events.listSpawnEventsOfDay('2026-12-05')).toEqual([])
+    await expect(store.events.listSpawnEventsOfDay('not-a-day')).rejects.toThrow(RangeError)
+  })
+
   it('reads a kind window with the last prior value for step-function consumers', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE_ID)
     await store.events.appendEvent({

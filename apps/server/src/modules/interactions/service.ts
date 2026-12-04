@@ -61,6 +61,7 @@ import type { InteractionRow, InteractionsRepository } from '../../store/interac
 import type { InboxPrincipalReference } from '../sessions/inbox'
 import type { AnswerDeliveryResult } from '../superagent/answer-delivery'
 import { defaultAnswerFor, resolveAnswerText } from './answers'
+import { driverInteractionId, sessionScopedInteractionId } from './identity'
 import { materializeFailure } from './materialize'
 import {
   hasReliableIdentity,
@@ -475,7 +476,7 @@ export class InteractionService {
       )
     const { row, inserted } = await this.sessionWrite(a.sessionId, async (ended) => {
       const saved = await this.deps.store.insert({
-        id: a.id ?? `ixn_${randomUUID()}`,
+        id: a.id === undefined ? `ixn_${randomUUID()}` : await this.rowIdFor(a.sessionId, a.id),
         sessionId: a.sessionId,
         kind: a.kind,
         payload: a.payload,
@@ -539,6 +540,32 @@ export class InteractionService {
    * Keyed per session, so a slow read on one session cannot delay another's,
    * and the chain is dropped once it drains.
    */
+  /**
+   * THIS SESSION'S ROW FOR A DRIVER'S ASK ID (POD-7763) — see `./identity`.
+   *
+   * The driver's id when no other session owns it, else the session-scoped id.
+   * `row` is this session's existing row under that id, if any. `null` only when
+   * both ids belong to other sessions, which no driver produces: the caller
+   * treats it as an ask it cannot place.
+   */
+  private async ownRow(
+    sessionId: SessionId,
+    driverId: string,
+  ): Promise<{ id: string; row: InteractionRow | null } | null> {
+    const direct = await this.deps.store.get(driverId)
+    if (!direct || direct.sessionId === sessionId) return { id: driverId, row: direct }
+    const scopedId = sessionScopedInteractionId(sessionId, driverId)
+    const scoped = await this.deps.store.get(scopedId)
+    if (!scoped || scoped.sessionId === sessionId) return { id: scopedId, row: scoped }
+    return null
+  }
+
+  private async rowIdFor(sessionId: SessionId, driverId: string): Promise<string> {
+    const own = await this.ownRow(sessionId, driverId)
+    if (own) return own.id
+    throw new TRPCError({ code: 'CONFLICT', message: 'interaction identity collision' })
+  }
+
   private async chain(sessionId: SessionId, work: () => Promise<void> | void): Promise<void> {
     const prior = this.sessionChain.get(sessionId) ?? Promise.resolve()
     const next = prior.catch(() => undefined).then(() => work())
@@ -760,10 +787,19 @@ export class InteractionService {
       if (interaction.sessionId !== input.sessionId)
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
       return await this.chain(input.sessionId, async () => {
-        const existing = await this.deps.store.get(interaction.id)
+        // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
+        // takes its session-scoped id, a distinct interaction. Refusing it
+        // stalled the board projection on 2026-11-30.
+        const own = await this.ownRow(input.sessionId, interaction.id)
+        if (!own) {
+          log.warn('interaction id owned by other sessions; ask not recorded', {
+            sessionId: input.sessionId,
+            interactionId: interaction.id,
+          })
+          return
+        }
+        const existing = own.row
         if (existing) {
-          if (existing.sessionId !== input.sessionId)
-            throw new TRPCError({ code: 'CONFLICT', message: 'interaction identity collision' })
           if (
             existing.status === 'asked' &&
             JSON.stringify(existing.payload) !== JSON.stringify(interaction.payload)
@@ -785,9 +821,10 @@ export class InteractionService {
         await this.ask({
           interaction: {
             ...interaction,
+            id: own.id,
             // Driver identity is authoritative even when its evidence is classified.
             // Equal-looking replacement menus must not inherit the old answer authority.
-            fingerprint: `runtime:${interaction.id}`,
+            fingerprint: `runtime:${own.id}`,
           },
         })
       })
@@ -798,6 +835,7 @@ export class InteractionService {
     // so deferring this behind a slow transcript read would let exactly the
     // resurrection {@link overtakePolicyDeliveries} exists to stop through.
     this.policyDeliveryInFlight.delete(input.ev.id)
+    this.policyDeliveryInFlight.delete(sessionScopedInteractionId(input.sessionId, input.ev.id))
     return await this.chain(input.sessionId, async () => await this.applyInteractionResolved(input))
   }
 
@@ -806,10 +844,10 @@ export class InteractionService {
     ev: InteractionEvent
   }): Promise<void> {
     if (input.ev.ev === 'asked') return
-    const row = await this.deps.store.get(input.ev.id)
+    const row = (await this.ownRow(input.sessionId, input.ev.id))?.row
     // A resolution for a row this server never saw is not an error: the ask may
     // predate the aggregate's knowledge of the session, or belong to a replica.
-    if (!row || row.sessionId !== input.sessionId) return
+    if (!row) return
     if (
       !(await this.deps.store.close(
         row.id,
@@ -1004,8 +1042,8 @@ export class InteractionService {
     principal: InboxPrincipalReference
   }): Promise<InteractionAnswerOutcome> {
     if (!input.interactionId) return { ok: false, reason: 'unknown-interaction' }
-    const row = await this.deps.store.get(input.interactionId)
-    if (!row || row.sessionId !== input.sessionId || row.kind !== 'question') {
+    const row = (await this.ownRow(input.sessionId, input.interactionId))?.row
+    if (row?.kind !== 'question') {
       return { ok: false, reason: 'unknown-interaction' }
     }
     return await this.answer({
@@ -1249,7 +1287,8 @@ export class InteractionService {
       try {
         const outcome = await this.deps.deliverStructured({
           sessionId: row.sessionId,
-          interactionId: row.id,
+          // The driver answers by the id it minted (POD-7763).
+          interactionId: driverInteractionId(row),
           principal,
           answer,
         })

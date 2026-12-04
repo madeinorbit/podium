@@ -13,6 +13,10 @@ describe('desktop shell persistence readers', () => {
     expect(readRightPanel('git')).toBe('git')
     expect(readRightPanel('merge-queue')).toBeNull()
     expect(readRightPanel('shipping')).toBe('shipping')
+    expect(readRightPanel('concertmaster')).toBe('concertmaster')
+    const flags = { git: true, messages: true, shipping: true }
+    expect(rightPanelAllowed('concertmaster', flags)).toBe(false)
+    expect(rightPanelAllowed('concertmaster', { ...flags, concertmaster: true })).toBe(true)
     expect(readRightPanel('unknown')).toBeNull()
   })
 

@@ -1,7 +1,14 @@
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import type { InteractionEvent } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
+import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
+import { EventLogRetention } from '../modules/events/retention'
+import { InteractionService } from '../modules/interactions/service'
+import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
+import type { ParkedRuntimeEvent } from '../modules/sessions/projection-failure'
 import {
+  PROJECTION_BATCH,
   RuntimeEventGate,
   type RuntimeEventGatePorts,
   type RuntimeEventGateResult,
@@ -1893,6 +1900,279 @@ describe('board projection cursor writes (POD-6216)', () => {
       await boot().replayBoardProjection()
       expect(effects).toEqual([effect])
       expect(await store.events.runtimeEventProjectionCursor('runtime.board.v1')).toBe(after)
+    } finally {
+      await store.close()
+    }
+  })
+})
+
+/**
+ * A RECORD ITS PROJECTION REFUSES (POD-7763).
+ *
+ * The live shape: session A's permission '0' sat in the interaction table since
+ * 2026-10-01; on 2026-11-30 session B's runtime log carried an elicitation '0'
+ * (event 5502591, four rows past the board cursor at 5502587). The aggregate
+ * refused it as an identity collision, the drain retried it with every later
+ * runtime event, and retention, fenced on the cursor, held 729k rows against a
+ * 50k cap. The fixture is that shape at a smaller scale.
+ */
+describe('a record its board projection refuses (POD-7763)', () => {
+  const at = '2026-11-30T09:52:30.000Z'
+  const A = asSessionId('ab07c50f-0000-4000-8000-000000000001')
+  const B = asSessionId('b6e7506f-0000-4000-8000-000000000002')
+  const quiet = (id: number): RuntimeEventLogRecord => ({
+    id,
+    sessionId: B,
+    event: stateEvent({ at, seq: id, observerGeneration: 1 }),
+  })
+  const closing = (id: number): RuntimeEventLogRecord => ({
+    id,
+    sessionId: B,
+    event: turnEvent({ at, seq: id, turnEpoch: 1, ev: 'completed' }),
+  })
+  /** A Codex elicitation under the bare request id every connection starts at. */
+  const askedZero = (sessionId: SessionId): InteractionEvent => ({
+    ev: 'asked',
+    interaction: {
+      id: '0',
+      sessionId,
+      kind: 'elicitation',
+      payload: { v: 1, message: 'Computer Use wants to continue', requestedSchema: {} },
+      askedAt: at,
+      source: 'protocol',
+      answerable: 'structured',
+    },
+  })
+  const elicitation = (seq: number): RuntimeEvent => ({
+    t: 'interaction',
+    ev: askedZero(B),
+    at,
+    provenance: 'live',
+    cursor: { segmentId: 'runtime-segment', components: { seq } },
+    observerGeneration: 1,
+    turnEpoch: 1,
+  })
+  const poison = (id: number): RuntimeEventLogRecord => ({
+    id,
+    sessionId: B,
+    event: elicitation(id),
+  })
+  /** The aggregate as it answered before the fix. */
+  const collision = () =>
+    new TRPCError({ code: 'CONFLICT', message: 'interaction identity collision' })
+
+  const gateOver = (
+    log: RuntimeEventLogRecord[],
+    ports: Pick<RuntimeEventGatePorts, 'interaction' | 'projectionParked'>,
+  ) => {
+    const boards: number[] = []
+    let cursor = 0
+    const gate = new RuntimeEventGate({
+      events: {
+        runtimeEventProjectionCursor: async () => cursor,
+        saveRuntimeEventProjectionCursor: async (_projector: string, id: number) => {
+          cursor = id
+        },
+        listRuntimeEventsAfter: async (after: number, limit: number) =>
+          log.filter((each) => each.id > after).slice(0, limit),
+      } as unknown as RuntimeEventGatePorts['events'],
+      session: () => undefined,
+      persist: async () => {},
+      write: async () => {},
+      append: async () => {},
+      board: async (effect) => {
+        boards.push(effect.eventId)
+      },
+      now: () => 0,
+      delivery: async () => {},
+      ...ports,
+    })
+    return { gate, boards, cursor: () => cursor }
+  }
+
+  it('sets a deterministically refused record aside, tells the operator once, and moves on', async () => {
+    const parked: ParkedRuntimeEvent[] = []
+    const { gate, boards, cursor } = gateOver([closing(1), poison(2), closing(3)], {
+      interaction: async () => {
+        throw collision()
+      },
+      projectionParked: async (record) => {
+        parked.push(record)
+      },
+    })
+    await expect(gate.replayBoardProjection()).resolves.toBeUndefined()
+    expect(cursor()).toBe(3)
+    expect(boards).toEqual([1, 3])
+    expect(parked).toEqual([
+      expect.objectContaining({
+        projector: 'runtime.board.v1',
+        eventId: 2,
+        sessionId: B,
+        eventKind: 'interaction.asked',
+        at,
+        error: expect.stringContaining('interaction identity collision'),
+      }),
+    ])
+  })
+
+  it('lets timers and I/O run between batches of a long backlog', async () => {
+    // The store answers synchronously, so without a yield the whole backlog
+    // ran as one microtask chain and held the server's event loop.
+    const log = Array.from({ length: PROJECTION_BATCH * 3 + 1 }, (_, index) => quiet(index + 1))
+    const { gate, cursor } = gateOver(log, {})
+    const batchesSeenByTimers: number[] = []
+    const watch = setInterval(() => batchesSeenByTimers.push(cursor()), 0)
+    try {
+      await gate.replayBoardProjection()
+    } finally {
+      clearInterval(watch)
+    }
+    // Records without effects save the cursor once per batch.
+    expect(cursor()).toBe(PROJECTION_BATCH * 3)
+    // A timer ran while the drain was still short of the tail.
+    expect(batchesSeenByTimers.some((seen) => seen < PROJECTION_BATCH * 3)).toBe(true)
+  })
+
+  it('keeps a transient failure in place and replays it, without setting it aside', async () => {
+    let down = true
+    const parked: ParkedRuntimeEvent[] = []
+    const seen: string[] = []
+    const { gate, cursor } = gateOver([closing(1), poison(2), closing(3)], {
+      interaction: async (input) => {
+        if (down) throw new Error('SQLITE_BUSY: database is locked')
+        seen.push(input.ev.ev)
+      },
+      projectionParked: async (record) => {
+        parked.push(record)
+      },
+    })
+    await expect(gate.replayBoardProjection()).rejects.toThrow('SQLITE_BUSY')
+    expect(cursor()).toBe(1)
+    down = false
+    await gate.replayBoardProjection()
+    expect(cursor()).toBe(3)
+    expect(seen).toEqual(['asked'])
+    expect(parked).toEqual([])
+  })
+
+  it('does not move past a record until its account is written', async () => {
+    let recording = false
+    const parked: number[] = []
+    const { gate, cursor } = gateOver([closing(1), poison(2), closing(3)], {
+      interaction: async () => {
+        throw collision()
+      },
+      projectionParked: async (record) => {
+        if (!recording) throw new Error('notice write failed')
+        parked.push(record.eventId)
+      },
+    })
+    await expect(gate.replayBoardProjection()).rejects.toThrow('notice write failed')
+    expect(cursor()).toBe(1)
+    recording = true
+    await gate.replayBoardProjection()
+    expect(cursor()).toBe(3)
+    expect(parked).toEqual([2])
+  })
+
+  it.each([
+    ['the aggregate refuses the clash (the stall, now set aside)', 'refuses'],
+    ['the aggregate places the clashing ask in its own row', 'places'],
+  ] as const)('passes the clashing event and lets retention drain in bounded slices: %s', async (_name, aggregate) => {
+    const store = await openTestStore(':memory:')
+    try {
+      const interactions = new InteractionService({
+        store: store.interactions,
+        now: () => at,
+        deliver: async () => ({ ok: true, via: 'menu', choices: [] }),
+        readTranscript: async () => ({ items: [] }),
+        policyPrincipal: () => SYSTEM_INBOX_PRINCIPAL,
+      })
+      // Session A has owned '0' since 2026-10-01.
+      await interactions.onInteractionResolved({ sessionId: A, ev: askedZero(A) })
+      const append = async (event: RuntimeEvent): Promise<number> =>
+        await store.events.appendEvent({
+          ts: new Date().toISOString(),
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: B,
+          payload: event,
+        })
+      // The log the stall left: the cursor four rows short of B's '0', and a
+      // long tail of runtime rows behind it that retention could not take.
+      const ROWS = 1_500
+      const CAP = 100
+      const BATCH = 50
+      const ids: number[] = []
+      for (let seq = 1; seq <= ROWS; seq++)
+        ids.push(
+          await append(
+            seq === 21 ? elicitation(seq) : stateEvent({ at, seq, observerGeneration: 1 }),
+          ),
+        )
+      const poisonId = ids[20] as number
+      const stuckAt = ids[16] as number
+      await store.events.saveRuntimeEventProjectionCursor('runtime.board.v1', stuckAt, at)
+
+      const slices: number[] = []
+      const retention = new EventLogRetention(
+        {
+          planEventPrune: async (opts) =>
+            await store.events.planEventPrune({ ...opts, maxRows: CAP }),
+          pruneEventBatch: async (plan, batchSize) => {
+            const deleted = await store.events.pruneEventBatch(plan, batchSize)
+            slices.push(deleted)
+            return deleted
+          },
+        },
+        { batchSize: BATCH },
+      )
+      const remaining = async () =>
+        (await store.events.listEventsSince(0, { limit: ROWS * 2 })).map((each) => each.id)
+
+      // THE STALL: retention takes only the runtime rows the cursor has passed.
+      await retention.pruneNow()
+      const runtimeLeft = new Set(await remaining())
+      expect(ids.filter((id) => runtimeLeft.has(id))).toEqual(ids.filter((id) => id > stuckAt))
+
+      const parked: ParkedRuntimeEvent[] = []
+      const gate = new RuntimeEventGate({
+        events: store.events,
+        session: () => undefined,
+        persist: async () => {},
+        write: async () => {},
+        append: async () => {},
+        board: async () => {},
+        now: () => 0,
+        delivery: async () => {},
+        interaction: async (input) => {
+          if (aggregate === 'refuses' && input.sessionId === B) throw collision()
+          await interactions.onInteractionResolved(input)
+        },
+        projectionParked: async (record) => {
+          parked.push(record)
+        },
+      })
+      await gate.replayBoardProjection()
+
+      // Past the clash. Records without a board effect wait for the batch
+      // write, so the durable cursor sits at most a batch short of the tail.
+      const cursor = await store.events.runtimeEventProjectionCursor('runtime.board.v1')
+      expect(cursor).toBeGreaterThan(poisonId)
+      expect((ids.at(-1) as number) - cursor).toBeLessThan(PROJECTION_BATCH)
+      if (aggregate === 'refuses') {
+        expect(parked.map((each) => each.eventId)).toEqual([poisonId])
+      } else {
+        expect(parked).toEqual([])
+        expect(await store.interactions.get(`0@${B}`)).toMatchObject({ sessionId: B })
+      }
+      expect(await store.interactions.get('0')).toMatchObject({ sessionId: A })
+
+      // THE DRAIN: down to the cap, never more than a batch per unit.
+      slices.length = 0
+      await retention.pruneNow()
+      expect(await remaining()).toHaveLength(CAP)
+      expect(slices.length).toBeGreaterThan(1)
+      expect(Math.max(...slices)).toBeLessThanOrEqual(BATCH)
     } finally {
       await store.close()
     }

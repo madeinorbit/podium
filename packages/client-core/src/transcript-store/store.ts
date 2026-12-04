@@ -76,7 +76,7 @@ export interface TranscriptStore {
   erase(): Promise<void>
   /** Resolves once every write issued so far has landed or failed. */
   settled(): Promise<void>
-  close(): void
+  close(): void | Promise<void>
 }
 
 export interface TranscriptStoreInit {
@@ -114,6 +114,7 @@ export function createTranscriptStore(init: TranscriptStoreInit): TranscriptStor
   let degradedReported = false
   let erased = false
   let closed = false
+  let closing: Promise<void> | undefined
   let queue: Promise<void> = Promise.resolve()
 
   const degrade = (reason: TranscriptStoreDegradation['reason'], error: unknown): void => {
@@ -280,12 +281,13 @@ export function createTranscriptStore(init: TranscriptStoreInit): TranscriptStor
     },
     settled: () => queue,
     close() {
-      if (closed) return
+      if (closing) return closing
       closed = true
-      void queue.then(async () => {
+      closing = queue.then(async () => {
         if (erased) return
-        ;(await ready)?.close()
+        await (await ready)?.close()
       })
+      return closing
     },
   }
 }

@@ -92,6 +92,14 @@ export class MemberDirectory extends RequestAnswer<Directory> {
   @lazy get hasOwnCredential() {
     return this.answer?.hasOwnCredential ?? true
   }
+  /**
+   * An admin the same-machine rule serves, with no password (POD-7838). The
+   * first invitation keeps this device signed in, but once a second person
+   * joins they can sign in nowhere else without one.
+   */
+  @lazy get needsPasswordForOtherDevices() {
+    return this.capabilities?.sameMachineSignIn === true && !this.hasOwnCredential
+  }
   /** The server's allowed actions for one member; none until it says so. */
   actionsFor(memberId: string): readonly string[] {
     return (this.answer?.actions?.[memberId] ?? []).filter((action) =>

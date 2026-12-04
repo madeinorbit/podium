@@ -9,8 +9,13 @@
 
 import { createLogger } from '@podium/logger'
 import type { ServerReadiness, UserId, UserRole, WorkspaceId } from '@podium/model'
-import { SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
+import { type PeerHelloRejected, SIGN_IN_ENDED_CLOSE } from '@podium/protocol'
 import { measureTask } from '@podium/runtime/task-attribution'
+import {
+  type DesktopStreamSocket,
+  type DesktopStreamTransport,
+  isDesktopViewPath,
+} from '../modules/desktop/stream-transport'
 
 export {
   HTTP_IDLE_TIMEOUT_S,
@@ -31,7 +36,9 @@ import {
   bindingOf,
   DAEMON_WIRE_SUPPORT,
   type HeldRole,
+  isAllowedWsOrigin,
   originRefusal,
+  outdatedClientRejection,
   type WsClientPrincipal,
   type WsClientRefusal,
   type WsWorkspaceBinding,
@@ -118,7 +125,10 @@ export interface WsAuthOptions {
 export const CLIENT_CREDENTIAL_VALIDITY_MAX_AGE_MS = CLIENT_PLANE_LIVENESS.heartbeatIntervalMs * 2
 
 export interface WsTransportDeps {
+  desktopStreams?: DesktopStreamTransport
   timers?: SweepTimers
+  /** Test seam for {@link OUTDATED_CLIENT_LINGER_MS}. */
+  outdatedClientLingerMs?: number
   /**
    * The facts of a daemon's upgrade request, read the way sign-in reads them
    * (its peer address and the trusted proxy hops are the server's). Absent: no
@@ -156,7 +166,7 @@ interface PrincipalValidity {
 }
 
 interface SocketData {
-  kind: 'client' | 'daemon' | 'machine'
+  kind: 'client' | 'daemon' | 'machine' | 'desktop'
   url: string
   /** The workspace the upgrade was bound to; the registry's own. */
   workspaceId: WorkspaceId
@@ -167,7 +177,24 @@ interface SocketData {
   credentialId?: string
   maintain?: (current: HeldRole) => Promise<boolean>
   socket?: NativeGatewaySocket
+  stream?: DesktopStreamSocket
+  /** A client below the minimum wire version: sent this frame, then closed. */
+  outdated?: PeerHelloRejected
+  /** The pending close of an outdated client's socket. */
+  outdatedClose?: ReturnType<typeof setTimeout>
 }
+
+/** Close code for a client socket refused as too old (policy violation). */
+const OUTDATED_CLIENT_CLOSE = { code: 1008, reason: 'client wire version too old' } as const
+/**
+ * How long an outdated client's socket stays open after its one frame
+ * (POD-7877). Closing in the same tick as the upgrade lost the frame on the
+ * 0.4.0 lab run: behind the tunnel, every 0.3.1 tab saw the handshake succeed
+ * and then a 1006 close with no frame, 24 times, and never reloaded. Left
+ * open, the frame arrives, the tab re-checks /version and reloads, which
+ * closes the socket from its side well before this.
+ */
+export const OUTDATED_CLIENT_LINGER_MS = 30_000
 
 /**
  * Build the native handler before Bun.serve starts. Per-message deflate is
@@ -246,6 +273,20 @@ export function attachWebSockets(
     idleTimeout: 0,
     sendPings: false,
     open(native) {
+      if (native.data.outdated) {
+        // Never registered as a client: no listener, no heartbeat, no data. Its
+        // input is ignored (`message` finds no socket). Not closed at once: a
+        // proxy in front can drop the frame of a connection the origin ends in
+        // the same tick as the upgrade (see OUTDATED_CLIENT_LINGER_MS).
+        native.sendText(JSON.stringify(native.data.outdated))
+        const timer = setTimeout(
+          () => native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason),
+          deps.outdatedClientLingerMs ?? OUTDATED_CLIENT_LINGER_MS,
+        )
+        ;(timer as { unref?: () => void }).unref?.()
+        native.data.outdatedClose = timer
+        return
+      }
       const socket = new NativeGatewaySocket(native)
       native.data.socket = socket
       if (native.data.kind === 'daemon' || native.data.kind === 'machine') {
@@ -258,14 +299,19 @@ export function attachWebSockets(
       clients.add(socket)
       const admittedRole = native.data.userRole
       let connId: string | undefined
-      if (native.data.maintain && admittedRole !== undefined) {
+      // A desktop media socket (POD-7526) holds no role: its check is the stream's own,
+      // which reads none, so it is held to the heartbeat without one.
+      const streamCheck = native.data.stream !== undefined
+      if (native.data.maintain && (admittedRole !== undefined || streamCheck)) {
         principalValidity.set(socket, {
           maintain: native.data.maintain,
           userId: native.data.userId,
           role: () =>
             (connId === undefined
               ? undefined
-              : registry.clientGateway.registry.get(connId)?.principal.role) ?? admittedRole,
+              : registry.clientGateway.registry.get(connId)?.principal.role) ??
+            admittedRole ??
+            'member',
           refreshedAt: now(),
           pending: false,
           again: false,
@@ -278,6 +324,10 @@ export function attachWebSockets(
         else clientsByCredential.set(native.data.credentialId, new Set([socket]))
       }
       aliveClients.add(socket)
+      if (native.data.stream) {
+        native.data.stream.open(socket)
+        return
+      }
       const id = wireClientSocket(socket, native.data.url, registry, {
         userId: native.data.userId,
         userRole: native.data.userRole,
@@ -320,6 +370,7 @@ export function attachWebSockets(
       socket.emit('pong')
     },
     close(native) {
+      if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
       const socket = native.data.socket
       if (!socket) return
       clients.delete(socket)
@@ -349,10 +400,71 @@ export function attachWebSockets(
       // The decoded path, as the workspace edge and Hono read it, so the
       // socket paths and the edge's rows cannot disagree (POD-7309).
       const pathname = routedPath(request)
+      if (
+        deps.desktopStreams &&
+        request.headers.get('upgrade')?.toLowerCase() === 'websocket' &&
+        (pathname.startsWith('/desktop-stream/') || pathname === '/desktop-stream/attach')
+      ) {
+        if (
+          !(isDesktopViewPath(pathname) && request.headers.get('origin') === 'null') &&
+          !isAllowedWsOrigin(
+            request.headers.get('origin'),
+            request.headers.get('host'),
+            deps.allowedOrigins,
+          )
+        )
+          return new Response('Forbidden', { status: 403 })
+        const binding = await auth.bindWorkspace(request)
+        if ('refused' in binding)
+          return new Response('Not Found', { status: binding.refused.status })
+        if (binding.workspaceId !== registry.sessionStore.workspaceId)
+          return new Response('Not Found', { status: 404 })
+        const stream = await deps.desktopStreams.upgrade(request, pathname)
+        if (stream instanceof Response) return stream
+        if (!stream) return new Response('Not Found', { status: 404 })
+        const data: SocketData = {
+          kind: 'desktop',
+          url: request.url,
+          workspaceId: binding.workspaceId,
+          stream,
+          maintain: stream.maintain,
+          ...(stream.credentialId ? { credentialId: stream.credentialId } : {}),
+        }
+        if (!server.upgrade(request, { data }))
+          return new Response('WebSocket upgrade failed', { status: 400 })
+        return undefined
+      }
       if (pathname !== '/client' && pathname !== '/daemon' && pathname !== '/machine') return null
 
       let data: SocketData
       if (pathname === '/client') {
+        // A CLIENT TOO OLD FOR THIS SERVER IS TOLD SO ON AN OPEN SOCKET (POD-7841).
+        // A browser never sees a 426: the page only learns the socket failed and
+        // keeps dialling. A tab left open across an update then runs on with a
+        // dead panel. The rejection is sent as the socket's only frame, before
+        // any credential is read, and the socket is closed. A build that cannot
+        // read the frame counts it as a refused frame. That makes it re-check
+        // `/version` and reload onto the served build (0.3.1: `recoverFromWireSkew`).
+        const outdated = outdatedClientRejection(url)
+        if (outdated) {
+          const origin = originRefusal(request, deps)
+          if (origin) return origin
+          const binding = await bindingOf(
+            request,
+            auth.bindWorkspace,
+            (workspaceId) => workspaceId === registry.sessionStore.workspaceId,
+          )
+          if ('refused' in binding) return binding.refused
+          const outdatedData: SocketData = {
+            kind: 'client',
+            url: request.url,
+            workspaceId: binding.workspaceId,
+            outdated,
+          }
+          return server.upgrade(request, { data: outdatedData })
+            ? undefined
+            : new Response('WebSocket upgrade failed', { status: 400 })
+        }
         // THE CLIENT APP'S CHECKS, SHARED WITH THE SYNC PROCESS'S `/feed` (POD-7766).
         const answer = await admitClientUpgrade(request, url, {
           ...(deps.allowedOrigins ? { allowedOrigins: deps.allowedOrigins } : {}),
@@ -432,6 +544,7 @@ export function attachWebSockets(
       clientsByCredential.delete(credentialId)
     },
     async close() {
+      deps.desktopStreams?.dispose()
       clientHeartbeat.stop()
       daemonHeartbeat.stop()
       for (const socket of clients) socket.terminate()

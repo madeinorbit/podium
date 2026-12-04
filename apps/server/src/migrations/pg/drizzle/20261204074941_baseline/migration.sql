@@ -937,6 +937,41 @@ CREATE TABLE "maintenance_leases" (
 	"updated_at" timestamp(3) with time zone NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "memory_fact_evidence" (
+	"id" text COLLATE "C",
+	"fact_id" text COLLATE "C" NOT NULL,
+	"kind" text COLLATE "C" NOT NULL,
+	"at" timestamp(3) with time zone NOT NULL,
+	"at_ms" bigint NOT NULL,
+	"session_id" text COLLATE "C",
+	"message_id" text COLLATE "C",
+	"said_by_person" boolean NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "memory_fact_evidence_pk" PRIMARY KEY("workspace_id","id")
+);
+--> statement-breakpoint
+CREATE TABLE "memory_facts" (
+	"id" text COLLATE "C",
+	"owner_user_id" text COLLATE "C" NOT NULL,
+	"scope" text COLLATE "C" NOT NULL,
+	"bot_id" text COLLATE "C" NOT NULL,
+	"tier" text COLLATE "C" NOT NULL,
+	"text" text COLLATE "C" NOT NULL,
+	"normalized" text COLLATE "C" NOT NULL,
+	"said_by_person" boolean NOT NULL,
+	"learned_by_session_id" text COLLATE "C",
+	"learned_by_name" text COLLATE "C",
+	"created_at" timestamp(3) with time zone NOT NULL,
+	"half_life_ms" bigint,
+	"reinforced_at_ms" bigint NOT NULL,
+	"fades_at_ms" bigint,
+	"replaced_by" text COLLATE "C",
+	"valid_until" timestamp(3) with time zone,
+	"pinned" boolean NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "memory_facts_pk" PRIMARY KEY("workspace_id","id")
+);
+--> statement-breakpoint
 CREATE TABLE "message_reads" (
 	"message_id" text COLLATE "C",
 	"session_id" text COLLATE "C",
@@ -2209,6 +2244,12 @@ CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspac
 CREATE INDEX "idx_machine_commands_partition_kind" ON "machine_commands" ("workspace_id","partition_key","kind","created_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_reports_parked_kind_order" ON "machine_reports_parked" ("workspace_id","kind","machine_id","epoch","seq");--> statement-breakpoint
 CREATE INDEX "idx_maintenance_commands_applied_at" ON "maintenance_commands" ("workspace_id","applied_at","job_kind","run_key");--> statement-breakpoint
+CREATE INDEX "idx_memory_fact_evidence_fact" ON "memory_fact_evidence" ("workspace_id","fact_id","at");--> statement-breakpoint
+CREATE INDEX "idx_memory_fact_evidence_session" ON "memory_fact_evidence" ("workspace_id","session_id","at_ms");--> statement-breakpoint
+CREATE INDEX "idx_memory_facts_owner" ON "memory_facts" ("workspace_id","owner_user_id","scope","bot_id","tier","fades_at_ms");--> statement-breakpoint
+CREATE INDEX "idx_memory_facts_owner_id" ON "memory_facts" ("workspace_id","owner_user_id","id");--> statement-breakpoint
+CREATE INDEX "idx_memory_facts_normalized" ON "memory_facts" ("workspace_id","owner_user_id","normalized");--> statement-breakpoint
+CREATE INDEX "idx_memory_facts_created" ON "memory_facts" ("workspace_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_message_reads_session" ON "message_reads" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_messages_delivered_to_time" ON "messages" ("workspace_id","delivered_to","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_messages_open_chat" ON "messages" ("workspace_id","created_at") WHERE "from_kind" = 'operator' AND "to_kind" = 'session' AND "notice_dismissed_at" IS NULL AND "delivery_status" NOT IN ('confirmed', 'cancelled');--> statement-breakpoint

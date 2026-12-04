@@ -52,6 +52,8 @@ describe('tenant feed migration', () => {
           message: 3,
           inboxNotice: 1,
           concertmasterEntry: 1,
+          // Person memory initializes its new record kind (POD-7745).
+          memoryFact: 1,
         }
         const expected: Record<string, unknown>[] = generations.map((r) => ({
           ...r,

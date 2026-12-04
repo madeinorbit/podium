@@ -20,7 +20,7 @@ import {
   type HarnessCredentials,
   resolveCredentialFilePath,
 } from '../manifest.js'
-import { AGENT_MANIFESTS, harnessLoginReadEnv } from '../registry.js'
+import { AGENT_MANIFESTS, harnessHomeEnv, harnessLoginReadEnv } from '../registry.js'
 import { FileCredentialStore, MAX_CREDENTIAL_BYTES } from './credential-store.js'
 
 export interface PortableCredentialOptions {
@@ -260,6 +260,31 @@ export interface CredentialHandlerPorts {
   /** Told why an account operation was refused (no snapshot or no home), so
    *  the host can log the reason the wire result cannot carry. */
   onRefusal?(error: CredentialAccountUnavailableError): void
+  /**
+   * The folder the machine's own login of `harness` lives in when it is not
+   * the person's own folder: the Podium home of a harness only Podium's
+   * install runs (managed installs §4.2). Undefined: the person's folder.
+   * Propagation copies the machine's own login, the one a session on no
+   * credential runs on, so it reads and writes it there (POD-7815).
+   */
+  ownLoginDir?(harness: string): Promise<string | undefined>
+}
+
+/**
+ * Where guarded propagation reads or writes one kind's login: the machine's
+ * own login. In the person's folder that is the credential home's own file
+ * (`realHome`, no directory variable followed); where the own login is a
+ * Podium home, the file in that home.
+ */
+async function propagationPlacement(
+  ports: CredentialHandlerPorts,
+  kind: PortableCredentialKind,
+  env: Readonly<Record<string, string | undefined>> | undefined,
+): Promise<Pick<PortableCredentialOptions, 'realHome' | 'env'>> {
+  const harness = layoutFor(kind)?.harness
+  const dir = harness ? await ports.ownLoginDir?.(harness) : undefined
+  const homeEnv = harness && dir ? harnessHomeEnv(harness, dir) : undefined
+  return homeEnv ? { realHome: false, env: { ...env, ...homeEnv } } : { realHome: true }
 }
 
 export interface CredentialExportMessage {
@@ -288,8 +313,8 @@ export async function handleCredentialExport(
   const home = ports.homeDir ?? homedir()
   const runtime = await ports.snapshotRuntime().catch(() => undefined)
   const propagation = msg.propagation === true
-  // Guarded propagation (`realHome`) is unchanged: it reads the credential
-  // home's own file and never a redirect, under its CAS/freshness guards.
+  // Guarded propagation reads the machine's own login (`propagationPlacement`),
+  // never an ambient redirect, under its CAS/freshness guards.
   // Every other export is an ACCOUNT operation and needs the account env.
   if (!propagation && (!runtime || ports.homeDir === undefined)) {
     ports.onRefusal?.(new CredentialAccountUnavailableError('export'))
@@ -313,7 +338,7 @@ export async function handleCredentialExport(
       const bundle = await readPortableCredential(kind, home, {
         ...options,
         ...(!propagation && runtime ? { env: accountCredentialEnv(kind, home, runtime.env) } : {}),
-        realHome: propagation,
+        ...(propagation ? await propagationPlacement(ports, kind, options.env) : {}),
         guarded: propagation,
         ...(propagation && msg.expectedFingerprint !== undefined
           ? { expectedFingerprint: msg.expectedFingerprint }
@@ -366,7 +391,7 @@ export async function handleCredentialInstall(
         ...(!propagation && runtime
           ? { env: accountCredentialEnv(bundle.kind, home, runtime.env) }
           : {}),
-        realHome: propagation,
+        ...(propagation ? await propagationPlacement(ports, bundle.kind, options.env) : {}),
         guarded: propagation,
         ...(propagation && msg.expectedFingerprint !== undefined
           ? { expectedFingerprint: msg.expectedFingerprint }

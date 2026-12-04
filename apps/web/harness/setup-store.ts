@@ -15,6 +15,15 @@ import { observable, runInAction } from 'mobx'
 import { useMemo, useSyncExternalStore } from 'react'
 
 const scene = new URLSearchParams(location.search).get('scene') ?? 'missing'
+const signedOut = scene === 'codex-signed-out' || scene === 'signed-out'
+const installedKinds =
+  scene === 'signed-out'
+    ? ['codex', 'claude-code', 'grok']
+    : scene === 'mixed'
+      ? ['codex', 'claude-code']
+      : scene === 'installed' || scene === 'codex-signed-out'
+        ? ['codex']
+        : []
 const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
 const machine = {
   id: asMachineId('setup-machine'),
@@ -30,10 +39,17 @@ const machine = {
     agents: BUILTIN_HARNESS_KINDS.map(
       (kind): AgentInventory => ({
         kind,
-        installed:
-          (scene === 'installed' || scene === 'mixed') &&
-          (kind === 'codex' || (scene === 'mixed' && kind === 'claude-code')),
-        login: { state: kind === 'codex' && scene !== 'missing' ? 'in' : 'out' },
+        installed: installedKinds.includes(kind),
+        login: { state: kind === 'codex' && !signedOut && scene !== 'missing' ? 'in' : 'out' },
+        install:
+          signedOut && installedKinds.includes(kind)
+            ? {
+                managed: {
+                  paused: false,
+                  active: { path: `/state/harnesses/${kind}/1/tool`, version: '1.0.0', release: 1 },
+                },
+              }
+            : undefined,
         management:
           scene === 'mixed' && kind === 'cursor'
             ? { installable: false, reason: 'Install Cursor on a desktop machine.' }

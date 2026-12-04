@@ -96,3 +96,22 @@ export const SessionConditionLive = z
     }
   })
 export type SessionConditionLive = z.infer<typeof SessionConditionLive>
+
+/** The longest activity label the server sends (the murmur caps what it shows at 48). */
+export const MURMUR_LABEL_MAX = 64
+
+/**
+ * `session.murmurLabel` — a Concertmaster's activity label (POD-7528): a short
+ * phrase a lightweight model wrote for the tool call in flight ("Checking why
+ * the login test fails"), in place of the murmur's fixed phrase. `callId`
+ * names the call it was written for (the transcript item's `toolUseId`, else
+ * its `id`), so a client shows it only while that call is the one in flight.
+ * Produced only while someone holds the key; `null` when there is no label.
+ */
+export const SessionMurmurLabelLive = z
+  .object({
+    callId: z.string().min(1).max(256),
+    label: z.string().min(1).max(MURMUR_LABEL_MAX),
+  })
+  .nullable()
+export type SessionMurmurLabelLive = z.infer<typeof SessionMurmurLabelLive>

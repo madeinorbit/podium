@@ -947,6 +947,103 @@ describe('useUpdateState — all-in-one: one click, one restart', () => {
   })
 })
 
+/**
+ * POD-7823, the macOS release blocker: "Update now" in a 0.3.1 all-in-one app updated the
+ * services, and the page that loaded afterwards said "You're on Podium 0.4.0-edge.1" before
+ * the 0.3.1 shell had answered its own check. The user stopped there; the app stayed 0.3.1.
+ */
+describe('useUpdateState — the update continues into this app', () => {
+  const finished = {
+    id: 'op_u2',
+    kind: 'update',
+    state: 'done',
+    details: { target: { version: '0.4.2' } },
+    steps: [],
+    awaiting: [],
+    finishedAt: Date.now() - 2_000,
+  }
+  const newerShell = {
+    current_version: '0.3.1',
+    version: '0.4.2',
+    critical: false,
+    notes: null,
+  }
+
+  function afterTheServicesRestart(record: Record<string, unknown> = {}): void {
+    setPageVersion('0.4.2')
+    setupTransport({ appVersion: '0.4.2', target: { ...target, version: '0.4.2' } })
+    globalThis.localStorage?.setItem(
+      'podium.update.watched-operation',
+      JSON.stringify({ id: 'op_u2', at: Date.now() - 4_000, ...record }),
+    )
+    mocks.active.mockResolvedValue(null)
+    mocks.history.mockResolvedValue([finished])
+  }
+
+  it('does not report the update done while the shell has not answered', async () => {
+    afterTheServicesRestart()
+    const answer = deferred<typeof newerShell | null>()
+    stubDesktopShell({ checkUpdate: vi.fn(() => answer.promise) })
+    const results: UpdateStateResult[] = []
+
+    render(<Probe onResult={(result) => results.push(result)} behind={0} />)
+    await waitFor(() => expect(results.at(-1)?.operation?.id).toBe('op_u2'))
+
+    expect(results.some((result) => result.view.state === 'done')).toBe(false)
+    expect(results.at(-1)?.view.subtitle).toContain('Checking this app')
+
+    await act(async () => answer.resolve(null))
+    await waitFor(() => expect(results.at(-1)?.view.state).toBe('done'))
+  })
+
+  it('installs the newer app once the update it watched has finished', async () => {
+    afterTheServicesRestart()
+    const install = vi.fn(() => new Promise<void>(() => {})) // the process is replaced
+    stubDesktopShell({ checkUpdate: vi.fn(async () => newerShell), installUpdate: install })
+    const results: UpdateStateResult[] = []
+
+    render(<Probe onResult={(result) => results.push(result)} behind={0} />)
+
+    await waitFor(() => expect(install).toHaveBeenCalledWith('stable', '0.4.2'))
+    expect(install).toHaveBeenCalledTimes(1)
+    expect(results.some((result) => result.view.state === 'done')).toBe(false)
+    expect(
+      JSON.parse(globalThis.localStorage?.getItem('podium.update.watched-operation') ?? '{}'),
+    ).toMatchObject({ id: 'op_u2', appInstall: true })
+  })
+
+  it('offers the button instead of installing again after a relaunch that did not take', async () => {
+    afterTheServicesRestart({ appInstall: true })
+    const install = vi.fn(async () => {})
+    stubDesktopShell({ checkUpdate: vi.fn(async () => newerShell), installUpdate: install })
+    const results: UpdateStateResult[] = []
+
+    render(<Probe onResult={(result) => results.push(result)} behind={0} />)
+
+    await waitFor(() => expect(results.at(-1)?.view.primary?.kind).toBe('install-desktop'))
+    expect(results.at(-1)?.view.title).toBe('Restart to finish')
+    expect(install).not.toHaveBeenCalled()
+  })
+
+  it('does not install for an update this app did not watch', async () => {
+    afterTheServicesRestart()
+    globalThis.localStorage?.clear()
+    const install = vi.fn(async () => {})
+    const check = vi.fn(async () => newerShell)
+    stubDesktopShell({ checkUpdate: check, installUpdate: install })
+    const results: UpdateStateResult[] = []
+
+    render(<Probe onResult={(result) => results.push(result)} behind={0} />)
+
+    await waitFor(() => expect(check).toHaveBeenCalled())
+    await waitFor(() => expect(mocks.history).toHaveBeenCalled())
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(install).not.toHaveBeenCalled()
+  })
+})
+
 describe('update mutation observations', () => {
   const running = { id: 'op_answer', kind: 'update', state: 'running', steps: [] }
   const flush = async () => {

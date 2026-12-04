@@ -631,6 +631,8 @@ export function createOpencodeRuntime(
     { seq: number; turnEpoch: number; fencedTurnEpoch: number }
   >()
   const capabilities = opencodeServerCapabilities(driverId)
+  /** opencode 2 takes `delivery: 'steer'` into a running turn (POD-7707). */
+  const nativeSteer = capabilities.send.native.includes('steer')
 
   const iso = (ms?: number): string => new Date(ms ?? host.now()).toISOString()
 
@@ -1659,6 +1661,8 @@ export function createOpencodeRuntime(
     ids: PromptIds,
     origin: SendOptions['origin'] = 'human',
     onTypingStarted?: SendOptions['onTypingStarted'],
+    /** Into the running turn (v2 `steer`, POD-7707): opens no turn of its own. */
+    steer = false,
   ): Promise<OpencodePromptAdmission> {
     if (!session.client.pendingPrompts) {
       const pendingValidation = session.promptValidations.get(ids.messageID)
@@ -1751,7 +1755,12 @@ export function createOpencodeRuntime(
       // precedence rule worth stating identically.
       variant: effort ?? '',
       ...(system ? { system } : {}),
+      ...(steer ? { delivery: 'steer' as const } : {}),
     })
+    // A steer joined the open turn: no new epoch, no `started`. Should the
+    // turn have ended just before it, opencode opens one, and the status
+    // stream reports that turn like any it did not see us open.
+    if (steer) return admission
     /**
      * OPENCODE OPENED THE TURN FIRST, AND MAY HAVE CLOSED IT (POD-4813).
      *
@@ -2188,11 +2197,14 @@ export function createOpencodeRuntime(
       async send(input: TurnInput, options: SendOptions): Promise<TurnReceipt> {
         if (options.signal?.aborted)
           return { outcome: 'refused', refusal: { reason: 'not_running' } }
-        if (
-          options.deliveryAttempt &&
-          (session.busy || session.lease?.kind === 'human-controller')
-        ) {
-          return { outcome: 'refused', refusal: { reason: session.busy ? 'busy' : 'lease_held' } }
+        // A `steer` row goes into the running turn where opencode takes one
+        // (v2, POD-7707); every other daemon queue row waits for a boundary.
+        const steering = options.delivery === 'steer' && nativeSteer
+        if (options.deliveryAttempt && session.lease?.kind === 'human-controller') {
+          return { outcome: 'refused', refusal: { reason: 'lease_held' } }
+        }
+        if (options.deliveryAttempt && session.busy && !steering) {
+          return { outcome: 'refused', refusal: { reason: 'busy' } }
         }
         if (session.disposed) return refuse('not_running')
         const ids = promptIdsFor(input, session)
@@ -2236,15 +2248,17 @@ export function createOpencodeRuntime(
         }
 
         const wanted = options.delivery
-        if (wanted === 'queue' || wanted === 'steer' || wanted === 'at-boundary') {
+        // Read once: the waits below must not turn a steer into a new turn.
+        const steerOpen = steering && session.busy
+        if (!steerOpen && (wanted === 'queue' || wanted === 'steer' || wanted === 'at-boundary')) {
           if (session.busy || session.queue.length > 0) {
             session.queue.push({ input, options })
             return {
               outcome: 'queued',
               position: session.queue.length,
-              // THE DOWNGRADE, REPORTED. opencode has no steer verb — a prompt
-              // POSTed into an open turn becomes a separate turn afterwards —
-              // so `steer` is answered as what it actually was.
+              // THE DOWNGRADE, REPORTED. opencode v1 has no steer verb — a
+              // prompt POSTed into an open turn becomes a separate turn
+              // afterwards — so `steer` is answered as what it actually was.
               deliveredAs: options.delivery === 'at-boundary' ? 'at-boundary' : 'queue',
               at: iso(),
             }
@@ -2261,7 +2275,7 @@ export function createOpencodeRuntime(
           // typing over it. Manufacturing the fence here is exactly what
           // `fenceOnProviderConfirmation` promises not to do.
           await waitForIdle(session, WHEN_READY_TIMEOUT_MS)
-        } else if (session.busy) {
+        } else if (session.busy && !steerOpen) {
           const idle = await waitForIdle(session, WHEN_READY_TIMEOUT_MS)
           if (!idle) return refuse('busy', 'a turn was still open when the ready window closed')
           if (session.interactions.size > 0) return refuse('needs_user')
@@ -2282,7 +2296,14 @@ export function createOpencodeRuntime(
         const record = armPromptRecord(session, ids, options)
         let admission: OpencodePromptAdmission
         try {
-          admission = await deliver(session, input, ids, options.origin, options.onTypingStarted)
+          admission = await deliver(
+            session,
+            input,
+            ids,
+            options.origin,
+            options.onTypingStarted,
+            steerOpen,
+          )
         } catch (err) {
           /**
            * A REFUSAL ONLY WHEN OPENCODE RECORDED NOTHING (POD-4839; POD-4819
@@ -2348,9 +2369,10 @@ export function createOpencodeRuntime(
            * arrived on an idle session was delivered `when-ready`, and saying
            * `queue` would report a wait that never happened (POD-2023 review,
            * 7.4). A `steer` that DID wait was answered `queued` above and never
-           * gets here.
+           * gets here. A v2 steer into the running turn is the exception that
+           * says so (POD-7707).
            */
-          deliveredAs: wanted === 'steer' ? 'when-ready' : wanted,
+          deliveredAs: steerOpen ? 'steer' : wanted === 'steer' ? 'when-ready' : wanted,
           /** V2 admission is accepted/durable; only its user row is delivered. */
           provenBy: session.client.pendingPrompts ? 'protocol-ack' : 'transcript-echo',
           at: iso(),
@@ -2722,7 +2744,8 @@ export function createOpencodeRuntime(
       undefined,
       () => !session.disposed,
       slots.deliveryJournal?.(session.sessionId),
-      undefined,
+      // opencode 2 fits a person's chat into the running turn (POD-7707).
+      () => nativeSteer,
       // A failed turn leaves the program at rest: the next row opens a new
       // turn over the protocol (POD-7624).
       true,

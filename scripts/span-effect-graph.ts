@@ -679,6 +679,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Creates the member default thread through the repository write funnel in the account transaction; its log capture joins the transaction and delivers to subscribers only after commit.',
   },
+  'apps/server/src/store/users.ts#UsersRepository.memberRemoved': {
+    kind: 'contained',
+    why: "Deletes a removed member's person-memory facts and evidence (POD-7745) through PersonMemoryRepository's write funnel in the removal's transaction; its change-log capture joins that transaction and delivers only after commit.",
+  },
   'apps/server/src/store/machine-record-writes.ts#CompareMachineRecords.CompareMachineRecords': {
     kind: 'contained',
     why: 'Builds records around the source write and appends their changes with checkout reach in the same store transaction. Its write callback is a declared span root and delivery follows the outermost commit.',

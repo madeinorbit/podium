@@ -234,6 +234,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   })
   const host = await createDaemonHostRuntime({
     options,
+    serverUrl: () => connection?.serverUrl ?? options.serverUrl,
     instance,
     build,
     installDir,

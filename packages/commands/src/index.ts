@@ -150,6 +150,20 @@ export {
   credentialsUseOnMyMachinesInput,
 } from './credentials/native-login-contracts'
 export {
+  DESKTOP_CONTRACTS,
+  type DesktopActInput,
+  type DesktopBrowserInput,
+  type DesktopContractName,
+  type DesktopFrameInput,
+  desktopActContract,
+  desktopActInput,
+  desktopBrowserContract,
+  desktopBrowserInput,
+  desktopClearBrowserContract,
+  desktopFrameContract,
+  desktopFrameInput,
+} from './desktop/contracts'
+export {
   EFFECT_CONFLICT_RULE,
   EFFECT_CONTRACTS,
   EFFECT_MAX_DEADLINE_MS,
@@ -413,6 +427,32 @@ export {
   senderLabel,
 } from './mail/principal'
 export { LEGACY_TURN_CLOSE_RULE, TURN_CLOSE_RULE } from './mail/turn-close-rule'
+// Person memory: `podium memory` and the receipt's Undo (POD-7746).
+export {
+  MEMORY_SYNC_COMMANDS,
+  type MemoryCorrectInput,
+  type MemoryEditInput,
+  type MemoryForgetInput,
+  type MemoryPinInput,
+  type MemoryRecallInput,
+  type MemoryRemoveInput,
+  type MemoryRevertInput,
+  type MemorySearchInput,
+  type MemoryUndoInput,
+  type MemoryWriteInput,
+  memoryCommands,
+  memoryCorrectInput,
+  memoryEditInput,
+  memoryForgetInput,
+  memoryPinInput,
+  memoryRecallInput,
+  memoryRemoveInput,
+  memoryRevertInput,
+  memorySearchInput,
+  memoryShowInput,
+  memoryUndoInput,
+  memoryWriteInput,
+} from './memory/contracts'
 export {
   MODEL_CONTRACT_NAMES,
   MODEL_CONTRACTS,

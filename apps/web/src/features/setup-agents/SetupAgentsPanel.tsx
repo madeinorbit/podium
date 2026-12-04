@@ -278,6 +278,10 @@ export const SetupAgentsPanel = observer(function SetupAgentsPanel({
       <SetupLoginTerminalDialog
         sessionId={loginItem?.signIn.loginSessionId ?? null}
         onClose={() => loginItem?.signIn.closeLogin()}
+        ending={loginItem?.signIn.loginEnding}
+        retrying={loginItem?.signIn.opening ?? false}
+        error={loginItem?.signIn.error ?? null}
+        onTryAgain={() => void loginItem?.signIn.signInWithBrowser()}
       />
     </div>
   )

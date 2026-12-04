@@ -23,12 +23,16 @@ describe('notice record', () => {
       'credential-shared',
       'harness-install-failing',
       'harness-ledger-rebuilt',
+      'projector-lagging',
+      'runtime-event-set-aside',
     ])
     expect(isEventNoticeKind('mention')).toBe(true)
     expect(isEventNoticeKind('credential-shared')).toBe(true)
     expect(isEventNoticeKind('credential-attention')).toBe(false)
     expect(isEventNoticeKind('harness-install-failing')).toBe(false)
     expect(isEventNoticeKind('harness-ledger-rebuilt')).toBe(true)
+    expect(isEventNoticeKind('projector-lagging')).toBe(false)
+    expect(isEventNoticeKind('runtime-event-set-aside')).toBe(true)
   })
 
   it('can be about a credential', () => {

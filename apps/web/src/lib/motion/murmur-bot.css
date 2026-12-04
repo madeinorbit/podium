@@ -1,0 +1,265 @@
+/* The Concertmaster's mark (POD-7527). See MurmurBot.tsx for the grammar:
+   live gestures move the eyes only; every other gesture is a still pose. */
+
+.murmur-bot {
+  flex: none;
+  overflow: visible;
+  color: var(--motion-working);
+  transition: color 240ms ease;
+}
+.murmur-bot .mb-line,
+.murmur-bot .mb-head {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.murmur-bot .mb-head {
+  fill: color-mix(in oklab, currentColor 9%, transparent);
+}
+.murmur-bot .mb-tip,
+.murmur-bot .mb-eye,
+.murmur-bot .mb-mouth {
+  fill: currentColor;
+}
+.murmur-bot .mb-mouth {
+  opacity: 0.55;
+}
+.murmur-bot .mb-gaze,
+.murmur-bot .mb-lids,
+.murmur-bot .mb-mouth {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ---- Live gestures: where the eyes go while the work goes on. ---------- */
+
+/* Between thoughts: up and to one side, hold, then the other. */
+.murmur-bot[data-gesture="think"] .mb-gaze,
+.murmur-bot[data-gesture="wake"] .mb-gaze {
+  animation: mb-think 5.2s ease-in-out infinite;
+}
+@keyframes mb-think {
+  0%,
+  8% {
+    transform: translate(0, 0);
+  }
+  22%,
+  46% {
+    transform: translate(-1.4px, -1.1px);
+  }
+  60%,
+  84% {
+    transform: translate(1.2px, -0.9px);
+  }
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+/* Reading: along a line, back to the start of the next, three lines down. */
+.murmur-bot[data-gesture="read"] .mb-gaze {
+  animation: mb-read 3.6s ease-in-out infinite;
+}
+@keyframes mb-read {
+  0% {
+    transform: translate(-1.5px, -0.8px);
+  }
+  27% {
+    transform: translate(1.5px, -0.8px);
+  }
+  33% {
+    transform: translate(-1.5px, 0.1px);
+  }
+  60% {
+    transform: translate(1.5px, 0.1px);
+  }
+  66% {
+    transform: translate(-1.5px, 1px);
+  }
+  93% {
+    transform: translate(1.5px, 1px);
+  }
+  100% {
+    transform: translate(-1.5px, -0.8px);
+  }
+}
+
+/* Searching: quick looks to four places, a short hold at each. */
+.murmur-bot[data-gesture="search"] .mb-gaze {
+  animation: mb-search 3.2s ease-out infinite;
+}
+@keyframes mb-search {
+  0%,
+  19% {
+    transform: translate(-1.5px, -1px);
+  }
+  25%,
+  44% {
+    transform: translate(1.5px, -0.7px);
+  }
+  50%,
+  69% {
+    transform: translate(0.9px, 1.1px);
+  }
+  75%,
+  94% {
+    transform: translate(-1.3px, 0.7px);
+  }
+  100% {
+    transform: translate(-1.5px, -1px);
+  }
+}
+
+/* Writing: eyes down on the page, stepping along the line it types. */
+.murmur-bot[data-gesture="write"] .mb-gaze {
+  animation: mb-write 2.6s ease-out infinite;
+}
+@keyframes mb-write {
+  0%,
+  18% {
+    transform: translate(-1.4px, 1.2px);
+  }
+  25%,
+  43% {
+    transform: translate(-0.4px, 1.2px);
+  }
+  50%,
+  68% {
+    transform: translate(0.6px, 1.2px);
+  }
+  75%,
+  93% {
+    transform: translate(1.5px, 1.2px);
+  }
+  100% {
+    transform: translate(-1.4px, 1.2px);
+  }
+}
+
+/* Running something: following its output up the screen, then back down to
+   the newest line. */
+.murmur-bot[data-gesture="run"] .mb-gaze {
+  animation: mb-run 2.4s ease-in-out infinite;
+}
+@keyframes mb-run {
+  0% {
+    transform: translate(0.5px, 1.1px);
+  }
+  78% {
+    transform: translate(0.5px, -1px);
+  }
+  100% {
+    transform: translate(0.5px, 1.1px);
+  }
+}
+
+/* Talking: looking at the reader while the mouth moves in an uneven rhythm,
+   so it reads as speech rather than as a beat. */
+.murmur-bot[data-gesture="talk"] .mb-gaze {
+  transform: translate(0, -0.5px);
+}
+.murmur-bot[data-gesture="talk"] .mb-mouth {
+  opacity: 0.9;
+  animation: mb-talk 1.9s ease-in-out infinite;
+}
+@keyframes mb-talk {
+  0%,
+  100% {
+    transform: scale(1, 1);
+  }
+  12% {
+    transform: scale(0.9, 2);
+  }
+  24% {
+    transform: scale(1, 1.1);
+  }
+  38% {
+    transform: scale(0.85, 2.3);
+  }
+  52% {
+    transform: scale(1, 1);
+  }
+  70% {
+    transform: scale(0.95, 1.7);
+  }
+  82% {
+    transform: scale(1, 1);
+  }
+}
+
+/* A helper: a glance aside to it, then back. */
+.murmur-bot[data-gesture="delegate"] .mb-gaze {
+  animation: mb-delegate 4.4s ease-in-out infinite;
+}
+@keyframes mb-delegate {
+  0%,
+  30% {
+    transform: translate(0, 0);
+  }
+  40%,
+  78% {
+    transform: translate(1.9px, 0.2px);
+  }
+  88%,
+  100% {
+    transform: translate(0, 0);
+  }
+}
+
+/* Waking: the eyes open once, then it thinks. */
+.murmur-bot[data-gesture="wake"] .mb-lids {
+  animation: mb-wake 700ms ease-out 1 both;
+}
+@keyframes mb-wake {
+  from {
+    transform: scaleY(0.2);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+/* ---- Still poses. -------------------------------------------------------- */
+
+/* Waiting for the reader: eyes up at them, perfectly still. */
+.murmur-bot[data-gesture="wait"] .mb-gaze {
+  transform: translate(0, -1px);
+}
+/* Resting: eyes closed. */
+.murmur-bot[data-gesture="rest"] .mb-lids {
+  transform: translateY(0.6px) scaleY(0.24);
+}
+.murmur-bot[data-gesture="rest"] .mb-mouth {
+  opacity: 0.35;
+}
+/* Stopped: eyes lowered and half shut. */
+.murmur-bot[data-gesture="stop"] .mb-gaze {
+  transform: translate(0, 0.9px);
+}
+.murmur-bot[data-gesture="stop"] .mb-lids {
+  transform: scaleY(0.55);
+}
+
+/* Tones colour the whole mark. Live keeps the working blue. */
+.murmur-bot[data-tone="waiting"] {
+  color: var(--attention, var(--warning));
+}
+.murmur-bot[data-tone="resting"] {
+  color: var(--muted-foreground);
+}
+.murmur-bot[data-tone="stopped"] {
+  color: var(--muted-foreground);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .murmur-bot {
+    transition: none;
+  }
+  .murmur-bot .mb-gaze,
+  .murmur-bot .mb-lids,
+  .murmur-bot .mb-mouth {
+    animation: none !important;
+  }
+}

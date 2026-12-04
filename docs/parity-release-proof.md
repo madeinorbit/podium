@@ -53,7 +53,13 @@ The configured mobile browser lane owns `tests/e2e/browser/expo-mobile-*.browser
 
 The Expo project is not yet linked to an EAS project ID. The first coordinator-approved setup run uses `npx --yes eas-cli@latest init` from `apps/mobile`, confirms the account and owner, and commits the generated project ID before any build. Do not invent or borrow a project ID.
 
+If dependency setup used a custom `BUN_INSTALL_CACHE_DIR`, export the same absolute path for
+the native build commands below; see [custom Bun install caches](mobile-ios-release.md#custom-bun-install-caches).
+
 On a Mac, prefer a local simulator build because it does not consume EAS capacity:
+
+If prebuild, CocoaPods or Xcode stalls, collect the
+[child launch evidence](mobile-ios-build-stalls.md) before retrying.
 
 ```sh
 cd apps/mobile
@@ -66,6 +72,10 @@ Inspect the generated project before the smoke:
 ```sh
 rg 'IPHONEOS_DEPLOYMENT_TARGET = 16.4|TARGETED_DEVICE_FAMILY = 1' ios
 ```
+
+For acceptance builds that use a custom Metro overlay, follow
+[native bundle validation](mobile-native-bundle-validation.md) to select the pinned CLI's
+configuration and verify source-map contents before handing off the app.
 
 Use an iOS 16.4 runtime on an iPhone SE (3rd generation) simulator and iOS 26.6.1 on an iPhone 16 Pro simulator. Record the exact simulator model, runtime, candidate commit, screen recording or screenshots, and console log. The smoke covers cold launch, foreground resume, process termination, navigation, keyboard show and interactive dismissal, sheet and back gestures, camera and microphone permission states, SQLite persistence, SecureStore-backed profiles, offline replay, Dynamic Type, Reduce Motion, and the native accessibility tree.
 

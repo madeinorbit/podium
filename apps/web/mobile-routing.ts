@@ -46,6 +46,7 @@ export const NAVIGATION_FALLBACK_DENYLIST = [
   // are withheld — /workspace and /desktops are ordinary SPA routes.
   /^\/(\?|$)/,
   /^\/desktop(\?|$)/,
+  /^\/desktop-stream\//,
   /^\/trpc/,
   /^\/health/,
   /^\/mobile/,

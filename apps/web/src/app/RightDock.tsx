@@ -1,7 +1,6 @@
-import { isConcertmasterSession } from '@podium/client-graph/concertmaster'
-import { here } from '@podium/client-graph/lookup'
 import { observer } from '@podium/client-graph/react'
 import { LOADING, type Loaded } from '@podium/client-graph/worklist/rollup'
+import { asIssueId, type SessionId } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
 import {
   CircleDot,
@@ -18,7 +17,7 @@ import type { ComponentProps, JSX } from 'react'
 import { Suspense, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { WaitingForServer } from '@/components/WaitingForServer'
-import { ConcertmasterNeedsYou } from '@/features/chat/concertmaster/ConcertmasterNeedsYou'
+import { ConcertmasterDock } from '@/features/concertmaster/dock/ConcertmasterDock'
 import { PerspectiveRoad } from '@/features/shipping/PerspectiveRoad'
 import type { ShippingPanelCommands } from '@/features/shipping/ShippingPanel'
 import { throughRestarts } from '@/lib/chunk-recovery'
@@ -87,6 +86,30 @@ function DockPanelFallback(): JSX.Element {
   return <WaitingForServer className="flex min-h-0 flex-1" />
 }
 
+/** The Concertmaster tab's body; it alone reads the pool, so the dock's other
+ *  panels mount without one. */
+const ConcertmasterPanel = observer(function ConcertmasterPanel({
+  transport,
+  sessionId,
+  onOpenIssue,
+}: {
+  transport: SyncSubmitTransport
+  sessionId: SessionId | null
+  onOpenIssue: (issueId: string) => void
+}): JSX.Element {
+  const pool = useWorklistPool()
+  return pool ? (
+    <ConcertmasterDock
+      pool={pool}
+      transport={transport}
+      sessionId={sessionId}
+      onOpenIssue={onOpenIssue}
+    />
+  ) : (
+    <DockPanelFallback />
+  )
+})
+
 /** The right-panel surfaces, including the docked Superagent chat home. */
 export type { RightPanelTab } from './shell-state'
 
@@ -95,6 +118,9 @@ export const RIGHT_PANELS: { id: RightPanelTab; label: string; icon: LucideIcon 
   // A plain issue glyph — not the selected issue's own ID square wearing its
   // status badge, which tinted the rail with one task's state.
   { id: 'issue', label: 'Task', icon: CircleDot },
+  // A Concertmaster's own panel (POD-7524): what it keeps in front of its
+  // person. The rail shows it only while the session on screen is one.
+  { id: 'concertmaster', label: 'Concertmaster', icon: Music2 },
   { id: 'superagent', label: 'Superagent', icon: Sparkles },
   { id: 'git', label: 'Git', icon: GitBranch },
   { id: 'files', label: 'Files', icon: FolderTree },
@@ -116,21 +142,10 @@ export const RightDock = observer(function RightDock({
   tab: RightPanelTab
   onClose: () => void
 }): JSX.Element {
-  const { trpc } = useShellActions()
+  const { trpc, setOpenIssueId } = useShellActions()
   // The dock's routing fields, each read where a panel shows it.
   const dock = useShellDock()
   const active = shown(dock?.active) ?? null
-  // A CONCERTMASTER'S PANEL (POD-7211). While the session on screen is a
-  // Concertmaster, the Task tab is its panel: what it needs from you first,
-  // then the task it works on, in one scroll. Same tab, same place; the task's
-  // own details are all still there.
-  const pool = useWorklistPool()
-  const concertmasterSessionId =
-    pool && tab === 'issue' && active?.sessionId
-      ? isConcertmasterSession(pool, here(pool.model('session', active.sessionId)))
-        ? active.sessionId
-        : null
-      : null
   const shippingCommands = useMemo<ShippingPanelCommands>(
     () => ({
       resolveHold: (input) => trpc.issues.resolveShipHold.mutate(input),
@@ -155,17 +170,7 @@ export const RightDock = observer(function RightDock({
         {/* 44px, 14px of side padding, 9px between the mark, the name and the
             close — the Paper shell's head metrics (POD-725 §7). */}
         <div className="flex h-11 flex-none items-center gap-[9px] border-b border-border px-3.5">
-          {tab === 'issue' && concertmasterSessionId ? (
-            <span className="flex min-w-0 flex-1 items-center gap-[9px]">
-              <Music2 size={16} className="flex-none text-text-dim" aria-hidden="true" />
-              <span
-                className="truncate text-[13.5px] leading-none font-semibold text-text-strong"
-                data-dock-title="panel"
-              >
-                Concertmaster
-              </span>
-            </span>
-          ) : tab === 'issue' ? (
+          {tab === 'issue' ? (
             // The one panel whose header is not a name: it names the task it
             // shows by ref, and the task's own name heads the panel below.
             <Suspense fallback={<span className="min-w-0 flex-1" aria-hidden="true" />}>
@@ -236,19 +241,17 @@ export const RightDock = observer(function RightDock({
                 kind="panel"
                 cwd={active.cwd}
                 machineId={active.machineId}
-                lead={
-                  pool && concertmasterSessionId ? (
-                    <ConcertmasterNeedsYou
-                      pool={pool}
-                      transport={trpc as unknown as SyncSubmitTransport}
-                      sessionId={concertmasterSessionId}
-                    />
-                  ) : undefined
-                }
               />
             ) : (
               <RightDockIssuePanel kind="panel" cwd="" />
             ))}
+          {tab === 'concertmaster' && (
+            <ConcertmasterPanel
+              transport={trpc as unknown as SyncSubmitTransport}
+              sessionId={active?.sessionId ?? null}
+              onOpenIssue={(issueId) => setOpenIssueId(asIssueId(issueId))}
+            />
+          )}
           {tab === 'superagent' && <SuperagentView />}
           {tab === 'shell' &&
             (active ? (

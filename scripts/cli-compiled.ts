@@ -1,5 +1,6 @@
 /** Compiled CLI entry. Native helpers ship beside podium-cli; legacy abduco
  * adoption uses the TypeScript unix-socket client and embeds no executable. */
+import { runLiveFileChildIfRequested } from '../apps/server/src/migrations/live-file-child.js'
 import { runSnapshotVerifierChildIfRequested } from '../apps/server/src/migrations/snapshot-verifier-child.js'
 import { main } from './cli.js'
 
@@ -25,8 +26,11 @@ const syncChild = async (): Promise<boolean> => {
   const { runSyncChildIfRequested } = await import('../apps/server/src/sync-child.js')
   return await runSyncChildIfRequested()
 }
+// The live database files are read by a child of this binary too (POD-7865): a
+// descriptor the server itself closed would release SQLite's locks on them.
 if (
   !(await runSnapshotVerifierChildIfRequested()) &&
+  !(await runLiveFileChildIfRequested()) &&
   !(await backgroundWorkerChild()) &&
   !(await syncChild())
 ) {

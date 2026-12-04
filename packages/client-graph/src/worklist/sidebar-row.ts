@@ -177,7 +177,7 @@ export function sidebarTiming(
   }
   if (phase === 'waiting') {
     const anchor = earliest(sessions.filter(s => motionPhase(s, finished, () => executing(s)) === 'waiting'))
-    if (anchor) return { phase, sinceMs: Date.parse(anchor.offer?.createdAt ?? '') || since(anchor) }
+    if (anchor) return { phase, sinceMs: Date.parse(anchor.concertmasterAskedAt ?? anchor.offer?.createdAt ?? '') || since(anchor) }
     if (decidingAt !== undefined) return { phase, sinceMs: decidingAt }
   }
   if (phase === 'done') {
@@ -248,7 +248,7 @@ export function sidebarSessionFacts(session: SliceSession, delegate?: RoleVerdic
   const stateSince = Date.parse(session.agentState?.since ?? session.lastActiveAt)
   const working = isSessionWorking(session)
   const waiting: TimerAnchor = { stateSince,
-    sinceMs: Date.parse(session.offer?.createdAt ?? '') || stateSince }
+    sinceMs: Date.parse(session.concertmasterAskedAt ?? session.offer?.createdAt ?? '') || stateSince }
   const totalMs = session.agentState?.workingMsTotal
   const role = delegate ?? roleVerdictOf(coordinatedSeat(session as SeatSessionFacts, 'delegate'), stateSince)
   const workingDelegated = roleWorking(role, totalMs)

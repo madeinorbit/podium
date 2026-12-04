@@ -133,6 +133,8 @@ const HELP_DELEGATED = new Set([
   'mail',
   'offer',
   'concertmaster',
+  'desktop',
+  'memory',
   'agent',
   'workflow',
   'telemetry',
@@ -267,6 +269,8 @@ export type LaunchPlan =
   | { kind: 'mail'; args: string[] }
   | { kind: 'offer'; args: string[] }
   | { kind: 'concertmaster'; args: string[] }
+  | { kind: 'desktop'; args: string[] }
+  | { kind: 'memory'; args: string[] }
   | { kind: 'agent'; args: string[] }
   | { kind: 'auth'; args: string[] }
   | { kind: 'worktree'; args: string[] }
@@ -870,6 +874,8 @@ export function resolvePlan(
   if (argv[0] === 'mail') return { kind: 'mail', args: argv.slice(1) }
   if (argv[0] === 'offer') return { kind: 'offer', args: argv.slice(1) }
   if (argv[0] === 'concertmaster') return { kind: 'concertmaster', args: argv.slice(1) }
+  if (argv[0] === 'desktop') return { kind: 'desktop', args: argv.slice(1) }
+  if (argv[0] === 'memory') return { kind: 'memory', args: argv.slice(1) }
   if (argv[0] === 'agent') return { kind: 'agent', args: argv.slice(1) }
   if (argv[0] === 'auth') return { kind: 'auth', args: argv.slice(1) }
   if (argv[0] === 'worktree') return { kind: 'worktree', args: argv.slice(1) }
@@ -1099,8 +1105,12 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '                        Request a one-off session wake (agent sessions only)',
     '  mail <command>        Send/read/reply to agent messages (unified substrate)',
     ...(enabledFeatures.has('concertmaster')
-      ? ['  concertmaster <command>  A Concertmaster session: say to its person, keep its asks']
+      ? [
+          '  concertmaster <command>  A Concertmaster session: say to its person, keep its asks',
+          '  desktop <command>     A Concertmaster session: its Linux desktop (screenshot, click, type)',
+        ]
       : []),
+    '  memory <command>      What you know about your person: write, forget, recall, show',
     '  agent <command>       Spawn cross-harness subagents; bounded await on a child',
     '  profile <command>     Named agent setups (harness, model, effort, instructions)',
     '  machine <command>     List machines and see which can take work',
@@ -1273,7 +1283,12 @@ export function alreadyRunningMessage(
  * host modules; every other subcommand path never loads them.
  */
 export interface HostModules {
-  startServer(opts: { port: number; roles?: readonly string[] }): Promise<{
+  startServer(opts: {
+    port: number
+    roles?: readonly string[]
+    /** `setup.activate` with no supervising parent (POD-7924); see activation-handoff.ts. */
+    handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
+  }): Promise<{
     port: number
     /** In-process daemon channel [POD-196] — passed to the all-in-one daemon
      *  so per-frame traffic skips the loopback WebSocket entirely. */
@@ -1453,9 +1468,29 @@ async function runInProcess(
     const { startServer, isAddressInUseError } = host
     let server: Awaited<ReturnType<typeof startServer>>
     try {
+      // NOTHING SUPERVISES A FOREGROUND `podium` (POD-7924): no parent line, not the
+      // desktop sidecar. Its setup page's "Restart Podium now" hands the activation
+      // to a detached `podium restart`, which replaces this process.
+      const unsupervised =
+        !lifecycle &&
+        process.env.PODIUM_UNDER_PARENT !== '1' &&
+        process.env.PODIUM_DESKTOP_SUPERVISED !== '1'
+      const handOffActivation = unsupervised
+        ? await (async () => {
+            const { createActivationHandoff, spawnDetachedRestart } = await import(
+              './activation-handoff'
+            )
+            return createActivationHandoff({
+              pid: process.pid,
+              config: () => loadConfig(),
+              spawnRestart: spawnDetachedRestart,
+            })
+          })()
+        : undefined
       server = await startServer({
         port,
         ...(plan.serverRoles ? { roles: plan.serverRoles } : {}),
+        ...(handOffActivation ? { handOffActivation } : {}),
       })
     } catch (err) {
       // The port is taken (the common case on podium-host: the systemd podium-server
@@ -2388,6 +2423,18 @@ export async function main(
     case 'concertmaster': {
       const { concertmasterCliMain } = await import('./concertmaster-cli')
       await concertmasterCliMain(plan.args)
+      return
+    }
+    // `podium desktop <command>`: a Concertmaster session's own desktop (POD-7526).
+    case 'desktop': {
+      const { desktopCliMain } = await import('./desktop-cli')
+      await desktopCliMain(plan.args)
+      return
+    }
+    // `podium memory <command>`: the calling session's person's memory (POD-7746).
+    case 'memory': {
+      const { memoryCliMain } = await import('./memory-cli')
+      await memoryCliMain(plan.args)
       return
     }
     case 'mail': {

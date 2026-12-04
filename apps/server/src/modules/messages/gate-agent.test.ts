@@ -21,9 +21,11 @@ import type { SessionStore } from '../../store'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
 import { metasAsFacts } from '../../test-support/session-facts'
+import { ConcertmasterRefusal, ConcertmasterService } from '../concertmaster/service'
 import type { IssueService } from '../issues/service'
 import { SPAWN_BUDGET_PER_DAY } from './brakes'
 import { MessageGate, type MessageGateDeps } from './gate'
+import { MailRefusal } from './refusal'
 import { MessageDeliveryService } from './service'
 
 const ISSUE = {
@@ -101,6 +103,7 @@ async function harness(opts?: {
   awaitMachineInventory?: MessageGateDeps['awaitMachineInventory']
   resolveWorkflowStepLaunch?: MessageGateDeps['resolveWorkflowStepLaunch']
   findAgentProfile?: MessageGateDeps['findAgentProfile']
+  concertmasterTeammate?: MessageGateDeps['concertmasterTeammate']
   awaitPollMs?: number
   /** Poll-sleep seam (blocking-send / await tests drive confirmation here). */
   sleep?: (ms: number) => Promise<void>
@@ -184,6 +187,7 @@ async function harness(opts?: {
       ? { resolveWorkflowStepLaunch: opts.resolveWorkflowStepLaunch }
       : {}),
     ...(opts?.findAgentProfile ? { findAgentProfile: opts.findAgentProfile } : {}),
+    ...(opts?.concertmasterTeammate ? { concertmasterTeammate: opts.concertmasterTeammate } : {}),
     // The deliberate --new path registers in the same fake registry so the
     // follow-up issues.get() resolves it (mirrors the real IssueService).
     createIssue: async (_writer, i) =>
@@ -578,6 +582,140 @@ describe('agent spawn (gate)', () => {
       parentId: ISSUE.id,
       ownerUserId: firstAdminMemberId(),
       createdByOnBehalfOf: firstAdminMemberId(),
+    })
+  })
+
+  describe('a Concertmaster teammate (POD-7720)', () => {
+    /** The real Concertmaster service over one session's mark, wired as relay.ts wires it. */
+    function teammates(state: { enabled: boolean; marked: boolean }) {
+      const service = new ConcertmasterService({
+        entries: {} as never,
+        enabled: () => state.enabled,
+        now: () => 0,
+        mint: () => 't',
+        session: async (id) =>
+          id === 'sParent'
+            ? {
+                concertmaster: state.marked,
+                agentKind: 'claude-code',
+                headless: false,
+                deleted: false,
+              }
+            : undefined,
+        setMark: async () => {},
+        send: async () => {
+          throw new Error('a teammate is briefed by its first prompt, not a message')
+        },
+        message: async () => null,
+        timeZone: async () => 'Europe/Berlin',
+      })
+      const launch: NonNullable<MessageGateDeps['concertmasterTeammate']> = async (id, input) => {
+        try {
+          return await service.teammate(id, input)
+        } catch (error) {
+          if (error instanceof ConcertmasterRefusal)
+            throw new MailRefusal(error.kind, error.message)
+          throw error
+        }
+      }
+      return launch
+    }
+    const TEAMMATE = { name: 'Ledger', role: 'Keeps the household budget' }
+
+    it('is born marked, for the same person, on a new issue under its creator', async () => {
+      const { gate, spawns, created, store } = await harness({
+        concertmasterTeammate: teammates({ enabled: true, marked: true }),
+      })
+      const r = (await gate.dispatch(PARENT, undefined, 'spawnAgent', {
+        teammate: TEAMMATE,
+        prompt: 'Sort the November bills.',
+      })) as { ok: boolean; sessionId: SessionId; issueId: string; spawnBudget?: unknown }
+      expect(r).toMatchObject({ ok: true, sessionId: asSessionId('child1'), issueId: 'iss_new' })
+      // Its own issue, under the creator's, owned by the creator's person, with
+      // its standing in the brief that `prime` shows again.
+      expect(created).toHaveLength(1)
+      expect(created[0]).toMatchObject({
+        title: 'Ledger',
+        description: 'Ledger: Keeps the household budget',
+        parentId: SENDER_ISSUE.id,
+        ownerUserId: firstAdminMemberId(),
+        createdByOnBehalfOf: firstAdminMemberId(),
+        origin: 'agent',
+      })
+      expect(created[0]!.brief).toContain('You are Ledger')
+      // Born a Concertmaster, named, briefed, its creator's child, its person's.
+      expect(spawns).toHaveLength(1)
+      expect(spawns[0]).toMatchObject({
+        concertmaster: true,
+        name: 'Ledger',
+        issueId: 'iss_new',
+        spawnedBy: 'session:sParent',
+        ownerUserId: firstAdminMemberId(),
+      })
+      const prompt = spawns[0]!.initialPrompt as string
+      expect(prompt).toContain('podium concertmaster say')
+      expect(prompt).toContain("Your person's timezone: Europe/Berlin.")
+      expect(prompt).toContain('Your role: Keeps the household budget')
+      expect(prompt).toContain('podium mail send --to sParent')
+      expect(prompt).toContain('Your first task:\nSort the November bills.')
+      // Charged to the creator's issue, whose budget it shares with `agent spawn`.
+      expect(r.spawnBudget).toEqual({ used: 1, limit: SPAWN_BUDGET_PER_DAY })
+      const evs = await store.events.listEventsSince(0, { kinds: ['agent.spawned'] })
+      expect((evs[0]!.payload as { budgetIssue?: string }).budgetIssue).toBe(SENDER_ISSUE.id)
+      await expect(
+        gate.dispatch(PARENT, undefined, 'spawnAgent', { issue: SENDER_ISSUE.id, prompt: 'x' }),
+      ).resolves.toMatchObject({ spawnBudget: { used: 2 } })
+    })
+
+    it('needs no task: it introduces itself and waits', async () => {
+      const { gate, spawns } = await harness({
+        concertmasterTeammate: teammates({ enabled: true, marked: true }),
+      })
+      await gate.dispatch(PARENT, undefined, 'spawnAgent', { teammate: TEAMMATE })
+      expect(spawns[0]!.initialPrompt).toContain('There is no task yet')
+    })
+
+    it('is refused while the feature is off, and for a session that is not a Concertmaster', async () => {
+      const off = await harness({
+        concertmasterTeammate: teammates({ enabled: false, marked: true }),
+      })
+      await expect(
+        off.gate.dispatch(PARENT, undefined, 'spawnAgent', { teammate: TEAMMATE }),
+      ).rejects.toThrow(/Concertmaster is not enabled/)
+      const plain = await harness({
+        concertmasterTeammate: teammates({ enabled: true, marked: false }),
+      })
+      await expect(
+        plain.gate.dispatch(PARENT, undefined, 'spawnAgent', { teammate: TEAMMATE }),
+      ).rejects.toThrow(/Only a Concertmaster can create a teammate.*podium agent spawn/)
+      // Refused before anything was written or started.
+      for (const h of [off, plain]) {
+        expect(h.created).toHaveLength(0)
+        expect(h.spawns).toHaveLength(0)
+      }
+    })
+
+    it('is refused for a caller with no session, and beside --issue, --new or --title', async () => {
+      const { gate, spawns, created } = await harness({
+        concertmasterTeammate: teammates({ enabled: true, marked: true }),
+      })
+      await expect(
+        gate.dispatch(OPERATOR, undefined, 'spawnAgent', { teammate: TEAMMATE }),
+      ).rejects.toThrow(/only a Concertmaster session/)
+      for (const extra of [{ issue: ISSUE.id }, { newTitle: 'x' }, { title: 'x' }]) {
+        await expect(
+          gate.dispatch(PARENT, undefined, 'spawnAgent', { teammate: TEAMMATE, ...extra }),
+        ).rejects.toThrow(/drop --issue, --new and --title/)
+      }
+      expect(created).toHaveLength(0)
+      expect(spawns).toHaveLength(0)
+    })
+
+    it('still needs --prompt for an ordinary spawn', async () => {
+      const { gate } = await harness()
+      await expect(
+        gate.dispatch(PARENT, undefined, 'spawnAgent', { issue: SENDER_ISSUE.id }),
+      ).rejects.toThrow(/spawn needs --prompt/)
     })
   })
 

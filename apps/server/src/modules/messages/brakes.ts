@@ -41,7 +41,7 @@ export const SPAWN_BUDGET_PER_DAY = 10
  */
 export interface DeliveryBrakeDeps {
   messages: Pick<MessagesRepository, 'getWakeCooldown' | 'getWakeCooldowns' | 'recordWakeCooldown'>
-  events: Pick<EventsRepository, 'listEventsSince'>
+  events: Pick<EventsRepository, 'listSpawnEventsOfDay'>
   now(): string
   /** A cooldown expired: these targets were waiting on it and may be retried
    *  now. Called from a timer, so it must not throw. */
@@ -143,16 +143,14 @@ export class DeliveryBrakes {
   /** Today's spawn count for an issue key — in-memory cache over the durable
    *  event ledger (`message.spawned` from the wake seam, plus `agent.spawned`
    *  rows that carry `budgetIssue` — the gate's budgeted agent spawns), so a
-   *  restart never resets brake 2. */
+   *  restart never resets brake 2. The cold read takes only the day's spawn
+   *  events, by kind: never the log (POD-7764). */
   async spawnCountFor(key: string, day: string): Promise<number> {
     const entry = this.spawnCount.get(key)
     if (entry?.day === day) return entry.count
     let count = 0
     try {
-      for (const e of await this.deps.events.listEventsSince(0, {
-        kinds: ['message.spawned', 'agent.spawned'],
-        limit: 5000,
-      })) {
+      for (const e of await this.deps.events.listSpawnEventsOfDay(day)) {
         const p = e.payload as { spawnIssue?: string; budgetIssue?: string } | null
         // agent.spawned rows only count when budgeted (operator spawns are free).
         const k = e.kind === 'agent.spawned' ? p?.budgetIssue : (p?.spawnIssue ?? 'no-issue')

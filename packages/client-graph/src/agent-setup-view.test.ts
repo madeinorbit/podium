@@ -112,6 +112,17 @@ function mixedAgents(): AgentInventory[] {
   ]
 }
 
+/** Sign-in terminals that have ended, by session id, with their exit codes. */
+class Sessions {
+  readonly exits = observable.map<string, number | undefined>()
+  ended(id: SessionId) {
+    return this.exits.has(id) ? { exitCode: this.exits.get(id) } : undefined
+  }
+  exit(id: string, code: number | undefined): void {
+    runInAction(() => this.exits.set(id, code))
+  }
+}
+
 class Defaults {
   @observableRef accessor value: Partial<Record<BuiltinHarnessKind, string>> = {
     grok: 'cred_other',
@@ -188,19 +199,21 @@ function setup(
     },
     savedCredentials: (harness) => options.saved?.[harness] ?? [],
   }
+  const sessions = new Sessions()
   const view = new AgentSetupView({
     machine: machine as unknown as MachineModel,
     client,
     preferences,
     origin: options.origin ?? { kind: 'settings' },
     ...(options.focus ? { focus: options.focus } : {}),
+    sessions,
   })
   const item = (kind: BuiltinHarnessKind) => {
     const found = view.itemFor(kind)
     if (!found) throw new Error(`no item for ${kind}`)
     return found
   }
-  return { machine, view, client, actions, logins, saves, defaults, item }
+  return { machine, view, client, actions, logins, saves, defaults, item, sessions }
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
@@ -640,6 +653,119 @@ describe('agent setup sign-in', () => {
     expect(item('claude-code').status).toBe('ready')
     signIn.closeLogin()
     expect(signIn.loginSessionId).toBeNull()
+  })
+
+  // POD-7814: the login command is the terminal's only process, so a finished
+  // sign-in ends the terminal. Its end becomes the sign-in's result, never the
+  // terminal's "no longer running … Restart".
+  it('ends a clean sign-in with signed in once the machine reports it', async () => {
+    const { item, logins, machine, sessions } = setup()
+    const signIn = item('claude-code').signIn
+    const pending = signIn.signInWithBrowser()
+    logins[0]?.reply.resolve({ sessionId: 'ses_login' as SessionId })
+    await pending
+    expect(signIn.loginEnding).toBeUndefined()
+
+    sessions.exit('ses_login', 0)
+    expect(signIn.loginEnding).toEqual({
+      kind: 'checking',
+      title: 'Checking the sign-in…',
+      detail: 'The sign-in finished. Waiting for Build box to report Claude Code as signed in.',
+    })
+    expect(signIn.state).toBe('signing-in')
+    expect(signIn.stateLabel).toBe('Checking the sign-in…')
+
+    machine.patchAgent('claude-code', { login: { state: 'in', account: 'person@example.com' } })
+    expect(signIn.loginEnding).toEqual({
+      kind: 'signed-in',
+      title: 'Claude Code is signed in',
+      detail: 'Signed in as person@example.com on Build box.',
+    })
+    expect(signIn.state).toBe('signed-in')
+    expect(item('claude-code').status).toBe('ready')
+    signIn.closeLogin()
+    expect(signIn.loginEnding).toBeUndefined()
+  })
+
+  it('ends a sign-in that stopped early as not finished, and Try again opens a new one', async () => {
+    const { item, logins, sessions } = setup()
+    const signIn = item('claude-code').signIn
+    const first = signIn.signInWithBrowser()
+    logins[0]?.reply.resolve({ sessionId: 'ses_login' as SessionId })
+    await first
+
+    sessions.exit('ses_login', 1)
+    expect(signIn.loginEnding).toEqual({
+      kind: 'failed',
+      title: 'Sign-in didn’t finish',
+      detail: 'Claude Code’s sign-in stopped with exit code 1.',
+    })
+    expect(signIn.state).toBe('signed-out')
+
+    const again = signIn.signInWithBrowser()
+    // The ended terminal's result stays up while the new one opens.
+    expect(signIn.loginSessionId).toBe('ses_login')
+    logins[1]?.reply.resolve({ sessionId: 'ses_login_2' as SessionId })
+    await again
+    expect(signIn.loginSessionId).toBe('ses_login_2')
+    expect(signIn.loginEnding).toBeUndefined()
+    expect(signIn.state).toBe('signing-in')
+  })
+
+  it('says a cancelled or unstarted sign-in, and keeps an earlier login', async () => {
+    const { item, logins, machine, sessions } = setup()
+    const signIn = item('claude-code').signIn
+    const pending = signIn.signInWithBrowser()
+    logins[0]?.reply.resolve({ sessionId: 'ses_login' as SessionId })
+    await pending
+    sessions.exit('ses_login', 130)
+    expect(signIn.loginEnding?.title).toBe('Sign-in was cancelled')
+    expect(signIn.loginEnding?.detail).toBe('Claude Code’s sign-in stopped before it finished.')
+    machine.patchAgent('claude-code', { login: { state: 'in', account: 'person@example.com' } })
+    expect(signIn.loginEnding?.kind).toBe('failed')
+    expect(signIn.loginEnding?.detail).toBe(
+      'Claude Code’s sign-in stopped before it finished. Claude Code is still signed in as person@example.com.',
+    )
+    sessions.exit('ses_login', -1)
+    expect(signIn.loginEnding?.detail).toContain(
+      'Claude Code’s sign-in couldn’t start on Build box.',
+    )
+  })
+
+  it('ends as finished on a harness whose login the machine cannot read', async () => {
+    const { item, logins, machine, sessions } = setup()
+    const signIn = item('claude-code').signIn
+    const pending = signIn.signInWithBrowser()
+    logins[0]?.reply.resolve({ sessionId: 'ses_login' as SessionId })
+    await pending
+    machine.patchAgent('claude-code', { login: { state: 'unknown' } })
+    sessions.exit('ses_login', 0)
+    expect(signIn.loginEnding?.kind).toBe('finished')
+    expect(signIn.loginEnding?.title).toBe('Sign-in finished')
+  })
+
+  it('keeps the terminal when nothing reports how it ended', async () => {
+    const machine = new Machine()
+    machine.setAgents(mixedAgents())
+    const view = new AgentSetupView({
+      machine: machine as unknown as MachineModel,
+      client: {
+        harnessInstalls: { action: { mutate: vi.fn() } },
+        credentials: {
+          login: { mutate: vi.fn(async () => ({ sessionId: 'ses_login' as SessionId })) },
+        },
+      },
+      preferences: {
+        credentialDefaults: () => ({}),
+        saveCredentialDefaults: () => {},
+        savedCredentials: () => [],
+      },
+      origin: { kind: 'settings' },
+    })
+    const signIn = view.itemFor('claude-code')?.signIn
+    await signIn?.signInWithBrowser()
+    expect(signIn?.loginSessionId).toBe('ses_login')
+    expect(signIn?.loginEnding).toBeUndefined()
   })
 
   it('keeps the person signed out with the error when sign-in cannot open', async () => {

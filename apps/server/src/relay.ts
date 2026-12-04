@@ -32,6 +32,7 @@ import {
   asUserId,
   firstAdminMemberId,
   formatAgentError,
+  machinePathBasename,
   machinePathsEqual,
   mintDeviceId,
   spawnedByParentSessionId,
@@ -46,8 +47,11 @@ import type {
 import {
   asSubscriberId,
   CAP_CHECKOUT_CHANGED_V1,
+  CAP_DESKTOP_STREAM_V1,
+  CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
   CAP_TOPICS_V1,
+  type DesktopTopicPublish,
   formatIssueRef,
   type HostMemoryBreakdown,
   parseCheckoutTopicId,
@@ -127,8 +131,9 @@ import { AutomationScheduler } from './modules/automations/scheduler'
 import { AutomationsService } from './modules/automations/service'
 import { EventBus, type EventMap } from './modules/bus'
 import { CheckoutsService } from './modules/checkouts/service'
-import { CONCERTMASTER_RULES } from './modules/concertmaster/briefing'
-import { ConcertmasterService } from './modules/concertmaster/service'
+import { ConcertmasterAttention } from './modules/concertmaster/attention'
+import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
+import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from './modules/credentials/access'
 import type { AttachAccessDeps } from './modules/credentials/attach-access'
@@ -155,6 +160,8 @@ import { NativeLoginService } from './modules/credentials/native-login'
 import { Placements } from './modules/credentials/placements'
 import { HomeSignInService } from './modules/credentials/sign-in'
 import { DaemonRequestBroker } from './modules/daemon-request'
+import { DesktopService, desktopPersonKey } from './modules/desktop/service'
+import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
 import { EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
@@ -173,7 +180,13 @@ import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/pa
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
 import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modules/hosts/registry'
 import { HostsService, type MemoryBreakdown } from './modules/hosts/service'
-import { complete, type OnMachineTransport } from './modules/inference/complete'
+import {
+  type CompleteInput,
+  type CompleteResult,
+  complete,
+  InferenceNotConfigured,
+  type OnMachineTransport,
+} from './modules/inference/complete'
 import { registerSessionAnswerEffect } from './modules/interactions/answer-effect'
 import { deliverToNativeMenu } from './modules/interactions/native-menu-delivery'
 import { InteractionService } from './modules/interactions/service'
@@ -238,6 +251,7 @@ import { MessageContextRegistry } from './modules/messages/context-providers'
 import { MessageGate } from './modules/messages/gate'
 import { principalMailPolicy } from './modules/messages/handlers/context'
 import { QueuedMessageApply } from './modules/messages/queued-apply'
+import { MailRefusal } from './modules/messages/refusal'
 import { DELIVERY_RETRY_BACKSTOP_MS } from './modules/messages/scheduler'
 import { MessageDeliveryService } from './modules/messages/service'
 import { makeSpawnOnWake } from './modules/messages/spawn'
@@ -253,6 +267,9 @@ import {
 import { createOperations, type OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
 import { DEPLOYMENT, type PerfRegistry, perf } from './modules/perf/registry'
+import { MemoryPrompt } from './modules/person-memory/prompt'
+import { PersonMemoryService } from './modules/person-memory/service'
+import { memorySettingsOf } from './modules/person-memory/settings'
 import { QuotaBackfill } from './modules/quota-history/backfill'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaSampler } from './modules/quota-history/service'
@@ -278,6 +295,7 @@ import {
   SessionLifecycleController,
 } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
+import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
@@ -345,6 +363,7 @@ import { JANITOR_STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
+import { NotificationArbiter } from './store/notification-facts'
 import type { SyncDeltaPorts } from './sync/route-support'
 import {
   autoContinueSender,
@@ -652,6 +671,19 @@ export interface RegistryModules {
    * without it is a server with no Concertmasters, not a broken one.
    */
   concertmaster?: ConcertmasterService
+  /** Concertmaster desktops (POD-7526); optional for the reason `concertmaster` gives. */
+  desktop?: DesktopService
+  /**
+   * Facts about each person (POD-7745): write, forget, recall, the memory section's
+   * read and the Memory screen's edits. Optional for the reason `concertmaster` gives.
+   */
+  personMemory?: PersonMemoryService
+  /**
+   * The memory section of the prompt (POD-7747): what the launch instructions,
+   * `prime` and the Concertmaster's marking message carry. Optional for the
+   * reason `concertmaster` gives.
+   */
+  memoryPrompt?: MemoryPrompt
   issues: IssueService
   /** Named agent setups (POD-6107): the library and the launch resolver. */
   agentProfiles: AgentProfileService
@@ -1539,6 +1571,8 @@ export class SessionRegistry {
       quota?: AccountQuotaTopic
       usage?: AccountUsageTopic
       sessionLive?: SessionLiveTopics
+      /** Podium's own model calls, on the composition's credential deps (built below). */
+      complete?: (input: CompleteInput) => Promise<CompleteResult>
     } = {}
     // POD-6764: a session's live readings. The producers live in the sessions
     // module, which is built further down.
@@ -1561,6 +1595,40 @@ export class SessionRegistry {
       publish: (id, value) => this.bus.emit('machine.processesChanged', { id, value }),
       onError: (err) => log.warn('process topic failed', { err }),
     })
+    const desktopTopic = new DesktopTopic({
+      machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
+      online: (machineId) => machines.hasDaemon(machineId),
+      supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
+      send: (machineId, frame) => machines.toMachine(machineId, frame),
+      publish: (id, value) => topics.publish('session.desktop', id, value),
+    })
+    // A Concertmaster's activity labels (POD-7528): written by the session
+    // person's background model for the call in flight, only while someone
+    // has the chat open.
+    const murmurLabels = new MurmurLabelTopic({
+      actor: async (sessionId) => {
+        if (!(await featureEnabled('concertmaster'))) return null
+        const row = await this.store.sessions.getSession(sessionId)
+        if (!row || row.concertmaster !== true || row.deletedAt || !row.ownerUserId) return null
+        const owner = asUserId(row.ownerUserId)
+        const settings = await this.store.settings.getSettingsFor(owner)
+        return settings.concertmaster.activityLabels ? owner : null
+      },
+      transcript: (sessionId) => liveSessions.get(sessionId)?.terminal.transcriptItems(),
+      conversation: async (sessionId) =>
+        (await this.store.concertmaster.tail(sessionId, 8)).map((entry) => ({
+          kind: entry.kind,
+          body: entry.body,
+        })),
+      complete: async (input) => {
+        const run = topicLate.complete
+        if (!run) throw new InferenceNotConfigured('model calls are not wired yet')
+        return await run(input)
+      },
+      publish: (id, value) => topics.publish('session.murmurLabel', id, value),
+      now: () => this.now(),
+    })
+    this.bus.on('transcript.delta', ({ sessionId }) => murmurLabels.transcriptChanged(sessionId))
     const topicProducers: TopicProducers = {
       'machine.condition': { snapshot: (id) => machineConditions.snapshot(asMachineId(id)) },
       'machine.metrics': daemonTopicProducer({
@@ -1591,6 +1659,10 @@ export class SessionRegistry {
       },
       'session.terminalState': sessionLiveProducer('session.terminalState'),
       'session.condition': sessionLiveProducer('session.condition'),
+      // A Concertmaster's desktop (POD-7526): produced by the live session's
+      // machine while someone watches.
+      'session.desktop': desktopTopic,
+      'session.murmurLabel': murmurLabels,
       'account.events': {},
     }
     const topics: TopicRouting = new TopicRouting({
@@ -2643,6 +2715,17 @@ export class SessionRegistry {
       defaultMachineId: () => machines.defaultMachine().catch(() => undefined),
       codexComplete: async (machineId, input) => await rpc.codexComplete(machineId, input),
     }
+    // Podium's own model calls outside the issue service (activity labels, POD-7528).
+    topicLate.complete = async (input) =>
+      await complete(
+        {
+          store: this.store,
+          onMachine,
+          chatgptPlan: chatgptPlan.keeper,
+          onCredentialFailure: async (failure) => await planHealth.read().noteFailure(failure),
+        },
+        input,
+      )
 
     const issues = IssueService.compose({
       store: this.store,
@@ -3629,6 +3712,22 @@ export class SessionRegistry {
       sessionWorkspace,
       operatorLocks: this.capabilities.operatorLocks,
     })
+    // Facts about each person (POD-7745), and the memory section of the prompt
+    // built from them (POD-7747): the launch instructions, `prime` and the
+    // Concertmaster's marking message all read the one text.
+    const personMemory = new PersonMemoryService({
+      facts: this.store.personMemory,
+      sessions: this.store.sessions,
+      now: () => this.now(),
+      // The person's memory switch and budget (POD-7746): personal over instance.
+      settingsOf: async (owner) => await memorySettingsOf(this.store.settings, owner),
+    })
+    const memoryPrompt = new MemoryPrompt({
+      memory: personMemory,
+      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      // The person's composed settings; what they do not hold reads as on, 800.
+      settings: async (owner) => await memorySettingsOf(this.store.settings, owner),
+    })
     // THE CONCERTMASTER (POD-7211): the mark on a session, and the curated
     // conversation its person reads instead of the transcript. Behind the
     // `concertmaster` feature, read on every call.
@@ -3652,6 +3751,64 @@ export class SessionRegistry {
         await sessionsSvc.setConcertmaster(writer, { sessionId, concertmaster: on }),
       send: async (writer, from, input) => await messagesSvc.send(writer, from, input),
       message: async (id) => await messagesSvc.message(id),
+      asked: async (sessionId, ask) => await concertmasterAttention.asked(sessionId, ask),
+      // Its person's zone (POD-7719): the owner's own preference row, never the
+      // instance blob's (an instance has no time zone of its own).
+      timeZone: async (sessionId) => {
+        const owner = (await this.store.sessions.getSession(sessionId))?.ownerUserId
+        if (!owner) return undefined
+        const zone = await this.store.settings.preferenceFor(asUserId(owner), 'timeZone')
+        return typeof zone === 'string' ? zone : undefined
+      },
+      memory: async (sessionId) => await memoryPrompt.forMarkedSession(sessionId),
+      memoryOfCreator: async (creatorSessionId) => await memoryPrompt.forPersonOf(creatorSessionId),
+    })
+    // A Concertmaster raises its person's attention (POD-7536) through the one
+    // attention path: an ask opened, and a turn that ended with a say.
+    const resultFacts = new NotificationArbiter(this.store.notificationFacts, () =>
+      new Date(this.now()).toISOString(),
+    )
+    const concertmasterAttention = new ConcertmasterAttention({
+      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      session: async (sessionId) => {
+        const row = await this.store.sessions.getSession(sessionId)
+        if (row === undefined) return undefined
+        return {
+          ...(row.ownerUserId ? { ownerUserId: row.ownerUserId } : {}),
+          name: row.name || row.title || machinePathBasename(row.cwd) || 'Concertmaster',
+        }
+      },
+      latestSay: async (sessionId) => await this.store.concertmaster.latestSay(sessionId),
+      claim: async (factKey, target, ttlMs) =>
+        await asSystemWrite(async () => await resultFacts.claim(factKey, target, { ttlMs })),
+      raise: (notice) => this.bus.emit('attention.raised', notice),
+      now: () => this.now(),
+    })
+    this.bus.on(
+      'session.stateChanged',
+      async (event) => await concertmasterAttention.stateChanged(event),
+    )
+    // A Concertmaster's desktop (POD-7526): who may act on it, routed to the
+    // live session's machine.
+    const desktop = new DesktopService({
+      enabled: () => featureEnabled('concertmaster'),
+      isConcertmaster: async (sessionId) => await concertmaster.isConcertmaster(sessionId),
+      live: (sessionId) => {
+        const session = liveSessions.get(sessionId)
+        return session
+          ? {
+              sessionId: session.sessionId,
+              machineId: session.machineId,
+              cwd: session.cwd,
+              person: desktopPersonKey(session.ownerUserId),
+            }
+          : undefined
+      },
+      supports: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_V1),
+      run: async (session, action) => await rpc.desktop(session, action),
+      home: async (machineId, person, op) => await rpc.desktopHome(machineId, person, op),
+      picture: (sessionId) => desktopTopic.frame(sessionId),
+      supportsStream: (machineId) => machines.daemonSupports(machineId, CAP_DESKTOP_STREAM_V1),
     })
     // Both people hear about a reassignment in their own inbox (POD-6287).
     // Best effort: each notice joins the reassignment in its own savepoint;
@@ -3964,10 +4121,24 @@ export class SessionRegistry {
     // A Concertmaster's rules (POD-7211), for a marked session that is started
     // again. A session is marked after it exists, so a first start has none; the
     // mark itself briefs the running agent, and `prime` carries the rules too.
+    // A teammate born marked (POD-7720) has them in its first prompt: its row is
+    // written after these are prepared.
     sessionInstructions.register({
       source: 'podium:concertmaster',
-      prepare: async ({ sessionId }) =>
-        (await concertmaster.isConcertmaster(sessionId)) ? { content: CONCERTMASTER_RULES } : null,
+      prepare: async ({ sessionId }) => {
+        const rules = await concertmaster.rulesFor(sessionId)
+        return rules === null ? null : { content: rules }
+      },
+    })
+    // The memory section (POD-7747, design §7.1): what the session knows about its
+    // person, read for the session's own owner. Before `podium:profile`, so the
+    // profile's instructions still layer last. Phase 1: Concertmasters only.
+    sessionInstructions.register({
+      source: 'podium:memory',
+      prepare: async ({ sessionId }) => {
+        const content = await memoryPrompt.forSession(sessionId)
+        return content ? { content } : null
+      },
     })
     // LAST, so it layers after the issue rules and seat text (flight deck D4):
     // the registry keeps registration order.
@@ -4021,7 +4192,20 @@ export class SessionRegistry {
             ...(o.workflowStepId ? { workflowStepId: o.workflowStepId } : {}),
             ...(o.agentProfileId ? { agentProfileId: o.agentProfileId } : {}),
             ...(o.credentialId !== undefined ? { credentialId: o.credentialId } : {}),
+            ...(o.concertmaster ? { concertmaster: true } : {}),
           }),
+        // A Concertmaster's lasting teammate (POD-7720): checked and briefed by
+        // the Concertmaster service, refused in the mail command's own words.
+        concertmasterTeammate: async (creatorSessionId, input) => {
+          try {
+            return await concertmaster.teammate(creatorSessionId, input)
+          } catch (error) {
+            if (error instanceof ConcertmasterRefusal) {
+              throw new MailRefusal(error.kind, error.message)
+            }
+            throw error
+          }
+        },
         findAgentProfile: async (ref) => await agentProfiles.find(ref),
         resolveWorkflowStepLaunch: async ({ caller, cwd, ...step }) => {
           const pinned = await workflows.agentProfileForStep({
@@ -5334,6 +5518,22 @@ export class SessionRegistry {
     sessionsSvc.interactionResolved = async (msg) => {
       await interactions.onInteractionResolved(msg)
     }
+    /**
+     * A RUNTIME EVENT THE BOARD PROJECTION SET ASIDE (POD-7763), told to the
+     * person the session's machine runs for (its owner when the machine has
+     * nobody), as the server's own write. The notice's key makes a repeat a
+     * no-op.
+     */
+    sessionsSvc.runtimeProjectionParked = async (parked) => {
+      const session = await this.store.sessions.loadSession(parked.sessionId)
+      if (!session) return
+      const recipient =
+        (await this.store.machines.custodian(session.machineId)) ?? session.ownerUserId
+      if (!recipient) return
+      await asSystemWrite(
+        async () => await notices.emitNotice(runtimeEventSetAsideNotice(parked, recipient)),
+      )
+    }
     // Retain the interaction reaction in the frame's operation, including its async reads and writes.
     this.bus.on('session.stateChanged', async (e) => {
       await interactions.onStateChanged({ sessionId: e.sessionId, prev: e.prev, next: e.next })
@@ -5424,6 +5624,9 @@ export class SessionRegistry {
       notify,
       notices,
       concertmaster,
+      personMemory,
+      memoryPrompt,
+      desktop,
       issues,
       agentProfiles,
       shipping,
@@ -6098,6 +6301,8 @@ export class SessionRegistry {
               topics.publish('checkout.changed', id, payload),
             'machine.processes': (_machine, payload, id) =>
               processTopic.receive(id, payload as HostMemoryBreakdown),
+            'session.desktop': (_machine, payload, id) =>
+              desktopTopic.receive(id, payload as DesktopTopicPublish),
             'machine.metrics': (machineId, payload) => {
               const sample = payload as import('@podium/model').HostMetricsWire
               void Promise.resolve(hosts.onHostMetrics(machineId, sample)).catch((err: unknown) => {

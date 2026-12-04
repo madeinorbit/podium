@@ -33,6 +33,7 @@ const instanceService = (state: {
   hostLocalRequest?: boolean | undefined
   readiness?: (() => ServerReadiness) | undefined
   requestCoordinatorRestart?: (() => void | Promise<void>) | undefined
+  handOffActivation?: (() => Promise<'handed-off' | 'unavailable'>) | undefined
   caller: { userId: UserId }
   tunnelHealth?: (() => import('@podium/runtime/tunnel-health').TunnelHealth | null) | undefined
   connect?: { publicUrlChanged(): void; stableLink?(): string | undefined } | undefined
@@ -68,6 +69,7 @@ const instanceService = (state: {
     // not activation-pending, so the restart cannot become a general bounce lever.
     readiness: state.readiness,
     requestCoordinatorRestart: state.requestCoordinatorRestart,
+    handOffActivation: state.handOffActivation,
     // The bottom layer of the transcript-mirroring decision (PDM-26), read per
     // call so a Settings write shows up without a restart.
     transcriptMirrorSetting: async () =>

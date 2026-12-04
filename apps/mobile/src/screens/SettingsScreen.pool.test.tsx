@@ -17,6 +17,7 @@ import { insideReader, measureWork } from '../../../../tests/worklist/harness/sr
 import { createHeaderFixture } from '../../../web/test/header-fixture'
 import type { AuthStatus } from '../client/auth'
 import { AuthStatusContext } from '../client/auth-context'
+import { markFirstRoute } from '../client/first-route'
 import type { MobilePool } from '../client/mobile-pool'
 import { accountCapabilities } from '../test-support/auth-capabilities'
 
@@ -126,6 +127,8 @@ const { SettingsOpening } = await import('./settings-opening')
 const { createMobilePool, useMobilePool } = await import('../client/mobile-pool')
 
 beforeEach(() => {
+  // This settings fixture opens after launch and does not mount LaunchBoundary.
+  markFirstRoute()
   vi.clearAllMocks()
   seams.devices = []
   ;(Platform as { OS: string }).OS = 'ios'
@@ -389,8 +392,12 @@ it('keeps server controls and logout on their existing owners', async () => {
     for (const done of current.view.getAllByText('Done')) fireEvent.click(done)
     fireEvent.click(current.view.getByLabelText('Version'))
     fireEvent.click(current.view.getByLabelText('Where you’re signed in'))
-    fireEvent.click(current.view.getAllByLabelText('Add server')[0]!)
-    fireEvent.click(current.view.getAllByLabelText('Add server')[1]!)
+    const servers = current.view.getByRole('button', { name: 'Servers' })
+    expect(servers.textContent).toBe('Servers')
+    fireEvent.click(servers)
+    expect(seams.push).toHaveBeenLastCalledWith('/settings/servers')
+    expect(seams.add).not.toHaveBeenCalled()
+    fireEvent.click(current.view.getByRole('button', { name: 'Add server' }))
     fireEvent.click(current.view.getByLabelText('Switch to Other server'))
     fireEvent.change(current.view.getByLabelText('Server name'), {
       target: { value: 'Renamed phone' },

@@ -30,6 +30,9 @@ import {
   CAP_CONVERSATION_PREPARE,
   CAP_CREDENTIAL_IDENTITY_GUARD,
   CAP_DAEMON_GEOMETRY_APPLIED,
+  CAP_DESKTOP_HOME_V1,
+  CAP_DESKTOP_STREAM_V1,
+  CAP_DESKTOP_V1,
   CAP_HARNESS_HOMES,
   CAP_HARNESS_HOMES_GROK,
   CAP_HARNESS_HOMES_OPENCODE,
@@ -161,6 +164,11 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7471: this server relays a cancel of a running harness install,
       // only to a daemon that accepted this.
       CAP_HARNESS_INSTALL_CANCEL,
+      // POD-7526: this server sends `desktopRequest` only to a daemon that accepted this.
+      CAP_DESKTOP_V1,
+      CAP_DESKTOP_STREAM_V1,
+      // POD-7732: `person` on `desktopRequest`, and `desktopHomeRequest`.
+      CAP_DESKTOP_HOME_V1,
       // Credential management §9: this server asks for a conversation to be
       // placed before a switched session resumes, only from a daemon that accepted this.
       CAP_CONVERSATION_PREPARE,

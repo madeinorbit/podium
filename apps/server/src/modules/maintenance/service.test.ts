@@ -4,6 +4,7 @@ import {
   asMutationId,
   asSessionId,
   asThreadId,
+  asUserId,
   firstAdminMemberId,
 } from '@podium/model'
 import {
@@ -25,6 +26,8 @@ import {
   MAINTENANCE_SCHEMA_VERSION,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
+  type ProjectorLagObservation,
+  projectorLagRunKey,
   QUEUED_MESSAGE_MAX_AGE_MS,
   queuedMessagesExpiryRunKey,
   sessionAutoArchiveRunKey,
@@ -35,8 +38,9 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MessageRow, SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
+import type { EmitNoticeInput } from '../notices/emit'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
-import { MaintenanceService } from './service'
+import { MaintenanceService, projectorLagNoticeKey } from './service'
 
 const baseMessage = (over: Partial<MessageRow> = {}): MessageRow => ({
   id: 'msg_1',
@@ -952,5 +956,134 @@ describe('worktree-gc is the janitor asking, never deciding [POD-564]', () => {
       status: 'stale',
       reason: 'precondition',
     })
+  })
+})
+
+describe('projector-lag tells the admins, and only about a stall that is still there (POD-7765)', () => {
+  const ADMIN = asUserId('mem_projector_lag_admin')
+  const BOARD = 'runtime.board.v1'
+  let nowMs: number
+  let store: SessionStore
+  let service: MaintenanceService
+  let emitted: EmitNoticeInput[]
+  let resolved: string[]
+
+  beforeEach(async () => {
+    nowMs = Date.parse('2026-12-03T12:00:00.000Z')
+    store = await openTestStore(':memory:')
+    emitted = []
+    resolved = []
+    service = new MaintenanceService(
+      store,
+      { run: <T>({ write }: { write: () => T }): T => write() },
+      {
+        now: () => nowMs,
+        leaseTtlMs: 90_000,
+        projectorLagNotices: {
+          admins: async () => [ADMIN],
+          emit: async (notice) => {
+            emitted.push(notice)
+          },
+          resolve: async (key) => {
+            resolved.push(key)
+          },
+        },
+      },
+    )
+    await store.events.saveRuntimeEventProjectionCursor(
+      BOARD,
+      5_502_587,
+      '2026-11-30T09:52:25.000Z',
+    )
+  })
+
+  const lagging = {
+    projector: BOARD,
+    state: 'lagging' as const,
+    lastEventId: 5_502_587,
+    cursorUpdatedAt: '2026-11-30T09:52:25.000Z',
+    pendingEventId: 5_502_591,
+    pendingSince: '2026-11-30T09:52:26.000Z',
+    unprojectedRows: 10_001,
+  }
+
+  const commandOf = async (observed: ProjectorLagObservation) => {
+    const lease = await service.handshake({
+      protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
+      schemaVersion: MAINTENANCE_SCHEMA_VERSION,
+      generationId: 'gen_lag',
+    })
+    if (lease.status !== 'ready') throw new Error('expected lease')
+    return {
+      protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
+      schemaVersion: MAINTENANCE_SCHEMA_VERSION,
+      jobKind: 'projector-lag' as const,
+      runKey: projectorLagRunKey(observed),
+      fencingToken: lease.fencingToken,
+      observed,
+    }
+  }
+
+  it('opens one notice per admin for a stall, and records it once', async () => {
+    const command = await commandOf(lagging)
+    expect(await service.apply(command)).toMatchObject({ status: 'applied' })
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0]).toMatchObject({
+      recipientUserId: ADMIN,
+      kind: 'projector-lagging',
+      subject: { kind: 'server', id: BOARD },
+      dedupeKey: projectorLagNoticeKey(BOARD),
+    })
+    expect(emitted[0]?.title).toContain(BOARD)
+    expect(emitted[0]?.body).toContain('has waited 3 days')
+    expect(emitted[0]?.body).toContain('more than 10,000 events wait')
+    expect(await service.apply(command)).toMatchObject({ status: 'already-applied' })
+    expect(emitted).toHaveLength(1)
+  })
+
+  it('a cursor that moved since the janitor looked is stale, and nobody is told', async () => {
+    await store.events.saveRuntimeEventProjectionCursor(
+      BOARD,
+      5_502_600,
+      '2026-12-03T11:59:00.000Z',
+    )
+    expect(await service.apply(await commandOf(lagging))).toMatchObject({
+      status: 'stale',
+      reason: 'precondition',
+    })
+    expect(emitted).toEqual([])
+  })
+
+  it('a short wait with few rows is not due on the server clock', async () => {
+    const recent = {
+      ...lagging,
+      pendingSince: new Date(nowMs - 60_000).toISOString(),
+      unprojectedRows: 10,
+    }
+    expect(await service.apply(await commandOf(recent))).toMatchObject({
+      status: 'stale',
+      reason: 'not-due',
+    })
+    expect(emitted).toEqual([])
+  })
+
+  it('caught up resolves the notice', async () => {
+    const caughtUp = {
+      ...lagging,
+      state: 'caught-up' as const,
+      pendingEventId: null,
+      pendingSince: null,
+      unprojectedRows: 0,
+    }
+    expect(await service.apply(await commandOf(caughtUp))).toMatchObject({ status: 'applied' })
+    expect(resolved).toEqual([projectorLagNoticeKey(BOARD)])
+    expect(emitted).toEqual([])
+  })
+
+  it('refuses a run key that does not describe its own observation', async () => {
+    const command = await commandOf(lagging)
+    expect(
+      await service.apply({ ...command, observed: { ...lagging, lastEventId: 1 } }),
+    ).toMatchObject({ status: 'stale', reason: 'invalid-run-key' })
   })
 })

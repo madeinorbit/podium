@@ -159,6 +159,7 @@ import {
 } from './convergence'
 import type { DaemonOptions } from './daemon-options'
 import type { HeldSessionStore, ObservationCheckpointStore, SessionRecordStore } from './db'
+import { DesktopManager } from './desktop/manager'
 import { createDiscoveryLoop, DEFAULT_DISCOVERY_SCAN_INTERVAL_MS } from './discovery-loop'
 import { noDurableBackendDiagnostic, selectDurableBackend } from './durable-backend'
 import { createFrameGuard, type FrameGuard } from './frame-guards'
@@ -387,6 +388,7 @@ export async function createDaemonHostRuntime(args: {
   build: PeerBuild
   installDir: string | undefined
   send: (message: DaemonMessage) => void
+  serverUrl?: () => string
   endpointHandoff: Pick<
     DaemonContext,
     | 'probeServerTransferCandidate'
@@ -1109,6 +1111,15 @@ export async function createDaemonHostRuntime(args: {
     // sees the app and would otherwise be told their machine is offline.
     log.error(diagnostic.title, { code: diagnostic.code, detail: diagnostic.body })
   }
+  if (ingest.socketConflict) {
+    // Hooks still arrive on the loopback port; only the user-only socket is
+    // missing, so this daemon carries on rather than never becoming ready
+    // (POD-7877).
+    log.warn('hook ingest socket is served by another process; hooks use the loopback port', {
+      path: ingest.socketConflict.path,
+      waitedMs: ingest.socketConflict.waitedMs,
+    })
+  }
 
   const outputScheduler = new OutputScheduler({ flush: sendOutput })
 
@@ -1334,6 +1345,26 @@ export async function createDaemonHostRuntime(args: {
 
   // THE ONE WATCH REGISTRY (ADR 7 Amendment 2 D22). Producers register below.
   const topicWatches = new TopicWatchRegistry()
+  // Concertmaster desktops (POD-7526): none at boot; each starts on demand.
+  // Their processes carry the session's ownership stamps, so the session
+  // reaper takes them with the session.
+  const desktops = new DesktopManager({
+    send,
+    // Each person's desktop home lives here (POD-7732): `<stateDir>/desktop/<person>/`.
+    stateDir: stateDir(),
+    streamEndpoint: () => {
+      const endpoint = new URL('/desktop-stream/attach', args.serverUrl?.() ?? opts.serverUrl)
+      endpoint.protocol =
+        endpoint.protocol === 'https:' || endpoint.protocol === 'wss:' ? 'wss:' : 'ws:'
+      if (opts.workspaceId) endpoint.searchParams.set('workspace', opts.workspaceId)
+      return endpoint.toString()
+    },
+    env: (sessionId) => ({
+      PODIUM_SESSION_ID: sessionId,
+      ...(instance.instanceUuid ? { PODIUM_INSTANCE_UUID: instance.instanceUuid } : {}),
+    }),
+  })
+  desktops.registerTopic(topicWatches)
   registerCheckoutWatch({ machineId, watches: topicWatches, send })
   registerProcessesWatch({
     machineId,
@@ -1391,13 +1422,16 @@ export async function createDaemonHostRuntime(args: {
     sessionCwdTracker,
     reattachGate: gates.reattachGate,
     tailSeedGate: gates.tailSeedGate,
-    hookSocketPath: instance.hookSocketPath,
+    // The socket this daemon actually serves, not the one it was configured
+    // with: a session pointed at a socket another process holds posts into it.
+    hookSocketPath: ingest.socketPath,
     bindingStore,
     sessionBinding,
     hookEndpointFor: (sessionId) => ingest.endpointFor(sessionId),
     agentRelayEndpointFor: (sessionId) => agentRelay.endpointFor(sessionId),
     agentRelayHub,
     browserOpen,
+    desktops,
     workerClient,
     refreshAndPublishConversations: (full) => discoveryLoop.refreshAndPublishConversations(full),
     // The ACCOUNT's quota (POD-6534, F08): the credential home, with the
@@ -2422,6 +2456,7 @@ export async function createDaemonHostRuntime(args: {
    */
   const linkLost = (): void => {
     topicWatches.reset()
+    desktops.disconnectStreams()
   }
 
   const startConnectedServices = (): void => {
@@ -2461,6 +2496,7 @@ export async function createDaemonHostRuntime(args: {
     bindingReaper.close()
     if (recoveryRetry) clearTimeout(recoveryRetry)
     observers.stopAllTails()
+    await desktops.stopAll().catch(() => {})
     logForwarding.dispose()
     await ingest.close()
     await agentRelay.close()

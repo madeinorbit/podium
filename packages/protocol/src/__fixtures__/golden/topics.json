@@ -1090,6 +1090,27 @@
       "encoded": "{\"busy\":true,\"requestsGated\":5,\"lastInputAt\":\"lastInputAt\",\"context\":{\"version\":1,\"status\":\"unsupported\",\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"}}}"
     },
     {
+      "schema": "SessionMurmurLabelPayload",
+      "variant": "minimal",
+      "wire": null,
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "null"
+    },
+    {
+      "schema": "SessionMurmurLabelPayload",
+      "variant": "full",
+      "wire": {
+        "callId": "callId",
+        "label": "label"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"callId\":\"callId\",\"label\":\"label\"}"
+    },
+    {
       "schema": "SessionTerminalStatePayload",
       "variant": "minimal",
       "wire": {

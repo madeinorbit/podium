@@ -4,6 +4,12 @@ import type { ConcertmasterEntryRow, ConcertmasterRepository } from '../../store
 import type { MessageRow } from '../../store/types'
 import type { MessageSendInput } from '../messages/types'
 import {
+  CONCERTMASTER_RULES,
+  CONCERTMASTER_TEAMMATE_RULES,
+  concertmasterBriefing,
+  concertmasterRules,
+} from './briefing'
+import {
   ConcertmasterRefusal,
   ConcertmasterService,
   type ConcertmasterSessionFacts,
@@ -45,8 +51,9 @@ function memoryEntries() {
       body: string
       artifacts?: readonly string[]
       createdAt: string
+      kind?: 'say' | 'ack'
     }) => {
-      const row = { ...blank, ...say, kind: 'say', artifacts: say.artifacts ?? null }
+      const row = { ...blank, ...say, kind: say.kind ?? 'say', artifacts: say.artifacts ?? null }
       rows.push(row)
       return row
     },
@@ -120,7 +127,13 @@ function harness() {
   ])
   const sent: MessageSendInput[] = []
   const messages = new Map<string, MessageRow>()
-  const state = { enabled: true, disposition: 'queued' as 'queued' | 'dead_letter', clock: 0 }
+  const state = {
+    enabled: true,
+    disposition: 'queued' as 'queued' | 'dead_letter',
+    clock: 0,
+    timeZone: undefined as string | undefined,
+    memory: '',
+  }
   const service = new ConcertmasterService({
     entries: entries as unknown as ConcertmasterRepository,
     enabled: () => state.enabled,
@@ -135,6 +148,9 @@ function harness() {
       return { ok: true, disposition: state.disposition, message: {} as MessageRow }
     },
     message: async (id) => messages.get(id) ?? null,
+    timeZone: async () => state.timeZone,
+    memory: async (id) => (state.memory ? `${state.memory} of ${id}` : ''),
+    memoryOfCreator: async (id) => (state.memory ? `${state.memory} shared by ${id}` : ''),
   })
   const writer = { commit: async () => ({ result: undefined }) } as never
   return { service, entries, sessions, sent, messages, state, writer }
@@ -163,6 +179,18 @@ describe('ConcertmasterService', () => {
     })
     await expect(h.service.say(S, { body: '   ' })).rejects.toThrow(/1\.\.16000/)
     await expect(h.service.say(S, { body: 'x', artifacts: 'shot.png' })).rejects.toThrow(/list/)
+  })
+
+  it('records an acknowledgement as one line, and refuses anything longer', async () => {
+    await h.service.ack(S, { body: '  On it: moving the deploy to Friday.  ' })
+    expect(h.entries.rows[0]).toMatchObject({
+      kind: 'ack',
+      body: 'On it: moving the deploy to Friday.',
+    })
+    await expect(h.service.ack(S, { body: '' })).rejects.toThrow(/one line/)
+    await expect(h.service.ack(S, { body: 'a\nb' })).rejects.toThrow(/concertmaster say/)
+    await expect(h.service.ack(S, { body: 'x'.repeat(281) })).rejects.toThrow(/1\.\.280/)
+    await expect(h.service.ack(OTHER, { body: 'hi' })).rejects.toThrow(/not a Concertmaster/)
   })
 
   it('numbers asks per session and holds each kind to its shape', async () => {
@@ -285,6 +313,124 @@ describe('ConcertmasterService', () => {
       deleted: false,
     })
     await expect(h.service.assign(h.writer, OTHER, true)).rejects.toThrow(/agent session/)
+  })
+
+  it("names its person's time zone in the rules it reads, or says it is not known", async () => {
+    // Unknown: no client has reported one. The rules say so and fall back to UTC.
+    const unknown = await h.service.rulesFor(S)
+    expect(unknown).toContain("Your person's timezone is not known yet")
+    expect(unknown).toContain('13:05 UTC')
+    expect(await h.service.rulesFor(OTHER)).toBeNull()
+    // Known: the zone is named under the rule about times, in every path.
+    h.state.timeZone = 'Europe/Berlin'
+    const known = await h.service.rulesFor(S)
+    expect(known).toContain("Your person's timezone: Europe/Berlin.")
+    expect(known).not.toContain('not known yet')
+    expect(known).toBe(concertmasterRules('Europe/Berlin'))
+    await h.service.assign(h.writer, OTHER, true)
+    expect(h.sent[0]!.body).toContain("Your person's timezone: Europe/Berlin.")
+    expect(h.sent[0]!.body).toBe(concertmasterBriefing('Europe/Berlin'))
+  })
+
+  it('reads the four conduct rules in every path (POD-7719)', () => {
+    const rules = [
+      // Times in the person's zone.
+      "Give every time in your person's timezone, with a short label",
+      'an API value ending in Z',
+      // Destructive git steps.
+      "Destructive git steps need your person's yes first, even when they asked for the step",
+      '`--no-verify`',
+      // No fan-out.
+      'Messaging several agents or sessions about the same thing needs',
+      "Never pass your person's own words on to another agent verbatim",
+      // A no is final.
+      'A no is final. A denied approval, a dismissed ask, a refused or expired action did not happen',
+    ]
+    for (const text of [
+      CONCERTMASTER_RULES,
+      concertmasterRules(undefined),
+      concertmasterRules('America/New_York'),
+      concertmasterBriefing(undefined),
+    ]) {
+      for (const rule of rules) expect(text).toContain(rule)
+    }
+    // The old bullet folded into "A no is final".
+    expect(CONCERTMASTER_RULES).not.toContain('A dismissed ask is a no.')
+    // The zone line sits under the times rule, once.
+    const lines = concertmasterRules('Asia/Tokyo').split('\n')
+    const at = lines.findIndex((line) => line.includes("Give every time in your person's timezone"))
+    expect(lines[at + 1]).toBe("    Your person's timezone: Asia/Tokyo.")
+    expect(lines.filter((line) => line.includes("Your person's timezone")).length).toBe(1)
+  })
+
+  it('briefs a teammate only for a Concertmaster, while the feature is on (POD-7720)', async () => {
+    h.state.enabled = false
+    await expect(
+      h.service.teammate(S, { name: 'Ledger', role: 'Keeps the budget' }),
+    ).rejects.toThrow(/not enabled/)
+    h.state.enabled = true
+    await expect(
+      h.service.teammate(OTHER, { name: 'Ledger', role: 'Keeps the budget' }),
+    ).rejects.toThrow(/Only a Concertmaster can create a teammate/)
+    await expect(h.service.teammate(S, { name: ' ', role: 'Keeps the budget' })).rejects.toThrow(
+      /needs a name/,
+    )
+    await expect(h.service.teammate(S, { name: 'Ledger', role: '' })).rejects.toThrow(
+      /needs a role/,
+    )
+
+    h.state.timeZone = 'Europe/Berlin'
+    const launch = await h.service.teammate(S, {
+      name: '  Ledger  ',
+      role: 'Keeps the household\nbudget',
+      task: 'Sort the November bills.',
+    })
+    // Briefed as a marked session is, with its person's zone, then who it is.
+    expect(launch.prompt).toContain(concertmasterRules('Europe/Berlin'))
+    expect(launch.prompt).toContain('You are Ledger, a lasting teammate Concertmaster')
+    expect(launch.prompt).toContain('Your role: Keeps the household\nbudget')
+    expect(launch.prompt).toContain(`podium mail send --to ${S}`)
+    expect(launch.prompt).toContain('Your first task:\nSort the November bills.')
+    // Its issue: a one-line summary, and a brief prime shows after a compaction.
+    expect(launch.description).toBe('Ledger: Keeps the household budget')
+    expect(launch.brief).toContain('You are Ledger')
+    expect(launch.brief).toContain(`session ${S}`)
+    // No task: it introduces itself and waits.
+    const idle = await h.service.teammate(S, { name: 'Ledger', role: 'Keeps the budget' })
+    expect(idle.prompt).toContain('There is no task yet')
+    // Nothing was written: the spawn owns the session and its issue.
+    expect(h.entries.rows).toHaveLength(0)
+    expect(h.sent).toHaveLength(0)
+  })
+
+  it("carries its person's memory section in the marking message and a teammate's first prompt (POD-7747)", async () => {
+    // None: the briefing reads exactly as before.
+    await h.service.assign(h.writer, OTHER, true)
+    expect(h.sent[0]?.body).toBe(concertmasterBriefing(undefined))
+    await h.service.assign(h.writer, OTHER, false)
+
+    h.state.memory = '## Memory: the section'
+    h.sent.length = 0
+    await h.service.assign(h.writer, OTHER, true)
+    const body = h.sent[0]?.body ?? ''
+    // After the rules, before the opening instruction.
+    expect(body).toContain(
+      `${concertmasterRules(undefined)}\n\n## Memory: the section of ${OTHER}\n\nOpen with one short message`,
+    )
+
+    const launch = await h.service.teammate(S, { name: 'Ledger', role: 'Keeps the budget' })
+    expect(launch.prompt).toContain(`\n\n## Memory: the section shared by ${S}\n\nYou are Ledger`)
+  })
+
+  it('tells every Concertmaster when and how to create a teammate (POD-7720)', () => {
+    expect(CONCERTMASTER_RULES).toContain(CONCERTMASTER_TEAMMATE_RULES)
+    for (const text of [concertmasterRules(undefined), concertmasterBriefing(undefined)]) {
+      expect(text).toContain(
+        'podium concertmaster teammate --name "<name>" --role "<what it is for>"',
+      )
+      expect(text).toContain('Only when it is genuinely useful')
+      expect(text).toContain('Never stop, archive or delete a teammate')
+    }
   })
 
   it("records a person's confirmed message once, and nothing else", async () => {

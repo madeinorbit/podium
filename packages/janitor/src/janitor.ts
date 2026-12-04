@@ -39,6 +39,7 @@ import {
   MessageExpiryObservation,
   maintenanceCommandsPruneRunKey,
   messageExpiryRunKey,
+  projectorLagRunKey,
   type QueuedMessagesExpiryObservation,
   queuedMessagesExpiryRunKey,
   type SessionAutoArchiveObservation,
@@ -50,6 +51,22 @@ import {
 } from '@podium/protocol'
 import { RetentionBacklog } from '@podium/runtime/retention-backlog'
 import { runTimeBudgetedJob } from '@podium/runtime/time-budget'
+import {
+  type PendingEventRow,
+  PROJECTOR_LAG_MAX_ROWS,
+  type ProjectionCursorRow,
+  type ProjectorLagFacts,
+  type ProjectorLagGauge,
+  ProjectorLagWatch,
+} from './projector-lag'
+
+export {
+  type PendingEventRow,
+  type ProjectionCursorRow,
+  type ProjectorLagFacts,
+  type ProjectorLagGauge,
+  ProjectorLagWatch,
+} from './projector-lag'
 
 const log = createLogger('janitor')
 
@@ -134,6 +151,12 @@ export interface JanitorReads {
   queuedExpiryCount(through: number): Promise<number>
   /** The newest event id, 0 with none. */
   maxEventId(): Promise<number>
+  /** Every projector's cursor row (one per projector, POD-7765). */
+  projectionCursors(): Promise<ProjectionCursorRow[]>
+  /** The oldest runtime event above `afterId`, null with none: what a projector has not applied. */
+  firstRuntimeEventAbove(afterId: number): Promise<PendingEventRow | null>
+  /** Runtime events above `afterId`, counted by an index walk that stops at `cap`. */
+  runtimeEventsAboveCapped(afterId: number, cap: number): Promise<number>
   /** Every machine but `localMachineId`, newest handshake first. */
   remoteMachines(input: { localMachineId: string | null; limit: number }): Promise<MachineRow[]>
 }
@@ -311,6 +334,10 @@ export interface JanitorCounters {
   retentionBacklog: Record<string, number>
   /** The retention jobs whose backlog has not shrunk across three runs. */
   retentionStalled: string[]
+  /** Each projector's unprojected runtime events at the last check (POD-7765). */
+  projectorLag: Record<string, ProjectorLagGauge>
+  /** The projectors lagging at the last check. */
+  projectorsLagging: string[]
   queueDepth: number
   coalescedJobs: number
   supersededJobs: number
@@ -360,6 +387,8 @@ export interface JanitorDeps {
   readConnectScanCandidates?(
     nowIso: string,
   ): ConnectScanObservation[] | Promise<ConnectScanObservation[]>
+  /** Every projector's cursor against the event log (POD-7765). Absent, nothing is watched. */
+  readProjectorLag?(): ProjectorLagFacts | Promise<ProjectorLagFacts>
   apply(request: MaintenanceCommand): Promise<MaintenanceCommandReply>
 }
 
@@ -407,6 +436,8 @@ export class JanitorService {
     jobAgeMs: {},
     retentionBacklog: {},
     retentionStalled: [],
+    projectorLag: {},
+    projectorsLagging: [],
     queueDepth: 0,
     coalescedJobs: 0,
     supersededJobs: 0,
@@ -416,11 +447,13 @@ export class JanitorService {
   }
   private readonly jobStartedAt = new Map<string, number>()
   private readonly backlog: RetentionBacklog
+  private readonly lagWatch: ProjectorLagWatch
 
   constructor(private readonly deps: JanitorDeps) {
     this.generationId = deps.generationId ?? `janitor_${randomUUID()}`
     this.now = deps.now ?? Date.now
     this.backlog = new RetentionBacklog(log, this.now)
+    this.lagWatch = new ProjectorLagWatch(log, this.now)
   }
 
   /** POD-851 surface: queue-ish counters for acceptance probes. */
@@ -430,6 +463,8 @@ export class JanitorService {
       jobAgeMs: { ...this.counters.jobAgeMs },
       retentionBacklog: this.backlog.snapshot(),
       retentionStalled: RETENTION_JOBS.filter((job) => this.backlog.stalled(job)),
+      projectorLag: this.lagWatch.snapshot(),
+      projectorsLagging: this.lagWatch.lagging(),
     }
   }
 
@@ -540,6 +575,7 @@ export class JanitorService {
       await this.runAutomationFires(lease, nowMs)
       await this.runStewardPoll(lease)
       await this.runConnectScans(lease, nowMs)
+      await this.runProjectorLag(lease, nowMs)
     }
 
     this.counters.jobAgeMs.tick = this.now() - tickStarted
@@ -847,8 +883,48 @@ export class JanitorService {
     this.markJobEnd('connect-scan')
   }
 
+  /**
+   * Each projector's cursor against the event log, every few minutes
+   * (POD-7765). A changed verdict is one command; the server raises or resolves
+   * the admins' notice. A failed read is logged and skipped: the watch must
+   * never stop a tick.
+   */
+  private async runProjectorLag(lease: ReadyLease, nowMs: number): Promise<void> {
+    if (!this.deps.readProjectorLag || !this.lagWatch.due(nowMs)) return
+    this.markJobStart('projector-lag', nowMs)
+    let facts: ProjectorLagFacts
+    try {
+      facts = await this.deps.readProjectorLag()
+    } catch (error) {
+      log.warn('projector lag read failed', { err: error })
+      return
+    }
+    for (const observed of this.lagWatch.check(facts)) {
+      const reply = await this.applyOneReply({
+        protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
+        schemaVersion: MAINTENANCE_SCHEMA_VERSION,
+        jobKind: 'projector-lag',
+        runKey: projectorLagRunKey(observed),
+        fencingToken: lease.fencingToken,
+        observed,
+      })
+      if (reply.status === 'applied' || reply.status === 'already-applied') {
+        this.lagWatch.applied(observed)
+      }
+      if (!reply.continue) break
+    }
+    this.markJobEnd('projector-lag')
+  }
+
   /** @returns false when the tick must stop (fence/lease/incompatible). */
   private async applyOne(command: MaintenanceCommand): Promise<boolean> {
+    return (await this.applyOneReply(command)).continue
+  }
+
+  /** {@link applyOne}, with the reply's status. */
+  private async applyOneReply(
+    command: MaintenanceCommand,
+  ): Promise<{ status: MaintenanceCommandReply['status']; continue: boolean }> {
     this.counters.applies += 1
     const reply = await this.deps.apply(command)
     if (reply.status === 'applied') {
@@ -857,11 +933,11 @@ export class JanitorService {
       if (reply.deleted !== undefined && reply.deleted > this.counters.maxBatchDeleted) {
         this.counters.maxBatchDeleted = reply.deleted
       }
-      return true
+      return { status: reply.status, continue: true }
     }
     if (reply.status === 'already-applied') {
       this.counters.alreadyApplied += 1
-      return true
+      return { status: reply.status, continue: true }
     }
     this.counters.stale += 1
     if (reply.reason === 'incompatible') {
@@ -873,9 +949,9 @@ export class JanitorService {
     }
     if (reply.reason === 'fenced' || reply.reason === 'lease-expired') {
       this.lease = undefined
-      return false
+      return { status: reply.status, continue: false }
     }
-    return true
+    return { status: reply.status, continue: true }
   }
 
   private markJobStart(job: string, nowMs: number): void {
@@ -1389,6 +1465,31 @@ export class StewardPollReader {
 }
 
 /**
+ * Every projector's cursor against the event log, in one snapshot (POD-7765):
+ * the cursor rows, and per cursor the oldest runtime event above it and a count
+ * of them that stops at {@link PROJECTOR_LAG_MAX_ROWS} + 1. Nothing waiting, no
+ * count.
+ */
+export class ProjectorLagReader {
+  constructor(private readonly source: JanitorReadSource) {}
+
+  async read(): Promise<ProjectorLagFacts> {
+    return await this.source.scan(async (reads) => {
+      const cursors: ProjectorLagFacts['cursors'][number][] = []
+      for (const row of await reads.projectionCursors()) {
+        const pending = await reads.firstRuntimeEventAbove(row.lastEventId)
+        const unprojectedRows =
+          pending === null
+            ? 0
+            : await reads.runtimeEventsAboveCapped(row.lastEventId, PROJECTOR_LAG_MAX_ROWS + 1)
+        cursors.push({ ...row, pending, unprojectedRows })
+      }
+      return { cursors }
+    })
+  }
+}
+
+/**
  * Automatic shallow connect-scan candidates [POD-925].
  *
  * Delay-not-lose: do NOT filter by wall-clock freshness of last_seen_at.
@@ -1550,6 +1651,7 @@ export async function startJanitor(options: {
   const automationReader = new AutomationDueReader(workspace)
   const stewardReader = new StewardPollReader(workspace)
   const connectScanReader = new ConnectScanReader(workspace)
+  const projectorLagReader = new ProjectorLagReader(workspace)
   const service = new JanitorService({
     handshake: client.handshake,
     apply: client.apply,
@@ -1596,6 +1698,7 @@ export async function startJanitor(options: {
     readDueAutomations: (nowIso) => automationReader.read(nowIso),
     readStewardPollWindow: () => stewardReader.read(),
     readConnectScanCandidates: (nowIso) => connectScanReader.read(nowIso, options.localMachineId),
+    readProjectorLag: () => projectorLagReader.read(),
   })
   try {
     await service.tick()

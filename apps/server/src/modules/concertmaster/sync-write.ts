@@ -1,7 +1,7 @@
 /**
  * THE CONCERTMASTER COMMANDS ON THE SYNC WRITE ENTRY POINT (POD-7211).
  *
- * THE AGENT'S (`say`, `ask`, `update`, `resolve`, `retract`) write the CALLING
+ * THE AGENT'S (`say`, `ack`, `ask`, `update`, `resolve`, `retract`) write the CALLING
  * session's conversation: the target is the session behind the capability,
  * never a value in the input, so an agent reaches no conversation but its own
  * (the `offer` commands' rule, `sessions/offer-sync-write.ts`). A caller with
@@ -102,6 +102,16 @@ export function registerConcertmasterCommands(
       })),
   })
   registry.register({
+    name: 'concertmaster.ack',
+    def: concertmasterCommands.defs.ack,
+    target: agentTarget,
+    handle: async (ctx, input) =>
+      await refusing(async () => ({
+        ok: true,
+        ...(await service().ack(actor(ctx.principal), input)),
+      })),
+  })
+  registry.register({
     name: 'concertmaster.ask',
     def: concertmasterCommands.defs.ask,
     target: agentTarget,
@@ -159,9 +169,18 @@ export function registerConcertmasterCommands(
     def: concertmasterCommands.defs.assign,
     target: personTarget,
     handle: async (ctx, input) =>
-      await refusing(
-        async () => await service().assign(ctx.ledger, asSessionId(input.sessionId), input.on),
-      ),
+      await refusing(async () => {
+        const sessionId = asSessionId(input.sessionId)
+        const result = await service().assign(ctx.ledger, sessionId, input.on)
+        // A session that is no longer a Concertmaster keeps no desktop (POD-7526).
+        if (result.changed && !result.concertmaster) {
+          void deps
+            .modules()
+            .desktop?.markCleared(sessionId)
+            .catch(() => {})
+        }
+        return result
+      }),
   })
   registry.register({
     name: 'concertmaster.respond',

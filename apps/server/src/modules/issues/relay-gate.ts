@@ -104,7 +104,15 @@ export const RELAY_ALLOWED: Readonly<Record<string, ReadonlySet<string> | null>>
   // Like `offer`, every one carries no sessionId: the target is ALWAYS the
   // CALLING session (bound from the capability). The writes are reached only
   // inside a `sync.submit` envelope; `list` reads the caller's own asks.
-  concertmaster: new Set(['say', 'ask', 'update', 'resolve', 'retract', 'list']),
+  concertmaster: new Set(['say', 'ack', 'ask', 'update', 'resolve', 'retract', 'list']),
+  // A Concertmaster's desktop (POD-7526) — `podium desktop`. Like `offer`, it
+  // carries no sessionId: the desktop is ALWAYS the calling session's.
+  desktop: new Set(['act']),
+  // Person memory (POD-7746) — `podium memory`. Like `offer`, it carries no
+  // sessionId: the memory is ALWAYS the calling session's person's (and a bot's
+  // own). The writes are reached only inside a `sync.submit` envelope; `recall`
+  // and `show` read the caller's own memory.
+  memory: new Set(['write', 'forget', 'recall', 'show']),
   // An issue pin is the human's own pin record (POD-6692): `podium issue update
   // --pinned` creates or removes it through the entry point. Only pins, and the
   // pin adapter refuses any row that is not the caller's human's.

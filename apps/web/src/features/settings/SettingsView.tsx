@@ -38,10 +38,7 @@ import {
   type TelegramSetupState,
 } from './sections/notifications'
 import { PrivacySection } from './sections/privacy'
-import {
-  type SettingsControlsState,
-  useSettingsPermitted,
-} from './sections/shared'
+import { type SettingsControlsState, useSettingsPermitted } from './sections/shared'
 import { TrustedNetworksSection } from './sections/trusted-networks'
 import { WorkflowSection } from './sections/workflow'
 import { SettingsPageSection } from './settings-anchors'
@@ -57,6 +54,12 @@ export type SettingsTab = SettingsPage
 const CredentialsSection = lazy(() =>
   throughRestarts(() => import('@/features/credentials/CredentialsSection')).then((module) => ({
     default: module.CredentialsSection,
+  })),
+)
+// What agents remember about me (POD-7748): only needed on Memory.
+const MemorySection = lazy(() =>
+  throughRestarts(() => import('@/features/memory/MemoryView')).then((module) => ({
+    default: module.MemorySection,
   })),
 )
 // The repository table, its prefix editor and the grouping model behind it are
@@ -134,6 +137,11 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
   credentials: ({ settings, patch }) => (
     <SettingsPageSection id="credentials">
       <CredentialsSection settings={settings} patch={patch} />
+    </SettingsPageSection>
+  ),
+  memory: () => (
+    <SettingsPageSection id="memory">
+      <MemorySection />
     </SettingsPageSection>
   ),
   notifications: (ctx) => (

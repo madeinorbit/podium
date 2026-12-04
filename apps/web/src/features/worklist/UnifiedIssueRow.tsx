@@ -37,6 +37,7 @@ import { issueIdTitle } from '@/lib/issue-labels'
 import { lazy } from '@/lib/lazy-surface'
 import { memberDisplayName, useMemberRoster } from '@/lib/member-roster'
 import { PhaseTimer, WorkingMark } from '@/lib/motion'
+import { MurmurBot } from '@/lib/motion/MurmurBot'
 import type { ContextMenuAnchor } from '@/lib/session-context-menu'
 import { SessionNameEditor } from '@/lib/WorkerLabel'
 import { type PoolIssueDisplay, rowVoice, worklistIssueStatus } from './pool-row-data'
@@ -280,6 +281,10 @@ function UnifiedIssueRowInner({
           }
         : null),
   })
+  // A CONCERTMASTER'S ROW (POD-7705): its face for the dot, its murmur or its
+  // open asks for the word. Every other row keeps its own voice.
+  const concertmaster = model?.concertmasterVoice ?? null
+  const shown = concertmaster ?? voice
   // LINE 1'S ONE TIME FACT (POD-2074). A computing row counts in blue — the
   // design's only blue text — and every other row shows a compact age: how
   // long an ask has waited, or since the row last moved.
@@ -299,7 +304,7 @@ function UnifiedIssueRowInner({
         // The row's activity clock, never `updatedAt`: a reorder rewrites
         // the sort key, and must not repaint every row it moves.
         stamp={
-          (voice.tone === 'done' || voice.tone === 'closed') && issue.closedAt
+          (shown.tone === 'done' || shown.tone === 'closed') && issue.closedAt
             ? issue.closedAt
             : timing.sinceMs || issue.createdAt
         }
@@ -314,14 +319,24 @@ function UnifiedIssueRowInner({
         shortcutDigit={shortcutDigit}
         label={label}
         onTuck={onTuck}
-        tone={voice.tone}
-        muted={voice.tone === 'done' || voice.tone === 'closed'}
+        tone={shown.tone}
+        muted={shown.tone === 'done' || shown.tone === 'closed'}
+        statusMark={
+          concertmaster ? (
+            <span
+              className="-mx-[2px] -my-[3px] flex flex-none items-center"
+              data-testid="concertmaster-face"
+            >
+              <MurmurBot gesture={concertmaster.gesture} tone={concertmaster.face} size={14} />
+            </span>
+          ) : undefined
+        }
         statusLine={
           <>
             {/* THE ONE WORKING MARK ON A ROW THAT IS ALSO ASKING (POD-703): the
                 status dot speaks for the ask, so a still-computing agent keeps
                 its mark beside it. */}
-            {working && voice.tone !== 'working' && (
+            {working && shown.tone !== 'working' && (
               <WorkingMark size={12} className="mr-1 inline-flex align-middle" />
             )}
             <span
@@ -335,11 +350,11 @@ function UnifiedIssueRowInner({
               data-decision={decision ?? undefined}
               title={decision !== null ? pendingDecisionTitle(issue, decision) : statusSentence}
             >
-              {voice.word}
+              {shown.word}
             </span>
           </>
         }
-        statusTime={voice.sub ?? undefined}
+        statusTime={shown.sub ?? undefined}
         phase={phase}
         timeMeta={meta}
         active={active}
@@ -347,7 +362,7 @@ function UnifiedIssueRowInner({
           // A landed row already says where it went (POD-2151); a git stamp
           // cached before the landing would contradict it.
           issue.gitState &&
-          voice.word !== 'Landed' && (
+          shown.word !== 'Landed' && (
             <GitStamp
               issueBranch={issue.branch}
               git={issue.gitState}

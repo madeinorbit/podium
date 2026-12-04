@@ -14,6 +14,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
   chmodSync,
+  copyFileSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -133,6 +134,95 @@ const scratch = (): string => {
 }
 afterEach(() => {
   for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+describe('published release platform set', () => {
+  const platforms = {
+    'linux-x86_64': 'linux-x64',
+    'linux-aarch64': 'linux-arm64',
+    'darwin-aarch64': 'darwin-arm64',
+    'darwin-x86_64': 'darwin-x64',
+  }
+
+  it.each([
+    ['plain', 'ALL PLATFORMS VERIFIED'],
+    ['content-addressed', 'ALL PLATFORMS VERIFIED'],
+    ['wrong URL version', 'which names neither'],
+    ['wrong URL digest', 'which names neither'],
+    ['missing copy', 'the release is missing podium-headless-linux-x64-'],
+    ['missing copy checksum', 'SHA256SUMS has no line for podium-headless-linux-x64-'],
+    ['corrupt copy', 'does not match SHA256SUMS'],
+    ['different summed copy', 'does not match podium-headless-linux-x64.tar.gz'],
+    ['missing copy signature', 'tar.gz.sig'],
+    ['different copy signature', 'differs from the published podium-headless-linux-x64.tar.gz.sig'],
+  ])('checks %s release assets', (variant, expected) => {
+    const root = scratch()
+    const scripts = join(root, 'scripts')
+    mkdirSync(scripts)
+    const assertion = join(scripts, 'assert-release-platform-set.sh')
+    copyFileSync(join(repoRoot, 'scripts/assert-release-platform-set.sh'), assertion)
+    // The tiny tarballs exercise filenames, checksums, sidecars and VERSION.
+    // Production-key verification and executable layout have their own checks.
+    writeFileSync(join(scripts, 'verify-headless-signature.ts'), 'process.exit(0)\n')
+    writeFileSync(join(scripts, 'assert-headless-bundle.sh'), 'exit 0\n')
+
+    mkdirSync(join(root, 'headless'))
+    writeFileSync(join(root, 'headless', 'VERSION'), `${TEST_VERSION}\n`)
+    const tarball = join(root, 'fixture.tar.gz')
+    execFileSync('tar', ['-czf', tarball, '-C', root, 'headless'])
+    const bytes = readFileSync(tarball)
+    const sha256 = (data: Buffer) => createHash('sha256').update(data).digest('hex')
+    const digest = sha256(bytes)
+    const otherBytes = Buffer.concat([bytes, Buffer.from('different bytes')])
+    const sums: string[] = []
+    const entries = Object.entries(platforms).map(([platform, pair]) => {
+      const mutation =
+        variant === 'plain' || platform === 'linux-x86_64' ? variant : 'content-addressed'
+      const plain = `podium-headless-${pair}.tar.gz`
+      const versioned = `podium-headless-${pair}-${TEST_VERSION}-${digest}.tar.gz`
+      const signature = 'fixture signature'
+      writeFileSync(join(root, plain), bytes)
+      writeFileSync(join(root, `${plain}.sig`), `${signature}\n`)
+      sums.push(`${digest}  ${plain}`)
+
+      if (mutation !== 'plain') {
+        if (mutation !== 'missing copy') {
+          const different = mutation === 'corrupt copy' || mutation === 'different summed copy'
+          writeFileSync(join(root, versioned), different ? otherBytes : bytes)
+        }
+        if (mutation !== 'missing copy checksum') {
+          const published = mutation === 'different summed copy' ? sha256(otherBytes) : digest
+          sums.push(`${published}  ${versioned}`)
+        }
+        if (mutation !== 'missing copy signature') {
+          const sidecar = mutation === 'different copy signature' ? 'other signature' : signature
+          writeFileSync(join(root, `${versioned}.sig`), `${sidecar}\n`)
+        }
+      }
+
+      let filename = mutation === 'plain' ? plain : versioned
+      if (mutation === 'wrong URL version') filename = versioned.replace(TEST_VERSION, '2.0.0')
+      if (mutation === 'wrong URL digest') filename = versioned.replace(digest, '0'.repeat(64))
+      return [platform, { url: `https://example.com/${filename}`, signature }]
+    })
+    writeFileSync(join(root, 'SHA256SUMS'), `${sums.join('\n')}\n`)
+    writeFileSync(join(root, 'client-root-digest.sha256'), `${digest}\n`)
+    writeFileSync(
+      join(root, 'podium-update.json'),
+      JSON.stringify({
+        version: TEST_VERSION,
+        artifacts: {
+          web: { digest: TEST_SOURCE_SHA },
+          headless: { platforms: Object.fromEntries(entries) },
+        },
+      }),
+    )
+
+    const result = spawnSync('bash', [assertion, root], { encoding: 'utf8' })
+    const success = variant === 'plain' || variant === 'content-addressed'
+    expect(result.status, result.stderr).toBe(success ? 0 : 1)
+    expect(success ? result.stdout : result.stderr).toContain(expected)
+  })
 })
 
 function writeProductionTree(headless: string): string {

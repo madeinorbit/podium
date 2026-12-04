@@ -158,6 +158,7 @@ import { ConvertingLake } from './migrations/lake-parts-conversion'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
+import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
 import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
 import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
@@ -207,6 +208,7 @@ import {
 } from './modules/updates/target-refresh'
 import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
 import { originRefusalReporter } from './origin-refusal'
+import { asSystemWrite } from './plain-command-scope'
 import type { PodiumPlugin } from './plugins'
 import { privateResourceAccess } from './private-resources'
 import {
@@ -230,6 +232,7 @@ import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enro
 import { registerSetupRoute } from './setup-route'
 import { closeServerFast } from './shutdown'
 import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
+import { browserSignInDevice } from './sign-in-device'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
 import {
@@ -673,6 +676,12 @@ export async function startServer(
     mode?: ServerMode
     /** False when this server has no fleet machine of its own. Default: the local install. */
     hostMachine?: false
+    /**
+     * The launcher's hand-off for `setup.activate` when no parent supervises this
+     * process (POD-7924): the `podium` an operator started after an install without
+     * a terminal. Used only when there is no coordinator restart.
+     */
+    handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
     role?: Partial<ServerRoleConfig>
     /**
      * THE PARTS THIS PROCESS RUNS (POD-7332; POD-6954 design 4.1): any of
@@ -1990,6 +1999,15 @@ export async function startServer(
       // A `machine.scan` effect record under a system principal (POD-6396).
       connectScan: async (machineId) => await connectScanThroughEffect(registry.modules, machineId),
       localMachineId: hostMachine?.id,
+      // A projector the janitor found lagging is told to every active admin's
+      // inbox; a notice is the server's own write (POD-7765).
+      projectorLagNotices: {
+        admins: async () => [...(await store.users.activeAdminIds())].map(asUserId),
+        emit: async (notice) =>
+          await asSystemWrite(async () => await registry.modules.notices.emitNotice(notice)),
+        resolve: async (key) =>
+          await asSystemWrite(async () => await registry.modules.notices.resolveNotices(key)),
+      },
     }),
   })
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)
@@ -2080,6 +2098,37 @@ export async function startServer(
   }
   const guard = clientAuthGuard({ memberOfRequest, renew: identity.workspace.renew })
   const boundary = readinessBoundary({ readiness, isHostLocal })
+  const desktopService = registry.modules.desktop
+  const desktopStreams = desktopService
+    ? new DesktopStreamTransport({
+        service: desktopService,
+        frameAncestors: [...allowedOrigins, 'tauri://localhost', 'http://tauri.localhost'],
+        access: async (request) => {
+          const resolution = await memberOfRequest(observedRequest(request))
+          if (resolution.kind !== 'member') return undefined
+          const { memberId, role, deviceSignIn, principal } = resolution
+          const held = deviceSignIn
+            ? { deviceSignInId: deviceSignIn.id, memberId, role }
+            : { sameMachine: true as const, memberId, role }
+          return {
+            mayDrive: (sessionId) =>
+              registry.modules.sessions.mayReachSession(principal.capability, sessionId),
+            maintain: () => identity.workspace.revalidate(held),
+            ...(deviceSignIn ? { credentialId: deviceSignIn.id } : {}),
+          }
+        },
+      })
+    : undefined
+  app.use('/desktop-stream/*', (c, next) =>
+    isDesktopViewPath(routedPath(c.req.raw)) ? next() : cors()(c, next),
+  )
+  app.use('/desktop-stream/*', boundary)
+  app.use('/desktop-stream/*', (c, next) =>
+    isDesktopViewPath(routedPath(c.req.raw)) ? next() : guard(c, next),
+  )
+  app.get('/desktop-stream/*', (c) =>
+    desktopStreams ? desktopStreams.http(c.req.raw, routedPath(c.req.raw)) : c.notFound(),
+  )
   /**
    * Event-loop accounting, when the level installs it (it is started further
    * down, inside the listen promise). Declared at THIS scope — above the /trpc
@@ -2199,6 +2248,24 @@ export async function startServer(
     onSignedOutEverywhere: (memberId) =>
       store.database.wakeUps.publishMemberAccess(store.workspaceId, memberId),
     resolveUserId: memberIdOfRequest,
+    // Only a caller the same-machine rule admitted, which has no sign-in.
+    // Such a request is already this workspace's sole member with all of
+    // its rights; the sign-in only outlives the rule (POD-7838).
+    signInOfOwn: async (request, desktop) => {
+      const resolution = await memberOfRequest(request)
+      if (resolution.kind !== 'member' || resolution.deviceSignIn !== null) return undefined
+      const issued = await identity.workspace.core.deviceSignIns.create(
+        resolution.accountId,
+        browserSignInDevice(
+          request.headers.get('user-agent') ?? undefined,
+          request.headers.get('origin') ?? undefined,
+          desktop,
+        ),
+        'cookie',
+        memberOfRequest.factsOf(request),
+      )
+      return issued.headers
+    },
     appUrl: () =>
       resolveAppUrl(loadConfig(), process.env) || resolvePublicUrl(loadConfig(), process.env),
     allowedOrigins,
@@ -2440,6 +2507,9 @@ export async function startServer(
           ...(desktopSupervised ? { desktopSupervised: true } : {}),
           ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
           ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
+          ...(opts.handOffActivation && !requestCoordinatorRestart
+            ? { handOffActivation: opts.handOffActivation }
+            : {}),
           serverInstallKind: developmentRuntime.runningFromSource ? 'source' : 'installed',
           serverPlacement,
           // POD-2766: `setup.activate` — the restart an operator can reach while
@@ -2641,6 +2711,7 @@ export async function startServer(
       {
         allowedOrigins,
         onOriginRefused: reportOriginRefusal,
+        ...(desktopStreams ? { desktopStreams } : {}),
         daemonLink: (request) =>
           daemonLinkFactsOf(request, requestPeerAddresses.get(request), trustedProxyHops),
       },

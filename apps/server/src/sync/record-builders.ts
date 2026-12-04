@@ -129,6 +129,7 @@ export interface RecordReads {
     | 'checkouts'
     | 'notices'
     | 'concertmaster'
+    | 'personMemory'
     | 'settings'
     | 'machines'
     | 'grants'
@@ -727,6 +728,7 @@ export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   ROW_RECORDS.checkout.builder,
   ROW_RECORDS.inboxNotice.builder,
   ROW_RECORDS.concertmasterEntry.builder,
+  ROW_RECORDS.memoryFact.builder,
   issueEvent,
   pendingInteraction,
   message,

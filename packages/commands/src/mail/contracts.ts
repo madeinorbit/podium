@@ -170,7 +170,9 @@ export const spawnAgentInput = z.object({
   newTitle: z.string().min(1).optional(),
   repo: z.string().optional(),
   harness: z.string().optional(),
-  prompt: z.string().min(1).max(32_768),
+  /** The child's first turn. Required, except beside `teammate`, where it is
+   *  the teammate's optional first task (the handler refuses a spawn without). */
+  prompt: z.string().min(1).max(32_768).optional(),
   worktree: z.boolean().optional(),
   model: z.string().optional(),
   effort: z.string().optional(),
@@ -184,6 +186,20 @@ export const spawnAgentInput = z.object({
    *  id, or `none` for the harness's own login, matched among the credentials
    *  the person the caller acts for can use. A reference, never a secret. */
   credential: z.string().trim().min(1).max(200).optional(),
+  /**
+   * A LASTING TEAMMATE (POD-7720): `podium concertmaster teammate`. Only a
+   * Concertmaster may ask; the child is born a Concertmaster for the same
+   * person, on a new issue named after it, and `prompt` is its first task, if
+   * any. The server picks the issue, the session name and the briefing, so
+   * `issue`, `newTitle` and `title` are refused beside it.
+   */
+  teammate: z
+    .object({
+      name: z.string().trim().min(1).max(MAX_AGENT_TITLE_LENGTH),
+      role: z.string().trim().min(1).max(2000),
+    })
+    .strict()
+    .optional(),
 })
 
 export const awaitAgentInput = z.object({

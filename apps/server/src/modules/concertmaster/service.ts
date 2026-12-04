@@ -7,11 +7,16 @@
  *
  *  - the AGENT's commands, on its own session: {@link ConcertmasterService.say},
  *    {@link ConcertmasterService.ask}, {@link ConcertmasterService.update},
- *    {@link ConcertmasterService.resolve}, {@link ConcertmasterService.retract};
+ *    {@link ConcertmasterService.resolve}, {@link ConcertmasterService.retract},
+ *    and {@link ConcertmasterService.teammate}, the check and briefing of a
+ *    lasting teammate the agent spawns (POD-7720);
  *  - the PERSON's: {@link ConcertmasterService.assign} (the mark) and
  *    {@link ConcertmasterService.respond} (settle an ask, and tell the agent);
  *  - the SERVER's: {@link ConcertmasterService.recordDelivered}, which adds a
- *    message the person sent once the agent has it.
+ *    message the person sent once the agent has it, and
+ *    {@link ConcertmasterService.remembered}, the receipt of a fact the agent
+ *    saved with `podium memory write` (person memory design G5), which the
+ *    person takes back with {@link ConcertmasterService.undoRemembered}.
  *
  * WHO MAY is decided by the commands (`sync-write.ts`), from the caller's
  * capability; this service checks what is true of the session and the ask.
@@ -25,11 +30,14 @@ import { createLogger } from '@podium/logger'
 import {
   CONCERTMASTER_ASK_KINDS,
   CONCERTMASTER_LIMITS,
+  CONCERTMASTER_MEMORY_UNDONE,
   CONCERTMASTER_RESPONSE_MESSAGE_PREFIX,
   type ConcertmasterEntryWire,
   type ConcertmasterResponse,
   concertmasterAskNoun,
   concertmasterEntryId,
+  concertmasterMemoryEntryId,
+  concertmasterMemoryOf,
   concertmasterResponseText,
   concertmasterUserEntryId,
   isConcertmasterAskKind,
@@ -43,7 +51,13 @@ import type { MessageRow } from '../../store/types'
 import type { MessageSender, MessageSendInput, MessageSendResult } from '../messages/types'
 import type { MessageWriter } from '../messages/writer'
 import type { SessionWriter } from '../sessions/session-lifecycle-types'
-import { concertmasterBriefing, concertmasterRelease } from './briefing'
+import {
+  concertmasterBriefing,
+  concertmasterRelease,
+  concertmasterRules,
+  concertmasterTeammateBrief,
+  concertmasterTeammateBriefing,
+} from './briefing'
 import { concertmasterEntryWireOf } from './records'
 
 const log = createLogger('server:concertmaster')
@@ -94,6 +108,25 @@ export interface ConcertmasterDeps {
   ): Promise<MessageSendResult>
   /** A stored message by id, for the delivered-message record. */
   message(id: string): Promise<MessageRow | null>
+  /**
+   * An ask was opened: raise its person's attention (POD-7536). Called inside
+   * the ask's write; what it raises goes out once that write commits. Never
+   * fails the ask. Absent = nothing is raised (a test, a hand-built server).
+   */
+  asked?(sessionId: SessionId, ask: { number: number; title: string }): Promise<void>
+  /**
+   * The time zone of the session's person (POD-7719): its owner's `timeZone`
+   * preference, an IANA name. Undefined or empty: not known, and the rules say
+   * so. Absent = never known (a test, a hand-built server).
+   */
+  timeZone?(sessionId: SessionId): Promise<string | undefined>
+  /**
+   * The memory section of the session's person (POD-7747), as the marking
+   * message carries it; `''` for none. Absent = no memory (a test, a hand-built server).
+   */
+  memory?(sessionId: SessionId): Promise<string>
+  /** The shared memory section of the person a teammate's creator works for (POD-7747). */
+  memoryOfCreator?(creatorSessionId: SessionId): Promise<string>
 }
 
 export interface ConcertmasterAskSummary {
@@ -116,6 +149,19 @@ const NOT_ENABLED =
   'Concertmaster is not enabled on this Podium instance (Settings → Labs → Concertmaster).'
 const NOT_A_CONCERTMASTER =
   'This session is not a Concertmaster, so `podium concertmaster` does nothing here: its person reads the transcript. Use `podium offer` for next steps.'
+
+const NOT_A_CONCERTMASTER_FOR_TEAMMATE =
+  'Only a Concertmaster can create a teammate, and this session is not one. To hand work to another agent, use `podium agent spawn`.'
+
+/** What a teammate's spawn needs from the service (POD-7720). */
+export interface ConcertmasterTeammateLaunch {
+  /** Its first prompt: the briefing, who it is, and its task. */
+  readonly prompt: string
+  /** Its issue's human summary. */
+  readonly description: string
+  /** Its issue's brief: its standing, which `prime` shows again after a compaction. */
+  readonly brief: string
+}
 
 const text = (value: unknown): string => (typeof value === 'string' ? value.trim() : '')
 
@@ -210,6 +256,15 @@ export class ConcertmasterService {
     return (await this.deps.session(sessionId))?.concertmaster === true
   }
 
+  /**
+   * The rules a Concertmaster reads in its launch instructions and its prime,
+   * naming its person's time zone; null for a session that is not one.
+   */
+  async rulesFor(sessionId: SessionId): Promise<string | null> {
+    if (!(await this.isConcertmaster(sessionId))) return null
+    return concertmasterRules(await this.deps.timeZone?.(sessionId))
+  }
+
   private at(): string {
     return new Date(this.deps.now()).toISOString()
   }
@@ -280,6 +335,30 @@ export class ConcertmasterService {
     return { entryId: row.id }
   }
 
+  /**
+   * Acknowledge a message from the person: one line, sent first thing, saying
+   * what the agent understood and will do. The chat draws it as a receipt
+   * under the person's message, not as a message of its own.
+   */
+  async ack(sessionId: SessionId, input: { body?: unknown }): Promise<{ entryId: string }> {
+    await this.requireConcertmaster(sessionId)
+    const body = text(input.body)
+    if (!body || body.length > CONCERTMASTER_LIMITS.ack || body.includes('\n')) {
+      invalid(
+        `an acknowledgement is one line of 1..${CONCERTMASTER_LIMITS.ack} characters; send anything longer with \`podium concertmaster say\``,
+      )
+    }
+    const createdAt = this.at()
+    const row = await this.deps.entries.addSay({
+      id: concertmasterEntryId(createdAt, this.deps.mint()),
+      sessionId,
+      body,
+      createdAt,
+      kind: 'ack',
+    })
+    return { entryId: row.id }
+  }
+
   /** Open an ask; answers its number, the handle every later command names. */
   async ask(
     sessionId: SessionId,
@@ -304,6 +383,7 @@ export class ConcertmasterService {
       ...(options !== undefined && options.length > 0 ? { options } : {}),
       createdAt,
     })
+    await this.deps.asked?.(sessionId, { number: row.number ?? 0, title })
     return { number: row.number ?? 0, entryId: row.id }
   }
 
@@ -395,6 +475,42 @@ export class ConcertmasterService {
     return { asks: shown.map(summaryOf) }
   }
 
+  /**
+   * A lasting teammate (POD-7720): what its spawn starts it with. Only a
+   * Concertmaster may create one, and only while the feature is on; refused
+   * here, before the spawn writes anything. The spawn itself (`mail.spawnAgent`
+   * with `teammate`) owns its issue, owner, placement and budget.
+   */
+  async teammate(
+    creatorSessionId: SessionId,
+    input: { name: string; role: string; task?: string },
+  ): Promise<ConcertmasterTeammateLaunch> {
+    if (!(await this.deps.enabled())) throw new ConcertmasterRefusal('unauthorized', NOT_ENABLED)
+    const creator = await this.deps.session(creatorSessionId)
+    if (creator === undefined || creator.deleted) {
+      throw new ConcertmasterRefusal('target-not-found', 'this session no longer exists')
+    }
+    if (!creator.concertmaster) {
+      throw new ConcertmasterRefusal('unauthorized', NOT_A_CONCERTMASTER_FOR_TEAMMATE)
+    }
+    const name = text(input.name).replace(/\s+/g, ' ')
+    const role = text(input.role)
+    if (!name) invalid('a teammate needs a name (--name)')
+    if (!role) invalid('a teammate needs a role (--role): what it is for')
+    const teammate = { name, role, creatorSessionId }
+    const task = text(input.task) || undefined
+    return {
+      prompt: concertmasterTeammateBriefing(
+        teammate,
+        await this.deps.timeZone?.(creatorSessionId),
+        task,
+        (await this.deps.memoryOfCreator?.(creatorSessionId)) ?? '',
+      ),
+      description: `${name}: ${role.replace(/\s+/g, ' ')}`,
+      brief: concertmasterTeammateBrief(teammate),
+    }
+  }
+
   // -------------------------------------------------------------------------
   // The person's commands
   // -------------------------------------------------------------------------
@@ -429,7 +545,12 @@ export class ConcertmasterService {
         kind: 'message',
         urgency: 'next-turn',
         lifecycle: 'wait',
-        body: on ? concertmasterBriefing() : concertmasterRelease(),
+        body: on
+          ? concertmasterBriefing(
+              await this.deps.timeZone?.(sessionId),
+              (await this.deps.memory?.(sessionId)) ?? '',
+            )
+          : concertmasterRelease(),
       },
     )
     if (told.disposition === 'dead_letter') {
@@ -520,6 +641,60 @@ export class ConcertmasterService {
    */
   async recordDelivered(sessionId: SessionId, messageId: string): Promise<boolean> {
     return await recordDelivered(this.deps, sessionId, messageId)
+  }
+
+  /**
+   * The receipt of a fact the session's agent saved (G5): "Remembered: <text> ·
+   * Undo" in the chat, written by the server so it does not depend on the agent
+   * mentioning it. Called inside the write's unit, so a receipt exists exactly
+   * when the fact does. `null` for a session that is not a Concertmaster.
+   */
+  async remembered(
+    sessionId: SessionId,
+    receipt: { factId: string; replacedFactId: string | null; text: string },
+  ): Promise<{ entryId: string } | null> {
+    if (!(await this.isConcertmaster(sessionId))) return null
+    const createdAt = this.at()
+    const row = await this.deps.entries.addSay({
+      id: concertmasterMemoryEntryId(createdAt, receipt.factId, receipt.replacedFactId),
+      sessionId,
+      body: receipt.text,
+      createdAt,
+      kind: 'memory',
+    })
+    return { entryId: row.id }
+  }
+
+  /**
+   * The person's Undo on a memory receipt: `undo` takes the fact back (the
+   * person-memory service), and the receipt shows it was undone. The receipt
+   * alone names what to undo; the caller's reach over the session is the
+   * command's gate. Undoing twice changes nothing.
+   */
+  async undoRemembered(
+    input: { sessionId: SessionId; entryId: string },
+    undo: (facts: { factId: string; replacedFactId: string | null }) => Promise<void>,
+  ): Promise<{ undone: boolean }> {
+    if (!(await this.deps.enabled())) throw new ConcertmasterRefusal('unauthorized', NOT_ENABLED)
+    const receipt = await this.deps.entries.entry(input.entryId)
+    const facts = concertmasterMemoryOf(input.entryId)
+    // One answer for a missing receipt and another session's: no existence oracle.
+    if (
+      receipt === undefined ||
+      receipt.kind !== 'memory' ||
+      receipt.sessionId !== input.sessionId ||
+      facts === undefined
+    ) {
+      throw new ConcertmasterRefusal('target-not-found', 'unknown memory receipt')
+    }
+    if (receipt.status === CONCERTMASTER_MEMORY_UNDONE) return { undone: false }
+    await undo(facts)
+    const marked = await this.deps.entries.undoMemoryReceipt(receipt.id, {
+      status: CONCERTMASTER_MEMORY_UNDONE,
+      settledAt: this.at(),
+      settledBy: 'user',
+    })
+    return { undone: marked !== null }
   }
 
   /** A session's entries as its record carries them: for a test or a tool that

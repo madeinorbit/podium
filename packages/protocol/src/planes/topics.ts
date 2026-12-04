@@ -12,6 +12,7 @@ import {
 } from '@podium/model'
 import { z } from 'zod'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '../messages/browser-open'
+import { DesktopTopicPayload, DesktopTopicPublish } from '../messages/desktop'
 import { AttentionEventMessage, MemoryBreakdownResultMessage } from '../messages/host'
 import { SetLogLevelMessage } from '../messages/logs'
 import { ServerRelocationMessage } from '../messages/server-transfer'
@@ -60,6 +61,8 @@ export const SessionConditionPayload = recordOf('session').liveReadings['session
 export type SessionConditionPayload = z.infer<typeof SessionConditionPayload>
 export const SessionTerminalStatePayload = recordOf('session').liveReadings['session.terminalState']
 export type SessionTerminalStatePayload = z.infer<typeof SessionTerminalStatePayload>
+export const SessionMurmurLabelPayload = recordOf('session').liveReadings['session.murmurLabel']
+export type SessionMurmurLabelPayload = z.infer<typeof SessionMurmurLabelPayload>
 
 /**
  * `account.quota` — this account's plan quota (ADR 7 Amendment 2 D26,
@@ -261,6 +264,33 @@ export const TOPIC_KINDS = {
     minIntervalMs: 1_000,
     id: SessionId,
     payload: SessionConditionPayload,
+  },
+  /**
+   * A Concertmaster's activity label (POD-7528): a lightweight model's phrase
+   * for the call in flight, written only while someone watches the chat.
+   */
+  'session.murmurLabel': {
+    style: 'value',
+    producer: 'server',
+    visibility: 'session',
+    minIntervalMs: 250,
+    id: SessionId,
+    payload: SessionMurmurLabelPayload,
+  },
+  /**
+   * A Concertmaster's desktop (POD-7526): its state and, while live, the screen.
+   * The daemon samples only while someone watches and publishes the PNG when the
+   * screen changed; the server keeps the newest picture and viewers get the state
+   * and the picture's number only, then fetch it with `desktop.frame` (POD-7702).
+   */
+  'session.desktop': {
+    style: 'value',
+    producer: 'daemon',
+    visibility: 'session',
+    minIntervalMs: 150,
+    id: SessionId,
+    payload: DesktopTopicPayload,
+    publish: DesktopTopicPublish,
   },
   'account.events': {
     style: 'event',

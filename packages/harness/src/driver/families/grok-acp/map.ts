@@ -24,8 +24,26 @@ export interface GrokPermissionAsk {
   interaction: PendingInteraction
 }
 
+/**
+ * THE ASK ID NAMES THE CONNECTION AND ITS JSON-RPC REQUEST ID (POD-7763).
+ *
+ * Grok's ACP server numbers its client-bound requests per connection, so the
+ * bare request id repeats across sessions and across restarts of one session,
+ * while the server keys interactions by id across the whole workspace (a Codex
+ * session's `'0'` stalled the board projection for three days on exactly this).
+ * The scope is minted once per driver session; the open ask keeps the request
+ * id the reply must carry.
+ */
+export const grokAskIdOf = (scope: string, requestId: GrokAcpRpcId): string =>
+  `${scope}:${String(requestId)}`
+
+/** A fresh ask scope for one driver session's connection. */
+export const grokAskScope = (): string => `grok-${globalThis.crypto.randomUUID()}`
+
 export function grokPermissionAsk(input: {
   requestId: GrokAcpRpcId
+  /** The connection's ask scope ({@link grokAskScope}). */
+  askScope: string
   request: GrokAcpPermissionRequest
   podiumSessionId: SessionId
   at: string
@@ -42,7 +60,7 @@ export function grokPermissionAsk(input: {
     tool.title ??
     'tool'
   const interaction: PendingInteraction = {
-    id: String(input.requestId),
+    id: grokAskIdOf(input.askScope, input.requestId),
     sessionId: input.podiumSessionId,
     kind: 'permission',
     payload: {

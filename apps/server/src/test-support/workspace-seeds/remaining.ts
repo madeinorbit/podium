@@ -44,6 +44,8 @@ export const TABLES = [
   'machine_nudges',
   'machine_report_heads',
   'machine_reports_parked',
+  'memory_facts',
+  'memory_fact_evidence',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -135,7 +137,58 @@ export const NOTICE_KEY = 'credential-attention:cred_1'
 /** The same Concertmaster entry ids in both workspaces, in the same session (POD-7211). */
 export const entryId = (n: number): string => `2026-11-17T09:0${n}:00.000Z_e${n}`
 
+/** The same person-memory fact ids in both workspaces, for the same person (POD-7745). */
+export const factId = (n: number): string => `m${n}seed`
+export const MEMORY_NOW = Date.parse(REMARKED_AT)
+
+/** A fact of the shared memory, written through the repository. */
+async function seedFact(
+  store: SessionStore,
+  tag: Tag,
+  n: number,
+  tier: 'profile' | 'log',
+): Promise<void> {
+  const halfLifeMs = tier === 'profile' ? null : 60 * 86_400_000
+  const text = `${tag}: fact ${n} about the person`
+  await store.personMemory.write(async () => {
+    await store.personMemory.insertFact({
+      id: factId(n),
+      ownerUserId: RECIPIENT,
+      scope: 'user',
+      botId: '',
+      tier,
+      text,
+      normalized: text
+        .toLowerCase()
+        .replace(/[^a-z0-9 ]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim(),
+      saidByPerson: n === 1,
+      learnedBySessionId: TARGET,
+      learnedByName: 'Concertmaster',
+      createdAt: MARKED_AT,
+      halfLifeMs,
+      reinforcedAtMs: MEMORY_NOW,
+      fadesAtMs: halfLifeMs === null ? null : MEMORY_NOW + 3 * halfLifeMs,
+      pinned: false,
+    })
+    await store.personMemory.addEvidence({
+      id: `ev-${n}`,
+      factId: factId(n),
+      kind: 'write',
+      at: MARKED_AT,
+      atMs: MEMORY_NOW,
+      sessionId: TARGET,
+      messageId: null,
+      saidByPerson: n === 1,
+    })
+  })
+}
+
 export async function seed(store: SessionStore, tag: Tag): Promise<void> {
+  // A profile fact and a log fact of one person, the same ids in both workspaces.
+  await seedFact(store, tag, 1, 'profile')
+  await seedFact(store, tag, 2, 'log')
   // A message and an open ask of one conversation, the same ids in both workspaces.
   await store.concertmaster.addSay({
     id: entryId(1),

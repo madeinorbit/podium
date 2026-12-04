@@ -68,6 +68,12 @@ export function registerMemberRoutes(
      * so the ones whose sign-ins ended close now (POD-7288).
      */
     onSignedOutEverywhere?: (memberId: UserId) => void
+    /**
+     * A device sign-in of its own for a caller admitted only by the same-machine
+     * rule: the Set-Cookie headers to add, or undefined when the caller already
+     * holds a sign-in. `desktop` labels the row (see `browserSignInDevice`).
+     */
+    signInOfOwn?: (request: Request, desktop: boolean) => Promise<Headers | undefined>
     onMembershipChanged?: (
       memberId: string,
       change: 'remove' | 'disable' | 'enable' | 'role',
@@ -190,11 +196,19 @@ export function registerMemberRoutes(
   routes.post('/invite', async (c) => {
     const actor = await admin(c.req.raw)
     if (!actor) return c.json({ error: 'Administrator required' }, 403)
-    const { current, ...data } = CreateMemberInvite.extend({
+    const { current, deviceKind, ...data } = CreateMemberInvite.extend({
       current: z.string().max(1024).optional(),
+      deviceKind: z.literal('desktop').optional(),
     }).parse(await c.req.json())
     if (data.role === 'admin' && !(await confirmed(actor, current))) return reauthRequired(c)
     const result = await memberships.invite({ actor: { memberId: actor.memberId }, ...data })
+    // A FIRST INVITATION MUST NOT SIGN ITS ADMIN OUT (POD-7838). An admin who
+    // never set a password is served by the same-machine rule, which holds no
+    // sign-in and ends when a second member becomes active: the moment this
+    // invitation is accepted. This client takes a sign-in of its own now, while
+    // the rule still says who it is, so it stays signed in after that.
+    const own = await options.signInOfOwn?.(c.req.raw, deviceKind === 'desktop')
+    for (const cookie of own?.getSetCookie() ?? []) c.header('set-cookie', cookie, { append: true })
     const invite = {
       ...result.invitation,
       memberId: result.membership.memberId,

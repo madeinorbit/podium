@@ -106,9 +106,12 @@ describe('the classification is TOTAL over the split shapes', () => {
     // credentialDefaults (§9) one personal leaf, and RoleBackend.credentialId one per
     // role (coding, superagent, background, shipwright). Notice preferences added
     // three personal leaves, and managed installs (POD-7281) a fourth; provider API
-    // keys now belong to managed credentials.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(60)
-    expect(settingsPathsInTier('personal-preference').length).toBe(35)
+    // keys now belong to managed credentials. Concertmaster activity labels
+    // (POD-7528) added one personal leaf, the person's time zone (POD-7719)
+    // another, the person's memory switch and budget (POD-7746) two more, and the
+    // server-health push switch (POD-7765) one more.
+    expect(SETTINGS_CLASSIFICATION.length).toBe(65)
+    expect(settingsPathsInTier('personal-preference').length).toBe(40)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
     expect(settingsPathsInTier('server-secret').length).toBe(2)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()
@@ -146,6 +149,7 @@ describe('the classification is TOTAL over the split shapes', () => {
       'notifications.notices.credentialShared=personal-preference',
       'notifications.notices.harnessInstalls=personal-preference',
       'notifications.notices.mention=personal-preference',
+      'notifications.notices.serverHealth=personal-preference',
       'notifications.ntfyTopic=personal-preference',
       'notifications.telegramBotToken=server-secret',
       'notifications.telegramChatId=personal-preference',

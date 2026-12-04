@@ -9,7 +9,10 @@ export function claudeSdkCapabilities(): DriverCapabilities {
     context: contextCapabilityFor('claude-code', 'claude-sdk'),
     send: {
       readiness: { kind: 'driver-managed' },
-      native: ['at-boundary', 'when-ready', 'queue'],
+      // `steer` (POD-7707): a line written into a running turn is queued by
+      // the CLI and read after the running tool call, inside the same turn —
+      // measured on claude 2.1.334. See `ClaudeStreamTurn.steer`.
+      native: ['at-boundary', 'when-ready', 'queue', 'steer'],
       // The CLI's own ack of the user line's uuid (`command_lifecycle`, or the
       // `--replay-user-messages` echo), never the write (POD-4836).
       proof: ['protocol-ack'],

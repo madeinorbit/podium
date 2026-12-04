@@ -33,6 +33,7 @@ vi.mock('@/lib/use-model-catalog', () => ({
       : { catalog: fixture.catalog, status: 'ready' },
 }))
 vi.mock('@/lib/use-harness-descriptors', () => ({ useHarnessDescriptors: () => ({ served: [] }) }))
+vi.mock('@/lib/use-feature', () => ({ useFeature: () => false }))
 // The background role's credential row reads `credentials.list`; the fixture stands in for it.
 vi.mock('@/features/credentials/role-credential', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/features/credentials/role-credential')>()),

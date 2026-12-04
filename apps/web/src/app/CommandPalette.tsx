@@ -23,6 +23,7 @@ import {
   ArchiveRestore,
   BarChart3,
   Bot,
+  Brain,
   CalendarClock,
   Clipboard,
   FolderPlus,
@@ -291,6 +292,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
   const shippingEnabled = useFeature('shipping')
+  const concertmasterEnabled = useFeature('concertmaster')
   const [query, setQuery] = useState('')
   const [highlight, setHighlight] = useState(0)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -687,6 +689,16 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
       })
     }
 
+    // What agents remember about me (POD-7748): a Settings page, and a way there by name.
+    add({
+      id: 'action:view-memory',
+      group: 'action',
+      label: 'Go to Memory',
+      keywords: ['remember', 'facts', 'forget', 'profile', 'switch', 'view', 'go to'],
+      icon: Brain,
+      run: () => setSettingsTab('memory'),
+    })
+
     // ── Actions: the right dock ───────────────────────────────────────────
     // Every panel has a cell in the right rail and, until now, exactly one of
     // them ("the superagent panel") had a palette route. The rail's own list is
@@ -696,6 +708,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
         git: gitPanelEnabled,
         messages: messagesPanelEnabled,
         shipping: shippingEnabled,
+        concertmaster: concertmasterEnabled,
       })
     for (const panel of RIGHT_PANELS) {
       if (!panelAllowed(panel.id)) continue

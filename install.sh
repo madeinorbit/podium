@@ -1,6 +1,7 @@
 #!/bin/sh
 # Podium installer. Usage:
 #   curl -fsSL .../install.sh | sh
+#   curl -fsSL .../install.sh | sh -s -- --version 0.3.1
 #   curl -fsSL .../install.sh | sh -s -- --instance <ID>
 #   curl -fsSL .../install.sh | sh -s -- --join <TOKEN> [--channel edge]
 #   GH_TOKEN=<token> curl -fsSL -H "Authorization: Bearer $GH_TOKEN" .../install.sh | GH_TOKEN=$GH_TOKEN sh -s -- --channel edge
@@ -14,6 +15,10 @@ set -eu
 
 # BEGIN GENERATED RELEASE ORIGINS — bun scripts/render-release-origins.ts
 release_bases() {
+  if [ -n "$VERSION" ]; then
+    printf '%s\n' "https://github.com/madeinorbit/podium/releases/download/v$VERSION" "https://releases.podium.do/download/v$VERSION"
+    return
+  fi
   case "$CHANNEL" in
     stable) printf '%s\n' 'https://github.com/madeinorbit/podium/releases/latest/download' 'https://releases.podium.do/latest' ;;
     edge) printf '%s\n' 'https://github.com/madeinorbit/podium/releases/download/edge' 'https://releases.podium.do/download/edge' ;;
@@ -31,6 +36,7 @@ RELEASE_AUTH_HOST='github.com'
 RELEASE_REDIRECT_HOPS=3
 # END GENERATED RELEASE ORIGINS
 CHANNEL="stable"
+VERSION="${PODIUM_VERSION:-}"
 JOIN=""
 INSTALL_AGENTS=""
 INSTANCE="default"
@@ -50,12 +56,27 @@ while [ $# -gt 0 ]; do
     --shared) shift ;;
     --agents) INSTALL_AGENTS="${2:?--agents requires a comma-separated value}"; shift 2 ;;
     --channel) CHANNEL="${2:?--channel requires a value}"; shift 2 ;;
+    --version) VERSION="${2:?--version requires a release version}"; shift 2 ;;
+    --version=*) VERSION="${1#--version=}"; : "${VERSION:?--version requires a release version}"; shift ;;
     --instance) INSTANCE="${2:?--instance requires an ID}"; shift 2 ;;
     --instance=*) INSTANCE="${1#--instance=}"; shift ;;
     --vps) VPS=1; shift ;;
     *) echo "podium install: unknown arg '$1'" >&2; exit 2 ;;
   esac
 done
+
+# A pin selects an immutable v<version> tag; the channel still controls future updates.
+valid_version() {
+  case "$1" in ""|*[!0-9A-Za-z.+-]*) return 1 ;; esac
+  printf '%s\n' "$1" | LC_ALL=C grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?(\+[0-9A-Za-z]+([.-][0-9A-Za-z]+)*)?$'
+}
+if [ -n "$VERSION" ]; then
+  VERSION="${VERSION#v}"
+  if ! valid_version "$VERSION"; then
+    echo "podium install: invalid release version '$VERSION' (use e.g. 0.3.1)" >&2
+    exit 2
+  fi
+fi
 
 # --- presentation ----------------------------------------------------------------
 # Deliberately minimal: four lines at most, and none of them is a command to copy. Everything
@@ -236,7 +257,7 @@ fetch() { # fetch <url> <out> <trusted-hosts>; redirects never change the origin
   done
 }
 
-step "Downloading $ASSET ($CHANNEL)"
+step "Downloading $ASSET (${VERSION:-$CHANNEL})"
 BASES="${PODIUM_INSTALL_BASE:-$(release_bases)}"
 DOWNLOADED=""
 for BASE in $BASES; do
@@ -273,6 +294,10 @@ STAGE="$(dirname "$DEST")/.podium-install.$$"
 rm -rf "$STAGE"; mkdir -p "$STAGE"
 tar -xzf "$TMP/$ASSET" -C "$STAGE"
 [ -d "$STAGE/headless" ] || { echo "podium: tarball missing headless/ dir" >&2; rm -rf "$STAGE"; exit 1; }
+if [ -n "$VERSION" ] && [ "$(cat "$STAGE/headless/VERSION")" != "$VERSION" ]; then
+  echo "podium: release bundle does not match requested version $VERSION — refusing to install" >&2
+  rm -rf "$STAGE"; exit 1
+fi
 rm -rf "$DEST"; mv "$STAGE/headless" "$DEST"; rm -rf "$STAGE"
 if [ "$INSTANCE" = "default" ]; then
   ln -sf "$DEST/podium" "$BIN/$COMMAND"

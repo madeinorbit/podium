@@ -14,8 +14,8 @@
  * - the write contexts (ADR 12 D9): the one scope mint, and the declared origins;
  * - the hooks on the store's write funnels, so a write to one of those tables reaches the log
  *   whoever makes it: sessions' record writes, the event log, messages, superagent threads,
- *   notices, the Concertmaster conversation, the instance settings blob, effect records and
- *   interactions. Without them such a write would run outside any change-log commit;
+ *   notices, the Concertmaster conversation, person memory, the instance settings blob, effect
+ *   records and interactions. Without them such a write would run outside any change-log commit;
  * - the settlers that end a record in the transaction that ended its machine command (a Stop's,
  *   `session-interrupt-settler.ts`).
  *
@@ -48,6 +48,7 @@ import { makeEffectFeedCapture } from './modules/effects/feed'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'
+import { makePersonMemoryFeedCapture } from './modules/person-memory/records'
 import type { ReactionRegistry } from './modules/reactions/define'
 import { reactionScheduler } from './modules/reactions/schedule'
 import { serverReactions } from './modules/reactions/server-reactions'
@@ -257,6 +258,13 @@ function installStoreWriteHooks(store: SessionStore, writes: WriteContexts): voi
   store.concertmaster.setFeedCapture(
     makeConcertmasterFeedCapture(writes.system('feed.concertmaster')),
   )
+  // ONE HOOK ON THE PERSON MEMORY WRITE FUNNEL (POD-7745): every write to `memory_facts`
+  // publishes the fact (or its removal) to its owner's devices inside its own transaction. A
+  // removed member's memory goes in the removal's.
+  store.personMemory.setFeedCapture(makePersonMemoryFeedCapture(writes.system('feed.personMemory')))
+  store.users.setMemberRemoved(async (userId) => {
+    await asSystemWrite(async () => await store.personMemory.deleteOwner(userId))
+  })
   // ONE HOOK ON THE SETTINGS BLOB WRITE (POD-6677): every write of `meta['settings']`
   // publishes the instance settings record to every member inside its own transaction.
   const captureInstancePreferences = makeInstancePreferencesFeedCapture(

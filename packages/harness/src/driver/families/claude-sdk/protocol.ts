@@ -470,6 +470,21 @@ export interface ClaudeStreamTurn {
   accepted: Promise<ClaudeStreamTurnAcceptance>
   /** Teardown's poke: fire and forget, deliberately unacknowledged. */
   interrupt(): void
+  /**
+   * A FURTHER USER LINE INTO THIS OPEN TURN (POD-7707). Measured on claude
+   * 2.1.334: a line written while a turn runs is answered `queued` at once and
+   * `started` (with its echo) after the running tool call returns, and the
+   * same turn's reply follows it — one `result` for both lines. A line that
+   * finds no tool boundary left (the model is writing its final reply), or
+   * that is queued under a stop, runs as the CLI's NEXT turn right after the
+   * `result`; this turn stays open through it, so the session is busy until
+   * the CLI is. Resolves on the CLI's ack like `accepted`; rejects as never
+   * sent when the turn is not open to steer.
+   */
+  steer(
+    prompt: ClaudeUserContent,
+    options: { userMessageUuid: string; onTypingStarted?: () => void },
+  ): Promise<ClaudeStreamTurnAcceptance>
   /** The operator's interrupt, which owes an answer. Absent verdict → unconfirmed, never success. */
   requestInterrupt(): Promise<ClaudeStreamInterruptAck>
   answerPermission(
@@ -514,6 +529,15 @@ interface PendingPermission {
   input: Record<string, unknown>
   suggestions?: readonly unknown[]
   toolUseId: string
+}
+
+/** A user line steered into an open turn (POD-7707). */
+interface SteeredLine {
+  /** `written` until the CLI queues it; `started` once the model reads it. */
+  state: 'written' | 'queued' | 'started'
+  /** First call wins; `duplicate` = the session already held the uuid. */
+  accept(duplicate: boolean): void
+  refuse(error: Error): void
 }
 
 interface PendingControl {
@@ -596,8 +620,19 @@ export function createClaudeStreamClient(
         resolve(value: ClaudeStreamTurnOutcome): void
         reject(error: Error): void
         timer?: ReturnType<typeof setTimeout>
+        /** Lines steered into this turn (POD-7707), by lower-case uuid, until
+         *  the CLI has started or dropped them. */
+        steers: Map<string, SteeredLine>
+        /** A `result` arrived while a steered line still waited to start: the
+         *  CLI runs it as its next turn, so this one stays open. Holds the
+         *  outcome that result would have settled with. */
+        awaiting?: { failure: string | undefined }
       }
     | undefined
+
+  /** A steered line pending in the open turn (true while not started). */
+  const steerPending = (turn: NonNullable<typeof openTurn>): boolean =>
+    [...turn.steers.values()].some((line) => line.state !== 'started')
 
   const denyPendingPermissions = (): void => {
     for (const [id, pending] of pendingPermissions) {
@@ -623,6 +658,7 @@ export function createClaudeStreamClient(
     clearTimeout(turn.timer)
     const failure = new HeadlessTurnFailure(message, sessionId || undefined)
     turn.refuse(failure)
+    for (const line of turn.steers.values()) line.refuse(failure)
     turn.reject(failure)
   }
 
@@ -640,6 +676,14 @@ export function createClaudeStreamClient(
         sessionId || undefined,
       ),
     )
+    for (const line of turn.steers.values()) {
+      line.refuse(
+        new HeadlessTurnFailure(
+          'the Claude CLI never acknowledged the steered line',
+          sessionId || undefined,
+        ),
+      )
+    }
     // The CLI keeps the id the invocation named; a skipped line may end the
     // turn before the CLI has reported it.
     const harnessSessionId = sessionId || namedSessionId
@@ -665,10 +709,17 @@ export function createClaudeStreamClient(
    */
   function noteLineAck(
     uuid: string,
-    signal: 'queued' | 'started' | 'completed' | 'echo' | 'skip-echo',
+    signal: 'queued' | 'started' | 'completed' | 'cancelled' | 'echo' | 'skip-echo',
   ): void {
     const turn = openTurn
-    if (!turn || turn.settled || uuid.toLowerCase() !== turn.uuid) return
+    if (!turn || turn.settled) return
+    const id = uuid.toLowerCase()
+    const steered = turn.steers.get(id)
+    if (steered) {
+      noteSteerAck(turn, id, steered, signal)
+      return
+    }
+    if (id !== turn.uuid || signal === 'cancelled') return
     if (signal === 'completed' || signal === 'skip-echo') {
       if (turn.acceptance) return
       turn.accept({ uuid: turn.uuid, duplicate: true })
@@ -676,6 +727,60 @@ export function createClaudeStreamClient(
       return
     }
     turn.accept({ uuid: turn.uuid, duplicate: false })
+  }
+
+  /** Settle the open turn the way a `result` says. */
+  function settleFromResult(failure: string | undefined): void {
+    if (failure !== undefined) {
+      failOpenTurn(failure)
+      return
+    }
+    openTurn?.callbacks.emit({ kind: 'status', status: 'running' })
+    succeedOpenTurn()
+  }
+
+  /**
+   * THE CLI'S WORD ABOUT A STEERED LINE (POD-7707). `queued` accepts it;
+   * `started` or its recorded echo means the model is about to read it — and,
+   * when the turn was held open for it after a `result`, that the CLI's next
+   * turn has begun, so the reply so far is not this turn's answer any more.
+   * `completed` or the timestamp-less echo before any start is a line the
+   * session already held (skipped); `cancelled` before any start is a line
+   * the CLI dropped. Either way it no longer holds the turn open.
+   */
+  function noteSteerAck(
+    turn: NonNullable<typeof openTurn>,
+    id: string,
+    line: SteeredLine,
+    signal: 'queued' | 'started' | 'completed' | 'cancelled' | 'echo' | 'skip-echo',
+  ): void {
+    if (signal === 'queued') {
+      line.accept(false)
+      if (line.state === 'written') line.state = 'queued'
+      return
+    }
+    if (signal === 'started' || signal === 'echo') {
+      line.accept(false)
+      line.state = 'started'
+      if (turn.awaiting) {
+        turn.awaiting = undefined
+        turn.output = ''
+        turn.partial = ''
+        turn.textRecordUuid = ''
+      }
+      return
+    }
+    if (signal === 'cancelled' && line.state !== 'started') {
+      line.refuse(new HeadlessTurnFailure('the Claude CLI cancelled the steered line'))
+    } else {
+      line.accept(line.state === 'written')
+    }
+    turn.steers.delete(id)
+    if (turn.awaiting && !steerPending(turn)) {
+      const { failure } = turn.awaiting
+      turn.awaiting = undefined
+      settleFromResult(failure)
+    }
   }
 
   function writeLine(line: string): void {
@@ -894,7 +999,10 @@ export function createClaudeStreamClient(
       const state = lifecycle.state
       if (
         typeof lifecycle.command_uuid === 'string' &&
-        (state === 'queued' || state === 'started' || state === 'completed')
+        (state === 'queued' ||
+          state === 'started' ||
+          state === 'completed' ||
+          state === 'cancelled')
       ) {
         noteLineAck(lifecycle.command_uuid, state)
       }
@@ -977,7 +1085,7 @@ export function createClaudeStreamClient(
           echo.isReplay === true &&
           typeof echo.uuid === 'string' &&
           turn &&
-          echo.uuid.toLowerCase() === turn.uuid
+          (echo.uuid.toLowerCase() === turn.uuid || turn.steers.has(echo.uuid.toLowerCase()))
         ) {
           noteLineAck(echo.uuid, typeof echo.timestamp === 'string' ? 'echo' : 'skip-echo')
           return
@@ -1026,22 +1134,18 @@ export function createClaudeStreamClient(
         return
       }
       case 'result': {
+        if (!turn) return
         const result = msg as { subtype?: string; result?: unknown; errors?: unknown }
+        let failure: string | undefined
         if (result.subtype === 'success') {
-          if (turn) {
-            turn.output = typeof result.result === 'string' ? result.result : turn.partial
-            // A TIMED-OUT TURN IS NEVER A SUCCESS, however gracefully it ended:
-            // the wound-down stream reports `done` with whatever text it had,
-            // so without this a turn cut off at its deadline would arrive as
-            // the assistant's complete reply.
-            if (turn.timedOut) failOpenTurn('turn timed out')
-            else {
-              turn.callbacks.emit({ kind: 'status', status: 'running' })
-              succeedOpenTurn()
-            }
-          }
+          turn.output = typeof result.result === 'string' ? result.result : turn.partial
+          // A TIMED-OUT TURN IS NEVER A SUCCESS, however gracefully it ended:
+          // the wound-down stream reports `done` with whatever text it had,
+          // so without this a turn cut off at its deadline would arrive as
+          // the assistant's complete reply.
+          if (turn.timedOut) failure = 'turn timed out'
         } else {
-          const failure = turn?.timedOut
+          const text = turn.timedOut
             ? 'turn timed out'
             : formatClaudeSdkResultFailure({
                 subtype: result.subtype,
@@ -1053,16 +1157,25 @@ export function createClaudeStreamClient(
           // so the turn ends with what it had, like a stop between tool calls.
           // A recognised real failure riding on the same result still fails.
           if (
-            turn?.interruptRequested &&
+            turn.interruptRequested &&
             !turn.timedOut &&
             result.subtype === 'error_during_execution' &&
-            classifyClaudeSdkFailure(failure).errorClass === 'provider-error'
+            classifyClaudeSdkFailure(text).errorClass === 'provider-error'
           ) {
             turn.output = turn.partial
-            turn.callbacks.emit({ kind: 'status', status: 'running' })
-            succeedOpenTurn()
-          } else failOpenTurn(failure)
+          } else failure = text
         }
+        // A STEERED LINE THE CLI HAS NOT STARTED (POD-7707) runs as its next
+        // turn, right after this result — measured on 2.1.334 both for a line
+        // that came during the final reply and for one queued under a stop.
+        // So the turn stays open for it: settling here would call the session
+        // idle while the CLI works on, and leave that run with no turn.
+        if (steerPending(turn)) {
+          turn.awaiting = { failure }
+          turn.interruptRequested = false
+          return
+        }
+        settleFromResult(failure)
         return
       }
       default:
@@ -1239,6 +1352,7 @@ export function createClaudeStreamClient(
         settled: false,
         resolve,
         reject,
+        steers: new Map(),
       }
       if (spec.timeoutMs !== undefined) {
         turn.timer = setTimeout(() => {
@@ -1300,6 +1414,42 @@ export function createClaudeStreamClient(
         interrupt: () => {
           turn.interruptRequested = true
           sendInterrupt()
+        },
+        steer(steerPrompt, steerOptions) {
+          const id = steerOptions.userMessageUuid.toLowerCase()
+          if (
+            closed ||
+            turn.settled ||
+            openTurn !== turn ||
+            !turn.lineWritten ||
+            turn.acceptance === undefined ||
+            turn.acceptance.duplicate ||
+            id === turn.uuid ||
+            turn.steers.has(id)
+          ) {
+            return Promise.reject(
+              markNeverSent(new HeadlessTurnFailure('no open Claude turn to steer')),
+            )
+          }
+          return new Promise<ClaudeStreamTurnAcceptance>((resolveSteer, rejectSteer) => {
+            let acceptance: ClaudeStreamTurnAcceptance | undefined
+            turn.steers.set(id, {
+              state: 'written',
+              accept(duplicate) {
+                if (acceptance) return
+                acceptance = { uuid: id, duplicate }
+                resolveSteer(acceptance)
+              },
+              refuse(error) {
+                if (acceptance) return
+                acceptance = { uuid: id, duplicate: false }
+                // Written, so never a proven "no" (POD-4839).
+                rejectSteer(error)
+              },
+            })
+            steerOptions.onTypingStarted?.()
+            writeLine(userMessageLine(steerPrompt, id))
+          })
         },
         requestInterrupt: () => requestInterruptFor(randomUUID()),
         answerPermission,

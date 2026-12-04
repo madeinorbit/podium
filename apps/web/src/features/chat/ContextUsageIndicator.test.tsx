@@ -1,5 +1,6 @@
 import type { ContextDetailApi } from '@podium/client-graph/context-detail'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PanelVisible } from '@/app/panel-visible'
 import { modelCatalogFixture } from '@/test-support/model-catalog-mock'
@@ -11,24 +12,32 @@ import {
   detailFor,
   measured,
   quantity,
+  redesignRequest,
   sample,
 } from '../../../harness/context-usage-fixture'
 import { ContextUsageIndicator } from './ContextUsageIndicator'
 import { MailReply } from './mail-reply'
 import { SessionComposerControls } from './SessionComposerControls'
 
-const ports = vi.hoisted(() => ({ query: vi.fn(), configure: vi.fn() }))
+const ports = vi.hoisted(() => ({
+  query: vi.fn(),
+  configure: vi.fn(),
+  compact: vi.fn(),
+  pool: null as import('@podium/client-graph/pool').MobxPool | null,
+}))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
   useRequestClient: () => ({ sessions: { contextRead: { query: ports.query } } }),
-  useCommands: () => ({ sessions: { configure: ports.configure } }),
+  useCommands: () => ({ sessions: { configure: ports.configure, compact: ports.compact } }),
 }))
-vi.mock('@/app/store-worklist-pool', () => ({ useWorklistPool: () => null }))
+vi.mock('@/app/store-worklist-pool', () => ({ useWorklistPool: () => ports.pool }))
 vi.mock('./use-chat-context', () => ({ useChatMentions: () => [] }))
 
 let fixture: ReturnType<typeof createContextFixture>
 beforeEach(() => {
   fixture = createContextFixture()
+  ports.pool = null
+  ports.compact.mockReset().mockResolvedValue('synthetic-compact-effect')
   ports.query
     .mockReset()
     .mockImplementation(
@@ -57,7 +66,9 @@ async function open() {
   return await screen.findByTestId('context-usage-panel')
 }
 const rowText = (panel: HTMLElement, label: string) =>
-  within(panel).getByText(label, { selector: 'dt' }).parentElement?.textContent
+  Array.from(panel.querySelectorAll('dt')).find(
+    (term) => (term.getAttribute('aria-label') ?? term.textContent) === label,
+  )?.parentElement?.textContent
 const close = () => fireEvent.click(screen.getByRole('button', { name: 'Close context usage' }))
 function requestSignal(index: number): AbortSignal {
   const signal = ports.query.mock.calls[index]?.[1]?.signal
@@ -80,12 +91,12 @@ describe('normalized context measurements', () => {
       '42,750 (estimated)',
       '200,000 (reported)',
       '157,250 (estimated)',
-      '21.375% (estimated)',
+      '21% (estimated)',
       true,
     ],
     ['zero', '0 (reported)', '200,000 (reported)', '200,000 (reported)', '0% (reported)', true],
     ['over', '250,000 (reported)', '200,000 (reported)', '0 (reported)', '125% (reported)', true],
-    ['percentOnly', 'Unknown', 'Unknown', 'Unknown', '13.25% (reported)', false],
+    ['percentOnly', 'Unknown', 'Unknown', 'Unknown', '13% (reported)', false],
     ['countOnly', '13,000 (estimated)', 'Unknown', 'Unknown', 'Unknown', false],
     ['countCapacity', '647 (estimated)', '200,000 (reported)', 'Unknown', 'Unknown', false],
     ['remainingOnly', 'Unknown', 'Unknown', '500 (reported)', 'Unknown', false],
@@ -100,7 +111,7 @@ describe('normalized context measurements', () => {
       true,
     ],
     ['unsupported', 'Unknown', 'Unknown', 'Unknown', 'Unknown', false],
-  ] as const)('%s preserves quantities and precision without reconstruction', async (state, used, capacity, remaining, percent, determinate) => {
+  ] as const)('%s preserves native quantities while rounding displayed percentages', async (state, used, capacity, remaining, percent, determinate) => {
     fixture.publish(contextStates[state])
     render(<ContextUsageIndicator session={fixture.session} />)
     const panel = await open()
@@ -111,6 +122,11 @@ describe('normalized context measurements', () => {
     expect(screen.getByTestId('context-usage').getAttribute('data-determinate')).toBe(
       String(determinate),
     )
+    expect(screen.getByTestId('context-usage').textContent).toBe(
+      percent === 'Unknown' ? '—' : percent.split(' ')[0],
+    )
+    if (state === 'zero')
+      expect(screen.getByTestId('context-usage').querySelector('[pathLength]')).toBeNull()
     if (state === 'over') {
       expect(within(panel).getByText('Over capacity')).toBeTruthy()
       expect(
@@ -120,6 +136,82 @@ describe('normalized context measurements', () => {
           ?.getAttribute('stroke-dasharray'),
       ).toBe('100 100')
     }
+  })
+
+  it('rounds the mini donut, hero and policy percentages without changing the native sample', async () => {
+    fixture.publish({
+      ...contextStates.redesign,
+      compaction: { source: 'Synthetic policy', thresholdPercent: quantity(89.75) },
+    })
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    await waitFor(() => expect(panel.textContent).toContain('Last request'))
+    const trigger = screen.getByTestId('context-usage')
+    expect(trigger.textContent).toBe('55%')
+    expect(trigger.getAttribute('aria-label')).toContain('55% (estimated)')
+    expect(trigger.getAttribute('aria-label')).not.toContain('55.223')
+    expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
+    expect(rowText(panel, 'Used tokens')).toContain('262,313 (estimated)')
+    expect(rowText(panel, 'Available context')).toContain('475,000 (reported)')
+    expect(rowText(panel, 'Remaining tokens')).toContain('212,687 (estimated)')
+    expect(rowText(panel, 'Threshold usage')).toContain('90% (reported)')
+    expect(fixture.session.contextPercent).toBe(55.223789473684214)
+    expect(
+      fixture.session.context?.status === 'available' &&
+        fixture.session.context.compaction?.thresholdPercent?.value,
+    ).toBe(89.75)
+    expect(ports.query).toHaveBeenCalledTimes(1)
+  })
+
+  it('visibly qualifies occupancy when its accuracy differs from the percentage', async () => {
+    fixture.publish({
+      ...measured,
+      occupancy: { ...measured.occupancy, usedTokens: quantity(84_000, 'estimated') },
+    })
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const used = within(panel).getByText('Used tokens', { selector: 'dt' }).parentElement
+    if (!used) throw new Error('Missing used token row')
+    expect(within(used).getByText('(estimated)').className).not.toContain('sr-only')
+    expect(rowText(panel, 'Usage')).toContain('42% (reported)')
+    expect(rowText(panel, 'Used tokens')).toContain('84,000 (estimated)')
+  })
+
+  it('groups shared request accuracy while retaining inclusive subsets and measured zero', async () => {
+    fixture.publish(contextStates.redesign)
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const request = await within(panel).findByRole('group', { name: 'Last-request accounting' })
+    expect(within(request).getByText('reported', { selector: 'summary span span' })).toBeTruthy()
+    expect(rowText(request, 'Input (inclusive)')).toContain('262,274 (reported)')
+    expect(rowText(request, 'Cache read (input subset)')).toContain('262,144 (reported)')
+    expect(rowText(request, 'Cache write (input subset)')).toContain('0 (reported)')
+    expect(rowText(request, 'Output (inclusive)')).toContain('39 (reported)')
+    expect(rowText(request, 'Reasoning (output subset)')).toContain('0 (reported)')
+    expect(request.textContent).toContain('Cache is included in input; reasoning in output.')
+    expect(panel.textContent).not.toContain('Request model:')
+    expect(panel.textContent).not.toContain('Semantic composition unavailable')
+  })
+
+  it('keeps mixed request accuracy visible and a different request model separate', async () => {
+    ports.query.mockResolvedValue({
+      intent: 'breakdown',
+      result: {
+        ...detailFor(measured, true),
+        lastRequest: {
+          ...redesignRequest,
+          output: quantity(39, 'estimated'),
+          model: { modelId: 'different-request-model' },
+        },
+      },
+    })
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const request = await within(panel).findByRole('group', { name: 'Last-request accounting' })
+    expect(rowText(request, 'Input (inclusive)')).toContain('262,274 (reported)')
+    expect(rowText(request, 'Output (inclusive)')).toContain('39 (estimated)')
+    expect(request.querySelector('dd .sr-only')).toBeNull()
+    expect(request.textContent).toContain('Request model: different-request-model')
   })
 
   it('keeps legacy percent and unknown telemetry honest', async () => {
@@ -174,8 +266,8 @@ describe('normalized context measurements', () => {
     })
     render(<ContextUsageIndicator session={fixture.session} />)
     const panel = await open()
-    await waitFor(() => expect(panel.textContent).toContain('Last-request accounting'))
-    expect(panel.textContent).toContain('Semantic composition unavailable')
+    await waitFor(() => expect(panel.textContent).toContain('Last request'))
+    expect(panel.textContent).not.toContain('Semantic composition unavailable')
     expect(rowText(panel, 'Input (inclusive)')).toContain('Unknown')
     expect(rowText(panel, 'Output (inclusive)')).toContain('Unknown')
     expect(rowText(panel, 'Reasoning (output subset)')).toContain('0 (reported)')
@@ -208,7 +300,7 @@ describe('normalized context measurements', () => {
     )
     expect(rowText(panel, 'Used tokens')).toContain('Unknown')
     expect(rowText(panel, 'Available context')).toContain('Unknown')
-    expect(rowText(panel, 'Usage')).toContain('13.25% (reported)')
+    expect(rowText(panel, 'Usage')).toContain('13% (reported)')
     expect(fixture.session.contextOccupancy?.usedTokens).toBeUndefined()
     expect(fixture.session.contextCapacity).toBeUndefined()
   })
@@ -250,6 +342,139 @@ describe('normalized context measurements', () => {
           : 'Attribution coverage unknown · List truncated',
       ),
     )
+  })
+})
+
+describe('context compaction', () => {
+  function compactable() {
+    fixture.pool.dispose()
+    fixture = createContextFixture('redesign', false, false, true)
+  }
+  function effect(status: 'succeeded' | 'failed', error?: { code: string; message: string }) {
+    fixture.pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'effect',
+          id: 'synthetic-compact-effect',
+          value: {
+            id: 'synthetic-compact-effect',
+            kind: 'session.compact',
+            target: { kind: 'session', id: fixture.session.sessionId },
+            input: {},
+            cancelRequested: false,
+            effect: { status, error, attempts: 1 },
+            createdBy: 'synthetic-operator',
+            createdAt: sample.at,
+            updatedAt: sample.at,
+            revision: 1,
+          } as never,
+        },
+      ],
+    })
+  }
+
+  it('omits the action when the bound driver does not offer compaction', async () => {
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    expect(within(panel).queryByTestId('context-compact-footer')).toBeNull()
+    expect(ports.compact).not.toHaveBeenCalled()
+  })
+
+  it('offers compaction in the footer and submits only the deliberate request', async () => {
+    compactable()
+    ports.compact.mockImplementation(() => new Promise(() => {}))
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    await waitFor(() => expect(ports.query).toHaveBeenCalledTimes(1))
+    const footer = within(panel).getByRole('region', { name: 'Context actions' })
+    expect(panel.lastElementChild).toBe(footer)
+    const button = within(footer).getByRole('button', { name: 'Compact context' })
+    expect(button.getAttribute('type')).toBe('button')
+    expect(ports.compact).not.toHaveBeenCalled()
+    fireEvent.click(button)
+    expect(ports.compact).toHaveBeenCalledExactlyOnceWith(fixture.session.sessionId)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    expect(button.hasAttribute('disabled')).toBe(true)
+    expect(footer.textContent).toContain('Waiting for the agent to confirm.')
+    fireEvent.click(button)
+    expect(ports.compact).toHaveBeenCalledTimes(1)
+    expect(ports.query).toHaveBeenCalledTimes(1)
+    expect(rowText(panel, 'Used tokens')).toContain('262,313')
+  })
+
+  it('explains why a busy turn must finish and reacts when it ends', async () => {
+    compactable()
+    fixture.setBusy(true)
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const button = within(panel).getByRole('button', { name: 'Compact context' })
+    expect(button.hasAttribute('disabled')).toBe(true)
+    expect(panel.textContent).toContain('Available after this turn finishes.')
+    fireEvent.click(button)
+    expect(ports.compact).not.toHaveBeenCalled()
+    act(() => fixture.setBusy(false))
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(panel.textContent).toContain('Summarize this conversation to free up space.')
+    expect(ports.compact).not.toHaveBeenCalled()
+  })
+
+  it('keeps command availability independent of a missing context sample', async () => {
+    compactable()
+    fixture.publish(contextStates.pending)
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    expect(
+      within(panel).getByRole('button', { name: 'Compact context' }).hasAttribute('disabled'),
+    ).toBe(false)
+    expect(rowText(panel, 'Usage')).toContain('Unknown')
+    expect(ports.compact).not.toHaveBeenCalled()
+  })
+
+  it('reports a failed request and keeps the original reading', async () => {
+    compactable()
+    const failed = vi.spyOn(toast, 'error').mockReturnValue('synthetic-toast')
+    ports.compact.mockRejectedValue(new Error('Synthetic connection refused'))
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const button = within(panel).getByRole('button', { name: 'Compact context' })
+    fireEvent.click(button)
+    await waitFor(() =>
+      expect(failed).toHaveBeenCalledWith('Compaction failed — Synthetic connection refused'),
+    )
+    expect(button.hasAttribute('disabled')).toBe(false)
+    expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
+  })
+
+  it('waits for the existing effect record and presents a driver refusal', async () => {
+    compactable()
+    ports.pool = fixture.pool
+    const failed = vi.spyOn(toast, 'error').mockReturnValue('synthetic-toast')
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    const button = within(panel).getByRole('button', { name: 'Compact context' })
+    fireEvent.click(button)
+    expect(button.getAttribute('aria-busy')).toBe('true')
+    act(() => effect('failed', { code: 'busy', message: 'Synthetic busy refusal' }))
+    await waitFor(() =>
+      expect(failed).toHaveBeenCalledWith(
+        'Compaction failed — the agent is working; try again when its turn ends',
+      ),
+    )
+    expect(button.hasAttribute('disabled')).toBe(false)
+  })
+
+  it('reports driver acceptance without fabricating a lower measurement', async () => {
+    compactable()
+    ports.pool = fixture.pool
+    const accepted = vi.spyOn(toast, 'success').mockReturnValue('synthetic-toast')
+    render(<ContextUsageIndicator session={fixture.session} />)
+    const panel = await open()
+    fireEvent.click(within(panel).getByRole('button', { name: 'Compact context' }))
+    act(() => effect('succeeded'))
+    await waitFor(() => expect(accepted).toHaveBeenCalledWith('Compacting the context'))
+    expect(rowText(panel, 'Usage')).toContain('55% (estimated)')
+    expect(fixture.session.contextPercent).toBe(55.223789473684214)
   })
 })
 

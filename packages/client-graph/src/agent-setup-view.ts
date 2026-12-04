@@ -87,6 +87,16 @@ export interface AgentSetupOptions {
   readonly origin: AgentSetupOrigin
   /** The harness the opener asked about; the panel hands it back once ready. */
   readonly focus?: BuiltinHarnessKind
+  /** How a sign-in terminal ended. Without it the panel cannot tell, and the
+   *  sign-in dialog keeps showing the terminal. */
+  readonly sessions?: AgentSetupSessions
+}
+
+/** What the panel reads about its sign-in terminal's session. */
+export interface AgentSetupSessions {
+  /** The session's process has ended, with its exit code when one was recorded;
+   *  undefined while it runs or before the session is known. */
+  ended(id: SessionId): { readonly exitCode: number | undefined } | undefined
 }
 
 // ---------------------------------------------------------------------------
@@ -452,6 +462,19 @@ export interface AgentSignInChoice {
   readonly available: boolean
 }
 
+/** How a sign-in terminal ended: what the dialog shows in its place. */
+export interface AgentLoginEnding {
+  /** `signed-in`: the machine reports the login. `finished`: the command finished on a
+   *  harness Podium cannot read the login of. `checking`: finished, the machine's fresh
+   *  report has not shown the login yet. `failed`: the command stopped without finishing. */
+  readonly kind: 'signed-in' | 'finished' | 'checking' | 'failed'
+  readonly title: string
+  readonly detail: string
+}
+
+/** The exit code of a process stopped by Ctrl-C (128 + SIGINT). */
+const INTERRUPTED = 130
+
 /** How one harness signs in: the machine's report plus the person's choice in this opening. */
 export class AgentSignIn {
   @observable accessor later = false
@@ -503,7 +526,9 @@ export class AgentSignIn {
     if (this.savedCredentialId !== undefined) return 'saved-credential'
     if (this.reported === 'unknown') return 'unknown'
     if (this.opening) return 'opening'
-    if (this.loginSessionId) return 'signing-in'
+    // A sign-in terminal that stopped without signing in leaves the harness signed out.
+    if (this.loginSessionId)
+      return this.loginEnding?.kind === 'failed' ? 'signed-out' : 'signing-in'
     if (this.later) return 'later'
     return 'signed-out'
   }
@@ -519,7 +544,9 @@ export class AgentSignIn {
       case 'opening':
         return 'Opening sign-in…'
       case 'signing-in':
-        return 'Finish signing in in the terminal'
+        return this.loginEnding?.kind === 'checking'
+          ? 'Checking the sign-in…'
+          : 'Finish signing in in the terminal'
       case 'later':
         return 'Sessions ask you to sign in when they start'
       default:
@@ -575,6 +602,61 @@ export class AgentSignIn {
       runInAction(() => {
         if (sequence === this.sequence) this.opening = false
       })
+    }
+  }
+
+  /**
+   * How the sign-in terminal ended, once its process has (POD-7814). The login
+   * command runs as the terminal's only process, so a finished sign-in ends the
+   * terminal: this replaces the dead terminal with what happened. The exit code
+   * says whether the command finished; the machine's report says whether the
+   * harness is signed in (the server asks the machine for a fresh report when the
+   * command exits cleanly). Undefined while the terminal runs.
+   */
+  @lazy({ equals: compareShallowObject }) get loginEnding(): AgentLoginEnding | undefined {
+    const id = this.loginSessionId
+    if (!id) return undefined
+    const ended = this.view.sessions?.ended(id)
+    if (!ended) return undefined
+    const label = this.item.label
+    const machine = this.view.machineName
+    const code = ended.exitCode
+    if (code !== undefined && code !== 0) {
+      const still =
+        this.reported === 'in'
+          ? ` ${label} is still signed in${this.account ? ` as ${this.account}` : ''}.`
+          : ''
+      return {
+        kind: 'failed',
+        title: code === INTERRUPTED ? 'Sign-in was cancelled' : 'Sign-in didn’t finish',
+        detail:
+          (code === -1
+            ? `${label}’s sign-in couldn’t start on ${machine}.`
+            : code === INTERRUPTED
+              ? `${label}’s sign-in stopped before it finished.`
+              : `${label}’s sign-in stopped with exit code ${code}.`) + still,
+      }
+    }
+    if (this.reported === 'in') {
+      return {
+        kind: 'signed-in',
+        title: `${label} is signed in`,
+        detail: this.account
+          ? `Signed in as ${this.account} on ${machine}.`
+          : `${label} is ready to start sessions on ${machine}.`,
+      }
+    }
+    if (this.reported === 'unknown') {
+      return {
+        kind: 'finished',
+        title: 'Sign-in finished',
+        detail: `Podium can’t see ${label}’s sign-in on ${machine}; the first session asks again if it didn’t take.`,
+      }
+    }
+    return {
+      kind: 'checking',
+      title: 'Checking the sign-in…',
+      detail: `The sign-in finished. Waiting for ${machine} to report ${label} as signed in.`,
     }
   }
 
@@ -869,6 +951,7 @@ export class AgentSetupView {
   readonly client: AgentSetupOptions['client']
   readonly preferences: AgentSetupPreferences
   readonly origin: AgentSetupOrigin
+  readonly sessions: AgentSetupSessions | undefined
   /**
    * The harness the opener gets back from "Start <harness>". A menu may name one when it
    * opens the panel; "Set up agents…" names none, so the first harness the person
@@ -887,6 +970,7 @@ export class AgentSetupView {
     this.client = options.client
     this.preferences = options.preferences
     this.origin = options.origin
+    this.sessions = options.sessions
     this.focus = options.focus
     // A menu asked about this harness: tick it, so one press installs it. Nothing runs yet.
     const focused = this.focusItem

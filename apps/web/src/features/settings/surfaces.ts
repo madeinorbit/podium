@@ -5,8 +5,16 @@ import type { SettingsPage } from '@podium/client-core/ui-state'
 export const SETTINGS_SURFACES = ['personal', 'workspace'] as const
 export type SettingsSurface = (typeof SETTINGS_SURFACES)[number]
 export const TAB_PATHS = {
-  agents: ['roles.coding', 'autoContinue.enabled', 'roles.superagent', 'roles.background'],
+  agents: [
+    'roles.coding',
+    'autoContinue.enabled',
+    'roles.superagent',
+    'roles.background',
+    'concertmaster.activityLabels',
+  ],
   credentials: ['credentialDefaults'],
+  // The memory switch and the section's budget (POD-7748), beside the facts and the preview.
+  memory: ['memory'],
   notifications: [
     'notifications.web',
     'notifications.ntfyTopic',
@@ -42,6 +50,7 @@ export const TAB_PATHS = {
 export const TAB_SURFACE = {
   agents: 'personal',
   credentials: 'personal',
+  memory: 'personal',
   notifications: 'personal',
   appearance: 'personal',
   account: 'personal',
@@ -60,6 +69,7 @@ export const TAB_SURFACE = {
 export const PAGE_SETTINGS_TIER = {
   agents: 'personal-preference',
   credentials: 'personal-preference',
+  memory: 'personal-preference',
   notifications: 'personal-preference',
   appearance: 'personal-preference',
   account: 'personal-preference',
@@ -87,6 +97,8 @@ export const NOT_ON_THIS_SCREEN: Readonly<Record<string, string>> = {
     'Changed by the admin-only Require sign-in control on Access through the instance login command.',
   'deployment.connectEnabled':
     'No control ships for it. It is imported from config.json’s connect.enabled (settings-config-import.ts) or set by the deployment.',
+  timeZone:
+    'Recorded by the web client from the browser’s own time zone (POD-7719), so a Concertmaster can name times in it; nobody types it.',
   'steward.enabled':
     'No control ships for it. The steward is toggled by configuration, and adding a switch is a product decision rather than a classification one.',
 }

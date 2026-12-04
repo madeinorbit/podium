@@ -7,7 +7,11 @@
  * The queued commands are `outbox-commands.ts`.
  */
 
-import { CONCERTMASTER_SYNC_COMMANDS, NOTICE_SYNC_COMMANDS } from '@podium/commands'
+import {
+  CONCERTMASTER_SYNC_COMMANDS,
+  MEMORY_SYNC_COMMANDS,
+  NOTICE_SYNC_COMMANDS,
+} from '@podium/commands'
 import { APPROVAL_REQUEST_COMMAND, registerApprovalRequest } from '../approvals/request-sync-write'
 import { AUTOMATION_SYNC_FAMILY } from '../automations/sync-write'
 import { registerConcertmasterCommands } from '../concertmaster/sync-write'
@@ -20,6 +24,7 @@ import {
   registerMailAwaitObserved,
 } from '../messages/sync-write'
 import { registerNoticeCommands } from '../notices/sync-write'
+import { registerPersonMemoryCommands } from '../person-memory/sync-write'
 import { OFFER_SYNC_COMMANDS, registerOfferCommands } from '../sessions/offer-sync-write'
 import { registerSessionFamilyCommands } from '../sessions/sync-write'
 import { registerSessionTitle, SESSION_TITLE_COMMAND } from '../sessions/title-sync-write'
@@ -74,6 +79,8 @@ export const FAMILY_COMMAND_NAMES = [
   ...NOTICE_SYNC_COMMANDS,
   // A Concertmaster's curated conversation: its agent's, and its person's (POD-7211).
   ...CONCERTMASTER_SYNC_COMMANDS,
+  // Person memory: an agent's `podium memory` writes, and its person's Undo (POD-7746).
+  ...MEMORY_SYNC_COMMANDS,
 ] as const
 
 /** What the families need beyond the shared deps. */
@@ -96,4 +103,5 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerFleetCommands(registry, { ...deps.fleet, modules: deps.modules, roleOf: deps.roleOf })
   registerNoticeCommands(registry, { notices: () => deps.modules().notices })
   registerConcertmasterCommands(registry, deps)
+  registerPersonMemoryCommands(registry, deps)
 }

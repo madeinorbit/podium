@@ -52,6 +52,7 @@ const kindsByTable: Record<string, readonly string[]> = {
   superagent_threads: ['superagentThread'],
   notices: ['inboxNotice'],
   concertmaster_entries: ['concertmasterEntry'],
+  memory_facts: ['memoryFact'],
   effects: ['effect'],
   automations: ['automation'],
   automation_runs: ['automationRun'],

@@ -24,6 +24,7 @@ import type {
   IssuePanelTodoWire,
   IssueProjection,
   LayoutWire,
+  MemoryFactWire,
   NoticeWire,
   PersonalPreferences,
   PinKind,
@@ -44,6 +45,7 @@ import {
   contextUsagePercentOf,
   type DriverContextWire,
   driverContextFor,
+  retentionAt,
 } from '@podium/model/browser'
 import {
   type FeatureId,
@@ -52,6 +54,7 @@ import {
   resolveFeatureStates,
 } from '@podium/protocol'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
+import { featureEnabled } from './instance-preferences'
 import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
@@ -125,7 +128,7 @@ import type {
 /** One shared object per server record. Schema fields and relations are installed
  * once; derived entity facts use @lazy. Views own their per-record companions. */
 
-import { lazy } from '@podium/mobx-helpers'
+import { lazy, now } from '@podium/mobx-helpers'
 import { action, compareShallow, compareStructural, observable, runInAction } from 'mobx'
 import type { IssueStub, PoolCollections } from './collections'
 import type { Residence } from './pool'
@@ -1404,10 +1407,35 @@ export class SessionModel extends EntityModel {
     'machineId',
     'status',
     'messageDraft',
+    'concertmasterAskedAt',
+    'concertmasterAskCount',
   ])
 
   constructor(id: string, host: ModelHost) {
     super('session', id, host)
+  }
+
+  /**
+   * When this Concertmaster's oldest open ask was opened (POD-7536), and only
+   * while the `concertmaster` feature is on: the attention rules read it as
+   * the session waiting for its person, so with the feature off an ask nobody
+   * can see raises nothing.
+   */
+  @lazy get concertmasterAskedAt(): string | undefined {
+    const at = this.storedField('concertmasterAskedAt')
+    if (typeof at !== 'string' || at === '') return undefined
+    return featureEnabled(this.host, 'concertmaster') ? at : undefined
+  }
+
+  /**
+   * How many of this Concertmaster's asks are open (POD-7705), under the same
+   * feature gate as {@link concertmasterAskedAt}: 0 with the feature off or
+   * no ask open. Its sidebar row counts them ("2 things need you").
+   */
+  @lazy get concertmasterAskCount(): number {
+    const count = this.storedField('concertmasterAskCount')
+    if (typeof count !== 'number' || count <= 0) return 0
+    return featureEnabled(this.host, 'concertmaster') ? count : 0
   }
 
   /** A failed launch on the person's too-old binary can explicitly install Podium's side. */
@@ -1741,6 +1769,17 @@ export class SessionModel extends EntityModel {
   @lazy({ equals: compareStructural }) get geometry(): SessionView['geometry'] {
     return lastValue(this.liveReadings?.sessionTerminalStateOf(this.id))?.geometry
   }
+  /**
+   * A Concertmaster's activity label for the call in flight (POD-7528), and the
+   * call it names; undefined until one arrives. Read only by the murmur, so the
+   * server's labeller runs only while a Concertmaster chat is on screen.
+   */
+  @lazy({ equals: compareStructural }) get murmurLabel():
+    | { readonly callId: string; readonly label: string }
+    | undefined {
+    if (this.status !== 'live' && this.status !== 'starting') return undefined
+    return lastValue(this.liveReadings?.sessionMurmurLabelOf(this.id)) ?? undefined
+  }
 
   // Stored fields
   @lazy private get residentRow(): StoredRow | typeof LOADING | undefined {
@@ -1876,7 +1915,8 @@ export class SessionModel extends EntityModel {
   get waitingTimer(): NonNullable<SidebarSessionFacts['waitingOpen']> {
     return {
       stateSince: this.stateSinceMs,
-      sinceMs: Date.parse(this.offer?.createdAt ?? '') || this.stateSinceMs,
+      sinceMs:
+        Date.parse(this.concertmasterAskedAt ?? this.offer?.createdAt ?? '') || this.stateSinceMs,
     }
   }
 
@@ -2303,6 +2343,55 @@ export class ConcertmasterEntryModel extends EntityModel {
 }
 export interface ConcertmasterEntryModel extends Readonly<ConcertmasterEntryWire> {}
 
+/** The fading state moves slowly: the shared clock at hour precision is enough (design §9.2). */
+const MEMORY_CLOCK_MS = 3_600_000
+
+/** Where a fact sits on the Memory screen's tabs (design §10). */
+export type MemoryShelf = 'profile' | 'log' | 'notes' | 'faded' | 'history'
+
+/**
+ * ONE FACT OF MY PERSON MEMORY (POD-7745, person memory design §9.2): held
+ * while the Memory screen or a chat receipt reads it. Its retention and fading
+ * state are `@lazy` fields on the shared clock at hour precision, never
+ * `Date.now()` (POD-7748).
+ */
+export class MemoryFactModel extends EntityModel {
+  constructor(id: string, host: ModelHost) {
+    super('memoryFact', id, host)
+  }
+  /** History: a correction replaced it, and agents no longer see it. */
+  @lazy get isHistory(): boolean {
+    return this.replacedBy !== undefined
+  }
+  /** The shared memory (`user`) or one bot's own (`agent:<bot>`): the screen's scope key. */
+  @lazy get scopeKey(): string {
+    return this.scope === 'agent' ? `agent:${this.botId ?? ''}` : this.scope
+  }
+
+  // Fading (design §6.1)
+  /** Retention now, 0..1: 1 just after a write, 1/2 one half-life later; 1 for a profile fact. */
+  @lazy get retention(): number {
+    return retentionAt(now(MEMORY_CLOCK_MS), this.reinforcedAtMs, this.halfLifeMs ?? null)
+  }
+  /** Faded: out of the prompt (a log entry is still found by recall until it is deleted). */
+  @lazy get faded(): boolean {
+    return this.fadesAtMs !== undefined && this.fadesAtMs <= now(MEMORY_CLOCK_MS)
+  }
+  /** How long until it fades, in ms (at least 0); `null` for a fact that never fades. */
+  @lazy get fadesInMs(): number | null {
+    if (this.fadesAtMs === undefined) return null
+    return Math.max(0, this.fadesAtMs - now(MEMORY_CLOCK_MS))
+  }
+  /** The Memory screen's tab this fact sits on. */
+  @lazy get shelf(): MemoryShelf {
+    if (this.isHistory) return 'history'
+    if (this.tier === 'profile') return 'profile'
+    if (this.faded) return 'faded'
+    return this.tier === 'note' ? 'notes' : 'log'
+  }
+}
+export interface MemoryFactModel extends Readonly<MemoryFactWire> {}
+
 /**
  * THE INSTANCE SETTINGS (POD-6677): one synced record for the whole instance,
  * every member's, resolved with defaults by the row source from its flat leaf
@@ -2445,6 +2534,7 @@ export type ModelOf = {
   superagentThread: SuperagentThreadModel
   inboxNotice: InboxNoticeModel
   concertmasterEntry: ConcertmasterEntryModel
+  memoryFact: MemoryFactModel
   agentProfile: AgentProfileModel
   workflow: WorkflowModel
   workflowRevision: WorkflowRevisionModel
@@ -2480,6 +2570,7 @@ export const MODEL_CLASSES: Readonly<Partial<Record<EntityName, ModelClass>>> = 
   superagentThread: SuperagentThreadModel,
   inboxNotice: InboxNoticeModel,
   concertmasterEntry: ConcertmasterEntryModel,
+  memoryFact: MemoryFactModel,
   instancePreferences: InstancePreferencesModel,
 }
 
