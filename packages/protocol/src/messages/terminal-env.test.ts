@@ -34,6 +34,31 @@ it('carries no first prompt and no instructions (POD-7758): a run command brings
   expect(parsed).not.toHaveProperty('instructions')
 })
 
+it('carries no tool mounts (POD-7776): only the start material brings them', () => {
+  const mount = {
+    name: 'test-tools',
+    url: 'http://127.0.0.1:4100/mcp',
+    headers: { 'x-podium-mcp-session': 'canary' },
+  }
+  expect(SpawnMessage.parse({ ...base, toolMounts: [mount] })).not.toHaveProperty('toolMounts')
+  const material = SessionStartMaterialMessage.parse({
+    type: 'sessionStartMaterial',
+    requestId: 'r1',
+    ok: true,
+    toolMounts: [mount],
+  })
+  expect(material.toolMounts).toEqual([mount])
+  // A mount whose name is not one is refused, not passed on.
+  expect(
+    SessionStartMaterialMessage.safeParse({
+      type: 'sessionStartMaterial',
+      requestId: 'r1',
+      ok: true,
+      toolMounts: [{ ...mount, name: 'Not A Name' }],
+    }).success,
+  ).toBe(false)
+})
+
 it('the start material refuses blank instruction sources or content', () => {
   const material = { type: 'sessionStartMaterial' as const, requestId: 'r1', ok: true }
   expect(

@@ -405,6 +405,25 @@ export const AgentInstruction = z.object({
   content: z.string().min(1),
 })
 export type AgentInstruction = z.infer<typeof AgentInstruction>
+/**
+ * ONE TOOL MOUNT (POD-7776): an MCP server a session's agent is started with. Contributed by a
+ * server-side tool mount provider, delivered with the start material beside the instructions,
+ * rendered by the harness adapter. HTTP only. The headers can hold a secret (the session tool
+ * token), so every frame that carries a mount is one that is never logged
+ * (`ACCESS_CARRYING_CONTROL_TYPES`), and a mount is never written into a machine command body
+ * or a daemon table.
+ */
+export const ToolMount = z.object({
+  /** The MCP server's name in the agent: lower-case letters, digits and dashes. */
+  name: z
+    .string()
+    .min(1)
+    .max(64)
+    .regex(/^[a-z0-9][a-z0-9-]*$/),
+  url: z.string().url().max(4096),
+  headers: z.record(z.string().min(1).max(256), z.string().max(4096)),
+})
+export type ToolMount = z.infer<typeof ToolMount>
 /** Server-authored identity input for SPAWN. It is derived from the
  * authenticated transport principal; no command payload has this shape. */
 export const SessionBindingSpawnPrincipal = z.discriminatedUnion('kind', [

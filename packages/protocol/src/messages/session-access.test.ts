@@ -124,6 +124,20 @@ describe('messages that carry access', () => {
     expect(carriesSecret('not-a-type')).toBe(false)
   })
 
+  it('every control type whose shape carries tool mounts is never logged (POD-7776)', () => {
+    const withMounts = controlArms()
+      .filter((arm) => arm.keys.includes('toolMounts'))
+      .map((arm) => arm.type)
+      .sort()
+    // Only the start material answer carries them: every start, the first included, is a
+    // session.run command whose process start the daemon asks the server for (POD-7758).
+    expect(withMounts).toEqual(['sessionStartMaterial'])
+    for (const type of withMounts) {
+      expect(ACCESS_CARRYING_CONTROL_TYPES.has(type as never)).toBe(true)
+      expect(carriesSecret(type)).toBe(true)
+    }
+  })
+
   it('the daemon frames never logged are exactly those whose shape has a secret key', () => {
     const withSecret = daemonArms()
       .filter((arm) => arm.keys.some((key) => SECRET_KEYS.includes(key)))

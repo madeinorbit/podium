@@ -51,6 +51,7 @@ import {
   SessionBindingAdoptLaunchInstruction,
   SessionBindingSpawnInstruction,
   SpawnMessage,
+  ToolMount,
 } from './terminal'
 
 /** Why a run was asked for: the session's end handler acts on it. */
@@ -303,5 +304,7 @@ export const SessionStartMaterialMessage = z.object({
   reason: z.string().max(2000).optional(),
   access: AccessField.optional(),
   instructions: z.array(AgentInstruction).optional(),
+  /** The session's tool mounts for this process start (POD-7776); headers can hold a secret. */
+  toolMounts: z.array(ToolMount).max(16).optional(),
 })
 export type SessionStartMaterialMessage = z.infer<typeof SessionStartMaterialMessage>
