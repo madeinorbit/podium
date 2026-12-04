@@ -9,7 +9,7 @@ import {
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { retainReplicaEntity } from '@podium/client-core/replica'
 import { browserFollowAdopt, followHub } from '@podium/client-core/server-follow'
-import { SocketHub } from '@podium/client-core/socket-transport'
+import { FeedSocket, feedSocketUrl, SocketHub } from '@podium/client-core/socket-transport'
 import { asUserId } from '@podium/model'
 import { type IdbFactoryLike, IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { openMobileReplica } from '../../apps/mobile/src/client/MobileClientProvider'
@@ -89,10 +89,22 @@ const stopRows = replica.subscribeRows('issueProjections', () => {
   render()
 })
 const login = { credentials: cookieCredentials, httpOrigin: location.origin, bearer: () => null }
+const clientUrl = `${location.origin.replace('http', 'ws')}/client?tab=${tab}`
+const makeSocket = app === 'web' ? createSocketLogin(login) : makePlatformSocketLogin(login)
+// Two sockets, as the app opens them (POD-7768): saved data on `/feed`, the rest on `/client`.
 const hub = new SocketHub({
-  url: `${location.origin.replace('http', 'ws')}/client?tab=${tab}`,
-  feed: assembly.feed,
-  makeSocket: app === 'web' ? createSocketLogin(login) : makePlatformSocketLogin(login),
+  url: clientUrl,
+  feedSubscription: true,
+  onAccessMoved: (listener) => assembly.feed.onAccessMoved?.(listener),
+  makeSocket,
+  companion: (reports) =>
+    new FeedSocket({
+      url: feedSocketUrl(clientUrl),
+      sink: assembly.feed,
+      makeSocket,
+      onLink: reports.link,
+      onSkew: reports.skew,
+    }),
 })
 // The same follower and browser adoption path as the app, including pushed transfers.
 const stopFollowing = followHub(

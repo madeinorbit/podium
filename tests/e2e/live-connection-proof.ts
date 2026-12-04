@@ -106,23 +106,30 @@ export async function liveConnectionProof() {
   }[] = []
   try {
     for (const app of ['web', 'mobile']) {
-      const sockets = new Map<string, Bun.ServerWebSocket<{ tab: string }>>()
+      // Each tab's two sockets (POD-7768): `/client`, and `/feed` for saved data.
+      type Leg = { tab: string; feed: boolean }
+      const sockets = new Map<string, Bun.ServerWebSocket<Leg>>()
+      const feedSockets = new Map<string, Bun.ServerWebSocket<Leg>>()
       const dials = new Map<string, number>()
-      let authority!: Bun.Server<{ tab: string }>,
+      const feedDials = new Map<string, number>()
+      let authority!: Bun.Server<Leg>,
         sequence = 0,
         wire = CLIENT_WIRE_VERSION,
         cookieAuthenticated = true
       const startAuthority = (port = 0) =>
-        Bun.serve<{ tab: string }>({
+        Bun.serve<Leg>({
           hostname: '127.0.0.1',
           port,
           fetch(request, server) {
             const url = new URL(request.url)
-            if (url.pathname === '/client') {
+            if (url.pathname === '/client' || url.pathname === '/feed') {
               cookieAuthenticated &&=
                 request.headers.get('cookie')?.includes('fixture-login=synthetic') ?? false
-              if (server.upgrade(request, { data: { tab: url.searchParams.get('tab') ?? 'one' } }))
-                return
+              const data = {
+                tab: url.searchParams.get('tab') ?? 'one',
+                feed: url.pathname === '/feed',
+              }
+              if (server.upgrade(request, { data })) return
             }
             if (url.pathname === '/version')
               return Response.json({ wireVersion: wire, wireSchemaDigest: wireSchemaDigest() })
@@ -167,15 +174,28 @@ export async function liveConnectionProof() {
           },
           websocket: {
             open(socket) {
-              sockets.set(socket.data.tab, socket)
-              dials.set(socket.data.tab, (dials.get(socket.data.tab) ?? 0) + 1)
+              const [open, count] = socket.data.feed ? [feedSockets, feedDials] : [sockets, dials]
+              open.set(socket.data.tab, socket)
+              count.set(socket.data.tab, (count.get(socket.data.tab) ?? 0) + 1)
             },
             close(socket) {
-              if (sockets.get(socket.data.tab) === socket) sockets.delete(socket.data.tab)
+              const open = socket.data.feed ? feedSockets : sockets
+              if (open.get(socket.data.tab) === socket) open.delete(socket.data.tab)
             },
             message(socket, message) {
               const frame = JSON.parse(String(message))
-              if (frame.type === 'hello' || frame.type === 'ping')
+              // The feed socket is welcomed, as the Sync process welcomes it.
+              if (socket.data.feed && frame.type === 'hello')
+                socket.send(
+                  JSON.stringify({
+                    type: 'welcome',
+                    wireVersion: CLIENT_WIRE_VERSION,
+                    clientId: `feed-${socket.data.tab}`,
+                    caps: [],
+                    kindTokens: {},
+                  }),
+                )
+              else if (frame.type === 'hello' || frame.type === 'ping')
                 socket.send(JSON.stringify({ type: 'pong' }))
             },
           },
@@ -240,7 +260,8 @@ export async function liveConnectionProof() {
           description: { value: '' },
         })
         sequence = 1
-        sockets.get('one')!.send(
+        // Saved data travels on the feed socket only (POD-7768).
+        feedSockets.get('one')!.send(
           JSON.stringify({
             type: 'feedDelta',
             feedId: 'fixture-feed',
@@ -302,9 +323,15 @@ export async function liveConnectionProof() {
         const reconnects = after.map(
           (state, index) => state.versionReads - before[index]!.versionReads,
         )
-        if (dials.get('one') !== 2 || dials.get('two') !== 2 || reconnects.some((n) => n !== 1))
+        if (
+          dials.get('one') !== 2 ||
+          dials.get('two') !== 2 ||
+          feedDials.get('one') !== 2 ||
+          feedDials.get('two') !== 2 ||
+          reconnects.some((n) => n !== 1)
+        )
           throw new Error(
-            `unexpected reconnect count: ${JSON.stringify({ dials: [...dials], reconnects })}`,
+            `unexpected reconnect count: ${JSON.stringify({ dials: [...dials], feedDials: [...feedDials], reconnects })}`,
           )
         if (errors.length) throw new Error(errors.join('\n'))
         step('both tabs reconnected exactly once')
