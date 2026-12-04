@@ -111,6 +111,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
     test('enabling one member on A re-arms only that member on B', async () => {
       for (const [member, sessionId] of [
         [alice, 'ses_refresh_alice'],
+        [alice, 'ses_refresh_alice_other'],
         [bob, 'ses_refresh_bob'],
       ] as const) {
         await cluster.sessionRow(0, {
@@ -120,11 +121,25 @@ for (const engine of ['sqlite', 'pg'] as const) {
         await cluster.memoryRefresh(1, { op: 'holdRetryable', sessionId })
       }
       const before = await read()
-      await cluster.memoryRefresh(0, { op: 'autoContinue', memberId: alice, enabled: true })
-      const after = await until(read, (now) => now.continued.includes('ses_refresh_alice'))
+      // One session may read the new switch before the refresh handles it.
+      // That decision must not swallow the re-arm owed to its sibling.
+      await cluster.setWakeUpsDropped(1, true)
+      try {
+        await cluster.memoryRefresh(0, { op: 'autoContinue', memberId: alice, enabled: true })
+        await cluster.memoryRefresh(1, { op: 'holdRetryable', sessionId: 'ses_refresh_alice' })
+      } finally {
+        await cluster.setWakeUpsDropped(1, false)
+      }
+      await cluster.memoryRefresh(0, { op: 'unrelatedSettings' })
+      const after = await until(read, (now) => now.continued.includes('ses_refresh_alice_other'))
+      expect(after.continued).toContain('ses_refresh_alice')
       expect(after.continued).not.toContain('ses_refresh_bob')
       expect(after.rearmed.slice(before.rearmed.length)).toEqual([
-        { enabled: true, ids: ['ses_refresh_alice'], only: ['ses_refresh_alice'] },
+        {
+          enabled: true,
+          ids: ['ses_refresh_alice', 'ses_refresh_alice_other'],
+          only: ['ses_refresh_alice', 'ses_refresh_alice_other'],
+        },
       ])
     }, 20_000)
 

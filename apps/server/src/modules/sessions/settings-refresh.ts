@@ -20,9 +20,10 @@ export class AutoContinueSettingsRefresh {
     )
   }
 
-  /** The controller just used this value for a resident session. */
+  /** Seed a newly resident owner's baseline. One session's decision cannot
+   * advance the last refresh applied to every session of that owner. */
   noteApplied(member: UserId, enabled: boolean): void {
-    this.applied.set(member, enabled)
+    if (!this.applied.has(member)) this.applied.set(member, enabled)
   }
 
   /** Boot restores the sessions before loading their owners' current switches. */
