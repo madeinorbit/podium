@@ -162,6 +162,12 @@ export function createMemberOfRequest(deps: {
   hostMachine?: HostMachine
   /** The server's advertised address, read per refusal so tunnel changes take effect. */
   publicUrl?: () => string | undefined
+  /**
+   * The connection facts as another process judged them: the Sync child's private listener
+   * reads the three its main process sent (`gateway/relay-facts.ts`, POD-7767). Absent
+   * everywhere else: the facts are worked out from this request.
+   */
+  factsOf?: (request: Request) => ConnectionFacts
 }): MemberOfRequest {
   /**
    * `request` is the request as the HTTP app sees it: `x-podium-peer-address`
@@ -179,6 +185,7 @@ export function createMemberOfRequest(deps: {
     )
   }
   const factsOf = (request: Request): ConnectionFacts => {
+    if (deps.factsOf) return deps.factsOf(request)
     const sameMachine = deps.hostMachine !== null && isHostLocalRequest(request)
     return {
       scheme: isSecureRequest(

@@ -32,7 +32,8 @@ export interface NativeServerWebSocket<T> {
 
 export interface NativeWebSocketHandler<T> {
   data: T
-  perMessageDeflate: { compress: '3KB'; decompress: '3KB' }
+  /** `false` on the Sync child's private listener: its one peer is the main process (POD-7767). */
+  perMessageDeflate: { compress: '3KB'; decompress: '3KB' } | false
   maxPayloadLength: number
   backpressureLimit: number
   closeOnBackpressureLimit: boolean
@@ -43,7 +44,7 @@ export interface NativeWebSocketHandler<T> {
   pong(socket: NativeServerWebSocket<T>): void
   /** Bun's buffer for this socket shrank; a paused sender may try again. */
   drain(socket: NativeServerWebSocket<T>): void
-  close(socket: NativeServerWebSocket<T>): void
+  close(socket: NativeServerWebSocket<T>, code?: number, reason?: string): void
 }
 
 /**
@@ -64,8 +65,10 @@ export interface NativeWebSocketHandler<T> {
 export const HTTP_IDLE_TIMEOUT_S = 120
 
 export interface NativeServeOptions<T> {
-  port: number
-  hostname: string
+  port?: number
+  hostname?: string
+  /** A Unix socket path to listen on instead of a port (the Sync child's private listener). */
+  unix?: string
   /** Seconds; see {@link HTTP_IDLE_TIMEOUT_S}. Bun's maximum is 255. */
   idleTimeout?: number
   tls?: { key: string; cert: string }
