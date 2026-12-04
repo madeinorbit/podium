@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-04
+
 **Podium for teams: several people on one server, each with their own sessions, credentials and machines. Also new: Podium installs harnesses for you, and much less resource usage and faster starts.**
 
 ### Added
