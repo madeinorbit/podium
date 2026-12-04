@@ -197,6 +197,7 @@ describe('waiting mail after a move', () => {
         attempt,
         maxItems: 1,
         signal: new AbortController().signal,
+        checkpoint: async (write) => await write(),
         commit: async () => {
           throw new Error('the sweep does not write through ctx.commit')
         },
@@ -226,6 +227,7 @@ describe('waiting mail after a move', () => {
         attempt: 1,
         maxItems: 1,
         signal: new AbortController().signal,
+        checkpoint: async (write) => await write(),
         commit: async () => {
           throw new Error('no write needed')
         },

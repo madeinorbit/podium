@@ -451,6 +451,90 @@ describe('a run', () => {
 })
 
 describe('a held kind', () => {
+  it('does not start held work when a delayed claim response consumed its safe hold', async () => {
+    const holdMs = 180
+    const run = vi.fn(async () => 'done' as const)
+    const kind = kinds.define({
+      kind: 'test.delayed-claim',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      holdMs,
+      run,
+    })
+    await scheduleJob(database, kind, { payload: undefined })
+    const claim = database.jobs.claim.bind(database.jobs)
+    vi.spyOn(database.jobs, 'claim').mockImplementation(async (input) => {
+      const claimed = await claim(input)
+      await sleep(holdMs)
+      return claimed
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    expect((await runner.runNow(kind.kind))?.outcome).toBe('released')
+    expect(run).not.toHaveBeenCalled()
+    await runner.close()
+  })
+
+  it.each([
+    'fails',
+    'stalls',
+  ] as const)('aborts held work by its deadline when renewal %s', async (failure) => {
+    const holdMs = 180
+    let aborted = false
+    const kind = kinds.define({
+      kind: 'test.renewal-deadline',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      holdMs,
+      run: async (ctx) => {
+        await new Promise<void>((resolve) =>
+          ctx.signal.addEventListener(
+            'abort',
+            () => {
+              aborted = true
+              resolve()
+            },
+            { once: true },
+          ),
+        )
+        return 'done'
+      },
+    })
+    await scheduleJob(database, kind, { payload: undefined })
+    const renew = vi.spyOn(database.jobs, 'renew').mockImplementation(async () => {
+      if (failure === 'fails') throw new Error('connection unavailable')
+      return await new Promise<number>(() => {})
+    })
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    const at = performance.now()
+    const result = await runner.runNow(kind.kind)
+    expect(renew).toHaveBeenCalled()
+    expect(aborted).toBe(true)
+    expect(performance.now() - at).toBeLessThan(holdMs + 500)
+    expect(result?.outcome).toBe('released')
+    await runner.close()
+  })
+
+  it('rolls a held checkpoint back when its hold was removed', async () => {
+    const kind = kinds.define({
+      kind: 'test.checkpoint-fence',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      run: async (ctx) => {
+        await database.jobs.cancel('', ctx.kind)
+        await ctx.checkpoint(async () => await writeMarker('stale-checkpoint'))
+        return 'done'
+      },
+    })
+    await scheduleJob(database, kind, { payload: undefined })
+    const runner = new JobRunner({ database, kinds, lane: 'worker' })
+    expect((await runner.runNow(kind.kind))?.outcome).toBe('lost')
+    expect(await markerOf('stale-checkpoint')).toBeUndefined()
+    await runner.close()
+  })
+
   it('renews while it runs; when renewals stop another takes over within one hold, the abort fires and the late finish changes nothing', async () => {
     const holdMs = 600
     let release!: () => void

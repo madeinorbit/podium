@@ -75,6 +75,8 @@ export interface JobRunContext<Payload> {
    * process is stopping. A late finish changes nothing either way.
    */
   readonly signal: AbortSignal
+  /** A held loop's bounded write: commit it only while this run still owns the live hold. */
+  checkpoint<T>(write: () => Promise<T>): Promise<T>
   /**
    * Run `write` in ONE transaction with this run's finish, so both commit or neither does: the
    * handler's last write transaction. `outcome` may depend on what `write` returned. When the

@@ -317,6 +317,8 @@ const deleteDone = preparedGlobal((db, t) =>
     .prepare(),
 )
 
+const cancelJob = preparedGlobal((db, t) => db.delete(j(t)).where(keyIs(t)).prepare())
+
 /** DONE with a pending reason, or AGAIN: release to the earlier of `next` and the pending time. */
 const releaseTo = preparedGlobal((db, t) => {
   const now = dbNow(db)
@@ -527,6 +529,11 @@ export class JobsRepository {
 
   constructor(queries: GlobalQueries) {
     this.db = queries.db
+  }
+
+  /** Remove a job with its reason in the caller's transaction; a held runner then aborts. */
+  async cancel(workspace: string, kind: string, key = ''): Promise<void> {
+    await cancelJob(this.db).run({ workspace, kind, key })
   }
 
   /** Insert or update a job row; in the caller's transaction when one is open. */

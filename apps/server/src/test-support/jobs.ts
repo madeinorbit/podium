@@ -147,6 +147,8 @@ export async function crashBetweenEffectAndFinish(
       attempt: claimed.attempt,
       maxItems: kind.maxItems,
       signal: new AbortController().signal,
+      checkpoint: async (write) =>
+        await (store ? store.transact(write) : database.transactFor(GLOBAL_CONTEXT, write)),
       commit: async (write) => {
         const transact = (fn: () => Promise<unknown>) =>
           store ? store.transact(fn) : database.transactFor(GLOBAL_CONTEXT, fn)

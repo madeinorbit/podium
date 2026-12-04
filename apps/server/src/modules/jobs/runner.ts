@@ -301,6 +301,7 @@ export class JobRunner {
   }
 
   private async claimAndStart(kind: JobKind, row: DueJob): Promise<void> {
+    const requestedAt = performance.now()
     const claimed = await this.database.jobs.claim({
       workspace: row.workspaceId,
       kind: row.kind,
@@ -310,7 +311,7 @@ export class JobRunner {
       holdMs: kind.holdMs,
     })
     if (!claimed) return
-    this.start1(kind, claimed)
+    this.start1(kind, claimed, requestedAt)
   }
 
   /**
@@ -329,6 +330,7 @@ export class JobRunner {
         `this job runner serves workspace '${this.workspace}', not '${workspace || 'install'}'`,
       )
     }
+    const requestedAt = performance.now()
     const claimed = await this.database.jobs.claim({
       workspace,
       kind: kindName,
@@ -338,10 +340,14 @@ export class JobRunner {
       holdMs: kind.holdMs,
     })
     if (!claimed) return undefined
-    return await this.start1(kind, claimed)
+    return await this.start1(kind, claimed, requestedAt)
   }
 
-  private start1(kind: JobKind, claimed: ClaimedJob): Promise<JobRunResult> {
+  private start1(
+    kind: JobKind,
+    claimed: ClaimedJob,
+    claimRequestedAt: number,
+  ): Promise<JobRunResult> {
     const hold: JobHold = {
       workspaceId: claimed.workspaceId,
       kind: claimed.kind,
@@ -357,7 +363,7 @@ export class JobRunner {
     const run: ActiveRun = {
       hold,
       abort,
-      settled: this.run(kind, claimed, hold, abort).then((r) => {
+      settled: this.run(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
         this.active.delete(run)
         this.record(r)
         resolveResult(r)
@@ -374,10 +380,11 @@ export class JobRunner {
     claimed: ClaimedJob,
     hold: JobHold,
     abort: AbortController,
+    claimRequestedAt: number,
   ): Promise<JobRunResult> {
     const startedAt = performance.now()
     const probe = startLoopProbe()
-    const stopHoldWatch = this.watchHold(kind, hold, abort)
+    const stopHoldWatch = this.watchHold(kind, hold, abort, claimRequestedAt)
     let committed = false
     let finished: JobRunResult['outcome'] | undefined
     // A reaction's handler runs inside its depth scope (POD-7842, design D11).
@@ -394,6 +401,8 @@ export class JobRunner {
       ...(reaction === undefined || reaction.braked === 0 ? {} : { loopBraked: reaction.braked }),
     })
     try {
+      // The response can arrive after the conservative deadline: never start held HTTP then.
+      if (abort.signal.aborted) return result(await this.releaseAfterAbort(hold))
       if (!this.serves(hold.workspaceId)) {
         // Never run with another workspace's modules and links: hand the row back for a
         // process that serves its workspace (POD-7886).
@@ -438,6 +447,19 @@ export class JobRunner {
         attempt: hold.attempt,
         maxItems: kind.maxItems,
         signal: abort.signal,
+        checkpoint: async <T>(write: () => Promise<T>): Promise<T> => {
+          const transact = (fn: () => Promise<T>) =>
+            store ? store.transact(fn) : this.database.transactFor(GLOBAL_CONTEXT, fn)
+          return await transact(async () => {
+            if (abort.signal.aborted) throw new JobHoldLostError(hold)
+            // Fences every intermediate batch, including a removed/replaced poll row.
+            if ((await this.database.jobs.renew(hold, kind.holdMs)) === undefined)
+              throw new JobHoldLostError(hold)
+            const value = await write()
+            if (abort.signal.aborted) throw new JobHoldLostError(hold)
+            return value
+          })
+        },
         commit: async <T>(
           write: () => Promise<T>,
           how: JobOutcome | ((value: T) => JobOutcome),
@@ -566,7 +588,12 @@ export class JobRunner {
    * A held kind renews its hold at a third of its length and aborts when a renewal finds the
    * row taken over. Any other kind aborts when its hold has run out by this process's count.
    */
-  private watchHold(kind: JobKind, hold: JobHold, abort: AbortController): () => void {
+  private watchHold(
+    kind: JobKind,
+    hold: JobHold,
+    abort: AbortController,
+    claimRequestedAt: number,
+  ): () => void {
     if (!kind.held) {
       const timer = setTimeout(() => abort.abort(new Error('the hold ran out')), kind.holdMs)
       timer.unref?.()
@@ -574,21 +601,45 @@ export class JobRunner {
     }
     let stopped = false
     const every = Math.max(10, Math.floor(kind.holdMs / 3))
+    let pending = false
+    let deadline: ReturnType<typeof setTimeout> | undefined
+    const armDeadline = (requestedAt: number) => {
+      clearTimeout(deadline)
+      // Request time is earlier than the database statement's clock. Leave one renewal
+      // interval to cancel outbound work before another process may take the expired hold.
+      const remaining = kind.holdMs - every - (performance.now() - requestedAt)
+      if (remaining <= 0) {
+        abort.abort(new Error('the hold renewal timed out'))
+        return
+      }
+      deadline = setTimeout(() => abort.abort(new Error('the hold renewal timed out')), remaining)
+      deadline.unref?.()
+    }
+    armDeadline(claimRequestedAt)
     const timer = setInterval(() => {
-      if (stopped || abort.signal.aborted) return
+      if (stopped || pending || abort.signal.aborted) return
+      pending = true
+      const requestedAt = performance.now()
       void this.database.jobs.renew(hold, kind.holdMs).then(
         (until) => {
+          pending = false
           if (until === undefined && !stopped) {
             abort.abort(new Error('the hold was taken over'))
+          } else if (!stopped && !abort.signal.aborted) {
+            armDeadline(requestedAt)
           }
         },
-        (error) => log.warn('a job hold renewal failed', { kind: kind.kind, err: error }),
+        (error) => {
+          pending = false
+          log.warn('a job hold renewal failed', { kind: kind.kind, err: error })
+        },
       )
     }, every)
     timer.unref?.()
     return () => {
       stopped = true
       clearInterval(timer)
+      clearTimeout(deadline)
     }
   }
 
