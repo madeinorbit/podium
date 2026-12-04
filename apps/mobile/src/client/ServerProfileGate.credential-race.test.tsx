@@ -42,6 +42,8 @@ vi.mock('expo-haptics', () => ({
   notificationAsync: vi.fn(async () => {}),
   NotificationFeedbackType: { Success: 'success' },
 }))
+// Settings imports clipboard controls, whose iOS paste view needs a native host.
+vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }))
 vi.mock('expo-router', () => ({ router: seams.router, useRouter: () => seams.router }))
 vi.mock('react-native', async (importOriginal) => {
   const actual = await importOriginal<typeof import('react-native')>()

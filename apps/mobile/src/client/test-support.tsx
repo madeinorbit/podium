@@ -53,6 +53,7 @@ import { render, waitFor } from '@testing-library/react'
 import { runInAction } from 'mobx'
 import type { ReactNode } from 'react'
 import { act } from 'react'
+import { markFirstRoute } from './first-route'
 import { seedIssueFixtures } from './issue-fixtures'
 import { attachMobilePool, useMobilePool, useMobilePoolProjection } from './mobile-pool'
 import { MobileShellProvider } from './shell'
@@ -333,6 +334,10 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
   // Let the boot fan-out (pins, tab orders) resolve, then publish each
   // machine's online condition exactly as the live feed would.
   await act(async () => {
+    // Component fixtures omit the launch overlay and start after its reveal.
+    // Release the app's deferred command and shell attachments through the
+    // same signal the launch boundary sends before waiting for their readers.
+    markFirstRoute()
     await Promise.resolve()
     await Promise.resolve()
   })
