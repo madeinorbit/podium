@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "28f02226-055a-4cbf-82b3-0c71d9f79d2f",
+  "id": "03d36c89-832a-41e1-81a6-802ca4db65fa",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -393,12 +393,6 @@
     {
       "isRlsEnabled": false,
       "name": "maintenance_commands",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
-      "isRlsEnabled": false,
-      "name": "maintenance_leases",
       "entityType": "tables",
       "schema": "public"
     },
@@ -9453,19 +9447,6 @@
       "table": "maintenance_commands"
     },
     {
-      "type": "bigint",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "fencing_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_commands"
-    },
-    {
       "type": "json",
       "typeSchema": null,
       "notNull": true,
@@ -9503,97 +9484,6 @@
       "entityType": "columns",
       "schema": "public",
       "table": "maintenance_commands"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "generation_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
-    },
-    {
-      "type": "bigint",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "fencing_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
-    },
-    {
-      "type": "timestamp(3) with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
-    },
-    {
-      "type": "bigint",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "protocol_version",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
-    },
-    {
-      "type": "text COLLATE \"C\"",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "schema_version",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
-    },
-    {
-      "type": "timestamp(3) with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "maintenance_leases"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -30906,16 +30796,6 @@
       "name": "lock_waiters_pkey",
       "schema": "public",
       "table": "lock_waiters",
-      "entityType": "pks"
-    },
-    {
-      "columns": [
-        "name"
-      ],
-      "nameExplicit": false,
-      "name": "maintenance_leases_pkey",
-      "schema": "public",
-      "table": "maintenance_leases",
       "entityType": "pks"
     },
     {

@@ -920,21 +920,10 @@ CREATE TABLE "machines" (
 CREATE TABLE "maintenance_commands" (
 	"job_kind" text COLLATE "C",
 	"run_key" text COLLATE "C",
-	"fencing_token" bigint NOT NULL,
 	"result_json" json NOT NULL,
 	"applied_at" timestamp(3) with time zone NOT NULL,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "maintenance_commands_pk" PRIMARY KEY("workspace_id","job_kind","run_key")
-);
---> statement-breakpoint
-CREATE TABLE "maintenance_leases" (
-	"name" text COLLATE "C" PRIMARY KEY,
-	"generation_id" text COLLATE "C" NOT NULL,
-	"fencing_token" bigint NOT NULL,
-	"expires_at" timestamp(3) with time zone NOT NULL,
-	"protocol_version" bigint NOT NULL,
-	"schema_version" text COLLATE "C" NOT NULL,
-	"updated_at" timestamp(3) with time zone NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "member_window_presence" (
@@ -2494,4 +2483,46 @@ ALTER TABLE "workflow_bindings" ADD CONSTRAINT "fk_workflow_bindings_revision_id
 ALTER TABLE "workflow_revisions" ADD CONSTRAINT "fk_workflow_revisions_workflow_id_workflows_id_fk" FOREIGN KEY ("workspace_id","workflow_id") REFERENCES "workflows"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "workflow_run_steps" ADD CONSTRAINT "fk_workflow_run_steps_run_id_workflow_runs_id_fk" FOREIGN KEY ("workspace_id","run_id") REFERENCES "workflow_runs"("workspace_id","id") ON DELETE CASCADE;--> statement-breakpoint
 ALTER TABLE "workflow_runs" ADD CONSTRAINT "fk_workflow_runs_revision_id_workflow_revisions_id_fk" FOREIGN KEY ("workspace_id","revision_id") REFERENCES "workflow_revisions"("workspace_id","id") ON DELETE RESTRICT;--> statement-breakpoint
-ALTER TABLE "workflow_runs" ADD CONSTRAINT "fk_workflow_runs_supersedes_run_id_workflow_runs_id_fk" FOREIGN KEY ("workspace_id","supersedes_run_id") REFERENCES "workflow_runs"("workspace_id","id") ON DELETE SET NULL ("supersedes_run_id");
+ALTER TABLE "workflow_runs" ADD CONSTRAINT "fk_workflow_runs_supersedes_run_id_workflow_runs_id_fk" FOREIGN KEY ("workspace_id","supersedes_run_id") REFERENCES "workflow_runs"("workspace_id","id") ON DELETE SET NULL ("supersedes_run_id");--> statement-breakpoint
+-- Every existing workspace gets the sparse recurring retention jobs. The other
+-- rows name an existing reason; each handler rechecks it and its deadline.
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT sync_feed.workspace_id, kinds.kind, '', 'worker', 0, 0, 0
+FROM sync_feed,
+ (SELECT 'housekeeping.event-log-prune' AS kind
+  UNION ALL SELECT 'housekeeping.change-log-prune'
+  UNION ALL SELECT 'housekeeping.maintenance-commands-prune'
+  UNION ALL SELECT 'housekeeping.applied-mutations-prune') AS kinds
+WHERE true ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.projector-lag', '', 'machine-link', 0, 0, 0
+FROM sync_feed WHERE true ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT DISTINCT workspace_id, 'housekeeping.message-expiry', '', 'worker', 0, 0, 0
+FROM messages WHERE delivery_status = 'stored' AND (expires_at IS NOT NULL OR lifecycle = 'wait')
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT DISTINCT workspace_id, 'housekeeping.queued-messages-expiry', session_id, 'worker', 0, 0, 0
+FROM queued_messages WHERE true ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.automation-fires', id, 'machine-link', 0, 0, 0
+FROM automations WHERE enabled AND next_run_at IS NOT NULL ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.issue-auto-archive', id, 'machine-link', 0, 0, 0
+FROM issues WHERE NOT archived AND deleted_at IS NULL AND (stage = 'done' OR closed_reason IS NOT NULL)
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.session-auto-archive', id, 'machine-link', 0, 0, 0
+FROM sessions WHERE NOT archived AND stopped_at IS NOT NULL ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.worktree-gc', id, 'machine-link', 0, 0, 0
+FROM issues WHERE worktree_path IS NOT NULL AND closed_at IS NOT NULL ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.connect-scans', id, 'machine-link', 0, 0, 0
+FROM machines WHERE revoked_at IS NULL ON CONFLICT DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT DISTINCT workspace_id, 'housekeeping.steward-poll', '', 'machine-link', 0, 0, 0
+FROM podium_events WHERE true ON CONFLICT DO NOTHING;--> statement-breakpoint
+DELETE FROM maintenance_commands WHERE job_kind NOT IN ('worktree-gc', 'connect-scan');--> statement-breakpoint
+-- Preserve the prior steward activation watermark so an upgrade cannot skip pending events.
+UPDATE steward_state SET key = 'background-worker-ownership-v1' WHERE key = 'janitor-ownership-v1';
