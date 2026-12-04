@@ -405,7 +405,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the held-issue mail re-check runs in the independent local refresh.
       // POD-7894: three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
-      88,
+      // Same send as the unheld case: the two hop writes and seven housekeeping statements.
+      trpcSessionStatements,
     )
   })
 
@@ -426,7 +427,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the held-issue mail re-check runs in the independent local refresh.
       // POD-7894: agent mail has no person's Concertmaster record; its inline flag read is gone: 78 -> 77.
-      77,
+      // The relay's corrected operation lifetime shares the same budget as unheld mail.
+      82,
     )
   })
 
@@ -472,7 +474,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 20.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
-      19,
+      // One policy read, one message-expiry upsert and one steward upsert.
+      22,
     )
   })
 
@@ -489,7 +492,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
   // POD-7843: saved-session mail re-checks run in the independent local refresh.
   // POD-7894: the former Concertmaster watcher no longer reads its flag for agent mail: 78 -> 77.
-  const relaySessionStatements = 77
+  // Fresh 9febc2269c base 80 + message-expiry + queue-retention + four steward
+  // upserts + one policy read - five duplicate reads = 82. The frame now keeps
+  // its operation alive, reusing three account reads, one session read and one
+  // issue read. Each of four committed appends requires a steward upsert;
+  // transaction-local reuse cannot fold them. Fewer send transactions remain
+  // POD-6951 deferred #37.
+  const relaySessionStatements = 82
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -514,7 +523,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7678: no 12-second activity tick runs any more, so Postgres has a constant pin too.
     // POD-7757 removes the terminal-proof delete; POD-7843 moves saved-session rechecks and their PG publication reads to local refresh: SQLite 116 -> 114, PG 118 -> 114.
     // POD-7894: the removed Concertmaster flag read costs one fewer round trip: 114 -> 113.
-    await expectConstantRoundTrips(relayToSession, 113)
+    // Fresh base 116 + seven housekeeping calls - five reused reads = 118.
+    await expectConstantRoundTrips(relayToSession, 118)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -526,7 +536,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-6920: derived change capture (no build before the write; one drain after it): 28 -> 33.
       // POD-7558: the sender's human is checked for membership (one users read): 33 -> 34.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 34 -> 33.
-      33,
+      // Fresh base 34 + expiry/steward/steward upserts + policy - eight reused reads.
+      30,
     )
   })
 
@@ -541,7 +552,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // owner, the owner's member row) instead of through the session view, which also
       // read the issue and the session's queued-message count: 31 -> 29.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 29 -> 28.
-      28,
+      // Fresh base 29 + expiry/steward/steward upserts + policy - six reused reads.
+      27,
     )
   })
 })
