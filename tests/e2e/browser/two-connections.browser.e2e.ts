@@ -161,22 +161,22 @@ test('phone: both sockets, and a change shows live', async ({ page, isMobile, br
   const created = await rpc<{ id: string }>(page.request, 'issues.create', {
     repoPath: repo,
     title: run,
-    description: 'Before the change.',
     startNow: false,
   })
-  await rpc(page.request, 'issues.update', { id: created.id, patch: { stage: 'proposed' } })
 
-  await page.goto(`/mobile/screen-proposed?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText(run, { exact: true })).toBeVisible({ timeout: 60_000 })
+  // The task's own page: what it shows comes from the replica, kept live by `/feed`.
+  await page.goto(`/mobile/issue/${created.id}?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByText(run, { exact: true }).first()).toBeVisible({ timeout: 60_000 })
   await expect.poll(() => sockets.includes('/feed'), { timeout: 30_000 }).toBe(true)
   expect(sockets).toContain('/client')
+  await page.screenshot({ path: resolve(artifacts, 'phone-before-change.png') })
 
   await rpc(page.request, 'issues.update', {
     id: created.id,
-    patch: { description: 'Changed while the phone watched.' },
+    patch: { title: `${run}, renamed while the phone watched` },
   })
-  await expect(page.getByText('Changed while the phone watched.', { exact: true })).toBeVisible({
-    timeout: 30_000,
-  })
+  await expect(
+    page.getByText(`${run}, renamed while the phone watched`, { exact: true }).first(),
+  ).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: resolve(artifacts, 'phone-live-change.png') })
 })
