@@ -43,7 +43,7 @@ export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new M
   ['connect-scans', 'POD-7303'],
   ['automation-fires', 'POD-7301'],
   ['steward-poll', 'POD-7301'],
-  ['projector-lag', 'POD-7342'],
+  ['projector-lag', 'POD-7939'],
 ])
 
 export function housekeepingJob(name: 'projector-lag'): typeof PROJECTOR_LAG_JOB

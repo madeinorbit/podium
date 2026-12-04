@@ -1,10 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "1d035464-d770-4d70-9f2d-43aead13e449",
+  "id": "d0285370-9639-4a5e-8b30-a7aa216273a1",
   "prevIds": [
-    "24092493-9d0b-475e-bab6-e3e00214387d",
-    "c7e0a59e-0533-4013-98fb-bb00b96ef135"
+    "26450cf8-ef2f-4a1c-9464-1443bf6680c7"
   ],
   "ddl": [
     {
@@ -253,6 +252,10 @@
     },
     {
       "name": "maintenance_commands",
+      "entityType": "tables"
+    },
+    {
+      "name": "member_window_presence",
       "entityType": "tables"
     },
     {
@@ -6946,6 +6949,46 @@
       "name": "workspace_id",
       "entityType": "columns",
       "table": "maintenance_commands"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "table": "member_window_presence"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "member_id",
+      "entityType": "columns",
+      "table": "member_window_presence"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "leases_json",
+      "entityType": "columns",
+      "table": "member_window_presence"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "table": "member_window_presence"
     },
     {
       "type": "text",
@@ -16649,6 +16692,16 @@
       "name": "maintenance_commands_pk",
       "entityType": "pks",
       "table": "maintenance_commands"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "member_id"
+      ],
+      "nameExplicit": false,
+      "name": "member_window_presence_pk",
+      "entityType": "pks",
+      "table": "member_window_presence"
     },
     {
       "columns": [

@@ -131,7 +131,15 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     await f.run()
     expect(f.emit).not.toHaveBeenCalled()
     expect((await f.payload()).projectors[0]?.reported?.state).toBe('caught-up')
-    f.reads.mockResolvedValue({ cursors: [{ ...stalled.cursors[0]!, lastEventId: 5_502_600 }] })
+    f.reads.mockResolvedValue({
+      cursors: [
+        {
+          ...stalled.cursors[0]!,
+          lastEventId: 5_502_600,
+          pending: { id: 5_502_601, ts: '2026-11-30T09:52:26.000Z' },
+        },
+      ],
+    })
     f.advance()
     await f.run()
     expect(f.emit).toHaveBeenCalledTimes(1)

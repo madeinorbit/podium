@@ -932,7 +932,10 @@ describe('a machine-link runner serves one workspace (POD-7886)', () => {
 
   it('hands back a claimed row of another workspace without running it', async () => {
     await flagged(B, 'theirs')
-    const [row] = await shared.jobs.due('machine-link', 10, B)
+    // Provisioning also seeds recurring housekeeping; plant this test's row.
+    const row = (await shared.jobs.due('machine-link', 10, B)).find(
+      (candidate) => candidate.kind === 'test.flagged',
+    )
     if (!row) throw new Error('the row is not due')
     const results: string[] = []
     const linkedA = new JobRunner({
@@ -949,6 +952,10 @@ describe('a machine-link runner serves one workspace (POD-7886)', () => {
     expect(results).toEqual(['refused'])
     expect(runs).toEqual([])
     expect(await shared.jobs.get(B, 'test.flagged', 'theirs')).toMatchObject({ holder: null })
-    expect(await shared.jobs.due('machine-link', 10, B)).toHaveLength(1)
+    expect(
+      (await shared.jobs.due('machine-link', 10, B)).filter(
+        (candidate) => candidate.kind === 'test.flagged',
+      ),
+    ).toHaveLength(1)
   })
 })

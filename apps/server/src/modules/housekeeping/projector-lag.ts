@@ -29,7 +29,7 @@
  * The reads are the cursor rows (one per projector) and, per cursor, one seek
  * for the oldest runtime event above it and a walk of at most
  * {@link PROJECTOR_LAG_MAX_ROWS} + 1 index entries. This kind temporarily uses
- * the machine-link lane until notice pushes are durable (POD-7342).
+ * the machine-link lane until notice pushes are durable (POD-7939).
  */
 import {
   PROJECTOR_LAG_CHECK_EVERY_MS,
