@@ -40,7 +40,7 @@ import { resolveSpawnDefaults } from '@podium/runtime'
 import type { WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
-import { afterCommit, followUpAfterCommit } from '../../../store/executor/executor'
+import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
 import { type StoredIssue, toStorage } from '../../../store/issue-storage'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
 import { readIssue } from '../issue-reader'
@@ -1899,31 +1899,10 @@ export class IssueCrudModule {
     if ('worktreePath' in patch && row.worktreePath !== null && row.machineId === null) {
       row.machineId = await this.store.resolveWorktreeMachine(undefined, row.worktreePath)
     }
-    // parentBranch is an INPUT to derived gitState. Mutating it without
-    // re-probing leaves the old snapshot (computed against the old base)
-    // describing a base that no longer applies — and the parent-branch sweep
-    // cannot cover for it: retargeting changes the sweep's group key, so the
-    // new group is first-seen and recorded without acting [POD-576].
-    if (
+    const retargeted =
       'parentBranch' in patch &&
       patch.parentBranch !== undefined &&
       row.parentBranch !== prevParentBranch
-    ) {
-      // AFTER THE COMMIT, not inside the span [POD-3806]. `refreshGitState`
-      // opens with a 10ms coalescing timer, and a timer callback INHERITS the
-      // async scope it was scheduled in — so from inside a span the probe wakes
-      // up still addressing a transaction frame that has since committed and
-      // released its lease. Every store read it makes is refused as stale, its
-      // own `try/catch` swallows the refusal, and the retarget silently never
-      // re-probes: the row keeps describing a base that no longer applies, which
-      // is the exact failure POD-576 added this refresh to prevent.
-      const retargeted = row.id
-      afterCommit(() => {
-        void this.gitWorkflow()
-          .refreshGitState(retargeted)
-          .catch(() => {})
-      }, 'issue-git-state-retarget')
-    }
     // Closed-flip anchor: closedAt moves ONLY on actual predicate
     // flips, so post-close touches (notes, deps, steward writes) never restart
     // the sidebar's completion-decay window the way updatedAt would.
@@ -1946,27 +1925,44 @@ export class IssueCrudModule {
     // unread after a purely human board edit (POD-325).
     const attribution = opts?.attribution ?? { actor: null, onBehalfOf: opts?.caller ?? null }
     let revised: IssueTextField[] = []
-    const wire = await this.store.persist(writer, row, {
-      touch: isOrganizationalOnlyPatch(patch) && !reassigned ? false : undefined,
-      ...(reassigned ? { reassign: true as const } : {}),
-      // In the row's own transaction: the history never disagrees with the text.
-      afterWrite: async (committed) => {
-        revised = await this.recordTextRevisions(committed, textBefore, {
-          ...attribution,
-          source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
-          restoredFrom: opts?.restoredFrom ?? null,
-        })
-        if (reassigned && previousOwner && committed.ownerUserId) {
-          await this.announceReassignment(
-            writer,
-            committed,
-            previousOwner,
-            committed.ownerUserId,
-            opts?.caller,
-          )
-        }
-      },
-    })
+    const save = async (): Promise<IssueProjection> => {
+      const wire = await this.store.persist(writer, row, {
+        touch: isOrganizationalOnlyPatch(patch) && !reassigned ? false : undefined,
+        ...(reassigned ? { reassign: true as const } : {}),
+        // In the row's own transaction: the history never disagrees with the text.
+        afterWrite: async (committed) => {
+          revised = await this.recordTextRevisions(committed, textBefore, {
+            ...attribution,
+            source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
+            restoredFrom: opts?.restoredFrom ?? null,
+          })
+          if (reassigned && previousOwner && committed.ownerUserId) {
+            await this.announceReassignment(
+              writer,
+              committed,
+              previousOwner,
+              committed.ownerUserId,
+              opts?.caller,
+            )
+          }
+        },
+      })
+      if (retargeted) {
+        // The new base is saved before the refresh is registered. A timer from
+        // inside this span would inherit it after release (POD-3806), so the
+        // refresh itself always starts after the owning commit.
+        afterCommit(() => {
+          void this.gitWorkflow()
+            .refreshGitState(row.id)
+            .catch(() => {})
+        }, 'issue-git-state-retarget')
+      }
+      return wire
+    }
+    // A direct retarget owns a write span for the save and its refresh. Other
+    // update tails, including issue-close callbacks, keep their own boundaries.
+    const wire =
+      retargeted && !spanOpen() ? await this.store.deps.store.transact(save) : await save()
     for (const field of revised) {
       await this.store.emitEvent('issue.text_revised', row.id, {
         seq: row.seq,
