@@ -3139,6 +3139,7 @@ export const sessions = pgTable(
       .notNull()
       .default(false)
       .$type<SqliteRow<'sessions'>['titleLocked']>(),
+    stoppingJson: jsonText('stopping_json').$type<SqliteRow<'sessions'>['stoppingJson']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessions'>['workspaceId']>(),
   },
   (table) => [
@@ -3180,6 +3181,7 @@ export const sessions = pgTable(
     index('idx_sessions_credential')
       .on(table.workspaceId, table.credentialId)
       .where(sql`"credential_id" IS NOT NULL AND "deleted_at" IS NULL`),
+    index('idx_sessions_stopping').on(table.workspaceId).where(sql`"stopping_json" IS NOT NULL`),
     check(
       'sessions_stop_reason_check',
       sql`stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')`,

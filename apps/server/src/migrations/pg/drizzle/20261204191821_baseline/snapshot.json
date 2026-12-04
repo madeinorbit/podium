@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "02de2bb7-7cba-47b7-8950-ac67ee7001ff",
+  "id": "49025e6e-3dff-41ba-8c88-af81d112c0cb",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -14742,6 +14742,19 @@
       "table": "sessions"
     },
     {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "stopping_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
       "notNull": true,
@@ -25735,6 +25748,27 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_sessions_credential",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "sessions"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "\"stopping_json\" IS NOT NULL",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_sessions_stopping",
       "entityType": "indexes",
       "schema": "public",
       "table": "sessions"

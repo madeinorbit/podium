@@ -5,9 +5,9 @@
  * routine the daemon's hibernation uses, and says whether a process ran. The runner, its store
  * and its restart rules are the machine command tests' (`machine-commands.test.ts`).
  */
-import type { SessionId } from '@podium/model'
+import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { SessionParkCommandBody } from '@podium/protocol/daemon'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { CommandRunContext } from '../machine-commands/kinds'
 import { type SessionParkCommandDeps, sessionParkCommand } from './session-park-command'
 
@@ -105,4 +105,125 @@ describe('the session.park kind on the daemon', () => {
   // A wake after a park is a `session.run` command in the same partition (POD-7680): the runner
   // starts it only once the park ended (`machine-commands.test.ts`, "runs one partition in number
   // order one at a time"), so no start waits here.
+})
+
+describe('an access stop that lets the turn end (POD-7880)', () => {
+  const NOW = Date.parse('2026-12-04T12:00:00.000Z')
+  const TURN = '2026-12-04T11:59:00.000Z'
+  const stopBody = (byMs: number): SessionParkCommandBody => ({
+    ...BODY,
+    stop: {
+      for: { member: 'member-left' },
+      afterTurn: { by: new Date(NOW + byMs).toISOString() },
+    },
+  })
+  const working = { phase: 'working', turnStartedAt: TURN } as AgentRuntimeState
+  const idle = { phase: 'idle', turnStartedAt: TURN } as AgentRuntimeState
+
+  function turning(initial: AgentRuntimeState | undefined) {
+    const m = machine({ held: true, alive: true, ends: true })
+    let current = initial
+    const listeners = new Set<(sessionId: SessionId, state: AgentRuntimeState) => void>()
+    const deps: SessionParkCommandDeps = {
+      ...m.deps,
+      state: () => current,
+      onStateChange: (listener) => {
+        listeners.add(listener)
+        return () => listeners.delete(listener)
+      },
+      now: () => NOW,
+      processCheckMs: 60_000,
+    }
+    const report = (state: AgentRuntimeState) => {
+      current = state
+      for (const listener of listeners) listener(SESSION, state)
+    }
+    return { ...m, deps, report, listeners }
+  }
+
+  it('between turns it ends the process at once and says it did not wait', async () => {
+    const t = turning(idle)
+    expect(await sessionParkCommand(t.deps).run(stopBody(60_000), context())).toEqual({
+      state: 'succeeded',
+      result: { wasRunning: true },
+    })
+    expect(t.calls).toEqual([`release:${SESSION}`, `end:${SESSION}:podium-session-park`])
+  })
+
+  it('waiting on a person counts as between turns', async () => {
+    const t = turning({ phase: 'needs_user', turnStartedAt: TURN } as AgentRuntimeState)
+    const outcome = await sessionParkCommand(t.deps).run(stopBody(60_000), context())
+    expect(outcome).toEqual({ state: 'succeeded', result: { wasRunning: true } })
+  })
+
+  it('in a turn it waits for that turn to end, then ends the process', async () => {
+    const t = turning(working)
+    const running = sessionParkCommand(t.deps).run(stopBody(60_000), context())
+    await Promise.resolve()
+    expect(t.calls).toEqual([])
+    t.report(idle)
+    expect(await running).toEqual({
+      state: 'succeeded',
+      result: { wasRunning: true, waited: 'turn-end' },
+    })
+    expect(t.calls).toEqual([`release:${SESSION}`, `end:${SESSION}:podium-session-park`])
+    expect(t.listeners.size).toBe(0)
+  })
+
+  it('a later turn that began does not hold the wait open', async () => {
+    const t = turning(working)
+    const running = sessionParkCommand(t.deps).run(stopBody(60_000), context())
+    await Promise.resolve()
+    t.report({ phase: 'working', turnStartedAt: '2026-12-04T12:00:30.000Z' } as AgentRuntimeState)
+    expect(await running).toMatchObject({ result: { waited: 'turn-end' } })
+  })
+
+  it('cuts the turn at the deadline', async () => {
+    vi.useFakeTimers()
+    try {
+      const t = turning(working)
+      const running = sessionParkCommand(t.deps).run(stopBody(30_000), context())
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await running).toEqual({
+        state: 'succeeded',
+        result: { wasRunning: true, waited: 'deadline' },
+      })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a deadline already past ends the process at once (a late or repeated command)', async () => {
+    const t = turning(working)
+    expect(await sessionParkCommand(t.deps).run(stopBody(-1), context({ repeated: true }))).toEqual(
+      { state: 'succeeded', result: { wasRunning: true, waited: 'deadline' } },
+    )
+  })
+
+  it('a cancel while it waits ends it cancelled and leaves the process alone', async () => {
+    const t = turning(working)
+    const controller = new AbortController()
+    const running = sessionParkCommand(t.deps).run(stopBody(60_000), {
+      ...context(),
+      signal: controller.signal,
+    })
+    await Promise.resolve()
+    controller.abort()
+    expect(await running).toEqual({ state: 'cancelled' })
+    expect(t.calls).toEqual([])
+  })
+
+  it('a stop with no afterTurn cuts the turn', async () => {
+    const t = turning(working)
+    const body: SessionParkCommandBody = { ...BODY, stop: { for: { credential: 'cred-1' } } }
+    expect(await sessionParkCommand(t.deps).run(body, context())).toEqual({
+      state: 'succeeded',
+      result: { wasRunning: true },
+    })
+  })
+
+  it('the schema takes a stop part', () => {
+    const { schema } = sessionParkCommand(turning(idle).deps)
+    expect(schema.safeParse(stopBody(1)).success).toBe(true)
+  })
 })

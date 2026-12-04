@@ -211,6 +211,10 @@ export interface SessionRow {
   concertmaster?: boolean
   /** The title is locked against the prompt-title fallback (POD-7671). Absent = unlocked. */
   titleLocked?: boolean
+  /** The open access stop that will end the session's process (POD-7880), from
+   *  `sessions.stopping_json`. Written only by the stop's own transactions
+   *  (`SessionsRepository.setStopping`), never by an upsert. Absent = none open. */
+  stopping?: SessionStopping
   /** Kanban column on the home board; null = unsorted. */
   workState: string | null
   /** The machine this session runs on. REQUIRED (POD-318): the server knows the host
@@ -891,3 +895,16 @@ export const NO_LIFECYCLE: SessionLifecycleRow = Object.freeze({
   byUser: null,
   byAgent: null,
 })
+
+/**
+ * THE OPEN ACCESS STOP OF A SESSION (POD-7880): `sessions.stopping_json`. `commandId` is the
+ * `session.park` machine command that carries it; `when` is `now` (the process stops as its
+ * machine takes the command) or `at-turn-end` (after its current turn, by `by` at the latest, an
+ * ISO time); `for` is what was withdrawn: a member who left, or a credential.
+ */
+export interface SessionStopping {
+  readonly commandId: string
+  readonly when: 'now' | 'at-turn-end'
+  readonly by?: string
+  readonly for: { readonly member: UserId } | { readonly credential: CredentialId }
+}

@@ -16,7 +16,7 @@ import {
 } from '@podium/model'
 import { driverFamilyForId } from '../../harness-manifest'
 import type { SessionLifecycleRow, SessionRow } from '../../store'
-import { NO_LIFECYCLE } from '../../store/types'
+import { NO_LIFECYCLE, type SessionStopping } from '../../store/types'
 import type { SessionDurableFields, SessionDurableState, SessionInit } from './session'
 
 /**
@@ -67,7 +67,10 @@ export interface SessionIdentity {
  * database, exactly as a freshly restored `Session` reports it. Its activity is
  * the daemon's last report as stored (POD-7679), read through `stored-activity.ts`.
  */
-export interface SessionRecord extends SessionIdentity, SessionDurableState {}
+export interface SessionRecord extends SessionIdentity, SessionDurableState {
+  /** The row's open access stop (POD-7880): on the record only, never on a resident session. */
+  stopping?: SessionStopping
+}
 
 export function identityFromInit(init: StoredSessionInit): SessionIdentity {
   return {

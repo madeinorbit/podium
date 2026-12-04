@@ -1,8 +1,17 @@
+/**
+ * THE MEMBER ACCESS FOLLOW-UP (POD-7850; POD-7880).
+ *
+ * The real job kind on a background worker's lane, with no modules and no machine link: what it
+ * leaves behind is saved stops (`session.park` commands with a `stop` part), removed credentials
+ * and pending placements. `durable-stops.test.ts` holds the stops' rules; the hand-over to a
+ * machine that reconnects to another process is `member-access-follow-up.core-process.bun.test.ts`.
+ */
 import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { assignHostMachine } from '../../test-support/host-daemon'
 import {
   crashBetweenEffectAndFinish,
   expectWithinLoopBudget,
@@ -12,8 +21,8 @@ import {
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle } from '../../test-support/reactions'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
-import { CredentialHealth, NO_SESSIONS, type SessionStanding } from '../credentials/health'
-import { createJobKinds, type JobKinds } from '../jobs/kinds'
+import { createJobKinds } from '../jobs/kinds'
+import { openAccessStopsOf } from '../sessions/access-stop-command'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
 import { memberAccessFollowUp } from './access-follow-up-job'
 
@@ -22,9 +31,14 @@ const SESSION = asSessionId('session-member-follow-up')
 const CREDENTIAL = asCredentialId('credential-member-follow-up')
 
 let store: SessionStore
+const stores: SessionStore[] = []
 
-beforeEach(async () => {
+/** A fresh store with the member in it, made the one the helpers below use. */
+async function freshStore(): Promise<SessionStore> {
   store = await openTestStore(':memory:')
+  stores.push(store)
+  // A stop is a command for the session's machine, which must be known.
+  await assignHostMachine(store)
   await memberFacts(store).create({
     id: MEMBER,
     displayName: 'Member',
@@ -32,11 +46,16 @@ beforeEach(async () => {
     createdAt: '2026-12-01T00:00:00.000Z',
     disabledAt: null,
   })
+  return store
+}
+
+beforeEach(async () => {
+  await freshStore()
 })
 
 afterEach(async () => {
   vi.restoreAllMocks()
-  await store.close()
+  for (const open of stores.splice(0)) await open.close()
 })
 
 const target = () => ({
@@ -46,7 +65,43 @@ const target = () => ({
 })
 const job = () => store.database.jobs.get(store.workspaceId, MEMBER_ACCESS_FOLLOW_UP.kind, MEMBER)
 
-/** Real health service and rows; only its session runtime port is simulated. */
+/** A running session row of `owner` on the store's host machine. */
+async function runningSession(
+  id: string,
+  owner: string,
+  credentialId?: ReturnType<typeof asCredentialId>,
+) {
+  await store.sessions.upsertSession(fixtureWriteScope(), {
+    id: asSessionId(id),
+    ownerUserId: asUserId(owner),
+    agentKind: 'claude-code',
+    cwd: `/follow-up/${id}`,
+    title: id,
+    name: null,
+    nameSource: null,
+    originKind: 'spawn',
+    conversationId: null,
+    resumeKind: null,
+    resumeValue: null,
+    status: 'live',
+    exitCode: null,
+    spawnFailure: null,
+    durableLabel: `label-${id}`,
+    createdAt: '2026-12-04T00:00:00.000Z',
+    lastActiveAt: '2026-12-04T00:00:00.000Z',
+    geometry: { cols: 80, rows: 24 },
+    archived: false,
+    workState: null,
+    machineId: asMachineId(store.hostMachine!.id),
+    lastOutputAt: null,
+    lastInputAt: null,
+    lastResumedAt: null,
+    spawnedBy: null,
+    ...(credentialId ? { credentialId } : {}),
+  })
+}
+
+/** The member's credential and running session; the real job kind, on its worker lane. */
 async function fixture() {
   await store.credentials.insert({
     id: CREDENTIAL,
@@ -59,67 +114,20 @@ async function fixture() {
     { keyId: 'test-key', ciphertext: Buffer.from('fake-sealed-secret'), nonce: Buffer.alloc(12) },
     0,
   )
-  let standing: SessionStanding = 'between-turns'
-  let linked = true
-  let stops = 0
-  const flags = new Set<string>()
-  const health = new CredentialHealth({
-    store,
-    sessions: {
-      ...NO_SESSIONS,
-      runningSessions: () =>
-        standing === 'not-running'
-          ? []
-          : [{ sessionId: SESSION, ownerUserId: MEMBER, credentialId: CREDENTIAL }],
-      liveSessionIds: async () => (standing === 'not-running' ? [] : [SESSION]),
-      standing: async () => standing,
-      stop: async () => {
-        stops++
-        standing = 'not-running'
-      },
-      flagOwnerLeft: async (_session, change) => {
-        flags.add(change)
-      },
-      flagWithdrawn: async () => {
-        flags.add('revoked')
-      },
-      unflagOwnerLeft: async () => {
-        flags.delete('disabled')
-      },
-    },
-    schedule: () => ({ cancel() {} }),
-  })
-  const modules = {
-    workspaceId: store.workspaceId,
-    credentialHealth: health,
-    machines: { onlineMachineIds: () => (linked ? [asMachineId('test-member-machine')] : []) },
-  } as RegistryModules
-  // The job helpers build a runner without process modules. Supply this fixture's runtime
-  // to the real handler, keeping the real claim, finish, scheduling and crash paths.
+  // On no credential: a re-enable judges the session again, and the stub credential would fail.
+  await runningSession(SESSION, MEMBER)
   const kinds = createJobKinds()
-  kinds.define({
-    ...memberAccessFollowUp,
-    holdMs: 500,
-    run: (ctx) => memberAccessFollowUp.run({ ...ctx, modules }),
-  })
+  kinds.define({ ...memberAccessFollowUp, holdMs: 500 })
+  const stops = async () =>
+    await openAccessStopsOf(store, { sessionId: SESSION, machineId: store.hostMachine!.id })
   return {
-    health,
     kinds,
-    stops: () => stops,
-    flags,
-    inTurn: () => {
-      standing = 'in-turn'
-    },
-    unlink: () => {
-      linked = false
-    },
+    stops,
     snapshot: async () => ({
       credential: await store.credentials.get(CREDENTIAL),
       secret: await store.credentials.latestSecret(CREDENTIAL),
       audit: await store.settingsAudit.list(),
-      standing,
-      stops,
-      flags: [...flags],
+      stops: (await stops()).map((stop) => ({ for: stop.for, mode: stop.mode })),
     }),
   }
 }
@@ -145,14 +153,14 @@ describe('member access follow-up transaction', () => {
     await expect(
       store.transact(async () => {
         await change()
-        expect(await job()).toMatchObject({ key: MEMBER, payloadJson: null, lane: 'machine-link' })
+        expect(await job()).toMatchObject({ key: MEMBER, payloadJson: null, lane: 'worker' })
         throw new Error('rollback access')
       }),
     ).rejects.toThrow('rollback access')
     expect(await store.users.accessState(MEMBER)).toBe(before)
     expect(await job()).toBeUndefined()
     await change()
-    expect(await job()).toMatchObject({ key: MEMBER, payloadJson: null, lane: 'machine-link' })
+    expect(await job()).toMatchObject({ key: MEMBER, payloadJson: null, lane: 'worker' })
   })
 
   it('schedules nothing for a role or profile change', async () => {
@@ -198,6 +206,33 @@ describe('member access follow-up transaction', () => {
 })
 
 describe('current state and recovery', () => {
+  it('runs on a worker with no modules: a removal stops now and removes the credentials', async () => {
+    const f = await fixture()
+    await store.credentials.recordPlacement({
+      credentialId: CREDENTIAL,
+      machineId: asMachineId(store.hostMachine!.id),
+      kind: 'home',
+    })
+    await memberFacts(store).removeMember(MEMBER, MEMBER)
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
+    expect(await job()).toBeUndefined()
+    expect(await f.stops()).toEqual([
+      expect.objectContaining({ for: { member: MEMBER }, mode: 'now' }),
+    ])
+    expect(await store.credentials.get(CREDENTIAL)).toMatchObject({ status: 'revoked' })
+    expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()
+    // No link here: the placement waits for the machine's link holder, which is nudged.
+    expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
+  })
+
+  it('finishes once with no machine connected: no retry while the machine is offline', async () => {
+    const f = await fixture()
+    await memberFacts(store).disable(MEMBER)
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
+    expect(await job()).toBeUndefined()
+    expect(await f.stops()).toEqual([expect.objectContaining({ mode: 'at-turn-end' })])
+  })
+
   it('keeps failed credential cleanup owed while still stopping the removed member sessions', async () => {
     const f = await fixture()
     const machineId = asMachineId('machine-interrupted-cleanup')
@@ -209,7 +244,7 @@ describe('current state and recovery', () => {
     expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('failed')
     expect(await job()).toMatchObject({ attempt: 1, holder: null })
     expect(await store.credentials.get(CREDENTIAL)).toMatchObject({ status: 'revoked' })
-    expect(f.stops()).toBe(1)
+    expect(await f.stops()).toHaveLength(1)
     expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('present')
     const audit = await store.settingsAudit.list()
 
@@ -217,50 +252,7 @@ describe('current state and recovery', () => {
     expect(await job()).toBeUndefined()
     expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
     expect(await store.settingsAudit.list()).toEqual(audit)
-    expect(f.stops()).toBe(1)
-  })
-
-  it('removes credentials and finishes with no enrolled machine, even without a link', async () => {
-    const f = await fixture()
-    f.unlink()
-    for (const machine of await store.machines.listMachines())
-      await store.machines.revokeMachine(machine.id)
-    await memberFacts(store).removeMember(MEMBER, MEMBER)
-    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
-    expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()
-    expect(await job()).toBeUndefined()
-  })
-
-  it.each([
-    'disabled',
-    'removed',
-    'enabled',
-  ] as const)('delays an unlinked claimant by one second for %s', async (state) => {
-    const f = await fixture()
-    f.unlink()
-    await store.machines.upsertMachine({
-      id: 'test-member-machine',
-      name: 'Test machine',
-      hostname: 'example.test',
-      tokenHash: 'fake-token-hash',
-      ownerUserId: null,
-    })
-    if (state === 'removed') await memberFacts(store).removeMember(MEMBER, MEMBER)
-    else {
-      await memberFacts(store).disable(MEMBER)
-      if (state === 'enabled') await memberFacts(store).enable(MEMBER)
-    }
-    const before = Date.now()
-    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
-    expect(f.stops()).toBe(0)
-    expect(await store.credentials.latestSecret(CREDENTIAL)).not.toBeNull()
-    expect(await job()).toMatchObject({ attempt: 0 })
-    expect((await job())?.dueAt).toBeGreaterThanOrEqual(before + 900)
-    expect((await job())?.dueAt).toBeLessThanOrEqual(Date.now() + 1_100)
-    // `again` resets the attempt: a second unlinked run still waits a second.
-    const retriedAt = Date.now()
-    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
-    expect((await job())?.dueAt).toBeGreaterThanOrEqual(retriedAt + 900)
+    expect(await f.stops()).toHaveLength(1)
   })
 
   it('disabling then enabling coalesces to one run, without stopping a session', async () => {
@@ -272,24 +264,21 @@ describe('current state and recovery', () => {
     ).toHaveLength(1)
     const result = await runJobNow(store.database, f.kinds, target())
     expect(result?.outcome).toBe('done')
-    expect(f.stops()).toBe(0)
-    expect(f.flags.size).toBe(0)
+    expect(await f.stops()).toEqual([])
     expect(await job()).toBeUndefined()
     await expectReactionsSettle(store)
   })
 
-  it('re-enabling lifts a disable stop waiting for a turn boundary', async () => {
+  it('re-enabling cancels a disable stop that waits for the turn', async () => {
     const f = await fixture()
-    f.inTurn()
     await memberFacts(store).disable(MEMBER)
     await runJobNow(store.database, f.kinds, target())
-    expect(f.flags.has('disabled')).toBe(true)
-    expect(f.health.holdsInput(SESSION, CREDENTIAL)).toBe(true)
+    const [waiting] = await f.stops()
+    expect(waiting?.mode).toBe('at-turn-end')
     await memberFacts(store).enable(MEMBER)
     await runJobNow(store.database, f.kinds, target())
-    expect(f.stops()).toBe(0)
-    expect(f.flags.size).toBe(0)
-    expect(f.health.holdsInput(SESSION, CREDENTIAL)).toBe(false)
+    expect(await f.stops()).toEqual([])
+    expect((await store.machineCommands.get(waiting!.commandId))?.state).toBe('cancelled')
     expect(await job()).toBeUndefined()
   })
 
@@ -309,11 +298,11 @@ describe('current state and recovery', () => {
     if (state === 'removed') {
       expect(await store.credentials.latestSecret(CREDENTIAL)).toBeNull()
       expect(await store.credentials.get(CREDENTIAL)).toMatchObject({ status: 'revoked' })
-      expect(f.stops()).toBe(1)
+      expect(once.stops).toEqual([{ for: { member: MEMBER }, mode: 'now' }])
     } else if (state === 'disabled') {
       expect(await store.credentials.latestSecret(CREDENTIAL)).not.toBeNull()
-      expect(f.stops()).toBe(1)
-    } else expect(f.stops()).toBe(0)
+      expect(once.stops).toEqual([{ for: { member: MEMBER }, mode: 'at-turn-end' }])
+    } else expect(once.stops).toEqual([])
     await expectReactionsSettle(store)
   })
 
@@ -321,15 +310,66 @@ describe('current state and recovery', () => {
     const f = await fixture()
     await memberFacts(store).disable(MEMBER)
     await crashBetweenEffectAndFinish(store.database, f.kinds, target())
-    expect(f.stops()).toBe(1)
+    expect(await f.stops()).toHaveLength(1)
     expect(await job()).toBeUndefined()
   })
+})
 
-  it('keeps the job pending when its process has no credential service', async () => {
-    await memberFacts(store).disable(MEMBER)
-    const kinds: JobKinds = createJobKinds()
-    kinds.define(memberAccessFollowUp)
-    await runJobNow(store.database, kinds, target())
-    expect((await job())?.dueAt).toBeGreaterThan(Date.now())
+/**
+ * THE FOLLOW-UP'S STATEMENTS DO NOT GROW WITH THE WORKSPACE: other members' running sessions (on
+ * no key) come in the one listing of running sessions and are judged by nobody. Each size runs on
+ * a store of its own, with 5 and 200 other members, each with one running session.
+ */
+describe('statement counts', () => {
+  type Fixture = Awaited<ReturnType<typeof fixture>>
+  const pin = (name: string, change: (f: Fixture) => Promise<unknown>) => ({
+    name,
+    setup: async (size: number): Promise<Fixture> => {
+      await freshStore()
+      const f = await fixture()
+      for (let i = 0; i < size; i++) {
+        const id = `unrelated-${size}-${i}`
+        await memberFacts(store).create({
+          id: asUserId(id),
+          displayName: 'Other member',
+          role: 'member',
+          createdAt: '2026-12-01T00:00:00.000Z',
+          disabledAt: null,
+        })
+        await runningSession(`session-${id}`, id)
+      }
+      await change(f)
+      return f
+    },
+    target: () => store,
+    run: async (f: Fixture) => await runJobNow(store.database, f.kinds, target()),
+    check: async (result: unknown) => {
+      expect((result as { outcome?: string } | undefined)?.outcome).toBe('done')
+    },
+  })
+
+  it('a disable', async () => {
+    await expectConstantStatements(
+      pin('member disable follow-up', () => memberFacts(store).disable(MEMBER)),
+      15,
+    )
+  })
+
+  it('a re-enable', async () => {
+    await expectConstantStatements(
+      pin('member re-enable follow-up', async (f) => {
+        await memberFacts(store).disable(MEMBER)
+        await runJobNow(store.database, f.kinds, target())
+        await memberFacts(store).enable(MEMBER)
+      }),
+      15,
+    )
+  })
+
+  it('a removal', async () => {
+    await expectConstantStatements(
+      pin('member removal follow-up', () => memberFacts(store).removeMember(MEMBER, MEMBER)),
+      26,
+    )
   })
 })

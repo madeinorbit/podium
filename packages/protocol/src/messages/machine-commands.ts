@@ -91,8 +91,31 @@ export type SessionInterruptCommandResult = z.infer<typeof SessionInterruptComma
 export const SessionParkCommandBody = z.object({
   sessionId: z.string().min(1).max(512),
   durableLabel: z.string().min(1).max(512),
+  /**
+   * AN ACCESS STOP (POD-7880): the person the session runs for left, or its credential was
+   * withdrawn. The row still runs: the server parks it when the command ends. `for` names what
+   * the stop is for; only the server reads it. With `afterTurn` the daemon lets the turn that
+   * runs when the command starts end first, but no later than `afterTurn.by` (an ISO time);
+   * without it the turn is cut. A daemon from before this part parks at once.
+   */
+  stop: z
+    .object({
+      for: z.union([
+        z.object({ member: z.string().min(1).max(256) }),
+        z.object({ credential: z.string().min(1).max(256) }),
+      ]),
+      afterTurn: z.object({ by: z.string().min(1).max(64) }).optional(),
+    })
+    .optional(),
 })
 export type SessionParkCommandBody = z.infer<typeof SessionParkCommandBody>
+
+/**
+ * How an access stop waited before it ended the process: `turn-end`, the turn it found ended;
+ * `deadline`, its `afterTurn.by` passed while the turn still ran. Absent: it did not wait.
+ */
+export const SESSION_STOP_WAITS = ['turn-end', 'deadline'] as const
+export type SessionStopWait = (typeof SESSION_STOP_WAITS)[number]
 
 /**
  * How a `session.park` command ended: `wasRunning` says whether the daemon ran a process of the
@@ -100,6 +123,7 @@ export type SessionParkCommandBody = z.infer<typeof SessionParkCommandBody>
  */
 export const SessionParkCommandResult = z.object({
   wasRunning: z.boolean(),
+  waited: z.enum(SESSION_STOP_WAITS).optional(),
 })
 export type SessionParkCommandResult = z.infer<typeof SessionParkCommandResult>
 

@@ -387,7 +387,18 @@ export function wireSession(
 
 /** {@link wireSession} for a durable record read from the database (POD-6160). */
 export function wireRecord(record: SessionRecord, pass: ProjectionPass): SessionMeta {
-  return wireProjected(record, projectSessionMeta(record, record), record, pass)
+  const meta = wireProjected(record, projectSessionMeta(record, record), record, pass)
+  if (!record.stopping) return meta
+  // Being stopped for access (POD-7880): what a client app shows, not which command or for whom.
+  const { when, by } = record.stopping
+  return {
+    ...meta,
+    stopping: {
+      when,
+      ...(by ? { by } : {}),
+      for: 'member' in record.stopping.for ? 'member' : 'credential',
+    },
+  }
 }
 
 function wireProjected(

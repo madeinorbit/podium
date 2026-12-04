@@ -2246,6 +2246,9 @@ export async function createDaemonHostRuntime(args: {
       release: (sessionId) => heldSessions?.release(sessionId),
       alive: (sessionId) => sessionProcessAlive(sessionId),
       endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
+      // An access stop that lets the turn end (POD-7880) waits on this daemon's turn marker.
+      state: (sessionId) => agentStateOwner?.current(sessionId),
+      onStateChange: (listener) => agentStateOwner?.onChange(listener) ?? (() => undefined),
     }),
   )
   // A closed issue's worktree is freed by one machine command this daemon runs to its end

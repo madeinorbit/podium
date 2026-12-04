@@ -428,6 +428,15 @@ export const sessions = sqliteTable(
      * existing row is unlocked (0), as it was after every restart before.
      */
     titleLocked: integer('title_locked', { mode: 'boolean' }).default(sql`0`).notNull(),
+    /**
+     * THE SESSION IS BEING STOPPED FOR ACCESS (POD-7880): the open access stop (a `session.park`
+     * machine command with a `stop` part) that will end its process, as JSON `{ commandId, when,
+     * by?, for }`. Written only in the transactions that save, replace, cancel or end that
+     * command (`modules/sessions/access-stop-command.ts`), never by the session upsert, so it is
+     * the command's exact view: what holds the session's input in every process and what client
+     * apps show. NULL: no stop is open. Additive.
+     */
+    stoppingJson: text('stopping_json'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -518,6 +527,11 @@ export const sessions = sqliteTable(
     index('idx_sessions_credential')
       .on(table.workspaceId, table.credentialId)
       .where(sql`${table.credentialId} IS NOT NULL AND ${table.deletedAt} IS NULL`),
+    // The sessions with an open access stop (POD-7880): what a process's input holds load.
+    // Partial: a few rows while a member or credential change is in flight, never history.
+    index('idx_sessions_stopping')
+      .on(table.workspaceId)
+      .where(sql`${table.stoppingJson} IS NOT NULL`),
     check(
       'sessions_stop_reason_check',
       sql`stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')`,

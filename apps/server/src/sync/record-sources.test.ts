@@ -592,6 +592,8 @@ describe('record sources (POD-6920)', () => {
     ]
     /** The Concertmaster mark (POD-7211): a session column its capture trigger watches. */
     const CONCERTMASTER_COLUMN_WATCHED = ' OR OLD."concertmaster" IS NOT NEW."concertmaster"'
+    /** The open access stop (POD-7880): a session column its capture trigger watches. */
+    const STOPPING_COLUMN_WATCHED = ' OR OLD."stopping_json" IS NOT NEW."stopping_json"'
     /**
      * WHAT THE DAEMON-OWNED AGENT STATE TOOK OUT (POD-7682). The session record reads its
      * agent state from the row alone: the observation checkpoint's turn state is no longer
@@ -849,6 +851,7 @@ describe('record sources (POD-6920)', () => {
             withoutWorkspaceTerms(text)
               .replace(CREDENTIAL_COLUMNS_WATCHED, '')
               .replace(CONCERTMASTER_COLUMN_WATCHED, '')
+              .replace(STOPPING_COLUMN_WATCHED, '')
               // The frozen oracle predates the server's optional install capability.
               // Its capture and worker visibility are proved in store/host-machine.test.ts.
               .replaceAll(

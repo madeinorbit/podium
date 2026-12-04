@@ -18,6 +18,13 @@ import type { CredentialRecord, PlacementKind, PlacementRecord } from '../../sto
 const log = createLogger('server:credentials')
 
 /**
+ * The nudge a removal saved on a process with no link to the machine raises (POD-7880: the
+ * member access follow-up runs on a background worker): the process holding the machine's link
+ * asks it again at once ({@link Placements.retryPendingOn}), not only at its next connect.
+ */
+export const PLACEMENT_REMOVAL_NUDGE = 'credential-placements' as const
+
+/**
  * How a removal reaches a machine. Each remover answers `true` once the machine
  * confirmed the removal; `false` (or a throw) leaves it pending. A kind with no
  * remover stays pending until one is bound.

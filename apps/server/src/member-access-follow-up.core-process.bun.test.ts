@@ -1,4 +1,4 @@
-/** A committed access change is followed up on the process holding the machine link. */
+/** A committed access change leaves a stop for whichever process next holds the machine. */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
@@ -52,21 +52,28 @@ function daemonOn(socket: WebSocket) {
 }
 
 const cases = (['sqlite', 'pg'] as const).flatMap((engine) => [
-  { engine, state: 'disabled' as const, crash: false },
-  { engine, state: 'removed' as const, crash: false },
-  { engine, state: 'disabled' as const, crash: true },
+  { engine, state: 'disabled' as const, crash: false, offline: false, reenable: false },
+  { engine, state: 'removed' as const, crash: false, offline: false, reenable: false },
+  { engine, state: 'disabled' as const, crash: true, offline: false, reenable: false },
+  { engine, state: 'disabled' as const, crash: false, offline: true, reenable: false },
+  { engine, state: 'removed' as const, crash: false, offline: true, reenable: false },
+  // POD-7880: enabled again while the disable's stop waits on the daemon for the turn's end.
+  { engine, state: 'disabled' as const, crash: false, offline: false, reenable: true },
 ])
 
 test.each(
   cases,
-)('$engine: $state on a process without the machine link (writer crash: $crash)', async ({
+)('$engine: $state without a machine link (writer crash: $crash, offline: $offline, enabled again: $reenable)', async ({
   engine,
   state,
   crash,
+  offline,
+  reenable,
 }) => {
   const cluster = await startCoreTestCluster(engine, {
-    // Both may claim the job; the writer holds no machine link and must yield the stop.
+    // Both workers can author the stop, independently of where the machine connects.
     roles: { 0: 'api,machine,worker', 1: 'api,machine,worker' },
+    backgroundWorker: { 0: 'inline', 1: 'inline' },
     wakeUpPollMs: 200,
     jobPollMs: 200,
   })
@@ -79,8 +86,9 @@ test.each(
     const credential = await cluster.memberCredential(0, member.memberId)
     const daemon = await cluster.enrollDaemon(1)
     await cluster.giveMachineUse(1, member.memberId, daemon.machineId)
-    socket = await cluster.connectDaemon(1, daemon, CAPS)
-    const link = daemonOn(socket)
+    const firstProcess = offline ? 0 : 1
+    socket = await cluster.connectDaemon(firstProcess, daemon, CAPS)
+    let link = daemonOn(socket)
     const reports = daemonReportHistory('core-test-daemon-db')
     await reports.attach(link)
     link.send({
@@ -110,7 +118,7 @@ test.each(
       'member session created',
       async () => {
         try {
-          return (await cluster.session(1, {
+          return (await cluster.session(firstProcess, {
             op: 'create',
             machineId: daemon.machineId,
             agentKind: 'shell',
@@ -180,12 +188,27 @@ test.each(
       ).refused,
     ).toEqual([])
     await until('member session live', async () => {
-      const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
+      const row = (await cluster.sessionRow(firstProcess, { op: 'read', sessionId })) as {
+        status: string
+      }
       return row.status === 'live' ? true : undefined
     })
-    expect((await cluster.jobDiagnostics(0)).runners.map((runner) => runner.lane)).toContain(
-      'machine-link',
-    )
+    if (offline) {
+      await new Promise<void>((resolve) => {
+        socket!.once('close', () => resolve())
+        socket!.close()
+      })
+    }
+
+    const runs = async () => {
+      let total = 0
+      for (const index of crash ? [1] : [0, 1]) {
+        for (const runner of (await cluster.jobDiagnostics(index)).runners) {
+          if (runner.lane === 'worker') total += runner.kinds[KIND]?.runs ?? 0
+        }
+      }
+      return total
+    }
 
     const started = Date.now()
     await cluster.changeMember(0, {
@@ -194,19 +217,103 @@ test.each(
     })
     // Kill the writer immediately after the membership transaction has returned its commit.
     if (crash) await cluster.kill(0)
-    const park = await link.waitFor(
-      (frame): frame is MachineCommandMessage =>
-        frame.type === 'machineCommand' &&
-        frame.kind === 'session.park' &&
-        (frame.body as { sessionId?: string }).sessionId === sessionId,
-      Math.max(1, 5_000 - (Date.now() - started)),
-    )
+    if (offline) {
+      // The follow-up finishes while no process has a link. Waiting beyond the former
+      // retry delay must not run it again or leave a job waiting for a connection.
+      await until('offline follow-up finished', async () =>
+        (await cluster.jobRow(1, KIND, member.memberId)) === null ? true : undefined,
+      )
+      expect(await runs()).toBe(1)
+      await delay(1_200)
+      expect(await cluster.jobRow(1, KIND, member.memberId)).toBeNull()
+      expect(await runs()).toBe(1)
+
+      // Reconnect to a different process than the original link and membership writer.
+      socket = await cluster.connectDaemon(1, daemon, CAPS)
+      link = daemonOn(socket)
+      await reports.attach(link)
+      link.send({
+        type: 'machineCommandsReceived',
+        databaseId: 'core-test-daemon-db',
+        epoch: run.epoch,
+        mark: run.seq,
+      })
+      const reconnectHeld = await link.waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
+          frame.type === 'machineSessionsHeldRequest',
+      )
+      link.send({
+        type: 'machineSessionsHeld',
+        requestId: reconnectHeld.requestId,
+        sessions: [],
+        otherDurableLabels: [],
+      })
+    }
+    const park = await link
+      .waitFor(
+        (frame): frame is MachineCommandMessage =>
+          frame.type === 'machineCommand' &&
+          frame.kind === 'session.park' &&
+          (frame.body as { sessionId?: string }).sessionId === sessionId,
+        Math.max(1, 5_000 - (Date.now() - started)),
+      )
+      .catch(async (error: unknown) => {
+        const job = await cluster.jobRow(crash ? 1 : 0, KIND, member.memberId).catch(() => 'unread')
+        throw new Error(
+          `no park for ${sessionId}; job ${JSON.stringify(job)}\n` +
+            `process 0:\n${cluster.output(0)}\nprocess 1:\n${cluster.output(1)}`,
+          { cause: error },
+        )
+      })
     link.send({
       type: 'machineCommandsReceived',
       databaseId: 'core-test-daemon-db',
       epoch: park.epoch,
       mark: park.seq,
     })
+    // The stop is a saved park with a stop part (POD-7880): a disable lets the turn end first,
+    // by a deadline; a removal cuts it. The row says so in every process until it ends.
+    const stopPart = (park.body as { stop?: { for?: unknown; afterTurn?: { by?: string } } }).stop
+    expect(stopPart?.for).toEqual({ member: member.memberId })
+    if (state === 'disabled') expect(typeof stopPart?.afterTurn?.by).toBe('string')
+    else expect(stopPart?.afterTurn).toBeUndefined()
+    for (const index of crash ? [1] : [0, 1]) {
+      await until(`stopping on the row in process ${index}`, async () => {
+        const row = (await cluster.sessionRow(index, { op: 'read', sessionId })) as {
+          stopping?: { commandId: string; when: string }
+        }
+        return row.stopping?.commandId === park.id ? true : undefined
+      })
+    }
+    if (reenable) {
+      await cluster.changeMember(0, { op: 'enable', memberId: member.memberId })
+      // The handed-over stop is cancelled on the daemon, and the row no longer shows it.
+      await link.waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'machineCommandCancel' }> =>
+          frame.type === 'machineCommandCancel' && frame.id === park.id,
+      )
+      for (const index of [0, 1]) {
+        await until(`no stopping on the row in process ${index}`, async () => {
+          const row = (await cluster.sessionRow(index, { op: 'read', sessionId })) as {
+            stopping?: unknown
+          }
+          return row.stopping === undefined ? true : undefined
+        })
+      }
+      await reports.send([
+        { kind: 'machineCommandStarted', body: { epoch: park.epoch, id: park.id } },
+        {
+          kind: 'machineCommandResult',
+          body: { epoch: park.epoch, id: park.id, state: 'cancelled' },
+        },
+      ])
+      await delay(300)
+      const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
+      expect(row.status).toBe('live')
+      const remaining = await cluster.memberCredentialState(1, credential.credentialId)
+      expect(remaining.hasSecret).toBe(true)
+      return
+    }
     await reports.send([
       { kind: 'machineCommandStarted', body: { epoch: park.epoch, id: park.id } },
       {
@@ -236,10 +343,8 @@ test.each(
         (frame.body as { sessionId?: string }).sessionId === sessionId,
     )
     expect(stops).toHaveLength(1)
-    const runner = (await cluster.jobDiagnostics(1)).runners.find(
-      (entry) => entry.lane === 'machine-link',
-    )
-    expect(runner?.kinds[KIND]?.runs).toBe(1)
+    // A killed writer may already have completed the job; its diagnostics are gone.
+    if (!crash) expect(await runs()).toBe(1)
   } finally {
     socket?.terminate()
     await cluster.close()

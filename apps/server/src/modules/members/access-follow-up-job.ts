@@ -1,46 +1,61 @@
 import { asUserId } from '@podium/model'
+import { asSystemWrite } from '../../plain-command-scope'
+import { DurableStops } from '../credentials/durable-stops'
+import { CredentialHealth } from '../credentials/health'
+import { PLACEMENT_REMOVAL_NUDGE } from '../credentials/placements'
 import { type JobKind, type JobKinds, jobKinds } from '../jobs/kinds'
+import { nudgeMachine } from '../machine-nudges'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
 
-/** An unlinked claim costs one second until POD-7880 authors the stop without a local link. */
-const MEMBER_ACCESS_LINK_RETRY_MS = 1_000
-
+/**
+ * THE FOLLOW-UP OF A MEMBER'S ACCESS CHANGE (POD-7850; POD-7880).
+ *
+ * Runs after the membership change committed, on a background worker: it reads the store and
+ * saves stops (`DurableStops`), which each machine takes when it connects, from whichever
+ * process holds its link. Nothing here needs a machine link or a module of the serving process,
+ * so an offline machine owes no retry: its stops wait for it.
+ *
+ * A removal also removes the member's credentials everywhere: their notices resolve, and their
+ * placements are left `removal-pending` with a nudge to their machine: the process that holds
+ * its link removes them at once (`Placements.retryPendingOn`), or when the machine connects.
+ */
 export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefined> {
   return registry.define({
     ...MEMBER_ACCESS_FOLLOW_UP,
     maxItems: 1,
-    needsMachineLink: { removedBy: 'POD-7301' },
     run: async (ctx) => {
       if (!ctx.store) throw new Error(`${ctx.kind} requires a workspace`)
-      const modules = ctx.modules
-      const svc = modules?.credentialHealth
-      if (!modules || !svc) return { again: { delayMs: 5_000 } }
+      const store = ctx.store
       const memberId = asUserId(ctx.key)
+      const stops = new DurableStops({ store })
       // Re-read the current applied state: a burst of changes is one owed follow-up.
-      const state = await ctx.store.users.accessState(memberId)
-      // TEMPORARY (POD-7880; then POD-7301's Machine service lease): remove this guard when
-      // the durable stop can be authored without a local session registry.
-      // A machine-role process can hold no links. It must leave the stop for the linked
-      // process, rather than finish from its empty running-session set. Stored enrollment
-      // is conservative: presence is local until that lease exists, never inferred from age.
-      // The stop's durable machine command must ultimately be authored without a local
-      // session registry, then handed over when the machine connects, instead of checking links.
-      if (modules.machines.onlineMachineIds().length === 0) {
-        const enrolled = (await ctx.store.machines.listMachines()).some(
-          (machine) => machine.revokedAt === null && machine.supersededBy === null,
-        )
-        if (enrolled) return { again: { delayMs: MEMBER_ACCESS_LINK_RETRY_MS } }
-      }
+      const state = await store.users.accessState(memberId)
       if (state === 'removed') {
+        // The member's own sessions first, so their stops say why: the member was removed. The
+        // credentials' removal then stops every other session on them (it adds nothing where a
+        // stop now is open), and runs even when the stops above failed.
         try {
-          await svc.removeMemberCredentials(memberId)
+          await stops.memberLeft(memberId, 'removed')
         } finally {
-          await svc.afterMemberLeft(memberId, 'removed')
+          await new CredentialHealth({
+            store,
+            durableStops: stops,
+            nudgePlacementRemoval: async (machineId) =>
+              await nudgeMachine(store, machineId, PLACEMENT_REMOVAL_NUDGE),
+            // The removed credentials' open notices resolve; nothing new is raised here.
+            notices: {
+              emit: async () => {},
+              resolve: async (key) => {
+                const at = new Date().toISOString()
+                await asSystemWrite(async () => await store.notices.resolveByKey(key, at))
+              },
+            },
+          }).removeMemberCredentials(memberId)
         }
       } else if (state === 'disabled') {
-        await svc.afterMemberLeft(memberId, 'disabled')
+        await stops.memberLeft(memberId, 'disabled')
       } else {
-        await svc.afterMemberReturned(memberId)
+        await stops.memberReturned(memberId)
       }
       return 'done'
     },

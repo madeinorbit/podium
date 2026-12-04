@@ -463,10 +463,15 @@ const requestCancel = prepared((db, t) =>
     .prepare(),
 )
 
-/** A machine's commands of one kind that have not ended: each one's id and partition. */
+/** A machine's commands of one kind that have not ended: each one's id, partition and body. */
 const openOfKind = prepared((db, t) =>
   db
-    .select({ id: mc(t).id, partition: mc(t).partitionKey })
+    .select({
+      id: mc(t).id,
+      partition: mc(t).partitionKey,
+      bodyJson: mc(t).bodyJson,
+      cancelRequested: mc(t).cancelRequested,
+    })
     .from(mc(t))
     .where(inWorkspace(mc(t), machineIs(t), open(t), eq(mc(t).kind, param(mc(t).kind, 'kind'))))
     .prepare(),
@@ -668,12 +673,19 @@ export class MachineCommandsRepository {
     return row ? toRow(row) : undefined
   }
 
-  /** The commands of `kind` on the machine that have not ended (POD-7756: a session's parks). */
+  /**
+   * The commands of `kind` on the machine that have not ended (POD-7756: a session's parks), with
+   * their body's JSON text (POD-7880: an access stop says what it is for) and whether their cancel
+   * was asked for.
+   */
   async openOfKind(
     machineId: MachineId,
     kind: string,
-  ): Promise<{ id: string; partition: string }[]> {
-    return await openOfKind(this.db).all({ machineId, kind })
+  ): Promise<{ id: string; partition: string; bodyJson: string; cancelRequested: boolean }[]> {
+    return (await openOfKind(this.db).all({ machineId, kind })).map((row) => ({
+      ...row,
+      cancelRequested: Boolean(row.cancelRequested),
+    }))
   }
 
   async cancelsOfMachine(machineId: MachineId): Promise<string[]> {

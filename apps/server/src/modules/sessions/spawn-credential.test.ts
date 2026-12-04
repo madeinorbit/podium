@@ -81,9 +81,9 @@ async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
   const runner = new JobRunner({
     database: store.database,
     kinds,
-    lane: 'machine-link',
+    // A background worker's lane: no modules, no machine link (POD-7880).
+    lane: 'worker',
     workspace: store.workspaceId,
-    modules: reg.modules,
   })
   try {
     for (const row of await store.database.jobs.ofKind(
@@ -96,6 +96,32 @@ async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
     await runner.close(0)
   }
 }
+/**
+ * End the saved access stops (POD-7880) of `sessionId` that the host's fake daemon was handed, as
+ * a daemon reports a process it stopped. The fake runs only `session.run` commands itself.
+ */
+async function endStopsAsDaemon(
+  reg: SessionRegistry,
+  daemon: readonly ControlMessage[],
+  sessionId: SessionId,
+  state: 'succeeded' | 'cancelled' = 'succeeded',
+): Promise<number> {
+  let ended = 0
+  for (const m of daemon) {
+    if (m.type !== 'machineCommand' || m.kind !== 'session.park') continue
+    if (m.partition !== `session:${sessionId}`) continue
+    if (!(m.body as { stop?: unknown }).stop) continue
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'machineCommandResult', {
+      epoch: m.epoch,
+      id: m.id,
+      state,
+      ...(state === 'succeeded' ? { result: { wasRunning: true } } : {}),
+    } as never)
+    ended++
+  }
+  return ended
+}
+
 afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true })
@@ -1333,7 +1359,8 @@ describe('after the daemon reconnects (Task 5)', () => {
     // POD-7594: a member who leaves stops every running session they own, by
     // whatever path their membership ends.
     it("disabling a member lets their running turn finish, then stops their sessions; the owner's runs on", async () => {
-      const { store, alice, reg, as, bobsSession, alicesSession, phase } = await twoMembers()
+      const { store, alice, reg, daemon, as, bobsSession, alicesSession, phase } =
+        await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       await withPlainCommand('credentials.share', async () => {
         await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
@@ -1349,18 +1376,28 @@ describe('after the daemon reconnects (Task 5)', () => {
       const alices = await alicesSession(id)
       await memberFacts(store).disable(BOB, AT, alice)
       await drainMemberAccess(reg)
-      // Between turns: stopped now. In a turn: it finishes first (let-finish),
-      // taking no input meanwhile.
-      await vi.waitFor(async () => expect(await stopsOf(store, idle)).toHaveLength(1), {
-        timeout: 5000,
-      })
-      await vi.waitFor(() => expect(reg.modules.credentialHealth.holdsInput(busy, id)).toBe(true))
-      expect(await stopsOf(store, busy)).toHaveLength(0)
-      await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
-      await vi.waitFor(async () => expect(await stopsOf(store, busy)).toHaveLength(1))
+      // Each of Bob's sessions gets a saved stop for the end of its turn (let-finish); the
+      // daemon ends it at once between turns, so the server holds the input meanwhile and flags
+      // the session as the machine takes the stop (POD-7880).
       for (const sessionId of [idle, busy]) {
-        expect(await statusOf(store, sessionId)).not.toBe('live')
-        expect(await flags(store, sessionId, 'was disabled')).toHaveLength(1)
+        await vi.waitFor(async () => expect(await stopsOf(store, sessionId)).toHaveLength(1), {
+          timeout: 5000,
+        })
+        await vi.waitFor(async () =>
+          expect(await flags(store, sessionId, 'was disabled')).toHaveLength(1),
+        )
+        await vi.waitFor(() =>
+          expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(true),
+        )
+      }
+      // The row stays running until the machine says the process ended.
+      expect(await statusOf(store, busy)).toBe('live')
+      await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
+      for (const sessionId of [idle, busy]) {
+        expect(await endStopsAsDaemon(reg, daemon, sessionId)).toBe(1)
+        await vi.waitFor(async () => expect(await statusOf(store, sessionId)).not.toBe('live'))
+        expect(await stopsOf(store, sessionId)).toHaveLength(0)
+        expect(reg.modules.credentialHealth.holdsInput(sessionId, id)).toBe(false)
       }
       expect(await stopsOf(store, alices)).toHaveLength(0)
       expect(await statusOf(store, alices)).toBe('live')
@@ -1402,13 +1439,15 @@ describe('after the daemon reconnects (Task 5)', () => {
       // Not the People page: the membership change itself (security review F2).
       await memberFacts(store).removeMember(BOB, alice)
       await drainMemberAccess(reg)
-      await vi.waitFor(async () => expect(await stopsOf(store, bobs)).toHaveLength(1), {
-        timeout: 5000,
-      })
-      await vi.waitFor(async () => expect(await statusOf(store, shell)).not.toBe('live'), {
-        timeout: 5000,
-      })
-      expect(await statusOf(store, bobs)).not.toBe('live')
+      for (const sessionId of [bobs, shell]) {
+        await vi.waitFor(async () => expect(await stopsOf(store, sessionId)).toHaveLength(1), {
+          timeout: 5000,
+        })
+        await vi.waitFor(async () => expect(await endStopsAsDaemon(reg, daemon, sessionId)).toBe(1))
+        await vi.waitFor(async () => expect(await statusOf(store, sessionId)).not.toBe('live'), {
+          timeout: 5000,
+        })
+      }
       expect(await flags(store, bobs, 'was removed')).toHaveLength(1)
       // Bob's own key is removed everywhere, as the system's act.
       await vi.waitFor(async () =>
@@ -1437,7 +1476,7 @@ describe('after the daemon reconnects (Task 5)', () => {
 
     // Security review F4: the stop a disable left waiting will not happen.
     it('enabling a member again lifts the stop their disable left waiting', async () => {
-      const { store, alice, reg, as, bobsSession, phase } = await twoMembers()
+      const { store, alice, reg, daemon, as, bobsSession, phase } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       await withPlainCommand('credentials.share', async () => {
         await CREDENTIAL_COMMANDS_TRPC.share.handler(as(alice), {
@@ -1464,9 +1503,13 @@ describe('after the daemon reconnects (Task 5)', () => {
         },
       )
       await vi.waitFor(async () => expect(await flags(store, busy, 'was disabled')).toHaveLength(0))
+      // The handed-over stop is cancelled at the machine, which answers; nothing is left open.
+      await vi.waitFor(() =>
+        expect(daemon.some((m) => m.type === 'machineCommandCancel')).toBe(true),
+      )
+      expect(await endStopsAsDaemon(reg, daemon, busy, 'cancelled')).toBe(1)
+      await vi.waitFor(async () => expect(await stopsOf(store, busy)).toHaveLength(0))
       await phase(busy, 'idle', '2999-01-01T00:00:01.000Z')
-      await new Promise((resolve) => setTimeout(resolve, 50))
-      expect(await stopsOf(store, busy)).toHaveLength(0)
       expect(await statusOf(store, busy)).toBe('live')
     })
 
@@ -1530,72 +1573,21 @@ describe('after the daemon reconnects (Task 5)', () => {
     })
 
     // The sole-admin trace: disabling the only admin, who is also the host's
-    // custodian, must stop that person's own session as it stops anyone's. It
-    // did not: an in-process view read answers nothing while no admin is
-    // active, so the session read as not running. Its standing now comes from
-    // the session's facts. Each step is recorded, so a failure says where.
+    // custodian, must stop that person's own session as it stops anyone's. An
+    // in-process view read answered nothing while no admin was active, so the
+    // session read as not running. The follow-up now reads the session rows in a
+    // background worker (POD-7880).
     it("disabling the only admin stops that admin's own session", async () => {
-      const { store, alice, reg, alicesSession } = await twoMembers()
+      const { store, alice, reg, daemon, alicesSession } = await twoMembers()
       const id = await credential(store, { type: 'anthropic.api-key', secret: FAKE_A })
       const alices = await alicesSession(id)
-      const health = reg.modules.credentialHealth
-      const seen: string[] = []
-      const left = health.afterMemberLeft.bind(health)
-      health.afterMemberLeft = async (memberId, change) => {
-        seen.push(`left ${memberId === alice ? 'alice' : memberId} ${change}`)
-        await left(memberId, change)
-      }
-      const ports = health.sessions
-      const runningSessions = ports.runningSessions
-      ports.runningSessions = () => {
-        const all = runningSessions()
-        seen.push(
-          `running ${
-            all
-              .filter((r) => r.sessionId === alices)
-              .map((r) => (r.ownerUserId === alice ? 'alice' : r.ownerUserId))
-              .join(',') || 'missing'
-          }`,
-        )
-        return all
-      }
-      const standing = ports.standing
-      ports.standing = async (sessionId) => {
-        const answer = await standing(sessionId)
-        seen.push(`standing ${answer}`)
-        return answer
-      }
-      const flagOwnerLeft = ports.flagOwnerLeft
-      ports.flagOwnerLeft = async (sessionId, change, stops) => {
-        seen.push(`flag ${change} ${stops}`)
-        try {
-          await flagOwnerLeft(sessionId, change, stops)
-          seen.push('flagged')
-        } catch (err) {
-          seen.push(`flag failed: ${err instanceof Error ? err.message : String(err)}`)
-          throw err
-        }
-      }
-      const stop = health.sessions.stop
-      health.sessions.stop = async (sessionId) => {
-        seen.push('stop')
-        try {
-          await stop(sessionId)
-          seen.push('stopped')
-        } catch (err) {
-          seen.push(`stop failed: ${err instanceof Error ? err.message : String(err)}`)
-          throw err
-        }
-      }
       await memberFacts(store).disable(alice, AT, BOB)
       await drainMemberAccess(reg)
-      await vi
-        .waitFor(() => expect(seen).toContain('stopped'), { timeout: 5000 })
-        .catch(() => {
-          throw new Error(`the admin's session did not stop: ${JSON.stringify(seen)}`)
-        })
-      expect(seen[0]).toBe('left alice disabled')
-      expect(await stopsOf(store, alices)).toHaveLength(1)
+      await vi.waitFor(async () => expect(await stopsOf(store, alices)).toHaveLength(1), {
+        timeout: 5000,
+      })
+      await vi.waitFor(async () => expect(await endStopsAsDaemon(reg, daemon, alices)).toBe(1))
+      await vi.waitFor(async () => expect(await statusOf(store, alices)).not.toBe('live'))
     })
 
     // Security review F6: a launch whose access was resolved before the removal

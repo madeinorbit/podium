@@ -230,6 +230,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'Walks the partial index idx_sessions_headless: the live headless sessions only (a few), never the rest.',
   ],
   [
+    'apps/server/src/store/sessions.ts:sessionsStopping',
+    "Walks the partial index idx_sessions_stopping, which holds only the sessions with an open access stop (POD-7880): a few while a member is removed or a credential withdrawn, none otherwise. The access-stop hold cache fills from it once per workspace; it never walks session history.",
+  ],
+  [
     'apps/server/src/store/effects.ts:publishCopied',
     'Walks the partial index idx_effects_unpublished: the effects not yet published (revision 0), which publishing empties.',
   ],

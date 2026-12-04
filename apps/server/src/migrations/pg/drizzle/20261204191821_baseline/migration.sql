@@ -1496,6 +1496,7 @@ CREATE TABLE "sessions" (
 	"asks_user" boolean DEFAULT false NOT NULL,
 	"concertmaster" boolean DEFAULT false NOT NULL,
 	"title_locked" boolean DEFAULT false NOT NULL,
+	"stopping_json" json,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "sessions_pk" PRIMARY KEY("workspace_id","id"),
 	CONSTRAINT "sessions_stop_reason_check" CHECK (stop_reason IS NULL OR stop_reason IN ('self', 'parent', 'forced', 'exited')),
@@ -2336,6 +2337,7 @@ CREATE INDEX "idx_sessions_issue_archived" ON "sessions" ("workspace_id","issue_
 CREATE INDEX "idx_sessions_headless" ON "sessions" ("workspace_id","headless") WHERE "headless" = true;--> statement-breakpoint
 CREATE INDEX "idx_sessions_asking" ON "sessions" ("workspace_id","asks_user") WHERE "asks_user" = true;--> statement-breakpoint
 CREATE INDEX "idx_sessions_credential" ON "sessions" ("workspace_id","credential_id") WHERE "credential_id" IS NOT NULL AND "deleted_at" IS NULL;--> statement-breakpoint
+CREATE INDEX "idx_sessions_stopping" ON "sessions" ("workspace_id") WHERE "stopping_json" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "settings_audit_events_command" ON "settings_audit_events" ("workspace_id","command","id");--> statement-breakpoint
 CREATE INDEX "settings_audit_events_person" ON "settings_audit_events" ("workspace_id","on_behalf_of","id");--> statement-breakpoint
 CREATE INDEX "settings_audit_events_result" ON "settings_audit_events" ("workspace_id","outcome","id");--> statement-breakpoint

@@ -256,15 +256,43 @@
     },
     {
       "schema": "SessionParkCommandBody",
-      "variant": "full",
+      "variant": "full/arm0",
       "wire": {
         "sessionId": "sessionId",
-        "durableLabel": "durableLabel"
+        "durableLabel": "durableLabel",
+        "stop": {
+          "for": {
+            "member": "stop.for.member"
+          },
+          "afterTurn": {
+            "by": "stop.afterTurn.by"
+          }
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\"}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"member\":\"stop.for.member\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
+    },
+    {
+      "schema": "SessionParkCommandBody",
+      "variant": "full/arm1",
+      "wire": {
+        "sessionId": "sessionId",
+        "durableLabel": "durableLabel",
+        "stop": {
+          "for": {
+            "credential": "stop.for.credential"
+          },
+          "afterTurn": {
+            "by": "stop.afterTurn.by"
+          }
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"credential\":\"stop.for.credential\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
     },
     {
       "schema": "SessionParkCommandResult",
@@ -281,12 +309,13 @@
       "schema": "SessionParkCommandResult",
       "variant": "full",
       "wire": {
-        "wasRunning": true
+        "wasRunning": true,
+        "waited": "turn-end"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"wasRunning\":true}"
+      "encoded": "{\"wasRunning\":true,\"waited\":\"turn-end\"}"
     },
     {
       "schema": "WorktreeFreeCommandBody",

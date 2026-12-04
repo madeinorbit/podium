@@ -469,7 +469,10 @@ export class SessionRecords {
     const records: SessionRecord[] = []
     for (const row of rows) {
       const init = storedSessionInit(row, 'boot', (row.ownerUserId ?? fallback) as UserId)
-      if (init) records.push(recordFromInit(init))
+      if (!init) continue
+      const record = recordFromInit(init)
+      if (row.stopping) record.stopping = row.stopping
+      records.push(record)
     }
     if (records.length === 0) return records
     const ids = records.map((record) => record.sessionId)

@@ -91,7 +91,7 @@ import type {
   SessionStatusPersisted,
   SnoozeMap,
 } from './types'
-import { NO_LIFECYCLE } from './types'
+import { NO_LIFECYCLE, type SessionStopping } from './types'
 import { WrittenColumns } from './written-columns'
 
 const PIN_KINDS = new Set<PinKind>(['panel', 'worktree', 'repo', 'issue'])
@@ -488,6 +488,62 @@ const lifecyclePendingOnMachine = dialectPrepared<{ readonly machineId: string }
     pg: (db, t) =>
       db.select({ id: sql<string>`id` }).from(t.sessions).where(lifecyclePendingWhere(t)).prepare(),
   },
+)
+
+/**
+ * THE SESSIONS WITH AN OPEN ACCESS STOP (POD-7880): what a process's input holds load. Through
+ * the partial index `idx_sessions_stopping`, named (server-data rule 3), with its own condition.
+ */
+const stoppingWhere = (t: StoreTables) => inWorkspace(t.sessions, sql`stopping_json IS NOT NULL`)
+
+const sessionsStopping = dialectPrepared<
+  Record<string, never>,
+  { id: string; stoppingJson: string | null }
+>()({
+  sqlite: (db, t) =>
+    db
+      .select({ id: sql<string>`id`, stoppingJson: sql<string | null>`stopping_json` })
+      .from(sql`${t.sessions} INDEXED BY idx_sessions_stopping`)
+      .where(stoppingWhere(t))
+      .prepare(),
+  pg: (db, t) =>
+    db
+      .select({ id: sql<string>`id`, stoppingJson: sql<string | null>`stopping_json` })
+      .from(t.sessions)
+      .where(stoppingWhere(t))
+      .prepare(),
+})
+
+/** One session's open access stop, by id (the stop's own transactions read it before a clear). */
+const stoppingOfSession = prepared((db, t) =>
+  db
+    .select({ stoppingJson: t.sessions.stoppingJson })
+    .from(t.sessions)
+    .where(inWorkspace(t.sessions, eq(t.sessions.id, param(t.sessions.id, 'id'))))
+    .prepare(),
+)
+
+/** The open access stops of some sessions, by id: a local refresh's narrow re-read. */
+const stoppingOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      id: t.sessions.id,
+      stoppingJson: t.sessions.stoppingJson,
+      deletedAt: t.sessions.deletedAt,
+    })
+    .from(t.sessions)
+    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size)))
+    .prepare(),
+)
+
+/** Save or clear one session's open access stop; the only writer of `stopping_json`. */
+const setStoppingOfSession = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.sessions)
+      .set({ stoppingJson: sql.placeholder('stoppingJson') })
+      .where(inWorkspace(t.sessions, eq(t.sessions.id, param(t.sessions.id, 'id')))),
+  ).prepare(),
 )
 
 /**
@@ -2141,6 +2197,56 @@ export class SessionsRepository {
     return rows.map((row) => row.id as SessionId).sort()
   }
 
+  /**
+   * THE OPEN ACCESS STOP OF A SESSION (POD-7880), saved or cleared in the transaction that saves,
+   * replaces, cancels or ends its command (`modules/sessions/access-stop-command.ts`). The upsert
+   * never writes the column, so a resident session's later write keeps it.
+   */
+  async setStopping(id: SessionId, stopping: SessionStopping | null): Promise<void> {
+    await this.writeSessionRows(async () => {
+      await this.writtenColumns.aside([id], async () => {
+        await setStoppingOfSession(this.db).run({
+          id,
+          stoppingJson: stopping ? JSON.stringify(stopping) : null,
+        })
+      })
+      this.rowsWritten()
+    })
+  }
+
+  /** One session's open access stop, read from its row. */
+  async stoppingOf(id: SessionId): Promise<SessionStopping | undefined> {
+    const [row] = await stoppingOfSession(this.db).all({ id })
+    return row?.stoppingJson ? stoppingField(row.stoppingJson).stopping : undefined
+  }
+
+  /**
+   * The open access stops of `ids` (absent: none, or no such live session), one statement per
+   * chunk: what a process's input holds re-read when those sessions changed.
+   */
+  async stoppingOfMany(ids: readonly string[]): Promise<Map<SessionId, SessionStopping>> {
+    const out = new Map<SessionId, SessionStopping>()
+    for (const chunk of chunked(ids)) {
+      const size = inListSize(chunk.length)
+      for (const row of await stoppingOfIds(this.db, size).all(inListValues(chunk, size))) {
+        if (row.deletedAt || !row.stoppingJson) continue
+        const stopping = stoppingField(row.stoppingJson).stopping
+        if (stopping) out.set(row.id as SessionId, stopping)
+      }
+    }
+    return out
+  }
+
+  /** Every session of the workspace with an open access stop: a few rows, through their index. */
+  async sessionsStopping(): Promise<Map<SessionId, SessionStopping>> {
+    const out = new Map<SessionId, SessionStopping>()
+    for (const row of await sessionsStopping(this.db).all()) {
+      const stopping = row.stoppingJson ? stoppingField(row.stoppingJson).stopping : undefined
+      if (stopping) out.set(row.id as SessionId, stopping)
+    }
+    return out
+  }
+
   async sessionsOnMachine(machineId: MachineId): Promise<SessionRow[]> {
     return (await liveSessionsOnMachine(this.db).all({ machineId })).map(mapSession)
   }
@@ -3082,6 +3188,7 @@ function mapSession(r: SessionSelect): SessionRow {
     archived: r.archived,
     ...(r.concertmaster ? { concertmaster: true } : {}),
     ...(r.titleLocked ? { titleLocked: true } : {}),
+    ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),
     workState: r.workState ?? null,
     machineId: r.machineId,
     lastOutputAt: r.lastOutputAt ?? null,
@@ -3177,5 +3284,27 @@ function parseAgentState(value: string | null): SessionRow['agentState'] {
     return parsed.success ? parsed.data : null
   } catch {
     return null
+  }
+}
+
+/**
+ * `stopping_json` as the row's `stopping` (POD-7880). A value that does not parse, or names no
+ * command, reads as no stop: the command, not this view, is what the machine runs.
+ */
+function stoppingField(json: string): { stopping?: SessionStopping } {
+  try {
+    const value = JSON.parse(json) as Partial<SessionStopping> | null
+    if (!value || typeof value.commandId !== 'string' || !value.for) return {}
+    if (value.when !== 'now' && value.when !== 'at-turn-end') return {}
+    return {
+      stopping: {
+        commandId: value.commandId,
+        when: value.when,
+        ...(typeof value.by === 'string' ? { by: value.by } : {}),
+        for: value.for,
+      },
+    }
+  } catch {
+    return {}
   }
 }

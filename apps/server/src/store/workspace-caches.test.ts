@@ -16,6 +16,7 @@
  *   | perf principal digests                 | (workspace, principal)                         |
  *   | update coordinator maps                | install-level, by update id                    |
  *   | kind schemas                           | code; the generations are per workspace        |
+ *   | access stop holds (POD-7880)           | per workspace store (local refresh of its own) |
  *
  * FINDINGS, reported to the coordinator:
  *   - Perf principal digests (`modules/perf/principal.ts`) were keyed by the principal alone, so
@@ -61,6 +62,7 @@ import { ModelCatalog } from '../model-catalog'
 import { type EnrollmentHost, withMachineTransition } from '../modules/machines/enrollment'
 import { perfPrincipal } from '../modules/perf/principal'
 import { PerfRegistry } from '../modules/perf/registry'
+import { AccessStopHolds } from '../modules/sessions/access-stop-holds'
 import { GreenPrefixCache, isolateShippingTrain } from '../modules/shipping/queue'
 import type { SessionStore } from '../store'
 import { kindGenerationBump } from '../sync/kind-tokens'
@@ -181,6 +183,34 @@ describe('the cache table of design 2.8, each row with the same key in both work
       ).toContain('/repo-b/w1')
     },
   )
+
+  it('access stop holds are the workspace store’s: a stop in A holds A’s session only', async () => {
+    // The load from each store; the refresh is each store's own local refresh
+    // (`access-stop-holds.test.ts`), so the same key in B is never read for A.
+    const holdsOf = async (tag: Tag) => {
+      const holds = new AccessStopHolds({ store: stores[tag] })
+      await holds.start()
+      holds.stop()
+      return holds
+    }
+    for (const tag of TAGS) await stores[tag].sessions.upsertSession(scope, session(tag))
+    await stores.a.sessions.setStopping(SID, {
+      commandId: 'stop:s1:a',
+      when: 'now',
+      for: { member: ALICE },
+    })
+    expect((await holdsOf('a')).holds(SID, null)).toBe(true)
+    expect((await holdsOf('b')).holds(SID, null)).toBe(false)
+    // B's own stop holds B's session; clearing A's leaves it.
+    await stores.b.sessions.setStopping(SID, {
+      commandId: 'stop:s1:b',
+      when: 'now',
+      for: { member: ALICE },
+    })
+    await stores.a.sessions.setStopping(SID, null)
+    expect((await holdsOf('a')).holds(SID, null)).toBe(false)
+    expect((await holdsOf('b')).holds(SID, null)).toBe(true)
+  })
 
   it('the settings snapshot is the repository’s: each workspace serves its own blob', async () => {
     const blob = (mirror: boolean) => normalizeSettings({ transcripts: { mirror } })

@@ -112,7 +112,6 @@ import { MobileClientVersions } from './gateway/mobile-client-versions'
 import { PresenceRouting } from './gateway/presence-routing'
 import { createDaemonTopicIngress } from './gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gateway/topic-routing'
-import { driverFamilyForId } from './harness-manifest'
 import type { MemberCredentials } from './identity/member-credentials'
 import { checkIssueAccess, mayReachPrivate } from './issue-authz'
 import { composeLedger } from './ledger-composition'
@@ -135,7 +134,6 @@ import { ConcertmasterAttention } from './modules/concertmaster/attention'
 import { MurmurLabelTopic } from './modules/concertmaster/labels/murmur-labels'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
-import { ACCESS_REFUSAL_MESSAGES, resolveSessionAccess } from './modules/credentials/access'
 import type { AttachAccessDeps } from './modules/credentials/attach-access'
 import {
   type ChatgptPlanService,
@@ -146,6 +144,7 @@ import {
   realTimer,
   SESSION_TOKEN_MIN_LEFT_MS,
 } from './modules/credentials/chatgpt-plan/session-renewal'
+import { DurableStops } from './modules/credentials/durable-stops'
 import { recordFoundLogins } from './modules/credentials/found-logins'
 import {
   CREDENTIAL_EXPIRY_SWEEP_MS,
@@ -153,12 +152,17 @@ import {
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
-  TURN_STOP_CEILING_MS,
 } from './modules/credentials/health'
 import { placementRemovers } from './modules/credentials/home-removers'
 import { NativeLoginService } from './modules/credentials/native-login'
-import { Placements } from './modules/credentials/placements'
+import { PLACEMENT_REMOVAL_NUDGE, Placements } from './modules/credentials/placements'
+import { judgeSessionAccess } from './modules/credentials/session-judgment'
 import { HomeSignInService } from './modules/credentials/sign-in'
+import {
+  ownerLeftFlagText,
+  unflagWithdrawn,
+  withdrawnFlagText,
+} from './modules/credentials/stop-flags'
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
@@ -286,15 +290,18 @@ import type { ServerTransferTargetState } from './modules/server-transfer/servic
 import { ServerTransferService } from './modules/server-transfer/service'
 import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
+import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
+import { AccessStopHolds } from './modules/sessions/access-stop-holds'
 import { QUEUED_INPUT_SWEEP_MS, SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
-import { credentialNamedBy, storedCredentialOf } from './modules/sessions/launch-config'
+import { credentialNamedBy } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
 import {
   NO_LONGER_ALLOWED,
   SessionLifecycleController,
 } from './modules/sessions/lifecycle-controller'
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
+import { registerParkHandOver } from './modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
@@ -891,6 +898,10 @@ export class SessionRegistry {
   private offEligibilityRefresh: (() => void) | undefined
   /** Stops the parking facts' local refresh after saved routing changes. */
   private offParkingFactsRefresh: (() => void) | undefined
+  /** The credential placements of this process: a nudge's removal runs here (POD-7880). */
+  private credentialPlacements: Placements | undefined
+  /** The input holds of open access stops, in this process (POD-7880). */
+  private accessStopHolds: AccessStopHolds | undefined
   private readonly offMemoryRefreshes: (() => void)[] = []
   private readonly refreshTrustedNetworks: () => Promise<void>
   /** The credential expiry sweep (credential management §7). */
@@ -958,6 +969,7 @@ export class SessionRegistry {
    */
   private async hydrate(rehearseBoot = false): Promise<void> {
     await this.gitRefWatchRefresh.start()
+    await this.accessStopHolds?.start()
     await localRefreshOf(this.store).settled()
     await this.refreshTrustedNetworks()
     let stageStarted = performance.now()
@@ -3062,37 +3074,11 @@ export class SessionRegistry {
         }),
       },
     })
+    this.credentialPlacements = credentialPlacements
     const credentialRestarts = new LifecyclePort<
       Pick<CredentialSwitcher, 'restartWithResume' | 'restartEnded'>
     >('credential restart workflow')
-    // THE FLAG ON A SESSION THAT IS BEING STOPPED (POD-7591, POD-7594): a
-    // recovery interaction its watchers read. A headless session has no
-    // terminal to recover in: its cut turn and its next turn's refusal say why.
-    const STOP_NOW_SENTENCE =
-      'The session was stopped, its current turn cut short; its conversation and worktree are kept.'
-    const STOP_AT_END_SENTENCE = `The session stops at the end of its current turn, and in ${Math.round(TURN_STOP_CEILING_MS / 60_000)} minutes at the latest.`
-    const STOP_SENTENCES = [STOP_NOW_SENTENCE, STOP_AT_END_SENTENCE]
-    const stopSentence = (stops: 'now' | 'at-turn-end') =>
-      stops === 'now' ? STOP_NOW_SENTENCE : STOP_AT_END_SENTENCE
-    const WITHDRAWN_FLAG = 'Choose another credential to continue.'
-    const OWNER_DISABLED_FLAG = 'The person this session runs for was disabled.'
-    const flagPromptOf = (row: { kind: string; payload: unknown }): string | undefined => {
-      const prompt = (row.payload as { prompt?: unknown } | null)?.prompt
-      return row.kind === 'recovery' && typeof prompt === 'string' ? prompt : undefined
-    }
-    const closeStopFlags = async (
-      rows: readonly { id: string; kind: string; payload: unknown }[],
-      sentence: string,
-    ): Promise<void> => {
-      const at = new Date(this.now()).toISOString()
-      for (const row of rows) {
-        const prompt = flagPromptOf(row)
-        if (!prompt?.includes(sentence) || !STOP_SENTENCES.some((s) => prompt.includes(s))) continue
-        await asSystemWrite(
-          async () => await this.store.interactions.close(row.id, 'superseded', at),
-        )
-      }
-    }
+    // THE FLAG ON A SESSION THAT IS BEING STOPPED (POD-7591, POD-7594; `stop-flags.ts`).
     const raiseStopFlag = async (sessionId: SessionId, prompt: string): Promise<void> => {
       if ((await sessionsSvc.readSessionFactsById(sessionId))?.headless) return
       const spec = {
@@ -3118,9 +3104,22 @@ export class SessionRegistry {
           }),
       )
     }
+    // The saved stops of an access change (POD-7880): a removal's, here; a member's, on a worker.
+    const durableStops = new DurableStops({ store: this.store, now: () => this.now() })
+    // Every process holds the input of a session with an open access stop, whoever saved it.
+    this.accessStopHolds = new AccessStopHolds({
+      store: this.store,
+      released: (sessionId) => {
+        void sessionsSvc.inbox.drain(sessionId).catch((err: unknown) => {
+          log.warn('could not deliver input an access stop held', { sessionId, err })
+        })
+      },
+    })
     const credentialHealth = new CredentialHealth({
       store: this.store,
       placements: credentialPlacements,
+      durableStops,
+      durableHolds: this.accessStopHolds,
       // The inbox (POD-6881). A notice is a synced record and renew, remove and
       // share are plain commands: the notice is the server's own write.
       notices: {
@@ -3146,14 +3145,6 @@ export class SessionRegistry {
           }
           return [...ids].sort()
         },
-        // The running sessions are resident: what a member's leaving judges and
-        // stops (POD-7594) is read from memory, with no await, not from the table.
-        runningSessions: () =>
-          sessionsSvc.runningSessionFacts().map((facts) => ({
-            sessionId: facts.sessionId,
-            ownerUserId: facts.ownerUserId,
-            credentialId: credentialNamedBy(facts),
-          })),
         // From the session's facts, not the projected view: the status and phase
         // are all this needs. (The view once answered nothing with no active
         // admin, so with the only admin disabled none was stopped: POD-7594's
@@ -3209,69 +3200,14 @@ export class SessionRegistry {
         // the one a revival would ask for, and none for a headless turn.
         accessOf: async (sessionId) => {
           const row = await this.store.sessions.getSession(sessionId)
-          if (!row?.ownerUserId) return { ok: true }
-          const harness = row.agentKind as AgentKind
-          const stored = await storedCredentialOf(this.store, {
-            harness,
-            ...(row.credentialId ? { credentialId: row.credentialId } : {}),
-            ...(row.accountId ? { accountId: row.accountId } : {}),
-            ownerUserId: row.ownerUserId,
-            machineId: row.machineId,
-            sessionId,
-          })
-          // An old account whose key is gone names no credential to stop it by.
-          if (!stored.ok || stored.credentialId === null) return { ok: true }
-          const selected = row.selectedDriverId ?? undefined
-          const driverId = row.headless
-            ? undefined
-            : (row.requestedDriverId ??
-              (selected && driverFamilyForId(selected) === 'server' ? selected : undefined))
-          const access = await resolveSessionAccess(this.store, {
-            harness,
-            ...(driverId ? { driverId } : {}),
-            credentialId: stored.credentialId,
-            actingUserId: row.ownerUserId,
-            machineId: row.machineId,
-            sessionId,
-          })
-          return access.ok
-            ? { ok: true }
-            : { ok: false, refusal: access.refusal, credentialId: stored.credentialId }
+          return row ? await judgeSessionAccess(this.store, row) : { ok: true }
         },
         flagWithdrawn: async (sessionId, credential, refusal, stops) => {
-          const why =
-            refusal === 'revoked'
-              ? `The credential "${credential.label}" this session runs on was removed.`
-              : `This session may no longer use the credential "${credential.label}": ${ACCESS_REFUSAL_MESSAGES[refusal]}`
-          await raiseStopFlag(sessionId, `${why} ${stopSentence(stops)} ${WITHDRAWN_FLAG}`)
+          await raiseStopFlag(sessionId, withdrawnFlagText(credential.label, refusal, stops))
         },
-        flagOwnerLeft: async (sessionId, change, stops) => {
-          const why =
-            change === 'removed'
-              ? 'The person this session runs for was removed from the workspace.'
-              : OWNER_DISABLED_FLAG
-          await raiseStopFlag(sessionId, `${why} ${stopSentence(stops)}`)
-        },
-        // A re-enable lifted the stop (POD-7594, review F4): the flags that
-        // announced it are withdrawn, each kind by its own sentence.
+        // A re-enable lifted the stop (POD-7594, review F4): the flag that announced it goes.
         unflagWithdrawn: async (sessionId) => {
-          await closeStopFlags(await this.store.interactions.listOpen(sessionId), WITHDRAWN_FLAG)
-        },
-        unflagOwnerLeft: async (memberId) => {
-          // Every open flag, not only a running session's: a disable whose stop
-          // already ran left its flag on a parked session (final review nit).
-          const open = (await this.store.interactions.listOpen()).filter((row) =>
-            flagPromptOf(row)?.includes(OWNER_DISABLED_FLAG),
-          )
-          const owners = new Map(
-            (await sessionsSvc.readSessionFactsByIds(open.map((row) => row.sessionId))).map(
-              (facts) => [facts.sessionId, facts.ownerUserId],
-            ),
-          )
-          await closeStopFlags(
-            open.filter((row) => owners.get(row.sessionId) === memberId),
-            OWNER_DISABLED_FLAG,
-          )
+          await unflagWithdrawn(this.store, sessionId, this.now())
         },
         // A hold that ended without a stop: what it kept queued goes out now,
         // not at the next sweep.
@@ -3284,6 +3220,49 @@ export class SessionRegistry {
     })
     planHealth.install(credentialHealth)
     credentialStops = credentialHealth
+    // AN ACCESS STOP ON THIS PROCESS'S MACHINES (POD-7880): its flag once it is handed over, and
+    // the row parked once the daemon ended the process.
+    registerParkHandOver(this.store, async (command) => {
+      const stop = accessStopOf(command)
+      if (!stop) return
+      if ('member' in stop.for) {
+        const state = await this.store.users.accessState(stop.for.member)
+        if (state === 'active') return
+        await raiseStopFlag(stop.sessionId, ownerLeftFlagText(state, stop.mode))
+        return
+      }
+      const credential = await this.store.credentials.get(stop.for.credential)
+      const label = credential?.label ?? 'its credential'
+      if (!credential || credential.status === 'revoked') {
+        await raiseStopFlag(stop.sessionId, withdrawnFlagText(label, 'revoked', stop.mode))
+        return
+      }
+      const row = await this.store.sessions.getSession(stop.sessionId)
+      const access = row ? await judgeSessionAccess(this.store, row) : { ok: true as const }
+      if (access.ok) return
+      await raiseStopFlag(stop.sessionId, withdrawnFlagText(label, access.refusal, stop.mode))
+    })
+    registerAccessStopHandlers(this.store, {
+      stopped: async (stop) => {
+        // The process ended and the row parks; the worktree stays as it is (a dirty tree must
+        // not refuse this stop, nor a clean one be freed).
+        const stopped = await asSystemWrite(
+          async () =>
+            await issueSessionLifecycle.stopSession({
+              sessionId: stop.sessionId,
+              keepWorktree: true,
+              notifyOwner: true,
+              processEnded: true,
+            }),
+        )
+        if (!stopped.ok && stopped.reason !== 'unknown session') {
+          log.warn('the row of a stopped session was not parked', {
+            sessionId: stop.sessionId,
+            reason: stopped.reason,
+          })
+        }
+      },
+    })
     this.bus.on('superagent.turnEnded', async (event) => {
       if (event.ok || event.harnessErrorKind !== 'provider-auth' || !event.harness) return
       const session = await sessionsSvc.sessionById(asSessionId(event.podiumSessionId))
@@ -6212,6 +6191,13 @@ export class SessionRegistry {
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
+    // A credential removed on a process with no link to the machine (the member access follow-up
+    // on a background worker, POD-7880): its placements there are removed now.
+    machineNudges.on(PLACEMENT_REMOVAL_NUDGE, (machineId) =>
+      this.credentialPlacements?.retryPendingOn(machineId).catch((err: unknown) => {
+        log.warn('credential placement removal after a nudge failed', { machineId, err })
+      }),
+    )
     this.modules.machineSettings = machineSettings
     // MACHINE COMMANDS (POD-7688; ADR 15 D5). Sent only over this process's own socket of a
     // daemon that accepted machine.commands.v1, and never queued: the database holds every
@@ -6443,6 +6429,7 @@ export class SessionRegistry {
     clearInterval(this.messageSweep)
     this.offEligibilityRefresh?.()
     this.offParkingFactsRefresh?.()
+    this.accessStopHolds?.stop()
     for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()

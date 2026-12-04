@@ -511,6 +511,19 @@ export const LaunchPostureReport = z.object({
 export type LaunchPostureReport = z.infer<typeof LaunchPostureReport>
 
 /**
+ * A SESSION BEING STOPPED FOR ACCESS (POD-7880): its owner left the workspace, or the credential
+ * it runs on was taken away, and the stop has not ended its process yet. `now`: as its machine
+ * takes the stop. `at-turn-end`: after its current turn, by `by` (ISO) at the latest. Meanwhile
+ * it takes no input.
+ */
+export const SessionStopping = z.object({
+  when: z.enum(['now', 'at-turn-end']),
+  by: z.string().optional(),
+  for: z.enum(['member', 'credential']),
+})
+export type SessionStopping = z.infer<typeof SessionStopping>
+
+/**
  * The session entity — PROVENANCE-FREE (POD-304 / ADR 4 D3.8). `viaHub` and
  * `upstreamStale` are not fields of a session: they describe how a row reached
  * a replica, and they live on the envelope. See `SessionMeta` below for the
@@ -544,6 +557,8 @@ export const SessionMetaEntity = z.object({
   exitCode: z.number().int().optional(), // present only when status === 'exited'
   /** Daemon diagnosis for exitCode=-1 (spawn never started). */
   spawnFailure: z.string().optional(),
+  /** Being stopped for access (POD-7880); absent: not. */
+  stopping: SessionStopping.optional(),
   // NOT HERE (POD-6764): who controls the terminal and its size, how many
   // clients watch, whether it is busy, its gated requests, last input time and
   // context use. A saved copy of any of them would be wrong tomorrow, so they

@@ -1784,6 +1784,15 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "Caller-supplied queue advancement used when releasing a session's locks; its body is checked where the release call supplies it.",
   },
+  // POD-7880: access stops are cancelled and cleared in the store transaction that owns them.
+  'apps/server/src/modules/sessions/access-stop-command.ts#<module>.match': {
+    kind: 'opaque',
+    why: "Caller-supplied predicate that picks which of a session's open access stops to cancel. It decides over the stop already read and writes nothing; the caller bodies in durable-stops.ts are checked where they are declared.",
+  },
+  'apps/server/src/modules/sessions/access-stop-command.ts#<module>.ended': {
+    kind: 'opaque',
+    why: "Predicate over a command id that says whether the row's stopping view names a stop being cancelled or ended. It is declared beside its callers in this file, decides over values in hand and writes nothing.",
+  },
   'apps/server/src/relay.ts#SessionRegistry.<anonymous>': {
     kind: 'opaque',
     why: 'Construction-time notice callbacks assigned in this composition root. Their real bodies and transaction calls are checked at their declarations.',

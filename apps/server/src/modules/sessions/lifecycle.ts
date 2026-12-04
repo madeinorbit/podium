@@ -938,6 +938,7 @@ export class SessionLifecycle {
       principal?: CommandPrincipal
       keepWorktree?: boolean
       notifyOwner?: boolean
+      processEnded?: boolean
     },
     issues: SessionIssueWorkflowPort,
   ): Promise<{

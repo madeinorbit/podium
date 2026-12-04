@@ -340,6 +340,11 @@ export class SessionTeardown {
        * with a notice to them too, not silently.
        */
       notifyOwner?: boolean
+      /**
+       * The daemon already ended the process (an access stop, POD-7880): park the row and store
+       * no park command.
+       */
+      processEnded?: boolean
     },
     issues: SessionIssueWorkflowPort,
   ): Promise<{
@@ -398,7 +403,8 @@ export class SessionTeardown {
     // unless the policy deletes the shell instead.
     const killsShellNow =
       !freesWorktree && this.shellPolicyKills(session, wasRunning, input, issue, false)
-    const parkInWrite = wasRunning && !input.selfStop && !freesWorktree && !killsShellNow
+    const ordersPark = wasRunning && !input.selfStop && input.processEnded !== true
+    const parkInWrite = ordersPark && !freesWorktree && !killsShellNow
 
     // Park the row first (keep resume ref + transcript). Shells have no resume
     // ref — stop still parks them as exited so they stay inspectable.
@@ -460,7 +466,7 @@ export class SessionTeardown {
           },
         )
         if (!freed.ok) {
-          if (!input.selfStop && wasRunning) await orderPark(this.ports.store, parkTarget(session))
+          if (ordersPark) await orderPark(this.ports.store, parkTarget(session))
           return {
             ok: true,
             reason: `session stopped but worktree not freed: ${freed.output}`,
@@ -503,7 +509,7 @@ export class SessionTeardown {
       return { ok: true, worktreeFreed }
     }
     // The park command of a stop that was not stored with the row: after a free step.
-    if (!parkInWrite && !input.selfStop && wasRunning) {
+    if (!parkInWrite && ordersPark) {
       await orderPark(this.ports.store, parkTarget(session))
     }
 

@@ -15,7 +15,7 @@ Memory may hold only:
 | What | Example |
 |---|---|
 | **Live runtime state** that is not a stored fact. It grows with activity, not with history. | connected daemons, running sessions and their terminals, presence |
-| **Declared caches**, under the rules in "Caching" below | none yet; the cache layer is built only when a measurement shows the first real need (POD-6150) |
+| **Declared caches**, under the rules in "Caching" below | `AccessStopHolds` (POD-7880): the sessions of a workspace with an open access stop, whose input every process holds; filled through `idx_sessions_stopping`, kept in line by local refresh of `session`, declared in `modules/sessions/access-stop-holds.ts`. The general cache layer is built only when a measurement shows the first real need (POD-6150) |
 | **Declared write hints**, under rule 7 of "Caching" below: what a store last wrote, kept only to make its next write cheaper, never read as a fact | `WrittenColumns` for the session upsert (POD-6234) |
 | **One-operation memos**: the read scope, which removes repeated lookups inside one operation and is gone when the operation ends | `withReadScope` and `readScopeSlot` in `apps/server/src/store/executor/read-scope.ts` |
 

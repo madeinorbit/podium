@@ -25,6 +25,7 @@ import { createLogger } from '@podium/logger'
 import { asSessionId, type MachineId, type SessionId } from '@podium/model'
 import { SessionParkCommandBody } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
+import { afterCommit } from '../../store/executor/executor'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -39,9 +40,42 @@ const log = createLogger('server:session-park')
 /** The kind's name, in one place for the reads below. */
 export const SESSION_PARK_KIND = 'session.park' as const
 
+/**
+ * What the serving process does once it handed an access stop over (POD-7880,
+ * `access-stop-command.ts`): its flag. It runs after the hand-over's commit, so nothing it does
+ * can fail the hand-over; the body goes as it was stored.
+ */
+export type ParkHandOver = (command: MachineCommandView) => Promise<void>
+
+const handOvers = new WeakMap<SessionStore, ParkHandOver>()
+
+/** The serving process's work after handing over `store`'s access stops. */
+export function registerParkHandOver(store: SessionStore, handOver: ParkHandOver): void {
+  handOvers.set(store, handOver)
+}
+
 // A park is the server's own decision about its row: no member's access is checked again at the
-// hand-over, and the body is complete when it is stored.
-defineCommandKind({ kind: SESSION_PARK_KIND, schema: SessionParkCommandBody })
+// hand-over, and the body is complete when it is stored. An access stop's flag follows it.
+defineCommandKind({
+  kind: SESSION_PARK_KIND,
+  schema: SessionParkCommandBody,
+  prepare: async (command, store) => {
+    const handOver = handOvers.get(store)
+    if (handOver && (command.body as { stop?: unknown } | null)?.stop !== undefined) {
+      afterCommit(async () => {
+        try {
+          await handOver(command)
+        } catch (err) {
+          log.warn('the flag of a stop that was handed over was not raised', {
+            commandId: command.id,
+            err,
+          })
+        }
+      }, 'access-stop.handed-over')
+    }
+    return command.body
+  },
+})
 
 /** The partition of every command about one session: its commands run in order. */
 export const sessionPartition = (sessionId: SessionId): string => `session:${sessionId}`
@@ -94,11 +128,24 @@ export async function orderPark(
   }
 }
 
-/** The ids of the session's park commands that have not ended, on its machine. */
+/**
+ * Whether a stored park body is an access stop (POD-7880, `access-stop-command.ts`): its row
+ * still runs, so it is not a park of the row. A wake never cancels one, a stop of the row still
+ * stores its own park, and the machine's held list still binds the running session.
+ */
+export function isAccessStopBody(bodyJson: string): boolean {
+  try {
+    return (JSON.parse(bodyJson) as { stop?: unknown } | null)?.stop !== undefined
+  } catch {
+    return false
+  }
+}
+
+/** The ids of the session's park commands that have not ended, on its machine (no access stop). */
 async function openParks(store: SessionStore, target: Omit<ParkTarget, 'durableLabel'>) {
   const partition = sessionPartition(target.sessionId)
   return (await store.machineCommands.openOfKind(target.machineId, SESSION_PARK_KIND))
-    .filter((command) => command.partition === partition)
+    .filter((command) => command.partition === partition && !isAccessStopBody(command.bodyJson))
     .map((command) => command.id)
 }
 
@@ -122,13 +169,17 @@ export async function cancelOpenParks(
   for (const id of await openParks(store, target)) await cancelMachineCommand(store, id)
 }
 
-/** The sessions of a machine with a park command that has not ended: one read for the lot. */
+/**
+ * The sessions of a machine with a park command that has not ended: one read for the lot. An
+ * access stop is not one: its row still runs until the stop ends.
+ */
 export async function sessionsWithOpenPark(
   store: SessionStore,
   machineId: MachineId,
 ): Promise<ReadonlySet<SessionId>> {
   const out = new Set<SessionId>()
   for (const command of await store.machineCommands.openOfKind(machineId, SESSION_PARK_KIND)) {
+    if (isAccessStopBody(command.bodyJson)) continue
     const sessionId = sessionOfPartition(command.partition)
     if (sessionId) out.add(sessionId)
   }
