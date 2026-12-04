@@ -154,7 +154,7 @@ describe('SocketHub subscription seam (on/emit)', () => {
       sockets[1]!.open()
       sockets[1]!.close()
       vi.advanceTimersByTime(2_000)
-      expect(urls).toEqual([source.toString(), expected.toString(), expected.toString()])
+      expect(urls).toEqual([dialed.toString(), expected.toString(), expected.toString()])
     } finally {
       hub.dispose()
       vi.useRealTimers()
