@@ -235,7 +235,7 @@ describe('Telegram durable polling', () => {
         modelProbe: { list: vi.fn(async () => []) } as never,
       })
     const setup = await settings().startTelegramSetup(USER)
-    await seed([raw(1, `/start ${setup.code}`)])
+    await seed([raw(1, `/start ${setup.code.toLowerCase()}`)])
     expect(await settings().pollTelegramSetup(setup.setupId, USER)).toMatchObject({
       status: 'connected',
       chatId: '42',

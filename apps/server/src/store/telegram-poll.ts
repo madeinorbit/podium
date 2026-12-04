@@ -8,6 +8,7 @@ import {
   TELEGRAM_REPLIES,
   telegramChatJobKey,
 } from '../modules/messaging/telegram-job-refs'
+import { dialectOf } from './executor/dialect-prepared'
 import { afterCommit } from './executor/executor'
 import {
   inWorkspace,
@@ -264,7 +265,13 @@ const setupUpdates = prepared((db, t) =>
         t.telegramInbox,
         eq(t.telegramInbox.botId, param(t.telegramInbox.botId, 'botId')),
         gte(t.telegramInbox.receivedAt, param(t.telegramInbox.receivedAt, 'createdAt')),
-        like(sql`upper(CAST(${t.telegramInbox.updateJson} AS TEXT))`, sql.placeholder('code')),
+        // Pairing codes fold ASCII on both engines; casting JSON loses the column's collation.
+        like(
+          dialectOf(db) === 'pg'
+            ? sql`upper(CAST(${t.telegramInbox.updateJson} AS TEXT) COLLATE "C") COLLATE "C"`
+            : sql`upper(CAST(${t.telegramInbox.updateJson} AS TEXT))`,
+          sql.placeholder('code'),
+        ),
       ),
     )
     .orderBy(asc(t.telegramInbox.receivedAt))
