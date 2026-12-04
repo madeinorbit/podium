@@ -382,6 +382,12 @@ export const SPAN_OPENERS: readonly OpenerSpec[] = [
     label: 'WriteFunnel.run',
   },
   {
+    file: 'apps/server/src/modules/interactions/service.ts',
+    symbol: 'sessionWrite',
+    body: 'arg1',
+    label: 'InteractionService.sessionWrite',
+  },
+  {
     file: 'packages/sync/src/span.ts',
     symbol: 'transact',
     body: 'arg0',
@@ -1733,6 +1739,75 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/machines/service.ts#MachineOwnedResolver.MachineOwnedResolver': {
     kind: 'opaque',
     why: "one principal's OWNERSHIP answer per machine (POD-1495), supplied from the same place and for the same reason as `MachineUseResolver` above. A caller-supplied decision callback, analysed where it is written down.",
+  },
+  // POD-7852: transactional notice saves expose queue callbacks and local clocks.
+  'apps/server/src/modules/lock/queue.ts#<module>.running': {
+    kind: 'opaque',
+    why: 'Caller-supplied waiter liveness predicate. The caller bodies are checked at their queue call sites; the queue itself reads no external state.',
+  },
+  'apps/server/src/modules/lock/queue.ts#<module>.grant': {
+    kind: 'opaque',
+    why: 'Caller-supplied grant write, run while advancing the queue in its transaction. The supplied body is checked where the caller declares it.',
+  },
+  'apps/server/src/modules/lock/queue.ts#<module>.advance': {
+    kind: 'opaque',
+    why: "Caller-supplied queue advancement used when releasing a session's locks; its body is checked where the release call supplies it.",
+  },
+  'apps/server/src/relay.ts#SessionRegistry.<anonymous>': {
+    kind: 'opaque',
+    why: 'Construction-time notice callbacks assigned in this composition root. Their real bodies and transaction calls are checked at their declarations.',
+  },
+  'apps/server/src/system-notices.ts#<module>.<anonymous>': {
+    kind: 'opaque',
+    why: 'The notice-sender closure returned by the factory; its body is checked where the factory declares it, including the explicit transactional send boundary.',
+  },
+  'apps/server/src/modules/messages/service.ts#MessageDeliveryService.perform': {
+    kind: 'opaque',
+    why: 'The send continuation supplied by each entry point to shared per-ID serialization. Both literal bodies are checked at their entry points; the transactional one only saves and defers delivery.',
+  },
+  'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock for message and audit timestamps; it writes nothing and publishes nothing.',
+  },
+  'apps/server/src/relay.ts#SessionRegistry.now': {
+    kind: 'contained',
+    why: 'Reads the injected registry clock to timestamp the audit row in its transaction; no value is published outside the database.',
+  },
+  'apps/server/src/modules/interactions/service.ts#InteractionServiceDeps.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock when saving an interaction in its session write; it publishes nothing outside the database.',
+  },
+  'apps/server/src/modules/interactions/service.ts#InteractionServiceDeps.write': {
+    kind: 'opaque',
+    why: 'The interaction write body supplied to sessionWrite; that method is a declared span opener, so the callback is checked where it is supplied.',
+  },
+  'apps/server/src/modules/sessions/session-state/service.ts#SessionStatePorts.sessionOwner': {
+    kind: 'contained',
+    why: 'Resolves session ownership from resident facts, the current read-pass memo or a prepared row read; no write or publication leaves the database.',
+  },
+  'apps/server/src/modules/sessions/session-state/service.ts#SessionStatePorts.primeOwnerMemo': {
+    kind: 'contained',
+    why: 'Batches ownership rows into the caller-owned read-pass memo and clears stale memo entries inside a write span; it publishes nothing and persists no cache.',
+  },
+  'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.legacyRowOwner': {
+    kind: 'contained',
+    why: 'Reads the earliest admin member for legacy message attribution through the workspace store; no external effect is performed.',
+  },
+  'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.soleActiveMember': {
+    kind: 'contained',
+    why: 'Reads the sole active workspace member from UsersRepository to resolve a message principal; it neither changes membership nor publishes a decision.',
+  },
+  'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.authorizeAtApply': {
+    kind: 'contained',
+    why: 'The principal-mail ceiling adapter re-resolves the sender and reads issue visibility, returning a verdict without a hand-on, wake or external publication.',
+  },
+  'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.queuedMessagePosition': {
+    kind: 'contained',
+    why: 'Reads the current durable inbox queue and computes the source message ordinal; it never enqueues, drains or delivers input.',
+  },
+  'packages/model/src/state-machine.ts#StateMachine.isTerminal': {
+    kind: 'contained',
+    why: 'The declared machine tests membership in its immutable terminal-state Set; it is pure computation with no publication.',
   },
   // Machine commands (POD-7688). The kind table is an object literal built by
   // `createMachineCommandKinds`, not a class, so the structural search has no
