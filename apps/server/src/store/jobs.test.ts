@@ -49,6 +49,7 @@ beforeEach(async () => {
     'change-log-prune',
     'maintenance-commands-prune',
     'applied-mutations-prune',
+    'projector-lag',
   ]) {
     const kind = `housekeeping.${name}`
     const row = await database.jobs.claim({
