@@ -516,6 +516,9 @@ const POST_COMMIT_REGISTRARS: readonly { readonly file: string; readonly symbol:
   { file: 'apps/server/src/store/executor/post-commit.ts', symbol: 'followUp' },
   { file: 'apps/server/src/store/executor/post-commit.ts', symbol: 'commitApplication' },
   { file: 'apps/server/src/store/executor/context.ts', symbol: 'postCommit' },
+  // The session inbox's port over the executor's `afterCommit` (POD-7911): the server binds
+  // it to that function, so its step runs after the outermost commit like the rows above.
+  { file: 'apps/server/src/modules/sessions/inbox.ts', symbol: 'afterCommit' },
   // The replica's own protocol for the same thing, which POD-3260's ledger
   // names as the shape the server-side rows were copied from.
   { file: 'packages/sync/src/span.ts', symbol: 'onCommit' },
@@ -643,6 +646,26 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/modules/sessions/inbox.ts#InboxQueuePort.claim': {
+    kind: 'contained',
+    why: "The settlement's claim (POD-7911): store.sync.claimQueuedMessage, one DELETE ... RETURNING of the queued row through the capture form in the inbox's transaction; its session change commits or rolls back with it, and subscriber delivery follows the outermost commit.",
+  },
+  'apps/server/src/modules/sessions/inbox.ts#InboxQueuePort.markFailureReported': {
+    kind: 'contained',
+    why: "The reported-once mark (POD-7911): store.sync.markQueuedFailureReported, one guarded UPDATE of a column no record reads, in the inbox's transaction. It appends no change and publishes nothing.",
+  },
+  'apps/server/src/modules/sessions/inbox.ts#InboxAttentionPort.promptFailed': {
+    kind: 'contained',
+    why: "Writes the owner's prompt-failure event row in the inbox's transaction; the wiring hands the attention.raised bus signal to afterCommit, so nothing leaves the process before the commit.",
+  },
+  'apps/server/src/modules/sessions/inbox.ts#InboxAuthorizationPort.unconfirmed': {
+    kind: 'contained',
+    why: "The message row's guarded move to unconfirmed through commitMessages: Ledger.commit runs on SessionStore.transact, which joins the inbox's transaction as a savepoint; its change and subscriber delivery follow the outermost commit or roll back with it.",
+  },
+  'apps/server/src/modules/sessions/inbox.ts#SessionInboxDeps.ownerOf': {
+    kind: 'contained',
+    why: "Reads the session's owner (ownership.sessionOwner) to address the failure notice; a read, it writes and publishes nothing.",
+  },
   'packages/blob-store/src/local.ts#LocalBlobStore.writer': {
     kind: 'opaque',
     why: "The write callback the local blob store hands its transfer fence. Its body is the adapter's own put, delete or copy, declared in the same file and walked there.",

@@ -264,8 +264,10 @@ function harness(
         return index < 0 ? undefined : rows.splice(index, 1)[0]
       },
       markFailureReported: async (id: string) => {
-        if (!rows.some((row) => row.id === id) || failureReported.has(id)) return false
+        const row = rows.find((candidate) => candidate.id === id)
+        if (!row || failureReported.has(id)) return false
         failureReported.add(id)
+        row.failureReportedAt = Date.now()
         return true
       },
       requestRetract: async (id: string, at: number) => {

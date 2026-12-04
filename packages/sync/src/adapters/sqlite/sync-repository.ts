@@ -605,6 +605,8 @@ export interface QueuedMessageRecord {
   delivery: 'when-ready' | 'interrupt' | 'steer'
   attachmentsJson: string | null
   retractRequestedAt: number | null
+  /** When the failure of this row was reported to its sender (POD-7911); null = not yet. */
+  failureReportedAt: number | null
 }
 
 /**
@@ -630,6 +632,7 @@ function decodeQueuedRow(r: Record<string, unknown>): QueuedMessageRecord {
     delivery: r.delivery === 'interrupt' || r.delivery === 'steer' ? r.delivery : 'when-ready',
     attachmentsJson: (r.attachmentsJson as string | null) ?? null,
     retractRequestedAt: r.retractRequestedAt == null ? null : Number(r.retractRequestedAt),
+    failureReportedAt: r.failureReportedAt == null ? null : Number(r.failureReportedAt),
   }
 }
 
@@ -662,6 +665,7 @@ function serverTableQueries(
     delivery: queued.delivery,
     attachmentsJson: queued.attachmentsJson,
     retractRequestedAt: queued.retractRequestedAt,
+    failureReportedAt: queued.failureReportedAt,
   }
   return {
     insertQueued: prepared((db) =>

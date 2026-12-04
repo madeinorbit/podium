@@ -105,6 +105,7 @@ function inboxRowOf(row: QueuedMessageRow): QueuedInboxMessage {
     delivery: row.delivery,
     ...storedQueueAttachments(row.attachmentsJson),
     ...(row.retractRequestedAt != null ? { retractRequestedAt: row.retractRequestedAt } : {}),
+    ...(row.failureReportedAt != null ? { failureReportedAt: row.failureReportedAt } : {}),
   }
 }
 

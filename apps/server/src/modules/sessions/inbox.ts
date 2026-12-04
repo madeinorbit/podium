@@ -269,6 +269,9 @@ export interface QueuedInboxMessage {
   /** A retract of this row the daemon has not answered yet (POD-4776), epoch
    *  ms; absent = none. Every forward sends the retract instead of the row. */
   retractRequestedAt?: number | null
+  /** When this row's failure was reported to its sender (POD-7911), epoch ms;
+   *  absent = not yet. The guard is the conditional write that sets it. */
+  failureReportedAt?: number | null
 }
 
 /**
@@ -1896,15 +1899,15 @@ export class SessionInbox {
       return
     }
     // SETTLED ONCE (POD-7911, design POD-7834 D4). First the steps that are
-    // safe to repeat: the message row's move is guarded, and a delivered row's
-    // draft clears only while it still holds the row's text. Then ONE
-    // transaction claims the row (deletes it and gets it back) and writes what
-    // only the winner writes: a failed row's text back into the composer and
-    // the owner's notice. A repeat in this or any other process finds nothing
-    // to claim and stops; the broadcast and the next drain follow the commit,
-    // for the winner only.
+    // safe to repeat: the message row's move is guarded, a delivered row's
+    // draft clears only while it still holds the row's text, and a failed
+    // person's text goes back only into an empty composer. The draft writes
+    // stay out of the transaction: they are broadcast at once and run on the
+    // draft's own serialized edit queue. Then ONE transaction claims the row
+    // (deletes it and gets it back) and writes the owner's notice. A repeat in
+    // this or any other process finds nothing to claim and stops; the broadcast
+    // and the next drain follow the commit, for the winner only.
     let failure: PromptFailure | undefined
-    let refillDraft = false
     if (event.outcome === 'delivered') {
       if (row.sourceMessageId)
         await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
@@ -1949,15 +1952,11 @@ export class SessionInbox {
         reason,
         cause,
       })
+      if (sentByAPerson(row)) await this.restoreDraft(sessionId, row)
       failure = promptFailure(row, reason, false, sentByAPerson(row) || cause === 'never-live')
-      refillDraft = sentByAPerson(row)
     }
     const settled = await this.deps.transact(async () => {
       if (!(await this.deps.queue.claim(row.id))) return false
-      // The winner's writes, with its claim: the person's text back in an empty
-      // composer (a repeat must not refill one the person emptied since), then
-      // the owner's notice.
-      if (refillDraft) await this.restoreDraft(sessionId, row)
       await this.writePromptFailure(sessionId, row, failure)
       this.deps.afterCommit(() => this.deps.broadcast(), 'inbox settlement broadcast')
       return true
@@ -2133,13 +2132,17 @@ export class SessionInbox {
     reason: string,
   ): Promise<void> {
     const sessionId = session.sessionId
-    // REPORTED ONCE (POD-7911, design POD-7834 D3): the mark, the person's text
-    // back in an empty composer and the event row commit together, in that order
-    // (the draft is there when the notice is). Every later pass over the same
-    // held row finds the mark, so it never refills a composer the person emptied.
+    // REPORTED ONCE (POD-7911, design POD-7834 D3). A pass over a held row that
+    // is already marked does nothing, so it never refills a composer the person
+    // emptied. Otherwise the person's text goes back into an empty composer
+    // first (repeat-safe, and outside the transaction: the draft write is
+    // broadcast at once and runs on its own serialized edit queue), so it is
+    // there when the notice is. Then the mark and the event row commit together:
+    // only the pass whose mark was written notifies.
+    if (head.failureReportedAt != null) return
+    if (sentByAPerson(head)) await this.restoreDraft(sessionId, head)
     await this.deps.transact(async () => {
       if (!(await this.deps.queue.markFailureReported(head.id, this.deps.now()))) return
-      if (sentByAPerson(head)) await this.restoreDraft(sessionId, head)
       await this.writePromptFailure(sessionId, head, promptFailure(head, reason, false, true))
     })
   }
