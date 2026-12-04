@@ -135,7 +135,13 @@ const createAndRun: StatementPin<Fixture> = {
 
 const idleSweep: StatementPin<Fixture> = {
   name: 'a sweep with nothing due',
-  setup: fixture,
+  setup: async (size) => {
+    const f = await fixture(size)
+    // Nothing needs dispatching here. A feed-head healing poll and its names read
+    // belong to the follower, not the idle sweep's nine statements.
+    await localRefreshOf(f.o.store).stopReading()
+    return f
+  },
   target: (f) => f.o.store,
   run: async (f) => {
     await f.runner.sweep()
