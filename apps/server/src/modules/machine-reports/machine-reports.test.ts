@@ -415,6 +415,17 @@ describe('ownership over the whole registry (6)', () => {
         return { sessionId, end: { kind: 'exited', code: 0 } }
       case 'sessionTitle':
         return { sessionId, title: 'Fixing the parser', source: 'osc' }
+      case 'sessionActivity':
+        return {
+          sessionId,
+          active: true,
+          busy: true,
+          lastInputAt: null,
+          lastHumanInputAt: null,
+          lastOutputAt: null,
+        }
+      case 'sessionLastActive':
+        return { sessionId, at: '2999-01-01T00:00:00.000Z' }
       default:
         throw new Error(`no test body for the session kind '${kind}'`)
     }
