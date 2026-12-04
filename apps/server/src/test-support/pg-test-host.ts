@@ -9,8 +9,8 @@
  *    every worktree: Postgres 17 on Debian (glibc collation, as on PlanetScale), data
  *    on tmpfs, published on loopback only, with a fixed test password. The lane starts
  *    it when it is missing or stopped and leaves it running for the next lane.
- * 2. Builds the template for the current migration chain's digest, if no lane has yet.
- * 3. Sweeps databases left by lanes that died more than {@link STALE_RUN_MS} ago.
+ * 2. Sweeps dead runs and templates no live run owns.
+ * 3. Reserves the workers' space and builds the current migration chain's template.
  * 4. Hands the forks the server URL, the template and a fresh run id.
  *
  * Steps 1 to 3 run under a HOST LOCK, a file under `~/.cache/podium/<host>/`, so lanes
@@ -26,7 +26,7 @@
 
 import { execFile } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, hostname } from 'node:os'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -76,10 +76,11 @@ const CONTAINER_GENERATION = '1'
  * own at its end when nothing still uses them, the rest at the file's end). A whole-leg run
  * peaked at 1,246 MB at 4 workers (2026-11-18, agent VM, 293 files), about 300 MB per
  * worker; {@link PG_TEST_TMPFS_MIB_PER_WORKER} leaves room above that. So a lane on an
- * otherwise idle server runs at most 6 workers. The lane refuses to start, naming these
- * numbers, when its workers need more than the tmpfs has free: running out mid-run fails
- * tests with "No space left on device" instead. Every lane on the host shares the server,
- * so the check reads the space actually free, not the size.
+ * otherwise idle server runs at most 6 workers. Under the host lock, each run reserves
+ * its full worker budget until teardown has dropped its databases. A new lane must fit
+ * in the free space less every live reservation, even before those runs make clones.
+ * This deliberately counts existing clones as well as their reservation: admission is
+ * conservative when a busy run is near its peak, rather than borrowing its headroom.
  *
  * The size is part of the container's settings generation: a larger one is a new
  * {@link CONTAINER_GENERATION}. CI's service container has no tmpfs and no such limit.
@@ -88,15 +89,21 @@ export const PG_TEST_TMPFS_MIB = 2048
 export const PG_TEST_TMPFS_MIB_PER_WORKER = 320
 const PG_TEST_DATA_DIR = '/var/lib/postgresql/data'
 
-/** Why `workers` do not fit in `freeMib` of the tmpfs, or undefined when they do. */
-export function tmpfsWorkerProblem(workers: number, freeMib: number): string | undefined {
+/** Why workers do not fit after live runs' reservations, or undefined when they do. */
+export function tmpfsWorkerProblem(
+  workers: number,
+  freeMib: number,
+  reservedMib = 0,
+): string | undefined {
   const needed = workers * PG_TEST_TMPFS_MIB_PER_WORKER
-  if (needed <= freeMib) return undefined
-  const fit = Math.floor(freeMib / PG_TEST_TMPFS_MIB_PER_WORKER)
+  const available = Math.max(0, freeMib - reservedMib)
+  if (needed <= available) return undefined
+  const fit = Math.floor(available / PG_TEST_TMPFS_MIB_PER_WORKER)
   return (
     `postgres test harness: ${workers} worker(s) need about ${needed} MiB of the test ` +
     `server's ${PG_TEST_TMPFS_MIB} MiB tmpfs (${PG_TEST_TMPFS_MIB_PER_WORKER} MiB each), ` +
-    `and ${freeMib} MiB is free${fit > 0 ? `: run with PODIUM_TEST_WORKERS=${fit} or fewer` : ''}. ` +
+    `and ${freeMib} MiB is free, with ${reservedMib} MiB reserved by other runs` +
+    `${fit > 0 ? `: run with PODIUM_TEST_WORKERS=${fit} or fewer` : ': wait for other runs to finish'}. ` +
     'Other lanes on this host share the server; see docs/agents/testing.md, Postgres store lane.'
   )
 }
@@ -112,7 +119,7 @@ async function tmpfsFreeMib(): Promise<number> {
   return Math.floor(availableKib / 1024)
 }
 const CONTAINER_LABEL = 'podium.test-pg.generation'
-/** Databases of runs older than this are a dead lane's, and are dropped. */
+/** Grace period for abandoned databases from older harnesses without reservations. */
 export const STALE_RUN_MS = 12 * 60 * 60 * 1000
 const LOCK_TIMEOUT_MS = 10 * 60 * 1000
 const READY_TIMEOUT_MS = 90 * 1000
@@ -173,6 +180,56 @@ export function templateName(digest: string): string {
 
 export function hostLockPath(): string {
   return join(homedir(), '.cache', 'podium', hostname(), 'test-pg.lock')
+}
+
+interface RunReservation {
+  readonly runId: string
+  readonly pid: number
+  readonly template: string
+  readonly workers: number
+}
+
+function reservationsPath(): string {
+  return join(dirname(hostLockPath()), 'test-pg-runs.json')
+}
+
+/** Read and write only under the host lock. A corrupt ledger must fail closed. */
+function readReservations(): RunReservation[] {
+  let content: string
+  try {
+    content = readFileSync(reservationsPath(), 'utf8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
+    throw error
+  }
+  const rows: RunReservation[] = JSON.parse(content)
+  if (
+    !Array.isArray(rows) ||
+    rows.some(
+      (row) =>
+        !row ||
+        !/^[0-9a-z]+_[0-9a-f]{6}$/.test(row.runId) ||
+        !/^podium_tpl_[0-9a-f]{16}$/.test(row.template) ||
+        !Number.isInteger(row.pid) ||
+        row.pid <= 0 ||
+        !Number.isSafeInteger(row.workers) ||
+        row.workers <= 0,
+    )
+  ) {
+    throw new Error('postgres test harness: invalid run reservations; refusing unsafe admission')
+  }
+  return rows
+}
+
+function writeReservations(rows: readonly RunReservation[]): void {
+  const path = reservationsPath()
+  const temporary = `${path}.${process.pid}.tmp`
+  try {
+    writeFileSync(temporary, JSON.stringify(rows))
+    renameSync(temporary, path)
+  } finally {
+    rmSync(temporary, { force: true })
+  }
 }
 
 function processIsAlive(pid: number): boolean {
@@ -443,40 +500,143 @@ async function dropWhere(adminUrl: string, keep: (name: string) => boolean): Pro
 }
 
 /**
- * Drop what dead lanes left: run databases older than {@link STALE_RUN_MS}, and
- * template builds (only a lane holding the host lock builds, and it holds it now).
+ * Reclaim dead owners before measuring space. Live owners never expire with age.
+ * Older harnesses have no ledger: keep their templates and refuse admission while
+ * any of their databases may still be in use, rather than deleting another lane's work.
  */
-async function sweepStale(adminUrl: string, now = Date.now()): Promise<number> {
-  return dropWhere(adminUrl, (name) => {
-    if (name.startsWith('podium_tpl_build_')) return false
-    const started = runStartedAt(name)
-    return started === undefined || now - started < STALE_RUN_MS
-  })
+async function sweepStale(
+  adminUrl: string,
+  currentTemplate: string,
+): Promise<RunReservation[]> {
+  const reservations = readReservations()
+  const admin = connectPgTest(adminUrl)
+  try {
+    const databases = await admin.unsafe<{ datname: string }>(
+      "SELECT datname FROM pg_database WHERE starts_with(datname, 't_') OR starts_with(datname, 'podium_tpl_')",
+    )
+    const busy = new Set(
+      (await admin.unsafe<{ datname: string }>('SELECT DISTINCT datname FROM pg_stat_activity'))
+        .map(({ datname }) => datname),
+    )
+    const live = reservations.filter(
+      (row) =>
+        processIsAlive(row.pid) ||
+        [...busy].some((name) => name?.startsWith(pgRunPrefix(row.runId))),
+    )
+    let swept = 0
+    let untracked = false
+    const drop = async (name: string): Promise<boolean> => {
+      // No FORCE: an orphaned worker connecting since the snapshot must survive.
+      try {
+        await admin.unsafe(`DROP DATABASE IF EXISTS ${quotePgIdentifier(name)}`)
+        swept += 1
+        return true
+      } catch (error) {
+        const { errno, code } = error as { errno?: string; code?: string }
+        if (errno === '55006' || code === '55006') return false
+        throw error
+      }
+    }
+    for (const { datname } of databases) {
+      if (!datname.startsWith('t_')) continue
+      const owner = reservations.find((row) => datname.startsWith(pgRunPrefix(row.runId)))
+      if (owner && live.includes(owner)) continue
+      // The old harness encoded its worker's pid in ordinary clones and Bun clones.
+      const pid = /^t_[0-9a-z]+_[0-9a-f]{6}_(?:[0-9]+_|bun_)([0-9]+)(?:_[0-9]+)?$/.exec(datname)?.[1]
+      const started = runStartedAt(datname)
+      const mayBeLive = owner === undefined && (
+        pid ? processIsAlive(Number(pid)) : started === undefined || Date.now() - started < STALE_RUN_MS
+      )
+      if (busy.has(datname) || mayBeLive || !(await drop(datname))) {
+        if (owner) {
+          if (!live.includes(owner)) live.push(owner)
+        } else untracked = true
+      }
+    }
+    writeReservations(live)
+    if (untracked) {
+      throw new Error(
+        'postgres test harness: databases from an unreserved run may still be in use; ' +
+          'wait for that run to finish before admitting another lane or pruning templates.',
+      )
+    }
+    const keep = new Set([currentTemplate, ...live.map((row) => row.template)])
+    for (const { datname } of databases) {
+      if (keep.has(datname) || busy.has(datname)) continue
+      if (/^podium_tpl_[0-9a-f]{16}$/.test(datname)) {
+        await admin.unsafe(`ALTER DATABASE ${quotePgIdentifier(datname)} WITH IS_TEMPLATE false`)
+        await drop(datname)
+      } else if (/^podium_tpl_build_[0-9a-f]{8}$/.test(datname)) {
+        await drop(datname)
+      }
+    }
+    if (swept > 0) console.error(`postgres test harness: dropped ${swept} stale database(s)`)
+    return live
+  } finally {
+    await admin.close({ timeout: 5 })
+  }
 }
 
 // ---------------------------------------------------------------------------
 // globalSetup
 // ---------------------------------------------------------------------------
 
-/** Find or start the server and build the template. Returns the server's admin URL. */
+/** A run owns its template and worker reservation until its databases are dropped. */
+export interface PgTestRun {
+  readonly adminUrl: string
+  readonly template: string
+  readonly runId: string
+  drop(): Promise<void>
+}
+
+/** Find/start the server, reclaim unused space, and atomically admit one run. */
 export async function preparePgTestServer(
   env: Record<string, string | undefined> = process.env,
   source: PgTemplateSource = chainTemplateSource(),
-): Promise<{ adminUrl: string; template: string }> {
+  workers = 1,
+): Promise<PgTestRun> {
+  if (!Number.isSafeInteger(workers) || workers < 1) {
+    throw new Error(`postgres test harness: invalid worker count ${workers}`)
+  }
+  const runId = newRunId()
+  const dropRun = (adminUrl: string) => dropWhere(adminUrl, (name) => !name.startsWith(pgRunPrefix(runId)))
   const configured = env[PG_TEST_URL_ENV]
   if (configured) {
     await waitUntilReady(configured)
-    return { adminUrl: configured, template: await ensureTemplate(configured, source) }
+    return {
+      adminUrl: configured,
+      template: await ensureTemplate(configured, source),
+      runId,
+      async drop() { await dropRun(configured) },
+    }
   }
   const port = testPort(env)
   const adminUrl = containerAdminUrl(port)
   return withHostLock(async () => {
     await ensureContainer(port)
     await waitUntilReady(adminUrl)
+    const reservations = await sweepStale(adminUrl, templateName(source.digest))
+    const reservedMib = reservations.reduce((sum, row) => sum + row.workers * PG_TEST_TMPFS_MIB_PER_WORKER, 0)
+    const checkSpace = async () => {
+      const problem = tmpfsWorkerProblem(workers, await tmpfsFreeMib(), reservedMib)
+      if (problem !== undefined) throw new Error(problem)
+    }
+    // Check before building (do not consume another run's headroom) and after it
+    // (the new template also occupies the shared volume).
+    await checkSpace()
     const template = await ensureTemplate(adminUrl, source)
-    const swept = await sweepStale(adminUrl)
-    if (swept > 0) console.error(`postgres test harness: dropped ${swept} stale database(s)`)
-    return { adminUrl, template }
+    await checkSpace()
+    writeReservations([...reservations, { runId, pid: process.pid, template, workers }])
+    return {
+      adminUrl, template, runId,
+      async drop() {
+        await withHostLock(async () => {
+          // Keep the reservation until cleanup succeeds, including setup failures.
+          await dropRun(adminUrl)
+          writeReservations(readReservations().filter((row) => row.runId !== runId))
+        })
+      },
+    }
   })
 }
 
@@ -519,26 +679,23 @@ export async function bunPgTestDatabase(): Promise<{
   readonly url: string
   drop(): Promise<void>
 }> {
-  const { adminUrl, template } = await preparePgTestServer()
-  const name = `${pgRunPrefix(newRunId())}bun_${process.pid}`
+  const prepared = await preparePgTestServer()
+  const { adminUrl, template, runId } = prepared
+  const name = `${pgRunPrefix(runId)}bun_${process.pid}`
   const admin = connectPgTest(adminUrl)
   try {
     await admin.unsafe(
       `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(template)} STRATEGY FILE_COPY`,
     )
+  } catch (error) {
+    await prepared.drop()
+    throw error
   } finally {
     await admin.close({ timeout: 5 })
   }
   return {
     url: pgUrlForDatabase(adminUrl, name),
-    async drop() {
-      const client = connectPgTest(adminUrl)
-      try {
-        await client.unsafe(`DROP DATABASE IF EXISTS ${quotePgIdentifier(name)} WITH (FORCE)`)
-      } finally {
-        await client.close({ timeout: 5 })
-      }
-    },
+    drop: () => prepared.drop(),
   }
 }
 
@@ -558,23 +715,25 @@ export async function pgBunTestRun(): Promise<() => Promise<void>> {
 
 /**
  * The lane's globalSetup. `project` is vitest's: its resolved worker cap is what the
- * tmpfs check counts; a Bun suite (`pgBunTestRun`) is one process.
+ * reservation counts; a Bun suite (`pgBunTestRun`) is one process.
  */
 export default async function setup(project?: {
   readonly config?: { readonly maxWorkers?: number | string }
 }): Promise<() => Promise<void>> {
-  const onHostContainer = !process.env[PG_TEST_URL_ENV]
-  const { adminUrl, template } = await preparePgTestServer()
-  if (onHostContainer) {
-    const maxWorkers = Number(project?.config?.maxWorkers ?? 1)
-    const workers = Number.isFinite(maxWorkers) && maxWorkers > 0 ? maxWorkers : 1
-    const problem = tmpfsWorkerProblem(workers, await tmpfsFreeMib())
-    if (problem !== undefined) throw new Error(problem)
-  }
-  const runId = newRunId()
+  // Vitest supplies its resolved numeric worker cap, including for `auto`. Do not
+  // silently charge one worker for an unrecognised value.
+  const workers = Number(project?.config?.maxWorkers ?? 1)
+  const prepared = await preparePgTestServer(process.env, chainTemplateSource(), workers)
+  const { adminUrl, template, runId } = prepared
   // The template's rows are a fresh SQLite store's (`pg-template-seed.ts`), its first
   // admin included; the forks prime it before a test file is imported.
-  const firstAdmin = await templateFirstAdmin(adminUrl, template, runId)
+  let firstAdmin: string | undefined
+  try {
+    firstAdmin = await templateFirstAdmin(adminUrl, template, runId)
+  } catch (error) {
+    await prepared.drop()
+    throw error
+  }
   if (firstAdmin === undefined) delete process.env[PG_TEST_FIRST_ADMIN_ENV]
   else process.env[PG_TEST_FIRST_ADMIN_ENV] = firstAdmin
   // Forks inherit the environment; `inject()` would not reach the synchronous
@@ -583,8 +742,5 @@ export default async function setup(project?: {
   process.env[PG_TEST_URL_ENV] = adminUrl
   process.env[PG_TEST_TEMPLATE_ENV] = template
   process.env[PG_TEST_RUN_ENV] = runId
-  return async () => {
-    const prefix = pgRunPrefix(runId)
-    await dropWhere(adminUrl, (name) => !name.startsWith(prefix))
-  }
+  return () => prepared.drop()
 }

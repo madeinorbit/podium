@@ -297,9 +297,13 @@ worker holds the clones of its file, about 13 MB each, until they are dropped: a
 at the test's end when nothing still uses them, the rest at the file's end. A whole-leg run
 peaked at 1,246 MB at four workers (about 300 MB a worker), so the harness budgets 320 MiB
 a worker, and a lane on an otherwise idle server runs at most **six workers**
-(`PODIUM_TEST_WORKERS=6`). At start the lane compares its workers' budget with the space
-actually free (other lanes on the host share the server) and refuses to run when it does
-not fit, naming the worker count that would. Running out mid-run instead fails tests with
+(`PODIUM_TEST_WORKERS=6`). Under the host lock, each run reserves its full worker budget
+until teardown has dropped its databases. A new lane compares its budget with the space
+actually free **minus every live reservation**, so two lanes cannot both claim the same
+headroom before creating clones. This is conservative: existing clones still count against
+free space in addition to their run's reservation. A lane that does not fit refuses before
+executing tests, naming the reserved space and a worker count that fits (or asking it to
+wait for other runs to finish). Running out mid-run instead fails tests with
 "No space left on device". The numbers live in `pg-test-host.ts`
 (`PG_TEST_TMPFS_MIB`, `PG_TEST_TMPFS_MIB_PER_WORKER`); a larger tmpfs is a new container
 settings generation. CI's service container has the same 2 GB tmpfs (`ci.yml`, job
@@ -312,8 +316,10 @@ the local container's disk, so it does not run there.
   collation, data on a 2 GB tmpfs, `127.0.0.1:56432`, password `podium-test`, durability
   settings off). The lane starts it when it is missing or stopped and leaves it running, so
   lanes in every worktree share it. Starting it and building templates happen under a host
-  lock file, `~/.cache/podium/<host>/test-pg.lock`; a second lane waits there ("waiting for
-  … test-pg.lock") and then reuses the container. Free the memory with
+  lock file, `~/.cache/podium/<host>/test-pg.lock`; admission and teardown use it too.
+  Reservations live beside it in `test-pg-runs.json`, recording each owner's pid,
+  template and worker count. A second lane waits there ("waiting for … test-pg.lock")
+  and then reuses the container. Free the memory with
   `docker rm -f podium-test-pg` when no lane is running. `PODIUM_TEST_PG_PORT` moves the
   port; a container with other settings is refused, not replaced.
 - *CI, or your own server:* `PODIUM_TEST_PG_URL=postgres://…/postgres` skips Docker and the
@@ -322,14 +328,21 @@ the local container's disk, so it does not run there.
   the real Postgres runner (`migrations/pg/index.ts`, POD-6981) and never connected to, so
   every clone starts at the head of the chain with its ledger. A test that needs a database
   without the store schema (it creates its own tables, or migrates the database itself)
-  takes `emptyPgTestDatabase()` instead of a clone.
+  takes `emptyPgTestDatabase()` instead of a clone. Before building a template, local
+  admission drops completed templates that no live reservation owns and unfinished
+  builds. Templates belonging to live runs survive even if their workers have not yet
+  created clones. A configured external server skips this host-specific pruning.
 - *Per test:* every database is a `CREATE DATABASE … TEMPLATE … STRATEGY FILE_COPY` clone,
   named `t_<run>_<pool>_<pid>_<n>`. Each worker has one (`pgWorkerDatabase()`), and
   `openTestStore()` clones one per store, so two stores never share rows, as two
   `':memory:'` SQLite stores do not. A clone made in a test or its `beforeEach` is dropped
   when that test ends; one made in `beforeAll` or at module scope when the file ends
   (`pg-test-worker-setup.ts`); the lane's teardown drops what a killed worker left, and the
-  next lane drops runs older than 12 hours.
+  next lane reclaims reservations and databases of dead owners, preserving any with active
+  connections. A live owner's reservation never expires with age. For databases left by
+  an older harness without reservations, a live worker pid or connection protects the
+  run; unknown names have a 12-hour grace period. While unreserved runs may still be in
+  use, local admission refuses and leaves all templates intact.
 
 **The engine switch.** The globalSetup sets `PODIUM_TEST_STORE_ENGINE=pg`. `openTestStore()`
 then opens its store from the clone's URL (and refuses a file path: that test is SQLite-only),
