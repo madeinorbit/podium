@@ -1,4 +1,4 @@
-import { asThreadId, firstAdminMemberId } from '@podium/model'
+import { asThreadId, asWorkspaceId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
@@ -39,6 +39,7 @@ async function settle(store: SessionStore) {
       await kind.run({
         ...ctx,
         modules: {
+          workspaceId: store.workspaceId,
           machines: { onlineMachineIds: () => [store.hostMachine!.id] },
           messages: { sweep: async () => {} },
         } as RegistryModules,
@@ -117,6 +118,7 @@ describe('waiting mail after a move', () => {
           const result = await reaction.run({
             ...ctx,
             modules: {
+              workspaceId: h.store.workspaceId,
               messages: h.svc,
               machines: { onlineMachineIds: () => [h.store.hostMachine!.id] },
             } as RegistryModules,
@@ -157,6 +159,7 @@ describe('waiting mail after a move', () => {
     let sweeps = 0
     const kind = messagesRecheckAfterMove.jobKind
     const modules = {
+      workspaceId: store.workspaceId,
       machines: { onlineMachineIds: () => [] },
       messages: {
         sweep: async () => {
@@ -164,14 +167,14 @@ describe('waiting mail after a move', () => {
         },
       },
     } as unknown as RegistryModules
-    const run = async (attempt: number) =>
+    const run = async (attempt: number, activeModules: RegistryModules = modules) =>
       await kind.run({
         kind: kind.kind,
         key: '',
         workspaceId: store.workspaceId,
         store,
         database: store.database,
-        modules,
+        modules: activeModules,
         payload: {
           recordKind: 'session',
           recordId: MAIL_MOVE_SESSION,
@@ -190,6 +193,16 @@ describe('waiting mail after a move', () => {
     expect(await run(2)).toEqual({ again: { delayMs: 1_000 } })
     expect(await run(100)).toEqual({ again: { delayMs: 1_000 } })
     expect(sweeps).toBe(0)
+    const enrollments = vi.spyOn(store.machines, 'listMachines')
+    expect(
+      await run(1, {
+        ...modules,
+        workspaceId: asWorkspaceId('mail-move-other-workspace'),
+        machines: { onlineMachineIds: () => [store.hostMachine!.id] },
+      } as unknown as RegistryModules),
+    ).toEqual({ again: { delayMs: 1_000 } })
+    expect(sweeps).toBe(0)
+    expect(enrollments).not.toHaveBeenCalled()
     const empty = await openTestStore(':memory:', null)
     stores.push(empty)
     expect(await empty.machines.listMachines()).toEqual([])
