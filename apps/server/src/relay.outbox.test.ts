@@ -35,6 +35,7 @@ import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon, routeUnderFakeTimers } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { relayFeed } from './test-support/relay-feed'
 import { seedRaw } from './test-support/seed-rows'
 import { runStarted, started } from './test-support/session-run'
 
@@ -839,6 +840,8 @@ describe('queueText (durable outbox sends)', () => {
       viewport: { cols: 80, rows: 24, dpr: 1 },
       caps: ['sync.http.v1'],
     })
+    // Saved data comes on the app's `/feed` socket (POD-7769).
+    relayFeed(reg).attach((m) => inbox.push(m))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     const before = inbox.length
 

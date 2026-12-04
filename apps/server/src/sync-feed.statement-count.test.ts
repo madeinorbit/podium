@@ -26,12 +26,7 @@ import {
   noticeRowId,
   type UserId,
 } from '@podium/model'
-import {
-  CAP_SYNC_HTTP_V1,
-  CLIENT_WIRE_VERSION,
-  type Principal,
-  type ServerMessage,
-} from '@podium/protocol'
+import type { FeedCursorField, Principal, ServerMessage } from '@podium/protocol'
 import { queryKey } from '@podium/runtime/query-attribution'
 import type { OpenOptions, SqlDatabase } from '@podium/runtime/sqlite'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
@@ -47,9 +42,9 @@ import { GrantsRepository } from './store/grants'
 import { SessionsRepository } from './store/sessions'
 import { produceBootstrap } from './sync-worker/producer'
 import type { SyncJob } from './sync-worker/types'
-import { attachTestClient } from './test-support/client-transport'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { relayFeed } from './test-support/relay-feed'
 import { testStoreEngine } from './test-support/pg-test-database'
 import {
   expectConstantRoundTrips,
@@ -161,7 +156,7 @@ async function world(size: number, delta = false): Promise<World> {
     await settle(reg)
   }
   // The feed identity is minted on first use and cached; mint it here.
-  await reg.feedServing.identity()
+  await reg.syncDelta.serving.identity()
   return { dir, path, store, reg, owner, issues, from }
 }
 
@@ -490,92 +485,75 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   })
 })
 
-describe('client hello: pinned statement counts at 5 and 200', { timeout: fixtureTimeout }, () => {
+/**
+ * A CLIENT APP'S `/feed` ADMISSION (POD-7769). The combined `/client` hello admitted saved data
+ * and read the kind generations for its welcome; `/client` carries neither now. What is counted
+ * is the serving edge's admission as a Sync process runs it, over this registry's log
+ * (`test-support/relay-feed.ts`); the Sync process's own welcome (its kind tokens) is pinned in
+ * `sync-process.core-process.bun.test.ts`.
+ */
+describe('feed admission: pinned statement counts at 5 and 200', { timeout: fixtureTimeout }, () => {
   interface Client extends World {
-    clientId: string
     inbox: ServerMessage[]
   }
 
-  /** A client attached, its attach work finished, before the counted hello. */
-  const connected = async (size: number): Promise<Client> => {
-    const w = await world(size)
-    const inbox: ServerMessage[] = []
-    const clientId = attachTestClient(w.reg.clientGateway, (message) => inbox.push(message))
-    await settle(w.reg)
-    return { ...w, clientId, inbox }
-  }
+  const connected = async (size: number): Promise<Client> => ({ ...(await world(size)), inbox: [] })
 
-  const hello = (c: Client, feedCursor?: unknown, caps = [CAP_SYNC_HTTP_V1]) =>
-    c.reg.clientGateway.routeClientFrame(c.clientId, {
-      type: 'hello',
-      caps,
-      wireVersion: CLIENT_WIRE_VERSION,
-      clientId: '',
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-      ...(feedCursor ? { feedCursor } : {}),
-    } as never)
+  const admit = (c: Client, cursor?: FeedCursorField) =>
+    relayFeed(c.reg).attach((message) => c.inbox.push(message), cursor ? { cursor } : {})
 
-  const helloPin = (
+  const admissionPin = (
     name: string,
-    cursor: (c: Client) => Promise<unknown>,
+    cursor: (c: Client) => Promise<FeedCursorField | undefined>,
   ): StatementPin<World> => ({
     name,
     setup: connected,
     target: (w) => w.store,
     run: async (w) => {
       const c = w as Client
-      await hello(c, await cursor(c))
-      await c.reg.feedServing.admissionSettled()
+      admit(c, await cursor(c))
+      await relayFeed(c.reg).serving.admissionSettled()
       await settle(c.reg)
     },
     check: (_result, w) => {
       expect((w as Client).inbox.some((message) => message.type === 'feedResume')).toBe(true)
-      expect((w as Client).inbox).toContainEqual(
-        expect.objectContaining({
-          type: 'welcome',
-          kindTokens: expect.objectContaining({ issueProjection: expect.stringMatching(/:1$/) }),
-        }),
-      )
     },
     teardown,
   })
 
-  const fresh = helloPin('hello without a cursor', async () => undefined)
+  const fresh = admissionPin('admission without a cursor', async () => undefined)
 
-  // The head it is admitted at and the kind generations. POD-7288: and the log tail's first
-  // read, from the socket's position, as the workspace's first socket starts it: 2 -> 3.
-  it('a hello without a cursor is admitted at the head', async () => {
-    await expectConstantStatements(fresh, 3)
+  // The head it is admitted at, and the log tail's first read, from the socket's position, as
+  // the workspace's first socket starts it (POD-7288). The kind generations went with the
+  // `/client` welcome (POD-7769): 3 -> 2.
+  it('an admission without a cursor is at the head', async () => {
+    await expectConstantStatements(fresh, 2)
   })
 
-  it('a hello pin is armed', async () => {
+  it('an admission pin is armed', async () => {
     await expectArmed(fresh, 2, plantPerIssue)
   })
 
-  it('a hello that resumes from a cursor', async () => {
+  it('an admission that resumes from a cursor', async () => {
     await expectConstantStatements(
-      helloPin('hello with a cursor', async (c) => ({
-        ...(await c.reg.feedServing.identity()),
+      admissionPin('admission with a cursor', async (c) => ({
+        ...(await c.reg.syncDelta.serving.identity()),
         seq: c.from,
       })),
-      // The head, retention floor and kind generations. POD-7288: and the log tail's first
-      // read, from the cursor, as the workspace's first socket starts it: 3 -> 4.
-      4,
+      // The head, the retention floor and the log tail's first read, from the cursor. The kind
+      // generations went with the `/client` welcome (POD-7769): 4 -> 3.
+      3,
     )
   })
 
-  it('resumes and advertises tokens without a shape-version capability', async () => {
+  it('resumes without a shape-version capability', async () => {
     const c = await connected(5)
     try {
-      const serving = c.reg.feedServing
-      const cursor = { ...(await serving.identity()), seq: c.from }
-      await hello(c, cursor, [CAP_SYNC_HTTP_V1])
-      await serving.admissionSettled()
+      const feed = relayFeed(c.reg)
+      admit(c, { ...(await c.reg.syncDelta.serving.identity()), seq: c.from })
+      await feed.serving.admissionSettled()
       expect(c.inbox).toContainEqual(expect.objectContaining({ type: 'feedResume' }))
       expect(c.inbox.some((message) => message.type === 'feedResyncRequired')).toBe(false)
-      expect(
-        c.inbox.some((message) => message.type === 'welcome' && message.kindTokens !== undefined),
-      ).toBe(true)
     } finally {
       await teardown(c)
     }

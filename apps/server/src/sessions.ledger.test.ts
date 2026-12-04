@@ -20,6 +20,7 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { attachTestClient } from './test-support/client-transport'
+import { relayFeed } from './test-support/relay-feed'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
@@ -1257,7 +1258,7 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     baseline.inbox.length = 0
 
     await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
-    registry.modules.funnel.flushDeltas()
+    await relayFeed(registry).flush()
 
     await vi.waitFor(() => {
       const mine = deltas(asked.inbox)
@@ -1289,9 +1290,9 @@ describe('feed identity on the wire (ADR 2 D1/D5)', () => {
     legacy.inbox.length = 0
 
     await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
-    registry.modules.funnel.flushDeltas()
+    await relayFeed(registry).flush()
     await registry.modules.sessions.createSession({ agentKind: 'shell', cwd: '/w' })
-    registry.modules.funnel.flushDeltas()
+    await relayFeed(registry).flush()
 
     const strip = (m: ServerMessage[]) => deltas(m).map((d) => ({ seq: d.seq, changes: d.changes }))
     await vi.waitFor(() => {

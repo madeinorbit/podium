@@ -4,9 +4,7 @@ import {
   asDelegationRef,
   asDeviceId,
   asUserId,
-  CLIENT_WIRE_VERSION,
 } from '@podium/protocol'
-import { attachTestClient } from '../../test-support/client-transport'
 
 /**
  * THE HARNESS IS LIVE — can this instrument say NO? [POD-736]
@@ -48,6 +46,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { feedPrincipalOf, userClientPrincipal } from '../../gateway/client-principal'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { relayFeed } from '../../test-support/relay-feed'
 import { perfPrincipal } from './principal'
 import { perf } from './registry'
 
@@ -65,14 +64,9 @@ async function drive(): Promise<{ registry: SessionRegistry; inbox: unknown[] }>
   // implicit placement), so the fixture's repo is reported by the host machine.
   await registry.sessionStore.repos.addRepo('/r', registry.sessionStore.hostMachine!.id)
   const inbox: unknown[] = []
-  const id = attachTestClient(registry.clientGateway, (msg) => inbox.push(msg))
-  registry.clientGateway.routeClientFrame(id, {
-    type: 'hello',
-    wireVersion: CLIENT_WIRE_VERSION,
-    clientId: '',
-    viewport: { cols: 80, rows: 24, dpr: 1 },
-    caps: ['metadataDelta', 'sync.http.v1'],
-  })
+  // The client app's `/feed` socket, served as a Sync process serves it (POD-7769).
+  const feed = relayFeed(registry)
+  feed.attach((msg) => inbox.push(msg))
   await expect.poll(() => inbox).toContainEqual(expect.objectContaining({ type: 'feedResume' }))
   // A real write through the real funnel, then the deterministic flush seam.
   await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
@@ -80,7 +74,7 @@ async function drive(): Promise<{ registry: SessionRegistry; inbox: unknown[] }>
     title: 'switch-latency probe',
     startNow: false,
   })
-  registry.modules.funnel.flushDeltas()
+  void feed.flush()
   // The feed's publish runs after the flush, asynchronously; since issue reads
   // come from the database (POD-6158) it can still be in flight here. Wait for
   // its frame phase rather than race it: a publish that never comes still fails.

@@ -5,6 +5,7 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachTestClient } from './test-support/client-transport'
+import { relayFeed } from './test-support/relay-feed'
 import { openTestStore } from './test-support/open-test-store'
 
 // Boot-storm regression (the redeploy watchdog-kill incident): a daemon reattach
@@ -76,6 +77,8 @@ describe('bind-storm regression', () => {
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
+    // Saved data comes on the app's `/feed` socket (POD-7769).
+    relayFeed(registry).attach((m) => inbox.push(m))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     inbox.length = 0
     return { registry, store, bound, inbox }

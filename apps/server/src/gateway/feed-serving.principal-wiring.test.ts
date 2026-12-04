@@ -20,19 +20,18 @@
  * serving path had real wiring and no scope, and the scoping suites had a real
  * scope and no wiring. Nothing crossed the two.
  *
- * This file crosses them. The chain under test is the one `relay.ts` builds and a
- * browser actually talks to:
+ * This file crosses them. The chain under test is the one the Sync process builds for a
+ * client app's `/feed` socket (`sync-process.ts`; `/client` carries no saved data since
+ * POD-7769):
  *
- *   authenticated socket  →  ClientMux.attachClient (mints the principal)
- *                         →  feedPrincipalOf(conn.principal)
- *                         →  FeedServing.attach / renegotiate
+ *   authenticated socket  →  the principal its sign-in names (`userClientPrincipal`)
+ *                         →  FeedServing.renegotiate
  *                         →  Authority + GrantEdgeVisibilityPolicy
  *                         →  frames on THAT socket
  *
- * Nothing in it is a stand-in for a decision: `ClientMux`, `ClientRegistry`,
- * `FeedServing`, `Ledger`/`Authority` and `GrantEdgeVisibilityPolicy` are the
- * shipped classes. What is injected is what `relay.ts` also injects — the
- * `VisibilityStatePort` holding the ownership tables — and the store.
+ * Nothing in it is a stand-in for a decision: `FeedServing`, `Ledger`/`Authority` and
+ * `GrantEdgeVisibilityPolicy` are the shipped classes. What is injected is what the server
+ * also injects — the `VisibilityStatePort` holding the ownership tables — and the store.
  *
  * ---------------------------------------------------------------------------
  * A ROW YOU CANNOT SEE IS NOT DELETED, AND THE ASSERTIONS SAY SO
@@ -55,12 +54,7 @@
  */
 
 import { asUserId, firstAdminMemberId, type UserId } from '@podium/model'
-import {
-  CAP_METADATA_DELTA,
-  CLIENT_WIRE_VERSION,
-  type ClientMessage,
-  type ServerMessage,
-} from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import {
   GrantEdgeVisibilityPolicy,
   NoDelegationsGranted,
@@ -68,15 +62,8 @@ import {
 } from '@podium/sync'
 import { testLedgerWriter } from '@podium/sync/testing'
 import { describe, expect, it, vi } from 'vitest'
-import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import { attachTestClient } from '../test-support/client-transport'
-import { ClientMux } from './client-mux'
-import type { ClientFeaturePorts } from './client-ports'
-import { feedPrincipalOf } from './client-principal'
-import { type ClientConn, ClientRegistry } from './client-registry'
+import { type ClientPrincipal, userClientPrincipal } from './client-principal'
 import { feedTestPlumbing } from './feed-test-plumbing'
-import type { PresenceRouting } from './presence-routing'
-import type { TopicRouting } from './topic-routing'
 
 const ALICE = asUserId('user-alice')
 const BOB = asUserId('user-bob')
@@ -101,91 +88,63 @@ function issueOwnershipPolicy(owners: Map<string, UserId>, grants: Map<string, U
 
 interface Socket {
   readonly id: string
+  readonly principal: ClientPrincipal
   readonly received: ServerMessage[]
 }
 
 /**
- * The gateway as the server assembles it, with per-connection sockets so a frame
+ * The serving edge as a Sync process holds it, with per-connection sockets so a frame
  * that reached the WRONG person is observable rather than merely absent.
  */
 async function gateway(owners: Map<string, UserId>, grants: Map<string, UserId[]> = new Map()) {
-  const registry = new ClientRegistry()
   let authorizationRevision = 0
   const plumbing = await feedTestPlumbing({
     visibility: issueOwnershipPolicy(owners, grants),
     authorizationRevision: () => authorizationRevision,
   })
-  const ports: ClientFeaturePorts = {
-    sessions: {
-      onClientAttached: vi.fn(async () => {}),
-      onClientReclaim: vi.fn(),
-      onClientDetached: vi.fn(),
-      onRoomJoined: vi.fn(),
-      // The ONE line of `modules/sessions/client-control.ts`'s hello arm that the
-      // gateway's own renegotiation reads back (`conn.caps.has(CAP_METADATA_DELTA)`).
-      // Applying caps is a transport fact, not the thing under test; without it
-      // every peer here would stay pre-hello and never reach the v2 frames.
-      onSessionClientFrame: async (_principal, conn: ClientConn, msg) => {
-        if (msg.type === 'hello' && msg.caps) conn.caps = new Set(msg.caps)
-      },
-      onSessionClientInput: vi.fn(),
-    },
-  }
-  const mux = new ClientMux({
-    workspaceId: SELF_HOSTED_WORKSPACE_ID,
-    syncKindTokens: async () => ({ session: 'shape:0' }),
-    registry,
-    ports,
-    feed: plumbing.serving,
-    presence: {
-      route: vi.fn(),
-      setVisible: vi.fn(),
-      disconnect: vi.fn(),
-    } as unknown as PresenceRouting,
-    topics: { route: vi.fn(), disconnect: vi.fn() } as unknown as TopicRouting,
-    bootstrap: vi.fn(async () => {}),
-  })
-
-  /** Authenticate a socket AS someone and take it to the current wire. */
   const sockets: Socket[] = []
+  const live = new Set<string>()
+  let minted = 0
+  /** A `/feed` socket signed in AS someone: its principal is its sign-in's, never a frame's. */
   const signIn = async (user: UserId): Promise<Socket> => {
+    minted += 1
+    const id = `socket-${minted}`
     const received: ServerMessage[] = []
-    const id = attachTestClient(mux, {
-      send: (msg) => received.push(msg),
-      userId: user,
-      userRole: 'admin',
-    })
+    const principal = userClientPrincipal(id, user, 'admin')
+    const refusal = plumbing.serving.renegotiate(
+      {
+        id,
+        wireVersion: CLIENT_WIRE_VERSION,
+        acceptsDelta: true,
+        syncHttp: true,
+        send: (msg) => received.push(msg),
+      },
+      principal,
+      principal,
+    )
+    if (refusal !== null) throw new Error('admission refused')
     await plumbing.serving.admissionSettled()
-    await mux.routeClientFrame(id, helloFrom(id))
-    await plumbing.serving.admissionSettled()
-    const socket = { id, received }
+    const socket = { id, principal, received }
     sockets.push(socket)
+    live.add(id)
     return socket
   }
 
   return {
-    mux,
     plumbing,
-    registry,
+    live,
     signIn,
     sockets,
+    detach: (socket: Socket) => {
+      live.delete(socket.id)
+      plumbing.serving.detach(socket.id)
+    },
     changeVisibility: (change: () => void) => {
       change()
       authorizationRevision += 1
     },
   }
 }
-
-const helloFrom = (
-  clientId: string,
-  caps: string[] = [CAP_METADATA_DELTA, 'sync.http.v1'],
-): ClientMessage => ({
-  type: 'hello',
-  clientId,
-  viewport: { cols: 80, rows: 24, dpr: 1 },
-  caps,
-  wireVersion: CLIENT_WIRE_VERSION,
-})
 
 const commitIssue = (
   plumbing: Awaited<ReturnType<typeof feedTestPlumbing>>,
@@ -210,7 +169,7 @@ async function settle(g: Awaited<ReturnType<typeof gateway>>) {
   const head = await g.plumbing.authority.cursor()
   await vi.waitFor(() => {
     for (const socket of g.sockets) {
-      if (!g.registry.get(socket.id)) continue
+      if (!g.live.has(socket.id)) continue
       expect(
         socket.received.some(
           (frame) =>
@@ -335,71 +294,12 @@ describe("a connection's feed is scoped to the user its TRANSPORT authenticated"
         socket.received.filter((m) => ['feedBootstrap', 'issuesChanged'].includes(m.type)),
       ).toEqual([])
       expect(bootstrap).not.toHaveBeenCalled()
-      const principal = g.mux.principalOf(socket.id)
-      if (!principal) throw new Error('missing authenticated principal')
       // A fresh authority read (the HTTP producer's source) evaluates current grants.
-      const world = await g.plumbing.authority.bootstrap(feedPrincipalOf(principal))
+      const world = await g.plumbing.authority.bootstrap(socket.principal)
       expect(world.changes.some((c) => c.entityId === 'issue-shared')).toBe(visible)
       bootstrap.mockClear()
-      g.mux.detachClient(socket.id)
+      g.detach(socket)
     }
-  })
-
-  it("a forged hello.clientId naming another user's connection does not move the scope", async () => {
-    const owners = new Map([
-      ['issue-alice', ALICE],
-      ['issue-alice2', ALICE],
-    ])
-    const g = await gateway(owners)
-    const alice = await g.signIn(ALICE)
-    const bob = await g.signIn(BOB)
-
-    // ALICE'S ROW EXISTS BEFORE THE FORGERY. Ordering matters and it is the whole
-    // difference between a real attack and a decorative one: renegotiation
-    // RE-SERVES THE WORLD, so a scope taken from the payload hands over everything
-    // already committed, in the bootstrap, before any delta is published. A test
-    // that only commits afterwards can never observe that theft.
-    await commitIssue(g.plumbing, 'issue-alice', { id: 'issue-alice', title: 'private' })
-    await settle(g)
-
-    // THE FORGERY. `hello.clientId` is a real payload field and it names Alice's
-    // server-minted connection id. The pre-existing reclaim guard does not cover
-    // this: a rescope is not a reclaim.
-    await g.mux.routeClientFrame(bob.id, helloFrom(alice.id))
-    await settle(g)
-
-    // ...and again afterwards, so the delta path is covered as well as the
-    // bootstrap one.
-    await commitIssue(g.plumbing, 'issue-alice2', { id: 'issue-alice2', title: 'also private' })
-    await settle(g)
-
-    // THE DATA QUESTION FIRST. Ordered deliberately: the identity assertion below
-    // is the cheaper signal and would short-circuit this one, and then a mutation
-    // run could only ever report "the principal was wrong" — never whether rows
-    // actually crossed. Those are different severities and the suite must be able
-    // to tell them apart.
-    for (const stolen of ['issue-alice', 'issue-alice2']) {
-      expect(changesOn(bob).filter((c) => c.entityId === stolen)).toEqual([])
-      expect(leakedTo(bob, stolen)).toBe(false)
-    }
-
-    // THE CONNECTION THE FORGED FRAME ACTED ON IS STILL BOB'S. Also asserted,
-    // because a mutant that leaves Bob un-negotiated at wire 1 gives a v2-only
-    // reader nothing on Bob's socket and that reads as privacy: "Bob was served a
-    // certified range" and "Bob was served nothing" must not look alike.
-    expect(g.mux.principalOf(bob.id)?.user).toBe(BOB)
-    expect(certifiedFrames(bob).length).toBeGreaterThan(0)
-    // Alice is unharmed by Bob's frame — the forgery must not detach her either.
-    expect(
-      changesOn(alice)
-        .filter((c) => c.entityId === 'issue-alice')
-        .map((c) => c.op),
-    ).toEqual(['upsert'])
-    expect(
-      changesOn(alice)
-        .filter((c) => c.entityId === 'issue-alice2')
-        .map((c) => c.op),
-    ).toEqual(['upsert'])
   })
 
   it('two devices of ONE person share the slice; a second person never joins it', async () => {
@@ -412,8 +312,8 @@ describe("a connection's feed is scoped to the user its TRANSPORT authenticated"
     await commitIssue(g.plumbing, 'issue-alice', { id: 'issue-alice', title: 'private' })
     await settle(g)
 
-    // One authority subscription, two connections — `feedPrincipalOf` keys on the
-    // user and deliberately drops the device half.
+    // One authority subscription, two connections — the routing key is the user's and
+    // deliberately drops the device half.
     expect(
       changesOn(laptop)
         .filter((c) => c.entityId === 'issue-alice')

@@ -9,6 +9,7 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachTestClient } from './test-support/client-transport'
+import { relayFeed } from './test-support/relay-feed'
 import { attachHostDaemon } from './test-support/host-daemon'
 
 // Registry wiring at the observation seams (docs/spec/conversation-registry.md):
@@ -66,6 +67,8 @@ describe('SessionRegistry conversation registry', () => {
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
+    // Saved data comes on the app's `/feed` socket (POD-7769).
+    relayFeed(registry).attach((m) => inbox.push(m))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     inbox.length = 0
     await registry.gateway.routeDaemonFrame('m1', {
@@ -76,7 +79,7 @@ describe('SessionRegistry conversation registry', () => {
     // Serving is coalesced onto the microtask boundary (POD-1203); this is the
     // deterministic seam. Without it the last `conversationsChanged` in the inbox
     // is still the one the ATTACH produced, before the scan committed anything.
-    registry.modules.funnel.flushDeltas()
+    await relayFeed(registry).flush()
     await expect
       .poll(
         () =>

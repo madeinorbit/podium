@@ -12,6 +12,7 @@ import { attachTestClient } from '../test-support/client-transport'
 
 import { asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import {
+  CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CLIENT_PLANE_CLASS,
@@ -27,7 +28,6 @@ import { ClientMux, type ClientMuxDeps } from './client-mux'
 import type { ClientFeaturePorts } from './client-ports'
 import { CLIENT_PRINCIPAL_GRADE } from './client-principal'
 import { ClientRegistry } from './client-registry'
-import { feedTestPlumbing } from './feed-test-plumbing'
 import type { PresenceRouting } from './presence-routing'
 import type { TopicRouting } from './topic-routing'
 
@@ -69,7 +69,7 @@ const topicsStub = (): TopicRouting =>
 
 async function harness(
   mobileVersions?: ClientMuxDeps['mobileVersions'],
-  extra: Partial<Pick<ClientMuxDeps, 'serverBuild' | 'serverFeatures' | 'now' | 'syncKindTokens'>> = {},
+  extra: Partial<Pick<ClientMuxDeps, 'serverBuild' | 'serverFeatures' | 'now'>> = {},
 ) {
   const registry = new ClientRegistry()
   const ports: ClientFeaturePorts = {
@@ -85,14 +85,11 @@ async function harness(
     },
   }
   const bootstrap = vi.fn<ClientMuxDeps['bootstrap']>(async () => {})
-  const feed = (await feedTestPlumbing()).serving
   const mux = new ClientMux({
     workspaceId: SELF_HOSTED_WORKSPACE_ID,
-    syncKindTokens: async () => ({}),
     mobileVersions,
     registry,
     ports,
-    feed,
     presence: presenceStub(),
     topics: topicsStub(),
     bootstrap,
@@ -100,7 +97,7 @@ async function harness(
   })
   const sent: ServerMessage[] = []
   const id = attachTestClient(mux, (msg) => sent.push(msg))
-  return { registry, ports, mux, bootstrap, sent, id, feed }
+  return { registry, ports, mux, bootstrap, sent, id }
 }
 
 const A_ROUTABLE_FRAME = { type: 'attach', sessionId: asSessionId('s1') } satisfies ClientMessage
@@ -241,19 +238,24 @@ describe('the principal comes from the AUTHENTICATED TRANSPORT', () => {
 })
 
 describe('the connection lifecycle', () => {
-  it('welcomes every current client with shape tokens without a capability gate', async () => {
-    const kindTokens = { session: 'shape:0' }
-    const h = await harness(undefined, { syncKindTokens: async () => kindTokens })
+  it.each([
+    'without',
+    'with',
+  ] as const)('welcomes a client %s a feed position, with no shape tokens and no saved data (POD-7769)', async (cursor) => {
+    const h = await harness()
     expect(h.sent).toEqual([])
     await h.mux.routeClientFrame(h.id, {
       type: 'hello',
       clientId: '',
       wireVersion: CLIENT_WIRE_VERSION,
       viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: [CAP_SYNC_HTTP_V1],
+      caps: [CAP_SYNC_HTTP_V1, CAP_METADATA_DELTA],
+      ...(cursor === 'with' ? { feedCursor: { feedId: 'feed-1', epoch: 'epoch-1', seq: 3 } } : {}),
     })
-    expect(h.sent.filter((msg) => msg.type === 'welcome')).toEqual([
-      expect.objectContaining({ clientId: h.id, kindTokens }),
+    // Whatever runs after hello has had its turn.
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(h.sent).toEqual([
+      { type: 'welcome', wireVersion: CLIENT_WIRE_VERSION, clientId: h.id, caps: [] },
     ])
     h.mux.detachClient(h.id)
   })
@@ -283,9 +285,8 @@ describe('the connection lifecycle', () => {
   it.each([
     'sessions',
     'bootstrap',
-  ] as const)('serves feed and input while both tasks wait, with %s completing first', async (first) => {
+  ] as const)('serves the welcome and input while both tasks wait, with %s completing first', async (first) => {
     const h = await harness()
-    await h.feed.admissionSettled()
     const sessions = deferred<void>()
     const bootstrap = deferred<void>()
     const started: string[] = []
@@ -314,10 +315,6 @@ describe('the connection lifecycle', () => {
       h.registry.get(id),
       A_ROUTABLE_FRAME,
     )
-    await h.feed.admissionSettled()
-    expect(
-      sent.filter((msg) => ['sessionsChanged', 'feedBootstrap', 'feedResume'].includes(msg.type)),
-    ).toEqual([])
     await h.mux.routeClientFrame(id, {
       type: 'hello',
       clientId: id,
@@ -326,27 +323,23 @@ describe('the connection lifecycle', () => {
       wireVersionMin: 1,
       caps: [CAP_SYNC_HTTP_V1],
     })
-    await h.feed.admissionSettled()
-    expect(sent.filter((msg) => msg.type === 'feedResume')).toHaveLength(1)
     expect(sent).toContainEqual(
-      expect.objectContaining({ type: 'welcome', kindTokens: {}, wireVersion: CLIENT_WIRE_VERSION }),
+      expect.objectContaining({ type: 'welcome', wireVersion: CLIENT_WIRE_VERSION }),
     )
-    expect(sent.filter((msg) => ['sessionsChanged', 'feedBootstrap'].includes(msg.type))).toEqual(
-      [],
-    )
+    expect(sent.some((msg) => msg.type.startsWith('feed'))).toBe(false)
     expect(sent.some((msg) => msg.type === 'attentionEvent')).toBe(false)
     expect(sent.some((msg) => msg.type === 'hostMetricsChanged')).toBe(false)
-    const feedEnd = sent.length
+    const welcomeEnd = sent.length
     const firstTask = first === 'sessions' ? sessions : bootstrap
     const secondTask = first === 'sessions' ? bootstrap : sessions
     firstTask.resolve()
     await firstTask.promise
-    expect(sent.slice(feedEnd).map((msg) => msg.type)).toEqual(
+    expect(sent.slice(welcomeEnd).map((msg) => msg.type)).toEqual(
       first === 'sessions' ? ['attentionEvent'] : ['hostMetricsChanged'],
     )
     secondTask.resolve()
     await secondTask.promise
-    expect(sent.slice(feedEnd).map((msg) => msg.type)).toEqual(
+    expect(sent.slice(welcomeEnd).map((msg) => msg.type)).toEqual(
       first === 'sessions'
         ? ['attentionEvent', 'hostMetricsChanged']
         : ['hostMetricsChanged', 'attentionEvent'],
@@ -354,9 +347,8 @@ describe('the connection lifecycle', () => {
     h.mux.detachClient(id)
   })
 
-  it('reports both rejected tasks without blocking feed admission or input', async () => {
+  it('reports both rejected tasks without blocking the welcome or input', async () => {
     const h = await harness()
-    await h.feed.admissionSettled()
     const logs = captureLogs()
     const sessionError = new Error('draft read failed')
     const bootstrapError = new Error('host snapshot failed')
@@ -366,12 +358,8 @@ describe('the connection lifecycle', () => {
     try {
       const id = attachTestClient(h.mux, (msg) => sent.push(msg))
       h.mux.routeClientFrame(id, { type: 'ping' })
-      await h.feed.admissionSettled()
       expect(sent.filter((msg) => msg.type === 'welcome')).toEqual([])
       expect(sent).toContainEqual({ type: 'pong', serverTime: expect.any(Number) })
-      expect(
-        sent.filter((msg) => ['sessionsChanged', 'feedBootstrap', 'feedResume'].includes(msg.type)),
-      ).toEqual([])
       await h.mux.routeClientFrame(id, {
         type: 'hello',
         clientId: id,
@@ -379,11 +367,7 @@ describe('the connection lifecycle', () => {
         wireVersion: CLIENT_WIRE_VERSION,
         caps: [CAP_SYNC_HTTP_V1],
       })
-      await h.feed.admissionSettled()
-      expect(sent.filter((msg) => msg.type === 'feedResume')).toHaveLength(1)
-      expect(sent.filter((msg) => ['sessionsChanged', 'feedBootstrap'].includes(msg.type))).toEqual(
-        [],
-      )
+      expect(sent.filter((msg) => msg.type === 'welcome')).toHaveLength(1)
       expect(logs.at('error')).toEqual(
         expect.arrayContaining([
           expect.objectContaining({
@@ -423,7 +407,6 @@ describe('the connection lifecycle', () => {
     await h.mux.routeClientFrame(h.id, hello)
     expect(h.sent.at(-1)).toEqual({
       type: 'welcome',
-      kindTokens: {},
       wireVersion: CLIENT_WIRE_VERSION,
       clientId: h.id,
       caps: [CAP_TERMINAL_INPUT_BINARY_V1],
@@ -546,7 +529,6 @@ describe('the fan-out mechanism — delivery SHAPE, preserved', () => {
     const registry = new ClientRegistry()
     const mux = new ClientMux({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      syncKindTokens: async () => ({}),
       registry,
       ports: {
         sessions: {
@@ -558,7 +540,6 @@ describe('the fan-out mechanism — delivery SHAPE, preserved', () => {
           onSessionClientInput: vi.fn(),
         },
       },
-      feed: (await feedTestPlumbing()).serving,
       presence: presenceStub(),
       topics: topicsStub(),
       bootstrap: vi.fn(async () => {}),
@@ -647,7 +628,7 @@ it('holds control and both input encodings behind a pending attach', async () =>
 })
 
 describe('HTTP sync hello enforcement', () => {
-  it('refuses a cap-less hello before dispatch and serves no feed', async () => {
+  it('refuses a cap-less hello before dispatch', async () => {
     const h = await harness()
     const terminate = vi.fn()
     h.registry.get(h.id)!.terminate = terminate
@@ -660,9 +641,7 @@ describe('HTTP sync hello enforcement', () => {
     expect(terminate).toHaveBeenCalledOnce()
     expect(h.registry.get(h.id)?.entityServingRefused).toBe(true)
     expect(vi.mocked(h.ports.sessions.onSessionClientFrame).mock.calls).toHaveLength(dispatches)
-    expect(
-      h.sent.some((frame) => ['feedBootstrap', 'feedResume', 'feedDelta'].includes(frame.type)),
-    ).toBe(false)
+    expect(h.sent.some((frame) => frame.type === 'welcome')).toBe(false)
   })
 })
 
@@ -680,7 +659,7 @@ it('serves a newer client at the server maximum and welcomes it with that dialec
   })
   expect(h.registry.get(id)?.wireVersion).toBe(CLIENT_WIRE_VERSION)
   expect(sent).toContainEqual(
-    expect.objectContaining({ type: 'welcome', kindTokens: {}, wireVersion: CLIENT_WIRE_VERSION }),
+    expect.objectContaining({ type: 'welcome', wireVersion: CLIENT_WIRE_VERSION }),
   )
   h.mux.detachClient(id)
 })

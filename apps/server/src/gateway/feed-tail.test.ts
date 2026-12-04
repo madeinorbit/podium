@@ -205,39 +205,6 @@ describe('a write of another process reaches this process through the log', () =
     bob.expectContiguous()
     expect(bob.deltas().at(-1)?.seq).toBe(await t.writer.authority.cursor())
   })
-
-  it('a commit of this process is handed over without reading it back', async () => {
-    const t = await twoProcesses(everyone('s1', 's2'))
-    const bob = await t.connect(t.server, 'bob', BOB)
-    const reads = vi.spyOn(t.server.authority, 'committedAfter')
-    await t.commit(t.server, 's1')
-    await t.delivered(t.server)
-    expect(reads).not.toHaveBeenCalled()
-    expect(bob.rows().map((row) => row.entityId)).toEqual(['s1'])
-    // Its own signal then reads once, finds nothing after the position, and sends nothing.
-    await t.wake()
-    expect(reads).toHaveBeenCalledTimes(1)
-    expect(bob.rows().map((row) => row.entityId)).toEqual(['s1'])
-  })
-
-  it('a commit of this process that does not continue the position is read, in order', async () => {
-    const t = await twoProcesses(everyone('s1', 's2', 's3'))
-    const bob = await t.connect(t.server, 'bob', BOB)
-    // The other process commits first and its signal has not arrived yet.
-    await t.commit(t.writer, 's1')
-    const reads = vi.spyOn(t.server.authority, 'committedAfter')
-    await t.commit(t.server, 's2')
-    await t.delivered(t.server)
-    // The handed batch skips s1: the tail read the log instead and sent both, in order.
-    expect(reads).toHaveBeenCalledTimes(1)
-    expect(bob.rows().map((row) => row.entityId)).toEqual(['s1', 's2'])
-    // The late signal and a later commit of this process: nothing twice, nothing missing.
-    await t.wake()
-    await t.commit(t.server, 's3')
-    await t.delivered(t.server)
-    expect(bob.rows().map((row) => row.entityId)).toEqual(['s1', 's2', 's3'])
-    bob.expectContiguous()
-  })
 })
 
 describe('one read per wake-up per workspace per process, not per socket (statement count)', () => {

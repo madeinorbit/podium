@@ -59,6 +59,7 @@ import { SessionStore } from './store'
 import { permissiveFixturePrincipalAsync } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
+import { relayFeed } from './test-support/relay-feed'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
@@ -143,16 +144,18 @@ async function attachCurrent(
   send: (message: ServerMessage) => void,
 ): Promise<string> {
   let bootstrapped = false
-  const id = attachTestClient(reg.clientGateway, (message) => {
-    send(message)
-    if (message.type === 'feedResume') bootstrapped = true
-  })
+  const id = attachTestClient(reg.clientGateway, send)
   await reg.clientGateway.routeClientFrame(id, {
     type: 'hello',
     caps: ['sync.http.v1'],
     clientId: id,
     viewport: { cols: 80, rows: 24, dpr: 1 },
     wireVersion: CLIENT_WIRE_VERSION,
+  })
+  // Saved data comes on the app's `/feed` socket (POD-7769).
+  relayFeed(reg).attach((message) => {
+    send(message)
+    if (message.type === 'feedResume') bootstrapped = true
   })
   await vi.waitFor(() => expect(bootstrapped).toBe(true))
   return id
@@ -1593,7 +1596,7 @@ describe('SessionRegistry', () => {
    * a freshly admitted client is welcomed, and the world it is entitled to
    * contains the session and the (now podium-identified) conversation.
    */
-  it('attachClient welcomes the client, and its HTTP bootstrap carries the session and conversation snapshots', async () => {
+  it('attachClient welcomes the client without shape tokens, and its HTTP bootstrap carries the session and conversation snapshots', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const { sessionId } = await reg.modules.sessions.createSession({
@@ -1613,14 +1616,11 @@ describe('SessionRegistry', () => {
     })
     const c = sink()
     const id = await attachCurrent(reg, c.send)
-    // The welcome names a shape token for every synced kind.
-    expect(c.sent).toContainEqual(
-      expect.objectContaining({
-        type: 'welcome',
-        clientId: id,
-        kindTokens: expect.objectContaining({ session: expect.any(String) }),
-      }),
-    )
+    // `/client`'s welcome carries no shape tokens: the Sync process's `/feed` welcome does
+    // (POD-7769).
+    const welcome = c.sent.find((message) => message.type === 'welcome')
+    expect(welcome).toMatchObject({ type: 'welcome', clientId: id })
+    expect(welcome).not.toHaveProperty('kindTokens')
     const principal = reg.clientGateway.principalOf(id)
     if (!principal) throw new Error('missing authenticated principal')
     const authority = reg.syncDelta.authority
@@ -1855,7 +1855,7 @@ describe('SessionRegistry', () => {
     // pipe and leaves on the microtask boundary, so a synchronous assertion here
     // would see nothing. This is the same deterministic seam the delta tests
     // already used; what changed is that the legacy list rides it too.
-    reg.modules.funnel.flushDeltas()
+    await relayFeed(reg).flush()
 
     await expect
       .poll(() => feedValues(c.sent, 'conversation'))

@@ -3,6 +3,7 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachTestClient } from '../../test-support/client-transport'
+import { relayFeed } from '../../test-support/relay-feed'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 
 // POD-797: session broadcasts retain their own POD-722 coalescing behavior but never
@@ -45,6 +46,8 @@ describe('POD-797 session broadcasts never republish issue residue', () => {
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
     await reg.modules.sessions.flushBroadcasts()
+    // Saved data comes on the app's `/feed` socket (POD-7769).
+    relayFeed(reg).attach((m) => inbox.push(m))
     await vi.waitFor(() => expect(inbox.some((m) => m.type === 'feedResume')).toBe(true))
     // Clear the bootstrap traffic; from here on we watch only what our churn emits.
     inbox.length = 0

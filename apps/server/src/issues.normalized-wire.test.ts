@@ -10,6 +10,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { IssueRow, SessionStore } from './store'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { attachTestClient } from './test-support/client-transport'
+import { relayFeed } from './test-support/relay-feed'
 import { feedDelta } from './test-support/feed-delta'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -171,14 +172,10 @@ afterEach(async () => {
   for (const r of registries.splice(0)) await r.dispose()
 })
 
+/** A client app's `/feed` socket, as a Sync process serves it (POD-7769). */
 async function client(registry: SessionRegistry, caps: string[] | undefined): Promise<string> {
   const inbox: ServerMessage[] = []
-  const id = attachTestClient(registry.clientGateway, (message) => inbox.push(message))
-  await registry.clientGateway.routeClientFrame(id, {
-    type: 'hello',
-    wireVersion: CLIENT_WIRE_VERSION,
-    clientId: '',
-    viewport: { cols: 80, rows: 24, dpr: 1 },
+  const id = relayFeed(registry).attach((message) => inbox.push(message), {
     caps: ['sync.http.v1', ...(caps ?? [])],
   })
   await expect.poll(() => inbox.some((message) => message.type === 'feedResume')).toBe(true)
@@ -381,8 +378,9 @@ describe('current scoped attach paints session-free issue projections [POD-797]'
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
+    // Saved data comes on the app's `/feed` socket, not on `/client` (POD-7769).
+    relayFeed(registry).attach((message) => inbox.push(message))
     await registry.modules.sessions.flushBroadcasts()
-    // Feed admission is independent of the hello handler; observe its delivered outcome.
     await expect.poll(() => inbox.some((message) => message.type === 'feedResume')).toBe(true)
     expect(
       inbox.filter((message) => ['feedBootstrap', 'issuesChanged'].includes(message.type)),

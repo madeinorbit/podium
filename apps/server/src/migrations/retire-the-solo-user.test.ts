@@ -634,7 +634,7 @@ describe('retire-the-solo-user: every reference moves, in one transaction', () =
     const serving = new FeedServing({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
       authority: ledger.authority,
-      // No other writer here: the log tail is woken by this process's commits alone.
+      // Nothing writes after the migration here: no wake-up is needed.
       wakeUps: { subscribe: () => () => {} },
       identity: new FeedIdentityRegistry(
         {
@@ -645,7 +645,6 @@ describe('retire-the-solo-user: every reference moves, in one transaction', () =
       ),
       retention: { minAvailableSeq: () => bootRepo.minAvailableSeq() },
       subscriptions: new SubscriptionRegistry(),
-      diagnostics: () => [],
     })
     expect((await serving.identity()).feedId).toBe(held.feedId)
     expect((await serving.identity()).epoch).not.toBe(held.epoch)

@@ -17,6 +17,7 @@ import { forceFeature } from './test-support/features'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
+import { relayFeed } from './test-support/relay-feed'
 import {
   countStatements,
   quietBackgroundWork,
@@ -103,7 +104,7 @@ function readsOf(tally: StatementTally, table: string): { count: number; queries
  */
 async function settle(registry: SessionRegistry): Promise<void> {
   await quietBackgroundWork(registry)
-  registry.modules.funnel.flushDeltas()
+  await relayFeed(registry).flush()
   for (let attempt = 0; attempt < 40; attempt++) {
     const window = await countStatements(
       registry.sessionStore,

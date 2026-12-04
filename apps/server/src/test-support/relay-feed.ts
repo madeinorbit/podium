@@ -14,6 +14,8 @@
 import type { UserId, UserRole } from '@podium/model'
 import { firstAdminMemberId } from '@podium/model'
 import {
+  CAP_METADATA_DELTA,
+  CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
   type FeedCursorField,
   type ServerMessage,
@@ -37,6 +39,8 @@ export interface RelayFeed {
       readonly userRole?: UserRole
       readonly cursor?: FeedCursorField
       readonly wireVersion?: number
+      /** The `hello` capabilities, as the Sync process reads them; a client app's by default. */
+      readonly caps?: readonly string[]
       readonly terminate?: () => void
     },
   ): string
@@ -73,6 +77,7 @@ export function relayFeed(registry: SessionRegistry): RelayFeed {
     attach(send, options = {}) {
       minted += 1
       const id = `feed-${minted}`
+      const caps = options.caps ?? [CAP_METADATA_DELTA, CAP_SYNC_HTTP_V1]
       const principal = userClientPrincipal(
         id,
         options.userId ?? firstAdminMemberId(),
@@ -82,8 +87,8 @@ export function relayFeed(registry: SessionRegistry): RelayFeed {
         {
           id,
           wireVersion: options.wireVersion ?? CLIENT_WIRE_VERSION,
-          acceptsDelta: true,
-          syncHttp: true,
+          acceptsDelta: caps.includes(CAP_METADATA_DELTA),
+          syncHttp: caps.includes(CAP_SYNC_HTTP_V1),
           send,
           ...(options.terminate ? { terminate: options.terminate } : {}),
         },

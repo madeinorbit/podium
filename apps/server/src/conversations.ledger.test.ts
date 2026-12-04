@@ -7,15 +7,14 @@ import {
   firstAdminMemberId,
 } from '@podium/model'
 import type { MetadataChange, ServerMessage } from '@podium/protocol'
-import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { CHANGE_LOG_OBSERVER, Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MemoryReaderView } from './modules/memory/service'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
-import { attachTestClient } from './test-support/client-transport'
 import { feedDelta } from './test-support/feed-delta'
+import { relayFeed } from './test-support/relay-feed'
 import { openTestStore } from './test-support/open-test-store'
 import { logStoreRecords } from './test-support/record-writer'
 import { seedRows } from './test-support/seed-rows'
@@ -107,16 +106,8 @@ describe('conversation writes on the write-seam Ledger (#257)', () => {
     caps: string[] = [],
   ): Promise<{ inbox: ServerMessage[] }> {
     const inbox: ServerMessage[] = []
-    const id = attachTestClient(registry.clientGateway, (msg) => inbox.push(msg))
-    await registry.clientGateway.routeClientFrame(id, {
-      type: 'hello',
-      // Every hello must carry sync.http.v1 (the mux refuses one without it);
-      // a spread `caps` used to REPLACE it, so a delta client never got feedResume.
-      caps: ['sync.http.v1', ...caps],
-      wireVersion: CLIENT_WIRE_VERSION,
-      clientId: '',
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-    })
+    // The client app's `/feed` socket, as a Sync process serves it (POD-7769).
+    relayFeed(registry).attach((msg) => inbox.push(msg), { caps: ['sync.http.v1', ...caps] })
     await expect.poll(() => inbox.some((message) => message.type === 'feedResume')).toBe(true)
     return { inbox }
   }

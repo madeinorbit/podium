@@ -1,5 +1,6 @@
 import type { CommandPrincipal } from '../../command-principal'
 import { attachTestClient } from '../../test-support/client-transport'
+import { relayFeed } from '../../test-support/relay-feed'
 import { clientSessionViews } from '../../test-support/session-views'
 /**
  * SessionService ORACLE support (POD-392, the decomposition oracle for
@@ -336,6 +337,8 @@ export async function makeOracle(
     clientId: '',
     viewport: { cols: 80, rows: 24, dpr: 1 },
   })
+  // The same app's `/feed` socket: saved data reaches `client` there (POD-7769).
+  relayFeed(reg).attach((msg) => client.push(msg))
   const repos = new RepoRegistry(reg, reg.sessionStore)
   const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that

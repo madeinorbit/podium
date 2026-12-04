@@ -443,7 +443,7 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'watchWakeUps') {
     stopWatching?.()
-    stopWatching = subscribe(store.workspaceId, () =>
+    stopWatching = wakeUps.subscribe(store.workspaceId, () =>
       process.send?.({ type: 'wakeUp', workspaceId: store.workspaceId } satisfies CoreTestReply),
     )
     process.send?.({ type: 'watchingWakeUps', id: command.id } satisfies CoreTestReply)

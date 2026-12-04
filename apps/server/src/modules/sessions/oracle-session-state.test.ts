@@ -1,4 +1,5 @@
 import { attachTestClient } from '../../test-support/client-transport'
+import { relayFeed } from '../../test-support/relay-feed'
 /**
  * ORACLE — session-state session writes (POD-379 for POD-312 / POD-380).
  *
@@ -320,6 +321,8 @@ describe('oracle: read state', () => {
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
     })
+    // The second device's `/feed` socket: saved data comes there (POD-7769).
+    relayFeed(o.reg).attach((m) => second.push(m))
 
     await o.call.sessions.markRead({ sessionId })
 
@@ -682,9 +685,8 @@ describe('oracle: denied frames never restore a parked session', () => {
       expect(acquire).not.toHaveBeenCalled()
       expect(replay).not.toHaveBeenCalled()
       expect(o.reg.modules.sessions.sessions.has(sessionId)).toBe(false)
-      // HTTP feed negotiation can finish after hello; its cursor carries no
-      // session content and is independent of the session-frame queue.
-      expect(member.frames.filter((m) => m.type !== 'feedResume')).toEqual([
+      // `/client` carries no saved data (POD-7769): the echo is the only frame.
+      expect(member.frames).toEqual([
         { type: 'terminalOutcome', sessionId, outcome: 'unauthorized' },
       ])
     } finally {

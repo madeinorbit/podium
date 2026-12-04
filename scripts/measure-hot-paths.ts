@@ -116,6 +116,7 @@ import type { ServerMessage } from '@podium/protocol'
 import type { SessionRegistry } from '../apps/server/src/relay'
 import type { SessionStore } from '../apps/server/src/store'
 import type { StatementProbeHolder } from '../apps/server/src/store/executor'
+import type { RelayFeed } from '../apps/server/src/test-support/relay-feed'
 
 /**
  * `@podium/model`, resolved as the server resolves it: from `scripts/` the workspace
@@ -233,6 +234,8 @@ interface Fixture {
   issueIds: IssueId[]
   bound: { sessionId: SessionId; cwd: string; machineId: string }[]
   inbox: ServerMessage[]
+  /** The saved-data socket edge a Sync process serves, over this registry's log (POD-7769). */
+  feed: RelayFeed
   /** Empties the inbox and returns what was in it. */
   drain(): ServerMessage[]
 }
@@ -330,6 +333,7 @@ async function buildFixture(): Promise<Fixture> {
   // into the window is how a bench reports its own construction as hot-path cost.
   registry.modules.sessions.flushBroadcasts()
   const inbox: ServerMessage[] = []
+  const { relayFeed } = await import('../apps/server/src/test-support/relay-feed')
   return {
     registry,
     store,
@@ -337,38 +341,26 @@ async function buildFixture(): Promise<Fixture> {
     issueIds,
     bound,
     inbox,
+    feed: relayFeed(registry),
     drain: () => inbox.splice(0, inbox.length),
   }
 }
 
-/** Attach one client and speak `hello`, which is what makes the server serve a
- *  world. Returns its peer id. */
+/** Attach one client app's `/feed` socket, which is what makes the server serve a
+ *  world (saved data is not on `/client` since POD-7769). Returns its peer id. */
 function attachClient(fixture: Fixture, sink: (message: ServerMessage) => void): string {
-  const clientId = fixture.registry.clientGateway.attachClient({
-    send: sink,
-    // The fixture's issues and sessions are the admin's. A connection for any
-    // OTHER principal is scoped out of every change and receives frames carrying
-    // no rows — which reads as a beautifully low number and measures nothing.
-    userId: fixture.ownerUserId,
-    userRole: 'admin',
-  })
-  fixture.registry.clientGateway.routeClientFrame(clientId, {
-    type: 'hello',
-    wireVersion: 2,
-    clientId: '',
-    viewport: { cols: 80, rows: 24, dpr: 1 },
-    caps: ['metadataDelta'],
-  })
-  return clientId
+  // The fixture's issues and sessions are the admin's. A connection for any
+  // OTHER principal is scoped out of every change and receives frames carrying
+  // no rows — which reads as a beautifully low number and measures nothing.
+  return fixture.feed.attach(sink, { userId: fixture.ownerUserId, userRole: 'admin' })
 }
 
-/** Let the microtask coalescing run exactly as it does in production, then run
- *  the deterministic flush seam so nothing is left pending in the report. */
+/** Let the microtask coalescing run exactly as it does in production, then wait until
+ *  the feed has sent every row the log holds, so nothing is left pending in the report. */
 async function settle(fixture: Fixture): Promise<void> {
   await new Promise((resolve) => setTimeout(resolve, 0))
   fixture.registry.modules.sessions.flushBroadcasts()
-  fixture.registry.modules.funnel.flushDeltas()
-  await new Promise((resolve) => setTimeout(resolve, 0))
+  await fixture.feed.flush()
 }
 
 const feedFrames = (messages: ServerMessage[], type: 'feedDelta' | 'feedBootstrap'): number =>

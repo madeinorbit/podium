@@ -13,6 +13,7 @@ import { SessionRegistry } from './relay'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
 import { attachTestClient } from './test-support/client-transport'
+import { relayFeed } from './test-support/relay-feed'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
@@ -57,6 +58,8 @@ describe('SessionRegistry metadata deltas', () => {
       viewport: { cols: 80, rows: 24, dpr: 1 },
       caps: ['sync.http.v1'],
     })
+    // Saved data comes on the app's `/feed` socket (POD-7769).
+    relayFeed(registry).attach((msg) => inbox.push(msg))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     return { inbox }
   }
@@ -72,7 +75,7 @@ describe('SessionRegistry metadata deltas', () => {
   /** Emission is coalesced at microtask level since #256 (one ordered pipe);
    *  flush deterministically before reading a delta client's inbox. */
   const flush = async (registry: SessionRegistry): Promise<void> => {
-    await registry.modules.funnel.flushDeltas()
+    await relayFeed(registry).flush()
   }
 
   it('sends canonical per-entity deltas', async () => {
@@ -309,6 +312,8 @@ describe('SessionRegistry metadata deltas', () => {
       viewport: { cols: 80, rows: 24, dpr: 1 },
       caps: ['sync.http.v1'],
     })
+    // Saved data comes on the app's `/feed` socket (POD-7769).
+    relayFeed(registry).attach((msg) => inbox.push(msg))
     await expect.poll(() => inbox.some((m) => m.type === 'feedResume')).toBe(true)
     const created = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
       repoPath: '/r',

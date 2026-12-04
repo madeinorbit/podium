@@ -1496,10 +1496,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'observable',
     why: 'subscriber delivery — POD-3260 ledger A row 3',
   },
-  'packages/sync/src/authority/ports.ts#CommittedListener.CommittedListener': {
-    kind: 'observable',
-    why: "hands this process's committed batch to its log tails, which frame it to devices (POD-7288): delivery, like ChangeSubscriber — POD-3260 ledger A row 3",
-  },
 
   /* --- the two choke points POD-3260 already fixed ------------------------ */
   /*

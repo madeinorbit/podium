@@ -28,6 +28,7 @@ import {
 } from '../../../../packages/harness/src/driver/testing/index.js'
 import { SessionRegistry } from '../relay'
 import { attachTestClient } from '../test-support/client-transport'
+import { relayFeed } from '../test-support/relay-feed'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
@@ -82,6 +83,10 @@ async function fixture() {
     wireVersion: CLIENT_WIRE_VERSION,
     clientId: '',
     viewport: { cols: 80, rows: 24, dpr: 1 },
+  })
+  // Saved data comes on the app's `/feed` socket (POD-7769).
+  relayFeed(registry).attach((frame) => {
+    clients.push(frame)
   })
   await vi.waitFor(() => expect(clients.some((frame) => frame.type === 'feedResume')).toBe(true))
 

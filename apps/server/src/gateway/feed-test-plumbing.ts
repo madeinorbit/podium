@@ -14,9 +14,9 @@ import { StoreModelLedger as Ledger } from '../test-support/model-ledger'
  * across a restart needs one it can predict.
  */
 
-import type { ConversationDiagnosticWire, UserId, UserRole } from '@podium/model'
+import type { UserId, UserRole } from '@podium/model'
 import { firstAdminMemberId } from '@podium/model'
-import { type SubscriberId, SubscriptionRegistry } from '@podium/protocol'
+import { SubscriptionRegistry } from '@podium/protocol'
 import {
   type Authority,
   type FeedIdentity,
@@ -43,8 +43,8 @@ export interface FeedTestPlumbing {
 
 export async function feedTestPlumbing(
   opts: {
-    diagnostics?: () => ConversationDiagnosticWire[]
-    onVisibilityChanged?: (subscriberIds: readonly SubscriberId[]) => void
+    /** Awaited before a delivery that moves someone's access leaves (`beforeAccessMove`). */
+    beforeAccessMove?: () => void | Promise<void>
     /** Override for tests whose visibility state is held outside SessionStore. */
     authorizationRevision?: () => number
     /**
@@ -124,8 +124,7 @@ export async function feedTestPlumbing(
     },
     accessMoves: store.sync,
     subscriptions,
-    ...(opts.onVisibilityChanged ? { onVisibilityChanged: opts.onVisibilityChanged } : {}),
-    diagnostics: opts.diagnostics ?? (() => []),
+    ...(opts.beforeAccessMove ? { beforeAccessMove: opts.beforeAccessMove } : {}),
   })
   // As `relay.ts` boots: replay what no delivery pass recorded before serving.
   await ledger.authority.catchUpAccessMoves()
