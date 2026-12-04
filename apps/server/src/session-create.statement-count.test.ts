@@ -17,6 +17,7 @@
  * window at every size: both sizes then pay the same one eviction.
  */
 import { asMachineId, firstAdminMemberId, type IssueId, type UserId } from '@podium/model'
+import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
@@ -28,13 +29,14 @@ import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
+import type { RootStoreExecutor } from './store/executor/executor'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
-import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
+import { expectConstantRoundTrips } from './test-support/round-trip-count'
+import { completeRun, nextRunCommand } from './test-support/session-run'
 import {
-  countStatements,
   expectArmed,
   expectConstantStatements,
   measureAtSizes,
@@ -50,13 +52,19 @@ interface Fixture {
   others: string[]
   superagent: SuperagentService
   call: ReturnType<typeof appRouter.createCaller>
+  frames: ControlMessage[]
+  finishParkingRefreshes(): Promise<void>
 }
 
 async function settle(reg: SessionRegistry): Promise<void> {
-  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+  await reg.changeLedger.authority.settled()
+  await reg.machineNudges.settled()
+  await reg.machineCommands.settled()
+  await reg.changeLedger.authority.settled()
   await reg.modules.sessions.flushBroadcasts()
-  await new Promise((resolve) => setTimeout(resolve, 20))
-  for (let i = 0; i < 20; i++) await new Promise((resolve) => setImmediate(resolve))
+  await reg.changeLedger.authority.settled()
+  // POD-7681: finish retained setting notifications, including their machine-routing read.
+  await reg.sessionStore.database.effectsSettled()
 }
 
 /** `size` running sessions, `size` issues and `size` other machines (offline). */
@@ -80,7 +88,28 @@ function answeringRepoScans(reg: SessionRegistry): ControlSend {
 async function fixture(size: number): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  await attachHostDaemon(reg, answeringRepoScans(reg), { repos: ['/repo'] })
+  // POD-7681: root-level parking triggers are not retained database effects; await their real work.
+  const parkingRefreshes = new Set<Promise<void>>()
+  const refresh = reg.parkingFacts.refresh.bind(reg.parkingFacts)
+  vi.spyOn(reg.parkingFacts, 'refresh').mockImplementation((ids) => {
+    const pending = refresh(ids).finally(() => parkingRefreshes.delete(pending))
+    parkingRefreshes.add(pending)
+    return pending
+  })
+  const finishParkingRefreshes = async () => {
+    while (parkingRefreshes.size > 0) await Promise.all(parkingRefreshes)
+  }
+  const frames: ControlMessage[] = []
+  const answerScans = answeringRepoScans(reg)
+  // POD-7758: create includes the run's hand-over; its later start-material request is daemon work.
+  await attachHostDaemon(
+    reg,
+    (message) => {
+      frames.push(message)
+      answerScans(message)
+    },
+    { repos: ['/repo'], runSessionRuns: false },
+  )
   await quietBackgroundWork(reg)
   const owner = firstAdminMemberId()
   for (let i = 0; i < size; i++) {
@@ -111,14 +140,10 @@ async function fixture(size: number): Promise<Fixture> {
       cwd,
       issueId: issue.id,
     })
-    await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
-      type: 'bind',
-      sessionId,
-      cmd: 'codex',
-      cwd,
-      agentKind: 'codex',
-      geometry: { cols: 80, rows: 24 },
-    } as never)
+    // Finish setup's start material, bind and command result before measuring another create.
+    await reg.machineNudges.settled()
+    await reg.machineCommands.settled()
+    await completeRun(reg, store.hostMachine!.id, frames, await nextRunCommand(frames, sessionId))
     others.push(sessionId)
   }
   // Fill the issue-event feed window (see the header) with stage changes of
@@ -139,7 +164,20 @@ async function fixture(size: number): Promise<Fixture> {
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })
   await settle(reg)
-  return { store, reg, owner, issueId: issueId!, others, superagent, call }
+  await finishParkingRefreshes()
+  // The driver probe counts completions, including reads setup already issued.
+  await (store.database as unknown as { executor: RootStoreExecutor }).executor.scheduler.settled()
+  return {
+    store,
+    reg,
+    owner,
+    issueId: issueId!,
+    others,
+    superagent,
+    call,
+    frames,
+    finishParkingRefreshes,
+  }
 }
 
 const pin = (
@@ -151,7 +189,10 @@ const pin = (
   target: (f) => f.store,
   run: async (f) => {
     const created = await run(f)
+    // POD-7758: await actual hand-over, without adding SQL polling to the measured window.
+    await nextRunCommand(f.frames, created.sessionId)
     await settle(f.reg)
+    await f.finishParkingRefreshes()
     return created
   },
   check: async (result, f) => {
@@ -291,7 +332,8 @@ const plantPerSession = (f: Fixture): (() => void) => {
   return () => spy.mockRestore()
 }
 
-describe('session create: pinned statement counts at 5 and 200', () => {
+// POD-7758: the 200-row setup completes each first-start command, including its material and result.
+describe('session create: pinned statement counts at 5 and 200', { timeout: 90_000 }, () => {
   const draft = pin(
     'createSession (draft, no issue)',
     async (f) =>
@@ -336,7 +378,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674's final worktree.free cancellation check: 41 -> 46.
     // POD-7843: the saved-session mail re-check runs as a local refresh outside this operation: 46 -> 44.
     // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 44 -> 48.
-    const counts = await expectConstantStatements(draft, 48)
+    // POD-7758: first-start command creation, ownership recheck and hand-over replace direct spawn; start material is separate: 48 -> 67.
+    const counts = await expectConstantStatements(draft, 67)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
       expect(
@@ -344,18 +387,18 @@ describe('session create: pinned statement counts at 5 and 200', () => {
           .filter(([key]) => /from "native_login_opt_ins"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
       ).toBe(1)
-      // Four existing settings/model-catalog reads, plus the two live feature checks.
+      // POD-7758: four settings/model-catalog reads remain; the two instruction feature checks move to start material.
       expect(
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
-      ).toBe(6)
+      ).toBe(4)
     }
   })
 
   it('in-process pin is armed', async () => {
-    // POD-7843: match the draft footprint after its mail re-check moved to the local refresh.
-    await expectArmed(draft, 44, plantPerSession)
+    // POD-7758/POD-7759: match the draft's first-start command and completed hand-over.
+    await expectArmed(draft, 67, plantPerSession)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the driver calls that
@@ -369,8 +412,9 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674 worktree.free: 49 -> 56, including the parking-facts transaction.
     // POD-7843: the saved-session mail re-check's two reads run in the local refresh: 56 -> 54.
     // POD-7759: the same session write-turn pass adds six round trips: 54 -> 60.
-    await expectConstantRoundTrips(draft, 60)
-  }, 60_000)
+    // POD-7758: include command creation and completed hand-over, excluding the daemon's start-material request: 60 -> 85.
+    await expectConstantRoundTrips(draft, 85)
+  }, 90_000)
 
   it('in process, a session on an issue', async () => {
     await expectConstantStatements(
@@ -390,7 +434,8 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // POD-7681 also reads the attached issue's closed state; POD-7757 and POD-7674 apply as for a draft: 46 -> 52.
       // POD-7843: the issue-bound session's mail re-check moves to the local refresh: 52 -> 51.
       // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 51 -> 55.
-      55,
+      // POD-7758: command creation and completed hand-over replace direct spawn; start material is separate: 55 -> 72.
+      72,
     )
   })
 
@@ -399,18 +444,6 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       'tRPC sessions.create',
       async (f) => await f.call.sessions.create({ agentKind: 'codex', cwd: '/repo/new' }),
     ),
-    count: async (f, run) => {
-      const counted = await countStatements(f.store, run)
-      // POD-6809: the independent activity timer can fire during setup or creation; its indexed scan is not create work.
-      const byQuery = new Map(
-        [...counted.byQuery].filter(([key]) => !/idx_sessions_pending_activity/.test(key)),
-      )
-      return {
-        result: counted.result,
-        statements: [...byQuery.values()].reduce((sum, count) => sum + count, 0),
-        byQuery,
-      }
-    },
   }
 
   // SQLite only (POD-6994): on Postgres the feed publications that follow the create's seven
@@ -464,12 +497,13 @@ describe('session create: pinned statement counts at 5 and 200', () => {
     // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674 worktree.free add fixed create work: 104 -> 110.
     // POD-7843: the saved-session mail re-check runs outside the counted create: 110 -> 108.
     // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 108 -> 112.
-    await expectConstantStatements(trpc, 112)
+    // POD-7758: first-start command creation and completed hand-over replace direct spawn; start material is separate: 112 -> 129.
+    await expectConstantStatements(trpc, 129)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
-    // POD-7843: match the tRPC footprint after its mail re-check moved to the local refresh.
-    await expectArmed(trpc, 108, plantPerSession)
+    // POD-7758/POD-7759: match the tRPC create's first-start command and completed hand-over.
+    await expectArmed(trpc, 129, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -480,8 +514,9 @@ describe('session create: pinned statement counts at 5 and 200', () => {
       // POD-7681 parking facts, POD-7757 bound-lease facts and POD-7674 worktree.free: 142 -> 150, including the parking-facts transaction.
       // POD-7843: the saved-session mail re-check's two reads run in the local refresh: 150 -> 148.
       // POD-7759: the same session write-turn pass adds six round trips: 148 -> 154.
+      // POD-7758: include command creation and completed hand-over, excluding the daemon's start-material request: 154 -> 177.
       // POD-7678: no activity publication runs on a timer, so the window ignores nothing.
-      await expectConstantRoundTrips(trpc, 154)
+      await expectConstantRoundTrips(trpc, 177)
     },
     60_000,
   )
