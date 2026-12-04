@@ -49,6 +49,13 @@ function recordSockets(page: Page): string[] {
   return paths
 }
 
+/** Put away a release offer that would cover the screenshot. */
+async function clearOffers(page: Page): Promise<void> {
+  const offer = page.getByRole('dialog', { name: 'Podium update', exact: true })
+  if (await offer.isVisible())
+    await offer.getByRole('button', { name: 'Later', exact: true }).click()
+}
+
 async function repoPath(request: APIRequestContext): Promise<string> {
   const repos = await rpc<string[]>(request, 'repos.list')
   const path = repos.find((repo) => repo.includes('zz-podium-e2e-repo-')) ?? repos[0]
@@ -116,6 +123,7 @@ test('web: both sockets; the Sync child is killed while 20 tasks are written, an
   await expect(backlog.getByText(`${run} first`, { exact: true })).toBeVisible({
     timeout: 30_000,
   })
+  await clearOffers(page)
   await page.screenshot({ path: resolve(artifacts, 'web-before-kill.png') })
 
   // The Sync child dies; the main process restarts it. Twenty tasks are written meanwhile.
@@ -149,6 +157,7 @@ test('web: both sockets; the Sync child is killed while 20 tasks are written, an
   // The app came back on both sockets: one more `/feed` dial at least.
   expect(sockets.filter((path) => path === '/feed').length).toBeGreaterThan(1)
   await backlog.getByText(`${run} #20`, { exact: true }).scrollIntoViewIfNeeded()
+  await clearOffers(page)
   await page.screenshot({ path: resolve(artifacts, 'web-after-restart.png') })
 })
 
@@ -169,6 +178,7 @@ test('phone: both sockets, and a change shows live', async ({ page, isMobile, br
   await expect(page.getByText(run, { exact: true }).first()).toBeVisible({ timeout: 60_000 })
   await expect.poll(() => sockets.includes('/feed'), { timeout: 30_000 }).toBe(true)
   expect(sockets).toContain('/client')
+  await clearOffers(page)
   await page.screenshot({ path: resolve(artifacts, 'phone-before-change.png') })
 
   await rpc(page.request, 'issues.update', {
@@ -178,5 +188,6 @@ test('phone: both sockets, and a change shows live', async ({ page, isMobile, br
   await expect(
     page.getByText(`${run}, renamed while the phone watched`, { exact: true }).first(),
   ).toBeVisible({ timeout: 30_000 })
+  await clearOffers(page)
   await page.screenshot({ path: resolve(artifacts, 'phone-live-change.png') })
 })
