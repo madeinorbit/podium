@@ -980,26 +980,59 @@ export class MessageDeliveryService {
     from: MessageSender,
     input: MessageSendInput,
   ): Promise<MessageSendResult> {
-    const id = input.messageId
-    if (id === undefined) return await this.sendUnder(writer, `msg_${randomUUID()}`, from, input)
-    // ONE ATTEMPT AT A TIME PER ID. The repeat of a send still running would
-    // otherwise find the row stored but not yet handed on, and hand it on a
-    // second time beside the first.
-    const before = this.sending.get(id)
+    return await this.withMessageId(
+      input.messageId,
+      async (id) => await this.sendUnder(writer, id, from, input),
+    )
+  }
+
+  /** Save a notice in its cause's transaction; terminal checks and delivery wait for commit. */
+  async sendInTransaction(
+    writer: MessageWriter,
+    from: MessageSender,
+    input: Omit<MessageSendInput, 'terminalInUnit'>,
+  ): Promise<MessageSendResult> {
+    if (!spanOpen()) throw new Error('transactional message send requires an open write span')
+    return await this.withMessageId(input.messageId, async (id) => {
+      const saved = await this.saveUnder(writer, id, from, input)
+      if (saved.repeated) {
+        await this.verifyRepeat(saved.message, from, input)
+        return {
+          message: saved.message,
+          ...(saved.message.deliveryStatus === 'stored' && saved.message.deliveredTo === null
+            ? this.deliverAfterCommit(saved.message)
+            : await this.standingOf(saved.message)),
+        }
+      }
+      return {
+        message: (await this.deps.messages.getMessage(id)) ?? saved.message,
+        ...this.deliverAfterCommit(saved.message),
+        legacy: saved.legacy,
+      }
+    })
+  }
+
+  private async withMessageId(
+    messageId: string | undefined,
+    perform: (id: string) => Promise<MessageSendResult>,
+  ): Promise<MessageSendResult> {
+    if (messageId === undefined) return await perform(`msg_${randomUUID()}`)
+    // ONE ATTEMPT AT A TIME PER ID, shared by both entry points.
+    const before = this.sending.get(messageId)
     const attempt = (async () => {
       await before?.catch(() => undefined)
-      return await this.sendUnder(writer, id, from, input)
+      return await perform(messageId)
     })()
-    this.sending.set(id, attempt)
+    this.sending.set(messageId, attempt)
     try {
       return await attempt
     } finally {
-      if (this.sending.get(id) === attempt) this.sending.delete(id)
+      if (this.sending.get(messageId) === attempt) this.sending.delete(messageId)
     }
   }
 
   /**
-   * Store a message under `id` ONCE, and answer.
+   * Store a message under `id` ONCE, for either delivery boundary.
    *
    * THE ROW IS THE DUPLICATE CHECK (POD-4763; POD-4720 §4 rule 2). A sender
    * repeats an attempt it never heard back from under the same id; the insert
@@ -1009,14 +1042,18 @@ export class MessageDeliveryService {
    * store and the answer leaves nothing half done: the retry finds the row and
    * finishes the send the first attempt started.
    */
-  private async sendUnder(
+  private async saveUnder(
     writer: MessageWriter,
     id: string,
     from: MessageSender,
     input: MessageSendInput,
-  ): Promise<MessageSendResult> {
+  ): Promise<{
+    message: MessageRow
+    legacy?: MessageSendResult['legacy']
+    repeated: boolean
+  }> {
     const already = await this.deps.messages.getMessage(id)
-    if (already) return await this.answerRepeat(writer, already, from, input)
+    if (already) return { message: already, repeated: true }
     const issues = this.deps.issues
     // Resolve an issue recipient ref (#N / seq / id) to the canonical id up
     // front so the stored to_id is stable.
@@ -1179,7 +1216,7 @@ export class MessageDeliveryService {
       // insert. It is the same case as a repeat, answered the same way.
       const existing = await this.deps.messages.getMessage(id)
       if (!existing) throw new Error(`message ${id} was neither stored nor found`)
-      return await this.answerRepeat(writer, existing, from, input)
+      return { message: existing, repeated: true }
     }
     if (stampsAck && original) {
       await this.emitTransition({ ...original, ackedBy: id }, 'message.acked')
@@ -1205,24 +1242,21 @@ export class MessageDeliveryService {
 
     const legacy = await this.mirrorToIssueMailbox(message, from)
 
-    // Inside a unit of work the hand-on waits for the commit [POD-6349].
-    if (spanOpen()) {
-      // An address that can never be delivered to is answered now, in the
-      // write, as a send outside one answered it (POD-6525): the reply is the
-      // dead letter, and there is no attempt and no notice.
-      const terminal = input.terminalInUnit
-        ? await this.terminalOutcome(writer, message)
-        : undefined
-      return {
-        message: (await this.deps.messages.getMessage(id)) ?? message,
-        ...(terminal ?? this.deliverAfterCommit(message)),
-        legacy,
-      }
-    }
+    return { message, legacy, repeated: false }
+  }
+
+  private async sendUnder(
+    writer: MessageWriter,
+    id: string,
+    from: MessageSender,
+    input: MessageSendInput,
+  ): Promise<MessageSendResult> {
+    const saved = await this.saveUnder(writer, id, from, input)
+    if (saved.repeated) return await this.answerRepeat(writer, saved.message, from, input)
+    const { message, legacy } = saved
+    // Preserve the existing send boundary: inline outside a span, deferred inside it.
+    if (spanOpen()) return await this.finishInTransaction(writer, message, input, legacy)
     const outcome = await this.attemptDelivery(writer, message)
-    // A pushed row may already be in the SessionInbox FIFO with an exact
-    // driver-facing position. Fill the common result boundary from a live read;
-    // never freeze the enqueue ordinal into the message row.
     const position =
       outcome.position ?? (outcome.queued ? await this.queuePositionForMessage(message) : undefined)
     await this.scheduleQueuedWakeRetry(message)
@@ -1230,6 +1264,21 @@ export class MessageDeliveryService {
       message: (await this.deps.messages.getMessage(id)) ?? message,
       ...outcome,
       ...(position !== undefined ? { position } : {}),
+      legacy,
+    }
+  }
+
+  /** The existing send's in-unit result, including its optional terminal checks. */
+  private async finishInTransaction(
+    writer: MessageWriter,
+    message: MessageRow,
+    input: MessageSendInput,
+    legacy: MessageSendResult['legacy'],
+  ): Promise<MessageSendResult> {
+    const terminal = input.terminalInUnit ? await this.terminalOutcome(writer, message) : undefined
+    return {
+      message: (await this.deps.messages.getMessage(message.id)) ?? message,
+      ...(terminal ?? this.deliverAfterCommit(message)),
       legacy,
     }
   }
@@ -1303,19 +1352,7 @@ export class MessageDeliveryService {
     from: MessageSender,
     input: MessageSendInput,
   ): Promise<MessageSendResult> {
-    const toId =
-      input.to.kind === 'issue'
-        ? await this.deps.issues.reports.resolveRef(input.to.id ?? '')
-        : input.to.kind === 'session'
-          ? (input.to.id ?? null)
-          : null
-    const sameAddress = stored.toKind === input.to.kind && stored.toId === toId
-    if (!sameAddress || stored.body !== input.body || !(await this.sameSenderAs(from, stored))) {
-      throw new MailRefusal(
-        'conflict',
-        `message id ${stored.id} is already used by a different message`,
-      )
-    }
+    await this.verifyRepeat(stored, from, input)
     if (stored.deliveryStatus === 'stored' && stored.deliveredTo === null) {
       if (spanOpen()) return { message: stored, ...this.deliverAfterCommit(stored) }
       const outcome = await this.attemptDelivery(writer, stored)
@@ -1330,6 +1367,26 @@ export class MessageDeliveryService {
       }
     }
     return { message: stored, ...(await this.standingOf(stored)) }
+  }
+
+  private async verifyRepeat(
+    stored: MessageRow,
+    from: MessageSender,
+    input: MessageSendInput,
+  ): Promise<void> {
+    const toId =
+      input.to.kind === 'issue'
+        ? await this.deps.issues.reports.resolveRef(input.to.id ?? '')
+        : input.to.kind === 'session'
+          ? (input.to.id ?? null)
+          : null
+    const sameAddress = stored.toKind === input.to.kind && stored.toId === toId
+    if (!sameAddress || stored.body !== input.body || !(await this.sameSenderAs(from, stored))) {
+      throw new MailRefusal(
+        'conflict',
+        `message id ${stored.id} is already used by a different message`,
+      )
+    }
   }
 
   /**

@@ -3,6 +3,7 @@ import { AUTO_CONTINUE_SENDER } from '@podium/commands'
 import { actorSystem, asThreadId, type IssueId, type SessionId } from '@podium/model'
 import { autoContinueMessageId } from './message-ids'
 import type { MessageDeliveryService } from './modules/messages/service'
+import type { MessageSendInput } from './modules/messages/types'
 import type { MessageWriter } from './modules/messages/writer'
 import type { MessageRow, SessionStore } from './store'
 
@@ -28,17 +29,36 @@ export function systemIssueNotice(
     const r = await messages.send(
       writer,
       { kind: 'system', name: job },
-      {
-        to: { kind: 'issue', id: issueId },
-        kind: 'notification',
-        // next-turn: the notice's words are the point, typed in full at the
-        // next turn boundary.
-        urgency: 'next-turn',
-        lifecycle: 'wait',
-        body,
-      },
+      issueNoticeInput(issueId, body),
     )
     return r.message.id
+  }
+}
+
+/** A cause's transaction saves its notice; delivery cannot run before that transaction commits. */
+export function systemIssueNoticeInTransaction(
+  messages: Pick<MessageDeliveryService, 'sendInTransaction'>,
+  writer: MessageWriter,
+  job: string,
+): (issueId: IssueId, body: string) => Promise<string> {
+  return async (issueId, body) => {
+    const r = await messages.sendInTransaction(
+      writer,
+      { kind: 'system', name: job },
+      issueNoticeInput(issueId, body),
+    )
+    return r.message.id
+  }
+}
+
+function issueNoticeInput(issueId: IssueId, body: string): MessageSendInput {
+  return {
+    to: { kind: 'issue', id: issueId },
+    kind: 'notification',
+    // The notice's words reach the receiver in full at its next turn boundary.
+    urgency: 'next-turn',
+    lifecycle: 'wait',
+    body,
   }
 }
 

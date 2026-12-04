@@ -348,7 +348,11 @@ import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
 import { readKindTokens } from './sync/kind-tokens'
 import type { SyncDeltaPorts } from './sync/route-support'
-import { autoContinueSender, systemIssueNotice } from './system-notices'
+import {
+  autoContinueSender,
+  systemIssueNotice,
+  systemIssueNoticeInTransaction,
+} from './system-notices'
 import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
@@ -3640,7 +3644,7 @@ export class SessionRegistry {
             async () =>
               await asSystemWrite(
                 async () =>
-                  await systemIssueNotice(
+                  await systemIssueNoticeInTransaction(
                     messagesSvc,
                     writes.system('messages.server'),
                     from,
@@ -3695,7 +3699,7 @@ export class SessionRegistry {
       for (const notice of reassignmentNotices(facts, (id) => names.get(id) ?? id)) {
         try {
           await this.store.transact(
-            async () => await messagesSvc.send(writer, notice.sender, notice.input),
+            async () => await messagesSvc.sendInTransaction(writer, notice.sender, notice.input),
           )
         } catch (err) {
           log.warn('reassignment notice not delivered', {
@@ -4277,7 +4281,11 @@ export class SessionRegistry {
       notifyIssue: async (issueId, body, writer = writes.system('messages.server')) => {
         await this.store.transact(
           async () =>
-            await systemIssueNotice(messagesSvc, writer, 'approval-broker')(issueId, body),
+            await systemIssueNoticeInTransaction(
+              messagesSvc,
+              writer,
+              'approval-broker',
+            )(issueId, body),
         )
       },
       executeServerOp: async (op, sessionId) => {

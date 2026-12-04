@@ -324,6 +324,72 @@ describe('a message with context, to an ordinary session', () => {
 })
 
 describe('when the providers run', () => {
+  it('a transaction-only notice delivers after commit and never after rollback', async () => {
+    const store = await openTestStore(':memory:')
+    const inWrite: boolean[] = []
+    const { svc, queued } = serverOn(
+      store,
+      [session()],
+      [
+        {
+          source: 'test:transaction-notice',
+          prepare: async () => {
+            inWrite.push(spanOpen())
+            return { content: 'committed notice context' }
+          },
+        },
+      ],
+    )
+    const sendNotice = (messageId: string) =>
+      svc.sendInTransaction(
+        w,
+        { kind: 'system', name: 'test-notice' },
+        {
+          to: { kind: 'session', id: S1 },
+          kind: 'notification',
+          urgency: 'next-turn',
+          messageId,
+          body: 'notice from its cause',
+        },
+      )
+    try {
+      await expect(sendNotice(ID)).rejects.toThrow('requires an open write span')
+      const rolledBackId = `${ID}:rollback`
+      await expect(
+        store.transact(async () => {
+          expect((await sendNotice(rolledBackId)).message.deliveryStatus).toBe('stored')
+          expect(inWrite).toEqual([])
+          expect(queued).toEqual([])
+          throw new Error('roll back the cause')
+        }),
+      ).rejects.toThrow('roll back the cause')
+      await store.database.effectsSettled()
+      expect(await store.messages.getMessage(rolledBackId)).toBeNull()
+      expect(queued).toEqual([])
+
+      await store.transact(async () => {
+        const result = await sendNotice(ID)
+        expect(result).toMatchObject({
+          disposition: 'queued',
+          message: { deliveryStatus: 'stored' },
+        })
+        expect(inWrite).toEqual([])
+        expect(queued).toEqual([])
+      })
+      await vi.waitFor(() => expect(queued).toHaveLength(1))
+      await svc.handOnOf(ID)
+      expect(inWrite).toEqual([false])
+      expect(queued[0]?.text).toContain(typedWith('committed notice context', ''))
+      expect(queued[0]).toMatchObject({
+        sourceMessageId: ID,
+        text: expect.stringContaining('notice from its cause'),
+      })
+    } finally {
+      svc.dispose()
+      await store.close()
+    }
+  })
+
   it('a send inside a unit of work runs them after the commit, outside every write', async () => {
     const store = await openTestStore(':memory:')
     const inWrite: boolean[] = []
