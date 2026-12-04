@@ -694,7 +694,7 @@ describe('a machine-link runner serves one workspace (POD-7886)', () => {
     await a.close()
   })
 
-  const flagged = (workspace: string, key: string, dueAt = 0) =>
+  const flagged = (workspace: ScheduleJobRow['workspace'], key: string, dueAt = 0) =>
     shared.jobs.schedule({
       workspace,
       kind: 'test.flagged',
