@@ -1,20 +1,28 @@
 /**
- * A MEMBER'S LIVE TOPICS FOLLOW THEIR ACCESS (POD-6947).
+ * A MEMBER'S LIVE TOPICS FOLLOW THEIR ACCESS (POD-6947), ACROSS TWO SOCKETS (POD-7768).
  *
  * Bob holds `machine.processes` (a `machine.use` kind) for machines Alice
- * holds custody of, on a production SocketHub over the real `/client` socket,
- * with the production feed sink in front of it. Alice gives and takes `use`,
- * and a machine's custody goes. Each change reaches Bob's held key on the same
- * socket: a grant re-admits a key the server refused, and losing `use` closes
- * it `revoked`, on a machine with no checkouts and on one whose custodian is
- * gone. The server keeps no refusals: the client asks again, and the server
- * decides as it always does.
+ * holds custody of, on a production SocketHub over the real `/client` socket
+ * and a production FeedSocket over the real `/feed` socket, with the production
+ * feed sink in front of it. The server is two processes: the main one, and its
+ * Sync child that `/feed` is relayed to (POD-7767). Alice gives and takes
+ * `use`, and a machine's custody goes. A grant re-admits a key the server
+ * refused: the feed socket says the access moved, and the request socket asks
+ * again. Losing `use` closes the key `revoked` on the request socket. The
+ * server keeps no refusals: the client asks again, and the server decides as it
+ * always does.
+ *
+ * The two sockets' frames can arrive in either order. The forced-order cases
+ * hold one socket’s incoming frames until the other socket’s frame was taken,
+ * and check the same end state both ways.
  *
  * Each case uses its own machine, so the cases do not depend on their order.
  */
 
 import { FeedSink } from '@podium/client-core/replica/feed'
 import {
+  FeedSocket,
+  feedSocketUrl,
   SocketHub,
   type TopicState,
   type WebSocketLike,
@@ -30,14 +38,51 @@ const GRANTED = asMachineId('machine-granted-later')
 const TAKEN = asMachineId('machine-use-taken')
 /** Alice's custody of it ends while Bob holds `use`: his grant becomes inert. */
 const RELEASED = asMachineId('machine-custody-released')
+/** One machine per forced order (POD-7768). */
+const GRANTED_FEED_FIRST = asMachineId('machine-granted-feed-first')
+const GRANTED_CLIENT_FIRST = asMachineId('machine-granted-client-first')
+const TAKEN_FEED_FIRST = asMachineId('machine-taken-feed-first')
+const TAKEN_CLIENT_FIRST = asMachineId('machine-taken-client-first')
+const MACHINES = [
+  GRANTED,
+  TAKEN,
+  RELEASED,
+  GRANTED_FEED_FIRST,
+  GRANTED_CLIENT_FIRST,
+  TAKEN_FEED_FIRST,
+  TAKEN_CLIENT_FIRST,
+]
+
+type Path = 'client' | 'feed'
+
+/** Holds one socket’s incoming frames while a case forces an order. */
+class Gate {
+  private held: (() => void)[] | null = null
+  pass(deliver: () => void): void {
+    if (this.held) this.held.push(deliver)
+    else deliver()
+  }
+  hold(): void {
+    this.held = []
+  }
+  release(): void {
+    const held = this.held ?? []
+    this.held = null
+    for (const deliver of held) deliver()
+  }
+}
 
 let f: TwoMemberInstance
 let hub: SocketHub
-let sockets = 0
+let feedSocket: FeedSocket | undefined
+const sockets: Record<Path, number> = { client: 0, feed: 0 }
+const gates: Record<Path, Gate> = { client: new Gate(), feed: new Gate() }
+/** Access moves the feed sink announced: each is a feed frame the client took. */
+let accessMoves = 0
 
 beforeAll(async () => {
-  f = await startTwoMemberInstance()
-  for (const id of [GRANTED, TAKEN, RELEASED]) {
+  f = await startTwoMemberInstance({ syncChild: true })
+  for (const id of MACHINES) {
     await f.handle.registry.sessionStore.machines.upsertMachine({
       id,
       name: id,
@@ -59,24 +104,68 @@ beforeAll(async () => {
     observeKindTokens: () => {},
     receive: () => {},
   }
+  const sink = new FeedSink({ replica: replica as never })
+  sink.onAccessMoved(() => {
+    accessMoves += 1
+  })
+  /** The real socket, with the case's gate between the network and the client. */
+  const makeSocket = (url: string): WebSocketLike => {
+    const path: Path = new URL(url).pathname === '/feed' ? 'feed' : 'client'
+    sockets[path] += 1
+    const ws = new WebSocket(url, { headers: { cookie } })
+    const socket: WebSocketLike = {
+      get binaryType() {
+        return ws.binaryType === 'arraybuffer' ? 'arraybuffer' : 'blob'
+      },
+      set binaryType(type) {
+        if (type === 'arraybuffer') ws.binaryType = 'arraybuffer'
+      },
+      get bufferedAmount() {
+        return ws.bufferedAmount
+      },
+      send: (data) => ws.send(data),
+      close: () => ws.close(),
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+    }
+    ws.onopen = (ev) => socket.onopen?.(ev)
+    ws.onerror = (ev) => socket.onerror?.(ev)
+    ws.onclose = (ev) => {
+      frames.push(`${path} close ${ev.code} ${ev.reason}`)
+      socket.onclose?.(ev)
+    }
+    ws.onmessage = (ev) => {
+      frames.push(`${path} ${String(ev.data).slice(0, 160)}`)
+      gates[path].pass(() => socket.onmessage?.({ data: ev.data }))
+    }
+    return socket
+  }
+  const url = `${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}`
   hub = new SocketHub({
-    url: `${f.origin.replace(/^http/, 'ws')}/client?v=${CLIENT_WIRE_VERSION}`,
-    feed: new FeedSink({ replica: replica as never }),
-    makeSocket: (url) => {
-      sockets += 1
-      const ws = new WebSocket(url, { headers: { cookie } })
-      ws.on('message', (data) => frames.push(String(data).slice(0, 160)))
-      ws.on('close', (code, reason) => frames.push(`close ${code} ${String(reason)}`))
-      return ws as unknown as WebSocketLike
+    url,
+    feedSubscription: true,
+    onAccessMoved: (listener) => sink.onAccessMoved(listener),
+    makeSocket,
+    companion: (reports) => {
+      feedSocket = new FeedSocket({
+        url: feedSocketUrl(url),
+        sink,
+        makeSocket,
+        onLink: reports.link,
+        onSkew: reports.skew,
+      })
+      return feedSocket
     },
   })
   hub.connect()
   const deadline = Date.now() + 10_000
-  while (!hub.connected) {
-    if (Date.now() > deadline) throw new Error('Bob’s socket never opened')
+  while (!hub.connected || feedSocket?.connected !== true) {
+    if (Date.now() > deadline) throw new Error(`Bob’s sockets never opened: ${dump()}`)
     await new Promise((resolve) => setTimeout(resolve, 20))
   }
-}, 60_000)
+}, 120_000)
 
 afterAll(async () => {
   hub?.dispose()
@@ -97,7 +186,9 @@ const frames: string[] = []
 const dump = (): string =>
   JSON.stringify({
     connected: hub.connected,
+    feedConnected: feedSocket?.connected,
     sockets,
+    accessMoves,
     health: hub.connectionHealth(),
     frames: frames.slice(-12),
   })
@@ -107,7 +198,7 @@ async function until(pred: () => boolean): Promise<void> {
     if (Date.now() > deadline) {
       throw new Error(
         `timed out: ${dump()} ${JSON.stringify(
-          [GRANTED, TAKEN, RELEASED].map((m) => hub.topicState('machine.processes', m)),
+          MACHINES.map((m) => hub.topicState('machine.processes', m)),
         )}`,
       )
     }
@@ -128,13 +219,13 @@ const shareUse = async (machine: MachineId) =>
     acknowledgeSharedMachine: true,
   })
 
-describe('live topics follow the member’s access, on the same socket', () => {
+describe('live topics follow the member’s access, told on the feed socket', () => {
   it('a use grant re-admits a key the server refused', async () => {
     const states = hold(GRANTED)
     await until(() => heard(states, 'refused'))
     await shareUse(GRANTED)
     await until(() => admitted(GRANTED))
-    expect(sockets).toBe(1)
+    expect(sockets).toEqual({ client: 1, feed: 1 })
   })
 
   it('taking use away on a machine with no checkouts closes the key revoked', async () => {
@@ -149,7 +240,7 @@ describe('live topics follow the member’s access, on the same socket', () => {
     await until(() => heard(states, 'revoked'))
     // Asked once more on the same access move, it stays closed: not admitted.
     expect(status(TAKEN)).toBe('closed')
-    expect(sockets).toBe(1)
+    expect(sockets).toEqual({ client: 1, feed: 1 })
   })
 
   it('custody released while the member holds use closes the key revoked', async () => {
@@ -159,6 +250,93 @@ describe('live topics follow the member’s access, on the same socket', () => {
     await f.handle.registry.sessionStore.machines.setMachineOwner(RELEASED, null)
     await until(() => heard(states, 'revoked'))
     expect(status(RELEASED)).toBe('closed')
-    expect(sockets).toBe(1)
+    expect(sockets).toEqual({ client: 1, feed: 1 })
+  })
+})
+
+const unshareUse = async (machine: MachineId) =>
+  await (await alice()).machines.unshare.mutate({
+    id: machine,
+    grantee: f.members.bob.id,
+    verb: 'use',
+  })
+
+/** Let the network deliver while one socket is held: what arrives meanwhile is ordered first. */
+const settle = async (ms = 400) => await new Promise((resolve) => setTimeout(resolve, ms))
+
+describe('either socket’s frame first, the same end state (POD-7768)', () => {
+  it('a grant, the feed socket’s access move first: re-admitted once the request socket answers', async () => {
+    const states = hold(GRANTED_FEED_FIRST)
+    await until(() => heard(states, 'refused'))
+    const before = accessMoves
+    gates.client.hold()
+    try {
+      await shareUse(GRANTED_FEED_FIRST)
+      await until(() => accessMoves > before)
+      expect(status(GRANTED_FEED_FIRST)).toBe('closed')
+    } finally {
+      gates.client.release()
+    }
+    await until(() => admitted(GRANTED_FEED_FIRST))
+    expect(sockets).toEqual({ client: 1, feed: 1 })
+  })
+
+  it('a grant, the request socket’s frames first: still refused until the feed socket tells, then re-admitted', async () => {
+    const states = hold(GRANTED_CLIENT_FIRST)
+    await until(() => heard(states, 'refused'))
+    const before = accessMoves
+    gates.feed.hold()
+    try {
+      await shareUse(GRANTED_CLIENT_FIRST)
+      await settle()
+      // Nothing on the request socket admits it: the access move is the feed socket’s.
+      expect(accessMoves).toBe(before)
+      expect(status(GRANTED_CLIENT_FIRST)).toBe('closed')
+    } finally {
+      gates.feed.release()
+    }
+    await until(() => accessMoves > before)
+    await until(() => admitted(GRANTED_CLIENT_FIRST))
+    expect(sockets).toEqual({ client: 1, feed: 1 })
+  })
+
+  it('a withdrawal, the feed socket’s access move first: closed revoked when the request socket’s close lands', async () => {
+    await shareUse(TAKEN_FEED_FIRST)
+    const states = hold(TAKEN_FEED_FIRST)
+    await until(() => admitted(TAKEN_FEED_FIRST))
+    const before = accessMoves
+    gates.client.hold()
+    try {
+      await unshareUse(TAKEN_FEED_FIRST)
+      await until(() => accessMoves > before)
+      // The access move alone asks nothing again for a key that is still open.
+      expect(admitted(TAKEN_FEED_FIRST)).toBe(true)
+    } finally {
+      gates.client.release()
+    }
+    await until(() => heard(states, 'revoked'))
+    await settle()
+    expect(status(TAKEN_FEED_FIRST)).toBe('closed')
+    expect(sockets).toEqual({ client: 1, feed: 1 })
+  })
+
+  it('a withdrawal, the request socket’s close first: the late access move asks again and it stays closed', async () => {
+    await shareUse(TAKEN_CLIENT_FIRST)
+    const states = hold(TAKEN_CLIENT_FIRST)
+    await until(() => admitted(TAKEN_CLIENT_FIRST))
+    const before = accessMoves
+    gates.feed.hold()
+    try {
+      await unshareUse(TAKEN_CLIENT_FIRST)
+      await until(() => heard(states, 'revoked'))
+      expect(accessMoves).toBe(before)
+    } finally {
+      gates.feed.release()
+    }
+    await until(() => accessMoves > before)
+    await settle()
+    expect(status(TAKEN_CLIENT_FIRST)).toBe('closed')
+    expect(admitted(TAKEN_CLIENT_FIRST)).toBe(false)
+    expect(sockets).toEqual({ client: 1, feed: 1 })
   })
 })

@@ -298,7 +298,14 @@ const until = async (pred: () => boolean, ms = 5000): Promise<void> => {
 let fixtureDeviceAddresses = 0
 
 export async function startTwoMemberInstance(
-  options: { runtimeWorkers?: boolean } = {},
+  options: {
+    runtimeWorkers?: boolean
+    /**
+     * Start the production Sync child and relay `/feed` to it, as a self-hosted server does
+     * (POD-7767): two processes. Off by default, as under any test runner.
+     */
+    syncChild?: boolean
+  } = {},
 ): Promise<TwoMemberInstance> {
   const priorStateDir = process.env.PODIUM_STATE_DIR
   const stateDir = mkdtempSync(join(tmpdir(), 'podium-two-member-'))
@@ -315,7 +322,20 @@ export async function startTwoMemberInstance(
     // Unit runners suppress threads; real browsers need the production sync worker too.
     ...(options.runtimeWorkers ? {} : { janitorWorkerForTests: noJanitorWorkerForTests }),
     newMemberIdForTests: () => fixtureIds.shift() ?? newMemberId(),
+    ...(options.syncChild ? { syncChild: 'child' as const } : {}),
   })
+  if (options.syncChild) {
+    const deadline = Date.now() + 60_000
+    while (handle.syncChild?.status().ready !== true) {
+      if (Date.now() > deadline) {
+        await handle.close()
+        throw new Error(
+          `the Sync child never got ready: ${JSON.stringify(handle.syncChild?.status())}`,
+        )
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    }
+  }
   const origin = `http://127.0.0.1:${handle.port}`
   const registry = handle.registry
   const store = registry.sessionStore

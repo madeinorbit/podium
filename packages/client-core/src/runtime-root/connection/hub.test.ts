@@ -24,6 +24,9 @@ it('leaves metadata reads to the HTTP feed when no feed was supplied', () => {
     onFatalError: vi.fn(),
     createHub,
   })
-  expect(createHub.mock.calls[0]?.[0].feed).toBeUndefined()
+  const options = createHub.mock.calls[0]?.[0]
+  expect(options?.feedSubscription).toBeUndefined()
+  expect(options?.onAccessMoved).toBeUndefined()
+  expect(options?.companion).toBeUndefined()
   expect(query).not.toHaveBeenCalled()
 })
