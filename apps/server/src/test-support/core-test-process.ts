@@ -2,7 +2,14 @@
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
-import { asCredentialId, asIssueId, asMachineId, asSessionId, asUserId, type SessionId } from '@podium/model'
+import {
+  asCredentialId,
+  asIssueId,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type SessionId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
