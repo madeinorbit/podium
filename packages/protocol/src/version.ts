@@ -44,10 +44,17 @@
  *
  * Concrete translators carry mechanical expiry. When the support floor passes
  * their version, remove them and keep the registry, telemetry and 426 backstop
- * for the next rollout. The current window is [5, 5]. Version 5 is the one
- * breaking release for the whole POD-6253 sync log and bootstrap epic; every
- * lane in it stays on 5 and clients update with the server, with no capability
- * gate or fallback. Against version 4 it takes the live plane off the session
+ * for the next rollout. The current window is [6, 6]. Version 6 is saved data
+ * on a connection of its own to the Sync process (POD-7766 to POD-7769): a
+ * client app opens `/client` for requests, terminals, rooms and topics, and
+ * `/feed` for the change feed; `/client` carries no saved data, its `hello`
+ * carries no feed position and its `welcome` no shape tokens. The floor rose
+ * with it: a wire-5 app expects saved data on `/client`, so it is refused with
+ * 426 and asked to update instead of being welcomed to a list that never moves.
+ *
+ * Version 5 was the one breaking release for the whole POD-6253 sync log and
+ * bootstrap epic; every lane in it stayed on 5 and clients updated with the
+ * server, with no capability gate or fallback. Against version 4 it takes the live plane off the session
  * record (POD-6764), the issue bodies (brief, panel, description, activity notes)
  * off the issue record (POD-6767; as records of their own, POD-6921), stores issue panel items as records of their
  * own (POD-6778), builds the start-up load from the model tables so every row
@@ -61,7 +68,7 @@ import { z } from 'zod'
 /** Client framing evolves independently of daemon framing. Bump only for breaking
  * changes; additive features negotiate capabilities. Each floor retains the edge
  * adapters needed for cached clients and rolling daemon upgrades. */
-export const CLIENT_WIRE_VERSION = 5
+export const CLIENT_WIRE_VERSION = 6
 
 /**
  * @deprecated Use {@link versionSupport}. This equality check is NOT what the
@@ -89,7 +96,7 @@ export function isProtocolCompatible(a: number, b: number): boolean {
  * fails while an adapter for a version below this floor still exists, so the
  * floor and the adapter set cannot drift apart.
  */
-export const MIN_CLIENT_WIRE_VERSION = 5
+export const MIN_CLIENT_WIRE_VERSION = 6
 
 /**
  * Every version inside the window, ascending.

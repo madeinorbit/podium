@@ -23,10 +23,10 @@ describe('wire protocol version', () => {
 })
 
 describe('version support classification', () => {
-  it('requires clients to update with the shape-token wire', () => {
-    expect([MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]).toEqual([5, 5])
-    expect(versionSupport(4)).toBe('too-old')
-    expect(versionSupport(5)).toBe('ok')
+  it('requires clients to update with saved data on its own connection (wire 6)', () => {
+    expect([MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]).toEqual([6, 6])
+    expect(versionSupport(5)).toBe('too-old')
+    expect(versionSupport(6)).toBe('ok')
   })
   it('MIN_CLIENT_WIRE_VERSION is a positive int ≤ CLIENT_WIRE_VERSION', () => {
     expect(Number.isInteger(MIN_CLIENT_WIRE_VERSION)).toBe(true)
