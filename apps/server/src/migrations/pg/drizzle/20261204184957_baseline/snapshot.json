@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "9ec16238-0e2f-403f-8a4d-83421b42206e",
+  "id": "02de2bb7-7cba-47b7-8950-ac67ee7001ff",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -428,6 +428,12 @@
     },
     {
       "isRlsEnabled": false,
+      "name": "message_spawn_budgets",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
       "name": "message_wake_cooldowns",
       "entityType": "tables",
       "schema": "public"
@@ -579,6 +585,12 @@
     {
       "isRlsEnabled": false,
       "name": "session_drafts",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "session_message_hops",
       "entityType": "tables",
       "schema": "public"
     },
@@ -10022,6 +10034,58 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "name": "issue_key",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "day",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "count",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
       "name": "key",
       "entityType": "columns",
       "schema": "public",
@@ -12234,6 +12298,19 @@
       "table": "queued_messages"
     },
     {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "failure_reported_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "queued_messages"
+    },
+    {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
       "notNull": true,
@@ -13116,6 +13193,58 @@
       "entityType": "columns",
       "schema": "public",
       "table": "session_drafts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_message_hops"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "hop",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_message_hops"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "set_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_message_hops"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_message_hops"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -29322,6 +29451,18 @@
     {
       "columns": [
         "workspace_id",
+        "issue_key",
+        "day"
+      ],
+      "nameExplicit": true,
+      "name": "message_spawn_budgets_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "columns": [
+        "workspace_id",
         "key"
       ],
       "nameExplicit": true,
@@ -29586,6 +29727,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "session_drafts"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "session_id"
+      ],
+      "nameExplicit": true,
+      "name": "session_message_hops_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "session_message_hops"
     },
     {
       "columns": [

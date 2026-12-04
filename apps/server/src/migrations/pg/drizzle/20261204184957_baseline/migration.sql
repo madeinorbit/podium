@@ -988,6 +988,14 @@ CREATE TABLE "message_reads" (
 	CONSTRAINT "message_reads_pk" PRIMARY KEY("workspace_id","message_id","session_id")
 );
 --> statement-breakpoint
+CREATE TABLE "message_spawn_budgets" (
+	"issue_key" text COLLATE "C",
+	"day" text COLLATE "C",
+	"count" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "message_spawn_budgets_pk" PRIMARY KEY("workspace_id","issue_key","day")
+);
+--> statement-breakpoint
 CREATE TABLE "message_wake_cooldowns" (
 	"key" text COLLATE "C",
 	"attempted_at" timestamp(3) with time zone NOT NULL,
@@ -1230,6 +1238,7 @@ CREATE TABLE "queued_messages" (
 	"delivery" text COLLATE "C" DEFAULT 'when-ready' NOT NULL,
 	"attachments_json" json,
 	"retract_requested_at" bigint,
+	"failure_reported_at" bigint,
 	"workspace_id" text COLLATE "C",
 	"queue_order" bigint DEFAULT 0 NOT NULL,
 	CONSTRAINT "queued_messages_pk" PRIMARY KEY("workspace_id","id"),
@@ -1341,6 +1350,14 @@ CREATE TABLE "session_drafts" (
 	"history" json,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "session_drafts_pk" PRIMARY KEY("workspace_id","session_id")
+);
+--> statement-breakpoint
+CREATE TABLE "session_message_hops" (
+	"session_id" text COLLATE "C",
+	"hop" bigint NOT NULL,
+	"set_at" timestamp(3) with time zone NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "session_message_hops_pk" PRIMARY KEY("workspace_id","session_id")
 );
 --> statement-breakpoint
 CREATE TABLE "session_observation_checkpoints" (
