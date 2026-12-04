@@ -16,6 +16,7 @@ import {
   BUILTIN_HARNESS_KINDS,
   type CredentialId,
   firstAdminMemberId,
+  parseSpawnedBy,
   type UserId,
 } from '@podium/model'
 import { DEFAULT_SESSION_POSTURE, type ServerMessage } from '@podium/protocol'
@@ -292,10 +293,13 @@ async function harness(opts: { members?: readonly UserId[] } = {}) {
   const clientMsgs: ServerMessage[] = []
   attachTestClient(registry.clientGateway, (m) => clientMsgs.push(m))
   const activity = () => clientMsgs.flatMap((m) => (m.type === 'headlessActivity' ? [m] : []))
+  /** How many turns the test resolved, by session. */
+  const resolvedTurns = new Map<string, number>()
   const resolveTurn = (
     req: TurnReq,
     result?: { ok?: boolean; error?: string; harnessSessionId?: string; output?: string },
   ) => {
+    resolvedTurns.set(req.sessionId, (resolvedTurns.get(req.sessionId) ?? 0) + 1)
     const epoch = epochs.get(req.sessionId) ?? 1
     pendingResults.set(req.sessionId, {
       ...(result?.harnessSessionId ? { harnessSessionId: result.harnessSessionId } : {}),
@@ -363,20 +367,27 @@ async function harness(opts: { members?: readonly UserId[] } = {}) {
       })
     })()
   }
-  const settle = () => new Promise((r) => setTimeout(r))
-  // The superagent's turns that have ended: the release of the thread's lock, the binding and the
-  // failure notice come before the `superagent.turnEnded` event. One `settle()` tick is not
-  // enough for them: a runtime event that arrives after 8 ms of quiet first waits one timer
-  // (94f2c9fc09), so a test that checks a turn's end waits for its event.
-  let turnsEnded = 0
-  registry.modules.bus.on('superagent.turnEnded', () => {
-    turnsEnded++
+  // EVERY SUPERAGENT TURN THE TEST RESOLVED HAS ENDED when `settle()` returns: the thread's lock
+  // released, the harness session bound, a failure notice saved and the next queued turn started
+  // all come before its `superagent.turnEnded`. One timer tick is not enough for that: a runtime
+  // event that arrives after 8 ms of quiet first waits one timer itself (94f2c9fc09). A turn on a
+  // session the superagent did not start (a bare headless turn) ends without that event.
+  const ended = new Map<string, number>()
+  registry.modules.bus.on('superagent.turnEnded', ({ podiumSessionId }) => {
+    ended.set(podiumSessionId, (ended.get(podiumSessionId) ?? 0) + 1)
   })
-  /** Resolves once `count` superagent turns of this harness have ended. */
-  const turnEnd = (count: number): Promise<void> =>
-    vi.waitFor(() => {
-      if (turnsEnded < count) throw new Error(`${turnsEnded} of ${count} turns ended`)
-    })
+  const settle = async (): Promise<void> => {
+    await new Promise((r) => setTimeout(r))
+    for (const [sessionId, count] of resolvedTurns) {
+      if ((ended.get(sessionId) ?? 0) >= count) continue
+      const session = await registry.modules.sessions.sessionById(asSessionId(sessionId))
+      if (parseSpawnedBy(session?.spawnedBy)?.kind !== 'superagent') continue
+      await vi.waitFor(() => {
+        const seen = ended.get(sessionId) ?? 0
+        if (seen < count) throw new Error(`${seen} of ${count} turns on ${sessionId} ended`)
+      })
+    }
+  }
   // The `index`th turn request, once its frame is out. A turn asks the
   // credential resolver (store reads) before it sends, so the frame can trail
   // the `sendTurn` that started it.
@@ -400,7 +411,6 @@ async function harness(opts: { members?: readonly UserId[] } = {}) {
     activity,
     resolveTurn,
     settle,
-    turnEnd,
   }
 }
 
@@ -1432,7 +1442,7 @@ describe('global thread priming, clear, and per-turn user focus (#225)', () => {
       text: 'one',
     })
     h.resolveTurn(await h.turnReq(0), { harnessSessionId: 'h1' })
-    await h.turnEnd(1)
+    await h.settle()
     const first = await h.registry.sessionStore.superagent.getSuperagentThread('global')
     expect(first?.harnessSessionId).toBe('h1')
     const oldSessionId = first?.podiumSessionId
@@ -1499,7 +1509,7 @@ describe('global thread priming, clear, and per-turn user focus (#225)', () => {
     })
     expect((await h.turnReq(1)).resumeValue).toBe('h1')
     h.resolveTurn(await h.turnReq(1))
-    await h.turnEnd(2)
+    await h.settle()
     // "Open in terminal" is available again (it gates on harnessSessionId).
     await expect(
       h.sa.openInTerminal({ ownerUserId: firstAdminMemberId(), threadId: asThreadId('global') }),
@@ -1540,7 +1550,7 @@ describe('global thread priming, clear, and per-turn user focus (#225)', () => {
       text: 'hi',
     })
     h.resolveTurn(await h.turnReq(0), { harnessSessionId: 'h1' })
-    await h.turnEnd(1)
+    await h.settle()
     const { sessionId } = await h.sa.openInTerminal({
       ownerUserId: firstAdminMemberId(),
       threadId: asThreadId('global'),
@@ -1900,7 +1910,7 @@ describe('sendTurn (headless harness turns)', () => {
       text: 'hi',
     })
     h.resolveTurn(await h.turnReq(0), { ok: false, error: 'claude: command not found' })
-    await h.turnEnd(1)
+    await h.settle()
     // Honest, persisted failure — no silent fallback to the buffered path. The
     // raw harness stderr is interpreted into a user-facing message (POD-1021):
     // "command not found" → a "CLI couldn't be launched" notice.
