@@ -320,8 +320,8 @@ test.each([
     const cluster = await startCoreTestCluster(engine, {
       postgresProcesses: size,
       sqliteProcesses: size,
-      // Process 0 serves; 1 and 2 are worker-only and race for every job.
-      roles: { 0: 'api,machine', 1: 'worker', 2: 'worker' },
+      // Process 0 serves HTTP only; 1 and 2 are worker-only and race for every job.
+      roles: { 0: 'api', 1: 'worker', 2: 'worker' },
       jobPollMs: 200,
     })
     try {
@@ -521,8 +521,8 @@ test('self-hosted: a reaction to a write on the server runs in its background wo
 test('a worker-only process runs a whole job; the serving process runs no job code; a flagged kind waits for a process with daemon links', async () => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
-    // 0 serves with no worker role; 1 is worker-only; 2 holds daemon links and the worker role.
-    roles: { 0: 'api,machine', 1: 'worker', 2: 'machine,worker' },
+    // 0 serves HTTP only; 1 is worker-only; 2 holds daemon links and runs flagged jobs.
+    roles: { 0: 'api', 1: 'worker', 2: 'machine' },
     jobPollMs: 200,
   })
   try {

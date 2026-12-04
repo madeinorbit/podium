@@ -82,6 +82,8 @@ const INSTALL_REPOSITORIES: Record<string, string> = {
     'the update recovery checkpoint is an install key of meta (remaining.workspace.test.ts)',
   'machines.recordContext':
     'the fleet channel and update execution are install keys of meta (people.workspace.test.ts)',
+  'telegramPoll.jobs':
+    'the database-wide jobs repository writes the install table jobs; jobs.test.ts covers its guarded workspace claims',
 }
 
 /** Repositories that hold no statement of their own: each nested repository is exercised. */
