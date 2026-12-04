@@ -34,7 +34,7 @@ import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
-import { expectConstantRoundTrips } from './test-support/round-trip-count'
+import { countRoundTrips, expectConstantRoundTrips } from './test-support/round-trip-count'
 import { completeRun, nextRunCommand } from './test-support/session-run'
 import {
   expectArmed,
