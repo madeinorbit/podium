@@ -6,7 +6,6 @@ import {
   subscribeUpdatePanel,
 } from '@/features/updates/open-panel'
 import { forceReload } from '@/lib/force-reload'
-import { navigateReload } from '@/lib/navigate'
 import { currentSkew, type SkewNotice, subscribeSkew } from './skew-notice'
 
 /**
@@ -100,12 +99,6 @@ export function WireSkewBanner(): JSX.Element | null {
 
   if (!notice) return null
 
-  // `assets-replaced` means this page is controlled by a service worker/cache
-  // for bytes the server has already replaced. Prefer the update panel, where
-  // the browser can prove takeover before navigating; cache eviction is only
-  // the explicit fallback when no visible panel is available.
-  const staleAssets = notice.source === 'assets-replaced'
-
   return (
     <div
       ref={measure}
@@ -129,44 +122,53 @@ export function WireSkewBanner(): JSX.Element | null {
       }}
     >
       <span>{notice.message}</span>
+      {/*
+       * SHOW UPDATE, WHEN THERE IS A PANEL TO SHOW. The panel knows what state an
+       * update is in and may recommend more than a reload (POD-2102), so it is
+       * offered first — but never INSTEAD of the reload below.
+       */}
+      {panelAvailable && (
+        <button
+          type="button"
+          data-pressable
+          onClick={() => {
+            if (!openUpdatePanel()) void forceReload('skew-banner-no-panel')
+          }}
+          style={bannerButtonStyle}
+        >
+          Show update
+        </button>
+      )}
+      {/*
+       * RELOAD IS ALWAYS HERE (POD-7909). This bar is the last way out of a
+       * window that cannot read its server, so it must never depend on the update
+       * panel offering the reload: a panel that only proposed a build once left
+       * the desktop app stranded with no way to load the server's newer bytes.
+       * On desktop the window loads its interface from the server, so a reload
+       * with the service worker and caches evicted is what fetches the new build.
+       */}
       <button
         type="button"
         // The app's global pressable contract (index.css) — a button here is a
         // button anywhere, even in a banner that styles itself.
         data-pressable
         onClick={() => {
-          if (staleAssets) {
-            const opened = openUpdatePanel()
-            if (!opened) void forceReload('stale-assets-banner')
-            return
-          }
-          /**
-           * For wire skew, the banner delegates to the panel's remedy (POD-2102,
-           * spec §6.1). This button used to prescribe its own fix — a plain reload —
-           * while the update panel, a few hundred pixels away, was recommending a
-           * different one. The
-           * banner stays as the last-resort backstop it was built to be, but
-           * the remedy it points at is now the panel's, because the panel is
-           * the thing that knows what state the update is actually in.
-           *
-           * If nothing is listening (the update panel has not mounted), fall
-           * back to the reload it always did.
-           */
-          const opened = openUpdatePanel()
-          if (!opened) navigateReload('wire-skew', 'no-update-panel-listening')
+          void forceReload(`skew-banner-${notice.source}`)
         }}
-        style={{
-          border: '1px solid currentColor',
-          borderRadius: '6px',
-          padding: '2px 10px',
-          background: 'transparent',
-          color: 'inherit',
-          font: 'inherit',
-          cursor: 'pointer',
-        }}
+        style={bannerButtonStyle}
       >
-        {panelAvailable ? 'Show update' : 'Reload'}
+        Reload
       </button>
     </div>
   )
 }
+
+const bannerButtonStyle = {
+  border: '1px solid currentColor',
+  borderRadius: '6px',
+  padding: '2px 10px',
+  background: 'transparent',
+  color: 'inherit',
+  font: 'inherit',
+  cursor: 'pointer',
+} as const
