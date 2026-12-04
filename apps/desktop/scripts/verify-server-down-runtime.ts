@@ -7,9 +7,9 @@
  * variables nor host-loopback services can be reached. A debug-only initialization script reports
  * the DOM rendered by the real webview to this harness.
  */
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { createServer } from 'node:net'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { chmod, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 
@@ -152,6 +152,7 @@ async function stopTree(child: ChildProcess, stateDir: string): Promise<void> {
       process.kill(-child.pid, 'SIGTERM')
     } catch {}
   }
+  // LEGACY(remove-after: 2027-03): reap the retired role when verifying an older install.
   for (const role of ['parent', 'server', 'daemon', 'janitor']) {
     const pid = await readPid(stateDir, role)
     if (pid && alive(pid)) {

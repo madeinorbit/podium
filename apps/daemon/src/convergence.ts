@@ -13,10 +13,9 @@ export const MAX_CONVERGENCE_ATTEMPTS = 2
  *
  * Every convergence in this system ends the same way: the daemon exits and
  * something starts it again. An INSTALLED all-in-one is safe because it is not
- * one process — systemd resolves it into server, janitor and daemon units, each
- * `Restart=always`, so the daemon's exit restarts the daemon alone and the
- * coordinating server is never touched (the shipped update unit `try-restart`s
- * that unit specifically). The desktop sidecar is safe for the same reason with
+ * one process: its supervisor runs the server and daemon separately, so the
+ * daemon's exit restarts the daemon alone and the coordinating server keeps
+ * running. The desktop sidecar is safe for the same reason with
  * a different manager: the shell respawns the child it supervises.
  *
  * `podium all` — and a bare `podium` on a box with no persistence — is neither.

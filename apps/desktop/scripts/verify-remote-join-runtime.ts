@@ -1,4 +1,9 @@
 #!/usr/bin/env bun
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { existsSync } from 'node:fs'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 /**
  * Join a standing Podium with the real Linux Tauri shell, then prove its supervised daemon is
  * ONLINE while the WebKitGTK window signs in and renders the remote app. The optional reset mode
@@ -10,11 +15,6 @@
  * captures prove the requested remote flow even when Podium is reachable on the default port.
  */
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
-import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { hostname } from 'node:os'
-import { dirname, join, resolve } from 'node:path'
 import type { AppRouter } from '../../server/src/router'
 
 interface MachineListing {
@@ -243,6 +243,7 @@ async function stopTree(child: ChildProcess, stateDir: string): Promise<void> {
       process.kill(-child.pid, 'SIGTERM')
     } catch {}
   }
+  // LEGACY(remove-after: 2027-03): reap the retired role when verifying an older install.
   for (const role of ['parent', 'server', 'daemon', 'janitor']) {
     const pid = await readPid(stateDir, role)
     if (pid && alive(pid)) {
