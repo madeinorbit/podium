@@ -31,11 +31,14 @@ import {
   ALICE,
   AT,
   AT_OF,
+  BUDGET_KEY,
   body,
   CHAT,
   COOLDOWN,
+  DAY_OF,
   EARLIER,
   fact,
+  HOP_OF,
   ITEM,
   iss,
   LATER,
@@ -498,5 +501,93 @@ describe('the same id in both workspaces, upserted through the repository (POD-7
     )
     expect((await b.telegramBindings.list()).find((row) => row.chatId === SAME)?.boundAt).toBe(AT)
     expect(await rowsIn(b, 'b')).toEqual(before)
+  })
+})
+
+/**
+ * THE MESSAGE SYSTEM'S SAVED MARKS (POD-7911, design POD-7834 D1). Each is one guarded statement
+ * that tells its caller whether its write landed, in its own workspace only: the wake cooldown's
+ * claim, one unit of a spawn budget, and a session's turn hop.
+ */
+describe('the saved marks: one guarded write each, in its own workspace', () => {
+  it("reads each workspace's own turn hop and budget", async () => {
+    const stores = await twoSeeded()
+    for (const [store, tag] of [
+      [stores[0], 'a'],
+      [stores[1], 'b'],
+    ] as const) {
+      expect(await store.messages.turnHopOf(sid(1))).toBe(HOP_OF[tag])
+      expect(await store.messages.turnHopOf(sid(2))).toBeUndefined()
+      // The seed took the day's first unit; the next is the second, in this workspace only.
+      expect(await store.messages.takeSpawnBudget(BUDGET_KEY, DAY_OF[tag], 5)).toBe(2)
+    }
+  })
+
+  it('claims a wake once per cutoff: a new key, then only a key last woken at or before it', async () => {
+    const [a, b] = await twoSeeded()
+    const before = await rowsOf(a, 'b')
+    const m = a.messages
+    // A key never woken in A (B holds no row of it either).
+    expect(await m.claimWakeCooldown('key-new', AT, EARLIER)).toBe(true)
+    expect(await m.claimWakeCooldown('key-new', AT, EARLIER)).toBe(false)
+    expect(await m.getWakeCooldown('key-new')).toBe(AT)
+    // A's COOLDOWN was woken at AT: a cutoff before it refuses, one at it takes the new time.
+    expect(await m.claimWakeCooldown(COOLDOWN, NOW, EARLIER)).toBe(false)
+    expect(await m.getWakeCooldown(COOLDOWN)).toBe(AT)
+    expect(await m.claimWakeCooldown(COOLDOWN, NOW, AT)).toBe(true)
+    expect(await m.getWakeCooldown(COOLDOWN)).toBe(NOW)
+    // Two claims at once with the same cutoff: one wins.
+    const both = await Promise.all([
+      m.claimWakeCooldown(COOLDOWN, LATER, NOW),
+      m.claimWakeCooldown(COOLDOWN, LATER, NOW),
+    ])
+    expect(both.filter(Boolean)).toHaveLength(1)
+    expect(await rowsOf(a, 'b')).toEqual(before)
+    expect(await b.messages.getWakeCooldown(COOLDOWN)).toBe(AT_OF.b)
+  })
+
+  it("takes a spawn budget up to its limit, and drops the key's earlier days", async () => {
+    const [a, b] = await twoSeeded()
+    const before = await rowsOf(a, 'b')
+    const m = a.messages
+    const day = DAY_OF.a
+    expect(await m.takeSpawnBudget(BUDGET_KEY, day, 3)).toBe(2)
+    expect(await m.takeSpawnBudget(BUDGET_KEY, day, 3)).toBe(3)
+    expect(await m.takeSpawnBudget(BUDGET_KEY, day, 3)).toBeNull()
+    expect(await m.takeSpawnBudget(BUDGET_KEY, day, 0)).toBeNull()
+    // Many at once on a fresh key: exactly the limit is handed out.
+    const taken = await Promise.all(
+      Array.from({ length: 6 }, async () => await m.takeSpawnBudget('issue-key-2', day, 4)),
+    )
+    expect(taken.filter((count) => count !== null).sort()).toEqual([1, 2, 3, 4])
+    // The next day starts at 1 and the key's earlier day goes, in A only.
+    expect(await m.takeSpawnBudget(BUDGET_KEY, '2026-11-19', 3)).toBe(1)
+    const own = await rowsOf(a, 'a')
+    expect(
+      own.message_spawn_budgets.map((row) => {
+        const { issue_key, day: at, count } = row as Record<string, unknown>
+        return [issue_key, at, Number(count)]
+      }),
+    ).toEqual([
+      [BUDGET_KEY, '2026-11-19', 1],
+      ['issue-key-2', day, 4],
+    ])
+    expect(await rowsOf(a, 'b')).toEqual(before)
+    expect(await b.messages.takeSpawnBudget(BUDGET_KEY, DAY_OF.b, 5)).toBe(2)
+  })
+
+  it('sets, replaces and clears a turn hop in its own workspace', async () => {
+    const [a, b] = await twoSeeded()
+    const before = await rowsOf(a, 'b')
+    const m = a.messages
+    await m.setTurnHop(sid(1), 7, NOW)
+    expect(await m.turnHopOf(sid(1))).toBe(7)
+    await m.setTurnHop(sid(2), 3, NOW)
+    await m.clearTurnHop(sid(1))
+    expect(await m.turnHopOf(sid(1))).toBeUndefined()
+    expect(await m.turnHopOf(sid(2))).toBe(3)
+    await m.clearTurnHop(sid(1))
+    expect(await rowsOf(a, 'b')).toEqual(before)
+    expect(await b.messages.turnHopOf(sid(1))).toBe(HOP_OF.b)
   })
 })

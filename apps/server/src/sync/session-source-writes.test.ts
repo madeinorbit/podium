@@ -72,6 +72,32 @@ describe('session source writes compare before they write', () => {
     expect(await f.changes(afterEnqueue)).toHaveLength(1)
   })
 
+  // THE SAVED MARKS OF A QUEUED ROW (POD-7911, design POD-7834 D3, D4). The failure mark is a
+  // column no record reads: setting it appends no change, so it reaches no client app. The claim
+  // deletes the row, which the session record's queue count reads: one change, like a delete.
+  it('appends no change for the failure mark and one for the claim, each answering one caller', async () => {
+    const f = await fixture()
+    const queued = { id: 'marked', sessionId: f.session.sessionId, text: 'hello', queuedAt: 1 }
+    await f.store.sync.enqueueMessage(queued)
+    const cursor = await f.ledger.cursor()
+    expect(await f.store.sync.markQueuedFailureReported(queued.id, 5)).toBe(true)
+    expect(await f.store.sync.markQueuedFailureReported(queued.id, 6)).toBe(false)
+    expect(await f.ledger.cursor()).toBe(cursor)
+    expect(await f.changes(cursor)).toEqual([])
+    const [first, second] = await Promise.all([
+      f.store.sync.claimQueuedMessage(queued.id),
+      f.store.sync.claimQueuedMessage(queued.id),
+    ])
+    const won = [first, second].filter((row) => row !== undefined)
+    expect(won).toHaveLength(1)
+    expect(won[0]).toMatchObject({ id: queued.id, text: 'hello', queuedAt: 1 })
+    expect(await f.store.sync.listQueuedMessages(f.session.sessionId)).toEqual([])
+    expect(await f.changes(cursor)).toHaveLength(1)
+    // A row that is gone takes no mark and no claim.
+    expect(await f.store.sync.markQueuedFailureReported(queued.id, 7)).toBe(false)
+    expect(await f.store.sync.claimQueuedMessage(queued.id)).toBeUndefined()
+  })
+
   it('logs a conversation mapping for a parked session, including a batched discovery', async () => {
     const f = await fixture()
     f.session.resume = { kind: 'claude-session', value: 'native-session' }

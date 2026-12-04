@@ -2461,6 +2461,70 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
       principal: agentPrincipal(),
     })
 
+  /**
+   * SETTLED ONCE (POD-7911, design POD-7834 D4): a repeat of the SAME report, for every outcome
+   * that ends a row, settles nothing again. The row is claimed once; the notice, the broadcast
+   * and the next drain happen once. What the repeat still reaches is the ledger's guarded moves
+   * of the no-row branch (`provenLate` moves only an `unknown` message, `rejected` only a pending
+   * one), which change nothing for a message the first report settled.
+   */
+  it.each([
+    ['delivered', { outcome: 'delivered' as const }],
+    ['dropped', { outcome: 'dropped' as const }],
+    ['failed', { outcome: 'failed' as const, cause: 'not-accepting-input' }],
+    ['unconfirmed', { outcome: 'failed' as const, cause: 'unconfirmed' }],
+  ])('settles a repeated %s report once (POD-7911)', async (name, report) => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [] })
+    const id = `msg_repeat_${name}`
+    await queueOne(h, id, id)
+    await vi.advanceTimersByTimeAsync(1_000)
+    const effects = () => ({
+      rows: h.rows.map((row) => row.id),
+      applied: h.applied.mock.calls.length,
+      interrupted: h.interrupted.mock.calls.length,
+      unconfirmed: h.unconfirmed.mock.calls.length,
+      promptFailed: h.promptFailed.mock.calls.length,
+      broadcast: h.broadcast.mock.calls.length,
+      draft: h.getDraft(),
+    })
+    await h.inbox.deliveryOutcome(SID, { rowId: id, ...report })
+    const settled = effects()
+    expect(settled.rows).toEqual([])
+    const rejectedOnce = h.rejected.length
+    await h.inbox.deliveryOutcome(SID, { rowId: id, ...report })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(effects()).toEqual(settled)
+    // Only a real failure's repeat reaches the ledger again, as the guarded `rejected`.
+    expect(h.rejected.length - rejectedOnce).toBe(name === 'failed' ? 1 : 0)
+  })
+
+  // A LATER, DIFFERENT report after the row settled is honoured (POD-7911): the inbox no longer
+  // remembers settled rows, so a proven "no" after an unconfirmed failure reaches the ledger,
+  // exactly as it did after a restart.
+  it('honours a proven "no" that follows an unconfirmed failure of a settled row (POD-7911)', async () => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [] })
+    await queueOne(h, 'msg_later_no', 'msg_later_no')
+    await vi.advanceTimersByTimeAsync(1_000)
+    await h.inbox.deliveryOutcome(SID, {
+      rowId: 'msg_later_no',
+      outcome: 'failed',
+      cause: 'unconfirmed',
+    })
+    expect(h.rows).toEqual([])
+    expect(h.unconfirmed).toHaveBeenCalledTimes(1)
+    await h.inbox.deliveryOutcome(SID, {
+      rowId: 'msg_later_no',
+      outcome: 'failed',
+      cause: 'not-recorded',
+    })
+    expect(h.disprovenLate).toHaveBeenCalledWith(
+      expect.objectContaining({ messageId: 'msg_later_no', sessionId: SID, cause: 'not-recorded' }),
+    )
+    expect(h.promptFailed).toHaveBeenCalledTimes(0)
+  })
+
   it('delivers a queued row through the contract and never as PTY bytes', async () => {
     vi.useFakeTimers()
     const h = harness({ contractReceipts: [] })

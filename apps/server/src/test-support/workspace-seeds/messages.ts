@@ -43,6 +43,11 @@ export const ITEM = 'item-1'
 export const CHAT = 'chat-1'
 export const THREAD = 'thread-1'
 export const COOLDOWN = 'key-1'
+/** The issue key of a spawn budget (POD-7911): the same in both workspaces. */
+export const BUDGET_KEY = 'issue-key-1'
+/** Each workspace's spawn budget day and turn hop: content, not keys. */
+export const DAY_OF: Record<Tag, string> = { a: '2026-11-17', b: '2026-11-18' }
+export const HOP_OF: Record<Tag, number> = { a: 1, b: 2 }
 export const fact = (n: number): string => `fact:${n}`
 export const TARGET = 'target-1'
 /** The message s1 read: the same ids, a different receipt per workspace. */
@@ -53,6 +58,8 @@ export const TABLES = [
   'messages',
   'message_reads',
   'message_wake_cooldowns',
+  'session_message_hops',
+  'message_spawn_budgets',
   'messaging_issue_topics',
   'messaging_session_attachments',
   'telegram_chat_bindings',
@@ -239,8 +246,8 @@ export async function seedMessages(
 
 /**
  * One workspace's rows, written through its own repositories: the messages above, s1's
- * receipt of its own message, a wake cooldown, a chat topic, a chat attachment, a Telegram
- * binding, and two notification facts (one live, one expired).
+ * receipt of its own message, a wake cooldown, s1's turn hop, a spawn budget, a chat topic, a
+ * chat attachment, a Telegram binding, and two notification facts (one live, one expired).
  */
 export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void> {
   const at = AT_OF[tag]
@@ -249,6 +256,9 @@ export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void
   const m = store.messages
   await m.recordRead(receipt(tag), sid(1), at)
   await m.recordWakeCooldown(COOLDOWN, at)
+  // The saved marks of POD-7911: s1's turn hop and one unit of an issue's spawn budget.
+  await m.setTurnHop(sid(1), HOP_OF[tag], at)
+  await m.takeSpawnBudget(BUDGET_KEY, DAY_OF[tag], 5)
 
   await store.messagingTopics.upsert({
     issueId: iss(1),

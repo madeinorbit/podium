@@ -43,6 +43,7 @@ import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
+import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   defineTestSettings,
   TEST_MACHINE_SETTING,
@@ -692,6 +693,33 @@ process.on('message', (command: CoreTestCommand) => {
     (error: unknown) =>
       process.send?.({
         type: 'mailMoveDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
+
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'effectOnce') return
+  const run = async (): Promise<unknown> => {
+    const scenario = EFFECT_ONCE_SCENARIOS[command.scenario]
+    if (!scenario) throw new Error(`no effect-once scenario '${command.scenario}'`)
+    if (command.op === 'seed') {
+      await scenario.seed(server.registry, { machineId: asMachineId(command.machineId) })
+      return null
+    }
+    if (command.op === 'trigger') {
+      await scenario.trigger(server.registry)
+      return null
+    }
+    return await scenario.count(server.registry)
+  }
+  void run().then(
+    (value) =>
+      process.send?.({ type: 'effectOnceDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'effectOnceDone',
         id: command.id,
         error: error instanceof Error ? error.message : String(error),
       } satisfies CoreTestReply),

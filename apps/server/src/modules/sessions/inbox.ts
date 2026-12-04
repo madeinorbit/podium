@@ -1792,7 +1792,6 @@ export class SessionInbox {
     })
   }
 
-
   /**
    * Already ownership/generation-fenced by the runtime event gate. Repeat-safe by row id: a
    * daemon replays a finished row's outcome on duplicate custody (POD-4687), and two reports
@@ -1897,12 +1896,15 @@ export class SessionInbox {
       return
     }
     // SETTLED ONCE (POD-7911, design POD-7834 D4). First the steps that are
-    // safe to repeat: the message row's move is guarded, the draft write
-    // changes a draft only when it holds nothing of this row. Then ONE
-    // transaction claims the row (deletes it and gets it back) and writes the
-    // failure's event row; whoever got the row acts, a repeat in this or any
-    // other process finds nothing to claim and stops.
+    // safe to repeat: the message row's move is guarded, and a delivered row's
+    // draft clears only while it still holds the row's text. Then ONE
+    // transaction claims the row (deletes it and gets it back) and writes what
+    // only the winner writes: a failed row's text back into the composer and
+    // the owner's notice. A repeat in this or any other process finds nothing
+    // to claim and stops; the broadcast and the next drain follow the commit,
+    // for the winner only.
     let failure: PromptFailure | undefined
+    let refillDraft = false
     if (event.outcome === 'delivered') {
       if (row.sourceMessageId)
         await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
@@ -1940,7 +1942,6 @@ export class SessionInbox {
           : isNotInConversationCause(event.cause)
             ? event.cause
             : 'delivery-failed'
-      if (sentByAPerson(row)) await this.restoreDraft(sessionId, row)
       await this.deps.authorization.rejected({
         queueId: row.id,
         sourceMessageId: row.sourceMessageId,
@@ -1949,9 +1950,14 @@ export class SessionInbox {
         cause,
       })
       failure = promptFailure(row, reason, false, sentByAPerson(row) || cause === 'never-live')
+      refillDraft = sentByAPerson(row)
     }
     const settled = await this.deps.transact(async () => {
       if (!(await this.deps.queue.claim(row.id))) return false
+      // The winner's writes, with its claim: the person's text back in an empty
+      // composer (a repeat must not refill one the person emptied since), then
+      // the owner's notice.
+      if (refillDraft) await this.restoreDraft(sessionId, row)
       await this.writePromptFailure(sessionId, row, failure)
       this.deps.afterCommit(() => this.deps.broadcast(), 'inbox settlement broadcast')
       return true
@@ -1963,9 +1969,9 @@ export class SessionInbox {
   }
 
   /**
-   * A person's text goes back to an empty composer. Written only when the
-   * draft is empty: a draft that already holds the text needs no write, so a
-   * repeated report writes nothing.
+   * A person's text goes back to an empty composer: a draft the person wrote
+   * since is never overwritten. Called by the one caller whose mark or claim
+   * was written, in that transaction (POD-7911).
    */
   private async restoreDraft(sessionId: SessionId, row: QueuedInboxMessage): Promise<void> {
     const draft = await this.deps.draftText?.(sessionId)
@@ -2127,16 +2133,15 @@ export class SessionInbox {
     reason: string,
   ): Promise<void> {
     const sessionId = session.sessionId
-    // REPORTED ONCE (POD-7911, design POD-7834 D3): the mark and the event row
-    // commit together; every later pass over the same held row finds the mark.
-    const reported = await this.deps.transact(async () => {
-      if (!(await this.deps.queue.markFailureReported(head.id, this.deps.now()))) return false
+    // REPORTED ONCE (POD-7911, design POD-7834 D3): the mark, the person's text
+    // back in an empty composer and the event row commit together, in that order
+    // (the draft is there when the notice is). Every later pass over the same
+    // held row finds the mark, so it never refills a composer the person emptied.
+    await this.deps.transact(async () => {
+      if (!(await this.deps.queue.markFailureReported(head.id, this.deps.now()))) return
+      if (sentByAPerson(head)) await this.restoreDraft(sessionId, head)
       await this.writePromptFailure(sessionId, head, promptFailure(head, reason, false, true))
-      return true
     })
-    // The person's text back in an empty composer, by the reporter only and after
-    // its commit: a later pass must not refill a composer the person emptied.
-    if (reported && sentByAPerson(head)) await this.restoreDraft(sessionId, head)
   }
 
   /**

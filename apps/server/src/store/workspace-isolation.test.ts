@@ -368,6 +368,7 @@ const messagesGroup: Group = {
         ledger: await m.listLedger({ issueId: messages.iss(1), sessionId: messages.sid(1) }),
         receipts: [...(await m.readReceipts(messages.sid(1), [messages.mid(1), messages.mid(5)]))],
         cooldown: await m.getWakeCooldown(messages.COOLDOWN),
+        hop: await m.turnHopOf(messages.sid(1)),
         chat: await m.confirmedChatWindow(10),
       }),
       write: async ({ store: { messages: m }, tag }) => {
@@ -375,6 +376,11 @@ const messagesGroup: Group = {
         await m.markAcked(messages.scope, messages.mid(3), `${tag}-ack`)
         await m.recordRead(messages.mid(2), messages.sid(1), AT)
         await m.recordWakeCooldown(messages.COOLDOWN, LATER)
+        // The saved marks (POD-7911), each one guarded statement.
+        await m.claimWakeCooldown(messages.COOLDOWN, LATER, LATER)
+        await m.takeSpawnBudget(messages.BUDGET_KEY, '2099-01-01', 5)
+        await m.setTurnHop(messages.sid(2), 9, LATER)
+        await m.clearTurnHop(messages.sid(1))
       },
     },
     messagingTopics: {
@@ -1160,6 +1166,9 @@ const othersGroup: Group = {
           [{ entity: 'session', entityId: S1, op: 'remove', payload: null }],
           2000,
         )
+        // The saved marks (POD-7911): the failure mark, then the claim that deletes the row.
+        await store.sync.markQueuedFailureReported('queued-1', 2000)
+        await store.sync.claimQueuedMessage('queued-1')
         await store.sync.deleteQueuedMessage('queued-1')
         await store.sync.recordAppliedMutation('mut-2' as MutationId, 'proc', `${tag}-2`, 2000)
         await store.sync.recordAccessMoves(new Map([['u-1', 5]]))

@@ -1,0 +1,112 @@
+/**
+ * THE GUARDS' TRIGGERS, RUN INSIDE A CORE PROCESS (POD-7911, design POD-7834 D1). The two-process
+ * check of `effect-once-processes.ts` cannot hand a function to a child process, so each guard of
+ * the group names a scenario here: what to seed (in one process), the trigger (sent to both at the
+ * same moment) and how to count the effect from the saved rows. A later task of the group adds its
+ * own scenario beside these.
+ */
+
+import { asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import { composedLedgerOf } from '../ledger-composition'
+import type { SessionRegistry } from '../relay'
+import type { SessionStore } from '../store'
+
+/** One guard's scenario: each step runs inside a Core process, on that process's registry. */
+export interface EffectOnceScenario {
+  /** Write the rows the trigger needs. Runs in one process, before any trigger. */
+  seed(registry: SessionRegistry, input: { machineId: MachineId }): Promise<void>
+  /** What can do the effect. Runs in every process at once. */
+  trigger(registry: SessionRegistry): Promise<void>
+  /** How many times the effect happened, read from the saved rows. */
+  count(registry: SessionRegistry): Promise<number>
+}
+
+/** A session with one queued row a person sent, for the inbox's settlement. */
+export const EFFECT_ONCE_SESSION: SessionId = asSessionId('effect-once-session')
+export const EFFECT_ONCE_ROW = 'effect-once-row'
+
+/** The event rows of a failed or unconfirmed input: the effect the inbox's marks guard. */
+export const PROMPT_FAILURE_KINDS = ['session.input_unconfirmed', 'session.initial_prompt_failed']
+
+/** The saved notices of a session's failed input. */
+export async function promptFailureEvents(
+  store: SessionStore,
+  sessionId: SessionId,
+): Promise<number> {
+  const rows = await store.events.listEventsSince(0, {
+    kinds: PROMPT_FAILURE_KINDS,
+    subject: sessionId,
+    limit: 100,
+  })
+  return rows.length
+}
+
+/** A parked session of `machineId` and one row its owner typed, waiting in its queue. */
+export async function seedQueuedFailure(store: SessionStore, machineId: MachineId): Promise<void> {
+  const owner = await store.users.earliestAdmin()
+  if (!owner) throw new Error('the effect-once fixture needs an administrator')
+  const composition = composedLedgerOf(store)
+  if (!composition) throw new Error('the effect-once fixture needs the writing composition')
+  await composition.writes.system('boot.reconcile').commit({
+    write: async (scope) =>
+      await store.sessions.upsertSession(scope, {
+        id: EFFECT_ONCE_SESSION,
+        ownerUserId: asUserId(owner.id),
+        agentKind: 'claude-code',
+        cwd: '/effect-once',
+        issueId: null,
+        title: 'Effect once',
+        name: null,
+        originKind: 'spawn',
+        conversationId: null,
+        resumeKind: null,
+        resumeValue: null,
+        status: 'hibernated',
+        exitCode: null,
+        durableLabel: 'podium-effect-once',
+        createdAt: '2026-12-01T00:00:00.000Z',
+        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        lastOutputAt: null,
+        lastInputAt: null,
+        lastResumedAt: null,
+        archived: false,
+        workState: null,
+        machineId,
+      }),
+  })
+  await store.sync.enqueueMessage({
+    id: EFFECT_ONCE_ROW,
+    sessionId: EFFECT_ONCE_SESSION,
+    text: 'typed by a person',
+    queuedAt: Date.now(),
+    inputOrigin: 'human',
+    principalKind: 'user',
+    principalRef: owner.id,
+    actorKind: 'user',
+    actorId: owner.id,
+  })
+}
+
+export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
+  /**
+   * SETTLED ONCE (POD-7911, design POD-7834 D4): the daemon reports the row failed (never typed)
+   * to two processes at once. One claims the row and writes the owner's notice; the other finds
+   * no row and settles nothing more.
+   */
+  'inbox.settle-failed': {
+    seed: async (registry, { machineId }) =>
+      await seedQueuedFailure(registry.sessionStore, machineId),
+    trigger: async (registry) => {
+      const sessions = registry.modules.sessions
+      await sessions.residency.withSession(EFFECT_ONCE_SESSION, 'effectOnce', async () => {
+        await sessions.inbox.deliveryOutcome(EFFECT_ONCE_SESSION, {
+          rowId: EFFECT_ONCE_ROW,
+          outcome: 'failed',
+          reason: 'the effect-once test failed it',
+        })
+      })
+    },
+    count: async (registry) =>
+      await promptFailureEvents(registry.sessionStore, EFFECT_ONCE_SESSION),
+  },
+}

@@ -37,6 +37,12 @@ export type CoreMailMoveOp =
   | { op: 'sweep' }
   | { op: 'state' }
 
+/** One step of a guard's effect-once scenario inside a Core (POD-7911, `effect-once-scenarios.ts`). */
+export type CoreEffectOnceOp =
+  | { op: 'seed'; scenario: string; machineId: string }
+  | { op: 'trigger'; scenario: string }
+  | { op: 'count'; scenario: string }
+
 export interface CoreMailMoveAttempt {
   readonly messageId: string
   readonly pid: number
@@ -186,6 +192,7 @@ export type CoreSessionOp =
 
 export type CoreTestCommand =
   | ({ type: 'mailMove'; id: number } & CoreMailMoveOp)
+  | ({ type: 'effectOnce'; id: number } & CoreEffectOnceOp)
   | { type: 'setWakeUpsDropped'; id: number; dropped: boolean }
   /** The serving edge's log tail of the Core's workspace, and its wake-up subscriptions (POD-7288). */
   | { type: 'feedTail'; id: number }
@@ -220,6 +227,7 @@ export type CoreTestCommand =
   | ({ type: 'memoryRefresh'; id: number } & CoreMemoryRefreshOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
+  | { type: 'effectOnceDone'; id: number; value?: unknown; error?: string }
   | { type: 'ready'; port: number; workspaceId: string; cookie?: string }
   | { type: 'wakeUpsDropped'; id: number; count: number }
   | { type: 'feedTailState'; id: number; state: CoreFeedTailState }
@@ -748,6 +756,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async effectOnce(op: CoreEffectOnceOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'effectOnceDone' }> =>
+          reply.type === 'effectOnceDone' && reply.id === id,
+        () => describe(`running effect-once step ${op.op} of ${op.scenario}`),
+        20_000,
+      )
+      child.send({ type: 'effectOnce', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async job(op: CoreJobOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1243,6 +1265,10 @@ export async function startCoreTestCluster(
     /** Real mail fixture and move writes, without announcing any routing event (POD-7848). */
     async mailMove(index: number, op: CoreMailMoveOp): Promise<unknown> {
       return await coreAt(index).mailMove(op)
+    },
+    /** One step of a guard's effect-once scenario in process `index` (POD-7911). */
+    async effectOnce(index: number, op: CoreEffectOnceOp): Promise<unknown> {
+      return await coreAt(index).effectOnce(op)
     },
     /** Observe settings, fencing and git attribution in one real server process. */
     async memoryRefresh(index: number, op: CoreMemoryRefreshOp): Promise<unknown> {
