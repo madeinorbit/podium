@@ -166,7 +166,7 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   },
   {
     file: 'modules/jobs/runner.ts',
-    name: 'JobRunner.watchHold:timer',
+    name: 'JobRunner.armRenewals:this.renewTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
   },
   {

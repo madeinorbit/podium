@@ -28,12 +28,7 @@ const priorEnv = {
 const ALL: readonly ServerProcessRole[] = ['api', 'machine', 'worker']
 
 /** The registry's periodic sweeps (relay.ts): created only with the worker role. */
-const REGISTRY_SWEEPS = [
-  'messageSweep',
-  'credentialExpirySweep',
-  'queuedInputSweep',
-  'pendingUploadSweep',
-] as const
+const REGISTRY_SWEEPS = ['messageSweep', 'queuedInputSweep'] as const
 
 describe('server process roles', () => {
   let stateDir: string
@@ -167,6 +162,13 @@ describe('server process roles', () => {
     expect(server.jobs().backgroundWorker?.name).toBe('background worker')
     expect(server.localDaemonLink).toBeDefined()
     expect(server.registry.backgroundWork).toBe(true)
+    expect(
+      (server.registry as unknown as Record<string, unknown>).credentialExpirySweep,
+    ).toBeUndefined()
+    expect(
+      (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
+    ).toBeUndefined()
+    expect(server.started()).not.toContain('worker.externalIdentitySweep')
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
   })
 
@@ -233,6 +235,13 @@ describe('server process roles', () => {
     expectOnlyRoles(server, ['worker'])
     expect(server.localDaemonLink).toBeUndefined()
     expect(server.registry.backgroundWork).toBe(true)
+    expect(
+      (server.registry as unknown as Record<string, unknown>).credentialExpirySweep,
+    ).toBeUndefined()
+    expect(
+      (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
+    ).toBeUndefined()
+    expect(server.started()).not.toContain('worker.externalIdentitySweep')
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
   })
 
