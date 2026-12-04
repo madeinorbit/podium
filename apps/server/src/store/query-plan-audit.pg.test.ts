@@ -1030,6 +1030,11 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
     { off: KEY_LOOKUPS, reads: 'conversation_identities_pk', reason: JSON_BATCH },
   ],
   [
+    // The renewal tick of a worker's held runs (POD-7905): one statement for all of them.
+    'apps/server/src/store/jobs.ts:renewJobs',
+    { off: KEY_LOOKUPS, reads: 'jobs_pk', reason: JSON_BATCH },
+  ],
+  [
     'apps/server/src/store/events.ts:runtimeEventsAfter',
     {
       off: NESTED_LOOP_ONLY,
