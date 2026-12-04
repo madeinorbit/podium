@@ -401,6 +401,35 @@ const dueScan = preparedGlobal((db, t) => {
   )
 })
 
+/**
+ * THE DUE SCAN OF ONE WORKSPACE: as {@link dueScan}, for a runner that serves one workspace only
+ * (lane `machine-link`: its process's modules and daemon links are one workspace's, POD-7886).
+ * Rows of other workspaces never fill its bound, so they cannot starve it.
+ */
+const dueScanOfWorkspace = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  return db
+    .select({
+      workspaceId: j(t).workspaceId,
+      kind: j(t).kind,
+      key: j(t).jobKey,
+      dueAt: j(t).dueAt,
+      now: sql<number>`${now}`.mapWith(Number),
+    })
+    .from(j(t))
+    .where(
+      and(
+        eq(j(t).lane, P('lane')),
+        eq(j(t).workspaceId, P('workspace')),
+        lte(j(t).dueAt, now),
+        sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
+      ),
+    )
+    .orderBy(sql`${j(t).dueAt} ASC NULLS FIRST`)
+    .limit(P('limit'))
+    .prepare()
+})
+
 /** The parked rows per kind, through their partial index (diagnostics, on demand). */
 const parkedByKind = preparedGlobal((db, t) => {
   const c = bareColumns(j(t))
@@ -544,9 +573,15 @@ export class JobsRepository {
     })
   }
 
-  /** The next due rows of `lane`, in due order: one statement. */
-  async due(lane: JobLane, limit: number): Promise<DueJob[]> {
-    const rows = await dueScan(this.db).all({ lane, limit })
+  /**
+   * The next due rows of `lane`, in due order: one statement. With `workspace`, only that
+   * workspace's rows (a runner that serves one workspace).
+   */
+  async due(lane: JobLane, limit: number, workspace?: string): Promise<DueJob[]> {
+    const rows =
+      workspace === undefined
+        ? await dueScan(this.db).all({ lane, limit })
+        : await dueScanOfWorkspace(this.db).all({ lane, workspace, limit })
     return rows.map((r) => ({
       workspaceId: r.workspaceId,
       kind: r.kind,

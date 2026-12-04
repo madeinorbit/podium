@@ -4,6 +4,7 @@
  * finish, the atomic finish, retries and parking, the idle cost of a poll, and that none of it
  * writes a change-log row or takes a workspace's write lock.
  */
+import { asWorkspaceId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
@@ -13,6 +14,7 @@ import type { SessionStore, StoreDatabase } from '../store'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { countStatements, expectConstantStatements } from '../test-support/statement-count'
+import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { GLOBAL_CONTEXT } from './executor/transaction-context'
 import type { ScheduleJobRow } from './jobs'
 
@@ -557,8 +559,9 @@ describe('the runner', () => {
     expect(worker.diagnostics().notTakenHere).toEqual([
       { kind: 'test.flagged', reason: expect.stringMatching(/needsMachineLink.*POD-0000/) },
     ])
+    const workspace = store.workspaceId
     await database.jobs.schedule({
-      workspace: '',
+      workspace,
       kind: 'test.flagged',
       key: '',
       lane: 'machine-link',
@@ -567,11 +570,11 @@ describe('the runner', () => {
     })
     await worker.pollOnce()
     await worker.settled()
-    expect(await database.jobs.get('', 'test.flagged', '')).toBeDefined()
-    const linked = new JobRunner({ database, kinds, lane: 'machine-link' })
+    expect(await database.jobs.get(workspace, 'test.flagged', '')).toBeDefined()
+    const linked = new JobRunner({ database, kinds, lane: 'machine-link', workspace })
     await linked.pollOnce()
     await linked.settled()
-    expect(await database.jobs.get('', 'test.flagged', '')).toBeUndefined()
+    expect(await database.jobs.get(workspace, 'test.flagged', '')).toBeUndefined()
   })
 
   it('reports a run that blocks the serving loop past its budget, per kind', async () => {
@@ -589,7 +592,10 @@ describe('the runner', () => {
         return 'done'
       },
     })
-    const result = await runJobNow(database, kinds, { kind: 'test.flagged' })
+    const result = await runJobNow(database, kinds, {
+      kind: 'test.flagged',
+      workspace: store.workspaceId,
+    })
     expect(result?.maxLoopBlockMs).toBeGreaterThanOrEqual(150)
     const { expectWithinLoopBudget } = await import('../test-support/jobs')
     expect(() => expectWithinLoopBudget(result)).toThrow(/blocked the loop/)
@@ -652,5 +658,124 @@ describe('the runner', () => {
     })
     expect(inside).toBe(true)
     expect(await markerOf('install')).toBeDefined()
+  })
+})
+
+describe('a machine-link runner serves one workspace (POD-7886)', () => {
+  const A = asWorkspaceId('ws_link_a')
+  const B = asWorkspaceId('ws_link_b')
+  let a: SessionStore
+  let shared: StoreDatabase
+  /** Every run of the flagged kind: the job's workspace and the store it was handed. */
+  let runs: { job: string | undefined; store: string | undefined; key: string }[]
+
+  beforeEach(async () => {
+    ;[a] = await openWorkspaceStores([A, B])
+    shared = a.database
+    runs = []
+    kinds.define({
+      kind: 'test.flagged',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      needsMachineLink: { removedBy: 'POD-0000' },
+      run: async (ctx) => {
+        runs.push({ job: ctx.workspaceId, store: ctx.store?.workspaceId, key: ctx.key })
+        return 'done'
+      },
+    })
+  })
+
+  afterEach(async () => {
+    await a.close()
+  })
+
+  const flagged = (workspace: string, key: string, dueAt = 0) =>
+    shared.jobs.schedule({
+      workspace,
+      kind: 'test.flagged',
+      key,
+      lane: 'machine-link',
+      dueAt,
+      payloadJson: null,
+    })
+
+  it('runs only its own workspace jobs; the other workspace row stays due, never claimed', async () => {
+    await flagged(A, 'mine')
+    await flagged(B, 'theirs')
+    const linkedA = new JobRunner({ database: shared, kinds, lane: 'machine-link', workspace: A })
+    await linkedA.pollOnce()
+    await linkedA.settled()
+    await linkedA.pollOnce()
+    await linkedA.settled()
+    expect(runs).toEqual([{ job: A, store: A, key: 'mine' }])
+    expect(await shared.jobs.get(A, 'test.flagged', 'mine')).toBeUndefined()
+    expect(await shared.jobs.get(B, 'test.flagged', 'theirs')).toMatchObject({
+      holder: null,
+      attempt: 0,
+    })
+    expect(linkedA.diagnostics()).toMatchObject({ workspace: A })
+    // A process that serves B takes it, with B's store.
+    const linkedB = new JobRunner({ database: shared, kinds, lane: 'machine-link', workspace: B })
+    await linkedB.pollOnce()
+    await linkedB.settled()
+    expect(runs).toEqual([
+      { job: A, store: A, key: 'mine' },
+      { job: B, store: B, key: 'theirs' },
+    ])
+  })
+
+  it('is not starved by due rows of other workspaces that fill a scan', async () => {
+    await flagged(B, 'b1', 1)
+    await flagged(B, 'b2', 2)
+    await flagged(B, 'b3', 3)
+    await flagged(A, 'mine', 10)
+    const linkedA = new JobRunner({
+      database: shared,
+      kinds,
+      lane: 'machine-link',
+      workspace: A,
+      scanLimit: 2,
+    })
+    await linkedA.pollOnce()
+    await linkedA.settled()
+    expect(runs).toEqual([{ job: A, store: A, key: 'mine' }])
+  })
+
+  it('refuses rather than falls back: no workspace, another workspace, an install row', async () => {
+    expect(() => new JobRunner({ database: shared, kinds, lane: 'machine-link' })).toThrow(
+      /serves one workspace/,
+    )
+    await flagged(B, 'theirs')
+    await flagged('', 'install')
+    const linkedA = new JobRunner({ database: shared, kinds, lane: 'machine-link', workspace: A })
+    await expect(linkedA.runNow('test.flagged', B, 'theirs')).rejects.toThrow(/serves workspace/)
+    await expect(linkedA.runNow('test.flagged', '', 'install')).rejects.toThrow(/serves workspace/)
+    await linkedA.pollOnce()
+    await linkedA.settled()
+    expect(runs).toEqual([])
+    expect(await shared.jobs.get(B, 'test.flagged', 'theirs')).toMatchObject({ attempt: 0 })
+    expect(await shared.jobs.get('', 'test.flagged', 'install')).toMatchObject({ attempt: 0 })
+  })
+
+  it('hands back a claimed row of another workspace without running it', async () => {
+    await flagged(B, 'theirs')
+    const [row] = await shared.jobs.due('machine-link', 10, B)
+    if (!row) throw new Error('the row is not due')
+    const results: string[] = []
+    const linkedA = new JobRunner({
+      database: shared,
+      kinds,
+      lane: 'machine-link',
+      workspace: A,
+      onRun: (result) => results.push(result.outcome),
+    })
+    // A scan that returned another workspace's row (it cannot): the run refuses it.
+    vi.spyOn(shared.jobs, 'due').mockResolvedValueOnce([row])
+    await linkedA.pollOnce()
+    await linkedA.settled()
+    expect(results).toEqual(['refused'])
+    expect(runs).toEqual([])
+    expect(await shared.jobs.get(B, 'test.flagged', 'theirs')).toMatchObject({ holder: null })
+    expect(await shared.jobs.due('machine-link', 10, B)).toHaveLength(1)
   })
 })

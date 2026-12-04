@@ -2714,9 +2714,12 @@ export async function startServer(
       })
       const workspaceStore = jobStores.store
       if (runs.machine && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
+        // This process's modules and daemon links serve the workspace it loaded, so its flagged
+        // jobs are that workspace's only; another workspace's wait for its own (POD-7886).
         const runner = new JobRunner({
           database,
           lane: 'machine-link',
+          workspace: loadedWorkspaceId,
           workspaceStore,
           // A flagged kind's handler reaches this process's modules (POD-7842, design D8).
           modules: registry.modules,

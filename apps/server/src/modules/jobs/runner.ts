@@ -22,6 +22,12 @@
  * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
  * runner measures how long each run blocks the loop against `loopBudgetMs`.
  *
+ * ONE WORKSPACE ON LANE `machine-link` (POD-7886). A process's modules and daemon links serve the
+ * one workspace it loaded, so a machine-link runner is bound to that workspace: its due scan
+ * reads only that workspace's rows, and a row of any other workspace (or an install-level row)
+ * is refused and handed back, never run with another workspace's modules. A hosted database
+ * holds many workspaces; each one's flagged jobs wait for a process that serves it.
+ *
  * DIAGNOSTICS. Per kind: runs, outcomes, failures, lost holds, the longest loop block, and for a
  * reaction the rows its writes saved past the depth limit (`loopBraked`); the kinds
  * this runner does not take; and, on demand, the parked rows. A summary is logged once a minute
@@ -90,6 +96,12 @@ export interface JobRunnerOptions {
    * (POD-7842). Lane `worker` hands none.
    */
   readonly modules?: RegistryModules
+  /**
+   * The one workspace this runner serves: it scans, claims and runs only that workspace's rows.
+   * Required on lane `machine-link`, whose runs reach the process's modules and daemon links,
+   * which are this workspace's only (POD-7886).
+   */
+  readonly workspace?: WorkspaceId
   readonly pollMs?: number
   readonly scanLimit?: number
   readonly concurrency?: number
@@ -144,6 +156,8 @@ export interface JobKindStats {
 export interface JobRunnerDiagnostics {
   readonly holder: string
   readonly lane: JobLane
+  /** The one workspace this runner serves, when bound (lane `machine-link`). */
+  readonly workspace?: WorkspaceId
   readonly running: number
   readonly scans: number
   readonly kinds: Readonly<Record<string, JobKindStats>>
@@ -162,6 +176,8 @@ interface ActiveRun {
 export class JobRunner {
   readonly holder: string
   readonly lane: JobLane
+  /** The one workspace this runner serves; `undefined`: every workspace (lane `worker`). */
+  readonly workspace: WorkspaceId | undefined
   private readonly database: StoreDatabase
   private readonly kinds: JobKinds
   private readonly pollMs: number
@@ -185,6 +201,11 @@ export class JobRunner {
   constructor(private readonly options: JobRunnerOptions) {
     this.database = options.database
     this.lane = options.lane
+    this.workspace = options.workspace
+    if (options.lane === 'machine-link' && !options.workspace) {
+      // Its runs reach this process's modules and links: one workspace's (POD-7886).
+      throw new Error('a machine-link job runner serves one workspace: pass `workspace`')
+    }
     this.kinds = options.kinds ?? jobKinds
     this.holder = options.holder ?? `${options.lane}:${process.pid}:${randomUUID().slice(0, 8)}`
     this.pollMs = options.pollMs ?? DEFAULT_JOB_POLL_MS
@@ -250,7 +271,10 @@ export class JobRunner {
   private async scanAndRun(): Promise<void> {
     if (this.active.size >= this.concurrency) return
     this.scans += 1
-    const due = shuffle(await this.database.jobs.due(this.lane, this.scanLimit), this.random)
+    const due = shuffle(
+      await this.database.jobs.due(this.lane, this.scanLimit, this.workspace),
+      this.random,
+    )
     for (const row of due) {
       if (this.closing || this.active.size >= this.concurrency) return
       const kind = this.kinds.get(row.kind)
@@ -293,6 +317,11 @@ export class JobRunner {
   ): Promise<JobRunResult | undefined> {
     const kind = this.kinds.get(kindName)
     if (!kind) throw new Error(`unknown job kind '${kindName}'`)
+    if (!this.serves(workspace)) {
+      throw new Error(
+        `this job runner serves workspace '${this.workspace}', not '${workspace || 'install'}'`,
+      )
+    }
     const claimed = await this.database.jobs.claim({
       workspace,
       kind: kindName,
@@ -358,6 +387,17 @@ export class JobRunner {
       ...(reaction === undefined || reaction.braked === 0 ? {} : { loopBraked: reaction.braked }),
     })
     try {
+      if (!this.serves(hold.workspaceId)) {
+        // Never run with another workspace's modules and links: hand the row back for a
+        // process that serves its workspace (POD-7886).
+        log.warn('a job runner refused a job of a workspace it does not serve', {
+          kind: kind.kind,
+          workspace: hold.workspaceId,
+          serves: this.workspace,
+        })
+        await this.database.jobs.release(hold)
+        return result('refused', `this runner serves workspace '${this.workspace}'`)
+      }
       const payload = kind.payload.safeParse(parsePayload(claimed.payloadJson))
       if (!payload.success) {
         return result(await this.failAtLimit(kind, hold, 'the payload does not match its schema'))
@@ -436,6 +476,11 @@ export class JobRunner {
       stopHoldWatch()
       probe.stop()
     }
+  }
+
+  /** Whether this runner takes rows of `workspace` (a stored id; '' for install-level). */
+  private serves(workspace: string): boolean {
+    return this.workspace === undefined || workspace === this.workspace
   }
 
   /** A run's outcome as the row's finish. */
@@ -605,6 +650,7 @@ export class JobRunner {
     return {
       holder: this.holder,
       lane: this.lane,
+      ...(this.workspace === undefined ? {} : { workspace: this.workspace }),
       running: this.active.size,
       scans: this.scans,
       kinds: Object.fromEntries([...this.stats].map(([kind, s]) => [kind, { ...s }])),

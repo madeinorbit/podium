@@ -6,6 +6,7 @@
  * `jobRuns`).
  */
 
+import type { WorkspaceId } from '@podium/model'
 import type { JobKinds } from '../modules/jobs/kinds'
 import { DEFAULT_LOOP_BUDGET_MS, JobRunner, type JobRunResult } from '../modules/jobs/runner'
 import type { StoreDatabase } from '../store'
@@ -58,6 +59,8 @@ export async function runJobNow(
     database,
     kinds,
     lane: kind.lane,
+    // A machine-link runner serves one workspace: the job's (POD-7886).
+    ...(kind.lane === 'machine-link' ? { workspace: workspace as WorkspaceId } : {}),
     holder: target.holder ?? `test-runner-${Math.random().toString(36).slice(2, 8)}`,
   })
   try {
