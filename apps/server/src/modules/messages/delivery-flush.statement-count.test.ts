@@ -37,7 +37,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { SuperagentService } from '../superagent'
 import { type MailHarness, mailHarness } from './characterization-support'
-import type { MessageDeliveryDeps } from './service'
+import type { MessageDeliveryDeps, MessageDeliveryService } from './service'
 
 const SENDER = asSessionId('sFrom')
 /** Measured on the polaris VM (POD-6231): 13. Now 12: the session owner check
@@ -82,10 +82,20 @@ interface Fixture {
   issueIds: IssueId[]
 }
 
+/** These pins drive one explicit flush. A zero-delay flush can otherwise run
+ *  during the fixture's awaited Postgres reads and consume part of its batch. */
+function flushExplicitly(service: MessageDeliveryService): void {
+  const { scheduler } = service as unknown as {
+    scheduler: { scheduleDeliveryFlush(): void }
+  }
+  vi.spyOn(scheduler, 'scheduleDeliveryFlush').mockImplementation(() => {})
+}
+
 /** `size` open issues with no session, one stored `lifecycle` message to each,
  *  every target queued for the next flush. */
 async function heldMail(size: number, lifecycle: MessageRow['lifecycle']): Promise<Fixture> {
   const h = await mailHarness()
+  flushExplicitly(h.svc)
   const issueIds: IssueId[] = []
   for (let i = 0; i < size; i++) {
     const { id } = await h.createIssue({ title: `target ${i}` })
@@ -195,6 +205,7 @@ interface ChangedSessions {
  *  and half only in a folder under it, and one message to the first. */
 async function changedSessions(size: number): Promise<ChangedSessions> {
   const h = await mailHarness()
+  flushExplicitly(h.svc)
   const { id } = await h.createIssue({ title: 'workspace' })
   await h.setWorktree(id, '/repo/.worktrees/workspace')
   const sessions = h.put(
@@ -242,7 +253,8 @@ describe('session changes: pinned statement counts at 5 and 200 sessions [POD-62
         },
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 6 -> 8.
-      8,
+      // POD-7913: the hand-off also writes the saved turn hop: 8 -> 9.
+      9,
     )
   })
 })
@@ -272,6 +284,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
   await quietBackgroundWork(reg)
+  flushExplicitly(reg.modules.messages)
   const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
     repoPath: '/repo',
     title: 'Mail',

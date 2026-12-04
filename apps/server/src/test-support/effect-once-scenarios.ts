@@ -10,10 +10,10 @@ import { asSessionId, asThreadId, asUserId, type MachineId, type SessionId } fro
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
-import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import type { MessageRow } from '../store/types'
-import { seedMessage } from './seed-message'
+import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
+import { seedMessage } from './seed-message'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {

@@ -122,12 +122,12 @@ describe('wake cooldown claim', () => {
       const bothRead = new Promise<void>((resolve) => {
         release = resolve
       })
-      const get = target.h.store.messages.getWakeCooldown.bind(target.h.store.messages)
+      const get = target.h.store.messages.getWakeCooldowns.bind(target.h.store.messages)
       let reads = 0
       const spy = vi
-        .spyOn(target.h.store.messages, 'getWakeCooldown')
-        .mockImplementation(async (key) => {
-          const value = await get(key)
+        .spyOn(target.h.store.messages, 'getWakeCooldowns')
+        .mockImplementation(async (keys) => {
+          const value = await get(keys)
           if (++reads === 2) release()
           await bothRead
           return value
@@ -227,6 +227,20 @@ it('one read and one claim cover a resume that falls back to spawn', async () =>
   } finally {
     h.svc.dispose()
     await h.store.close()
+  }
+})
+
+it('a failed spawn keeps its single cooldown read and claim for retry scheduling', async () => {
+  const target = await fixture(true)
+  const svc = await target.open()
+  try {
+    expect(await cooldownStatements(target.h, async () => await target.send(svc))).toEqual({
+      reads: 1,
+      writes: 1,
+    })
+  } finally {
+    svc.dispose()
+    await target.dispose()
   }
 })
 

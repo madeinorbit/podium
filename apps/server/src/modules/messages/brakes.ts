@@ -120,10 +120,15 @@ export class DeliveryBrakes {
 
   /** Only the caller whose guarded write commits may queueText/spawn. The
    *  attempt remains charged if that later wake fails, as before. */
-  async claimWake(key: string): Promise<boolean> {
+  async claimWake(key: string, primed?: Map<string, number>): Promise<boolean> {
     const attemptedAt = this.deps.now()
     const cutoff = new Date(Date.parse(attemptedAt) - WAKE_COOLDOWN_MS).toISOString()
-    return await this.deps.messages.claimWakeCooldown(key, attemptedAt, cutoff)
+    const won = await this.deps.messages.claimWakeCooldown(key, attemptedAt, cutoff)
+    // Keep only this operation's memo current. A loser must read the winner's
+    // timestamp before scheduling its retry; the cold snapshot cannot tell it.
+    if (won) primed?.set(key, Date.parse(attemptedAt))
+    else primed?.delete(key)
+    return won
   }
 
   // ---- brake 2: spawn budget -----------------------------------------------

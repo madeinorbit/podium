@@ -251,6 +251,10 @@ describe('POD-1179: every wake-capable mail command declares machineVerb `use`',
  * a caller chose.
  */
 const ALLOWED_DIRECT_SENDERS: Record<string, string> = {
+  'test-support/message-hop.ts':
+    'Test-only Core-process triggers for the saved turn hop, including the next send after another process clears it.',
+  'test-support/message-wake-cooldown.ts':
+    'Test-only Core-process triggers for the wake claim: fresh sends must observe the other process’s cooldown row.',
   'modules/messages/handlers/send.ts':
     'THE governed path itself — the `mail.send` handler, reached only through the contract.',
   'modules/messages/handlers/reply.ts': 'The `mail.reply` handler. Same: behind the contract.',
