@@ -17,6 +17,7 @@ import {
 } from '../modules/machine-commands'
 import { machineSettingsRegistry } from '../modules/machine-settings'
 import { MessageDeliveryService } from '../modules/messages/service'
+import { currentReaction } from '../modules/reactions/depth'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import type { MessageRow } from '../store'
@@ -65,9 +66,10 @@ const deliveryPrototype = MessageDeliveryService.prototype as unknown as {
 }
 const attemptDelivery = deliveryPrototype.attemptDelivery
 deliveryPrototype.attemptDelivery = async function (writer, message, options) {
+  const reaction = currentReaction()?.reaction ?? null
   const result = await attemptDelivery.call(this, writer, message, options)
   if (message.id === MAIL_MOVE_MESSAGE) {
-    mailMoveAttempts.push({ messageId: message.id, pid: process.pid, at: Date.now() })
+    mailMoveAttempts.push({ messageId: message.id, pid: process.pid, at: Date.now(), reaction })
   }
   return result
 }

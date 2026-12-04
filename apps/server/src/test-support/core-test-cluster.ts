@@ -39,6 +39,7 @@ export interface CoreMailMoveAttempt {
   readonly messageId: string
   readonly pid: number
   readonly at: number
+  readonly reaction: string | null
 }
 
 /** A machine-command operation a test runs inside a Core (POD-7688); see `core-test-process.ts`. */

@@ -24,6 +24,9 @@ async function until<T>(
 const attempts = async (cluster: Cluster, index: number) =>
   (await cluster.mailMove(index, { op: 'attempts' })) as CoreMailMoveAttempt[]
 
+const reactionAttempts = async (cluster: Cluster, index: number) =>
+  (await attempts(cluster, index)).filter((attempt) => attempt.reaction === REACTION)
+
 async function fixture(
   engine: 'sqlite' | 'pg',
   worker: boolean,
@@ -61,7 +64,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       test(`${engine}: ${kind} move in ${worker ? 'a worker job' : 'a process without a machine link'} rechecks the old mail within 2 s`, async () => {
         const { cluster, socket } = await fixture(engine, worker, kind !== 'session')
         try {
-          const before = (await attempts(cluster, 0)).length
+          const before = (await reactionAttempts(cluster, 0)).length
           const movedAt = Date.now()
           if (worker) {
             await cluster.scheduleTestJob(1, {
@@ -73,7 +76,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
             await cluster.mailMove(1, { op: 'move', move: { kind } })
           }
           const retried = await until('mail retried by the machine-link process', async () => {
-            const rows = await attempts(cluster, 0)
+            const rows = await reactionAttempts(cluster, 0)
             return rows.length > before ? rows[before] : undefined
           })
           expect(retried.at - movedAt).toBeLessThan(2_000)
@@ -93,7 +96,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
             expect(
               writer.runners.every((runner) => (runner.kinds[REACTION]?.runs ?? 0) === 0),
             ).toBe(true)
-          expect(await attempts(cluster, 1)).toEqual([])
+          // The writer's ordinary eligibility refresh can inspect mail too. The saved
+          // reaction itself must run on the link holder.
+          expect(await reactionAttempts(cluster, 1)).toEqual([])
         } finally {
           socket.terminate()
           await cluster.close()
@@ -105,7 +110,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
   test(`${engine}: a competing machine-link process without workspace links keeps the sweep pending`, async () => {
     const { cluster, socket } = await fixture(engine, false, false, true)
     try {
-      const before = (await attempts(cluster, 0)).length
+      const before = (await reactionAttempts(cluster, 0)).length
       process.kill(cluster.route(0).pid, 'SIGSTOP')
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
       await until(
@@ -118,13 +123,15 @@ for (const engine of ['sqlite', 'pg'] as const) {
         },
         3_000,
       )
-      expect(await attempts(cluster, 1)).toEqual([])
+      expect(await reactionAttempts(cluster, 1)).toEqual([])
       expect((await cluster.jobRow(1, REACTION, ''))?.dueAt).toBeGreaterThan(Date.now() + 750)
+      // Hand the retained row to the link holder without testing claim-race fairness here.
+      await cluster.stop(1)
       process.kill(cluster.route(0).pid, 'SIGCONT')
       await until(
         'the machine-link holder retried the retained mail',
         async () => {
-          return (await attempts(cluster, 0)).length > before ? true : undefined
+          return (await reactionAttempts(cluster, 0)).length > before ? true : undefined
         },
         7_000,
       )
@@ -158,7 +165,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           },
           10_000,
         )
-        expect((await attempts(cluster, 0)).length).toBeGreaterThan(0)
+        expect((await reactionAttempts(cluster, 0)).length).toBeGreaterThan(0)
         expect(await cluster.jobRow(1, REACTION, '')).toBeNull()
         expect(await cluster.mailMove(1, { op: 'state' })).toMatchObject({
           members: [],
