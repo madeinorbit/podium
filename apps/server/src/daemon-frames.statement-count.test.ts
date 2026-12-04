@@ -6,13 +6,15 @@
  * §2: about 1.25 statements per frame), so each common kind is pinned here.
  */
 import type { AgentRuntimeState, SessionId } from '@podium/model'
-import type { MachineReportKindName } from '@podium/protocol/daemon'
+import type { ControlMessage, MachineReportKindName } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
+import type { RootStoreExecutor } from './store/executor/executor'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportAnyToServer, reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { completeRun, nextRunCommand } from './test-support/session-run'
 import {
   expectArmed,
   expectConstantStatements,
@@ -132,6 +134,9 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
     instanceId: 'default',
     rehearseBoot: true,
   })
+  // POD-7758: rehearsal leaves services stopped; first starts need the command hand-over.
+  reg.machineNudges.start()
+  reg.machineCommands.start()
   // POD-7681: retain the real parking refreshes, including an exit's two triggers, without adding synthetic work to the pin.
   const parkingRefreshes = new Set<Promise<void>>()
   const refresh = reg.parkingFacts.refresh.bind(reg.parkingFacts)
@@ -143,7 +148,16 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
   const finishParkingRefreshes = async () => {
     while (parkingRefreshes.size > 0) await Promise.all(parkingRefreshes)
   }
-  await settledCommand(() => attachHostDaemon(reg, () => {}))
+  const frames: ControlMessage[] = []
+  await settledCommand(() =>
+    attachHostDaemon(
+      reg,
+      (message) => {
+        frames.push(message)
+      },
+      { runSessionRuns: false },
+    ),
+  )
   await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
@@ -156,16 +170,15 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
         cwd: `/w${i}`,
       }),
     )
+    // POD-7758: complete the first run's lease, material, bind and result outside frame counts.
+    // Explicit runs leave no fake-daemon status-poll timer reading sessions during the next frame.
+    await reg.machineNudges.settled()
+    await reg.machineCommands.settled()
+    const command = await nextRunCommand(frames, sessionId)
     await settledOperation(() =>
-      reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'bind',
-        sessionId,
-        cmd: 'codex',
-        cwd: `/w${i}`,
-        agentKind: 'codex',
-        geometry: { cols: 80, rows: 24 },
+      completeRun(reg, reg.sessionStore.hostMachine!.id, frames, command, {
         ...(contract ? { driverId: 'codex-app-server' } : {}),
-      } as never),
+      }),
     )
     ids.push(sessionId)
   }
@@ -174,6 +187,11 @@ async function fixture(size: number, contract = false): Promise<Fixture> {
   await settle(reg)
   // POD-7681: finish setup's parking-fact refresh before counting a frame's own work.
   await finishParkingRefreshes()
+  // POD-7758: hand-over services are needed only for setup; retain rehearsal's frame-only window.
+  await reg.machineNudges.close()
+  await reg.machineCommands.close()
+  // The probe counts completions: drain reads setup already queued without issuing synthetic SQL.
+  await (store.database as unknown as { executor: RootStoreExecutor }).executor.scheduler.settled()
   return { store, reg, ids, finishParkingRefreshes }
 }
 
@@ -187,6 +205,8 @@ async function settle(reg: SessionRegistry): Promise<void> {
   await settledOperation(() => reg.modules.messages.flushDeliveryTriggers())
   await settledOperation(() => reg.modules.sessions.flushBroadcasts())
   await reg.changeLedger.authority.settled()
+  // POD-7681: finish retained setting notifications, including their machine-routing read.
+  await reg.sessionStore.database.effectsSettled()
 }
 
 const route = async (f: Fixture, frame: unknown) => {

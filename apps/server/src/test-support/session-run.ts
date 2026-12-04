@@ -146,6 +146,8 @@ export async function completeRun(
     workFolder?: SessionRunCommandResult['workFolder']
     fail?: { step: NonNullable<SessionRunCommandResult['step']>; reason: string; held?: boolean }
     bind?: false
+    /** The driver the fixture process reports when it binds. */
+    driverId?: string
   } = {},
 ): Promise<CompletedRun> {
   const body = command.body as SessionRunCommandBody
@@ -214,6 +216,7 @@ export async function completeRun(
         cwd,
         agentKind: setup.spawn.agentKind,
         geometry: setup.spawn.geometry ?? { cols: 80, rows: 24 },
+        ...(opts.driverId ? { driverId: opts.driverId } : {}),
       } as never,
     )
   }
