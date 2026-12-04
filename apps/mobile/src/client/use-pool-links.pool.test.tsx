@@ -735,4 +735,3 @@ it('keeps healthy usage, quota and machines when the first cost read fails', asy
   expect(app.view.queryByText('Reading quota…')).toBeNull()
   expect(app.view.queryByText(/No machine is signed in/)).toBeNull()
 })
-

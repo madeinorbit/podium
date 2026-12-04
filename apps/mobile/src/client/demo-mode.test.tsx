@@ -24,9 +24,10 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 // CJS graph, whose direct React Native require bypasses Vite's web alias.
 vi.mock('./ServerProfileGate', () => ({ useOptionalServerProfile: () => null }))
 
-import { DEMO_ISSUES, DEMO_SESSIONS, demoEnabled } from './demoData'
-import { useConnected } from './hooks'
 import { useIssues, useSessions } from '../../test/roster-hooks'
+import { DEMO_ISSUES, DEMO_SESSIONS, demoEnabled } from './demoData'
+import { markFirstRoute } from './first-route'
+import { useConnected } from './hooks'
 import { MobileClientProvider } from './MobileClientProvider'
 import { useMobilePoolProjection } from './mobile-pool'
 
@@ -68,7 +69,8 @@ function DemoProbe() {
 function readRowCount(pool: MobxPool) {
   return mobileWorkView(pool)
     .mobileSections()
-    .sectionKeys.map(key => mobileWorkView(pool).mobileSections().section(key)).reduce((count, section) => count + section.data.length, 0)
+    .sectionKeys.map((key) => mobileWorkView(pool).mobileSections().section(key))
+    .reduce((count, section) => count + section.data.length, 0)
 }
 
 async function mountDemo() {
@@ -78,6 +80,8 @@ async function mountDemo() {
     </MobileClientProvider>,
   )
   await act(async () => {
+    // The test mounts demo content without the app's launch overlay.
+    markFirstRoute()
     await Promise.resolve()
     await Promise.resolve()
   })

@@ -13,7 +13,9 @@ describe('native Podium link registration and delivery', () => {
   })
 
   it('keeps cold and warm native URLs on the same mobile host path', () => {
-    expect(hostSource).toContain('await readInitialAppUrl()')
+    expect(hostSource).toContain(
+      "await startupTiming.measure('profile.initial-url', readInitialAppUrl)",
+    )
     expect(hostSource).toContain('handleLink(initialUrl)')
     expect(hostSource).toContain('subscribeAppUrls(handleLink)')
     expect(linksSource).toContain('Linking.getInitialURL()')
