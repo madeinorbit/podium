@@ -1820,6 +1820,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads the injected clock for message and audit timestamps; it writes nothing and publishes nothing.',
   },
+  'apps/server/src/store/notification-facts.ts#NotificationArbiter.now': {
+    kind: 'contained',
+    why: 'Reads the injected clock to timestamp and expire a saved claim; it writes nothing and publishes nothing.',
+  },
   'apps/server/src/relay.ts#SessionRegistry.now': {
     kind: 'contained',
     why: 'Reads the injected registry clock to timestamp the audit row in its transaction; no value is published outside the database.',
