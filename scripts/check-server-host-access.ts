@@ -64,6 +64,10 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Serves the wake-up socket of the processes on one SQLite file, beside that file.',
   },
   {
+    path: 'sync-child.ts',
+    reason: "Makes the Sync child's owner-only socket beside the database it serves.",
+  },
+  {
     path: 'store/executor/lane-intent-audit.ts',
     reason: 'Writes the opt-in statement-intent test-lane report.',
   },

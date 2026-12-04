@@ -66,6 +66,8 @@ export interface ChildSupervisorOptions {
   readonly now?: () => number
   /** Called on every state change. */
   readonly onStatus?: (status: SupervisedChildStatus) => void
+  /** Called when the child says `ready`, with the port it named (a child on loopback TCP). */
+  readonly onReady?: (ready: { readonly port?: number }) => void
 }
 
 export class ChildSupervisor {
@@ -139,6 +141,7 @@ export class ChildSupervisor {
         this.lastSign = this.now()
         if (message.type === 'ready') {
           if (this.restarts > 0) log.info(`${this.options.name} recovered`, { pid: child.pid })
+          this.options.onReady?.(message.port === undefined ? {} : { port: message.port })
           this.set('running')
         }
       },

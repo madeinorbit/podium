@@ -26,7 +26,11 @@ import {
   hashPassword,
   readLegacyInstancePasswordHash,
 } from '@podium/runtime/auth-store'
-import type { ChildSupervisor } from '@podium/runtime/child-supervisor'
+import {
+  type ChildCommand,
+  ChildSupervisor,
+  type SupervisedChildStatus,
+} from '@podium/runtime/child-supervisor'
 import {
   assertAppUrlCompatible,
   isSyncProcess,
@@ -115,6 +119,8 @@ import {
   prepareDaemonFrame,
   recordHelloBuild,
 } from './gateway/peer-handshake'
+import { RELAY_SECRET_HEADER, stripRelayFactHeaders } from './gateway/relay-facts'
+import { createSyncPipe, SYNC_PIPE_GOING_AWAY_CLOSE, withSyncPipe } from './gateway/sync-pipe'
 import {
   attachWebSockets,
   HTTP_IDLE_TIMEOUT_S,
@@ -233,6 +239,13 @@ import {
 } from './store'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
+import {
+  syncChildCommand as productionSyncChildCommand,
+  SYNC_CHILD_STOP_BOUND_MS,
+  type SyncChildAddress,
+  syncChildAddress,
+  withSyncChildEffectKinds,
+} from './sync-child'
 import type { SyncWorkerClient } from './sync-worker/worker-client'
 import { wireTelemetry } from './telemetry'
 import { contextPrincipal, logProcedureFailure } from './trpc'
@@ -349,7 +362,25 @@ export interface ServerHandle {
     readonly runners: readonly import('./modules/jobs/runner').JobRunnerDiagnostics[]
     readonly backgroundWorker?: import('@podium/runtime/child-supervisor').SupervisedChildStatus
   }
+  /**
+   * The Sync child (POD-7767), when this process starts one: its supervisor's state with the
+   * piped socket count, and a request to the child itself over its private listener (tests).
+   */
+  readonly syncChild?: {
+    status(): SyncChildComponent
+    /** Where the child listens while it is ready. */
+    address(): SyncChildAddress | undefined
+    fetch(path: string): Promise<Response>
+  }
   close(): Promise<void>
+}
+
+/** The Sync child as `/version` shows it (`components.sync`, POD-7767). */
+export interface SyncChildComponent extends SupervisedChildStatus {
+  /** Ready: the child said so and `/feed` is relayed to it. */
+  readonly ready: boolean
+  /** `/feed` sockets relayed to the child now. */
+  readonly sockets: number
 }
 
 /**
@@ -486,6 +517,8 @@ export function registerVersionRoute(
     backgroundWorker?: () =>
       | import('@podium/runtime/child-supervisor').SupervisedChildStatus
       | undefined
+    /** The Sync child (POD-7767): absent when this process starts none. */
+    sync?: () => SyncChildComponent | undefined
     /** Janitor co-host status for DEGRADED projection [POD-2505]. */
     janitor?: () =>
       | {
@@ -569,10 +602,13 @@ export function registerVersionRoute(
     const daemonConnected = deps.daemonConnected?.() === true
     const janitor = deps.janitor?.()
     const backgroundWorker = deps.backgroundWorker?.()
+    const sync = deps.sync?.()
     const components = {
       ...(janitor ? { janitor } : {}),
       // Named as the operator reads it: "background worker", with its state and restarts.
       ...(backgroundWorker ? { backgroundWorker } : {}),
+      // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
+      ...(sync ? { sync } : {}),
       daemon: { state: daemonConnected ? ('connected' as const) : ('disconnected' as const) },
     }
     return c.json({
@@ -714,6 +750,16 @@ export async function startServer(
           /** No heartbeat for this long restarts the child (`ChildSupervisor`'s default). */
           readonly stallMs?: number
         }
+    /**
+     * The Sync child (POD-7767). A process with no role list starts ONE and relays `/feed` to
+     * it; any explicit role list starts none. There is no setting that turns it off: this is a
+     * test's choice only, `off` being the default under a test runner (the worker child's rule),
+     * `child` the production command, or a child started by the test's own command.
+     */
+    syncChild?:
+      | 'child'
+      | 'off'
+      | { readonly command: () => import('@podium/runtime/child-supervisor').ChildCommand }
   } = {},
 ): Promise<ServerHandle> {
   // The process age here is what came before the server's own boot: the CLI,
@@ -1811,6 +1857,37 @@ export async function startServer(
   const servedEffectKinds = (): readonly string[] =>
     registry.modules.effects?.executors.kinds() ?? []
   let backgroundWorkerChild: ChildSupervisor | undefined
+  // THE SYNC CHILD (POD-7767): started after the listener binds; `/feed` is relayed to it.
+  let syncChild: ChildSupervisor | undefined
+  let syncChildCommand: import('@podium/runtime/child-supervisor').ChildCommand | undefined
+  let syncChildReadyPort: number | undefined
+  let syncChildClosing = false
+  // An explicit role list never starts one (hosted runs a `sync` pool), not even for a test.
+  const syncChildPlacement = rolesNamed
+    ? 'off'
+    : (opts.syncChild ??
+      (process.env.VITEST !== undefined || process.env.NODE_ENV === 'test' ? 'off' : 'child'))
+  /** The child's address while it is ready; undefined while it starts, backs off or stalls. */
+  const syncChildTarget = (): SyncChildAddress | undefined => {
+    if (syncChild?.status().state !== 'running' || syncChildCommand === undefined) return undefined
+    return syncChildAddress(databaseLocation, syncChildCommand, syncChildReadyPort)
+  }
+  const syncPipe =
+    syncChildPlacement === 'off' || rehearsal || recoveryOnly
+      ? undefined
+      : createSyncPipe({
+          target: syncChildTarget,
+          // The facts this process's trust boundary works out, as `/client`'s sign-in reads them.
+          factsOf: (request) => memberOfRequest.factsOf(observedRequest(request)),
+        })
+  const syncChildComponent = (): SyncChildComponent | undefined => {
+    if (syncChild === undefined) return undefined
+    return {
+      ...syncChild.status(),
+      ready: syncChildTarget() !== undefined,
+      sockets: syncPipe?.status().sockets ?? 0,
+    }
+  }
   let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
   // RESOLVED ONCE, AT BOOT. This is a trust decision — which other origins may
@@ -1859,6 +1936,7 @@ export async function startServer(
     daemonConnected: () =>
       hostMachine === null || registry.modules.machines.onlineMachineIds().includes(hostMachine.id),
     backgroundWorker: () => backgroundWorkerChild?.status(),
+    sync: () => syncChildComponent(),
     janitor: () =>
       janitorHost
         ? {
@@ -2538,9 +2616,9 @@ export async function startServer(
     log.info('serving sockets', {
       roles: [...roles].sort().join(','),
       paths: ws ? ['/client', '/daemon', '/machine'] : [],
-      ...(rolesNamed
+      ...(syncChildPlacement === 'off'
         ? {}
-        : { sync: 'no Sync process runs beside this one; /client serves saved data' }),
+        : { sync: '/feed is relayed to the Sync child; /client also serves saved data' }),
     })
     revokeConnectedDeviceSignIn = (sessionId) => ws?.revokeClientCredential(sessionId)
     // A member-access signal reruns the heartbeat's check of that member's sockets here.
@@ -2559,7 +2637,9 @@ export async function startServer(
         hostname: servesNetwork ? host : '127.0.0.1',
         idleTimeout: HTTP_IDLE_TIMEOUT_S,
         ...(tls && servesNetwork ? { tls } : {}),
-        ...(ws ? { websocket: ws.websocket } : {}),
+        ...(ws
+          ? { websocket: syncPipe ? withSyncPipe(ws.websocket, syncPipe) : ws.websocket }
+          : {}),
         async fetch(request, nativeServer) {
           if (rehearsal && !['/health', '/version'].includes(new URL(request.url).pathname)) {
             return new Response('Upgrade rehearsal: session and API traffic disabled', {
@@ -2573,6 +2653,12 @@ export async function startServer(
           }
           const peerAddress = nativeServer.requestIP?.(request)?.address
           if (peerAddress) requestPeerAddresses.set(request, peerAddress)
+          // Only this process may tell its Sync child the connection facts (POD-7767).
+          stripRelayFactHeaders(request.headers)
+          // `/feed` is the Sync child's: relayed to it frame by frame, after its admission.
+          if (syncPipe && !serverMoveDataPlaneDeferred && routedPath(request) === '/feed') {
+            return await syncPipe.handleRequest(request, nativeServer as never)
+          }
           const upgrade =
             !ws || serverMoveDataPlaneDeferred
               ? null
@@ -2670,7 +2756,6 @@ export async function startServer(
         started.add('worker.jobs')
         return
       }
-      const { ChildSupervisor } = await import('@podium/runtime/child-supervisor')
       const { backgroundWorkerCommand, BACKGROUND_WORKER_STOP_BOUND_MS, withServedEffectKinds } =
         await import('./background-worker')
       if (jobsClosing) return
@@ -2698,6 +2783,28 @@ export async function startServer(
       log.warn('background jobs failed to start', { err: error })
     })
     void jobsStarting
+    // THE SYNC CHILD (POD-7767): one Sync process of its own, started once the database is booted
+    // and this listener is bound. It reads the database the boot migrated, on a private socket.
+    if (syncPipe && !syncChildClosing) {
+      const command =
+        syncChildPlacement === 'child'
+          ? () => productionSyncChildCommand()
+          : (syncChildPlacement as { command: () => ChildCommand }).command
+      syncChild = new ChildSupervisor({
+        name: 'sync',
+        // Read at every start: a restart gets a new secret (Windows) and the served kinds now.
+        command: () => {
+          syncChildReadyPort = undefined
+          syncChildCommand = withSyncChildEffectKinds(command(), servedEffectKinds())
+          return syncChildCommand
+        },
+        stopGraceMs: SYNC_CHILD_STOP_BOUND_MS + 3_000,
+        onReady: (ready) => {
+          syncChildReadyPort = ready.port
+        },
+      })
+      started.add('sync.child')
+    }
     // EVERY server process owns a janitor worker thread (PDM-27) — dev,
     // self-hosted and cloud are the same composition, and there is no mode or
     // ordinary environment that turns it off. Rehearsal deliberately omits it.
@@ -3287,6 +3394,23 @@ export async function startServer(
         roles,
         started: () => started,
         ...(loopAccounting ? { loopAccounting } : {}),
+        ...(syncChild
+          ? {
+              syncChild: {
+                status: () => syncChildComponent() as SyncChildComponent,
+                address: syncChildTarget,
+                fetch: async (path: string) => {
+                  const target = syncChildTarget()
+                  if (target === undefined) throw new Error('the Sync child is not ready')
+                  return 'unix' in target
+                    ? await fetch(`http://localhost${path}`, { unix: target.unix } as RequestInit)
+                    : await fetch(`http://127.0.0.1:${target.port}${path}`, {
+                        headers: { [RELAY_SECRET_HEADER]: target.secret },
+                      })
+                },
+              },
+            }
+          : {}),
         jobs: () => ({
           runners: jobRunners.map((runner) => runner.diagnostics()),
           ...(backgroundWorkerChild ? { backgroundWorker: backgroundWorkerChild.status() } : {}),
@@ -3302,16 +3426,20 @@ export async function startServer(
           await closeServerFast({
             closeWebSockets: async () => {
               acceptingRequests = false
+              // The client legs first, then the Sync child (POD-7767) with the background jobs.
+              syncPipe?.closeAll(SYNC_PIPE_GOING_AWAY_CLOSE)
               await ws?.close()
             },
             drainStore: async (persist) => {
               // Background jobs first (POD-7291): the runners hand back what they hold and the
               // child stops, while this store still takes their writes.
               jobsClosing = true
+              syncChildClosing = true
               await jobsStarting
               await Promise.all([
                 ...jobRunners.map((runner) => runner.close()),
                 backgroundWorkerChild?.close(),
+                syncChild?.close(),
               ])
               await jobStores?.flush()
               // A timer pass keeps its original executor context: awaiting it

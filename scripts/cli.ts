@@ -84,6 +84,12 @@ async function runEntry(): Promise<void> {
     )
     if (await runBackgroundWorkerChildIfRequested()) return
   }
+  // A self-hosted server's Sync child (POD-7767), the same way: PODIUM_SYNC_CHILD set, answered
+  // before the CLI so the child claims no instance state and starts no daemon.
+  if (process.env.PODIUM_SYNC_CHILD === '1') {
+    const { runSyncChildIfRequested } = await import('../apps/server/src/sync-child')
+    if (await runSyncChildIfRequested()) return
+  }
   // `podium server migrate --database <url>`: the Postgres deploy step [POD-6981]. It is
   // answered here, before the launcher, because it boots nothing, claims no instance
   // state and needs no running server: it migrates the named database and exits.

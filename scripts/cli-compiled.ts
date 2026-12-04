@@ -19,6 +19,16 @@ const backgroundWorkerChild = async (): Promise<boolean> => {
   )
   return await runBackgroundWorkerChildIfRequested()
 }
-if (!(await runSnapshotVerifierChildIfRequested()) && !(await backgroundWorkerChild())) {
+// A self-hosted server's Sync child (POD-7767), the same way.
+const syncChild = async (): Promise<boolean> => {
+  if (process.env.PODIUM_SYNC_CHILD !== '1') return false
+  const { runSyncChildIfRequested } = await import('../apps/server/src/sync-child.js')
+  return await runSyncChildIfRequested()
+}
+if (
+  !(await runSnapshotVerifierChildIfRequested()) &&
+  !(await backgroundWorkerChild()) &&
+  !(await syncChild())
+) {
   await main()
 }

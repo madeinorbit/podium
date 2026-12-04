@@ -57,6 +57,8 @@ const proxy = {
   // MUST reach the backend, or a set password locks everyone out (login can't get a cookie).
   '/auth': { target: BACKEND, changeOrigin: true },
   '/client': { target: BACKEND_WS, ws: true, changeOrigin: true },
+  // The saved-data socket (POD-7767): relayed by the backend to its Sync child.
+  '/feed': { target: BACKEND_WS, ws: true, changeOrigin: true },
   '/daemon': { target: BACKEND_WS, ws: true, changeOrigin: true },
   // The Expo SPA is served by the backend. Without this proxy, Vite's own SPA
   // fallback returns the desktop index for /mobile in the live source setup.

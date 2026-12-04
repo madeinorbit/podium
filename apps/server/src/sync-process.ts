@@ -24,6 +24,14 @@
  * upgrade (`workspace-edge.ts`), with a lookup by id in the database: a workspace with no feed
  * row is refused 404. A self-hosted database has one workspace and needs no selector.
  *
+ * AS A SELF-HOSTED SERVER'S CHILD (POD-7767). A server with no role list starts one Sync process
+ * as its child (`sync-child.ts`) and relays each client app's `/feed` socket to it frame by frame
+ * (`gateway/sync-pipe.ts`). The child then listens on a PRIVATE listener only
+ * ({@link SyncProcessOptions.privateListener}): an owner-only Unix socket (on Windows, loopback
+ * TCP with a secret per start). There, and only there, it reads the connection facts from the
+ * headers its main process set (`gateway/relay-facts.ts`), and it compresses nothing: its one
+ * peer is the main process, which compresses the client leg.
+ *
  * WHAT IT CANNOT JUDGE. It records no access move and holds no recorded-through mark, so a
  * refused resume is a rescope only on a move the durable rows hold; anything else is
  * `feedResyncRequired`, and the client app's HTTP reload asks the writing process (design 8).
@@ -54,6 +62,7 @@ import {
   type AdmittedClientUpgrade,
   admitClientUpgrade,
   type HeldRole,
+  jsonRefusal,
 } from './gateway/client-upgrade'
 import { FeedPosition } from './gateway/feed-position'
 import { type FeedPeer, FeedServing } from './gateway/feed-serving'
@@ -72,6 +81,7 @@ import {
   type HeartbeatSocket,
   type SweepTimers,
 } from './gateway/plane-liveness'
+import { readRelayFacts, relaySecretMatches } from './gateway/relay-facts'
 import { WS_MAX_PAYLOAD_BYTES } from './gateway/ws-send'
 import type { HostMachine } from './host-machine'
 import {
@@ -126,7 +136,16 @@ export interface SyncProcessOptions {
   readonly wakeUp?: StoreWakeUpOptions
   /** Tests: the heartbeat's timers. */
   readonly heartbeatTimers?: SweepTimers
+  /**
+   * The self-hosted child's private listener (POD-7767), in place of a port: a Unix socket path,
+   * or (Windows) loopback TCP on a port the OS picks with a secret every request must carry.
+   * Only here are the main process's connection-fact headers read.
+   */
+  readonly privateListener?: SyncPrivateListener
 }
+
+/** Where the Sync child listens: never a network port its main process does not guard. */
+export type SyncPrivateListener = { readonly unix: string } | { readonly secret: string }
 
 /** What `/version` of a Sync process reports. */
 export interface SyncProcessStatus {
@@ -286,6 +305,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       trustedProxyHops,
       hostMachine,
       ...(options.publicUrl ? { publicUrl: options.publicUrl } : {}),
+      // Behind the main process the peer is that process: the facts are the ones it sent.
+      ...(options.privateListener ? { factsOf: readRelayFacts } : {}),
     })
     const read = composeReadLedger(store, {
       effectExecutors: effectPublication(effectKinds),
@@ -574,7 +595,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
 
   const websocket: NativeWebSocketHandler<FeedSocketData> = {
     data: {} as FeedSocketData,
-    perMessageDeflate: { compress: '3KB', decompress: '3KB' },
+    // The private listener's one peer is the main process, which compresses the client leg.
+    perMessageDeflate: options.privateListener ? false : { compress: '3KB', decompress: '3KB' },
     maxPayloadLength: WS_MAX_PAYLOAD_BYTES,
     backpressureLimit: NATIVE_BACKPRESSURE_LIMIT_BYTES,
     closeOnBackpressureLimit: false,
@@ -623,10 +645,16 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     },
   }
 
+  /**
+   * Admit a `/feed` upgrade and upgrade it. A plain request (`server` undefined) gets the same
+   * checks and the refusal the upgrade would get, or 400 `upgrade_required` where the upgrade
+   * would be accepted: the main process's pipe asks this way when its own upgrade to the child
+   * was refused, because a refused WebSocket client learns no body (POD-7767).
+   */
   const upgradeFeed = async (
     request: Request,
     url: URL,
-    server: NativeServer<FeedSocketData>,
+    server: NativeServer<FeedSocketData> | undefined,
   ): Promise<Response | undefined> => {
     let held: SyncWorkspace | undefined
     try {
@@ -679,6 +707,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       ) {
         return new Response('Unauthorized', { status: 401, headers: { connection: 'close' } })
       }
+      if (server === undefined) return jsonRefusal(400, { error: 'upgrade_required' })
       const data: FeedSocketData = {
         workspace,
         admitted: { ...admitted, userId: admitted.userId, userRole: admitted.userRole },
@@ -709,20 +738,32 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     version: captureServerBuildVersion(),
   })
 
+  const privateListener = options.privateListener
+  const listenOn =
+    privateListener === undefined
+      ? { port: options.port ?? 0, hostname: options.host ?? '127.0.0.1' }
+      : 'unix' in privateListener
+        ? { unix: privateListener.unix }
+        : { port: 0, hostname: '127.0.0.1' }
+  const secret = privateListener && 'secret' in privateListener ? privateListener.secret : undefined
   const server = serveNative<FeedSocketData>({
-    port: options.port ?? 0,
-    hostname: options.host ?? '127.0.0.1',
+    ...listenOn,
     websocket,
     async fetch(request, srv) {
+      // Windows' private listener is a loopback port: only the main process knows the secret.
+      if (secret !== undefined && !relaySecretMatches(request, secret)) {
+        return jsonRefusal(403, { error: 'forbidden' })
+      }
       const peer = srv.requestIP?.(request)?.address
       if (peer) peerAddresses.set(request, peer)
       const url = new URL(request.url)
       const path = routedPath(request)
       if (path === '/health') return Response.json({ ok: true, role: 'sync' })
       if (path === '/version') return Response.json(status())
-      if (path === '/feed' && request.headers.get('upgrade')?.toLowerCase() === 'websocket') {
+      if (path === '/feed') {
+        const upgrade = request.headers.get('upgrade')?.toLowerCase() === 'websocket'
         try {
-          return await upgradeFeed(request, url, srv)
+          return await upgradeFeed(request, url, upgrade ? srv : undefined)
         } catch (err) {
           const chain: string[] = []
           for (let at: unknown = err; at !== undefined && chain.length < 5; ) {
@@ -746,11 +787,18 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       for (const conn of connectionOf.values()) recheck(conn)
     },
   )
-  log.info('serving sockets', { roles: 'sync', paths: ['/feed'], port: server.port })
+  log.info('serving sockets', {
+    roles: 'sync',
+    paths: ['/feed'],
+    ...(privateListener && 'unix' in privateListener
+      ? { socket: privateListener.unix }
+      : { port: server.port }),
+  })
 
   let closing: Promise<void> | undefined
   return {
-    port: server.port,
+    // A Unix socket listener has no port.
+    port: server.port ?? 0,
     roles: SYNC_PROCESS_ROLES,
     database,
     recoveryOnly: false,
