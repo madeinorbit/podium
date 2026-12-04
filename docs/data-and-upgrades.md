@@ -11,6 +11,7 @@ Podium keeps all of its state in one directory: **`~/.podium`** by default, or
 | Path | What it is |
 |---|---|
 | `podium.db` | The SQLite database (WAL mode — `podium.db-wal` / `podium.db-shm` sidecars appear alongside it). Sessions, repos, issues, conversations, machines, settings — all server state. |
+| `wake-up/`, `sync/` | Owner-only (0700) folders of local sockets beside the database: `wake-up/podium.db.sock` wakes the server's processes after a commit, `sync/podium.db.sock` is the private socket of the server's Sync child, which the server relays `/feed` to (see [configuration](configuration.md#the-sync-child-of-a-self-hosted-server-pod-7767)). Recreated at every start; nothing to back up. |
 | `config.json` | Install config: deployment mode (`all-in-one` / `daemon` / `client` / `server`), port, server URL, update channel, persistence choice, upstream hub sync. |
 | `run/` | The run registry — one pidfile per role (`server.pid`, `daemon.pid`, …) recording pid, port, launch mode, and start time, so `podium status` / `podium stop` can find and manage running components. |
 | `logs/` | stdout/stderr of components launched in detached mode. |

@@ -310,9 +310,10 @@ the two processes cannot disagree about what they are measuring.
 
 The server binary is one program with several parts. A process runs any mix of
 `api`, `machine` and `worker`; with none named it runs those three, which is how
-every self-hosted install runs (one process, SQLite, nothing to configure). The
-Sync process (`sync`) is always a process of its own. A hosted deployment runs a
-pool of processes per role over one Postgres.
+every self-hosted install runs (one service, SQLite, nothing to configure). The
+Sync process (`sync`) is always a process of its own: a self-hosted server starts
+one as its child (below), and a hosted deployment runs a pool of `sync` processes.
+A hosted deployment runs a pool of processes per role over one Postgres.
 
 | Role | What the process runs |
 |---|---|
@@ -359,8 +360,8 @@ listeners, sockets, timers or loops. Concretely:
   with 404.
 
 Every process logs the socket paths it serves once at start (`serving sockets`). A
-process with no role list also says there that no Sync process runs beside it and
-that `/client` serves saved data.
+process with no role list also says there that `/client` serves saved data (until
+the client apps move to `/feed`).
 
 ### What a hosted deployment changes for the Sync process (POD-7766)
 
@@ -376,6 +377,46 @@ named `sync` must change, or the process refuses to start:
 - Without `worker`, the maintenance channel answers 404 and no background loop
   starts. Job rows (effects, operations, deliveries) wait for a process that
   runs it.
+
+### The Sync child of a self-hosted server (POD-7767)
+
+A server with **no role list** (every self-hosted install) starts ONE Sync process as its
+child and serves `/feed` on its own port by relaying each socket to it. There is no setting
+that turns the child off and no Sync inside the main process: every deployment runs the same
+Sync process. A process with an explicit role list starts none (a hosted deployment runs a
+`sync` pool instead, which client apps reach directly).
+
+- **The child** is the same program: the compiled binary re-runs itself with
+  `PODIUM_SYNC_CHILD=1` and the argument `sync-process` (a source checkout runs
+  `scripts/cli.ts` the same way). It opens the database read only, migrates nothing, and is told
+  the served effect kinds in `PODIUM_SYNC_CHILD_EFFECT_KINDS`.
+- **Its socket.** It listens on a private Unix socket only, `<database folder>/sync/<database
+  name>.sock` (for example `~/.podium/sync/podium.db.sock`): the folder is mode 0700 and the
+  socket 0600, and a file left by an earlier run is removed at start. A path too long for the
+  platform, or a Postgres database, puts the socket in an owner-only folder
+  `podium-sync-<uid>` under the system temp folder. On Windows the child listens on loopback
+  TCP on a port the operating system picks and refuses every request without the secret of
+  that start, which only the main process knows (`PODIUM_SYNC_CHILD_SECRET`).
+- **One public port.** The child never listens on a network port. `/feed` arrives at the main
+  listener like `/client`, so nothing changes in the install, the reverse-proxy examples or the
+  firewall notes: forward the one port as before.
+- **The relay.** For `/feed` the main process opens a socket to the child first, with the
+  client app's sign-in headers and the connection facts it worked out itself (the client's
+  address, whether the connection is secure, whether it comes from this machine; a client app
+  cannot set these). The child admits it with the same checks as a hosted Sync process, and only
+  then is the client app's socket accepted; a refusal reaches the client app with the child's
+  own status and body. Frames pass unread in both directions, compressed on the client app's
+  side only. A client app that stops reading is disconnected when 8 MiB wait for it.
+- **Supervision.** As for the background worker: a crash or a missed heartbeat (30 s) restarts
+  the child with backoff (0, 1, 3, 10, 30 s); while it is not ready `/feed` answers 503
+  `server_not_ready` and every other path answers normally; when it dies every relayed socket
+  is closed with 1012 ("service restart") and client apps reconnect with their cursor. The
+  child exits by itself as soon as the main process is gone. `/version` shows it under
+  `components.sync`: `state`, `ready`, `restarts` and `sockets` (the `/feed` sockets relayed
+  now).
+- **Stop and update.** A stop closes the relayed sockets, then stops the child (bounded, then
+  killed). `podium update` restarts the service: the new main process starts the new child and
+  removes the old socket file. Nothing else changes in an update or a rollback.
 
 ### Background jobs and the background worker child
 
