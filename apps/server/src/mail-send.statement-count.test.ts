@@ -260,11 +260,12 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-6920: derived change capture (no build before the write; one drain after it): tRPC messages.send to a session 118 -> 92.
     const counts = await expectConstantStatements(trpcToSession, trpcSessionStatements)
     for (const tally of [counts.small, counts.large]) {
+      // POD-7894: the Concertmaster flag is read by its durable reaction, outside the send.
       expect(
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
-      ).toBe(1)
+      ).toBe(0)
       // A shell send never starts native-login propagation.
       expect([...tally.byQuery.keys()].some((key) => /from "native_login_opt_ins"/.test(key))).toBe(
         false,
