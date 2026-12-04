@@ -13,6 +13,7 @@
 
 import { asIssueId, type IssueId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { runStarted } from './test-support/session-run'
 import {
   MEMBERS,
   startTwoMemberInstance,
@@ -37,7 +38,10 @@ const FORGED = {
   ownerUserId: ALICE,
   onBehalfOf: ALICE,
   actor: { kind: 'user', id: ALICE },
-  from: { kind: 'operator', attribution: { actor: { kind: 'user', id: ALICE }, onBehalfOf: ALICE } },
+  from: {
+    kind: 'operator',
+    attribution: { actor: { kind: 'user', id: ALICE }, onBehalfOf: ALICE },
+  },
 }
 
 const storedAttribution = async (messageId: string) =>
@@ -50,7 +54,9 @@ const latestMailOn = async (issueId: IssueId) => {
 
 describe('MU-02: issue mail is attributed to its sender on every transport', () => {
   it('control: Alice’s mail on her own task is Alice’s', async () => {
-    const sent = (await (await f.as('alice')).trpc.issues.mailSend.mutate({
+    const sent = (await (
+      await f.as('alice')
+    ).trpc.issues.mailSend.mutate({
       id: f.tasks.alice,
       body: 'alice writes',
     } as never)) as { id: string }
@@ -58,7 +64,9 @@ describe('MU-02: issue mail is attributed to its sender on every transport', () 
   })
 
   it('tRPC over HTTP: Bob’s mail is Bob’s, whatever the payload claims', async () => {
-    const sent = (await (await f.as('bob')).trpc.issues.mailSend.mutate({
+    const sent = (await (
+      await f.as('bob')
+    ).trpc.issues.mailSend.mutate({
       id: f.tasks.bob,
       body: 'bob writes',
       ...FORGED,
@@ -70,7 +78,9 @@ describe('MU-02: issue mail is attributed to its sender on every transport', () 
   })
 
   it('agent CLI over the daemon relay: Bob’s agent mails for Bob', async () => {
-    const out = await f.agent(f.sessions.bob).cli(['mail', 'send', String(f.tasks.bob), '--body', 'bob agent writes'])
+    const out = await f
+      .agent(f.sessions.bob)
+      .cli(['mail', 'send', String(f.tasks.bob), '--body', 'bob agent writes'])
     const row = await latestMailOn(asIssueId(f.tasks.bob))
     expect(row?.body ?? '', out).toContain('bob agent writes')
     expect(row?.attribution).toMatchObject({ onBehalfOf: BOB })
@@ -85,7 +95,11 @@ describe('MU-02: issue mail is attributed to its sender on every transport', () 
       .mcp('issue_mail', { sub: 'send', ref: String(f.tasks.bob), body: 'forged', ...FORGED })
       .catch((error: unknown) => String(error))
     expect(forged).toMatch(/unrecognized|unknown|invalid/i)
-    await bobAgent.mcp('issue_mail', { sub: 'send', ref: String(f.tasks.bob), body: 'bob agent via mcp' })
+    await bobAgent.mcp('issue_mail', {
+      sub: 'send',
+      ref: String(f.tasks.bob),
+      body: 'bob agent via mcp',
+    })
     const row = await latestMailOn(asIssueId(f.tasks.bob))
     expect(row?.body).toContain('bob agent via mcp')
     expect(row?.attribution).toMatchObject({ onBehalfOf: BOB })
@@ -106,14 +120,19 @@ describe('a spawn uses its own person’s preferences (gap 6, settingsViewer)', 
     await settings.updatePreferences(ALICE, { 'roles.coding.subagentModel': 'alice-subagent' })
     await settings.updatePreferences(BOB, { 'roles.coding.subagentModel': 'bob-subagent' })
 
-    const start = async (name: 'alice' | 'bob') =>
-      (await (await f.as(name)).trpc.sessions.create.mutate({
+    const start = async (name: 'alice' | 'bob') => {
+      const created = (await (
+        await f.as(name)
+      ).trpc.sessions.create.mutate({
         agentKind: 'claude-code',
         cwd: `/wt/${name}-prefs`,
         machineId: f.machines[name],
         issueId: f.tasks[name],
         ...FORGED,
       } as never)) as { sessionId: string }
+      await runStarted(f.handle.registry, created.sessionId)
+      return created
+    }
 
     // Control: Alice's own spawn has always carried Alice's choice.
     const alice = await start('alice')
@@ -169,7 +188,9 @@ describe('issue reads embed only the sessions their reader may read', () => {
   })
 
   it('issues.deck', async () => {
-    const deck = JSON.stringify(await (await alice()).issues.deck.query({ id: f.tasks.alice } as never))
+    const deck = JSON.stringify(
+      await (await alice()).issues.deck.query({ id: f.tasks.alice } as never),
+    )
     expect(deck).not.toContain(f.sessions.bobOnAliceTask)
   })
 })

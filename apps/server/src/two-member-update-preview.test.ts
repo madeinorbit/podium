@@ -1,6 +1,7 @@
 /** Real member logins exercise the informational preview's machine projection. */
 import { UpdateSpacePreview, type UpdateTarget } from '@podium/protocol'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { runStarted } from './test-support/session-run'
 import {
   MEMBERS,
   startTwoMemberInstance,
@@ -10,6 +11,8 @@ import {
 let f: TwoMemberInstance
 beforeAll(async () => {
   f = await startTwoMemberInstance()
+  // Finish fixture session.run starts before the preview records dispatches.
+  for (const sessionId of Object.values(f.sessions)) await runStarted(f.handle.registry, sessionId)
 }, 60_000)
 afterAll(async () => await f?.close())
 afterEach(() => vi.restoreAllMocks())
