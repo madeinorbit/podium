@@ -458,15 +458,23 @@ describe('composeHeadlessInvocation', () => {
     })
     const {
       command: { args },
+      execEnv,
     } = composeHeadlessInvocation({ agent: 'claude-code', ...base, mcpConfig }, snapshot, {
       isRoot: false,
     })
     const inline = args[args.indexOf('--mcp-config') + 1] as string
+    // The header value rides the env; the argv holds only its placeholder (POD-7887).
     expect(JSON.parse(inline)).toEqual({
       mcpServers: {
-        podium: { type: 'http', url: 'http://127.0.0.1:1/mcp', headers: { 'x-a': 'b' } },
+        podium: {
+          type: 'http',
+          url: 'http://127.0.0.1:1/mcp',
+          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude's own placeholder syntax
+          headers: { 'x-a': '${PODIUM_MCP_HEADER_PODIUM__X_A}' },
+        },
       },
     })
+    expect(execEnv).toMatchObject({ PODIUM_MCP_HEADER_PODIUM__X_A: 'b' })
   })
 
   it('claude: a tool-less turn mounts no MCP at all', () => {
