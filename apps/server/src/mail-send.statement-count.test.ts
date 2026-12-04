@@ -271,13 +271,14 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       console.info(
         `HOUSEKEEPING-STEWARD-COST ${JSON.stringify({ total: [withSteward.small.statements, withSteward.large.statements] })}`,
       )
-      // Fresh 4021c3750a baseline: 88 at 5/200 on both engines. One live policy
-      // read + one expiry upsert + one queue upsert = 91 with steward off.
+      // Fresh 9febc2269c baseline: 90 at 5/200 on both engines (4021c3750a was 88;
+      // dispatch and typed hand-off now each upsert the durable message-hop row).
+      // One policy read + one expiry upsert + one queue upsert = 93 with steward off.
       // With the default-enabled steward, four event transactions each upsert:
-      // 95. Operation-wide suppression could lose work if a worker finishes the
+      // 97. Operation-wide suppression could lose work if a worker finishes the
       // first job between commits, so only transaction-local reuse is allowed.
-      for (const tally of [withExpiry.small, withExpiry.large]) expect(tally.statements).toBe(91)
-      for (const tally of [withSteward.small, withSteward.large]) expect(tally.statements).toBe(95)
+      for (const tally of [withExpiry.small, withExpiry.large]) expect(tally.statements).toBe(93)
+      for (const tally of [withSteward.small, withSteward.large]) expect(tally.statements).toBe(97)
     },
     fixtureTimeout * 3,
   )
@@ -298,8 +299,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
   // Housekeeping: the default-enabled steward schedules its four event transactions;
   // expiry and queue retention each add their own reason. Measured on both engines.
-  // The disabled cost is pinned above against the fresh 88-statement baseline on both engines.
-  const trpcSessionStatements = 95
+  // The disabled cost is pinned above against the fresh 90-statement baseline on both engines.
+  const trpcSessionStatements = 97
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -367,7 +368,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the saved-session mail re-check leaves the counted operation.
       // POD-7894: three reaction job upserts replace the Concertmaster flag read: 128 -> 130.
-      130,
+      // POD-7913 adds two hop-row upserts; housekeeping adds its policy read and six upserts.
+      139,
     )
   })
 
