@@ -283,6 +283,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'attempted_at',
     text: 'key workspace_id',
   },
+  message_spawn_budgets: {
+    text: 'issue_key day workspace_id',
+  },
   messages: {
     timestamp:
       'expires_at created_at delivered_at reminded_at read_at injected_at delivery_deferred_at dead_lettered_at notice_dismissed_at retract_requested_at context_at',
@@ -387,6 +390,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     json: 'history',
     text: 'session_id text origin workspace_id',
+  },
+  session_message_hops: {
+    timestamp: 'set_at',
+    text: 'session_id workspace_id',
   },
   session_observation_checkpoints: {
     timestamp: 'updated_at',

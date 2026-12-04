@@ -2011,6 +2011,39 @@ export const messageWakeCooldowns = pgTable(
   ],
 )
 
+export const sessionMessageHops = pgTable(
+  'session_message_hops',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionMessageHops'>['sessionId']>(),
+    hop: int8('hop').notNull().$type<SqliteRow<'sessionMessageHops'>['hop']>(),
+    setAt: isoTimestamp('set_at').notNull().$type<SqliteRow<'sessionMessageHops'>['setAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionMessageHops'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_message_hops_pk', columns: [table.workspaceId, table.sessionId] }),
+  ],
+)
+
+export const messageSpawnBudgets = pgTable(
+  'message_spawn_budgets',
+  {
+    issueKey: textC('issue_key').notNull().$type<SqliteRow<'messageSpawnBudgets'>['issueKey']>(),
+    day: textC('day').notNull().$type<SqliteRow<'messageSpawnBudgets'>['day']>(),
+    count: int8('count').notNull().$type<SqliteRow<'messageSpawnBudgets'>['count']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'messageSpawnBudgets'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'message_spawn_budgets_pk',
+      columns: [table.workspaceId, table.issueKey, table.day],
+    }),
+  ],
+)
+
 export const messages = pgTable(
   'messages',
   {
@@ -2570,6 +2603,8 @@ export const queuedMessages = pgTable(
       jsonText('attachments_json').$type<SqliteRow<'queuedMessages'>['attachmentsJson']>(),
     retractRequestedAt:
       int8('retract_requested_at').$type<SqliteRow<'queuedMessages'>['retractRequestedAt']>(),
+    failureReportedAt:
+      int8('failure_reported_at').$type<SqliteRow<'queuedMessages'>['failureReportedAt']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'queuedMessages'>['workspaceId']>(),

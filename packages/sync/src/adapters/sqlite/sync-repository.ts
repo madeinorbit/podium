@@ -587,6 +587,52 @@ const upsertFeedIdentity = prepared((db, t) =>
     .prepare(),
 )
 
+/** One queued row, as the session's list and the settlement's claim answer it. */
+export interface QueuedMessageRecord {
+  id: string
+  text: string
+  queuedAt: number
+  attempts: number
+  deliveryOwner: string | null
+  inputOrigin: ObservationInputOrigin
+  principalKind: 'user' | 'agent' | 'system'
+  principalRef: string
+  delegationRef: string | null
+  actorKind: 'user' | 'agent' | 'system'
+  actorId: string
+  onBehalfOf: string | null
+  sourceMessageId: string | null
+  delivery: 'when-ready' | 'interrupt' | 'steer'
+  attachmentsJson: string | null
+  retractRequestedAt: number | null
+}
+
+/**
+ * Non-identity values stay unknown at the narrow structural port and are decoded here.
+ * Branded identity columns name their data types in the port.
+ */
+function decodeQueuedRow(r: Record<string, unknown>): QueuedMessageRecord {
+  return {
+    id: r.id as string,
+    text: r.text as string,
+    queuedAt: Number(r.queuedAt),
+    attempts: r.attempts as number,
+    deliveryOwner: (r.deliveryOwner as string | null) ?? null,
+    inputOrigin: (r.inputOrigin as ObservationInputOrigin | null) ?? 'unknown',
+    principalKind: r.principalKind as 'user' | 'agent' | 'system',
+    principalRef: r.principalRef as string,
+    delegationRef: (r.delegationRef as string | null) ?? null,
+    actorKind: r.actorKind as 'user' | 'agent' | 'system',
+    actorId: r.actorId as string,
+    onBehalfOf: (r.onBehalfOf as string | null) ?? null,
+    sourceMessageId: (r.sourceMessageId as string | null) ?? null,
+    // An unknown mode reads as the one every row had before modes existed.
+    delivery: r.delivery === 'interrupt' || r.delivery === 'steer' ? r.delivery : 'when-ready',
+    attachmentsJson: (r.attachmentsJson as string | null) ?? null,
+    retractRequestedAt: r.retractRequestedAt == null ? null : Number(r.retractRequestedAt),
+  }
+}
+
 /**
  * The statements over the two INJECTED tables, prepared once per store like
  * the rest. They are built from the table objects the composition root hands
@@ -598,6 +644,25 @@ function serverTableQueries(
   upstream: UpstreamOutboxTable,
   captureWrite: CaptureWrite,
 ) {
+  /** The columns a queued row is answered with: by the session's list and by its claim. */
+  const queuedAnswer = {
+    id: queued.id,
+    text: queued.text,
+    queuedAt: queued.queuedAt,
+    attempts: queued.attempts,
+    deliveryOwner: queued.deliveryOwner,
+    inputOrigin: queued.inputOrigin,
+    principalKind: queued.principalKind,
+    principalRef: queued.principalRef,
+    delegationRef: queued.delegationRef,
+    actorKind: queued.actorKind,
+    actorId: queued.actorId,
+    onBehalfOf: queued.onBehalfOf,
+    sourceMessageId: queued.sourceMessageId,
+    delivery: queued.delivery,
+    attachmentsJson: queued.attachmentsJson,
+    retractRequestedAt: queued.retractRequestedAt,
+  }
   return {
     insertQueued: prepared((db) =>
       captureWrite(
@@ -637,24 +702,7 @@ function serverTableQueries(
     // the order: a clock can step back, and two rows can share a millisecond.
     queuedOfSession: prepared((db) =>
       db
-        .select({
-          id: queued.id,
-          text: queued.text,
-          queuedAt: queued.queuedAt,
-          attempts: queued.attempts,
-          deliveryOwner: queued.deliveryOwner,
-          inputOrigin: queued.inputOrigin,
-          principalKind: queued.principalKind,
-          principalRef: queued.principalRef,
-          delegationRef: queued.delegationRef,
-          actorKind: queued.actorKind,
-          actorId: queued.actorId,
-          onBehalfOf: queued.onBehalfOf,
-          sourceMessageId: queued.sourceMessageId,
-          delivery: queued.delivery,
-          attachmentsJson: queued.attachmentsJson,
-          retractRequestedAt: queued.retractRequestedAt,
-        })
+        .select(queuedAnswer)
         .from(queued)
         .where(inWorkspace(queued, eq(queued.sessionId, param(queued.sessionId, 'sessionId'))))
         .orderBy(asc(queued.queueOrder))
@@ -691,6 +739,36 @@ function serverTableQueries(
     deleteQueued: prepared((db) =>
       captureWrite(db.delete(queued))
         .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
+        .prepare(),
+    ),
+
+    // THE SETTLEMENT'S CLAIM (POD-7911, design POD-7834 D4): the delete that returns the row
+    // returns it to one caller only, whichever process and however many reports race; every
+    // other caller gets nothing back and does nothing. A write that returns rows: `.returning()`
+    // is the declaration (spec rule 27a). Through the capture form like every delete here: the
+    // row leaving changes the session record's queue count.
+    claimQueued: prepared((db) =>
+      captureWrite(db.delete(queued))
+        .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
+        .returning(queuedAnswer)
+        .prepare(),
+    ),
+
+    // REPORTED ONCE (POD-7911, design POD-7834 D3): set only while unset, and the row comes
+    // back only to the caller that set it. No record reads `failure_reported_at`, so this is
+    // no capture form and appends no change: it reaches no client app.
+    markQueuedFailureReported: prepared((db) =>
+      db
+        .update(queued)
+        .set({ failureReportedAt: sql.placeholder('at') })
+        .where(
+          inWorkspace(
+            queued,
+            eq(queued.id, param(queued.id, 'id')),
+            isNull(queued.failureReportedAt),
+          ),
+        )
+        .returning({ id: queued.id })
         .prepare(),
     ),
 
@@ -1272,48 +1350,32 @@ export class SyncRepository {
   }
 
   /** FIFO head-first queue for one session. */
-  async listQueuedMessages(sessionId: SessionId): Promise<
-    {
-      id: string
-      text: string
-      queuedAt: number
-      attempts: number
-      deliveryOwner: string | null
-      inputOrigin: ObservationInputOrigin
-      principalKind: 'user' | 'agent' | 'system'
-      principalRef: string
-      delegationRef: string | null
-      actorKind: 'user' | 'agent' | 'system'
-      actorId: string
-      onBehalfOf: string | null
-      sourceMessageId: string | null
-      delivery: 'when-ready' | 'interrupt' | 'steer'
-      attachmentsJson: string | null
-      retractRequestedAt: number | null
-    }[]
-  > {
+  async listQueuedMessages(sessionId: SessionId): Promise<QueuedMessageRecord[]> {
     const rows = await this.serverTables.queuedOfSession(this.db).all({ sessionId })
-    // Non-identity values stay unknown at the narrow structural port and are
-    // decoded here. Branded identity columns name their data types in the port.
-    return rows.map((r) => ({
-      id: r.id as string,
-      text: r.text as string,
-      queuedAt: Number(r.queuedAt),
-      attempts: r.attempts as number,
-      deliveryOwner: (r.deliveryOwner as string | null) ?? null,
-      inputOrigin: (r.inputOrigin as ObservationInputOrigin | null) ?? 'unknown',
-      principalKind: r.principalKind as 'user' | 'agent' | 'system',
-      principalRef: r.principalRef as string,
-      delegationRef: (r.delegationRef as string | null) ?? null,
-      actorKind: r.actorKind as 'user' | 'agent' | 'system',
-      actorId: r.actorId as string,
-      onBehalfOf: (r.onBehalfOf as string | null) ?? null,
-      sourceMessageId: (r.sourceMessageId as string | null) ?? null,
-      // An unknown mode reads as the one every row had before modes existed.
-      delivery: r.delivery === 'interrupt' || r.delivery === 'steer' ? r.delivery : 'when-ready',
-      attachmentsJson: (r.attachmentsJson as string | null) ?? null,
-      retractRequestedAt: r.retractRequestedAt == null ? null : Number(r.retractRequestedAt),
-    }))
+    return rows.map(decodeQueuedRow)
+  }
+
+  /**
+   * SETTLE A QUEUED ROW ONCE (POD-7911, design POD-7834 D4): delete it and get it back. One
+   * statement; the row comes back to exactly one caller, in any process, and every other
+   * caller (a repeated report, a second process) gets `undefined` and must do nothing. Run it
+   * in the transaction that writes the settlement's own rows, so the claim and its effect
+   * commit together.
+   */
+  async claimQueuedMessage(id: string): Promise<QueuedMessageRecord | undefined> {
+    return await this.writeQueue(async () => {
+      const row = await this.serverTables.claimQueued(this.db).get({ id })
+      return row === undefined ? undefined : decodeQueuedRow(row)
+    })
+  }
+
+  /**
+   * MARK A QUEUED ROW'S FAILURE REPORTED (POD-7911, design POD-7834 D3): one guarded update,
+   * true only for the caller that set it. A row already marked, or gone, answers false.
+   */
+  async markQueuedFailureReported(id: string, at: number): Promise<boolean> {
+    const row = await this.serverTables.markQueuedFailureReported(this.db).get({ id, at })
+    return row !== undefined
   }
 
   /** Read current queue sizes, optionally restricted to one session or one set. */

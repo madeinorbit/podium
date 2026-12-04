@@ -1401,6 +1401,112 @@ const wakeCooldownsOf = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+// ---- the message system's saved marks (POD-7911, design POD-7834 D1) ----------------------
+// Each is ONE guarded statement that returns a row only to the caller whose write landed, the
+// model being the notification-facts claim (`notification-facts.ts`). None of these tables is
+// read by a record, so none is a capture form and none appends a change.
+
+/**
+ * THE WAKE COOLDOWN, CLAIMED (design D7): a key never woken is inserted; a key woken at or
+ * before `cutoff` takes the new time; a key woken after it is left alone and returns nothing.
+ */
+const claimWakeCooldownRow = prepared((db, t) =>
+  db
+    .insert(t.messageWakeCooldowns)
+    .values({
+      workspaceId: WORKSPACE,
+      key: sql.placeholder('key'),
+      attemptedAt: sql.placeholder('attemptedAt'),
+    })
+    .onConflictDoUpdate({
+      target: [t.messageWakeCooldowns.workspaceId, t.messageWakeCooldowns.key],
+      set: { attemptedAt: sql`excluded.attempted_at` },
+      // The guard is part of the one write statement, so concurrent wakes cannot both win.
+      setWhere: lte(
+        t.messageWakeCooldowns.attemptedAt,
+        param(t.messageWakeCooldowns.attemptedAt, 'cutoff'),
+      ),
+    })
+    .returning({ key: t.messageWakeCooldowns.key })
+    .prepare(),
+)
+
+/**
+ * ONE UNIT OF THE SPAWN BUDGET (design D8): the day's first unit inserts count 1; a later one
+ * adds 1 only while the count is under the limit. Returns the new count, or nothing when the
+ * day's budget is spent.
+ */
+const takeSpawnUnit = prepared((db, t) =>
+  db
+    .insert(t.messageSpawnBudgets)
+    .values({
+      workspaceId: WORKSPACE,
+      issueKey: sql.placeholder('issueKey'),
+      day: sql.placeholder('day'),
+      count: 1,
+    })
+    .onConflictDoUpdate({
+      target: [
+        t.messageSpawnBudgets.workspaceId,
+        t.messageSpawnBudgets.issueKey,
+        t.messageSpawnBudgets.day,
+      ],
+      set: { count: sql`${t.messageSpawnBudgets.count} + 1` },
+      setWhere: lt(t.messageSpawnBudgets.count, param(t.messageSpawnBudgets.count, 'limit')),
+    })
+    .returning({ count: t.messageSpawnBudgets.count })
+    .prepare(),
+)
+
+/** A key's budget rows of days before `day`: spent, never read again. */
+const deleteEarlierSpawnDays = prepared((db, t) =>
+  db
+    .delete(t.messageSpawnBudgets)
+    .where(
+      inWorkspace(
+        t.messageSpawnBudgets,
+        eq(t.messageSpawnBudgets.issueKey, param(t.messageSpawnBudgets.issueKey, 'issueKey')),
+        lt(t.messageSpawnBudgets.day, param(t.messageSpawnBudgets.day, 'day')),
+      ),
+    )
+    .prepare(),
+)
+
+const sessionHopIs = (t: StoreTables) =>
+  eq(t.sessionMessageHops.sessionId, param(t.sessionMessageHops.sessionId, 'sessionId'))
+
+/** The hop of the message that started a session's current turn (design D6). */
+const upsertTurnHop = prepared((db, t) =>
+  db
+    .insert(t.sessionMessageHops)
+    .values({
+      workspaceId: WORKSPACE,
+      sessionId: sql.placeholder('sessionId'),
+      hop: sql.placeholder('hop'),
+      setAt: sql.placeholder('setAt'),
+    })
+    .onConflictDoUpdate({
+      target: [t.sessionMessageHops.workspaceId, t.sessionMessageHops.sessionId],
+      set: { hop: sql`excluded.hop`, setAt: sql`excluded.set_at` },
+    })
+    .prepare(),
+)
+
+const turnHopOfSession = prepared((db, t) =>
+  db
+    .select({ hop: t.sessionMessageHops.hop })
+    .from(t.sessionMessageHops)
+    .where(inWorkspace(t.sessionMessageHops, sessionHopIs(t)))
+    .prepare(),
+)
+
+const deleteTurnHop = prepared((db, t) =>
+  db
+    .delete(t.sessionMessageHops)
+    .where(inWorkspace(t.sessionMessageHops, sessionHopIs(t)))
+    .prepare(),
+)
+
 /**
  * Pending rows handed to the `sessionId` placeholder, a keyset page in delivery
  * order, read through `idx_messages_delivered_to_time` [POD-6174]. The unary
@@ -2500,6 +2606,47 @@ export class MessagesRepository {
       out.set(row.key, row.attemptedAt)
     }
     return out
+  }
+
+  /**
+   * CLAIM A WAKE (POD-7911, design POD-7834 D7): record `attemptedAt` for `key` only when the
+   * key was never woken or its last wake was at or before `cutoff`. One statement; true for
+   * the one caller whose wake was recorded, in any process.
+   */
+  async claimWakeCooldown(key: string, attemptedAt: string, cutoff: string): Promise<boolean> {
+    const row = await claimWakeCooldownRow(this.db).get({ key, attemptedAt, cutoff })
+    return row !== undefined
+  }
+
+  /**
+   * TAKE ONE UNIT OF AN ISSUE'S SPAWN BUDGET (POD-7911, design POD-7834 D8) for the UTC day
+   * `day` (`YYYY-MM-DD`): the new count, or null when the day's `limit` is spent. The unit is
+   * one guarded upsert, so no two callers in any process overspend it. The key's rows of
+   * earlier days go in the same transaction (a second statement).
+   */
+  async takeSpawnBudget(issueKey: string, day: string, limit: number): Promise<number | null> {
+    if (limit <= 0) return null
+    return await this.createOrJoinTransaction(async () => {
+      await deleteEarlierSpawnDays(this.db).run({ issueKey, day })
+      const row = await takeSpawnUnit(this.db).get({ issueKey, day, limit })
+      return row === undefined ? null : Number(row.count)
+    })
+  }
+
+  /** THE HOP OF `sessionId`'S CURRENT TURN (POD-7911, design POD-7834 D6), set or replaced. */
+  async setTurnHop(sessionId: SessionId, hop: number, at: string): Promise<void> {
+    await upsertTurnHop(this.db).run({ sessionId, hop, setAt: at })
+  }
+
+  /** The hop of `sessionId`'s current turn; undefined when no message started one. */
+  async turnHopOf(sessionId: SessionId): Promise<number | undefined> {
+    const row = await turnHopOfSession(this.db).get({ sessionId })
+    return row === undefined ? undefined : Number(row.hop)
+  }
+
+  /** The turn ended (or the session went): its hop row goes. */
+  async clearTurnHop(sessionId: SessionId): Promise<void> {
+    await deleteTurnHop(this.db).run({ sessionId })
   }
 
   /** One keyset page of the pending rows handed to `sessionId` (its

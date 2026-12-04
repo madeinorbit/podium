@@ -286,6 +286,12 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   message_wake_cooldowns: unbounded(
     'One row per wake key ever attempted (keyed, so a key is written once); grows with the sessions and issues woken.',
   ),
+  session_message_hops: bounded(
+    "One row per session in a message-started turn: deleted when the agent becomes idle and with the session's queue.",
+  ),
+  message_spawn_budgets: bounded(
+    "One row per issue that started agents by message today: taking a unit deletes that issue's earlier days.",
+  ),
 
   // ---- shipping ---------------------------------------------------------------------
   ship_orders: unbounded('Every ship order: the landing history of each task.'),

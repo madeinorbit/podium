@@ -1643,6 +1643,11 @@ export const queuedMessages = sqliteTable(
     // later forward sends the retract instead of the row, and only the
     // daemon's answer settles it. Null = no retract pending.
     retractRequestedAt: integer('retract_requested_at'),
+    // REPORTED ONCE (POD-7911, design POD-7834 D3), epoch ms. Set by the guarded update
+    // that writes the "input not delivered / unconfirmed" event in the same transaction:
+    // whoever set it reports, a repeat in any process finds it set and does nothing.
+    // No record reads it, so setting it reaches no client app. Null = not reported.
+    failureReportedAt: integer('failure_reported_at'),
     ...workspaceColumn(),
     // THE QUEUE'S ORDER (POD-7075): one more than the highest of the session's rows,
     // taken by the enqueue INSERT itself. One workspace's writers are serialised (the
@@ -3516,6 +3521,48 @@ export const messageWakeCooldowns = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.key], name: 'message_wake_cooldowns_pk' }),
+  ],
+)
+
+/**
+ * THE HOP OF A SESSION'S CURRENT TURN (POD-7911, design POD-7834 D6): one row per session,
+ * the hop of the message that started the turn the agent is in, so a chain of agent-to-agent
+ * messages is counted the same in every server process and across a restart. Written when a
+ * message is handed on, typed or confirmed; deleted when the agent becomes idle and with the
+ * session's queued rows. Not synced: no record reads it.
+ */
+export const sessionMessageHops = sqliteTable(
+  'session_message_hops',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    hop: integer().notNull(),
+    setAt: text('set_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_message_hops_pk' }),
+  ],
+)
+
+/**
+ * THE SPAWN BUDGET, COUNTED IN THE DATABASE (POD-7911, design POD-7834 D8): how many agents
+ * messages started for one issue on one UTC day (`YYYY-MM-DD`). A unit is taken by one guarded
+ * upsert (`count + 1 WHERE count < limit`), so two processes cannot overspend it; a key's
+ * earlier days are deleted when it takes one. Not synced: no record reads it.
+ */
+export const messageSpawnBudgets = sqliteTable(
+  'message_spawn_budgets',
+  {
+    issueKey: text('issue_key').notNull(),
+    day: text().notNull(),
+    count: integer().notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.issueKey, table.day],
+      name: 'message_spawn_budgets_pk',
+    }),
   ],
 )
 

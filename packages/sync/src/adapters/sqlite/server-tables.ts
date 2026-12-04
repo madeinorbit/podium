@@ -50,6 +50,7 @@ export type QueuedMessagesTable = SQLiteTable & {
   readonly delivery: SQLiteColumn
   readonly attachmentsJson: SQLiteColumn
   readonly retractRequestedAt: SQLiteColumn
+  readonly failureReportedAt: SQLiteColumn
   readonly queueOrder: SQLiteColumn
 }
 
