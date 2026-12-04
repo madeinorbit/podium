@@ -49,9 +49,7 @@ export function reposToViews(repos: readonly GitRepositoryWire[]): RepoView[] {
   // Scanning a path that contains worktrees returns both the parent repo (with its
   // worktrees[]) and each worktree as its own top-level entry. Drop the standalone
   // duplicates so each worktree shows once, nested under its parent.
-  const linkedWorktreePaths = new Set(
-    repos.flatMap((r) => r.worktrees.map((w) => machinePathKey(w.path))),
-  )
+  const linkedWorktreePaths = new Set(repos.flatMap((r) => r.worktrees.map((w) => machinePathKey(w.path))))
   const candidates = repos.filter((r) => !linkedWorktreePaths.has(machinePathKey(r.path)))
 
   // Group by the server-stamped repoId when present. That lets the server's
@@ -62,8 +60,7 @@ export function reposToViews(repos: readonly GitRepositoryWire[]): RepoView[] {
   for (const r of candidates) {
     const origin = normalizeOriginUrl(r.originUrl)
     const key =
-      r.repoId ??
-      (origin !== '' ? origin : `__no_remote__:${r.machineId ?? ''}:${machinePathKey(r.path)}`)
+      r.repoId ?? (origin !== '' ? origin : `__no_remote__:${r.machineId ?? ''}:${machinePathKey(r.path)}`)
     const existing = groups.get(key)
     if (existing) {
       existing.push(r)
