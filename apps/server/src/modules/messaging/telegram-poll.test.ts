@@ -52,7 +52,7 @@ async function until(work: () => Promise<boolean>) {
   }
 }
 function runner(lane: 'worker' | 'machine-link' = 'worker', modules?: RegistryModules) {
-  const kinds = createJobKinds(new Map([['telegram.dispatch', 'POD-7296']]))
+  const kinds = createJobKinds(new Map([['telegram.dispatch', 'POD-7775']]))
   defineTelegramJobs(kinds)
   const instance = new JobRunner({
     database: store.database,

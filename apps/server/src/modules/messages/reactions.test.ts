@@ -68,7 +68,7 @@ async function world(watching = true) {
     reactions.define({
       ...messagesRecheckAfterMove,
       maxItems: messagesRecheckAfterMove.jobKind.maxItems,
-      needsMachineLink: { removedBy: 'POD-7344' },
+      needsMachineLink: { removedBy: 'POD-7917' },
       run: messagesRecheckAfterMove.jobKind.run,
     })
   }
@@ -163,7 +163,7 @@ describe('waiting mail after a move', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')
     expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'machine-link', maxItems: 1 })
-    expect(MACHINE_LINK_ALLOWLIST.get(messagesRecheckAfterMove.jobKind.kind)).toBe('POD-7344')
+    expect(MACHINE_LINK_ALLOWLIST.get(messagesRecheckAfterMove.jobKind.kind)).toBe('POD-7917')
   })
 
   it('keeps the sweep pending without a local link, and finishes when no machine is enrolled', async () => {

@@ -22,7 +22,7 @@ export const messagesRecheckAfterMove = defineReaction({
   ],
   key: 'workspace',
   maxItems: 1,
-  needsMachineLink: { removedBy: 'POD-7344' },
+  needsMachineLink: { removedBy: 'POD-7917' },
   run: async (ctx) => {
     if (!ctx.store) throw new Error(`${ctx.kind} requires a workspace`)
     const modules = ctx.modules

@@ -125,7 +125,7 @@ export function defineTelegramJobs(registry: JobKinds) {
   const dispatch = registry.define({
     ...TELEGRAM_DISPATCH,
     maxItems: 1,
-    needsMachineLink: { removedBy: 'POD-7296' },
+    needsMachineLink: { removedBy: 'POD-7775' },
     run: async (ctx) => {
       const store = ctx.store
       const messaging = ctx.modules?.messaging
