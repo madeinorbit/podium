@@ -4,7 +4,7 @@
  * finish, the atomic finish, retries and parking, the idle cost of a poll, and that none of it
  * writes a change-log row or takes a workspace's write lock.
  */
-import { asWorkspaceId } from '@podium/model'
+import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
@@ -662,14 +662,19 @@ describe('the runner', () => {
 })
 
 describe('a machine-link runner serves one workspace (POD-7886)', () => {
-  const A = asWorkspaceId('ws_link_a')
-  const B = asWorkspaceId('ws_link_b')
+  // Fresh workspaces per test: the test database outlives one test.
+  let n = 0
+  let A: WorkspaceId
+  let B: WorkspaceId
   let a: SessionStore
   let shared: StoreDatabase
   /** Every run of the flagged kind: the job's workspace and the store it was handed. */
   let runs: { job: string | undefined; store: string | undefined; key: string }[]
 
   beforeEach(async () => {
+    n += 1
+    A = asWorkspaceId(`ws-link-a-${n}`)
+    B = asWorkspaceId(`ws-link-b-${n}`)
     ;[a] = await openWorkspaceStores([A, B])
     shared = a.database
     runs = []
