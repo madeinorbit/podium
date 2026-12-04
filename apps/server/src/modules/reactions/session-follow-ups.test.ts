@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { composeLedger, ledgerFor, recordWritingStores } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { issueRowFixture } from '../../test-support/issue-row'
-import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
+import { crashBetweenEffectAndFinish, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
 import {
@@ -65,15 +65,12 @@ async function endSession(status = 'exited' as const) {
   await store.sessions.upsertSession(fixtureWriteScope(), { ...row, status })
 }
 
-/** Retain the saved reason when runJobTwice recreates its second job row; shorten crash holds. */
-async function retryKinds(reaction: Reaction) {
-  const row = await store.database.jobs.get(store.workspaceId, reaction.jobKind.kind, SESSION)
-  const payload: unknown = row?.payloadJson ? JSON.parse(row.payloadJson) : undefined
+/** Shorten the hold while exercising crash recovery with the real payload schema. */
+function retryKinds(reaction: Reaction) {
   const kinds = createJobKinds()
   kinds.define({
     ...reaction.jobKind,
     holdMs: 200,
-    payload: { safeParse: (value) => reaction.jobKind.payload.safeParse(value ?? payload) },
   })
   return kinds
 }
@@ -147,15 +144,24 @@ describe('session end follow-ups without a relay', () => {
 
   it.each(endedReactions)('$id is unchanged by runJobTwice', async (reaction) => {
     await endSession()
-    const kinds = await retryKinds(reaction)
+    const kinds = createJobKinds()
+    const snapshots: Awaited<ReturnType<typeof sessionFollowUpRows>>[] = []
+    kinds.define({
+      ...reaction.jobKind,
+      run: async (ctx) => {
+        const result = await reaction.jobKind.run(ctx)
+        snapshots.push(await sessionFollowUpRows(store, SESSION))
+        return result
+      },
+    })
     const target = { kind: reaction.jobKind.kind, workspace: store.workspaceId, key: SESSION }
-    expect((await runJobNow(store.database, kinds, target))?.outcome).toBe('done')
-    const once = await sessionFollowUpRows(store, SESSION)
     expect((await runJobTwice(store.database, kinds, target)).map((run) => run?.outcome)).toEqual([
       'done',
       'done',
     ])
-    expect(await sessionFollowUpRows(store, SESSION)).toEqual(once)
+    expect(snapshots).toHaveLength(2)
+    expect(snapshots[1]).toEqual(snapshots[0])
+    expect(await sessionFollowUpRows(store, SESSION)).toEqual(snapshots[0])
     await expectReactionsSettle(store)
     await expectClosed()
   })
@@ -198,12 +204,14 @@ describe('session end follow-ups without a relay', () => {
       })
     }
     await endSession()
-    const kinds = await retryKinds(locksReleaseForEndedSession)
+    const kinds = retryKinds(locksReleaseForEndedSession)
     const target = {
       kind: locksReleaseForEndedSession.jobKind.kind,
       workspace: store.workspaceId,
       key: SESSION,
     }
+    const original = await store.database.jobs.get(target.workspace, target.kind, target.key)
+    if (!original) throw new Error('lock release job missing')
     expect((await crashBetweenEffectAndFinish(store.database, kinds, target))?.outcome).toBe('done')
     expect((await store.locks.getLock(repoId, SESSION))?.holderSessionId).toBe(waiter)
     expect(await store.locks.listWaiters(repoId, SESSION)).toEqual([])
@@ -223,6 +231,13 @@ describe('session end follow-ups without a relay', () => {
     expect(
       await store.events.listEventsSince(0, { kinds: ['message.queued'], subject: notice.id }),
     ).toHaveLength(1)
+    // Crash recovery finished the row; schedule its saved reason before testing replay.
+    await store.database.jobs.schedule({
+      ...target,
+      lane: locksReleaseForEndedSession.jobKind.lane,
+      dueAt: 0,
+      payloadJson: original.payloadJson,
+    })
     expect((await runJobTwice(store.database, kinds, target)).map((run) => run?.outcome)).toEqual([
       'done',
       'done',
@@ -333,7 +348,7 @@ describe('session end follow-ups without a relay', () => {
 
   it('retries lock release after a crash before the job finish', async () => {
     await endSession()
-    const kinds = await retryKinds(locksReleaseForEndedSession)
+    const kinds = retryKinds(locksReleaseForEndedSession)
     const result = await crashBetweenEffectAndFinish(store.database, kinds, {
       kind: locksReleaseForEndedSession.jobKind.kind,
       workspace: store.workspaceId,
@@ -357,18 +372,14 @@ describe('session end follow-ups without a relay', () => {
       senderUserId: firstAdminMemberId(),
       messageId: id,
     })
-    const original = await store.database.jobs.get(
-      store.workspaceId,
-      concertmasterRecordDelivered.jobKind.kind,
-      recordId,
-    )
-    const payload: unknown = JSON.parse(original?.payloadJson ?? 'null')
     const kinds = createJobKinds()
+    const snapshots: Awaited<ReturnType<typeof store.concertmaster.tail>>[] = []
     kinds.define({
       ...concertmasterRecordDelivered.jobKind,
-      payload: {
-        safeParse: (value) =>
-          concertmasterRecordDelivered.jobKind.payload.safeParse(value ?? payload),
+      run: async (ctx) => {
+        const result = await concertmasterRecordDelivered.jobKind.run(ctx)
+        snapshots.push(await store.concertmaster.tail(SESSION, 10))
+        return result
       },
     })
     const target = {
@@ -376,15 +387,15 @@ describe('session end follow-ups without a relay', () => {
       workspace: store.workspaceId,
       key: recordId,
     }
-    expect((await runJobNow(store.database, kinds, target))?.outcome).toBe('done')
-    const once = await store.concertmaster.tail(SESSION, 10)
-    expect(once).toHaveLength(1)
-    expect(once[0]).toMatchObject({ kind: 'user', body: 'A confirmed person message' })
     expect((await runJobTwice(store.database, kinds, target)).map((run) => run?.outcome)).toEqual([
       'done',
       'done',
     ])
-    expect(await store.concertmaster.tail(SESSION, 10)).toEqual(once)
+    expect(snapshots).toHaveLength(2)
+    expect(snapshots[0]).toHaveLength(1)
+    expect(snapshots[0]?.[0]).toMatchObject({ kind: 'user', body: 'A confirmed person message' })
+    expect(snapshots[1]).toEqual(snapshots[0])
+    expect(await store.concertmaster.tail(SESSION, 10)).toEqual(snapshots[0])
     await expectReactionsSettle(store)
   })
 

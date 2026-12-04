@@ -330,6 +330,54 @@ describe('a run', () => {
     expect(runs).toBe(2)
   })
 
+  it('replays a completed job with its required payload, workspace and key', async () => {
+    const payload = { reason: 'repeat the saved work', ids: ['one', 'two'] }
+    const seen: unknown[] = []
+    const kind = kinds.define({
+      kind: 'test.twice-required',
+      payload: z.object({ reason: z.string(), ids: z.array(z.string()) }),
+      maxItems: 1,
+      run: async (ctx) => {
+        seen.push(ctx.payload)
+        return 'done'
+      },
+    })
+    const key = 'saved-reason'
+    await scheduleJob(database, kind, { workspaceId: store.workspaceId, key, payload })
+    const results = await runJobTwice(database, kinds, {
+      kind: kind.kind,
+      workspace: store.workspaceId,
+      key,
+    })
+    expect(results.map((result) => result?.outcome)).toEqual(['done', 'done'])
+    expect(seen).toEqual([payload, payload])
+    expect(await database.jobs.get(store.workspaceId, kind.kind, key)).toBeUndefined()
+  })
+
+  it('leaves a job held by another runner unchanged when replaying', async () => {
+    const kind = kinds.define({
+      kind: 'test.twice-held',
+      payload: z.object({ reason: z.string() }),
+      maxItems: 1,
+      run: async () => {
+        throw new Error('the other runner holds the job')
+      },
+    })
+    await scheduleJob(database, kind, { payload: { reason: 'held work' } })
+    await database.jobs.claim({
+      workspace: '',
+      kind: kind.kind,
+      key: '',
+      lane: kind.lane,
+      holder: 'other-runner',
+      holdMs: 60_000,
+    })
+    const held = await database.jobs.get('', kind.kind, '')
+    expect(held?.holder).toBe('other-runner')
+    expect(await runJobTwice(database, kinds, { kind: kind.kind })).toEqual([undefined, undefined])
+    expect(await database.jobs.get('', kind.kind, '')).toEqual(held)
+  })
+
   it('backs off, then parks at its limit with the last error, which the diagnostics show', async () => {
     kinds.define({
       kind: 'test.failing',

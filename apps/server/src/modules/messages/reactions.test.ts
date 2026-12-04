@@ -19,7 +19,8 @@ import { countStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds } from '../jobs/kinds'
 import { MACHINE_LINK_ALLOWLIST } from '../jobs/machine-link-allowlist'
-import { createReactionRegistry, ReactionPayload } from '../reactions/define'
+import { scheduleJob } from '../jobs/schedule'
+import { createReactionRegistry } from '../reactions/define'
 import { serverReactions } from '../reactions/server-reactions'
 import { mailHarness } from './characterization-support'
 import { messagesRecheckAfterMove } from './reactions'
@@ -115,15 +116,6 @@ describe('waiting mail after a move', () => {
       const sweep = vi.spyOn(h.svc, 'sweep')
       kinds.define({
         ...reaction,
-        // runJobTwice recreates a completed row without a payload. Both runs
-        // receive the same committed move; only the real service transport is fake.
-        payload: ReactionPayload.default({
-          recordKind: 'session',
-          recordId: 'moving',
-          seq: 1,
-          op: 'upsert',
-          depth: 0,
-        }),
         run: async (ctx) => {
           const result = await reaction.run({
             ...ctx,
@@ -135,6 +127,16 @@ describe('waiting mail after a move', () => {
           })
           snapshots.push(await h.store.messages.getMessage('reaction-mail'))
           return result
+        },
+      })
+      await scheduleJob(h.store.database, reaction, {
+        workspaceId: h.store.workspaceId,
+        payload: {
+          recordKind: 'session',
+          recordId: MAIL_MOVE_SESSION,
+          seq: 1,
+          op: 'upsert',
+          depth: 0,
         },
       })
       const results = await runJobTwice(h.store.database, kinds, {

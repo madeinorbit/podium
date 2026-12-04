@@ -76,7 +76,23 @@ export async function runJobTwice(
   kinds: JobKinds,
   target: RunJobTarget,
 ): Promise<readonly [JobRunResult | undefined, JobRunResult | undefined]> {
+  const kind = kinds.get(target.kind)
+  if (!kind) throw new Error(`unknown job kind '${target.kind}'`)
+  const workspace = target.workspace ?? INSTALL_JOB_SCOPE
+  const key = target.key ?? ''
+  // Finishing a one-shot job deletes its row, so save its reason before the first run.
+  const payloadJson = (await database.jobs.get(workspace, target.kind, key))?.payloadJson ?? null
   const first = await runJobNow(database, kinds, target)
+  if (first) {
+    await database.jobs.schedule({
+      workspace,
+      kind: target.kind,
+      key,
+      lane: kind.lane,
+      dueAt: 0,
+      payloadJson,
+    })
+  }
   const second = await runJobNow(database, kinds, target)
   return [first, second]
 }
