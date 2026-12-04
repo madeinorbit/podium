@@ -195,7 +195,7 @@ function own(
   table: Table,
   keys: readonly Column[],
   idOf: (key: readonly unknown[]) => string | null,
-  more: Partial<Pick<RecordSource, 'reads' | 'rows' | 'derived' | 'pg'>> = {},
+  more: Partial<Pick<RecordSource, 'reads' | 'rows' | 'derived' | 'ops' | 'pg'>> = {},
 ): RecordSource {
   return source(
     table,
@@ -619,6 +619,66 @@ const ofLiveSession = (sessionId: Column): string =>
   `EXISTS (SELECT 1 FROM ${getTableName(sessions)} WHERE ${sessions.workspaceId.name} = {row}.${WORKSPACE_COLUMN} AND ${sessions.id.name} = {row}.${sessionId.name} AND ${sessions.deletedAt.name} IS NULL)`
 
 /**
+ * THE RUNTIME TRANSCRIPT FLAG'S ROW FILTERS (POD-7890), per engine, over a
+ * `podium_events` row. The session record's `transcriptAvailable` is decided by
+ * the session's newest reset or complete item (`runtimeTranscriptAvailableOf`):
+ * a complete item says yes, a reset says yes when it carries items.
+ */
+type Engine = 'sqlite' | 'pg'
+const EVENTS = getTableName(podiumEvents)
+const payloadType = (engine: Engine, payload: string): string =>
+  engine === 'pg' ? `(${payload} ->> 't') COLLATE "C"` : `json_extract(${payload}, '$.t')`
+const payloadItemKind = (engine: Engine, payload: string): string =>
+  engine === 'pg'
+    ? `(${payload} #>> '{item,kind}') COLLATE "C"`
+    : `json_extract(${payload}, '$.item.kind')`
+const payloadHasItems = (engine: Engine, payload: string): string =>
+  engine === 'pg'
+    ? `(${payload} -> 'items' -> 0) IS NOT NULL`
+    : `coalesce(json_array_length(${payload}, '$.items'), 0) > 0`
+/** Whether `payload` is a reset or a complete item, the rows that decide. */
+const decides = (engine: Engine, payload: string): string =>
+  `(${payloadType(engine, payload)} = 'transcript-reset' OR (${payloadType(engine, payload)} = 'item' AND ${payloadItemKind(engine, payload)} = 'complete'))`
+
+const runtimeTranscriptType = (engine: Engine): string =>
+  payloadType(engine, `{row}.${podiumEvents.payload.name}`)
+
+/** A runtime event of a session that decides its transcript flag. */
+const runtimeTranscriptDecider = (engine: Engine): string =>
+  `{row}.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND ${decides(engine, `{row}.${podiumEvents.payload.name}`)}`
+
+/**
+ * The session's decider before this row said no, or there is none: only then
+ * can a new complete item turn the flag on. One backward range search on
+ * `idx_podium_events_kind_subject_id` that stops at the first decider. Rows
+ * before the row's own id only, so the statement's own row is not read: a
+ * trigger sees it, a capture form's snapshot does not. Used on inserts only,
+ * which write one row each: a capture form reads the table as it was before
+ * the statement and a row trigger after it, and they agree only when the
+ * statement wrote no other row of the session.
+ */
+const runtimeTranscriptPriorSaysNo = (engine: Engine): string => {
+  const prior = `prior.${podiumEvents.payload.name}`
+  return `(SELECT ${payloadType(engine, prior)} = 'item' OR ${payloadHasItems(engine, prior)} FROM ${EVENTS} AS prior WHERE {row}.${WORKSPACE_COLUMN} = prior.${WORKSPACE_COLUMN} AND prior.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND prior.${podiumEvents.subject.name} = {row}.${podiumEvents.subject.name} AND prior.${podiumEvents.id.name} < {row}.${podiumEvents.id.name} AND ${decides(engine, prior)} ORDER BY prior.${podiumEvents.id.name} DESC LIMIT 1) IS NOT TRUE`
+}
+
+/**
+ * The runtime transcript flag's deletes (retention) and updates (none today):
+ * any reset or complete item that leaves may change it. A retention batch
+ * deletes many rows in one statement, so no filter here reads the table.
+ */
+const RUNTIME_TRANSCRIPT_REMOVALS: RecordSource = own(
+  podiumEvents,
+  [podiumEvents.subject],
+  (key) => str(key[0]),
+  {
+    ops: ['u', 'd'],
+    rows: `${runtimeTranscriptDecider('sqlite')} AND ${ofLiveSession(podiumEvents.subject)}`,
+    pg: { rows: `${runtimeTranscriptDecider('pg')} AND ${ofLiveSession(podiumEvents.subject)}` },
+  },
+)
+
+/**
  * What a machine record reads of those rows: the channel's whole value, and
  * of the update checkpoint only each channel's published version, so a
  * checkpoint write that moved no version leaves no trace.
@@ -1005,12 +1065,17 @@ export const RECORD_SOURCES: RecordSources = {
         rows: `{row}.${sessionObservationCheckpoints.providerSessionId.name} IS NOT NULL AND ${ofLiveSession(sessionObservationCheckpoints.sessionId)}`,
       },
     ),
-    // Whether the session has a runtime transcript: only resets and complete
-    // items can change it.
+    // Whether the session has a runtime transcript (POD-7890): the newest reset
+    // or complete item decides it (`runtimeTranscriptAvailableOf`). A new reset
+    // can change it either way; a new complete item only when the decider before
+    // it said no, the first item after an empty reset or the session's first.
+    // Every later item leaves the record as it was, so its insert is not a
+    // change. Deletes and updates are {@link RUNTIME_TRANSCRIPT_REMOVALS}.
     own(podiumEvents, [podiumEvents.subject], (key) => str(key[0]), {
-      rows: `{row}.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND json_extract({row}.${podiumEvents.payload.name}, '$.t') IN ('transcript-reset', 'item') AND ${ofLiveSession(podiumEvents.subject)}`,
+      ops: ['i'],
+      rows: `${runtimeTranscriptDecider('sqlite')} AND (${runtimeTranscriptType('sqlite')} = 'transcript-reset' OR ${runtimeTranscriptPriorSaysNo('sqlite')}) AND ${ofLiveSession(podiumEvents.subject)}`,
       pg: {
-        rows: `{row}.${podiumEvents.kind.name} = '${RUNTIME_EVENT_LOG_KIND}' AND ({row}.${podiumEvents.payload.name} ->> 't') COLLATE "C" IN ('transcript-reset', 'item') AND ${ofLiveSession(podiumEvents.subject)}`,
+        rows: `${runtimeTranscriptDecider('pg')} AND (${runtimeTranscriptType('pg')} = 'transcript-reset' OR ${runtimeTranscriptPriorSaysNo('pg')}) AND ${ofLiveSession(podiumEvents.subject)}`,
       },
     }),
     // The queued message count.
@@ -1057,6 +1122,7 @@ export const RECORD_SOURCES: RecordSources = {
         for (const row of await reads.store.sessions.sessionsUnderPath(path)) out.push(row.id)
       return out
     }),
+    RUNTIME_TRANSCRIPT_REMOVALS,
   ],
 }
 

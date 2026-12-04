@@ -635,6 +635,56 @@ describe('record sources (POD-6920)', () => {
       text.includes(' ON "session_observation_checkpoints" ')
         ? LEASE_FROM_CHECKPOINT.reduce((out, [from, to]) => out.replaceAll(from, to), text)
         : text
+    /**
+     * THE TRANSCRIPT FLAG'S FIRST ITEM (POD-7890). The runtime-events source (session source 4)
+     * captures an insert only when it can change the flag: a reset, or a complete item whose
+     * session's decider before it said no. Its deletes and updates moved to a source of their
+     * own, the session's last, filtered to the rows that decide: a retention batch deletes many
+     * rows in one statement, so that filter reads no table.
+     */
+    const TRANSCRIPT_SOURCE = 4
+    const TRANSCRIPT_REMOVALS_SOURCE = 9
+    const decides = (row: string) =>
+      `(json_extract(${row}.payload, '$.t') = 'transcript-reset' OR (json_extract(${row}.payload, '$.t') = 'item' AND json_extract(${row}.payload, '$.item.kind') = 'complete'))`
+    const transcriptTypes = (row: string) =>
+      `json_extract(${row}.payload, '$.t') IN ('transcript-reset', 'item')`
+    const PRIOR_SAYS_NO = `(SELECT json_extract(prior.payload, '$.t') = 'item' OR coalesce(json_array_length(prior.payload, '$.items'), 0) > 0 FROM podium_events AS prior WHERE NEW.workspace_id = prior.workspace_id AND prior.kind = 'session.runtime' AND prior.subject = NEW.subject AND prior.id < NEW.id AND ${decides('prior')} ORDER BY prior.id DESC LIMIT 1) IS NOT TRUE`
+    const transcriptTrigger = (op: 'i' | 'u' | 'd') =>
+      `CREATE TRIGGER "sync_capture__session__${TRANSCRIPT_SOURCE}__${op}"`
+    const withTranscriptFirstItem = (triggers: readonly string[]): string[] => {
+      const removals = triggers
+        .filter(
+          (text) =>
+            text.startsWith(transcriptTrigger('u')) || text.startsWith(transcriptTrigger('d')),
+        )
+        .map((text) =>
+          text
+            .replaceAll(transcriptTypes('OLD'), decides('OLD'))
+            .replaceAll(transcriptTypes('NEW'), decides('NEW'))
+            .replace(
+              `"sync_capture__session__${TRANSCRIPT_SOURCE}__`,
+              `"sync_capture__session__${TRANSCRIPT_REMOVALS_SOURCE}__`,
+            )
+            .replace(
+              `VALUES ('session', ${TRANSCRIPT_SOURCE}, `,
+              `VALUES ('session', ${TRANSCRIPT_REMOVALS_SOURCE}, `,
+            ),
+        )
+      // The removals follow the session's last frozen source.
+      const lastFrozen = `CREATE TRIGGER "sync_capture__session__${TRANSCRIPT_REMOVALS_SOURCE - 1}__d"`
+      return triggers.flatMap((text) => {
+        if (text.startsWith(transcriptTrigger('i')))
+          return [
+            text.replace(
+              transcriptTypes('NEW'),
+              `${decides('NEW')} AND (json_extract(NEW.payload, '$.t') = 'transcript-reset' OR ${PRIOR_SAYS_NO})`,
+            ),
+          ]
+        if (text.startsWith(transcriptTrigger('u')) || text.startsWith(transcriptTrigger('d')))
+          return []
+        return text.startsWith(lastFrozen) ? [text, ...removals] : [text]
+      })
+    }
     const bytes = (rows: readonly unknown[]) => JSON.stringify(rows)
     const byId = (streamed: string): string =>
       JSON.stringify(
@@ -772,7 +822,8 @@ describe('record sources (POD-6920)', () => {
     // change, every lookup a filter makes matches the row's workspace, and the
     // settings blob is captured on `workspace_meta`. With exactly those taken out,
     // the agent state's checkpoint sources (POD-7682) and the lease read in place of
-    // the checkpoint's (POD-7757), every trigger is the frozen text; and every
+    // the checkpoint's (POD-7757) and the transcript flag's first item (POD-7890),
+    // every trigger is the frozen text; and every
     // trigger keys its row's workspace. The frozen text predates the reactions'
     // named columns (POD-7844), whose update triggers also write
     // `sync_capture.changed`: which reactions this file's imports define is no
@@ -799,11 +850,13 @@ describe('record sources (POD-6920)', () => {
               ),
           ),
       ).toEqual(
-        withoutCheckpointTurnState(
-          frozen.triggers.map((text) =>
-            text.replace(DRAFT_SYNC_ENGINE_WATCHED, '').replace(...PUBLISHED_ACTIVITY_WATCHED),
-          ),
-        ).map(leaseFromCheckpoint),
+        withTranscriptFirstItem(
+          withoutCheckpointTurnState(
+            frozen.triggers.map((text) =>
+              text.replace(DRAFT_SYNC_ENGINE_WATCHED, '').replace(...PUBLISHED_ACTIVITY_WATCHED),
+            ),
+          ).map(leaseFromCheckpoint),
+        ),
       )
       // `meta` is an install table: its fleet keys capture no workspace.
       for (const trigger of triggers.filter((text) => !text.includes(' ON "meta" '))) {

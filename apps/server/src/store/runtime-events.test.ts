@@ -394,11 +394,12 @@ describe('durable runtime observation gate', () => {
       const events = await store.events.listRuntimeEvents(sessionId, 100)
       expect(events.map((event) => event.cursor.components.seq)).toEqual([2, 3, 4, 7])
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.cursor.components.seq).toBe(7)
-      // One transaction, so change capture rebuilt the session record once.
+      // The first item already turned the transcript flag on: no item of the slice can
+      // change the session record, so capture rebuilds it for none of them (POD-7890).
       const sessionChanges = (await store.sync.changesSince(before, 10_000)).filter(
         (change) => change.entity === 'session' && change.entityId === sessionId,
       )
-      expect(sessionChanges).toHaveLength(1)
+      expect(sessionChanges).toEqual([])
       const terminal = registry.modules.sessions.sessions.get(sessionId)!.terminal
       expect(terminal.transcriptItems().map((value) => value.id)).toEqual([
         'slice-2',
