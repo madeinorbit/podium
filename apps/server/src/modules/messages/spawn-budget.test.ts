@@ -50,6 +50,13 @@ async function open(
   wrap: (transact: MessageDeliveryDeps['transact']) => MessageDeliveryDeps['transact'] = (t) => t,
 ) {
   const store = await openTestStore(path)
+  await store.machines.upsertMachine({
+    id: 'spawn-test-machine',
+    name: 'Spawn test',
+    hostname: 'spawn.example.test',
+    tokenHash: 'spawn-test-token',
+    ownerUserId: null,
+  })
   const fixture = await spawnFixture(store, { now, transact: wrap(store.transact.bind(store)) })
   return {
     ...fixture,

@@ -3475,7 +3475,7 @@ describe('containment brakes survive a restart (durable derivation)', () => {
     expect(r3.message).toMatchObject({ lifecycle: 'wake' })
   })
 
-  it('the spawn budget is derived from message.spawned events on a fresh service', async () => {
+  it('the spawn budget stays spent on a fresh service over the saved counter', async () => {
     let clock = Date.parse('2026-07-13T00:00:00.000Z')
     const now = () => new Date(clock).toISOString()
     const h1 = await harness([], {
@@ -3491,7 +3491,7 @@ describe('containment brakes survive a restart (durable derivation)', () => {
       )
       expect(r.message.deliveryStatus).toBe('dispatched')
     }
-    // "Restart": the 4th spawn today is still denied.
+    // "Restart": the next spawn today is still denied.
     clock += 60_000
     const spawnsAfter: string[] = []
     const h2 = await harness([], {
