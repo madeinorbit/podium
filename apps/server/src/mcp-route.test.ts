@@ -1,11 +1,16 @@
-import { asThreadId } from '@podium/model'
+import { asSessionId, asThreadId, type SessionId } from '@podium/model'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
-import { type McpToolProvider, registerMcpRoute } from './mcp-route'
+import { type McpCaller, type McpRouteProvider, registerMcpRoute } from './mcp-route'
 
 const TOKEN = 'secret-token'
+/** A session tool token the fixture's resolver knows (POD-7776). */
+const SESSION_TOKEN = 'session-token-s1'
+const S1 = asSessionId('s1')
+const resolveSession = async (token: string): Promise<SessionId | undefined> =>
+  token === SESSION_TOKEN ? S1 : undefined
 
-const provider: McpToolProvider = {
+const provider: McpRouteProvider = {
   mcpToolSpecs: () => [
     {
       name: 'list_sessions',
@@ -21,7 +26,7 @@ const provider: McpToolProvider = {
 
 function app(): Hono {
   const a = new Hono()
-  registerMcpRoute(a, provider, TOKEN)
+  registerMcpRoute(a, provider, TOKEN, { resolveSession })
   return a
 }
 
@@ -39,7 +44,11 @@ interface RpcResponse {
 function rpc(method: string, params?: unknown, token = TOKEN) {
   return app().request('/mcp', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'x-podium-mcp-token': token },
+    headers: {
+      'content-type': 'application/json',
+      'x-podium-mcp-token': token,
+      'x-podium-mcp-session': SESSION_TOKEN,
+    },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
   })
 }
@@ -108,25 +117,32 @@ describe('registerMcpRoute streamable-HTTP handshake', () => {
   })
 })
 
-// Thread identity (issue #67): the route resolves the opaque x-podium-mcp-thread
-// token server-side and passes the threadId into callMcpTool.
-describe('registerMcpRoute thread identity', () => {
-  function threadApp() {
-    const seen: Array<string | undefined> = []
+// Caller identity (POD-7776): a session's tool token names the session; the superagent's
+// per-thread token (issue #67) still names its thread until part 3 of POD-7770's cut; a call
+// that names no known caller is refused with 401 and no tool runs.
+describe('registerMcpRoute caller identity', () => {
+  function callerApp() {
+    const seen: McpCaller[] = []
     const a = new Hono()
     registerMcpRoute(
       a,
       {
-        mcpToolSpecs: () => [],
-        callMcpTool: async (name, _args, threadId) => {
-          seen.push(threadId)
-          return `ran ${name} as ${threadId ?? '(none)'}`
+        mcpToolSpecs: (caller) => {
+          seen.push(caller)
+          return []
+        },
+        callMcpTool: async (name, _args, caller) => {
+          seen.push(caller)
+          return `ran ${name} as ${caller.sessionId ?? caller.threadId}`
         },
       },
       TOKEN,
-      { resolveThread: (tok) => (tok === 'tok-1' ? asThreadId('concierge_abc') : undefined) },
+      {
+        resolveSession,
+        resolveThread: (tok) => (tok === 'tok-1' ? asThreadId('concierge_abc') : undefined),
+      },
     )
-    const call = (headers: Record<string, string>) =>
+    const request = (method: string, headers: Record<string, string>) =>
       a.request('/mcp', {
         method: 'POST',
         headers: {
@@ -137,29 +153,60 @@ describe('registerMcpRoute thread identity', () => {
         body: JSON.stringify({
           jsonrpc: '2.0',
           id: 1,
-          method: 'tools/call',
+          method,
           params: { name: 't', arguments: {} },
         }),
       })
-    return { seen, call }
+    const call = (headers: Record<string, string>) => request('tools/call', headers)
+    return { seen, call, request }
   }
 
-  it('resolves a known thread token and passes the threadId to callMcpTool', async () => {
-    const { seen, call } = threadApp()
+  it('resolves a session tool token and passes the session to the provider', async () => {
+    const { seen, call, request } = callerApp()
+    const body = await json(await call({ 'x-podium-mcp-session': SESSION_TOKEN }))
+    expect(body.result?.content?.[0]?.text).toBe('ran t as s1')
+    await request('tools/list', { 'x-podium-mcp-session': SESSION_TOKEN })
+    expect(seen).toEqual([{ sessionId: S1 }, { sessionId: S1 }])
+  })
+
+  it("resolves a known thread token (LEGACY, part 3 of POD-7770's cut)", async () => {
+    const { seen, call } = callerApp()
     const body = await json(await call({ 'x-podium-mcp-thread': 'tok-1' }))
     expect(body.result?.content?.[0]?.text).toBe('ran t as concierge_abc')
-    expect(seen).toEqual(['concierge_abc'])
+    expect(seen).toEqual([{ threadId: 'concierge_abc' }])
   })
 
-  it('treats an unknown thread token as thread-blind (undefined threadId)', async () => {
-    const { seen, call } = threadApp()
-    await call({ 'x-podium-mcp-thread': 'forged' })
-    expect(seen).toEqual([undefined])
+  it('refuses with 401 a call that names no known caller, and runs nothing', async () => {
+    const { seen, call, request } = callerApp()
+    const callers: Record<string, string>[] = [
+      {},
+      { 'x-podium-mcp-session': 'forged' },
+      { 'x-podium-mcp-thread': 'forged' },
+      // A forged session token is not rescued by a valid thread token.
+      { 'x-podium-mcp-session': 'forged', 'x-podium-mcp-thread': 'tok-1' },
+    ]
+    for (const headers of callers) {
+      expect((await call(headers)).status).toBe(401)
+      expect((await request('tools/list', headers)).status).toBe(401)
+      expect((await request('initialize', headers)).status).toBe(401)
+    }
+    expect(seen).toEqual([])
   })
 
-  it('treats an absent thread header as thread-blind', async () => {
-    const { seen, call } = threadApp()
-    await call({})
-    expect(seen).toEqual([undefined])
+  it('keeps the server-wide token as the first gate', async () => {
+    const { seen } = callerApp()
+    const a = new Hono()
+    registerMcpRoute(a, provider, TOKEN, { resolveSession })
+    const res = await a.request('/mcp', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-podium-mcp-token': 'wrong',
+        'x-podium-mcp-session': SESSION_TOKEN,
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    })
+    expect(res.status).toBe(401)
+    expect(seen).toEqual([])
   })
 })

@@ -7,6 +7,7 @@
  * binary reaches it: `PODIUM_APP_VERSION` set when `trpc.ts` loads.
  */
 
+import { asSessionId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import { getErrorShape } from '@trpc/server/unstable-core-do-not-import'
 import { Hono } from 'hono'
@@ -128,11 +129,19 @@ describe('a failed MCP tool call', () => {
         },
       },
       'token',
-      diagnostics === undefined ? {} : { diagnostics },
+      {
+        // The caller a session tool token names (POD-7776): the route runs no tool blind.
+        resolveSession: async () => asSessionId('s1'),
+        ...(diagnostics === undefined ? {} : { diagnostics }),
+      },
     )
     const res = await app.request('/mcp', {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-podium-mcp-token': 'token' },
+      headers: {
+        'content-type': 'application/json',
+        'x-podium-mcp-token': 'token',
+        'x-podium-mcp-session': 'session-token',
+      },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'x' } }),
     })
     const body = (await res.json()) as { result?: { content?: Array<{ text: string }> } }

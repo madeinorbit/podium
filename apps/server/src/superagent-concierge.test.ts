@@ -449,8 +449,9 @@ describe('concierge threads (issue #64)', () => {
       registerMcpRoute(
         app,
         {
-          mcpToolSpecs: (threadId) => h.sa.mcpToolSpecs(threadId),
-          callMcpTool: async (name, args, threadId) => await h.sa.callMcpTool(name, args, threadId),
+          mcpToolSpecs: (caller) => h.sa.mcpToolSpecs(caller.threadId),
+          callMcpTool: async (name, args, caller) =>
+            await h.sa.callMcpTool(name, args, caller.threadId),
         },
         ROUTE_TOKEN,
         { resolveThread: (tok) => h.sa.threadForMcpToken(tok) },
@@ -509,9 +510,8 @@ describe('concierge threads (issue #64)', () => {
       expect(props('issue_start', concierge)).toContain('confirmed')
       expect(props('start_agent', concierge)).toContain('confirmed')
       expect(props('issue_create', concierge)).toContain('confirmed')
-      // Identity-less lists fail closed the same way the call path does.
-      const blind = await list()
-      expect(props('issue_start', blind)).toContain('confirmed')
+      // An identity-less list is refused by the route (401, POD-7776): no tools at all.
+      expect(await list()).toEqual([])
       // Non-concierge threads stay ungated — no confirmed param advertised.
       const global = await list(sa.mcpThreadToken(asThreadId('btw_s1')))
       expect(props('issue_start', global)).not.toContain('confirmed')
@@ -548,16 +548,13 @@ describe('concierge threads (issue #64)', () => {
       ).toBe(`superagent:${tid}`)
     })
 
-    it('fails closed on start-capable tools for identity-less callers only', async () => {
+    it('runs no tool for an identity-less caller (POD-7776: the route refuses it)', async () => {
       const { registry, call } = await httpHarness()
-      // No thread token (or a forged one) → the confirmed-gate applies anyway.
-      expect(await call('start_agent', { agentKind: 'shell', cwd: '/r' })).toBe(NOT_CONFIRMED_MSG)
-      expect(await call('start_agent', { agentKind: 'shell', cwd: '/r' }, 'forged')).toBe(
-        NOT_CONFIRMED_MSG,
-      )
+      // No thread token (or a forged one) → 401 from the route, no answer, nothing spawned.
+      expect(await call('start_agent', { agentKind: 'shell', cwd: '/r' })).toBe('')
+      expect(await call('start_agent', { agentKind: 'shell', cwd: '/r' }, 'forged')).toBe('')
+      expect(await call('list_sessions', {})).toBe('')
       expect(await registry.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
-      // Non-spawning tools stay ungated for identity-less callers.
-      expect(JSON.parse(await call('list_sessions', {}))).toEqual([])
     })
   })
 

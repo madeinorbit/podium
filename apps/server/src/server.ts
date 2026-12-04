@@ -2265,16 +2265,31 @@ export async function startServer(
   // come from the same path so the advertised schemas carry the gate's `confirmed`
   // param (a composite serving the issue provider's raw specs hid it, and
   // schema-strict harness clients stripped the flag — the gate was unsatisfiable).
+  // A calling SESSION (POD-7776) is named by its stored session tool token. No session is
+  // mounted on this route yet: part 3 of POD-7770's cut maps the superagent's own session to its
+  // thread here. Until then a session caller is known but has no tools.
   registerMcpRoute(
     app,
     {
-      mcpToolSpecs: async (threadId) => await superagent.mcpToolSpecs(threadId),
-      callMcpTool: async (name, args, threadId) =>
-        await superagent.callMcpTool(name, args, threadId),
+      mcpToolSpecs: async (caller) =>
+        caller.threadId ? await superagent.mcpToolSpecs(caller.threadId) : [],
+      callMcpTool: async (name, args, caller) => {
+        if (!caller.threadId) {
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message: 'no Podium tools are mounted for this session',
+          })
+        }
+        return await superagent.callMcpTool(name, args, caller.threadId)
+      },
     },
     mcpToken,
-    // The per-thread token each harness invocation's mcp-config carries (issue #67).
-    { resolveThread: (token) => superagent.threadForMcpToken(token) },
+    {
+      resolveSession: async (token) => await registry.modules.sessionToolTokens.sessionOf(token),
+      // LEGACY: part 3 of POD-7770's cut. The per-thread token each superagent turn's
+      // mcp-config carries (issue #67).
+      resolveThread: (token) => superagent.threadForMcpToken(token),
+    },
   )
   app.use('/sync/*', cors())
   app.use('/sync/*', boundary)
