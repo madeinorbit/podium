@@ -43,6 +43,7 @@ import { type BoundCommand, harnessCommand } from '../../../bound-command.js'
 import type { ContextReadOptions } from '../../../context-types.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
 import { type AgentTermsInput, agentLaunchTerms } from '../../../launch-terms.js'
+import { claudeMcpConfigWithEnvHeaders } from '../../../mcp-header-env.js'
 import type { LaunchMode } from '../../../posture-types.js'
 import type { BoundaryContextOperation } from '../../boundary-context.js'
 import { markNeverSent } from '../../errors.js'
@@ -116,7 +117,8 @@ export interface ClaudeStreamTurnSpec {
  * `bypassPermissions` pick. The system prompt is NOT argv — the SDK
  * carries it in the `initialize` control payload (see `initializePayload`),
  * and so do we. MCP servers ride `--mcp-config` as INLINE JSON (the SDK's
- * shape, not the `-p` path's staged file). `toolPolicy: 'none'` removes tools
+ * shape, not the `-p` path's staged file) whose header values are `${VAR}`
+ * placeholders: the values ride the env, never the argv (POD-7887). `toolPolicy: 'none'` removes tools
  * and setting sources rather than merely declining to mount them, and runs on
  * no-agent terms: a tool-less turn must not gain a tool flag from the
  * harness's posture section. Otherwise the invocation runs on the section's
@@ -129,6 +131,7 @@ export function buildClaudeStreamInvocation(
   terms: AgentTermsInput & { readonly mode: LaunchMode },
 ): BoundCommand {
   const toolless = spec.toolPolicy === 'none'
+  const mcp = spec.mcpConfig && !toolless ? mcpConfigInline(spec.mcpConfig) : undefined
   const args = [
     '--output-format',
     'stream-json',
@@ -147,9 +150,7 @@ export function buildClaudeStreamInvocation(
     ...(spec.effort && EFFORT_LEVELS.has(spec.effort) ? ['--effort', spec.effort] : []),
     ...(spec.structuredPermissions ? ['--permission-prompt-tool', 'stdio'] : []),
     ...(toolless ? ['--tools', ''] : []),
-    ...(spec.mcpConfig && spec.toolPolicy !== 'none'
-      ? ['--mcp-config', mcpConfigInline(spec.mcpConfig)]
-      : []),
+    ...(mcp ? ['--mcp-config', mcp.config] : []),
     // An empty settings-source list prevents user/project/local hooks, plugins,
     // and permissions from being inherited by a bounded repair turn.
     ...(spec.toolPolicy === 'none' ? ['--setting-sources', ''] : []),
@@ -165,38 +166,36 @@ export function buildClaudeStreamInvocation(
       args,
       // Claude's environment setting takes precedence over --effort. Explicit
       // picks must override an inherited default; Auto leaves that default intact.
-      env:
-        spec.effort && EFFORT_LEVELS.has(spec.effort)
+      env: {
+        ...mcp?.env,
+        ...(spec.effort && EFFORT_LEVELS.has(spec.effort)
           ? { CLAUDE_CODE_EFFORT_LEVEL: spec.effort }
-          : {},
+          : {}),
+      },
     },
     agentLaunchTerms(terms.manifest, terms.mode, terms.posture, spec.toolPolicy),
   )
 }
 
 /**
- * The MCP servers the CLI actually mounts, as inline `--mcp-config` JSON.
+ * The MCP servers the CLI actually mounts, as inline `--mcp-config` JSON, and
+ * the env its header placeholders read: every header value rides the env,
+ * never the argv, where any user on the machine could read it (POD-7887).
  * Servers without a `url` are dropped; a config that parses to nothing mounts
  * nothing. Throws on malformed JSON — refusing a tool-less turn fail-closed,
  * exactly as the old SDK host did.
  */
-export function mcpConfigInline(mcpConfig: string): string {
+export function mcpConfigInline(mcpConfig: string): {
+  config: string
+  env: Record<string, string>
+} {
   let servers: Record<string, { type?: string; url?: string; headers?: Record<string, string> }>
   try {
     servers = (JSON.parse(mcpConfig) as { mcpServers?: typeof servers }).mcpServers ?? {}
   } catch {
     throw new Error('malformed MCP config — refusing a tool-less headless turn')
   }
-  const out: Record<string, { type: string; url: string; headers?: Record<string, string> }> = {}
-  for (const [name, srv] of Object.entries(servers)) {
-    if (!srv.url) continue
-    out[name] = {
-      type: 'http',
-      url: srv.url,
-      ...(srv.headers ? { headers: srv.headers } : {}),
-    }
-  }
-  return JSON.stringify({ mcpServers: out })
+  return claudeMcpConfigWithEnvHeaders(servers)
 }
 
 /**

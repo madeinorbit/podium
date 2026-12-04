@@ -1,16 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { buildHarnessExec } from './harness-exec.js'
 
-
 // Adapters declare argv only (POD-6536, contract §3.4): `buildHarnessExec`
 // names no command. buffered-harness.ts binds argv[0] to the turn's harness
 // context; buffered-harness.test.ts pins that executable.
 describe('buildHarnessExec', () => {
   it('injects the system prompt via --append-system-prompt for Claude (prompt on stdin)', () => {
-    const exec = buildHarnessExec(
-      'claude-code',
-      { prompt: 'list my sessions', systemPrompt: 'You are Podium.' },
-    )
+    const exec = buildHarnessExec('claude-code', {
+      prompt: 'list my sessions',
+      systemPrompt: 'You are Podium.',
+    })
     const { args, stdin } = exec
     expect(exec).not.toHaveProperty('cmd')
     const i = args.indexOf('--append-system-prompt')
@@ -24,10 +23,7 @@ describe('buildHarnessExec', () => {
   })
 
   it('prepends the system prompt for agents without a native flag (grok)', () => {
-    const exec = buildHarnessExec(
-      'grok',
-      { prompt: 'do the thing', systemPrompt: 'SYS' },
-    )
+    const exec = buildHarnessExec('grok', { prompt: 'do the thing', systemPrompt: 'SYS' })
     const { args } = exec
     expect(exec).not.toHaveProperty('cmd')
     expect(args).not.toContain('--append-system-prompt')
@@ -36,9 +32,9 @@ describe('buildHarnessExec', () => {
   })
 
   it('omits the model flag when model is auto or unset', () => {
-    expect(
-      buildHarnessExec('claude-code', { prompt: 'p', model: 'auto' }).args,
-    ).not.toContain('--model')
+    expect(buildHarnessExec('claude-code', { prompt: 'p', model: 'auto' }).args).not.toContain(
+      '--model',
+    )
     expect(buildHarnessExec('grok', { prompt: 'p' }).args).not.toContain('--model')
   })
 
@@ -71,22 +67,19 @@ describe('buildHarnessExec', () => {
     expect(args).not.toContain('-c')
   })
 
-  it('translates the MCP config into codex -c overrides (url + bearer env + identity http_headers)', () => {
-    const exec = buildHarnessExec(
-      'codex',
-      {
-        prompt: 'go',
-        mcpConfig: JSON.stringify({
-          mcpServers: {
-            podium: {
-              type: 'http',
-              url: 'http://127.0.0.1:1878/mcp',
-              headers: { 'x-podium-mcp-token': 'sekretval', 'x-podium-mcp-thread': 'thr' },
-            },
+  it('translates the MCP config into codex -c overrides (url + bearer env + identity env_http_headers)', () => {
+    const exec = buildHarnessExec('codex', {
+      prompt: 'go',
+      mcpConfig: JSON.stringify({
+        mcpServers: {
+          podium: {
+            type: 'http',
+            url: 'http://127.0.0.1:1878/mcp',
+            headers: { 'x-podium-mcp-token': 'sekretval', 'x-podium-mcp-thread': 'thr' },
           },
-        }),
-      },
-    )
+        },
+      }),
+    })
     const { args, env } = exec
     expect(exec).not.toHaveProperty('cmd')
     expect(args[0]).toBe('exec')
@@ -95,9 +88,16 @@ describe('buildHarnessExec', () => {
     // NOT smuggled as an http_header — otherwise codex 0.144.5's rmcp client
     // attempts OAuth and dies with Auth(AuthorizationRequired).
     expect(args).toContain('mcp_servers."podium".bearer_token_env_var="PODIUM_MCP_BEARER_PODIUM"')
-    expect(env).toEqual({ PODIUM_MCP_BEARER_PODIUM: 'sekretval' })
-    // Non-auth identity headers still ride http_headers.
-    expect(args).toContain('mcp_servers."podium".http_headers={"x-podium-mcp-thread"="thr"}')
+    // Non-auth identity headers ride env_http_headers: the value is in the env, never argv
+    // (POD-7887).
+    expect(env).toEqual({
+      PODIUM_MCP_BEARER_PODIUM: 'sekretval',
+      PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD: 'thr',
+    })
+    expect(args).toContain(
+      'mcp_servers."podium".env_http_headers={"x-podium-mcp-thread"="PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD"}',
+    )
+    expect(args.some((a) => a.includes('"thr"'))).toBe(false)
     // The auth token value must never appear in argv.
     expect(args.some((a) => a.includes('x-podium-mcp-token'))).toBe(false)
     expect(args.some((a) => a.includes('sekretval'))).toBe(false)
@@ -128,14 +128,11 @@ describe('buildHarnessExec', () => {
 
   it('passes OpenCode model and effort to one-shot runs', () => {
     expect(
-      buildHarnessExec(
-        'opencode',
-        {
-          prompt: 'p',
-          model: 'opencode/deepseek-v4-flash-free',
-          effort: 'high',
-        },
-      ),
+      buildHarnessExec('opencode', {
+        prompt: 'p',
+        model: 'opencode/deepseek-v4-flash-free',
+        effort: 'high',
+      }),
     ).toEqual({
       args: ['run', '-m', 'opencode/deepseek-v4-flash-free', '--variant', 'high', 'p'],
     })

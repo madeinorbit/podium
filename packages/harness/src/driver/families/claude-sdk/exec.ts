@@ -6,9 +6,8 @@
 //
 // Two facts live here: which executable serves a durable Claude turn, and the
 // `claude -p …` argv that makes it a bounded, non-interactive one. The
-// supervisor owns the spawn, the journal files and the MCP file it stages;
-// this module never touches the filesystem — the staged MCP path arrives as
-// a value.
+// supervisor owns the spawn and the journal files; this module never touches
+// the filesystem — the MCP config `--mcp-config` names arrives as a value.
 
 import { type BoundCommand, harnessCommand } from '../../../bound-command.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
@@ -51,7 +50,9 @@ export interface ClaudeDurableTurnSpec {
  */
 export function buildClaudeDurableTurn(
   spec: ClaudeDurableTurnSpec,
-  paths: { mcp: string },
+  /** The MCP config `--mcp-config` names, inline or a staged path, and the env
+   *  its header placeholders read (see `mcpConfigInline`). */
+  mcp: { config: string; env?: Readonly<Record<string, string>> },
   context: Pick<HarnessContext, 'installation'>,
   terms: AgentTermsInput,
 ): {
@@ -73,7 +74,7 @@ export function buildClaudeDurableTurn(
     ...(instructions ? ['--append-system-prompt', instructions] : []),
     ...(spec.model && spec.model !== 'auto' ? ['--model', spec.model] : []),
     ...(spec.effort ? ['--effort', spec.effort] : []),
-    ...(spec.mcpConfig && spec.toolPolicy !== 'none' ? ['--mcp-config', paths.mcp] : []),
+    ...(spec.mcpConfig && spec.toolPolicy !== 'none' ? ['--mcp-config', mcp.config] : []),
     ...(spec.resumeValue
       ? ['--resume', spec.resumeValue]
       : spec.sessionUuid
@@ -85,7 +86,10 @@ export function buildClaudeDurableTurn(
   return {
     command: harnessCommand(
       context,
-      { args },
+      {
+        args,
+        ...(spec.mcpConfig && spec.toolPolicy !== 'none' && mcp.env ? { env: { ...mcp.env } } : {}),
+      },
       agentLaunchTerms(terms.manifest, 'turn', withoutBypass(terms.posture), spec.toolPolicy),
     ),
     stdin: spec.prompt,

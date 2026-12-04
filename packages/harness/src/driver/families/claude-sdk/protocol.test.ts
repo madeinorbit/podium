@@ -266,7 +266,8 @@ describe('the stream-json invocation', () => {
     const inline = mcpConfigInline(
       JSON.stringify({ mcpServers: { docs: { url: 'https://mcp/x' }, empty: {} } }),
     )
-    expect(JSON.parse(inline)).toEqual({
+    expect(inline.env).toEqual({})
+    expect(JSON.parse(inline.config)).toEqual({
       mcpServers: { docs: { type: 'http', url: 'https://mcp/x' } },
     })
     const { args } = buildClaudeStreamInvocation(
@@ -275,6 +276,38 @@ describe('the stream-json invocation', () => {
       TERMS,
     )
     expect(args).toContain('--mcp-config')
+  })
+
+  it('keeps MCP header values out of the argv: placeholders the env fills (POD-7887)', () => {
+    const mcpConfig = JSON.stringify({
+      mcpServers: {
+        'test-tools': {
+          url: 'http://127.0.0.1:4100/mcp',
+          headers: { 'x-podium-mcp-token': 'server-token', 'x-podium-mcp-session': 'session-s1' },
+        },
+      },
+    })
+    const { args, env } = buildClaudeStreamInvocation(
+      { ...base, mcpConfig, effort: 'high' },
+      CLAUDE,
+      TERMS,
+    )
+    expect(args.join(' ')).not.toMatch(/server-token|session-s1/)
+    const config = JSON.parse(args[args.indexOf('--mcp-config') + 1] ?? '{}')
+    expect(config.mcpServers['test-tools'].url).toBe('http://127.0.0.1:4100/mcp')
+    const headers: Record<string, string> = config.mcpServers['test-tools'].headers
+    const filled = Object.fromEntries(
+      Object.entries(headers).map(([header, placeholder]) => [
+        header,
+        env[/^\$\{(\w+)\}$/.exec(placeholder)?.[1] ?? ''],
+      ]),
+    )
+    expect(filled).toEqual({
+      'x-podium-mcp-token': 'server-token',
+      'x-podium-mcp-session': 'session-s1',
+    })
+    // The effort env still rides beside them.
+    expect(env.CLAUDE_CODE_EFFORT_LEVEL).toBe('high')
   })
 
   it('pins IS_SANDBOX for root bypass turns only', () => {

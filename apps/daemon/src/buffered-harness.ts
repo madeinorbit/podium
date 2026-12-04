@@ -154,6 +154,15 @@ export function defaultRunChild(
   return pending.then(({ stdout }) => ({ stdout }))
 }
 
+/**
+ * Stage a run's MCP config: owner-only and created fresh (POD-7887). It holds the
+ * server-wide token and the superagent's thread token, and it lives in the shared
+ * temp folder, where the default mode would let any user on the machine read it.
+ */
+export function writeMcpConfigFile(path: string, data: string): void {
+  writeFileSync(path, data, { mode: 0o600, flag: 'wx' })
+}
+
 export async function executeBufferedHarnessTurn(
   ctx: BufferedHarnessContext,
   msg: BufferedHarnessRequest,
@@ -173,7 +182,7 @@ export async function executeBufferedHarnessTurn(
   }
   const snapshotFor = io?.snapshot ?? (() => defaultSnapshot(ctx))
   const runChild = io?.runChild ?? defaultRunChild
-  const writeTemp = io?.writeTemp ?? ((path: string, data: string) => writeFileSync(path, data))
+  const writeTemp = io?.writeTemp ?? writeMcpConfigFile
   const removeTemp = io?.removeTemp ?? ((path: string) => rmSync(path, { force: true }))
   const makeTempPath = io?.makeTempPath ?? (() => join(tmpdir(), `podium-mcp-${randomUUID()}.json`))
   const makeRuntimeDir = io?.makeRuntimeDir ?? (() => join(tmpdir(), `podium-exec-${randomUUID()}`))

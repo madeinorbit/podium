@@ -75,13 +75,16 @@ describe('tool mounts in the terminal launch', () => {
     if (boundary >= 0) expect(args.indexOf('--mcp-config')).toBeLessThan(boundary)
   })
 
-  it('codex: -c mcp_servers overrides, the session header inline, the bearer via env, tools approved', () => {
+  it('codex: -c mcp_servers overrides, the session header and the bearer via env, tools approved', () => {
     const spec = launchWithMount('codex')
     const args = argsOf(spec)
     expect(args).toContain('mcp_servers."test-tools".url="http://127.0.0.1:4100/mcp"')
+    // The session tool token rides an env variable `env_http_headers` names (POD-7887).
     expect(args).toContain(
-      'mcp_servers."test-tools".http_headers={"x-podium-mcp-session"="session-token-s1"}',
+      'mcp_servers."test-tools".env_http_headers={"x-podium-mcp-session"="PODIUM_MCP_HEADER_TEST_TOOLS__X_PODIUM_MCP_SESSION"}',
     )
+    expect(envOf(spec).PODIUM_MCP_HEADER_TEST_TOOLS__X_PODIUM_MCP_SESSION).toBe(SESSION_TOKEN)
+    expect(args.join(' ')).not.toContain(SESSION_TOKEN)
     // The server-wide token rides an env variable the server entry names.
     const envVar = args
       .find((arg) => arg.startsWith('mcp_servers."test-tools".bearer_token_env_var='))
@@ -118,6 +121,36 @@ describe('tool mounts in the terminal launch', () => {
     })
     // The default posture runs Antigravity in its auto mode.
     expect(argsOf(spec)).toEqual(expect.arrayContaining(['--mode', 'auto']))
+  })
+
+  it('no harness puts a header value in the argv, where any user could read it (POD-7887)', () => {
+    for (const kind of ['claude-code', 'codex', 'antigravity'] as const) {
+      const args = argsOf(launchWithMount(kind)).join(' ')
+      expect(args, kind).not.toContain(SESSION_TOKEN)
+      expect(args, kind).not.toContain('server-token')
+    }
+  })
+
+  it('claude-code without a runtime dir: inline config of placeholders, the values in the env', () => {
+    const harnessContext = testHarnessContext({ kind: 'claude-code' })
+    const { context: _context, ...posture } = testLaunchPosture(harnessContext)
+    const spec = agentLaunchCommand('claude-code', {
+      cwd: '/work/podium-test',
+      harnessContext,
+      mcpConfig: MCP_CONFIG,
+      posture: { ...posture, grants: { ...posture.grants, mcpServers: ['test-tools'] } },
+    })
+    const args = argsOf(spec)
+    expect(args.join(' ')).not.toMatch(/session-token-s1|server-token/)
+    const inline = JSON.parse(args[args.indexOf('--mcp-config') + 1] ?? '{}')
+    const headers: Record<string, string> = inline.mcpServers['test-tools'].headers
+    const filled = Object.fromEntries(
+      Object.entries(headers).map(([header, placeholder]) => [
+        header,
+        envOf(spec)[/^\$\{(\w+)\}$/.exec(placeholder)?.[1] ?? ''],
+      ]),
+    )
+    expect(filled).toEqual(MOUNT.mcpServers['test-tools'].headers)
   })
 
   it('a launch with no mount carries no MCP configuration', () => {

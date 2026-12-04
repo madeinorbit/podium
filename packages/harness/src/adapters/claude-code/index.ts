@@ -22,6 +22,7 @@ import {
 import { classifyClaudeAuthStatus } from '../../manifests/claude-auth-status.js'
 import { claudeTranscriptClassifierRules } from '../../manifests/claude-code-classifier.js'
 import { classifyClaudeLoginStatus } from '../../manifests/claude-login-status.js'
+import { claudeMcpConfigWithEnvHeaders } from '../../mcp-header-env.js'
 import { createTranscriptClassifier } from '../../observer.js'
 import { claudeCodeCatalog } from './catalog.js'
 import { claudeContext } from './context.js'
@@ -266,6 +267,7 @@ export const claudeCodeManifest: AgentManifest = {
         ...promptArgv(opts.initialPrompt),
       ],
       ...(mcp.files.length ? { files: mcp.files } : {}),
+      ...(Object.keys(mcp.env).length > 0 ? { env: mcp.env } : {}),
       cwd: opts.cwd,
     }
   },
@@ -454,15 +456,25 @@ export const claudeCodeManifest: AgentManifest = {
  * A session's tool mounts for Claude's terminal launch (POD-7776): `--mcp-config` with a file in
  * the session's runtime directory, written owner-only by the launch's file step, so a mount's
  * headers (the session tool token) stay out of the process list. With no runtime directory the
- * configuration goes inline, which Claude also takes. Adds to the person's own servers; it never
+ * configuration goes inline with every header value a `${VAR}` placeholder the env fills, so the
+ * argv holds no secret there either (POD-7887). Adds to the person's own servers; it never
  * replaces them (no `--strict-mcp-config`).
  */
 export function claudeMcpMount(
   mcpConfig: string | undefined,
   runtimeDir: string | undefined,
-): { args: string[]; files: LaunchFile[] } {
-  if (!mcpConfig) return { args: [], files: [] }
-  if (!runtimeDir) return { args: ['--mcp-config', mcpConfig], files: [] }
+): { args: string[]; files: LaunchFile[]; env: Record<string, string> } {
+  if (!mcpConfig) return { args: [], files: [], env: {} }
+  if (!runtimeDir) {
+    let servers: Parameters<typeof claudeMcpConfigWithEnvHeaders>[0]
+    try {
+      servers = (JSON.parse(mcpConfig) as { mcpServers?: typeof servers }).mcpServers ?? {}
+    } catch {
+      throw new Error('malformed MCP config for claude-code — refusing a tool-less launch')
+    }
+    const inline = claudeMcpConfigWithEnvHeaders(servers)
+    return { args: ['--mcp-config', inline.config], files: [], env: inline.env }
+  }
   const path = join(runtimeDir, 'claude-tool-mounts.json')
-  return { args: ['--mcp-config', path], files: [{ path, contents: mcpConfig }] }
+  return { args: ['--mcp-config', path], files: [{ path, contents: mcpConfig }], env: {} }
 }

@@ -200,11 +200,12 @@ export function composeHeadlessInvocation(
     }
     // MCP rides argv as inline JSON, the same shape the stream-json surface
     // already uses — no staged file, so nothing outlives the turn but its host.
+    // Its header values ride the env, never the argv (POD-7887).
     const turn = buildClaudeDurableTurn(
       spec,
-      {
-        mcp: spec.mcpConfig && spec.toolPolicy !== 'none' ? mcpConfigInline(spec.mcpConfig) : '',
-      },
+      spec.mcpConfig && spec.toolPolicy !== 'none'
+        ? mcpConfigInline(spec.mcpConfig)
+        : { config: '' },
       installation,
       terms,
     )

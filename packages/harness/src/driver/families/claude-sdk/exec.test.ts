@@ -8,6 +8,7 @@ import { describe, expect, it } from 'vitest'
 import { manifestFor } from '../../../registry.js'
 import { testHarnessContext, testTurnPosture } from '../../testing/harness-context.js'
 import { buildClaudeDurableTurn } from './exec.js'
+import { mcpConfigInline } from './protocol.js'
 
 const claudeAt = (executable: string) => testHarnessContext({ kind: 'claude-code', executable })
 /** The Claude adapter's own posture section and a test launch posture. */
@@ -24,7 +25,7 @@ describe('buildClaudeDurableTurn', () => {
         systemPrompt: 'orchestrator',
         sessionUuid: randomUUID(),
       },
-      { mcp: '/tmp/mcp.json' },
+      { config: '/tmp/mcp.json' },
       claudeAt('/opt/claude'),
       {
         ...TERMS,
@@ -50,7 +51,7 @@ describe('buildClaudeDurableTurn', () => {
         systemPrompt: 'NORMAL: HARD LIMIT 80 words total',
         resumeValue: 'claude-thread-1',
       },
-      { mcp: '/tmp/mcp.json' },
+      { config: '/tmp/mcp.json' },
       claudeAt('/opt/claude'),
       TERMS,
     )
@@ -75,7 +76,7 @@ describe('buildClaudeDurableTurn', () => {
         toolPolicy: 'none',
         mcpConfig: '{"mcpServers":{"podium":{"url":"http://podium.invalid"}}}',
       },
-      { mcp: '/tmp/mcp.json' },
+      { config: '/tmp/mcp.json' },
       claudeAt('/opt/claude'),
       TERMS,
     )
@@ -91,12 +92,41 @@ describe('buildClaudeDurableTurn', () => {
     expect(turn.command.args.some((arg) => arg.startsWith('--allowedTools'))).toBe(false)
   })
 
+  it('keeps every MCP header value out of the argv: they ride the env (POD-7887)', () => {
+    const mcpConfig = JSON.stringify({
+      mcpServers: {
+        podium: {
+          url: 'http://podium.invalid/mcp',
+          headers: { 'x-podium-mcp-token': 'server-token', 'x-podium-mcp-thread': 'thread-token' },
+        },
+      },
+    })
+    const turn = buildClaudeDurableTurn(
+      { prompt: 'hi', sessionUuid: 'uuid-1', mcpConfig },
+      mcpConfigInline(mcpConfig),
+      claudeAt('/opt/claude'),
+      TERMS,
+    )
+    const { args, env } = turn.command
+    const config = JSON.parse(args[args.indexOf('--mcp-config') + 1] ?? '{}')
+    expect(args.join(' ')).not.toMatch(/server-token|thread-token/)
+    const headers: Record<string, string> = config.mcpServers.podium.headers
+    for (const [header, value] of [
+      ['x-podium-mcp-token', 'server-token'],
+      ['x-podium-mcp-thread', 'thread-token'],
+    ] as const) {
+      const variable = /^\$\{(\w+)\}$/.exec(headers[header] ?? '')?.[1]
+      expect(variable).toBeDefined()
+      expect(env[variable ?? '']).toBe(value)
+    }
+  })
+
   it('takes the mode and the allow rules from the posture section, once each', () => {
     // Moved to posture (POD-6858): the builder's own `--permission-mode` and
     // its comma-joined `--allowedTools` are gone.
     const turn = buildClaudeDurableTurn(
       { prompt: 'hi', sessionUuid: 'uuid-1' },
-      { mcp: '/tmp/mcp.json' },
+      { config: '/tmp/mcp.json' },
       claudeAt('/opt/claude'),
       { ...TERMS, posture: { ...TERMS.posture, posture: { mode: 'supervised' } } },
     )

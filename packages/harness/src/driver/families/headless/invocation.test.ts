@@ -192,14 +192,17 @@ describe('buildHeadlessExec argv shapes', () => {
     const mcpConfig = JSON.stringify({
       mcpServers: { podium: { url: 'http://127.0.0.1:1/mcp', headers: { 'x-a': 'b' } } },
     })
-    const { args } = buildHeadlessExec(
+    const { args, env } = buildHeadlessExec(
       'codex',
       { prompt: 'p', mcpConfig },
       harnessInstallation(snapshot, 'codex'),
       POSTURE,
     )
     expect(args).toContain('mcp_servers."podium".url="http://127.0.0.1:1/mcp"')
-    expect(args).toContain('mcp_servers."podium".http_headers={"x-a"="b"}')
+    expect(args).toContain(
+      'mcp_servers."podium".env_http_headers={"x-a"="PODIUM_MCP_HEADER_PODIUM__X_A"}',
+    )
+    expect(env).toMatchObject({ PODIUM_MCP_HEADER_PODIUM__X_A: 'b' })
     expect(() =>
       buildHeadlessExec(
         'codex',
@@ -227,9 +230,13 @@ describe('buildHeadlessExec argv shapes', () => {
     )
     expect(args).toContain('mcp_servers."podium".bearer_token_env_var="PODIUM_MCP_BEARER_PODIUM"')
     expect(env).toMatchObject({ PODIUM_MCP_BEARER_PODIUM: 'sekret' })
-    expect(args).toContain('mcp_servers."podium".http_headers={"x-podium-mcp-thread"="thr"}')
-    // The token never leaks into argv.
-    expect(args.some((a) => a.includes('sekret'))).toBe(false)
+    // The thread token rides an env variable too (POD-7887).
+    expect(args).toContain(
+      'mcp_servers."podium".env_http_headers={"x-podium-mcp-thread"="PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD"}',
+    )
+    expect(env).toMatchObject({ PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD: 'thr' })
+    // No token leaks into argv.
+    expect(args.some((a) => a.includes('sekret') || a.includes('"thr"'))).toBe(false)
   })
 
   it('grok: options precede --single so its required prompt is consumed correctly', () => {

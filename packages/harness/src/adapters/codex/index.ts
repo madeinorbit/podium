@@ -19,6 +19,7 @@ import {
   unsupported,
 } from '../../manifest.js'
 import { classifyCodexLoginStatus } from '../../manifests/codex-login-status.js'
+import { mcpHeaderEnvVariable } from '../../mcp-header-env.js'
 import { scheduleStatPoll } from '../../transcript-types.js'
 import { CODEX_VERSION_POLICY, harnessVersionFloor } from '../../version-policy.js'
 import { readFreshnessFromAuthContents, readIdentityFromAuthContents } from './auth-identity.js'
@@ -135,7 +136,8 @@ function bearerEnvVar(serverName: string): string {
 /**
  * Translate a Claude-shaped MCP config JSON into codex `-c` TOML overrides:
  * `mcp_servers."<name>".url="…"`, the auth bearer via `bearer_token_env_var`, and
- * any remaining identity headers via `http_headers={"k"="v"}`. JSON string
+ * any remaining identity headers via `env_http_headers={"k"="VAR"}`, each value
+ * in the returned env: no header value is ever in the argv (POD-7887). JSON string
  * literals are valid TOML basic strings, so JSON.stringify quotes every key
  * segment and value safely. An unparseable config THROWS rather than quietly
  * yielding a tool-less run — the caller reports the failed turn, so the tool
@@ -192,10 +194,20 @@ export function codexMcpArgs(
       env[envVar] = auth[1].replace(/^Bearer\s+/i, '')
       args.push('-c', `${key}.bearer_token_env_var=${JSON.stringify(envVar)}`)
     }
+    // Every other header (a session's tool token, the superagent's thread
+    // token) rides an env variable too: `env_http_headers` maps the header to
+    // the variable holding its value, so no value is in the argv, where any
+    // user on the machine could read it (POD-7887; codex 0.169.0 parses it).
     const rest = headers.filter(([k]) => !CODEX_AUTH_HEADERS.has(k.toLowerCase()))
     if (rest.length > 0) {
-      const toml = rest.map(([k, v]) => `${JSON.stringify(k)}=${JSON.stringify(v)}`).join(',')
-      args.push('-c', `${key}.http_headers={${toml}}`)
+      const toml = rest
+        .map(([k, v]) => {
+          const variable = mcpHeaderEnvVariable(env, name, k)
+          env[variable] = v
+          return `${JSON.stringify(k)}=${JSON.stringify(variable)}`
+        })
+        .join(',')
+      args.push('-c', `${key}.env_http_headers={${toml}}`)
     }
   }
   return { args, env }
@@ -423,7 +435,7 @@ export const codexManifest: AgentManifest = {
         ...(model ? ['--model', model] : []),
         // Podium's MCP servers as per-invocation config overrides: verified on
         // codex-cli 0.144.5 that `mcp_servers.<name>.url` + `.bearer_token_env_var`
-        // (+ `.http_headers` for identity) mount a streamable HTTP server over
+        // (+ `.env_http_headers` for identity, POD-7887) mount a streamable HTTP server over
         // plain POST. Codex has no --allowedTools equivalent: the run rides
         // `codex exec`'s own default read-only sandbox, and MCP tool calls
         // need no approval flag in exec mode.

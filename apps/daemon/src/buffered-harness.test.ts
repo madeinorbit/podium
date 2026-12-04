@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ResolvedHarnessInventory } from '@podium/harness'
 import { testBoundCommand } from '@podium/harness/driver/testing'
 import { HarnessExecRequestMessage } from '@podium/protocol'
@@ -8,6 +11,7 @@ import {
   type BufferedHarnessRequest,
   defaultRunChild,
   executeBufferedHarnessTurn,
+  writeMcpConfigFile,
 } from './buffered-harness.js'
 import { execHandlers } from './control/exec.js'
 
@@ -396,5 +400,19 @@ describe('buffered harness compatibility (POD-4304 F09)', () => {
         '',
       ),
     ).rejects.toThrow(/maxBuffer/i)
+  })
+
+  it('stages the MCP config owner-only, and never into a file that already exists (POD-7887)', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-buffered-mcp-'))
+    try {
+      const path = join(dir, 'podium-mcp-run.json')
+      writeMcpConfigFile(path, '{"mcpServers":{}}')
+      expect(statSync(path).mode & 0o777).toBe(0o600)
+      const planted = join(dir, 'planted.json')
+      writeFileSync(planted, 'x', { mode: 0o644 })
+      expect(() => writeMcpConfigFile(planted, 'secret')).toThrow()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
