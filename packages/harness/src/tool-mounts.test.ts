@@ -78,22 +78,22 @@ describe('tool mounts in the terminal launch', () => {
   it('codex: -c mcp_servers overrides, the session header and the bearer via env, tools approved', () => {
     const spec = launchWithMount('codex')
     const args = argsOf(spec)
-    expect(args).toContain('mcp_servers."test-tools".url="http://127.0.0.1:4100/mcp"')
+    expect(args).toContain('mcp_servers.test-tools.url="http://127.0.0.1:4100/mcp"')
     // The session tool token rides an env variable `env_http_headers` names (POD-7887).
     expect(args).toContain(
-      'mcp_servers."test-tools".env_http_headers={"x-podium-mcp-session"="PODIUM_MCP_HEADER_TEST_TOOLS__X_PODIUM_MCP_SESSION"}',
+      'mcp_servers.test-tools.env_http_headers={"x-podium-mcp-session"="PODIUM_MCP_HEADER_TEST_TOOLS__X_PODIUM_MCP_SESSION"}',
     )
     expect(envOf(spec).PODIUM_MCP_HEADER_TEST_TOOLS__X_PODIUM_MCP_SESSION).toBe(SESSION_TOKEN)
     expect(args.join(' ')).not.toContain(SESSION_TOKEN)
     // The server-wide token rides an env variable the server entry names.
     const envVar = args
-      .find((arg) => arg.startsWith('mcp_servers."test-tools".bearer_token_env_var='))
+      .find((arg) => arg.startsWith('mcp_servers.test-tools.bearer_token_env_var='))
       ?.split('=')[1]
     expect(envVar).toBeDefined()
     expect(envOf(spec)[JSON.parse(envVar ?? '""') as string]).toBe('server-token')
     expect(args.join(' ')).not.toContain('server-token')
     // The posture section approves the mounted server's tools: no question under the default.
-    expect(args).toContain('mcp_servers."test-tools".default_tools_approval_mode="approve"')
+    expect(args).toContain('mcp_servers.test-tools.default_tools_approval_mode="approve"')
   })
 
   it('codex: an authorization header rides an env variable, not the argv', () => {
@@ -109,6 +109,16 @@ describe('tool mounts in the terminal launch', () => {
     const spec = launchWithMount('codex', config)
     expect(argsOf(spec).join(' ')).not.toContain('server-token')
     expect(Object.values(envOf(spec))).toContain('server-token')
+  })
+
+  it('codex: the server name is a bare key, and a name codex would skip is refused (POD-7893)', () => {
+    // A quoted key keeps its quotes in codex's server name, and codex then mounts none of
+    // its tools without a word: no quoted key anywhere in the launch.
+    expect(argsOf(launchWithMount('codex')).join(' ')).not.toContain('mcp_servers."')
+    for (const name of ['test tools', 'test.tools', '"test-tools"']) {
+      const config = JSON.stringify({ mcpServers: { [name]: MOUNT.mcpServers['test-tools'] } })
+      expect(() => launchWithMount('codex', config), name).toThrow(/not one codex mounts/)
+    }
   })
 
   it('antigravity: the mount goes into the session-only workspace it adds', () => {

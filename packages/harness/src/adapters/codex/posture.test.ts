@@ -70,9 +70,9 @@ const BUILDER: Record<LaunchMode, PostureLaunch> = {
     args: [
       'app-server',
       '-c',
-      'mcp_servers."podium".url="http://127.0.0.1:4100/mcp"',
+      'mcp_servers.podium.url="http://127.0.0.1:4100/mcp"',
       '-c',
-      'mcp_servers."podium".bearer_token_env_var="PODIUM_MCP_TOKEN_PODIUM"',
+      'mcp_servers.podium.bearer_token_env_var="PODIUM_MCP_TOKEN_PODIUM"',
     ],
     env: { PODIUM_MCP_TOKEN_PODIUM: 't' },
     files: [],
@@ -87,7 +87,7 @@ const BUILDER: Record<LaunchMode, PostureLaunch> = {
       '--json',
       '--skip-git-repo-check',
       '-c',
-      'mcp_servers."podium".url="http://127.0.0.1:4100/mcp"',
+      'mcp_servers.podium.url="http://127.0.0.1:4100/mcp"',
       'hello',
     ],
     env: {},
@@ -117,7 +117,7 @@ function projectsArgs(args: readonly string[]): string[] {
 const QUIET = ['-c', 'check_for_update_on_startup=false']
 const NETWORK = ['-c', 'sandbox_workspace_write.network_access=true']
 const WORKSPACE_WRITE = ['-c', 'sandbox_mode="workspace-write"']
-const MCP_APPROVE = ['-c', 'mcp_servers."podium".default_tools_approval_mode="approve"']
+const MCP_APPROVE = ['-c', 'mcp_servers.podium.default_tools_approval_mode="approve"']
 
 const RULE_EDIT = {
   kind: 'owned-file',
@@ -506,6 +506,6 @@ describe('codexPosture', () => {
   it('approves only the Podium servers this launch mounts', () => {
     const out = codexPosture(BUILDER.engine, request('engine', SUPERVISED))
     const approvals = out.launch.args.filter((arg) => arg.includes('default_tools_approval_mode'))
-    expect(approvals).toEqual(['mcp_servers."podium".default_tools_approval_mode="approve"'])
+    expect(approvals).toEqual(['mcp_servers.podium.default_tools_approval_mode="approve"'])
   })
 })

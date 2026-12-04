@@ -134,14 +134,25 @@ function bearerEnvVar(serverName: string): string {
 }
 
 /**
+ * A server name as Codex's `-c mcp_servers.<name>` takes it: a bare TOML key. Codex splits a
+ * `-c` key on "." without reading it as TOML (every version since 0.2.0), so a quoted key keeps
+ * its quotes: `mcp_servers."podium"` names a server `"podium"`. Since about 0.60 Codex skips a
+ * server whose name fails `^[a-zA-Z0-9_-]+$` (0.160 widened it with `:@/.`), so that server
+ * mounts no tools and nothing says so (measured on 0.169.0, POD-7893). This pattern is the
+ * narrowest of those, and every character in it is a bare-key character.
+ */
+const CODEX_MCP_SERVER_NAME = /^[A-Za-z0-9_-]+$/
+
+/**
  * Translate a Claude-shaped MCP config JSON into codex `-c` TOML overrides:
- * `mcp_servers."<name>".url="…"`, the auth bearer via `bearer_token_env_var`, and
+ * `mcp_servers.<name>.url="…"`, the auth bearer via `bearer_token_env_var`, and
  * any remaining identity headers via `env_http_headers={"k"="VAR"}`, each value
  * in the returned env: no header value is ever in the argv (POD-7887). JSON string
- * literals are valid TOML basic strings, so JSON.stringify quotes every key
- * segment and value safely. An unparseable config THROWS rather than quietly
- * yielding a tool-less run — the caller reports the failed turn, so the tool
- * loss is visible on the thread (never silent).
+ * literals are valid TOML basic strings, so JSON.stringify quotes every value and
+ * header name safely; the server name stays a bare key (`CODEX_MCP_SERVER_NAME`).
+ * An unparseable config, or a server name Codex would skip, THROWS rather than
+ * quietly yielding a tool-less run — the caller reports the failed turn, so the
+ * tool loss is visible on the thread (never silent).
  *
  * AUTH TRANSPORT (POD-1021): codex 0.144.5's rmcp Streamable-HTTP client opens a
  * URL server by probing for OAuth. If the bearer is smuggled as a plain
@@ -182,6 +193,12 @@ export function codexMcpArgs(
   const env: Record<string, string> = {}
   for (const [name, srv] of Object.entries(servers)) {
     if (!srv.url) continue
+    if (!CODEX_MCP_SERVER_NAME.test(name)) {
+      // Codex would drop it without a word; a run without its tools must not look like one with.
+      throw new Error(
+        `MCP server name ${JSON.stringify(name)} is not one codex mounts (letters, digits, "_" and "-" only) — refusing a tool-less ${context} run`,
+      )
+    }
     // One spelling of the key, shared with the posture section, which reads
     // these args to approve the Podium servers a launch mounts.
     const key = codexMcpServerKey(name)

@@ -83,11 +83,11 @@ describe('buildHarnessExec', () => {
     const { args, env } = exec
     expect(exec).not.toHaveProperty('cmd')
     expect(args[0]).toBe('exec')
-    expect(args).toContain('mcp_servers."podium".url="http://127.0.0.1:1878/mcp"')
+    expect(args).toContain('mcp_servers.podium.url="http://127.0.0.1:1878/mcp"')
     // Auth token is declared as a first-class bearer_token_env_var (POD-1021),
     // NOT smuggled as an http_header — otherwise codex 0.144.5's rmcp client
     // attempts OAuth and dies with Auth(AuthorizationRequired).
-    expect(args).toContain('mcp_servers."podium".bearer_token_env_var="PODIUM_MCP_BEARER_PODIUM"')
+    expect(args).toContain('mcp_servers.podium.bearer_token_env_var="PODIUM_MCP_BEARER_PODIUM"')
     // Non-auth identity headers ride env_http_headers: the value is in the env, never argv
     // (POD-7887).
     expect(env).toEqual({
@@ -95,7 +95,7 @@ describe('buildHarnessExec', () => {
       PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD: 'thr',
     })
     expect(args).toContain(
-      'mcp_servers."podium".env_http_headers={"x-podium-mcp-thread"="PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD"}',
+      'mcp_servers.podium.env_http_headers={"x-podium-mcp-thread"="PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD"}',
     )
     expect(args.some((a) => a.includes('"thr"'))).toBe(false)
     // The auth token value must never appear in argv.

@@ -198,9 +198,9 @@ describe('buildHeadlessExec argv shapes', () => {
       harnessInstallation(snapshot, 'codex'),
       POSTURE,
     )
-    expect(args).toContain('mcp_servers."podium".url="http://127.0.0.1:1/mcp"')
+    expect(args).toContain('mcp_servers.podium.url="http://127.0.0.1:1/mcp"')
     expect(args).toContain(
-      'mcp_servers."podium".env_http_headers={"x-a"="PODIUM_MCP_HEADER_PODIUM__X_A"}',
+      'mcp_servers.podium.env_http_headers={"x-a"="PODIUM_MCP_HEADER_PODIUM__X_A"}',
     )
     expect(env).toMatchObject({ PODIUM_MCP_HEADER_PODIUM__X_A: 'b' })
     expect(() =>
@@ -228,11 +228,11 @@ describe('buildHeadlessExec argv shapes', () => {
       harnessInstallation(snapshot, 'codex'),
       POSTURE,
     )
-    expect(args).toContain('mcp_servers."podium".bearer_token_env_var="PODIUM_MCP_BEARER_PODIUM"')
+    expect(args).toContain('mcp_servers.podium.bearer_token_env_var="PODIUM_MCP_BEARER_PODIUM"')
     expect(env).toMatchObject({ PODIUM_MCP_BEARER_PODIUM: 'sekret' })
     // The thread token rides an env variable too (POD-7887).
     expect(args).toContain(
-      'mcp_servers."podium".env_http_headers={"x-podium-mcp-thread"="PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD"}',
+      'mcp_servers.podium.env_http_headers={"x-podium-mcp-thread"="PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD"}',
     )
     expect(env).toMatchObject({ PODIUM_MCP_HEADER_PODIUM__X_PODIUM_MCP_THREAD: 'thr' })
     // No token leaks into argv.

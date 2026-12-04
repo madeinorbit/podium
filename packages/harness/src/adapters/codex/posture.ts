@@ -136,9 +136,13 @@ export function codexPosture(launch: PostureLaunch, request: PostureRequest): Po
   }
 }
 
-/** `mcp_servers.<name>` as Codex's `-c` takes it: the name as a quoted key. */
+/**
+ * `mcp_servers.<name>` as Codex's `-c` takes it: the name as a bare key. Codex keeps a quoted
+ * key's quotes in the server name and then mounts nothing from that server (POD-7893);
+ * `codexMcpArgs` refuses a name that is not a bare key.
+ */
 export function codexMcpServerKey(name: string): string {
-  return `mcp_servers.${JSON.stringify(name)}`
+  return `mcp_servers.${name}`
 }
 
 /**

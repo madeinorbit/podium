@@ -179,7 +179,7 @@ export function codexAppServerConfigArgs(input: {
   /**
    * MCP MOUNTS THROUGH THE MANIFEST'S OWN MECHANISM, not a second translation.
    *
-   * `codexMcpArgs` is the `-c mcp_servers."<name>".url=…` form verified against
+   * `codexMcpArgs` is the `-c mcp_servers.<name>.url=…` form verified against
    * codex 0.144.5, including the `bearer_token_env_var` detail without which
    * Codex runs OAuth discovery against a statically-authenticated server and
    * kills the turn. An app-server child mounts them exactly as an `exec` run

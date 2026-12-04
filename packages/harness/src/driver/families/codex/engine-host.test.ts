@@ -201,7 +201,7 @@ describe('the spawn config', () => {
       },
     })
     const flat = args.join(' ')
-    expect(flat).toContain('mcp_servers."podium".url="http://127.0.0.1:7777/mcp"')
+    expect(flat).toContain('mcp_servers.podium.url="http://127.0.0.1:7777/mcp"')
     /**
      * THE BEARER RIDES AN ENV VAR, NOT A HEADER, and not argv. Smuggling it as a
      * plain `http_headers` entry makes codex treat the server as unauthenticated,
@@ -222,7 +222,7 @@ describe('the spawn config', () => {
           ? JSON.stringify({ mcpServers: { podium: { url: 'http://127.0.0.1:1/mcp' } } })
           : undefined,
     })
-    expect(args.join(' ')).toContain('mcp_servers."podium".url')
+    expect(args.join(' ')).toContain('mcp_servers.podium.url')
   })
 
   it('mounts nothing when the config cannot be read, rather than half of one', () => {
