@@ -5,7 +5,7 @@ import type { MessageDeliveryService } from '../modules/messages/service'
 import type { MessageWriter } from '../modules/messages/writer'
 import type { SessionRegistry } from '../relay'
 import type { MessageRow, SessionStore } from '../store'
-import { probeStatements } from '../store/executor/statement-probe'
+import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { applySessionAgentState } from './machine-reports'
 
@@ -24,7 +24,7 @@ export const HOP_IDLE = {
 export async function countHopStatements<T>(store: SessionStore, run: () => T | Promise<T>) {
   const byQuery = new Map<string, number>()
   let statements = 0
-  const detach = probeStatements(store, ({ sql }) => {
+  const detach = probeStatements(store as unknown as StatementProbeHolder, ({ sql }) => {
     if (!sql.includes('session_message_hops')) return
     byQuery.set(sql, (byQuery.get(sql) ?? 0) + 1)
     statements++
