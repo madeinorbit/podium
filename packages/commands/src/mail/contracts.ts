@@ -44,13 +44,13 @@ import { IssueIdField, MessageId, SessionIdField } from '@podium/model'
 import { MAX_AGENT_TITLE_LENGTH } from '@podium/protocol'
 import { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { z } from 'zod'
-import { senderFocus } from '../sessions/sender-focus'
 import type {
   AttributionPolicy,
   CommandContract,
   DeliveryPolicy,
   ErrorConsistency,
 } from '../contract'
+import { senderFocus } from '../sessions/sender-focus'
 
 // ---------------------------------------------------------------------------
 // Shared policy fragments

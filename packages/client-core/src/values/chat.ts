@@ -1010,7 +1010,9 @@ export interface MessageContextSplit {
   readonly label: string
 }
 
-export function messageContextOf(item: Pick<TranscriptItem, 'role' | 'text'>): MessageContextSplit | null {
+export function messageContextOf(
+  item: Pick<TranscriptItem, 'role' | 'text'>,
+): MessageContextSplit | null {
   if (item.role !== 'user') return null
   const split = splitMessageContext(item.text)
   if (split)

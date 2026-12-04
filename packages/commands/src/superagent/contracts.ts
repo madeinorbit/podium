@@ -79,14 +79,8 @@
  * permitted it, and no client outbox path exists for the superagent.
  */
 
-import {
-  asThreadId,
-  HarnessAgent,
-  SessionIdField,
-  ThreadIdField,
-} from '@podium/model'
+import { asThreadId, HarnessAgent, SessionIdField, ThreadIdField } from '@podium/model'
 import { z } from 'zod'
-import { type SenderScreenFocus, senderScreenFocus } from '../sessions/sender-focus'
 import type {
   AttributionPolicy,
   CommandContract,
@@ -94,6 +88,7 @@ import type {
   RedactionPolicy,
   TransportTag,
 } from '../contract'
+import { type SenderScreenFocus, senderScreenFocus } from '../sessions/sender-focus'
 
 // ---------------------------------------------------------------------------
 // Shared input pieces

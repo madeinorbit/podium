@@ -224,26 +224,26 @@ const createInput = z.object({
    *  prompt carries them, so the agent is handed them like any chat message. */
   attachments: z.array(RuntimeAttachmentRef).min(1).max(20).optional(),
   /**
-    * THE PER-SPAWN AGENT-RUNTIME OVERRIDE (POD-1761 W5; spec §9 phase 3,
-    * renamed POD-4426).
-    *
-    * A DRIVER ID names the engine for this spawn explicitly, which is how a
-    * single opencode session runs on `opencode-server` while every other
-    * session on the same daemon stays terminal. Absent is the manifest's
-    * headed terminal default and changes nothing; the daemon binds a driver
-    * for every profiled agent unconditionally. The old `true` spelling (delegate
-    * to the manifest policy) is gone because it named the default the field's
-    * absence already means.
-    *
-    * ADDED BECAUSE ITS ABSENCE MADE THE WHOLE FEATURE UNREACHABLE (POD-2113,
-    * found by POD-2086 driving a real instance). Every layer below this was
-    * written and tested — the daemon resolves it, refuses an unknown id by name,
-    * degrades an unavailable one — and zod stripped the field here, so none of it
-    * ever ran. The tell was that spawning with a deliberately bogus driver id
-    * returned 200 and started a healthy PTY session, when the registry is
-    * documented to refuse exactly that. A schema is a boundary in both
-    * directions: what it does not name, it deletes.
-    */
+   * THE PER-SPAWN AGENT-RUNTIME OVERRIDE (POD-1761 W5; spec §9 phase 3,
+   * renamed POD-4426).
+   *
+   * A DRIVER ID names the engine for this spawn explicitly, which is how a
+   * single opencode session runs on `opencode-server` while every other
+   * session on the same daemon stays terminal. Absent is the manifest's
+   * headed terminal default and changes nothing; the daemon binds a driver
+   * for every profiled agent unconditionally. The old `true` spelling (delegate
+   * to the manifest policy) is gone because it named the default the field's
+   * absence already means.
+   *
+   * ADDED BECAUSE ITS ABSENCE MADE THE WHOLE FEATURE UNREACHABLE (POD-2113,
+   * found by POD-2086 driving a real instance). Every layer below this was
+   * written and tested — the daemon resolves it, refuses an unknown id by name,
+   * degrades an unavailable one — and zod stripped the field here, so none of it
+   * ever ran. The tell was that spawning with a deliberately bogus driver id
+   * returned 200 and started a healthy PTY session, when the registry is
+   * documented to refuse exactly that. A schema is a boundary in both
+   * directions: what it does not name, it deletes.
+   */
   requestedDriverId: z.string().min(1).optional(),
   /** The credential the session runs on (credential management §9): an id
    *  the person may use, or `null` for the harness's own login. Absent: the

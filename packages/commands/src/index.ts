@@ -526,7 +526,6 @@ export {
   redactUnknownForLog,
 } from './redaction'
 export * from './sessions/command-plane'
-export * from './sessions/sender-focus'
 export {
   EXPORTABLE_HARNESSES,
   type SessionHandoffInput,
@@ -543,6 +542,7 @@ export {
   sessionRenameInput,
   sessionRenameReducer,
 } from './sessions/rename'
+export * from './sessions/sender-focus'
 export * from './sessions/session-state-commands'
 export {
   type SessionSwitchCredentialInput,

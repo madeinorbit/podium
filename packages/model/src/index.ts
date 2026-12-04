@@ -46,8 +46,6 @@ export * from './context'
 export * from './credentials'
 // Pure derivations over entity shapes.
 export * from './dead-letter'
-// The block the server types in front of a message, and how a reader finds it (POD-7777).
-export * from './message-context'
 // Entity aggregates, their vocabularies, and their read projections (POD-300 —
 // relocated out of @podium/protocol, which now imports them from here and keeps
 // only frames). Byte-identical to the pre-move wire; the golden fixtures in
@@ -160,6 +158,8 @@ export * from './identity/worktree'
 // package as their destination. THE single definition site for a brand.
 export * from './ids'
 export * from './machine-path'
+// The block the server types in front of a message, and how a reader finds it (POD-7777).
+export * from './message-context'
 export * from './net/cidr'
 export * from './predicates/agent-computing'
 export * from './predicates/idle-verdict'

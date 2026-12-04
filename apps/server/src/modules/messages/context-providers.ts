@@ -77,8 +77,7 @@ export class MessageContextRegistry {
   register(provider: MessageContextProvider): void {
     const source = provider.source.trim()
     if (!source) throw new Error('message context provider needs a source')
-    if (this.providers.has(source))
-      throw new Error(`duplicate message context provider: ${source}`)
+    if (this.providers.has(source)) throw new Error(`duplicate message context provider: ${source}`)
     this.providers.set(source, { ...provider, source })
   }
 

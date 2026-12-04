@@ -12,8 +12,8 @@ import {
   isInteractiveTool,
   isInterviewQuestion,
   isOperatorQuestion,
-  messageContextOf,
   machineContextLabel,
+  messageContextOf,
   type ParsedEnvelope,
   parseAskQuestions,
   searchBlocks,
@@ -435,4 +435,10 @@ export function appendedTranscriptArrivals(
 }
 
 // Re-exported for the presentational rows, keeping transcript parsing in one module.
-export { envelopePrincipal, isChosenOption, machineContextLabel, messageContextOf, parseAskQuestions }
+export {
+  envelopePrincipal,
+  isChosenOption,
+  machineContextLabel,
+  messageContextOf,
+  parseAskQuestions,
+}
