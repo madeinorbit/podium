@@ -1226,9 +1226,14 @@ export class SessionRegistry {
     const machineNotices = new LifecyclePort<Pick<NoticeService, 'emitNotice' | 'resolveNotices'>>(
       'machine install notices',
     )
+    // Machine callbacks run after the command service is composed with the sessions below.
+    const machineCommandLifecycle = new LifecyclePort<
+      Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine'>
+    >('machine command lifecycle')
     const machines = new MachinesService({
       // POD-7688: a revoked machine's commands end in the revoking transaction.
-      onMachineRevoked: async (machineId) => await this.machineCommands.onMachineDeleted(machineId),
+      onMachineRevoked: async (machineId) =>
+        await machineCommandLifecycle.read().onMachineDeleted(machineId),
       compareMachineRecords: async (write, writer) =>
         await this.store.grants.machineRecordWrites.compare(write, writer),
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
@@ -2387,7 +2392,7 @@ export class SessionRegistry {
         await sessionIssues.read().recordParticipation(writer, issueId, userId, via),
       // The hand-over's own decision (POD-7758), read when a start is asked for.
       ownerMayUseMachine: async (owner, machineId) =>
-        await this.machineCommands.mayUseMachine(owner, machineId),
+        await machineCommandLifecycle.read().mayUseMachine(owner, machineId),
       // POD-1081: attach owns frame delivery; presence rooms own who-is-watching
       // (a client counts the room's members, POD-6764: no client count on the
       // record). PTY attach auto-joins the room so the two stay one mechanism.
@@ -2480,6 +2485,10 @@ export class SessionRegistry {
       )
     })
 
+    // Setting callbacks run after the machine settings service is composed with its nudges.
+    const machineSettingsChanges = new LifecyclePort<Pick<MachineSettingsService, 'changed'>>(
+      'machine settings changes',
+    )
     // THE PARKING FACTS THE DAEMONS' HIBERNATION READS (POD-7681; ADR 15 D1): each running
     // session's `hibernation-session` setting, worked out again where a fact can change and sent
     // only when it changed. The policy itself is the machine setting `hibernation`.
@@ -2501,11 +2510,9 @@ export class SessionRegistry {
         ),
       closedIssues: async (ids) => await this.store.issues.closedIssueIdsAmong(ids),
       settingChanged: async (sessionId) =>
-        await this.modules.machineSettings?.changed(
-          'session',
-          sessionId,
-          HIBERNATION_SESSION_SETTING_KEY,
-        ),
+        await machineSettingsChanges
+          .read()
+          .changed('session', sessionId, HIBERNATION_SESSION_SETTING_KEY),
     })
     this.parkingFacts = parkingFacts
     const refreshAfterCommit = (label: string, refresh: () => Promise<void>): void => {
@@ -2553,7 +2560,7 @@ export class SessionRegistry {
       if (JSON.stringify(previous.hibernation) === JSON.stringify(next.hibernation)) return
       void (async () => {
         for (const machineId of await this.store.machines.recordIds()) {
-          await this.modules.machineSettings?.changed('machine', machineId, HIBERNATION_SETTING_KEY)
+          await machineSettingsChanges.read().changed('machine', machineId, HIBERNATION_SETTING_KEY)
         }
       })().catch((err: unknown) => {
         log.warn('could not send the changed hibernation policy', { err })
@@ -2931,11 +2938,9 @@ export class SessionRegistry {
       store: this.store,
       refresh: async (id) => await issues.gitWorkflow.refreshGitState(id),
       settingChanged: async (machineId) =>
-        await this.modules.machineSettings?.changed(
-          'machine',
-          machineId,
-          GIT_WATCHED_REFS_SETTING_KEY,
-        ),
+        await machineSettingsChanges
+          .read()
+          .changed('machine', machineId, GIT_WATCHED_REFS_SETTING_KEY),
     })
     this.gitRefWatch = gitRefWatch
     this.gitRefWatchRefresh = new GitRefWatchRefresh({
@@ -6104,13 +6109,16 @@ export class SessionRegistry {
     this.mobileVersions = mobileVersions
     // A MEMBER'S ACCESS CHANGED ON ANOTHER PROCESS (POD-7288): the store's signal and a poll
     // read the member's row again for every member with a socket here.
+    const memberClientGateway = new LifecyclePort<Pick<ClientMux, 'applyAccessChange'>>(
+      'member access client gateway',
+    )
     this.memberAccess = new MemberAccessFollower({
       workspaceId: this.store.workspaceId,
       wakeUps: this.store.database.wakeUps,
       connections: () => clientRegistry.values(),
       readAccess: (ids) => this.store.users.accessOf(ids),
       apply: (change) => {
-        this.clientGateway.applyAccessChange(change)
+        memberClientGateway.read().applyAccessChange(change)
       },
       // A share withdrawn by a write on another process (POD-7766): this member's rooms and
       // topics here are asked again, on the writer's signal or, when it was lost, the poll.
@@ -6141,6 +6149,7 @@ export class SessionRegistry {
         hosts.snapshotFor(client.send)
       },
     })
+    memberClientGateway.install(this.clientGateway)
     // ACCESS CHANGES TAKE EFFECT AT THEIR COMMIT (POD-6293). A disable or removal
     // closes the member's open connections; a role change rescopes them and
     // rewrites their machine access rows. On other processes the member-access
@@ -6180,6 +6189,7 @@ export class SessionRegistry {
       // A daemon on another process (POD-7688): that process delivers the change.
       nudge: async (machineId) => await nudgeMachine(this.store, machineId, MACHINE_SETTINGS_NUDGE),
     })
+    machineSettingsChanges.install(machineSettings)
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
@@ -6220,6 +6230,7 @@ export class SessionRegistry {
         )
       },
     })
+    machineCommandLifecycle.install(this.machineCommands)
     // MACHINE REPORTS (POD-7725; ADR 15 D4, D6): everything a machine reports, saved through
     // one mechanism. Answered only over this process's own socket of a daemon that accepted
     // machine.reports.v1; an answer that cannot go is asked for again after the next connect.
