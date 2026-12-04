@@ -82,6 +82,7 @@ async function drainMemberAccess(reg: SessionRegistry): Promise<void> {
     database: store.database,
     kinds,
     lane: 'machine-link',
+    workspace: store.workspaceId,
     modules: reg.modules,
   })
   try {
