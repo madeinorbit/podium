@@ -1,9 +1,9 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "d0285370-9639-4a5e-8b30-a7aa216273a1",
+  "id": "eef1d0ad-ab1b-4039-a0f6-a58cd4840025",
   "prevIds": [
-    "26450cf8-ef2f-4a1c-9464-1443bf6680c7"
+    "3fddbcaf-7354-4716-bda7-db4b5a1787bf"
   ],
   "ddl": [
     {
@@ -271,6 +271,10 @@
       "entityType": "tables"
     },
     {
+      "name": "message_spawn_budgets",
+      "entityType": "tables"
+    },
+    {
       "name": "message_wake_cooldowns",
       "entityType": "tables"
     },
@@ -372,6 +376,10 @@
     },
     {
       "name": "session_drafts",
+      "entityType": "tables"
+    },
+    {
+      "name": "session_message_hops",
       "entityType": "tables"
     },
     {
@@ -7306,6 +7314,46 @@
       "autoincrement": false,
       "default": null,
       "generated": null,
+      "name": "issue_key",
+      "entityType": "columns",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "day",
+      "entityType": "columns",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "count",
+      "entityType": "columns",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
       "name": "key",
       "entityType": "columns",
       "table": "message_wake_cooldowns"
@@ -9001,6 +9049,16 @@
       "table": "queued_messages"
     },
     {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "failure_reported_at",
+      "entityType": "columns",
+      "table": "queued_messages"
+    },
+    {
       "type": "text",
       "notNull": true,
       "autoincrement": false,
@@ -9679,6 +9737,46 @@
       "name": "workspace_id",
       "entityType": "columns",
       "table": "session_drafts"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "table": "session_message_hops"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "hop",
+      "entityType": "columns",
+      "table": "session_message_hops"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "set_at",
+      "entityType": "columns",
+      "table": "session_message_hops"
+    },
+    {
+      "type": "text",
+      "notNull": true,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "table": "session_message_hops"
     },
     {
       "type": "text",
@@ -16737,6 +16835,17 @@
     {
       "columns": [
         "workspace_id",
+        "issue_key",
+        "day"
+      ],
+      "nameExplicit": true,
+      "name": "message_spawn_budgets_pk",
+      "entityType": "pks",
+      "table": "message_spawn_budgets"
+    },
+    {
+      "columns": [
+        "workspace_id",
         "key"
       ],
       "nameExplicit": true,
@@ -16978,6 +17087,16 @@
       "name": "session_drafts_pk",
       "entityType": "pks",
       "table": "session_drafts"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "session_id"
+      ],
+      "nameExplicit": true,
+      "name": "session_message_hops_pk",
+      "entityType": "pks",
+      "table": "session_message_hops"
     },
     {
       "columns": [
