@@ -2424,6 +2424,52 @@
       "encoded": "{\"type\":\"terminalOutcome\",\"sessionId\":\"sessionId\",\"outcome\":\"unauthorized\",\"detail\":\"detail\"}"
     },
     {
+      "schema": "ToolMount",
+      "variant": "minimal",
+      "wire": {
+        "name": "podium",
+        "url": "https://example.test/url",
+        "headers": {}
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"name\":\"podium\",\"url\":\"https://example.test/url\",\"headers\":{}}"
+    },
+    {
+      "schema": "ToolMount",
+      "variant": "full",
+      "wire": {
+        "name": "podium",
+        "url": "https://example.test/url",
+        "headers": {
+          "headers.key": "headers.headers.key"
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"name\":\"podium\",\"url\":\"https://example.test/url\",\"headers\":{\"headers.key\":\"headers.headers.key\"}}"
+    },
+    {
+      "schema": "ToolMountName",
+      "variant": "minimal",
+      "wire": "podium",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"podium\""
+    },
+    {
+      "schema": "ToolMountName",
+      "variant": "full",
+      "wire": "podium",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"podium\""
+    },
+    {
       "schema": "Viewport",
       "variant": "minimal",
       "wire": {

@@ -413,13 +413,14 @@ export type AgentInstruction = z.infer<typeof AgentInstruction>
  * (`ACCESS_CARRYING_CONTROL_TYPES`), and a mount is never written into a machine command body
  * or a daemon table.
  */
+/** The MCP server's name in the agent: lower-case letters, digits and dashes. */
+export const ToolMountName = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[a-z0-9][a-z0-9-]*$/)
 export const ToolMount = z.object({
-  /** The MCP server's name in the agent: lower-case letters, digits and dashes. */
-  name: z
-    .string()
-    .min(1)
-    .max(64)
-    .regex(/^[a-z0-9][a-z0-9-]*$/),
+  name: ToolMountName,
   url: z.string().url().max(4096),
   headers: z.record(z.string().min(1).max(256), z.string().max(4096)),
 })

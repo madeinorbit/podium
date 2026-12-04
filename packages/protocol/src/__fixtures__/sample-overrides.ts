@@ -66,6 +66,7 @@ import {
   ShippingRepairApplyRequestMessage,
   ShippingTrainExecution,
 } from '../messages/shipping'
+import { ToolMountName } from '../messages/terminal'
 import { TopicKeyField, topicKey } from '../planes/topics'
 import type { SampleOptions } from './sampler'
 
@@ -97,6 +98,8 @@ export const SAMPLE_OVERRIDES = new Map<z.ZodTypeAny, SampleOverride>([
   [HomeCredentialId, () => 'cred_0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71'],
   // A lowercase slug (POD-6107): the path-derived "AgentProfileName" fails the regex.
   [AgentProfileName, () => 'build'],
+  // A lowercase MCP server name (POD-7776): the path-derived "toolMounts[0].name" fails the regex.
+  [ToolMountName, () => 'podium'],
   // A network range (credential management §8): a path-derived string is no range.
   [CidrRange, () => '192.168.1.0/24'],
   // Closed isLayoutKey vocabulary (POD-1350 / POD-402). Path-derived samples
