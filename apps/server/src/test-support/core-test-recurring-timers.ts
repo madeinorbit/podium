@@ -1,7 +1,7 @@
 /** Actual cleanup reasons and effects inside independent server processes. Test IPC only. */
 import { randomUUID } from 'node:crypto'
 import { blobKey } from '@podium/blob-store'
-import { asCredentialId, asIssueId } from '@podium/model'
+import { asCredentialId, asIssueId, asUserId } from '@podium/model'
 import { buildIdentity } from '../../../../packages/identity/src/core'
 import { saveCode, saveInvitation } from '../../../../packages/identity/src/expiry'
 import { invitationById } from '../../../../packages/identity/src/membership/statements'
@@ -46,7 +46,7 @@ export async function coreTestRecurringTimer(
       case 'credentials.expiry':
         await store.credentials.insert({
           id: credentialId,
-          ownerUserId: owner.id,
+          ownerUserId: asUserId(owner.id),
           label: 'Timer credential',
           type: 'anthropic.api-key',
           expiresAt: new Date(now - 1).toISOString(),
@@ -56,7 +56,7 @@ export async function coreTestRecurringTimer(
         await files.put(pendingUploadKey({ id: uploadId, entry: 'a' }), new Uint8Array([1]))
         await store.pendingUploads.insert({
           id: uploadId,
-          ownerUserId: owner.id,
+          ownerUserId: asUserId(owner.id),
           filename: 'a',
           entry: 'a',
           mediaType: 'text/plain',
@@ -120,7 +120,7 @@ export async function coreTestRecurringTimer(
     case 'credentials.expiry':
       return (
         (await store.credentials.get(credentialId))?.status === 'attention' &&
-        (await store.notices.listOpen(owner.id, { limit: 50 })).filter(
+        (await store.notices.listOpen(asUserId(owner.id), { limit: 50 })).filter(
           (notice) => notice.dedupeKey === `credential-attention:${credentialId}`,
         ).length === 1
       )

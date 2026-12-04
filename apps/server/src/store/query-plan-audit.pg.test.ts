@@ -1,6 +1,6 @@
 import { sweepIdentityExpiry } from '@podium/identity'
 import { openTestStore } from '../test-support/open-test-store'
-import { probeStatements } from './executor/statement-probe'
+import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
 /**
  * EVERY POSTGRES QUERY IS SERVED BY AN INDEX [POD-6992, POD-6958 design 2.11].
  *
@@ -1737,9 +1737,13 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
   it('plans identity cleanup from its actual Postgres SQL through expiry indexes', async () => {
     const identityStore = await openTestStore(':memory:')
     const statements: string[] = []
-    const detach = probeStatements(identityStore, (statement) => {
-      if (/identity_(invitation|one_time_code)/i.test(statement.sql)) statements.push(statement.sql)
-    })
+    const detach = probeStatements(
+      identityStore as unknown as StatementProbeHolder,
+      (statement) => {
+        if (/identity_(invitation|one_time_code)/i.test(statement.sql))
+          statements.push(statement.sql)
+      },
+    )
     try {
       await sweepIdentityExpiry(identityStore.identityDatabase(), {
         workspaceId: identityStore.workspaceId,

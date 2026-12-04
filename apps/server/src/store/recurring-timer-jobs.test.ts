@@ -41,7 +41,7 @@ import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
-import { probeStatements } from './executor/statement-probe'
+import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
 
 const OWNER = asUserId('user:expiry-owner')
 const stores: SessionStore[] = []
@@ -463,7 +463,9 @@ it('an idle minute with 100 workspaces polls jobs only, with no converted per-wo
   defineIdentityExpiryJobs(kinds)
   // Other housekeeping has separate coverage; measure only the converted kinds' empty minute.
   const rawQueries: string[] = []
-  const detach = probeStatements(s, (statement) => rawQueries.push(statement.sql))
+  const detach = probeStatements(s as unknown as StatementProbeHolder, (statement) =>
+    rawQueries.push(statement.sql),
+  )
   const result = await countStatements(s, async () => {
     for (let n = 0; n < 20; n++) await s.database.jobs.due('worker', 32)
   })

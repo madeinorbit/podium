@@ -1,5 +1,5 @@
 import { sweepIdentityExpiry } from '@podium/identity'
-import { probeStatements } from './executor/statement-probe'
+import { probeStatements, type StatementProbeHolder } from './executor/statement-probe'
 /**
  * EVERY REPOSITORY QUERY IS SERVED BY AN INDEX [POD-6148, server data design §3 rule 3].
  *
@@ -942,7 +942,7 @@ const describeEntry = (entry: AuditedStatement): string =>
 describe('POD-6148 — every repository query is served by an index', () => {
   it('plans identity cleanup from its actual SQL through the expiry indexes', async () => {
     const statements: string[] = []
-    const detach = probeStatements(store, (statement) => {
+    const detach = probeStatements(store as unknown as StatementProbeHolder, (statement) => {
       if (/identity_(invitation|one_time_code)/i.test(statement.sql)) statements.push(statement.sql)
     })
     try {
