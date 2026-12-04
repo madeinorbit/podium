@@ -32,8 +32,11 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
         if (enrolled) return { again: { delayMs: MEMBER_ACCESS_LINK_RETRY_MS } }
       }
       if (state === 'removed') {
-        await svc.removeMemberCredentials(memberId)
-        await svc.afterMemberLeft(memberId, 'removed')
+        try {
+          await svc.removeMemberCredentials(memberId)
+        } finally {
+          await svc.afterMemberLeft(memberId, 'removed')
+        }
       } else if (state === 'disabled') {
         await svc.afterMemberLeft(memberId, 'disabled')
       } else {

@@ -343,6 +343,7 @@ describe('reads answer only their own workspace', () => {
       expect((await credentials.listVisibleTo(alice)).map((row) => row.label)).toEqual([
         `${tag} key`,
       ])
+      expect((await credentials.listForRemoval(alice)).map((row) => row.id)).toEqual([CREDENTIAL])
       expect((await credentials.getMany([CREDENTIAL])).map((row) => row.label)).toEqual([
         `${tag} key`,
       ])

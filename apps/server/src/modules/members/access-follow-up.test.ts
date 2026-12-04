@@ -1,5 +1,5 @@
 import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
@@ -34,7 +34,10 @@ beforeEach(async () => {
   })
 })
 
-afterEach(async () => await store.close())
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await store.close()
+})
 
 const target = () => ({
   kind: MEMBER_ACCESS_FOLLOW_UP.kind,
@@ -195,6 +198,28 @@ describe('member access follow-up transaction', () => {
 })
 
 describe('current state and recovery', () => {
+  it('keeps failed credential cleanup owed while still stopping the removed member sessions', async () => {
+    const f = await fixture()
+    const machineId = asMachineId('machine-interrupted-cleanup')
+    await store.credentials.recordPlacement({ credentialId: CREDENTIAL, machineId, kind: 'home' })
+    vi.spyOn(store.credentials, 'listPlacements').mockRejectedValueOnce(
+      new Error('interrupted after revocation'),
+    )
+    await memberFacts(store).removeMember(MEMBER, MEMBER)
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('failed')
+    expect(await job()).toMatchObject({ attempt: 1, holder: null })
+    expect(await store.credentials.get(CREDENTIAL)).toMatchObject({ status: 'revoked' })
+    expect(f.stops()).toBe(1)
+    expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('present')
+    const audit = await store.settingsAudit.list()
+
+    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('done')
+    expect(await job()).toBeUndefined()
+    expect((await store.credentials.listPlacements(CREDENTIAL))[0]?.state).toBe('removal-pending')
+    expect(await store.settingsAudit.list()).toEqual(audit)
+    expect(f.stops()).toBe(1)
+  })
+
   it('removes credentials and finishes with no enrolled machine, even without a link', async () => {
     const f = await fixture()
     f.unlink()

@@ -30,6 +30,7 @@ import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
+import { openTestStore } from '../../test-support/open-test-store'
 import { SuperagentService } from '../superagent'
 import { mayUse } from './may-use'
 import { sealCredentialSecret, withSecret } from './vault'
@@ -65,12 +66,15 @@ interface Harness {
   credentialId: CredentialId
 }
 
+const registries: SessionRegistry[] = []
+
 async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
-  const registry = await SessionRegistry.create(undefined, undefined, {
+  const registry = await SessionRegistry.create(await openTestStore(':memory:'), undefined, {
     instanceId: 'default',
     // Adding a key asks its provider; a test never reaches a real one (Task 13).
     credentialProviderFetch: acceptingProviderFetch,
   })
+  registries.push(registry)
   const repos = new RepoRegistry(registry, registry.sessionStore)
   const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
   const store = registry.sessionStore
@@ -208,7 +212,11 @@ beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'podium-cred-commands-'))
   process.env.PODIUM_STATE_DIR = dir
 })
-afterEach(() => {
+afterEach(async () => {
+  for (const registry of registries.splice(0)) {
+    await registry.dispose()
+    await registry.sessionStore.close()
+  }
   process.env.PODIUM_STATE_DIR = priorStateDir
   rmSync(dir, { recursive: true, force: true })
 })
@@ -555,6 +563,22 @@ describe('review focus', () => {
     await owner.credentials.remove({ credentialId })
     expect((await refusal(invoke(owner, 'renew', credentialId))).code).toBe('NOT_FOUND')
     expect(await store.credentials.latestSecret(credentialId)).toBeNull()
+  })
+
+  it('only its owner can retry cleanup after revocation removed the manage and use grants', async () => {
+    const { store, as, credentialId } = await harness()
+    const owner = as(member(OWNER))
+    await owner.credentials.remove({ credentialId })
+    const removes = async () =>
+      (await store.settingsAudit.list()).filter((row) => row.command === 'credentials.remove')
+    const audit = await removes()
+    expect(audit).toHaveLength(1)
+    expect(await owner.credentials.remove({ credentialId })).toEqual({ ok: true })
+    expect(await removes()).toEqual(audit)
+    for (const id of [MANAGER, USER, STRANGER])
+      expect((await refusal(as(member(id)).credentials.remove({ credentialId }))).code).toBe(
+        'NOT_FOUND',
+      )
   })
 
   it.each([

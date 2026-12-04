@@ -20,7 +20,7 @@ import {
   type MachineId,
   type UserId,
 } from '@podium/model'
-import { and, asc, desc, eq, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { credentialPlacements, credentials } from '../migrations/schema'
 import type {
   StoreTables,
@@ -73,6 +73,8 @@ export interface CredentialRecord {
   createdAt: string
   updatedAt: string
 }
+
+export type CredentialRemovalCursor = Pick<CredentialRecord, 'id' | 'createdAt'>
 
 export interface NewCredential {
   /** Minted here when absent. Given when the secret was sealed before the insert. */
@@ -253,6 +255,30 @@ const credentialsOfOwner = prepared((db, t) =>
       ),
     )
     .orderBy(asc(t.credentials.createdAt), asc(t.credentials.id))
+    .prepare(),
+)
+
+const credentialsForRemoval = preparedFamily((db, t, page: 'first' | 'after') =>
+  db
+    .select({ id: t.credentials.id, createdAt: t.credentials.createdAt })
+    .from(t.credentials)
+    .where(
+      inWorkspace(
+        t.credentials,
+        eq(t.credentials.ownerUserId, param(t.credentials.ownerUserId, 'ownerUserId')),
+        page === 'after'
+          ? or(
+              gt(t.credentials.createdAt, param(t.credentials.createdAt, 'afterCreatedAt')),
+              and(
+                eq(t.credentials.createdAt, param(t.credentials.createdAt, 'afterCreatedAt')),
+                gt(t.credentials.id, param(t.credentials.id, 'afterId')),
+              ),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(asc(t.credentials.createdAt), asc(t.credentials.id))
+    .limit(100)
     .prepare(),
 )
 
@@ -862,6 +888,18 @@ export class CredentialsRepository {
    */
   async listVisibleTo(userId: UserId): Promise<CredentialRecord[]> {
     return (await credentialsOfOwner(this.db).all({ ownerUserId: userId })).map(toRecord)
+  }
+
+  /** One page of owned credentials, including revoked rows whose cleanup may be unfinished. */
+  async listForRemoval(
+    ownerUserId: UserId,
+    after?: CredentialRemovalCursor,
+  ): Promise<CredentialRemovalCursor[]> {
+    const rows = await credentialsForRemoval(this.db, after ? 'after' : 'first').all({
+      ownerUserId,
+      ...(after ? { afterCreatedAt: after.createdAt, afterId: after.id } : {}),
+    })
+    return rows.map((row) => ({ id: asCredentialId(row.id), createdAt: row.createdAt }))
   }
 
   /** Many credentials by id in one read per 500, removed ones left out. */

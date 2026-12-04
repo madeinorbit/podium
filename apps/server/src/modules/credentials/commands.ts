@@ -91,9 +91,10 @@ const badRequest = (message: string): TRPCError => new TRPCError({ code: 'BAD_RE
 async function writable(
   state: CredentialsState,
   credentialId: CredentialId,
+  allowRevoked = false,
 ): Promise<{ record: CredentialRecord; access: CredentialAccessLevel }> {
   const record = await state.store.credentials.get(credentialId)
-  if (!record || record.status === 'revoked') throw notFound()
+  if (!record || (record.status === 'revoked' && !allowRevoked)) throw notFound()
   const access = await mayUse(state.store, state.callerUserId, record)
   if (access === null) throw notFound()
   if (access === 'use') throw new TRPCError({ code: 'FORBIDDEN', message: USE_ONLY_MESSAGE })
@@ -316,10 +317,11 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     contract: CREDENTIAL_CONTRACTS.remove,
     targetPermitted: personOnly,
     handler: (async (state, input) => {
-      const { record } = await writable(state, input.credentialId)
+      const { record } = await writable(state, input.credentialId, true)
       // A grant at the provider ends there first (§11: OpenAI's revocation);
       // removal goes on whatever it answers, and the person is told.
       const providerCall =
+        record.status !== 'revoked' &&
         isCredentialTypeId(record.type) &&
         CREDENTIAL_TYPES[record.type].revocation === 'provider-call' &&
         state.chatgpt

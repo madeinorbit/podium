@@ -2,6 +2,7 @@ import { asMachineId, asUserId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { countStatements } from '../test-support/statement-count'
 import type { SealedSecret } from './credentials'
 
 const OWNER = asUserId('user:owner')
@@ -136,6 +137,41 @@ describe('CredentialsRepository', () => {
     expect(await s.credentials.latestSecret(c.id)).toBeNull()
     expect((await s.credentials.get(c.id))?.status).toBe('revoked')
     expect(await s.credentials.listVisibleTo(OWNER)).toEqual([])
+  })
+
+  it('pages every owned credential for removal, including revoked records', async () => {
+    const s = await open()
+    const owned = []
+    for (let i = 0; i < 101; i++) {
+      owned.push(
+        await s.credentials.insert({
+          ownerUserId: OWNER,
+          label: `Key ${i}`,
+          type: 'openai.api-key',
+        }),
+      )
+    }
+    await s.credentials.insert({ ownerUserId: OTHER, label: 'Other key', type: 'openai.api-key' })
+    const revoked = owned[50]
+    if (!revoked) throw new Error('missing fixture credential')
+    await s.credentials.remove(revoked.id)
+    const firstRead = await countStatements(s, () => s.credentials.listForRemoval(OWNER))
+    expect(firstRead.statements).toBe(1)
+    const first = firstRead.result
+    expect(first).toHaveLength(100)
+    const secondRead = await countStatements(s, () =>
+      s.credentials.listForRemoval(OWNER, first.at(-1)),
+    )
+    expect(secondRead.statements).toBe(1)
+    const second = secondRead.result
+    expect(second).toHaveLength(1)
+    expect([...first, ...second]).toEqual(
+      owned
+        .map(({ id, createdAt }) => ({ id, createdAt }))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id)),
+    )
+    expect([...first, ...second].some((row) => row.id === revoked.id)).toBe(true)
+    expect(await s.credentials.listForRemoval(OWNER, second.at(-1))).toEqual([])
   })
 
   it('records placements and machine allowances', async () => {

@@ -23,10 +23,11 @@ import {
   type UserId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { afterEach, describe, expect, it } from 'vitest'
-import { SessionStore } from '../../store'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { fakeProvider } from '../../test-support/fake-provider'
+import { openTestStore } from '../../test-support/open-test-store'
 import type { AccessRefusal } from './access'
 import { CREDENTIAL_COMMANDS_TRPC, type CredentialsState } from './commands'
 import {
@@ -182,6 +183,7 @@ function manualTimers() {
 const dirs: string[] = []
 let open: SessionStore | undefined
 afterEach(async () => {
+  vi.restoreAllMocks()
   await open?.close()
   open = undefined
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
@@ -192,7 +194,7 @@ async function setup(opts: { now?: number } = {}) {
   dirs.push(dir)
   // A store-level fixture with no change log attached (POD-6920): the
   // service under test writes the credential tables directly.
-  const store = await SessionStore.open(join(dir, 'podium.db'), undefined, {
+  const store = await openTestStore(join(dir, 'podium.db'), undefined, {
     vaultKeyFile: join(dir, 'vault.key'),
     changeCapture: 'whenLogAttaches',
   })
@@ -601,6 +603,150 @@ describe('acceptance 6: removal with running sessions (review focus 2)', () => {
       sessionId: asSessionId('ses_remove_revive'),
     })
     expect(access).toMatchObject({ ok: false, refusal: 'revoked' })
+  })
+})
+
+describe('interrupted credential removal', () => {
+  it.each([
+    'revocation',
+    'audit',
+  ] as const)('rolls back a failure after %s with its secret, grants and removal audit', async (point) => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    await f.handlers.share.handler(f.state(), {
+      credentialId,
+      grantee: { userId: OTHER },
+      verb: 'use',
+      acknowledgeDisclosure: true,
+    })
+    const before = await f.store.credentials.get(credentialId)
+    const grants = await f.store.grants.listForResource('credential', credentialId)
+    if (point === 'revocation') {
+      const remove = f.store.credentials.remove.bind(f.store.credentials)
+      vi.spyOn(f.store.credentials, 'remove').mockImplementationOnce(async (id) => {
+        await remove(id)
+        throw new Error('interrupted after revocation')
+      })
+    } else {
+      const append = f.store.settingsAudit.append.bind(f.store.settingsAudit)
+      vi.spyOn(f.store.settingsAudit, 'append').mockImplementationOnce(async (row) => {
+        await append(row)
+        throw new Error('interrupted after audit')
+      })
+    }
+    await expect(f.health.removeEverywhere(credentialId, OWNER)).rejects.toThrow('interrupted')
+    expect(await f.store.credentials.get(credentialId)).toEqual(before)
+    expect(await withSecret(f.store, credentialId, async (secret) => secret)).toBe(GOOD)
+    expect(await f.store.grants.listForResource('credential', credentialId)).toEqual(grants)
+    expect(await f.events('remove')).toEqual([])
+
+    await f.health.removeEverywhere(credentialId, OWNER)
+    expect((await f.store.credentials.get(credentialId))?.status).toBe('revoked')
+    expect(await f.store.credentials.latestSecret(credentialId)).toBeNull()
+    expect(await f.store.grants.listForResource('credential', credentialId)).toEqual([])
+    expect(await f.events('remove')).toHaveLength(1)
+  })
+
+  it.each([
+    { entry: 'direct', point: 'revocation' },
+    { entry: 'member', point: 'revocation' },
+    { entry: 'direct', point: 'placement completion' },
+    { entry: 'member', point: 'placement completion' },
+  ] as const)('resumes $entry cleanup interrupted at $point across a service restart', async ({
+    entry,
+    point,
+  }) => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const first = asMachineId('machine:removal-first')
+    const second = asMachineId('machine:removal-second')
+    for (const machineId of [first, second])
+      await f.store.credentials.recordPlacement({ credentialId, machineId, kind: 'home' })
+    const sessionId = asSessionId('ses_interrupted_removal')
+    f.sessions.on[credentialId] = [sessionId]
+    f.sessions.standing.set(sessionId, 'in-turn')
+    const removed: string[] = []
+    let interrupted = true
+    let unfinished: typeof first | undefined
+    const placements = {
+      removePlacement: async (placement: Parameters<Placements['removePlacement']>[0]) => {
+        removed.push(placement.machineId)
+        if (point === 'placement completion' && interrupted && removed.length === 2)
+          unfinished = placement.machineId
+        await f.store.credentials.setPlacementState(placement, 'removed')
+        return 'removed' as const
+      },
+    }
+    f.health.placements = placements
+    if (point === 'revocation') {
+      vi.spyOn(f.store.credentials, 'listPlacements').mockRejectedValueOnce(
+        new Error('interrupted after revocation'),
+      )
+    } else {
+      const setState = f.store.credentials.setPlacementState.bind(f.store.credentials)
+      vi.spyOn(f.store.credentials, 'setPlacementState').mockImplementation(async (ref, state) => {
+        if (interrupted && ref.machineId === unfinished)
+          throw new Error('interrupted before placement completion')
+        await setState(ref, state)
+      })
+    }
+    const remove = (health: CredentialHealth) =>
+      entry === 'member'
+        ? health.removeMemberCredentials(OWNER)
+        : f.handlers.remove.handler({ ...f.state(), health }, { credentialId })
+    await expect(remove(f.health)).rejects.toThrow()
+    const revoked = await f.store.credentials.get(credentialId)
+    const audit = await f.events('remove')
+    expect(revoked?.status).toBe('revoked')
+    expect(await f.store.credentials.latestSecret(credentialId)).toBeNull()
+    expect(audit).toHaveLength(1)
+    expect(f.sessions.stopped).toEqual([])
+    const partial = await f.store.credentials.listPlacements(credentialId)
+    expect(partial).toHaveLength(2)
+    expect(partial.filter((p) => p.state === 'removed')).toHaveLength(
+      point === 'revocation' ? 0 : 1,
+    )
+    expect(partial.filter((p) => p.state === 'present')).toHaveLength(
+      point === 'revocation' ? 2 : 1,
+    )
+
+    interrupted = false
+    const restarted = new CredentialHealth({
+      store: f.store,
+      placements,
+      sessions: f.sessions.port,
+      notices: f.notices.port,
+      schedule: f.timers.schedule,
+    })
+    const revoke = vi.spyOn(f.store.credentials, 'remove')
+    await remove(restarted)
+    await remove(restarted)
+    expect(revoke).not.toHaveBeenCalled()
+    expect(await f.store.credentials.get(credentialId)).toEqual(revoked)
+    expect(await f.events('remove')).toEqual(audit)
+    expect((await f.store.credentials.listPlacements(credentialId)).map((p) => p.state)).toEqual([
+      'removed',
+      'removed',
+    ])
+    for (const machineId of [first, second])
+      expect(removed.filter((id) => id === machineId)).toHaveLength(
+        machineId === unfinished ? 2 : 1,
+      )
+    expect(f.sessions.stopped).toEqual([sessionId])
+    expect(f.notices.resolved).toContain(attentionNoticeKey(credentialId))
+    expect(f.notices.resolved).toContain(expiringNoticeKey(credentialId))
+  })
+
+  it('concurrent removals revoke and audit once', async () => {
+    const f = await setup()
+    const { credentialId } = await f.add(GOOD)
+    const revoke = vi.spyOn(f.store.credentials, 'remove')
+    await Promise.all([
+      f.health.removeEverywhere(credentialId, OWNER),
+      f.health.removeEverywhere(credentialId, ADMIN_ACTOR),
+    ])
+    expect(revoke).toHaveBeenCalledTimes(1)
+    expect(await f.events('remove')).toHaveLength(1)
   })
 })
 
@@ -1202,7 +1348,9 @@ describe('a member removed or disabled', () => {
       if (id === first) throw new Error('store unavailable')
       await remove(id)
     }
-    await f.health.removeMemberCredentials(OWNER)
+    await expect(f.health.removeMemberCredentials(OWNER)).rejects.toThrow(
+      'could not remove all credentials',
+    )
     expect((await f.store.credentials.get(second))?.status).toBe('revoked')
   })
 

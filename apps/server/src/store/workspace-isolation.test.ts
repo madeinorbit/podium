@@ -507,6 +507,7 @@ const peopleGroup: Group = {
       read: async ({ store }) => ({
         one: await store.credentials.get(people.CREDENTIAL),
         visible: await store.credentials.listVisibleTo(people.user()),
+        removal: await store.credentials.listForRemoval(people.user()),
         many: await store.credentials.getMany([people.CREDENTIAL]),
         machines: [...(await store.credentials.allowedMachinesOf([people.CREDENTIAL])).entries()],
         placements: await store.credentials.listPlacements(people.CREDENTIAL),

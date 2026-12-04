@@ -180,6 +180,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   // allowed machines, and the grants to a person or to all members.
   ['apps/server/src/store/credentials.ts:credentialsByIds', SIZES],
   ['apps/server/src/store/credentials.ts:allowedMachinesOfMany', SIZES],
+  ['apps/server/src/store/credentials.ts:credentialsForRemoval', ['first', 'after']],
   ['apps/server/src/store/grants.ts:grantsToGrantees', SIZES],
   // A removed member's keys (POD-7594): their grants, chunked at 500.
   ['apps/server/src/store/grants.ts:deleteGrantsOfCredentials', SIZES],

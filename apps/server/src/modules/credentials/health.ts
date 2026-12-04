@@ -56,7 +56,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type { SessionStore } from '../../store'
-import type { CredentialRecord } from '../../store/credentials'
+import type { CredentialRecord, CredentialRemovalCursor } from '../../store/credentials'
 import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
 import { MEMBERSHIP_ACTOR, recordCredentialEvent, type SystemCredentialActor } from './events'
 import { CREDENTIAL_RESOURCE_KIND } from './may-use'
@@ -217,7 +217,10 @@ export const NO_SESSIONS: CredentialSessionPort = {
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 
-export type HealthStore = Pick<SessionStore, 'credentials' | 'settingsAudit' | 'users' | 'grants'>
+export type HealthStore = Pick<
+  SessionStore,
+  'credentials' | 'settingsAudit' | 'users' | 'grants' | 'transact'
+>
 
 export interface CredentialHealthDeps {
   store: HealthStore
@@ -611,11 +614,20 @@ export class CredentialHealth {
     credentialId: CredentialId,
     actorUserId: UserId | SystemCredentialActor,
   ): Promise<void> {
-    const record = await this.store.credentials.get(credentialId)
-    if (!record || record.status === 'revoked') return
-    await this.store.credentials.remove(credentialId)
-    await this.store.grants.removeAllForResource(CREDENTIAL_RESOURCE_KIND, credentialId)
-    await recordCredentialEvent(this.store, { kind: 'remove', credentialId, actorUserId })
+    const record = await this.store.transact(async () => {
+      const current = await this.store.credentials.get(credentialId)
+      if (!current) return undefined
+      // The status and audit commit together, once, even when removals race.
+      // A revoked record can still owe placement or session cleanup after a crash.
+      if (current.status !== 'revoked') {
+        await this.store.credentials.remove(credentialId)
+        await recordCredentialEvent(this.store, { kind: 'remove', credentialId, actorUserId })
+      }
+      // Also finish grants left by a removal from before the atomic write above.
+      await this.store.grants.removeAllForResource(CREDENTIAL_RESOURCE_KIND, credentialId)
+      return current
+    })
+    if (!record) return
     await this.safeResolve(attentionNoticeKey(credentialId))
     await this.safeResolve(expiringNoticeKey(credentialId))
     for (const placement of await this.store.credentials.listPlacements(credentialId)) {
@@ -879,17 +891,28 @@ export class CredentialHealth {
     memberId: UserId,
     actorUserId: UserId | SystemCredentialActor = MEMBERSHIP_ACTOR,
   ): Promise<void> {
-    // One that fails does not keep the rest (final review N1): each is tried.
-    for (const record of await this.store.credentials.listVisibleTo(memberId)) {
-      try {
-        await this.removeEverywhere(record.id, actorUserId)
-      } catch (err) {
-        log.warn('could not remove a credential of a removed member', {
-          err,
-          credentialId: record.id,
-        })
+    const errors: unknown[] = []
+    let after: CredentialRemovalCursor | undefined
+    for (;;) {
+      const records = await this.store.credentials.listForRemoval(memberId, after)
+      if (records.length === 0) break
+      // Include revoked rows: an earlier attempt may have stopped after revocation.
+      // One failure does not keep the rest, but the job must retry unfinished cleanup.
+      for (const record of records) {
+        try {
+          await this.removeEverywhere(record.id, actorUserId)
+        } catch (err) {
+          errors.push(err)
+          log.warn('could not remove a credential of a removed member', {
+            err,
+            credentialId: record.id,
+          })
+        }
       }
+      after = records.at(-1)
     }
+    if (errors.length > 0)
+      throw new AggregateError(errors, 'could not remove all credentials of a removed member')
   }
 
   /** Someone was given use or manage of a credential: tell them. */
