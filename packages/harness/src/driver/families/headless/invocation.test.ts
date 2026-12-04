@@ -3,6 +3,7 @@
  * apps/daemon/src/headless-drivers.test.ts with the builder it pins; the
  * composition cases below are new with the one merged invocation shape.
  */
+import { join } from 'node:path'
 import { asAccountId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { harnessInstallation } from '../../../harness-context.js'
@@ -456,29 +457,34 @@ describe('composeHeadlessInvocation', () => {
     expect(invocation.pinnedSessionId).toBe('u-1')
   })
 
-  it('claude: MCP rides argv as inline JSON — no staged file outlives the turn', () => {
+  it('claude: MCP rides an owner-only launch file, no header value in the argv or the env (POD-7896)', () => {
     const mcpConfig = JSON.stringify({
-      mcpServers: { podium: { url: 'http://127.0.0.1:1/mcp', headers: { 'x-a': 'b' } } },
+      mcpServers: { podium: { url: 'http://127.0.0.1:1/mcp', headers: { 'x-a': 'b-secret' } } },
     })
-    const {
-      command: { args },
-      execEnv,
-    } = composeHeadlessInvocation({ agent: 'claude-code', ...base, mcpConfig }, snapshot, {
-      isRoot: false,
-    })
-    const inline = args[args.indexOf('--mcp-config') + 1] as string
-    // The header value rides the env; the argv holds only its placeholder (POD-7887).
-    expect(JSON.parse(inline)).toEqual({
-      mcpServers: {
-        podium: {
-          type: 'http',
-          url: 'http://127.0.0.1:1/mcp',
-          // biome-ignore lint/suspicious/noTemplateCurlyInString: Claude's own placeholder syntax
-          headers: { 'x-a': '${PODIUM_MCP_HEADER_PODIUM__X_A}' },
+    for (const structuredPermissions of [undefined, true] as const) {
+      const { command, execEnv } = composeHeadlessInvocation(
+        {
+          agent: 'claude-code',
+          ...base,
+          mcpConfig,
+          ...(structuredPermissions ? { structuredPermissions } : {}),
         },
-      },
-    })
-    expect(execEnv).toMatchObject({ PODIUM_MCP_HEADER_PODIUM__X_A: 'b' })
+        snapshot,
+        { isRoot: false },
+      )
+      const path = command.args[command.args.indexOf('--mcp-config') + 1]
+      expect(path).toBe(join(base.launchPosture.runtimeDir, 'claude-turn-tool-mounts.json'))
+      expect(command.args.join(' ')).not.toContain('b-secret')
+      expect(Object.values(execEnv ?? {}).join(' ')).not.toContain('b-secret')
+      expect(Object.keys(execEnv ?? {}).filter((key) => key.startsWith('PODIUM_MCP_'))).toEqual([])
+      expect(
+        JSON.parse(command.files.find((file) => file.path === path)?.contents ?? '{}'),
+      ).toEqual({
+        mcpServers: {
+          podium: { type: 'http', url: 'http://127.0.0.1:1/mcp', headers: { 'x-a': 'b-secret' } },
+        },
+      })
+    }
   })
 
   it('claude: a tool-less turn mounts no MCP at all', () => {

@@ -13,9 +13,9 @@ import {
   buildClaudeStreamInvocation,
   type ClaudeStreamTransport,
   claudeStreamEnvOverlay,
+  claudeStreamMcpConfig,
   createClaudeStreamClient,
   initializePayload,
-  mcpConfigInline,
   userMessageLine,
 } from './protocol.js'
 
@@ -259,26 +259,40 @@ describe('the stream-json invocation', () => {
     const { args } = buildClaudeStreamInvocation({ ...base, toolPolicy: 'none' }, CLAUDE, TERMS)
     expect(args).toContain('--tools')
     expect(args).toContain('--setting-sources')
-    expect(() => mcpConfigInline('not json')).toThrow(/malformed MCP config/)
+    expect(() => claudeStreamMcpConfig('not json', '/run/podium-test/session', 'engine')).toThrow(
+      /malformed MCP config/,
+    )
   })
 
-  it('mounts MCP as inline JSON, dropping url-less servers', () => {
-    const inline = mcpConfigInline(
+  it('mounts MCP from a file in the runtime folder, dropping url-less servers', () => {
+    const { path, file } = claudeStreamMcpConfig(
       JSON.stringify({ mcpServers: { docs: { url: 'https://mcp/x' }, empty: {} } }),
+      '/run/podium-test/session',
+      'engine',
     )
-    expect(inline.env).toEqual({})
-    expect(JSON.parse(inline.config)).toEqual({
+    expect(path).toBe('/run/podium-test/session/claude-engine-tool-mounts.json')
+    expect(JSON.parse(file.contents)).toEqual({
       mcpServers: { docs: { type: 'http', url: 'https://mcp/x' } },
     })
-    const { args } = buildClaudeStreamInvocation(
+    const command = buildClaudeStreamInvocation(
       { ...base, mcpConfig: JSON.stringify({ mcpServers: { docs: { url: 'https://mcp/x' } } }) },
       CLAUDE,
       TERMS,
     )
-    expect(args).toContain('--mcp-config')
+    expect(command.args[command.args.indexOf('--mcp-config') + 1]).toBe(path)
+    expect(command.files.map((entry) => entry.path)).toContain(path)
+    // A one-shot turn of the same session writes a file of its own.
+    const turn = buildClaudeStreamInvocation(
+      { ...base, mcpConfig: JSON.stringify({ mcpServers: { docs: { url: 'https://mcp/x' } } }) },
+      CLAUDE,
+      { ...TERMS, mode: 'turn' },
+    )
+    expect(turn.args[turn.args.indexOf('--mcp-config') + 1]).toBe(
+      '/run/podium-test/session/claude-turn-tool-mounts.json',
+    )
   })
 
-  it('keeps MCP header values out of the argv: placeholders the env fills (POD-7887)', () => {
+  it('keeps MCP header values out of the argv and the env: an owner-only file holds them (POD-7887, POD-7896)', () => {
     const mcpConfig = JSON.stringify({
       mcpServers: {
         'test-tools': {
@@ -287,26 +301,23 @@ describe('the stream-json invocation', () => {
         },
       },
     })
-    const { args, env } = buildClaudeStreamInvocation(
+    const { args, env, files } = buildClaudeStreamInvocation(
       { ...base, mcpConfig, effort: 'high' },
       CLAUDE,
       TERMS,
     )
     expect(args.join(' ')).not.toMatch(/server-token|session-s1/)
-    const config = JSON.parse(args[args.indexOf('--mcp-config') + 1] ?? '{}')
-    expect(config.mcpServers['test-tools'].url).toBe('http://127.0.0.1:4100/mcp')
-    const headers: Record<string, string> = config.mcpServers['test-tools'].headers
-    const filled = Object.fromEntries(
-      Object.entries(headers).map(([header, placeholder]) => [
-        header,
-        env[/^\$\{(\w+)\}$/.exec(placeholder)?.[1] ?? ''],
-      ]),
-    )
-    expect(filled).toEqual({
-      'x-podium-mcp-token': 'server-token',
-      'x-podium-mcp-session': 'session-s1',
+    // Claude's Bash tool inherits the env, and Claude has no switch that keeps a variable out.
+    expect(Object.values(env).join(' ')).not.toMatch(/server-token|session-s1/)
+    expect(Object.keys(env).filter((key) => key.startsWith('PODIUM_MCP_'))).toEqual([])
+    const path = args[args.indexOf('--mcp-config') + 1]
+    const config = JSON.parse(files.find((file) => file.path === path)?.contents ?? '{}')
+    expect(config.mcpServers['test-tools']).toEqual({
+      type: 'http',
+      url: 'http://127.0.0.1:4100/mcp',
+      headers: { 'x-podium-mcp-token': 'server-token', 'x-podium-mcp-session': 'session-s1' },
     })
-    // The effort env still rides beside them.
+    // The effort env still rides.
     expect(env.CLAUDE_CODE_EFFORT_LEVEL).toBe('high')
   })
 

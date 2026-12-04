@@ -175,6 +175,10 @@ describe('tool mounts in the terminal launch', () => {
       const values = Object.values(envOf(launchWithMount(kind)))
       expect(values, kind).not.toContain(SESSION_TOKEN)
       expect(values, kind).not.toContain('server-token')
+      expect(
+        Object.keys(envOf(launchWithMount(kind))).filter((key) => key.startsWith('PODIUM_MCP_')),
+        kind,
+      ).toEqual([])
     }
   })
 
@@ -198,26 +202,19 @@ describe('tool mounts in the terminal launch', () => {
     }
   })
 
-  it('claude-code without a runtime dir: inline config of placeholders, the values in the env', () => {
+  it('claude-code without a runtime dir: refused, never the values in the env (POD-7896)', () => {
+    // Claude's Bash tool inherits the env, and Claude has no switch that keeps a variable out:
+    // with no private folder for the file there is nowhere safe for the headers.
     const harnessContext = testHarnessContext({ kind: 'claude-code' })
     const { context: _context, ...posture } = testLaunchPosture(harnessContext)
-    const spec = agentLaunchCommand('claude-code', {
-      cwd: '/work/podium-test',
-      harnessContext,
-      mcpConfig: MCP_CONFIG,
-      posture: { ...posture, grants: { ...posture.grants, mcpServers: ['test-tools'] } },
-    })
-    const args = argsOf(spec)
-    expect(args.join(' ')).not.toMatch(/session-token-s1|server-token/)
-    const inline = JSON.parse(args[args.indexOf('--mcp-config') + 1] ?? '{}')
-    const headers: Record<string, string> = inline.mcpServers['test-tools'].headers
-    const filled = Object.fromEntries(
-      Object.entries(headers).map(([header, placeholder]) => [
-        header,
-        envOf(spec)[/^\$\{(\w+)\}$/.exec(placeholder)?.[1] ?? ''],
-      ]),
-    )
-    expect(filled).toEqual(MOUNT.mcpServers['test-tools'].headers)
+    expect(() =>
+      agentLaunchCommand('claude-code', {
+        cwd: '/work/podium-test',
+        harnessContext,
+        mcpConfig: MCP_CONFIG,
+        posture: { ...posture, grants: { ...posture.grants, mcpServers: ['test-tools'] } },
+      }),
+    ).toThrow(/runtime folder/)
   })
 
   it('a launch with no mount carries no MCP configuration', () => {

@@ -27,7 +27,6 @@ import {
   asksBypassPermissions,
   buildClaudeStreamInvocation,
   claudeStreamEnvOverlay,
-  mcpConfigInline,
 } from '../claude-sdk/protocol.js'
 import { buildCodexExecTurn } from '../codex/exec-turn.js'
 import type { HeadlessTurnSpec } from './types.js'
@@ -198,17 +197,10 @@ export function composeHeadlessInvocation(
         ...(pinned ? { pinnedSessionId: pinned } : {}),
       }
     }
-    // MCP rides argv as inline JSON, the same shape the stream-json surface
-    // already uses — no staged file, so nothing outlives the turn but its host.
-    // Its header values ride the env, never the argv (POD-7887).
-    const turn = buildClaudeDurableTurn(
-      spec,
-      spec.mcpConfig && spec.toolPolicy !== 'none'
-        ? mcpConfigInline(spec.mcpConfig)
-        : { config: '' },
-      installation,
-      terms,
-    )
+    // MCP rides an owner-only launch file in the session's runtime folder, as
+    // on the stream-json surface: its header values stay out of the argv
+    // (POD-7887) and out of the env the agent's commands inherit (POD-7896).
+    const turn = buildClaudeDurableTurn(spec, installation, terms)
     return {
       command: turn.command,
       stdin: { kind: 'bytes', data: turn.stdin },

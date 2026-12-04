@@ -40,10 +40,15 @@ import { randomUUID } from 'node:crypto'
 import type { HeadlessTurnEvent, SessionPosture } from '@podium/protocol'
 import { isClaudeInitializationRead } from '../../../adapters/claude-code/context-native.js'
 import { type BoundCommand, harnessCommand } from '../../../bound-command.js'
+import {
+  type ClaudeMcpLaunch,
+  claudeMcpConfigContents,
+  claudeMcpConfigFile,
+} from '../../../claude-mcp-config.js'
 import type { ContextReadOptions } from '../../../context-types.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
 import { type AgentTermsInput, agentLaunchTerms } from '../../../launch-terms.js'
-import { claudeMcpConfigWithEnvHeaders } from '../../../mcp-header-env.js'
+import type { LaunchFile } from '../../../manifest.js'
 import type { LaunchMode } from '../../../posture-types.js'
 import type { BoundaryContextOperation } from '../../boundary-context.js'
 import { markNeverSent } from '../../errors.js'
@@ -116,9 +121,10 @@ export interface ClaudeStreamTurnSpec {
  * is what an engine is, and the bypass companion flag for a native
  * `bypassPermissions` pick. The system prompt is NOT argv — the SDK
  * carries it in the `initialize` control payload (see `initializePayload`),
- * and so do we. MCP servers ride `--mcp-config` as INLINE JSON (the SDK's
- * shape, not the `-p` path's staged file) whose header values are `${VAR}`
- * placeholders: the values ride the env, never the argv (POD-7887). `toolPolicy: 'none'` removes tools
+ * and so do we. MCP servers ride `--mcp-config` as an owner-only FILE in the
+ * session's runtime folder that the launch's file step writes: their header
+ * values stay out of the argv (POD-7887) and out of the env the agent's
+ * commands inherit (POD-7896). `toolPolicy: 'none'` removes tools
  * and setting sources rather than merely declining to mount them, and runs on
  * no-agent terms: a tool-less turn must not gain a tool flag from the
  * harness's posture section. Otherwise the invocation runs on the section's
@@ -131,7 +137,14 @@ export function buildClaudeStreamInvocation(
   terms: AgentTermsInput & { readonly mode: LaunchMode },
 ): BoundCommand {
   const toolless = spec.toolPolicy === 'none'
-  const mcp = spec.mcpConfig && !toolless ? mcpConfigInline(spec.mcpConfig) : undefined
+  const mcp =
+    spec.mcpConfig && !toolless
+      ? claudeStreamMcpConfig(
+          spec.mcpConfig,
+          terms.posture.runtimeDir,
+          terms.mode === 'turn' ? 'turn' : 'engine',
+        )
+      : undefined
   const args = [
     '--output-format',
     'stream-json',
@@ -150,7 +163,7 @@ export function buildClaudeStreamInvocation(
     ...(spec.effort && EFFORT_LEVELS.has(spec.effort) ? ['--effort', spec.effort] : []),
     ...(spec.structuredPermissions ? ['--permission-prompt-tool', 'stdio'] : []),
     ...(toolless ? ['--tools', ''] : []),
-    ...(mcp ? ['--mcp-config', mcp.config] : []),
+    ...(mcp ? ['--mcp-config', mcp.path] : []),
     // An empty settings-source list prevents user/project/local hooks, plugins,
     // and permissions from being inherited by a bounded repair turn.
     ...(spec.toolPolicy === 'none' ? ['--setting-sources', ''] : []),
@@ -166,8 +179,8 @@ export function buildClaudeStreamInvocation(
       args,
       // Claude's environment setting takes precedence over --effort. Explicit
       // picks must override an inherited default; Auto leaves that default intact.
+      ...(mcp ? { files: [mcp.file] } : {}),
       env: {
-        ...mcp?.env,
         ...(spec.effort && EFFORT_LEVELS.has(spec.effort)
           ? { CLAUDE_CODE_EFFORT_LEVEL: spec.effort }
           : {}),
@@ -178,24 +191,22 @@ export function buildClaudeStreamInvocation(
 }
 
 /**
- * The MCP servers the CLI actually mounts, as inline `--mcp-config` JSON, and
- * the env its header placeholders read: every header value rides the env,
- * never the argv, where any user on the machine could read it (POD-7887).
- * Servers without a `url` are dropped; a config that parses to nothing mounts
- * nothing. Throws on malformed JSON — refusing a tool-less turn fail-closed,
- * exactly as the old SDK host did.
+ * The `--mcp-config` file of one streaming launch, in the session's runtime
+ * folder: the servers the CLI actually mounts, with their real header values,
+ * written owner-only before the process starts (see `claude-mcp-config.ts`).
+ * Throws on malformed JSON — refusing a tool-less turn fail-closed, exactly as
+ * the old SDK host did.
  */
-export function mcpConfigInline(mcpConfig: string): {
-  config: string
-  env: Record<string, string>
-} {
-  let servers: Record<string, { type?: string; url?: string; headers?: Record<string, string> }>
-  try {
-    servers = (JSON.parse(mcpConfig) as { mcpServers?: typeof servers }).mcpServers ?? {}
-  } catch {
-    throw new Error('malformed MCP config — refusing a tool-less headless turn')
-  }
-  return claudeMcpConfigWithEnvHeaders(servers)
+export function claudeStreamMcpConfig(
+  mcpConfig: string,
+  runtimeDir: string,
+  launch: ClaudeMcpLaunch,
+): { path: string; file: LaunchFile } {
+  return claudeMcpConfigFile(
+    runtimeDir,
+    launch,
+    claudeMcpConfigContents(mcpConfig, 'malformed MCP config — refusing a tool-less headless turn'),
+  )
 }
 
 /**

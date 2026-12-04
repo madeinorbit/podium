@@ -1,13 +1,29 @@
 // The daemon's half of a launch's terms (POD-6858): Podium's grants for one
 // session, and the generic steps before a harness process is created.
 
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AppliedTerms, HomeEdit, LaunchFile } from '@podium/harness'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { announceDriverSelection, reportLaunchTerms } from './control/session.js'
 import type { HomeEditPorts } from './harness-home-edits.js'
-import { type PrepareLaunchPorts, podiumGrantsFor, prepareLaunch } from './session-posture.js'
+import {
+  type PrepareLaunchPorts,
+  podiumGrantsFor,
+  prepareLaunch,
+  writePrivateLaunchFile,
+} from './session-posture.js'
 
 const STATE = '/var/podium-state'
 const NO_MCP = { mcpServers: { supported: false as const, reason: 'mounts no MCP' } }
@@ -177,4 +193,64 @@ describe('reportLaunchTerms', () => {
     reportLaunchTerms(ctx as never, other, { requestedMode: null, unmet })
     expect(sent).toHaveLength(1)
   })
+})
+
+describe('writePrivateLaunchFile (POD-7896)', () => {
+  const posix = process.platform !== 'win32'
+  const withRoot = async (run: (root: string) => Promise<void>) => {
+    const root = mkdtempSync(join(tmpdir(), 'podium-launch-file-'))
+    try {
+      await run(root)
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  }
+
+  it.runIf(posix)('writes the file 0600 in a folder created 0700', () =>
+    withRoot(async (root) => {
+      const dir = join(root, 'session-instructions', 's1')
+      const path = join(dir, 'claude-engine-tool-mounts.json')
+      await writePrivateLaunchFile(path, '{"secret":"canary"}')
+      expect(readFileSync(path, 'utf8')).toBe('{"secret":"canary"}')
+      expect(lstatSync(path).mode & 0o777).toBe(0o600)
+      expect(lstatSync(dir).mode & 0o777).toBe(0o700)
+      // No temporary file is left beside it.
+      expect(readdirSync(dir)).toEqual(['claude-engine-tool-mounts.json'])
+    }),
+  )
+
+  it.runIf(posix)(
+    'tightens an existing folder and replaces a wider file or a symlink, never writing through',
+    () =>
+      withRoot(async (root) => {
+        const dir = join(root, 'session')
+        const path = join(dir, 'claude-tool-mounts.json')
+        const elsewhere = join(root, 'elsewhere.json')
+        writeFileSync(elsewhere, 'untouched')
+        await writePrivateLaunchFile(join(dir, 'first'), 'x')
+        chmodSync(dir, 0o755)
+        symlinkSync(elsewhere, path)
+        await writePrivateLaunchFile(path, 'new')
+        expect(lstatSync(dir).mode & 0o777).toBe(0o700)
+        expect(lstatSync(path).isSymbolicLink()).toBe(false)
+        expect(lstatSync(path).mode & 0o777).toBe(0o600)
+        expect(readFileSync(path, 'utf8')).toBe('new')
+        expect(readFileSync(elsewhere, 'utf8')).toBe('untouched')
+        writeFileSync(path, 'wide', { mode: 0o644 })
+        chmodSync(path, 0o644)
+        await writePrivateLaunchFile(path, 'again')
+        expect(lstatSync(path).mode & 0o777).toBe(0o600)
+      }),
+  )
+
+  it.runIf(posix)('refuses a folder that is a symlink', () =>
+    withRoot(async (root) => {
+      const real = join(root, 'real')
+      await writePrivateLaunchFile(join(real, 'seed'), 'x')
+      symlinkSync(real, join(root, 'link'))
+      await expect(writePrivateLaunchFile(join(root, 'link', 'f.json'), 'y')).rejects.toThrow(
+        /not a folder/,
+      )
+    }),
+  )
 })

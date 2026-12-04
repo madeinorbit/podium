@@ -7,7 +7,8 @@
 // Two facts live here: which executable serves a durable Claude turn, and the
 // `claude -p …` argv that makes it a bounded, non-interactive one. The
 // supervisor owns the spawn and the journal files; this module never touches
-// the filesystem — the MCP config `--mcp-config` names arrives as a value.
+// the filesystem — the MCP config `--mcp-config` names is a launch file the
+// supervisor writes owner-only before the spawn (POD-7896).
 
 import { type BoundCommand, harnessCommand } from '../../../bound-command.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
@@ -16,7 +17,7 @@ import {
   agentLaunchTerms,
   type LaunchPosture,
 } from '../../../launch-terms.js'
-import { asksBypassPermissions } from './protocol.js'
+import { asksBypassPermissions, claudeStreamMcpConfig } from './protocol.js'
 
 /** The turn, as this family reads it: prompt facts plus supervisor facts. */
 export interface ClaudeDurableTurnSpec {
@@ -50,9 +51,6 @@ export interface ClaudeDurableTurnSpec {
  */
 export function buildClaudeDurableTurn(
   spec: ClaudeDurableTurnSpec,
-  /** The MCP config `--mcp-config` names, inline or a staged path, and the env
-   *  its header placeholders read (see `mcpConfigInline`). */
-  mcp: { config: string; env?: Readonly<Record<string, string>> },
   context: Pick<HarnessContext, 'installation'>,
   terms: AgentTermsInput,
 ): {
@@ -65,6 +63,12 @@ export function buildClaudeDurableTurn(
     .map((part) => part?.trim())
     .filter(Boolean)
     .join('\n\n')
+  // The servers ride an owner-only file in the session's runtime folder, never
+  // the argv or the env the agent's commands inherit (POD-7896).
+  const mcp =
+    spec.mcpConfig && spec.toolPolicy !== 'none'
+      ? claudeStreamMcpConfig(spec.mcpConfig, terms.posture.runtimeDir, 'turn')
+      : undefined
   const args = [
     '-p',
     '--verbose',
@@ -74,7 +78,7 @@ export function buildClaudeDurableTurn(
     ...(instructions ? ['--append-system-prompt', instructions] : []),
     ...(spec.model && spec.model !== 'auto' ? ['--model', spec.model] : []),
     ...(spec.effort ? ['--effort', spec.effort] : []),
-    ...(spec.mcpConfig && spec.toolPolicy !== 'none' ? ['--mcp-config', mcp.config] : []),
+    ...(mcp ? ['--mcp-config', mcp.path] : []),
     ...(spec.resumeValue
       ? ['--resume', spec.resumeValue]
       : spec.sessionUuid
@@ -88,7 +92,7 @@ export function buildClaudeDurableTurn(
       context,
       {
         args,
-        ...(spec.mcpConfig && spec.toolPolicy !== 'none' && mcp.env ? { env: { ...mcp.env } } : {}),
+        ...(mcp ? { files: [mcp.file] } : {}),
       },
       agentLaunchTerms(terms.manifest, 'turn', withoutBypass(terms.posture), spec.toolPolicy),
     ),

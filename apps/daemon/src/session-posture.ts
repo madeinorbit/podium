@@ -16,8 +16,9 @@
  *   record which installation the session now runs (managed installs §6.2),
  *   and return what could not be met. None of them names a harness.
  */
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { chmod, lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type {
   AppliedTerms,
@@ -166,7 +167,8 @@ export function launchPosturePart(
 
 /** What {@link prepareLaunch} touches. */
 export interface PrepareLaunchPorts {
-  /** Write one launch file, creating its folder; the file is private (0600). */
+  /** Write one launch file, creating its folder; folder and file are private
+   *  (0700, 0600; see {@link writePrivateLaunchFile}). */
   writeLaunchFile(file: LaunchFile): Promise<void>
   /** The home-edit mechanism's file access. */
   homeEdits: HomeEditPorts
@@ -184,6 +186,36 @@ export interface PrepareLaunchPorts {
  */
 export type LaunchServes = { readonly session: SessionId } | { readonly noSession: string }
 
+/**
+ * WRITE ONE LAUNCH FILE OWNER-ONLY (POD-7896). Launch files hold what a
+ * harness reads at start, Claude's MCP servers with their tokens among them,
+ * so they live in a folder only this user can enter: created 0700, and an
+ * existing folder tightened to 0700. A folder that is a symlink or belongs to
+ * another user is refused. The file is created exclusive (0600) under a fresh
+ * name and renamed into place, so a file or symlink already at the path is
+ * replaced, never written through or left with a wider mode. The folder (the
+ * session's runtime folder) is removed when the session ends.
+ */
+export async function writePrivateLaunchFile(path: string, contents: string): Promise<void> {
+  const dir = dirname(path)
+  await mkdir(dir, { recursive: true, mode: 0o700 })
+  const folder = await lstat(dir)
+  if (!folder.isDirectory()) throw new Error(`launch folder ${dir} is not a folder`)
+  const uid = process.getuid?.()
+  if (uid !== undefined && folder.uid !== uid) {
+    throw new Error(`launch folder ${dir} belongs to another user`)
+  }
+  if ((folder.mode & 0o077) !== 0) await chmod(dir, 0o700)
+  const temporary = `${path}.${randomUUID()}.tmp`
+  try {
+    await writeFile(temporary, contents, { mode: 0o600, flag: 'wx' })
+    await rename(temporary, path)
+  } catch (err) {
+    await rm(temporary, { force: true }).catch(() => {})
+    throw err
+  }
+}
+
 /** The real filesystem, logging through the daemon's logger with `context`
  *  (the session, the launch) on every line. `sessionInstalls` is the daemon's
  *  session rows (`ctx.sessionInstalls`); without it nothing is recorded. */
@@ -194,10 +226,7 @@ export function nodePrepareLaunchPorts(
   const info = (message: string, fields: Record<string, unknown>) =>
     log.info(message, { ...context, ...fields })
   return {
-    async writeLaunchFile(file) {
-      await mkdir(dirname(file.path), { recursive: true })
-      await writeFile(file.path, file.contents, { mode: 0o600 })
-    },
+    writeLaunchFile: (file) => writePrivateLaunchFile(file.path, file.contents),
     homeEdits: nodeHomeEditPorts(info),
     recordHomeEdit(record) {
       const ledger = InstallLedger.open()
