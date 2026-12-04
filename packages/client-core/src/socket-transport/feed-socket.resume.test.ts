@@ -11,7 +11,7 @@
 
 import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { FeedSocket } from './feed-socket'
+import { FeedSocket, feedSocketUrl } from './feed-socket'
 import type { FeedHelloFields, FeedSinkPort, WebSocketLike } from './index'
 
 class FakeSocket implements WebSocketLike {
@@ -122,4 +122,15 @@ it('advertises HTTP sync and the wire version at attach and hello', () => {
   } finally {
     hub.dispose()
   }
+})
+
+describe('the feed endpoint, derived from the request socket endpoint', () => {
+  it.each([
+    ['wss://one.test/client?v=5&workspace=blue', 'wss://one.test/feed?v=5&workspace=blue'],
+    ['ws://127.0.0.1:18787/client', 'ws://127.0.0.1:18787/feed'],
+    ['wss://proxy.test/podium/client?v=5', 'wss://proxy.test/podium/feed?v=5'],
+    ['ws://offline.invalid', 'ws://offline.invalid/feed'],
+  ])('%s → %s', (client, feed) => {
+    expect(feedSocketUrl(client)).toBe(feed)
+  })
 })

@@ -135,7 +135,7 @@ const server = Bun.serve({
       })
     }
     if (
-      /^\/(trpc|auth|setup|sync|version|health|files|client|podium-build\.json)/.test(url.pathname)
+      /^\/(trpc|auth|setup|sync|version|health|files|client|feed|podium-build\.json)/.test(url.pathname)
     ) {
       const response = await fetch(new URL(url.pathname + url.search, upstream), {
         method: request.method,

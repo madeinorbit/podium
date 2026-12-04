@@ -127,8 +127,17 @@ export class SilentSocket {
   static readonly OPEN = 1
   static readonly CLOSING = 2
   static readonly CLOSED = 3
-  /** Every socket the hub opened in this worker, newest last: a second one is a reconnect. */
+  /** Every socket the runtime opened in this worker, newest last: a second one on a path is a reconnect. */
   static readonly opened: SilentSocket[] = []
+  /** The newest socket on one path: `/client` (the hub) or `/feed` (POD-7768). */
+  static newest(path: '/client' | '/feed'): SilentSocket | undefined {
+    return SilentSocket.opened.filter((socket) => socket.path === path).at(-1)
+  }
+  /** How many sockets the runtime opened on one path. */
+  static count(path: '/client' | '/feed'): number {
+    return SilentSocket.opened.filter((socket) => socket.path === path).length
+  }
+  readonly path: string
   readyState = 0
   onopen: (() => void) | null = null
   onmessage: ((ev: { data: unknown }) => void) | null = null
@@ -136,7 +145,8 @@ export class SilentSocket {
   onclose: (() => void) | null = null
   /** A test playing the server hears each frame the hub sends. */
   onSend: ((data: string) => void) | null = null
-  constructor() {
+  constructor(url?: string | URL) {
+    this.path = url === undefined ? '' : new URL(String(url)).pathname
     SilentSocket.opened.push(this)
     queueMicrotask(() => {
       this.readyState = SilentSocket.OPEN
@@ -144,6 +154,14 @@ export class SilentSocket {
     })
   }
   send(data: string): void {
+    // THE FEED SOCKET IS SERVED (POD-7768): its hello is welcomed, so the
+    // runtime counts it up, as a real server would. It never carries rows here:
+    // they come from the replica.
+    if (this.path === '/feed' && (JSON.parse(data) as { type?: string }).type === 'hello') {
+      queueMicrotask(() =>
+        this.recv(JSON.stringify({ type: 'welcome', clientId: 'feed', caps: [], kindTokens: {} })),
+      )
+    }
     this.onSend?.(data)
   }
   /** Deliver one server frame, as the network would. */

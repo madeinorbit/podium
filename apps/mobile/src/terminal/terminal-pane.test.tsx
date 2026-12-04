@@ -279,9 +279,9 @@ describe('TerminalPane live readings on the create path (POD-6854)', () => {
   it('asks for a started session’s readings once its row lands, and builds the terminal at the real size', async () => {
     const view = await renderWithMobileStore(<CreateThenAttach />)
     const ctl = control
-    const socket = SilentSocket.opened.at(-1)
+    const socket = SilentSocket.newest('/client')
     if (!ctl || !socket || !view.pool) throw new Error('harness did not render')
-    const socketsBefore = SilentSocket.opened.length
+    const socketsBefore = SilentSocket.count('/client')
 
     // The server: sessions it has a row for, and what it answered.
     const rows = new Set<string>()
@@ -348,7 +348,7 @@ describe('TerminalPane live readings on the create path (POD-6854)', () => {
       })
       await waitFor(() => expect(context.at(-1)).toBe(42), { timeout: 400 })
       expect(refused).toEqual([])
-      expect(SilentSocket.opened.length).toBe(socketsBefore)
+      expect(SilentSocket.count('/client')).toBe(socketsBefore)
     } finally {
       stop()
       socket.onSend = null

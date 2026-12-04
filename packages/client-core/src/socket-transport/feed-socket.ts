@@ -192,13 +192,18 @@ export interface FeedSocketOptions {
 
 /**
  * The `/feed` endpoint for a request socket's `/client` endpoint: the same
- * scheme, authority and query (the member fence included), path `/feed`.
+ * scheme, authority and query (the member fence included), path `/feed` in
+ * place of `/client` (under the same prefix, behind a proxy that adds one). A
+ * URL with no `/client` path (a harness's placeholder) gets `/feed` appended,
+ * never its own path, so the two sockets cannot dial the same endpoint.
  * Derived rather than configured: every client app's config names one socket
  * endpoint, and the two must never point at different servers.
  */
 export function feedSocketUrl(clientUrl: string): string {
   const url = new URL(clientUrl)
-  url.pathname = url.pathname.replace(/\/client$/, '/feed')
+  url.pathname = /\/client$/.test(url.pathname)
+    ? url.pathname.replace(/\/client$/, '/feed')
+    : `${url.pathname.replace(/\/$/, '')}/feed`
   return url.toString()
 }
 

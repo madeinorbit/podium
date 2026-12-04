@@ -1,6 +1,6 @@
 import { DraftStore, TranscriptLog } from '@podium/client-core/conversation'
 import { clientRecoveryId } from '@podium/client-core/logging'
-import { SocketHub, type WebSocketLike } from '@podium/client-core/socket-transport'
+import { FeedSocket, SocketHub, type WebSocketLike } from '@podium/client-core/socket-transport'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { isGone, LOADING } from '@podium/client-graph'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
@@ -759,20 +759,28 @@ it('keeps a loaded deck on screen, refreshing, while a refused resume loads agai
   state.selectedIssueId = root
   attachMissionTestPreferences(pool)
 
+  // The feed socket is the link under test (POD-7768); the hub's own never opens.
   let socket: WebSocketLike
+  const makeSocket = (url: string): WebSocketLike => {
+    const made: WebSocketLike = {
+      onopen: null,
+      onclose: null,
+      onmessage: null,
+      send: () => {},
+      close: () => made.onclose?.({ code: 1006, wasClean: false }),
+    }
+    if (new URL(url).pathname === '/feed') socket = made
+    return made
+  }
   const hub = new SocketHub({
-    url: 'ws://fixture.invalid',
-    makeSocket: () => {
-      socket = {
-        onopen: null,
-        onclose: null,
-        onmessage: null,
-        send: () => {},
-        close: () => socket.onclose?.({ code: 1006, wasClean: false }),
-      }
-      return socket
-    },
-    feed: new FeedSink({ replica: device.replica }),
+    url: 'ws://fixture.invalid/client',
+    makeSocket,
+    companion: () =>
+      new FeedSocket({
+        url: 'ws://fixture.invalid/feed',
+        makeSocket,
+        sink: new FeedSink({ replica: device.replica }),
+      }),
   })
   const open = () => {
     hub.connectNow()
@@ -904,22 +912,32 @@ it('keeps a loaded deck through an update handover with a slow successor, and it
   state.selectedIssueId = root
   attachMissionTestPreferences(pool)
 
+  // The feed socket is the link under test (POD-7768); the hub's own never opens.
   let socket: WebSocketLike
   let sockets = 0
-  const hub = new SocketHub({
-    url: 'ws://fixture.invalid',
-    makeSocket: () => {
+  const makeSocket = (url: string): WebSocketLike => {
+    const made: WebSocketLike = {
+      onopen: null,
+      onclose: null,
+      onmessage: null,
+      send: () => {},
+      close: () => made.onclose?.({ code: 1006, wasClean: false }),
+    }
+    if (new URL(url).pathname === '/feed') {
       sockets += 1
-      socket = {
-        onopen: null,
-        onclose: null,
-        onmessage: null,
-        send: () => {},
-        close: () => socket.onclose?.({ code: 1006, wasClean: false }),
-      }
-      return socket
-    },
-    feed: new FeedSink({ replica: device.replica }),
+      socket = made
+    }
+    return made
+  }
+  const hub = new SocketHub({
+    url: 'ws://fixture.invalid/client',
+    makeSocket,
+    companion: () =>
+      new FeedSocket({
+        url: 'ws://fixture.invalid/feed',
+        makeSocket,
+        sink: new FeedSink({ replica: device.replica }),
+      }),
   })
   const open = () => {
     hub.connectNow()
