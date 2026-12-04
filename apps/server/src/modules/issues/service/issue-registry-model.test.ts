@@ -156,9 +156,8 @@ describe('draft-then-install: two updates to the same issue', () => {
 
   it('no outside reader sees a write that is open, or one that failed', async () => {
     // The rollback case, with nothing to roll back. Issue reads come from the
-    // database (POD-6158), and a reader outside the save is queued behind it on
-    // the store's one connection: it is ASKED while the write is open and
-    // answered only after the rollback, with the settled row.
+    // database (POD-6158): Postgres reads the settled row beside an open write;
+    // SQLite's one connection queues the reader until the rollback.
     harness = await open()
     const { svc } = harness
     const id = (
@@ -179,7 +178,11 @@ describe('draft-then-install: two updates to the same issue', () => {
         answered = true
         return title
       })
-      await new Promise((resolve) => setTimeout(resolve, 20))
+      if (testStoreEngine() === 'pg') {
+        expect(await outside, 'a read beside the open write sees the settled row').toBe('settled')
+      } else {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
       answeredWhileOpen = answered
     }, 'after')
     harness.failNextWrite()
@@ -187,7 +190,8 @@ describe('draft-then-install: two updates to the same issue', () => {
       svc.crud.update(svc.reports.store.serverWriter, id, { title: 'never committed' }),
     ).rejects.toThrow('commit failed')
 
-    expect(answeredWhileOpen, 'the outside reader waits for the save').toBe(false)
+    if (testStoreEngine() !== 'pg')
+      expect(answeredWhileOpen, 'the outside reader waits for the save').toBe(false)
     expect(await outside, 'no reader sees the uncommitted title').toBe('settled')
     expect((await svc.reports.get(id))?.title).toBe('settled')
     expect((await svc.reports.get(id))?.revision).toBe(before?.revision)
