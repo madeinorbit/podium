@@ -1000,9 +1000,9 @@ export class SocketHub {
     }
     // Detach-then-close-then-teardown, as `forceClose` does: a real WebSocket
     // delivers `onclose` on its own schedule, and a backgrounded process may not
-    // be scheduled again for minutes. The teardown (heartbeat off, sink told it
-    // is disconnected) has to be true the moment the app is backgrounded, not
-    // whenever the platform gets round to it.
+    // be scheduled again for minutes. The teardown (heartbeat off, link reported
+    // lost) has to be true the moment the app is backgrounded, not whenever the
+    // platform gets round to it. The feed socket suspends the same way.
     this.forceClose({ cause: 'suspend' })
   }
 
