@@ -6,7 +6,7 @@
  * Both are admitted by these checks, in this order, with these refusal bodies, so a client app
  * reads the same answer from either:
  *
- * 1. the wire version offered (`v`, `vmin`): 426 `Upgrade Required`;
+ * 1. the wire version offered (`v`, `vmin`): 426 `Upgrade Required`, with the window it speaks;
  * 2. the `sync.http.v1` capability in the query: 426 `Upgrade Required: sync.http.v1`;
  * 3. the Origin (`wsOriginVerdict`): 403 `Forbidden`;
  * 4. the workspace binding (workspace-edge.ts): its refusal, or 404 `workspace_not_served`;
@@ -141,6 +141,15 @@ export const CLIENT_WIRE_SUPPORT: WireSupport = {
   min: MIN_CLIENT_WIRE_VERSION,
 }
 
+/**
+ * The body of a wire-version 426: the window this server speaks, so an operator or a log reader
+ * can see which apps it serves without a `/version` request (POD-7769). A browser socket cannot
+ * read it; the app learns of the refusal from `/version` (`features/setup/version-guard.ts`).
+ */
+export function wireWindowRefusalBody(support: WireSupport): string {
+  return `Upgrade Required: this server speaks wire ${support.min} to ${support.wire}`
+}
+
 /** Step 1: a wire version outside the window is 426; none offered passes. */
 export function wireVersionRefusal(url: URL, support: WireSupport): Response | undefined {
   const rawVersion = url.searchParams.get('v') ?? url.searchParams.get('pv')
@@ -152,7 +161,7 @@ export function wireVersionRefusal(url: URL, support: WireSupport): Response | u
   if (WireVersionOffer.safeParse(offered).success && negotiateVersion(offered, support).ok) {
     return undefined
   }
-  return new Response('Upgrade Required', { status: 426 })
+  return new Response(wireWindowRefusalBody(support), { status: 426 })
 }
 
 /** What the Origin check needs: the deployment's allow-list and who hears of a refusal. */

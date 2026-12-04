@@ -352,3 +352,24 @@ describe('HTTP bootstrap with a live socket', () => {
     expect(replica.cursor?.seq).toBe(13)
   })
 })
+
+describe('an app older than the server (POD-7769)', () => {
+  // The HTTP download carries the server's wire in `syncMeta`; a wire-5 app reading a wire-6
+  // server's stream refuses it as a version mismatch, the same answer as an HTTP 426, so the
+  // app reports "update required" instead of rendering what it cannot read.
+  it.each([
+    ['a newer', CLIENT_WIRE_VERSION + 1],
+    ['an older', CLIENT_WIRE_VERSION - 1],
+  ])('refuses a stream from %s wire as unsupported-version', async (_which, wireVersion) => {
+    const read = collect(readSyncStream(lines([{ ...meta, wireVersion }, chunk, complete])))
+    await expect(read).rejects.toMatchObject({ reason: 'unsupported-version' })
+    await expect(read).rejects.toBeInstanceOf(SyncFormatError)
+  })
+
+  it('refuses an HTTP 426 answer as unsupported-version', async () => {
+    const source = sources(() => new Response('Upgrade Required', { status: 426 }))
+    await expect(source.bootstrap.bootstrap().next()).rejects.toMatchObject({
+      reason: 'unsupported-version',
+    })
+  })
+})
