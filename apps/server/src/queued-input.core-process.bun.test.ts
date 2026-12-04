@@ -284,10 +284,20 @@ test('Postgres: the job runs in the worker process, and a lost track makes it du
         async () => forwardsOf(connected.frames, rowId).length === 2,
         'the worker-run job to forward the row again',
       )
-      const worker = await cluster.jobDiagnostics(1)
-      expect(worker.runners.some((runner) => (runner.kinds[KIND]?.runs ?? 0) > 0)).toBe(true)
+      // The nudge commits in the transaction that finishes the run, and the runner counts the
+      // run after it: the forward can arrive before the count.
+      await until(
+        async () =>
+          (await cluster.jobDiagnostics(1)).runners.some(
+            (runner) => (runner.kinds[KIND]?.runs ?? 0) > 0,
+          ),
+        'the worker to count its run of the job',
+      )
       const serving = await cluster.jobDiagnostics(0)
-      expect(serving.runners.every((runner) => (runner.kinds[KIND]?.runs ?? 0) === 0)).toBe(true)
+      expect(
+        serving.runners.every((runner) => (runner.kinds[KIND]?.runs ?? 0) === 0),
+        JSON.stringify(serving.runners.map((runner) => [runner.lane, runner.kinds[KIND]])),
+      ).toBe(true)
     } finally {
       connected.socket.terminate()
     }

@@ -206,7 +206,8 @@ describe('sessions.queued-input', () => {
     const before = Date.now()
     const withRetry = await countStatements(store, () => enqueueWithRetry(store, row('retried')))
     expect(withRetry.statements).toBe(bare.statements + 1)
-    expect(named(withRetry.byQuery, 'jobs')).toBe(1)
+    // The insert itself may schedule other kinds' jobs (the queue deadline): the retry adds one.
+    expect(named(withRetry.byQuery, 'jobs')).toBe(named(bare.byQuery, 'jobs') + 1)
     const due = (await job())?.dueAt ?? 0
     expect(due).toBeGreaterThanOrEqual(before + QUEUED_INPUT_RETRY_MS - 1_000)
     // A later row keeps the earlier due time; an id already queued schedules nothing.
