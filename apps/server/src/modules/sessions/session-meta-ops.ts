@@ -582,8 +582,11 @@ export class SessionMetaOps {
         // their senders are told, in this same write (POD-4816).
         await this.ports.failMessagesToRemovedSessions(scope, sessionIds, { endedIssueId: issueId })
         await this.ports.store.sessions.softDeleteForIssue(scope, sessionIds, issueId, deletedAt)
-        for (const sessionId of sessionIds)
+        for (const sessionId of sessionIds) {
           await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
+          // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+          await this.ports.store.messages.clearTurnHop(sessionId)
+        }
       },
       apply: (changes, ledgerCursor) => {
         for (const remove of removals) remove()

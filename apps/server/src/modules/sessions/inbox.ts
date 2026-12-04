@@ -334,6 +334,17 @@ export interface InboxQueuePort {
    *  this call deleted it. The one write a retract and `reserveDelivery` race
    *  through (POD-4776). */
   deleteUnreserved(id: string): Promise<boolean>
+  /**
+   * SETTLE THE ROW ONCE (POD-7911, design POD-7834 D4): delete it and get it back. Exactly one
+   * caller ever gets the row, in any server process; every other gets `undefined` and must do
+   * nothing. Called in the transaction that writes what the settlement writes.
+   */
+  claim(id: string): Promise<QueuedInboxMessage | undefined>
+  /**
+   * REPORTED ONCE (POD-7911, design POD-7834 D3): mark the row's failure reported. True only
+   * for the caller whose mark was written; false when it was already marked or the row is gone.
+   */
+  markFailureReported(id: string, at: number): Promise<boolean>
   /** Store a retract the daemon has not answered yet on the row (POD-4776). */
   requestRetract(id: string, at: number): Promise<void>
   /** The daemon answered the retract "too late": the row goes on as it was. */
@@ -482,7 +493,9 @@ export interface InboxAttentionPort {
     attribution: Attribution
   }): Promise<void>
   /** A queued input did not land: it failed (`unconfirmed: false`, never
-   *  typed), or nobody can say whether it arrived (`unconfirmed: true`). */
+   *  typed), or nobody can say whether it arrived (`unconfirmed: true`).
+   *  Called inside the transaction that wrote the row's mark (POD-7911): the
+   *  event row commits with the mark, and the live signal follows the commit. */
   promptFailed(input: {
     ownerUserId?: UserId
     sessionId: SessionId
@@ -507,6 +520,17 @@ export interface SessionInboxDeps {
   authorization: InboxAuthorizationPort
   attention: InboxAttentionPort
   now(): number
+  /**
+   * ONE TRANSACTION (POD-7911, design POD-7834 D1): a mark and the effect it guards (the
+   * event row of a failure) commit together, so only the caller whose mark was written acts.
+   * Nested in a caller's transaction it joins it.
+   */
+  transact<T>(fn: () => Promise<T>): Promise<T>
+  /**
+   * After the commit of the transaction open now (at once when none is): a live-only step,
+   * the broadcast to connected client apps. It may be lost; the saved rows are the record.
+   */
+  afterCommit(step: () => void | Promise<void>, label: string): void
   /**
    * The inbox's session writes take the writer of whoever asked, per call
    * (ADR 12 D9, POD-6602): a delivery's (the delivery service's own, or the
@@ -670,6 +694,25 @@ const isInitialPromptRow = (sessionId: SessionId, row: QueuedInboxMessage): bool
 const sentByAPerson = (row: QueuedInboxMessage): boolean =>
   row.inputOrigin === 'human' || row.inputOrigin === 'controller'
 
+/** What a row's owner is told about it: an event row and, after the commit, a live signal. */
+interface PromptFailure {
+  reason: string
+  /** Nobody can say whether it arrived (`true`), or it was never typed (`false`). */
+  unconfirmed: boolean
+}
+
+/**
+ * What the owner is told about a row that did not land, or nothing. By default the owner hears
+ * of it only when a person sent it: an agent sender can ask `mail status`, and the owner can do
+ * nothing about an agent's message (POD-4778).
+ */
+const promptFailure = (
+  row: QueuedInboxMessage,
+  reason: string,
+  unconfirmed: boolean,
+  tellOwner: boolean = sentByAPerson(row),
+): PromptFailure | undefined => (tellOwner ? { reason, unconfirmed } : undefined)
+
 /** The one send refusal the server owns: an archived session is retired by a
  * person. Everything about what the agent is doing — a stored `errored` phase,
  * a native view holding the controller lease — is the daemon's to answer when
@@ -685,8 +728,6 @@ export class SessionInbox {
   private sweepingQueuedInputs = false
   /** Generation fence for binds racing a shell drain. */
   private readonly drainGenerations = new Map<SessionId, number>()
-  /** One durable attention event per queued row and failure episode. */
-  private readonly reportedPromptFailures = new Set<string>()
   /** Set by {@link dispose}; read at every drain re-entry point. */
   private disposed = false
 
@@ -1677,7 +1718,6 @@ export class SessionInbox {
    *  applied, a draft holding the same text clears, the row leaves the queue. */
   private async settleDelivered(session: Session, row: QueuedInboxMessage): Promise<void> {
     const sessionId = session.sessionId
-    this.reportedPromptFailures.delete(row.id)
     if (row.sourceMessageId)
       await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
     if ((await this.deps.draftText?.(sessionId)) === row.text)
@@ -1705,68 +1745,63 @@ export class SessionInbox {
     row: QueuedInboxMessage,
     reason: string,
   ): Promise<void> {
-    if (this.reportedPromptFailures.has(row.id)) return
-    if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id)) return
-    this.reportedPromptFailures.add(row.id)
-    await this.reportUnconfirmed(sessionId, row, reason)
+    // REPORTED ONCE (POD-7911, design POD-7834 D3): the mark on the row, the ledger's
+    // `unknown` and the event row commit together. A repeat in this or any other process, or
+    // after a restart, finds the mark set, and a row settled meanwhile (its answer came after
+    // all) is gone: either way nothing is reported. The ledger's move joins this transaction
+    // (a nested scope of it), so a rollback takes all three.
+    await this.deps.transact(async () => {
+      if (!(await this.deps.queue.markFailureReported(row.id, this.deps.now()))) return
+      await this.noteUnconfirmed(sessionId, row, reason)
+      await this.writePromptFailure(sessionId, row, promptFailure(row, reason, true))
+    })
   }
 
-  /** The ledger learns a row's fate is unknown — never a draft — and the owner
-   *  does when a person sent it: an agent sender can ask `mail status`, and
-   *  the owner can do nothing about an agent's message (POD-4778). */
-  private async reportUnconfirmed(
+  /** The ledger learns a row's fate is unknown — never a draft. A guarded move. */
+  private async noteUnconfirmed(
     sessionId: SessionId,
     row: QueuedInboxMessage,
     reason: string,
   ): Promise<void> {
-    if (row.sourceMessageId) {
-      await this.deps.authorization.unconfirmed?.({
-        sessionId,
-        sourceMessageId: row.sourceMessageId,
-        reason,
-      })
-    }
-    if (!sentByAPerson(row)) return
+    if (!row.sourceMessageId) return
+    await this.deps.authorization.unconfirmed?.({
+      sessionId,
+      sourceMessageId: row.sourceMessageId,
+      reason,
+    })
+  }
+
+  /**
+   * The failure's event row, in the caller's transaction and only after its mark was written;
+   * its live signal follows the commit. The owner is read here, by the winner only.
+   */
+  private async writePromptFailure(
+    sessionId: SessionId,
+    row: QueuedInboxMessage,
+    failure: PromptFailure | undefined,
+  ): Promise<void> {
+    if (!failure) return
     const ownerUserId = await this.deps.ownerOf(sessionId)
     await this.deps.attention.promptFailed({
       ...(ownerUserId ? { ownerUserId } : {}),
       sessionId,
       text: row.text,
-      reason,
+      reason: failure.reason,
       initialPrompt: isInitialPromptRow(sessionId, row),
-      unconfirmed: true,
+      unconfirmed: failure.unconfirmed,
     })
   }
 
-  private readonly settlingDeliveries = new Map<string, Promise<void>>()
 
   /**
-   * Durable row ids this inbox already settled (any outcome). A daemon
-   * replays a finished row's outcome on duplicate custody (POD-4687), so a
-   * second report for a settled row must not re-fire the ports — and, now
-   * that reports without a queue row settle the ledger row they name
-   * (POD-4794), must not be mistaken for a direct send either. Stale ids can
-   * only collide with a live direct send by guessing its UUID; the ledger
-   * guards downstream make even that a no-op rather than a loss. Grows one
-   * short string per settled row, like `reportedPromptFailures` below.
+   * Already ownership/generation-fenced by the runtime event gate. Repeat-safe by row id: a
+   * daemon replays a finished row's outcome on duplicate custody (POD-4687), and two reports
+   * for one row may meet in two server processes. The row's claim orders them (POD-7911,
+   * design POD-7834 D4): one settles, every other finds no row and goes to the no-row branch,
+   * whose every write is a guarded move on the message row.
    */
-  private readonly settledQueueRowIds = new Set<string>()
-
-  /** Already ownership/generation-fenced by the runtime event gate. Repeat-safe by row id. */
   async deliveryOutcome(sessionId: SessionId, event: DeliveryOutcomeEvent): Promise<void> {
-    const key = `${sessionId}:${event.rowId}`
-    const pending = this.settlingDeliveries.get(key)
-    if (pending) {
-      await pending
-    } else {
-      const settlement = this.settleDeliveryOutcome(sessionId, event)
-      this.settlingDeliveries.set(key, settlement)
-      try {
-        await settlement
-      } finally {
-        this.settlingDeliveries.delete(key)
-      }
-    }
+    await this.settleDeliveryOutcome(sessionId, event)
     // THE ENTRY IS NAMED BY ID, AFTER THE ROW SETTLES (POD-4774). A message's
     // row id IS its message id, so this reaches the message whether the row
     // settled on this outcome, on an earlier one (the entry was learned after
@@ -1820,19 +1855,16 @@ export class SessionInbox {
       // history recorded it after all. A row id IS its message id, so the
       // ledger takes it by id — and moves only a message still `unknown` for
       // this session: a replay of a settled row, a direct send's naming and a
-      // message that failed as never typed all find nothing to move. It runs
-      // ahead of the settled-row guard below, since an unconfirmed row is one
-      // this inbox already settled.
+      // message that failed as never typed all find nothing to move.
       if (event.outcome === 'delivered') {
         await this.deps.authorization.provenLate?.({ messageId: event.rowId, sessionId })
         return
       }
       if (event.outcome === 'failed' && isNotInConversationCause(event.cause)) {
         // A LATE "NO" (POD-4887): the same message, now proven not in the
-        // agent's conversation by the program's own evidence. Ahead of the
-        // settled-row guard for the same reason as the late proof; a direct
-        // send's proven "no" lands here too, and the ledger fails it from any
-        // open status with the cause, safe to resend.
+        // agent's conversation by the program's own evidence. A direct send's
+        // proven "no" lands here too, and the ledger fails it from any open
+        // status with the cause, safe to resend.
         await this.deps.authorization.disprovenLate?.({
           messageId: event.rowId,
           sessionId,
@@ -1841,13 +1873,13 @@ export class SessionInbox {
         })
         return
       }
-      // A replayed report for a durable row settled above is neither a live
-      // row nor a direct send: acknowledge it without re-firing anything.
-      if (this.settledQueueRowIds.has(event.rowId)) return
       // No durable queue row behind this turn id: a DIRECT send the daemon
-      // held or typed itself, reported under the ledger message id (POD-4794).
-      // Dropping the report here stranded the ledger row queued forever while
-      // the session read idle — so settle the ledger row it names instead.
+      // held or typed itself, reported under the ledger message id (POD-4794),
+      // or a report for a row already settled here or in another process. Both
+      // settle the ledger row it names, and every such write is a guarded move:
+      // a repeat of a report that settled the row changes nothing, and a later,
+      // different report (a proven `failed` after `unconfirmed`) is honoured as
+      // it would be after a restart (POD-7911).
       await this.settleDirectDeliveryOutcome(sessionId, event)
       return
     }
@@ -1864,8 +1896,18 @@ export class SessionInbox {
       }
       return
     }
+    // SETTLED ONCE (POD-7911, design POD-7834 D4). First the steps that are
+    // safe to repeat: the message row's move is guarded, the draft write
+    // changes a draft only when it holds nothing of this row. Then ONE
+    // transaction claims the row (deletes it and gets it back) and writes the
+    // failure's event row; whoever got the row acts, a repeat in this or any
+    // other process finds nothing to claim and stops.
+    let failure: PromptFailure | undefined
     if (event.outcome === 'delivered') {
-      await this.settleDelivered(session, row)
+      if (row.sourceMessageId)
+        await this.deps.authorization.applied({ sessionId, sourceMessageId: row.sourceMessageId })
+      if ((await this.deps.draftText?.(sessionId)) === row.text)
+        await this.deps.setSessionDraft?.({ sessionId, text: '' })
     } else if (event.outcome === 'dropped') {
       await this.deps.authorization.interrupted?.({
         sessionId,
@@ -1880,11 +1922,9 @@ export class SessionInbox {
       // failure below.
       // A cause this server does not know is read the same way: it cannot tell
       // whether it proves a "no", and it never guesses one (POD-4887).
-      await this.reportUnconfirmed(
-        sessionId,
-        row,
-        event.reason ?? "the agent's machine could not confirm delivery",
-      )
+      const reason = event.reason ?? "the agent's machine could not confirm delivery"
+      await this.noteUnconfirmed(sessionId, row, reason)
+      failure = promptFailure(row, reason, true)
     } else {
       // The daemon says it was never typed: a real failure, told once — to
       // the sender by the ledger, and to the session's owner only when a person
@@ -1900,12 +1940,7 @@ export class SessionInbox {
           : isNotInConversationCause(event.cause)
             ? event.cause
             : 'delivery-failed'
-      if (sentByAPerson(row)) {
-        const draft = await this.deps.draftText?.(sessionId)
-        if (draft === undefined || draft === '' || draft === row.text) {
-          await this.deps.setSessionDraft?.({ sessionId, text: row.text })
-        }
-      }
+      if (sentByAPerson(row)) await this.restoreDraft(sessionId, row)
       await this.deps.authorization.rejected({
         queueId: row.id,
         sourceMessageId: row.sourceMessageId,
@@ -1913,25 +1948,30 @@ export class SessionInbox {
         reason,
         cause,
       })
-      if (sentByAPerson(row) || cause === 'never-live') {
-        const ownerUserId = await this.deps.ownerOf(sessionId)
-        await this.deps.attention.promptFailed({
-          ...(ownerUserId ? { ownerUserId } : {}),
-          sessionId,
-          text: row.text,
-          reason,
-          initialPrompt: isInitialPromptRow(sessionId, row),
-          unconfirmed: false,
-        })
-      }
+      failure = promptFailure(row, reason, false, sentByAPerson(row) || cause === 'never-live')
     }
-    if (event.outcome !== 'delivered') {
-      await this.deps.queue.delete(row.id)
-      this.forwardedRows.get(sessionId)?.ids.delete(row.id)
-    }
-    this.settledQueueRowIds.add(row.id)
-    this.deps.broadcast()
+    const settled = await this.deps.transact(async () => {
+      if (!(await this.deps.queue.claim(row.id))) return false
+      await this.writePromptFailure(sessionId, row, failure)
+      this.deps.afterCommit(() => this.deps.broadcast(), 'inbox settlement broadcast')
+      return true
+    })
+    // What this process handed over: forgotten whoever settled the row.
+    this.forwardedRows.get(sessionId)?.ids.delete(row.id)
+    if (!settled) return
     if ((await this.deps.queue.count(sessionId)) > 0) await this.drain(sessionId)
+  }
+
+  /**
+   * A person's text goes back to an empty composer. Written only when the
+   * draft is empty: a draft that already holds the text needs no write, so a
+   * repeated report writes nothing.
+   */
+  private async restoreDraft(sessionId: SessionId, row: QueuedInboxMessage): Promise<void> {
+    const draft = await this.deps.draftText?.(sessionId)
+    if (draft === undefined || draft === '') {
+      await this.deps.setSessionDraft?.({ sessionId, text: row.text })
+    }
   }
 
   /**
@@ -2086,22 +2126,17 @@ export class SessionInbox {
     head: QueuedInboxMessage,
     reason: string,
   ): Promise<void> {
-    if (this.reportedPromptFailures.has(head.id)) return
-    if (!(await this.deps.queue.list(session.sessionId)).some((row) => row.id === head.id)) return
-    this.reportedPromptFailures.add(head.id)
-    const draft = await this.deps.draftText?.(session.sessionId)
-    if (sentByAPerson(head) && (draft === undefined || draft === '' || draft === head.text)) {
-      await this.deps.setSessionDraft?.({ sessionId: session.sessionId, text: head.text })
-    }
-    const ownerUserId = await this.deps.ownerOf(session.sessionId)
-    await this.deps.attention.promptFailed({
-      ...(ownerUserId ? { ownerUserId } : {}),
-      sessionId: session.sessionId,
-      text: head.text,
-      reason,
-      initialPrompt: isInitialPromptRow(session.sessionId, head),
-      unconfirmed: false,
+    const sessionId = session.sessionId
+    // REPORTED ONCE (POD-7911, design POD-7834 D3): the mark and the event row
+    // commit together; every later pass over the same held row finds the mark.
+    const reported = await this.deps.transact(async () => {
+      if (!(await this.deps.queue.markFailureReported(head.id, this.deps.now()))) return false
+      await this.writePromptFailure(sessionId, head, promptFailure(head, reason, false, true))
+      return true
     })
+    // The person's text back in an empty composer, by the reporter only and after
+    // its commit: a later pass must not refill a composer the person emptied.
+    if (reported && sentByAPerson(head)) await this.restoreDraft(sessionId, head)
   }
 
   /**

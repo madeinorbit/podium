@@ -227,6 +227,7 @@ function harness(
     },
   } as unknown as Session
   const getSession = vi.fn((id: SessionId) => (id === SID ? session : undefined))
+  const failureReported = new Set<string>()
   const listQueue = vi.fn(async (id: SessionId) =>
     rows.filter((row) => row.sessionId === id).sort((a, b) => a.queuedAt - b.queuedAt),
   )
@@ -255,6 +256,16 @@ function harness(
         const index = rows.findIndex((row) => row.id === id && row.deliveryOwner !== 'daemon')
         if (index < 0) return false
         rows.splice(index, 1)
+        return true
+      },
+      // The saved marks (POD-7911): in memory here, one winner per row as in the store.
+      claim: async (id: string) => {
+        const index = rows.findIndex((row) => row.id === id)
+        return index < 0 ? undefined : rows.splice(index, 1)[0]
+      },
+      markFailureReported: async (id: string) => {
+        if (!rows.some((row) => row.id === id) || failureReported.has(id)) return false
+        failureReported.add(id)
         return true
       },
       requestRetract: async (id: string, at: number) => {
@@ -302,6 +313,10 @@ function harness(
       promptFailed,
     },
     now: () => Date.now(),
+    transact: async <T>(fn: () => Promise<T>): Promise<T> => await fn(),
+    afterCommit: (step: () => void | Promise<void>) => {
+      void step()
+    },
     persist,
     draft: (session) => ({ ...session }) as never,
     persistDraft,

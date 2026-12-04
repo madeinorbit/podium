@@ -171,6 +171,8 @@ export class SessionKill {
           'standalone',
         )
         await this.ports.store.sync.deleteQueuedMessagesForSession(input.sessionId)
+        // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+        await this.ports.store.messages.clearTurnHop(input.sessionId)
       },
       // THE LIVE TEARDOWN WAITS FOR THE OUTERMOST COMMIT [POD-3366], which is
       // what the paragraph above always meant. "Durable tombstone FIRST, live
@@ -236,6 +238,8 @@ export class SessionKill {
           'standalone',
         )
         await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
+        // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+        await this.ports.store.messages.clearTurnHop(sessionId)
       },
       apply: (_result, changes) => {
         removeRuntime()

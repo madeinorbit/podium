@@ -31,7 +31,7 @@ import { ClientRegistry } from '../../gateway/client-registry'
 import { harnessDisplayName, harnessInterrupt } from '../../harness-manifest'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
-import { applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
 import { HeadlessService } from '../superagent/headless'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
@@ -44,6 +44,7 @@ import {
   chatUploadStageAnswer,
   inboxActorColumns,
   inboxActorFromColumns,
+  type QueuedInboxMessage,
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
@@ -80,6 +81,31 @@ function storedQueueAttachments(json: string | null): {
   } catch {}
   log.error('queued row file refs do not decode; typing its text only')
   return {}
+}
+
+/** A stored queued row, as the inbox reads it: from the session's list and from its claim. */
+function inboxRowOf(row: QueuedMessageRow): QueuedInboxMessage {
+  return {
+    id: row.id,
+    text: row.text,
+    queuedAt: row.queuedAt,
+    attempts: row.attempts,
+    deliveryOwner: row.deliveryOwner,
+    inputOrigin: row.inputOrigin,
+    principal: {
+      kind: row.principalKind,
+      principalRef: row.principalRef,
+      delegation: row.delegationRef ? asDelegationRef(row.delegationRef) : null,
+      attribution: {
+        actor: inboxActorFromColumns(row.actorKind, row.actorId),
+        onBehalfOf: row.onBehalfOf ? asUserId(row.onBehalfOf) : null,
+      },
+    },
+    sourceMessageId: row.sourceMessageId,
+    delivery: row.delivery,
+    ...storedQueueAttachments(row.attachmentsJson),
+    ...(row.retractRequestedAt != null ? { retractRequestedAt: row.retractRequestedAt } : {}),
+  }
 }
 
 import { freeAfterSessionGone } from '../issues/worktree-free-command'
@@ -598,31 +624,17 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         (await store.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0,
       list: async (sessionId) => {
         const rows: Promise<QueuedMessageRow[]> = store.sync.listQueuedMessages(sessionId)
-        return (await rows).map((row: QueuedMessageRow) => ({
-          id: row.id,
-          text: row.text,
-          queuedAt: row.queuedAt,
-          attempts: row.attempts,
-          deliveryOwner: row.deliveryOwner,
-          inputOrigin: row.inputOrigin,
-          principal: {
-            kind: row.principalKind,
-            principalRef: row.principalRef,
-            delegation: row.delegationRef ? asDelegationRef(row.delegationRef) : null,
-            attribution: {
-              actor: inboxActorFromColumns(row.actorKind, row.actorId),
-              onBehalfOf: row.onBehalfOf ? asUserId(row.onBehalfOf) : null,
-            },
-          },
-          sourceMessageId: row.sourceMessageId,
-          delivery: row.delivery,
-          ...storedQueueAttachments(row.attachmentsJson),
-          ...(row.retractRequestedAt != null ? { retractRequestedAt: row.retractRequestedAt } : {}),
-        }))
+        return (await rows).map(inboxRowOf)
       },
       reserveDelivery: (id) => store.sync.reserveQueuedDelivery(id),
       releaseDelivery: (id, attempts) => store.sync.releaseQueuedDelivery(id, attempts),
       delete: (id) => store.sync.deleteQueuedMessage(id),
+      // The saved marks of POD-7911 (design POD-7834 D3, D4): each one guarded statement.
+      claim: async (id) => {
+        const row: QueuedMessageRow | undefined = await store.sync.claimQueuedMessage(id)
+        return row === undefined ? undefined : inboxRowOf(row)
+      },
+      markFailureReported: (id, at) => store.sync.markQueuedFailureReported(id, at),
       deleteUnreserved: (id) => store.sync.deleteUnreservedQueuedMessage(id),
       requestRetract: (id, at) => store.sync.requestQueuedRetract(id, at),
       clearRetract: (id) => store.sync.clearQueuedRetract(id),
@@ -776,9 +788,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         const body = unconfirmed
           ? `${reason}. It may still reach the agent; check the session before sending anything again.`
           : `${reason}. It was never typed into the agent.`
-        // Persist first. The bus attention event is intentionally only a live
-        // notification; the event and queue are the recovery record even when
-        // there is no owner or no connected client.
+        // Persist first, in the inbox's transaction with the row's mark (POD-7911).
+        // The bus attention event is intentionally only a live notification, sent
+        // after that commit and lost with the process; the event and queue are the
+        // recovery record even when there is no owner or no connected client.
         await store.events.appendEvent({
           ts: new Date(bag.now()).toISOString(),
           kind: initialPrompt ? 'session.initial_prompt_failed' : 'session.input_unconfirmed',
@@ -792,11 +805,17 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
           },
         })
         if (ownerUserId) {
-          bag.bus.emit('attention.raised', { sessionId, ownerUserId, title, body })
+          afterCommit(
+            () => bag.bus.emit('attention.raised', { sessionId, ownerUserId, title, body }),
+            'inbox attention raised',
+          )
         }
       },
     },
     now: () => bag.now(),
+    // ONE TRANSACTION and AFTER ITS COMMIT (POD-7911): the inbox's marks and their effects.
+    transact: (fn) => store.transact(fn),
+    afterCommit: (step, label) => afterCommit(step, label),
     // The writer of whoever asked, per call (POD-6602).
     persist: (writer, session) => life.repository.persist(writer, session),
     draft: (session) => life.repository.draft(session),

@@ -28,6 +28,8 @@ describe('SessionInbox.sweepQueuedInputs single-flight (POD-3258)', () => {
         count: async () => 0,
         delete: async () => {},
         deleteUnreserved: async () => false,
+        claim: async () => undefined,
+        markFailureReported: async () => false,
         requestRetract: async () => {},
         clearRetract: async () => {},
         sessionsWithPending: async () => {
@@ -51,6 +53,10 @@ describe('SessionInbox.sweepQueuedInputs single-flight (POD-3258)', () => {
         promptFailed: vi.fn(),
       },
       now: () => Date.now(),
+      transact: async (fn) => await fn(),
+      afterCommit: (step) => {
+        void step()
+      },
       persist: vi.fn(async () => {}),
       draft: (session) => ({ ...session }) as never,
       persistDraft: vi.fn(async () => {}),

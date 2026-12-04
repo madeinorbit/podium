@@ -57,6 +57,7 @@ type StageAnswer = { ref: StagedAttachmentRef } | { retry: string } | { fail: st
 
 function harness(stage: (attachment: RuntimeAttachmentRef) => StageAnswer) {
   const rows: Array<QueuedInboxMessage & { sessionId: SessionId }> = []
+  const failureReported = new Set<string>()
   const delivered: Array<{
     turnId: string
     attachments?: readonly StagedAttachmentRef[]
@@ -99,6 +100,16 @@ function harness(stage: (attachment: RuntimeAttachmentRef) => StageAnswer) {
         if (index >= 0) rows.splice(index, 1)
       },
       deleteUnreserved: async () => false,
+      // The saved marks (POD-7911): in memory here, one winner per row as in the store.
+      claim: async (id: string) => {
+        const index = rows.findIndex((row) => row.id === id)
+        return index < 0 ? undefined : rows.splice(index, 1)[0]
+      },
+      markFailureReported: async (id: string) => {
+        if (!rows.some((row) => row.id === id) || failureReported.has(id)) return false
+        failureReported.add(id)
+        return true
+      },
       requestRetract: async () => {},
       clearRetract: async () => {},
     },
@@ -112,6 +123,10 @@ function harness(stage: (attachment: RuntimeAttachmentRef) => StageAnswer) {
     },
     attention: { stateChanged: vi.fn(), answered: vi.fn(), promptFailed: vi.fn(async () => {}) },
     now: () => Date.now(),
+    transact: async <T>(fn: () => Promise<T>): Promise<T> => await fn(),
+    afterCommit: (step: () => void | Promise<void>) => {
+      void step()
+    },
     persist: vi.fn(async () => {}),
     write: vi.fn(async (target: Session, mutate: (draft: never) => void) => {
       mutate(target as never)

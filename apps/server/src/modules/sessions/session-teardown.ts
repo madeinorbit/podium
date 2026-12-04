@@ -146,6 +146,8 @@ export class SessionTeardown {
       })
     }
     await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
+    // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+    await this.ports.store.messages.clearTurnHop(sessionId)
   }
 
   /**

@@ -1209,7 +1209,11 @@ export class SessionRepository {
     const queueOwners = await this.store.sessions.getSessions(queuedFor)
     for (const sessionId of queuedFor) {
       const owner = queueOwners.get(sessionId)
-      if (!owner || owner.deletedAt) await this.store.sync.deleteQueuedMessagesForSession(sessionId)
+      if (!owner || owner.deletedAt) {
+        await this.store.sync.deleteQueuedMessagesForSession(sessionId)
+        // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+        await this.store.messages.clearTurnHop(sessionId)
+      }
     }
     // The mutation receipts are pruned by the janitor, in batches, while the
     // server runs (POD-7035), not here: one unbatched delete at boot never ran
