@@ -36,8 +36,8 @@ import {
   TELEGRAM_POLL_HOLD_MS,
   TELEGRAM_UPDATE_MAX_AGE_MS,
 } from './modules/messaging/telegram-jobs'
-import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import { noticePushReaction } from './modules/notices/reactions'
+import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import { telegramBotId } from './store/telegram-poll'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
@@ -261,7 +261,9 @@ test.each([
   }
 }, 180_000)
 
-test.each([0, 1])('notice push: committed on process %s, survives ingress death and sends only on the Postgres worker', async (via) => {
+test.each([
+  0, 1,
+])('notice push: committed on process %s, survives ingress death and sends only on the Postgres worker', async (via) => {
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
     roles: { 0: 'api,machine', 1: 'api,machine', 2: 'worker' },
@@ -273,38 +275,58 @@ test.each([0, 1])('notice push: committed on process %s, survives ingress death 
     },
   })
   try {
-    const owner = asUserId(await cluster.attentionPush(0, { action: 'configure' }) as string)
+    const owner = asUserId((await cluster.attentionPush(0, { action: 'configure' })) as string)
     await cluster.stop(2)
     const key = `notice-${randomUUID()}`
-    const notice = await cluster.attentionPush(via, { action: 'notice', key }) as { id: string }
+    const notice = (await cluster.attentionPush(via, { action: 'notice', key })) as { id: string }
     expect(await cluster.attentionPush(via, { action: 'notice', key })).toEqual(notice)
     const jobKey = noticeRowId(owner, notice.id)
     const jobKind = noticePushReaction.jobKind.kind
-    expect(await cluster.jobRow(1 - via, jobKind, jobKey)).toMatchObject({ lane: 'worker', revision: 1 })
+    expect(await cluster.jobRow(1 - via, jobKind, jobKey)).toMatchObject({
+      lane: 'worker',
+      revision: 1,
+    })
     expect(await cluster.attentionPush(1 - via, { action: 'pushes' })).toEqual([])
 
     // The emitter is gone before a worker can take the row; a second edge observes delivery.
     await cluster.stop(via)
     await cluster.start(2)
     await until('the durable notice reached the worker', async () => {
-      const sent = await cluster.attentionPush(1 - via, { action: 'pushes' }) as CoreAttentionPush[]
+      const sent = (await cluster.attentionPush(1 - via, {
+        action: 'pushes',
+      })) as CoreAttentionPush[]
       return sent.length === 1 && sent
     })
-    await until('the notice push job finished', async () =>
-      (await cluster.jobRow(1 - via, jobKind, jobKey)) == null,
+    await until(
+      'the notice push job finished',
+      async () => (await cluster.jobRow(1 - via, jobKind, jobKey)) == null,
     )
-    const sent = await cluster.attentionPush(1 - via, { action: 'pushes' }) as CoreAttentionPush[]
-    expect(sent).toEqual([expect.objectContaining({
-      pid: cluster.route(2).pid, topic: 'attention-test-topic', title: `notice ${key}`,
-    })])
-    expect(await cluster.attentionPush(1 - via, { action: 'notice', key: 'rolled-back', rollback: true })).toBeNull()
+    const sent = (await cluster.attentionPush(1 - via, { action: 'pushes' })) as CoreAttentionPush[]
+    expect(sent).toEqual([
+      expect.objectContaining({
+        pid: cluster.route(2).pid,
+        topic: 'attention-test-topic',
+        title: `notice ${key}`,
+      }),
+    ])
+    expect(
+      await cluster.attentionPush(1 - via, {
+        action: 'notice',
+        key: 'rolled-back',
+        rollback: true,
+      }),
+    ).toBeNull()
     await cluster.start(via)
     expect(await cluster.attentionPush(via, { action: 'notice', key })).toEqual(notice)
     await delay(250)
     expect(await cluster.attentionPush(1 - via, { action: 'pushes' })).toHaveLength(1)
     expect(await cluster.jobRow(via, jobKind, jobKey)).toBeNull()
     for (const index of [0, 1]) {
-      expect((await cluster.jobDiagnostics(index)).runners.every((runner) => runner.lane === 'machine-link')).toBe(true)
+      expect(
+        (await cluster.jobDiagnostics(index)).runners.every(
+          (runner) => runner.lane === 'machine-link',
+        ),
+      ).toBe(true)
     }
   } finally {
     await cluster.close()

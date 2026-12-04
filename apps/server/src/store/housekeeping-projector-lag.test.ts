@@ -53,9 +53,13 @@ async function fixture() {
   const s = await openTestStore(':memory:')
   store = s
   // The actual worker composition, with no relay or machine-housekeeping adapter.
-  stores = recordWritingStores({ workspace: async () => s }, {
-    now: Date.now, effectExecutors: effectPublication([]),
-  })
+  stores = recordWritingStores(
+    { workspace: async () => s },
+    {
+      now: Date.now,
+      effectExecutors: effectPublication([]),
+    },
+  )
   await stores.store(s.workspaceId)
   await s.events.saveRuntimeEventProjectionCursor(BOARD, 5_502_587, CURSOR_AT)
   let now = T0
@@ -109,8 +113,9 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     expect(notices[0]).toMatchObject({ subjectId: BOARD, dedupeKey: projectorLagNoticeKey(BOARD) })
     expect(notices[0]?.body).toContain('has waited 3 days')
     expect(notices[0]?.body).toContain('more than 10,000 events wait')
-    expect(await f.s.database.jobs.ofKind(f.s.workspaceId, noticePushReaction.jobKind.kind))
-      .toMatchObject([{ lane: 'worker', key: expect.any(String) }])
+    expect(
+      await f.s.database.jobs.ofKind(f.s.workspaceId, noticePushReaction.jobKind.kind),
+    ).toMatchObject([{ lane: 'worker', key: expect.any(String) }])
     f.advance()
     await f.run()
     expect(f.emit).toHaveBeenCalledTimes(1)
@@ -157,7 +162,9 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     expect((await f.run())?.error).toContain('notice write aborted')
     expect(await f.payload()).toEqual(before)
     expect(await f.s.notices.allOpen()).toEqual([])
-    expect(await f.s.database.jobs.ofKind(f.s.workspaceId, noticePushReaction.jobKind.kind)).toEqual([])
+    expect(
+      await f.s.database.jobs.ofKind(f.s.workspaceId, noticePushReaction.jobKind.kind),
+    ).toEqual([])
     expect((await f.run())?.error).toBeUndefined()
     expect(
       (await f.s.notices.allOpen()).filter((n) => n.kind === 'projector-lagging'),
@@ -169,15 +176,25 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     await f.run()
     const previous = (await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, ''))!
     await f.s.database.jobs.schedule({
-      workspace: f.s.workspaceId, kind: PROJECTOR_LAG_JOB.kind, key: '', lane: 'machine-link',
-      dueAt: previous.dueAt!, payloadJson: previous.payloadJson,
+      workspace: f.s.workspaceId,
+      kind: PROJECTOR_LAG_JOB.kind,
+      key: '',
+      lane: 'machine-link',
+      dueAt: previous.dueAt!,
+      payloadJson: previous.payloadJson,
     })
     await seedHousekeepingJobs(f.s.database, f.s.workspaceId)
     const moved = await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, '')
-    expect(moved).toMatchObject({ lane: 'worker', dueAt: previous.dueAt, payloadJson: previous.payloadJson })
+    expect(moved).toMatchObject({
+      lane: 'worker',
+      dueAt: previous.dueAt,
+      payloadJson: previous.payloadJson,
+    })
     const revision = moved!.revision
     await seedHousekeepingJobs(f.s.database, f.s.workspaceId)
-    expect((await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, ''))?.revision).toBe(revision)
+    expect(
+      (await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, ''))?.revision,
+    ).toBe(revision)
     f.advance()
     expect((await f.run())?.error).toBeUndefined()
     expect(f.emit).toHaveBeenCalledOnce()

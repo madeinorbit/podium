@@ -47,10 +47,18 @@ export function coreTestAttentionPush(registry: SessionRegistry) {
     if (!member) throw new Error('the attention fixture needs its administrator')
     const owner = asUserId(member.id)
     if (op.action === 'notice') {
-      const emit = async () => await asSystemWrite(async () => await registry.modules.notices.emitNotice({
-        recipientUserId: owner, kind: 'mention', subject: { kind: 'server', id: 'notice-test' },
-        title: `notice ${op.key}`, body: 'durable notice body', dedupeKey: op.key,
-      }))
+      const emit = async () =>
+        await asSystemWrite(
+          async () =>
+            await registry.modules.notices.emitNotice({
+              recipientUserId: owner,
+              kind: 'mention',
+              subject: { kind: 'server', id: 'notice-test' },
+              title: `notice ${op.key}`,
+              body: 'durable notice body',
+              dedupeKey: op.key,
+            }),
+        )
       if (op.rollback) {
         try {
           await store.transact(async () => {
@@ -61,7 +69,11 @@ export function coreTestAttentionPush(registry: SessionRegistry) {
           if (!(error instanceof Error) || error.message !== 'test notice rollback') throw error
         }
       } else await emit()
-      return (await store.notices.listOpen(owner, { limit: 50 })).find((row) => row.dedupeKey === op.key) ?? null
+      return (
+        (await store.notices.listOpen(owner, { limit: 50 })).find(
+          (row) => row.dedupeKey === op.key,
+        ) ?? null
+      )
     }
     if (op.action === 'configure') {
       const settings = await store.settings.getSettingsFor(owner)
