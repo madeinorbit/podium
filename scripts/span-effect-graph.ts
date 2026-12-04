@@ -1402,10 +1402,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- OBSERVABLE: rule 19 moves these ------------------------------------ */
-  'apps/server/src/store/events.ts#EventAppendListener.EventAppendListener': {
-    kind: 'observable',
-    why: 'The post-commit event observer can notify external consumers; it is separate from the transactional EventFeedCapture and must remain deferred.',
-  },
   'apps/server/src/modules/issues/service/types.ts#IssueDeps.onIssueCreated': {
     kind: 'observable',
     why: "its own doc: 'for a composition root that publishes it'",
