@@ -13,7 +13,9 @@ import type {
   MachineCommandMessage,
   SessionRunCommandBody,
 } from '@podium/protocol/daemon'
+import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { type McpCaller, registerMcpRoute } from '../../mcp-route'
 import { reportToServer } from '../../test-support/machine-reports'
 import { completeRun, nextRunCommand } from '../../test-support/session-run'
 import { disposeOracles, makeOracle, type Oracle } from './oracle-support'
@@ -22,6 +24,7 @@ import type { SessionToolMountContext } from './tool-mounts'
 afterEach(() => disposeOracles())
 
 const RESUME = { kind: 'claude-session', value: 'native-1' } as const
+const SERVER_TOKEN = 'server-wide-token'
 
 /** A test provider mounting a fake MCP server, sending the session tool token. */
 function registerTestProvider(o: Oracle) {
@@ -30,7 +33,10 @@ function registerTestProvider(o: Oracle) {
     seen.push(context)
     return {
       url: 'http://127.0.0.1:4100/mcp',
-      headers: { 'x-podium-mcp-session': await context.sessionToolToken() },
+      headers: {
+        'x-podium-mcp-token': SERVER_TOKEN,
+        'x-podium-mcp-session': await context.sessionToolToken(),
+      },
     }
   })
   o.reg.modules.sessionToolMounts.register({
@@ -98,7 +104,7 @@ describe('tool mounts at a session start', () => {
       {
         name: 'test-tools',
         url: 'http://127.0.0.1:4100/mcp',
-        headers: { 'x-podium-mcp-session': expect.any(String) },
+        headers: { 'x-podium-mcp-token': SERVER_TOKEN, 'x-podium-mcp-session': expect.any(String) },
       },
     ])
     const token = run.material.toolMounts?.[0]?.headers['x-podium-mcp-session'] ?? ''
@@ -112,6 +118,49 @@ describe('tool mounts at a session start', () => {
     await expectNoMountIn(o, command, token)
     // No frame other than the start material carries it.
     expect(spawnOf(o.daemon, sessionId)).toBeUndefined()
+  })
+
+  it('a fake MCP server driven by the mount as the agent gets it knows the calling session', async () => {
+    const o = await makeOracle({ runSessionRuns: false })
+    registerTestProvider(o)
+    const { sessionId, run } = await firstStart(o)
+    const [mounted] = run.material.toolMounts ?? []
+    if (!mounted) throw new Error('no mount')
+    // The fake server: the server's own `/mcp` route over this server's tokens, one fake tool.
+    const callers: McpCaller[] = []
+    const app = new Hono()
+    registerMcpRoute(
+      app,
+      {
+        mcpToolSpecs: () => [
+          { name: 'echo', description: 'echo', inputSchema: { type: 'object' } },
+        ],
+        callMcpTool: async (name, _args, caller) => {
+          callers.push(caller)
+          return name
+        },
+      },
+      SERVER_TOKEN,
+      { resolveSession: (token) => o.reg.modules.sessionToolTokens.sessionOf(token) },
+    )
+    // The agent calls the mount's URL with the mount's headers, nothing else.
+    const call = (headers: Record<string, string>) =>
+      app.request(new URL(mounted.url).pathname, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'echo', arguments: {} },
+        }),
+      })
+    expect((await call(mounted.headers)).status).toBe(200)
+    expect(callers).toEqual([{ sessionId }])
+    // Without the session header, the same call is refused.
+    const { 'x-podium-mcp-session': _session, ...bare } = mounted.headers
+    expect((await call(bare)).status).toBe(401)
+    expect(callers).toHaveLength(1)
   })
 
   it('a resume resolves the providers again: a fresh mount in the start material, none in the command', async () => {
@@ -134,7 +183,7 @@ describe('tool mounts at a session start', () => {
       {
         name: 'test-tools',
         url: 'http://127.0.0.1:4100/mcp',
-        headers: { 'x-podium-mcp-session': firstToken },
+        headers: { 'x-podium-mcp-token': SERVER_TOKEN, 'x-podium-mcp-session': firstToken },
       },
     ])
     await expectNoMountIn(o, command, firstToken)
