@@ -6,6 +6,7 @@ import { afterCommit, openSpanFrame, postCommit } from '../../store/executor/exe
 import type { CommitRegistration } from '../../store/executor/post-commit'
 import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
+import { PROJECTOR_LAG_JOB } from './projector-lag'
 
 export const HOUSEKEEPING_INTERVAL_MS = 60 * 60_000
 export const HOUSEKEEPING_NAMES = [
@@ -21,8 +22,10 @@ export const HOUSEKEEPING_NAMES = [
   'automation-fires',
   'steward-poll',
   'connect-scans',
+  'projector-lag',
 ] as const
 export type HousekeepingName = (typeof HOUSEKEEPING_NAMES)[number]
+export type NoPayloadHousekeepingName = Exclude<HousekeepingName, 'projector-lag'>
 
 interface ScheduledReason {
   readonly at: number
@@ -40,9 +43,14 @@ export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new M
   ['connect-scans', 'POD-7303'],
   ['automation-fires', 'POD-7301'],
   ['steward-poll', 'POD-7301'],
+  ['projector-lag', 'POD-7342'],
 ])
 
-export function housekeepingJob(name: HousekeepingName): JobKindRef<undefined> {
+export function housekeepingJob(name: 'projector-lag'): typeof PROJECTOR_LAG_JOB
+export function housekeepingJob(name: NoPayloadHousekeepingName): JobKindRef<undefined>
+export function housekeepingJob(name: HousekeepingName): JobKindRef<unknown>
+export function housekeepingJob(name: HousekeepingName): JobKindRef<unknown> {
+  if (name === 'projector-lag') return PROJECTOR_LAG_JOB
   return {
     kind: `housekeeping.${name}`,
     lane: MACHINE_HOUSEKEEPING.has(name) ? 'machine-link' : 'worker',
@@ -112,6 +120,7 @@ export async function seedHousekeepingJobs(
     'change-log-prune',
     'maintenance-commands-prune',
     'applied-mutations-prune',
+    'projector-lag',
   ] as const) {
     // Provisioning runs at boot as well: do not advance an already scheduled recurrence.
     if ((await database.jobs.get(workspaceId, housekeepingJob(name).kind, '')) === undefined)

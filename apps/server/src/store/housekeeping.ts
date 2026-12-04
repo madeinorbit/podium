@@ -4,6 +4,54 @@ import { MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
 import { asc, eq, gt, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { inWorkspace, param, prepared, type WorkspaceQueries } from './executor/sync-drizzle'
+import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
+
+const projectionCursors = prepared((db, t) =>
+  db
+    .select({
+      projector: t.runtimeEventProjectionCursors.projector,
+      lastEventId: t.runtimeEventProjectionCursors.lastEventId,
+      updatedAt: t.runtimeEventProjectionCursors.updatedAt,
+    })
+    .from(t.runtimeEventProjectionCursors)
+    .where(inWorkspace(t.runtimeEventProjectionCursors))
+    .orderBy(asc(t.runtimeEventProjectionCursors.projector))
+    .prepare(),
+)
+const firstRuntimeEventAbove = prepared((db, t) =>
+  db
+    .select({ id: t.podiumEvents.id, ts: t.podiumEvents.ts })
+    .from(t.podiumEvents)
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
+        gt(t.podiumEvents.id, param(t.podiumEvents.id, 'afterId')),
+      ),
+    )
+    .orderBy(asc(t.podiumEvents.id))
+    .limit(1)
+    .prepare(),
+)
+const runtimeEventsAboveCapped = prepared((db, t) => {
+  const pending = db
+    .select({ id: t.podiumEvents.id })
+    .from(t.podiumEvents)
+    .where(
+      inWorkspace(
+        t.podiumEvents,
+        eq(t.podiumEvents.kind, RUNTIME_EVENT_LOG_KIND),
+        gt(t.podiumEvents.id, param(t.podiumEvents.id, 'afterId')),
+      ),
+    )
+    .orderBy(asc(t.podiumEvents.id))
+    .limit(sql.placeholder('limit'))
+    .as('pending')
+  return db
+    .select({ n: sql<number>`count(*)`.mapWith(Number) })
+    .from(pending)
+    .prepare()
+})
 
 const oldestQueued = prepared((db, t) =>
   db
@@ -118,6 +166,25 @@ const nextImplicitExpiry = prepared((db, t) =>
 /** Bounded queue retention, written through the job's ledger commit. */
 export class HousekeepingRepository {
   constructor(private readonly queries: WorkspaceQueries) {}
+  async projectorLagFacts(limit: number) {
+    const cursors = await projectionCursors(this.queries.db).all()
+    const facts = []
+    for (const cursor of cursors) {
+      const pending = await firstRuntimeEventAbove(this.queries.db).get({
+        afterId: cursor.lastEventId,
+      })
+      const n = pending
+        ? ((
+            await runtimeEventsAboveCapped(this.queries.db).get({
+              afterId: cursor.lastEventId,
+              limit,
+            })
+          )?.n ?? 0)
+        : 0
+      facts.push({ ...cursor, pending: pending ?? null, unprojectedRows: n })
+    }
+    return { cursors: facts }
+  }
   async dueMessages(now: number, limit: number): Promise<string[]> {
     const explicit = await explicitExpiry(this.queries.db).all({
       now: new Date(now).toISOString(),

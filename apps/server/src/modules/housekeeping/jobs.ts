@@ -12,7 +12,8 @@ import {
   EVENT_RETENTION_MAX_ROWS,
   MAINTENANCE_COMMAND_MAX_AGE_MS,
   MAINTENANCE_COMMAND_PRUNE_BATCH_ROWS,
-  MESSAGE_WAIT_TTL_MS,
+  PROJECTOR_LAG_CHECK_EVERY_MS,
+  PROJECTOR_LAG_MAX_ROWS,
   QUEUED_MESSAGE_MAX_AGE_MS,
   worktreeGcRunKey,
 } from '@podium/protocol'
@@ -23,12 +24,14 @@ import { moved } from '../../store/messages'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { APPLIED_MUTATIONS_MAX_AGE_MS } from '../sessions/session-shared'
 import { machineHousekeeping } from './machine-work'
+import { runProjectorLag } from './projector-lag-job'
 import {
   HOUSEKEEPING_INTERVAL_MS,
   HOUSEKEEPING_NAMES,
   type HousekeepingName,
   housekeepingJob,
   MACHINE_HOUSEKEEPING,
+  type NoPayloadHousekeepingName,
   scheduleHousekeeping,
 } from './schedule'
 
@@ -46,6 +49,7 @@ export const HOUSEKEEPING_BATCHES: Readonly<Record<HousekeepingName, number>> = 
   'automation-fires': 1,
   'steward-poll': 10,
   'connect-scans': 1,
+  'projector-lag': PROJECTOR_LAG_MAX_ROWS + 1,
 }
 const full = (n: number, max: number): JobOutcome => (n >= max ? 'more' : 'done')
 const at = (deadline: number | undefined): JobOutcome =>
@@ -57,7 +61,7 @@ function writer(store: SessionStore) {
 }
 
 export async function runHousekeeping(
-  name: HousekeepingName,
+  name: NoPayloadHousekeepingName,
   ctx: JobRunContext<undefined>,
   nowMs = Date.now(),
 ): Promise<JobOutcome | undefined> {
@@ -335,8 +339,16 @@ export async function runHousekeeping(
 }
 
 export function defineHousekeepingJobs(registry: JobKinds, now: () => number = Date.now) {
-  return HOUSEKEEPING_NAMES.map((name) =>
-    registry.define({
+  return HOUSEKEEPING_NAMES.map((name) => {
+    if (name === 'projector-lag')
+      return registry.define({
+        ...housekeepingJob(name),
+        maxItems: HOUSEKEEPING_BATCHES[name],
+        needsMachineLink: { removedBy: 'POD-7342' },
+        recurring: { everyMs: PROJECTOR_LAG_CHECK_EVERY_MS },
+        run: (ctx) => runProjectorLag(ctx, now()),
+      })
+    return registry.define({
       ...housekeepingJob(name),
       maxItems: HOUSEKEEPING_BATCHES[name],
       ...(MACHINE_HOUSEKEEPING.has(name)
@@ -344,7 +356,7 @@ export function defineHousekeepingJobs(registry: JobKinds, now: () => number = D
         : {}),
       ...(name.endsWith('-prune') ? { recurring: { everyMs: HOUSEKEEPING_INTERVAL_MS } } : {}),
       run: (ctx) => runHousekeeping(name, ctx, now()),
-    }),
-  )
+    })
+  })
 }
 export const HOUSEKEEPING_JOBS = defineHousekeepingJobs(jobKinds)

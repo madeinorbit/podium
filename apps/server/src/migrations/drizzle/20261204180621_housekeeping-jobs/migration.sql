@@ -14,6 +14,10 @@ FROM sync_feed,
 WHERE true ON CONFLICT DO NOTHING;
 --> statement-breakpoint
 INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'housekeeping.projector-lag', '', 'machine-link', 0, 0, 0
+FROM sync_feed WHERE true ON CONFLICT DO NOTHING;
+--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
 SELECT DISTINCT workspace_id, 'housekeeping.message-expiry', '', 'worker', 0, 0, 0
 FROM messages WHERE delivery_status = 'stored' AND (expires_at IS NOT NULL OR lifecycle = 'wait')
 ON CONFLICT DO NOTHING;

@@ -18,10 +18,9 @@
  *    check that lands between the two is not a stall.
  *  - CAUGHT UP otherwise.
  *
- * A verdict that changes becomes one maintenance command, which the server
- * turns into an inbox notice for the workspace's admins (lagging) or resolves
- * (caught up). The first check of a janitor reports every projector that is
- * not lagging as caught up, so a notice a previous process opened is closed.
+ * A changed verdict opens or resolves an admin inbox notice in the job's final
+ * transaction. Its two-sample state lives in that job row, so a process restart
+ * neither loses a sample nor repeats an applied verdict.
  *
  * The log says it once: a warn line when a projector starts lagging, again at
  * most once per {@link REPEAT_WARN_MS} while it lasts, and an info line when
@@ -29,15 +28,17 @@
  *
  * The reads are the cursor rows (one per projector) and, per cursor, one seek
  * for the oldest runtime event above it and a walk of at most
- * {@link PROJECTOR_LAG_MAX_ROWS} + 1 index entries: in the janitor's worker
- * thread on its own read session, never on the server's event loop.
+ * {@link PROJECTOR_LAG_MAX_ROWS} + 1 index entries. This kind temporarily uses
+ * the machine-link lane until notice pushes are durable (POD-7342).
  */
 import {
   PROJECTOR_LAG_CHECK_EVERY_MS,
   PROJECTOR_LAG_MAX_MS,
   PROJECTOR_LAG_MAX_ROWS,
-  type ProjectorLagObservation,
+  ProjectorLagObservation,
 } from '@podium/protocol'
+import { z } from 'zod'
+import type { JobKindRef } from '../jobs/kinds'
 
 export { PROJECTOR_LAG_CHECK_EVERY_MS, PROJECTOR_LAG_MAX_MS, PROJECTOR_LAG_MAX_ROWS }
 
@@ -71,7 +72,7 @@ export interface ProjectorLagLog {
   warn(message: string, fields?: Record<string, unknown>): void
 }
 
-/** One projector's lag as the janitor's counters show it. */
+/** One projector's lag at this observation. */
 export interface ProjectorLagGauge {
   /** Unprojected runtime events, counted up to {@link PROJECTOR_LAG_MAX_ROWS} + 1. */
   unprojectedRows: number
@@ -88,6 +89,26 @@ interface ProjectorState {
   lastWarnAt: number | undefined
 }
 
+export const ProjectorLagState = z
+  .object({
+    lastCheckAt: z.number().finite().optional(),
+    projectors: z.array(
+      z.object({
+        projector: z.string().max(128),
+        previousWaiting: z.boolean(),
+        reported: ProjectorLagObservation.optional(),
+        lastWarnAt: z.number().finite().optional(),
+      }),
+    ),
+  })
+  .default({ projectors: [] })
+export type ProjectorLagState = z.infer<typeof ProjectorLagState>
+export const PROJECTOR_LAG_JOB: JobKindRef<ProjectorLagState> = {
+  kind: 'housekeeping.projector-lag',
+  lane: 'machine-link',
+  payload: ProjectorLagState,
+}
+
 const later = (a: number, b: number): number =>
   Number.isFinite(a) ? (Number.isFinite(b) ? Math.max(a, b) : a) : b
 
@@ -99,7 +120,28 @@ export class ProjectorLagWatch {
   constructor(
     private readonly log: ProjectorLagLog,
     private readonly now: () => number = Date.now,
-  ) {}
+    saved?: ProjectorLagState,
+  ) {
+    this.lastCheckAt = saved?.lastCheckAt
+    for (const { projector, ...state } of saved?.projectors ?? [])
+      this.projectors.set(projector, {
+        ...state,
+        reported: state.reported && { ...state.reported },
+        lastWarnAt: state.lastWarnAt,
+      })
+  }
+
+  /** The next run restores only this committed job payload, never a process cache. */
+  serialize(): ProjectorLagState {
+    return {
+      lastCheckAt: this.lastCheckAt,
+      projectors: [...this.projectors].map(([projector, state]) => ({
+        projector,
+        ...state,
+        reported: state.reported && { ...state.reported },
+      })),
+    }
+  }
 
   /** Whether a check is due at `nowMs`. */
   due(nowMs: number): boolean {

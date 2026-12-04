@@ -56,6 +56,40 @@
       "encoded": "{\"status\":\"applied\",\"jobKind\":\"jobKind\",\"runKey\":\"runKey\",\"deleted\":1}"
     },
     {
+      "schema": "ProjectorLagObservation",
+      "variant": "minimal",
+      "wire": {
+        "projector": "projector",
+        "state": "lagging",
+        "lastEventId": 1,
+        "cursorUpdatedAt": "cursorUpdatedAt",
+        "pendingEventId": null,
+        "pendingSince": null,
+        "unprojectedRows": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"projector\":\"projector\",\"state\":\"lagging\",\"lastEventId\":1,\"cursorUpdatedAt\":\"cursorUpdatedAt\",\"pendingEventId\":null,\"pendingSince\":null,\"unprojectedRows\":1}"
+    },
+    {
+      "schema": "ProjectorLagObservation",
+      "variant": "full",
+      "wire": {
+        "projector": "projector",
+        "state": "lagging",
+        "lastEventId": 1,
+        "cursorUpdatedAt": "cursorUpdatedAt",
+        "pendingEventId": 1,
+        "pendingSince": "pendingSince",
+        "unprojectedRows": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"projector\":\"projector\",\"state\":\"lagging\",\"lastEventId\":1,\"cursorUpdatedAt\":\"cursorUpdatedAt\",\"pendingEventId\":1,\"pendingSince\":\"pendingSince\",\"unprojectedRows\":1}"
+    },
+    {
       "schema": "WorktreeGcObservation",
       "variant": "minimal",
       "wire": {

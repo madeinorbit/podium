@@ -19,28 +19,36 @@ async function until(check: () => Promise<boolean>, ms = 30_000) {
   }
 }
 
-async function openDevice(route: CoreTestRoute) {
-  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
+async function openDevice(route: CoreTestRoute, feed: CoreTestRoute) {
+  // A hosted device has a request socket on the serving process and a saved-data
+  // socket on the Sync pool (POD-7769). Neither process runs worker-lane code.
+  const request = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  await once(request, 'open')
+  const hello = {
+    type: 'hello',
+    clientId: '',
+    viewport: { cols: 80, rows: 24, dpr: 1 },
+    caps: [CAP_SYNC_HTTP_V1],
+    wireVersion: CLIENT_WIRE_VERSION,
+  }
+  request.send(JSON.stringify(hello))
+  const socket = new WebSocket(feed.feedSocketUrl, { headers: feed.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
-  socket.send(
-    JSON.stringify({
-      type: 'hello',
-      clientId: '',
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: [CAP_SYNC_HTTP_V1],
-      wireVersion: CLIENT_WIRE_VERSION,
-    }),
-  )
+  socket.send(JSON.stringify(hello))
   await until(async () => frames.some((frame) => frame.type === 'feedResume'))
   return {
     frames,
     close: async () => {
-      if (socket.readyState === WebSocket.CLOSED) return
-      const closed = once(socket, 'close')
-      socket.close()
-      await closed
+      await Promise.all(
+        [request, socket].map(async (link) => {
+          if (link.readyState === WebSocket.CLOSED) return
+          const closed = once(link, 'close')
+          link.close()
+          await closed
+        }),
+      )
     },
   }
 }
@@ -89,13 +97,11 @@ test('every housekeeping kind is claimed once across two competing processes on 
 
 test('hosted worker expires a message with no worker call to the serving process', async () => {
   const cluster = await startCoreTestCluster('pg', {
-    postgresProcesses: 2,
-    roles: { 0: 'api,machine,worker', 1: 'worker' },
-    syncChild: { 0: true },
+    postgresProcesses: 3,
+    roles: { 0: 'api,machine,worker', 1: 'worker', 2: 'sync' },
     jobPollMs: 200,
   })
   try {
-    await until(async () => (await cluster.syncChild(0)).component.ready)
     const daemon = await cluster.enrollDaemon(0)
     await until(async () =>
       (await cluster.jobDiagnostics(0)).runners.some(
@@ -107,7 +113,7 @@ test('hosted worker expires a message with no worker call to the serving process
       payload: { session: { sessionId: 'expiry-session', machineId: daemon.machineId } },
     })
     await until(async () => (await cluster.jobRuns(0)).some((run) => run.key === 'chat-session'))
-    const device = await openDevice(cluster.route(0))
+    const device = await openDevice(cluster.route(0), cluster.route(2))
     await cluster.housekeeping(0, {
       action: 'seed-message',
       key: 'hosted-expiry',

@@ -5,22 +5,11 @@
  * changed verdict becomes, and the one log line.
  */
 import {
-  MAINTENANCE_PROTOCOL_VERSION,
-  type MaintenanceCommand,
-  type MaintenanceCommandReply,
-  type MaintenanceHandshakeReply,
   PROJECTOR_LAG_CHECK_EVERY_MS,
   PROJECTOR_LAG_MAX_MS,
   PROJECTOR_LAG_MAX_ROWS,
-  projectorLagRunKey,
 } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import {
-  type JanitorReadSource,
-  type JanitorReads,
-  JanitorService,
-  ProjectorLagReader,
-} from './janitor'
 import { type ProjectorLagFacts, ProjectorLagWatch, REPEAT_WARN_MS } from './projector-lag'
 
 const BOARD = 'runtime.board.v1'
@@ -198,108 +187,5 @@ describe('ProjectorLagWatch commands and log', () => {
     watch.check(facts({}))
     expect(watch.due(T0 + PROJECTOR_LAG_CHECK_EVERY_MS - 1)).toBe(false)
     expect(watch.due(T0 + PROJECTOR_LAG_CHECK_EVERY_MS)).toBe(true)
-  })
-})
-
-describe('JanitorService projector-lag job', () => {
-  const lease: Extract<MaintenanceHandshakeReply, { status: 'ready' }> = {
-    status: 'ready',
-    fencingToken: 3,
-    expiresAt: '2099-01-01T00:00:00.000Z',
-    messageWaitTtlMs: 1,
-    autoArchiveReadWindowMs: 1,
-    eventRetentionMaxAgeDays: 14,
-    eventRetentionMaxRows: 50_000,
-    changeKeepRows: 1,
-    changeMaxAgeMs: 1,
-    maintenanceCommandMaxAgeMs: 1,
-    appliedMutationMaxAgeMs: 1,
-    queuedMessageMaxAgeMs: 1,
-    worktreeGcMode: 'off',
-    worktreeGcAfterDays: 14,
-  }
-
-  it('reads one snapshot and sends caught-up first, then lagging once the stall holds', async () => {
-    const counted: number[] = []
-    const reads: Partial<JanitorReads> = {
-      projectionCursors: async () => [
-        { projector: BOARD, lastEventId: 5_502_587, updatedAt: '2026-11-30T09:52:25.000Z' },
-      ],
-      firstRuntimeEventAbove: async (afterId) =>
-        afterId === 5_502_587 ? { id: 5_502_591, ts: '2026-11-30T09:52:26.000Z' } : null,
-      runtimeEventsAboveCapped: async (_afterId, cap) => {
-        counted.push(cap)
-        return cap
-      },
-    }
-    let scans = 0
-    const source: JanitorReadSource = {
-      scan: async (fn) => {
-        scans += 1
-        return await fn(reads as JanitorReads)
-      },
-    }
-    const reader = new ProjectorLagReader(source)
-    let now = T0
-    const sent: MaintenanceCommand[] = []
-    const service = new JanitorService({
-      now: () => now,
-      handshake: async () => lease,
-      readExpiryCandidates: () => [],
-      readProjectorLag: () => reader.read(),
-      apply: async (command): Promise<MaintenanceCommandReply> => {
-        sent.push(command)
-        return { status: 'applied', jobKind: command.jobKind, runKey: command.runKey }
-      },
-    })
-
-    await service.tick()
-    // The first sighting of a 3.5-day stall: one check is not two, so caught-up
-    // goes out (closing a notice an earlier process may have left open).
-    expect(sent.map((c) => c.jobKind === 'projector-lag' && c.observed.state)).toEqual([
-      'caught-up',
-    ])
-    expect(scans).toBe(1)
-    // The count is a walk cut one past the limit, never the whole backlog.
-    expect(counted).toEqual([PROJECTOR_LAG_MAX_ROWS + 1])
-
-    await service.tick()
-    expect(sent).toHaveLength(1)
-    expect(scans).toBe(1)
-
-    now += PROJECTOR_LAG_CHECK_EVERY_MS
-    await service.tick()
-    const lagging = sent.at(-1)
-    expect(lagging).toMatchObject({
-      protocolVersion: MAINTENANCE_PROTOCOL_VERSION,
-      jobKind: 'projector-lag',
-      fencingToken: 3,
-      observed: {
-        projector: BOARD,
-        state: 'lagging',
-        lastEventId: 5_502_587,
-        pendingEventId: 5_502_591,
-        pendingSince: '2026-11-30T09:52:26.000Z',
-        unprojectedRows: PROJECTOR_LAG_MAX_ROWS + 1,
-      },
-    })
-    if (lagging?.jobKind !== 'projector-lag') throw new Error('expected a projector-lag command')
-    expect(lagging.runKey).toBe(projectorLagRunKey(lagging.observed))
-    expect(service.snapshotCounters().projectorsLagging).toEqual([BOARD])
-  })
-
-  it('a failed read is skipped and the tick goes on', async () => {
-    const apply = vi.fn()
-    const service = new JanitorService({
-      now: () => T0,
-      handshake: async () => lease,
-      readExpiryCandidates: () => [],
-      readProjectorLag: async () => {
-        throw new Error('database is locked')
-      },
-      apply,
-    })
-    await expect(service.tick()).resolves.toBeUndefined()
-    expect(apply).not.toHaveBeenCalled()
   })
 })

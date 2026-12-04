@@ -22,6 +22,25 @@ export const APPLIED_MUTATION_PRUNE_BATCH_ROWS = 100
 /** Session input shares the 14-day client outbox horizon. */
 export const QUEUED_MESSAGE_MAX_AGE_MS = 14 * 24 * 60 * 60_000
 
+/** Observe twice, five minutes apart, before warning about an idle projector. */
+export const PROJECTOR_LAG_CHECK_EVERY_MS = 5 * 60_000
+export const PROJECTOR_LAG_MAX_MS = 15 * 60_000
+export const PROJECTOR_LAG_MAX_ROWS = 10_000
+export const ProjectorLagObservation = z.object({
+  projector: z.string().max(128),
+  state: z.enum(['lagging', 'caught-up']),
+  lastEventId: z.number().int().nonnegative(),
+  cursorUpdatedAt: z.string(),
+  pendingEventId: z.number().int().nonnegative().nullable(),
+  pendingSince: z.string().nullable(),
+  unprojectedRows: z
+    .number()
+    .int()
+    .min(0)
+    .max(PROJECTOR_LAG_MAX_ROWS + 1),
+})
+export type ProjectorLagObservation = z.infer<typeof ProjectorLagObservation>
+
 export const WorktreeGcObservation = z.object({
   issueId: IssueIdField,
   worktreePath: z.string(),
