@@ -31,6 +31,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
 import { OPERATOR } from './test-support/capabilities'
+import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
@@ -53,6 +54,7 @@ interface Fixture {
   superagent: SuperagentService
   call: ReturnType<typeof appRouter.createCaller>
   frames: ControlMessage[]
+  followEffects: boolean
   finishParkingRefreshes(): Promise<void>
 }
 
@@ -85,7 +87,7 @@ function answeringRepoScans(reg: SessionRegistry): ControlSend {
   }
 }
 
-async function fixture(size: number): Promise<Fixture> {
+async function fixture(size: number, followEffects = false): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // POD-7681: root-level parking triggers are not retained database effects; await their real work.
@@ -110,7 +112,7 @@ async function fixture(size: number): Promise<Fixture> {
     },
     { repos: ['/repo'], runSessionRuns: false },
   )
-  await quietBackgroundWork(reg)
+  await quietBackgroundWork(reg, { keepLocalRefresh: followEffects })
   const owner = firstAdminMemberId()
   for (let i = 0; i < size; i++) {
     await store.machines.upsertMachine({
@@ -164,6 +166,10 @@ async function fixture(size: number): Promise<Fixture> {
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })
   await settle(reg)
+  if (followEffects) {
+    await settledEffects(store, reg.modules.effects?.runner)
+    await settle(reg)
+  }
   await finishParkingRefreshes()
   // The driver probe counts completions, including reads setup already issued.
   await (store.database as unknown as { executor: RootStoreExecutor }).executor.scheduler.settled()
@@ -176,6 +182,7 @@ async function fixture(size: number): Promise<Fixture> {
     superagent,
     call,
     frames,
+    followEffects,
     finishParkingRefreshes,
   }
 }
@@ -192,6 +199,10 @@ const pin = (
     // POD-7758: await actual hand-over, without adding SQL polling to the measured window.
     await nextRunCommand(f.frames, created.sessionId)
     await settle(f.reg)
+    if (f.followEffects) {
+      await settledEffects(f.store, f.reg.modules.effects?.runner)
+      await settle(f.reg)
+    }
     await f.finishParkingRefreshes()
     return created
   },
@@ -444,6 +455,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       'tRPC sessions.create',
       async (f) => await f.call.sessions.create({ agentKind: 'codex', cwd: '/repo/new' }),
     ),
+    // POD-7845: launch is dispatched by the real local feed, which its waiter also follows.
+    setup: async (size) => await fixture(size, true),
   }
 
   // SQLite only (POD-6994): on Postgres the feed publications that follow the create's seven

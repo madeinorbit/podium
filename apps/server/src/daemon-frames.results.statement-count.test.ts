@@ -20,6 +20,7 @@ import { DaemonRequestBroker, type DaemonRequestKind } from './modules/daemon-re
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { decideApproval, fileApproval } from './test-support/approvals'
+import { settledEffects } from './test-support/effects'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import {
@@ -43,7 +44,7 @@ interface Fixture {
 }
 
 /** `size` bound sessions, the first on an issue. */
-async function fixture(size: number): Promise<Fixture> {
+async function fixture(size: number, followEffects = false): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   // Pin one inbound frame, with no unrelated timer-driven ledger/queue/file
   // sweeps. On a remote engine those can otherwise overlap the counted window.
@@ -52,7 +53,7 @@ async function fixture(size: number): Promise<Fixture> {
     rehearseBoot: true,
   })
   await settledCommand(() => attachHostDaemon(reg, () => {}, { repos: ['/repo'] }))
-  await quietBackgroundWork(reg)
+  await quietBackgroundWork(reg, { keepLocalRefresh: followEffects })
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
   await reg.modules.sessions.runtimeGateway.replayBoardProjection()
@@ -335,7 +336,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
   const approval = pin<Approval>(
     'approvalExecResult',
     async (size) => {
-      const f = await fixture(size)
+      const f = await fixture(size, true)
       // This case owns an executing approval. Start that dispatcher explicitly
       // in the otherwise maintenance-free fixture; decideApproval awaits it.
       f.reg.modules.effects?.runner.start()
@@ -347,7 +348,12 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
         }),
       )
       await settledCommand(() => decideApproval(f.reg, id))
+      // POD-7845: the decision wakes the local feed before the dispatcher claims it.
+      await settledEffects(f.store, f.reg.modules.effects?.runner)
       await settle(f.reg)
+      expect((await f.reg.modules.approvals.get({ id })).status).toBe('executing')
+      // The reply itself settles directly; its independent refreshes remain outside this pin.
+      await quietBackgroundWork(f.reg)
       const messagesBefore = (await f.store.issues.listIssueMessages(f.issueId)).length
       return { ...f, approvalId: id, messagesBefore }
     },

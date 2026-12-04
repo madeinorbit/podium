@@ -340,15 +340,19 @@ export async function expectArmed<Fixture>(
  * window on some runs and not others. It stops reading here; the mail re-check it starts is
  * pinned on its own (`modules/messages/delivery-flush.statement-count.test.ts`).
  */
-export async function quietBackgroundWork(reg: {
-  readonly shipping: { dispose(): void; reconcile(): Promise<void> }
-  readonly machineNudges: { stopPolling(): void }
-  readonly memberAccess: { stopPolling(): void }
-  readonly sessionStore: LocalRefreshStore
-}): Promise<void> {
+export async function quietBackgroundWork(
+  reg: {
+    readonly shipping: { dispose(): void; reconcile(): Promise<void> }
+    readonly machineNudges: { stopPolling(): void }
+    readonly memberAccess: { stopPolling(): void }
+    readonly sessionStore: LocalRefreshStore
+  },
+  // POD-7845: effect operations need the feed that starts their real dispatcher.
+  options: { keepLocalRefresh?: boolean } = {},
+): Promise<void> {
   reg.machineNudges.stopPolling()
   reg.memberAccess.stopPolling()
-  await localRefreshOf(reg.sessionStore).stopReading()
+  if (!options.keepLocalRefresh) await localRefreshOf(reg.sessionStore).stopReading()
   reg.shipping.dispose()
   await reg.shipping.reconcile()
 }
