@@ -427,7 +427,7 @@ describe('/client WS auth gate', () => {
     expect(await attempt(url, { origin: 'https://evil.example' })).toBe('open')
     expect(await attempt(url)).toBe('open')
   })
-  test('serves session state only through the wire-v2 feed', async () => {
+  test('serves no saved data: a write reaches /feed only (POD-7769)', async () => {
     const url = await start(() => true)
     if (!registry || !store) throw new Error('missing test registry')
     await store.machines.upsertMachine({
@@ -452,24 +452,22 @@ describe('/client WS auth gate', () => {
     registry.modules.sessions.flushBroadcasts()
 
     const client = await connectDeltaClient(url)
-    await until(() => client.frames.some((raw) => JSON.parse(raw).type === 'feedResume'))
+    await until(() => client.frames.some((raw) => JSON.parse(raw).type === 'welcome'))
     await registry.modules.sessions.renameSession(registry.modules.sessions.serverWriter, {
       sessionId,
       name: 'feed-only-renamed',
     })
     registry.modules.sessions.flushBroadcasts()
-    await until(() => client.frames.some((raw) => JSON.parse(raw).type === 'feedDelta'))
+    // Long enough for a publication the request socket must not carry to have arrived.
+    await new Promise((resolve) => setTimeout(resolve, 200))
 
-    const entityFrames = client.frames.map((raw) => JSON.parse(raw) as ServerMessage)
-    expect(entityFrames.map((message) => message.type)).not.toContain('feedBootstrap')
-    expect(entityFrames.map((message) => message.type)).toContain('feedResume')
-    const delta = entityFrames.find((message) => message.type === 'feedDelta')
-    expect(delta).toMatchObject({
-      type: 'feedDelta',
-      changes: [{ entity: 'session', entityId: sessionId, op: 'upsert' }],
-    })
-    expect(entityFrames.map((message) => message.type)).not.toContain('sessionsChanged')
-    expect(entityFrames.map((message) => message.type)).not.toContain('metadataDelta')
+    const frames = client.frames.map((raw) => JSON.parse(raw) as ServerMessage)
+    const welcome = frames.find((message) => message.type === 'welcome')
+    expect(welcome).toBeDefined()
+    expect(welcome).not.toHaveProperty('kindTokens')
+    expect(frames.filter((message) => message.type.startsWith('feed'))).toEqual([])
+    expect(frames.map((message) => message.type)).not.toContain('sessionsChanged')
+    expect(frames.map((message) => message.type)).not.toContain('metadataDelta')
     client.ws.close()
   })
 })
