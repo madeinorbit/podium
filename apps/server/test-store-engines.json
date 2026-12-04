@@ -104,6 +104,7 @@
     "apps/server/src/capability-principal.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/codex-machine.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/codex-transport.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/context-observation.statement-count.test.ts": "Context telemetry admission, snapshot replay and their constant statement counts must hold on both store engines, including the armed per-session growth control.",
     "apps/server/src/control-socket.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/daemon-frames.metadata.statement-count.test.ts": "Daemon frame behavior and fixed statement costs must hold on both store engines, including their armed per-row growth controls.",
     "apps/server/src/daemon-frames.results.statement-count.test.ts": "Daemon frame behavior and fixed statement costs must hold on both store engines, including their armed per-row growth controls.",

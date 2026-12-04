@@ -2,7 +2,9 @@ import { asSessionId, type SessionId } from '@podium/model'
 import { CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_CONTEXT_OBSERVATION_V1,
+  CAP_MACHINE_COMMANDS_V1,
   type ContextObservation,
+  type ControlMessage,
   type RuntimeEventMessage,
   type RuntimeSnapshotRequestMessage,
   type SessionSnapshot,
@@ -11,7 +13,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { completeRun, nextRunCommand } from './test-support/session-run'
 import {
   expectArmed,
   expectConstantStatements,
@@ -40,6 +44,8 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
   sizes: [3, 24],
   async setup(size) {
     const store = await openTestStore(':memory:')
+    const machineId = store.hostMachine?.id
+    if (!machineId) throw new Error('No invented host machine')
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       rehearseBoot: true,
@@ -47,6 +53,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
     const at = '2026-11-21T12:00:00.000Z'
     const snapshots = new Map<SessionId, SessionSnapshot>()
     const requests = new Map<string, RuntimeSnapshotRequestMessage>()
+    const commands: ControlMessage[] = []
     let replyEnabled = bootstrap
     let completedSnapshots = 0
     const acknowledgements = new Map<string, string>()
@@ -75,7 +82,7 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
       snapshot = snapshotOf(request.sessionId),
     ) => {
       requests.delete(request.requestId)
-      await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+      await reg.gateway.routeDaemonFrame(machineId, {
         type: 'runtimeSnapshotResult',
         requestId: request.requestId,
         sessionId: request.sessionId,
@@ -86,19 +93,23 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
       attachHostDaemon(
         reg,
         (message) => {
+          commands.push(message)
           if (message.type === 'runtimeEventAck')
             acknowledgements.set(message.deliveryId, message.outcome)
           if (message.type !== 'runtimeSnapshotRequest') return
           requests.set(message.requestId, message)
           if (replyEnabled) void reply(message)
         },
-        { caps: [CAP_SESSION_ACCESS, CAP_CONTEXT_OBSERVATION_V1] },
+        {
+          caps: [CAP_SESSION_ACCESS, CAP_CONTEXT_OBSERVATION_V1, CAP_MACHINE_COMMANDS_V1],
+          runSessionRuns: false,
+        },
       ),
     )
     await quietBackgroundWork(reg)
     const bind = async (sessionId: SessionId) => {
       await settledOperation(() =>
-        reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        reg.gateway.routeDaemonFrame(machineId, {
           type: 'bind',
           sessionId,
           cmd: 'invented context provider',
@@ -114,18 +125,34 @@ const contextPin = (agentKind: 'codex' | 'opencode', bootstrap = true): Statemen
       const { sessionId } = await settledCommand(() =>
         reg.modules.sessions.createSession({ agentKind, cwd: '/tmp/invented-context' }),
       )
+      // Since POD-7758 (2195f57c6c), the first-start hand-over creates the lease.
+      // Run it before the invented bind, without a fixture daemon's background polling.
+      // Rehearsal boot starts no command-nudge listener, so restate the daemon's mark.
+      await settledOperation(() =>
+        reg.machineCommands.onCommandsReceived(machineId, {
+          type: 'machineCommandsReceived',
+          databaseId: TEST_DAEMON_DATABASE_ID,
+          epoch: 0,
+          mark: 0,
+        }),
+      )
+      const command = await nextRunCommand(commands, sessionId)
+      await settledOperation(() => completeRun(reg, machineId, commands, command, { bind: false }))
       const session = reg.modules.sessions.sessions.get(sessionId)
       if (!session) throw new Error('No live invented session')
-      const confirm = session.confirmContextBootstrap.bind(session)
-      const spy = vi.spyOn(session, 'confirmContextBootstrap').mockImplementation((...args) => {
-        const accepted = confirm(...args)
+      // Confirmation precedes the metadata fold; wait for its full completion.
+      const finish = session.finishContextBootstrap.bind(session)
+      const spy = vi.spyOn(session, 'finishContextBootstrap').mockImplementation((...args) => {
+        finish(...args)
         completedSnapshots++
-        return accepted
       })
       snapshotReleases.push(() => spy.mockRestore())
       await bind(sessionId)
       ids.push(sessionId)
     }
+    // POD-7681 (9cebd713b6) added parking-facts refreshes to session creation/bind.
+    // Finish their queued work before measuring telemetry, which changes no parking fact.
+    await reg.parkingFacts.refresh(ids)
     await settledOperation(() => reg.modules.sessions.flushBroadcasts())
     await reg.changeLedger.authority.settled()
     const sessionId = ids[0] ?? asSessionId('missing-test-session')
@@ -401,12 +428,19 @@ describe('context telemetry stays live and uses a constant lease read', () => {
       1,
     )
   })
-  it('bootstraps non-causal scope through RPC with three fixed reads including live publication', async () => {
+  it('bootstraps non-causal scope through RPC with one keyed lease read including live publication', async () => {
     const base = contextPin('opencode', false)
+    // POD-7843 (1a0b8c7419, 85feb230b4) moved the two mail-eligibility reads to
+    // the local refresh, stopped by quietBackgroundWork. Only the lease belongs
+    // to this RPC replay; context publication itself reads and writes no rows.
     await expectConstantStatements(
       {
         ...base,
-        run: (f) => f.replay(),
+        run: (f) =>
+          settledOperation(async () => {
+            await f.replay()
+            await f.reg.modules.sessions.flushBroadcasts()
+          }),
         check: async (_, f) => {
           const condition = await f.reg.modules.sessions.liveTopics.snapshot(
             'session.condition',
@@ -416,10 +450,12 @@ describe('context telemetry stays live and uses a constant lease read', () => {
             status: 'unavailable',
             revision: { bindingVersion: 1, observerGeneration: 1 },
           })
+          expect(await f.store.sessions.getSession(f.frame.sessionId)).toEqual(f.stored)
+          expect(await f.store.events.listRuntimeEvents(f.frame.sessionId)).toEqual([])
           expect(await f.store.events.runtimeEventCheckpoint(f.frame.sessionId)).toBeNull()
         },
       },
-      3,
+      1,
     )
   })
   it('uses the one live context scope after non-causal bootstrap, with one keyed lease lookup', async () => {
