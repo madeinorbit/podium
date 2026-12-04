@@ -57,8 +57,12 @@ beforeEach(async () => {
   // Seed members before attaching the change log; this suite exercises notice writes.
   await memberFacts(store).create(
     {
-      id: bob, displayName: 'Bob', email: 'person@example.com', role: 'member',
-      createdAt: at, disabledAt: null,
+      id: bob,
+      displayName: 'Bob',
+      email: 'person@example.com',
+      role: 'member',
+      createdAt: at,
+      disabledAt: null,
     },
     'unused',
   )

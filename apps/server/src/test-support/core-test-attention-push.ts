@@ -18,11 +18,11 @@ export interface CoreAttentionPush {
   readonly topic: string
 }
 
-export function coreTestAttentionPush(registry: SessionRegistry) {
-  const store = registry.sessionStore
+export function coreTestAttentionPush(registryReady: Promise<SessionRegistry>) {
   const originalFetch = globalThis.fetch
   globalThis.fetch = (async (input, init) => {
     if (input === 'https://ntfy.sh') {
+      const store = (await registryReady).sessionStore
       const body = JSON.parse(String(init?.body)) as { topic: string; title: string }
       await store.database.jobs.schedule({
         workspace: '',
@@ -38,6 +38,8 @@ export function coreTestAttentionPush(registry: SessionRegistry) {
   }) as typeof fetch
 
   return async (op: CoreAttentionPushOp): Promise<unknown> => {
+    const registry = await registryReady
+    const store = registry.sessionStore
     if (op.action === 'pushes') {
       return (await store.database.jobs.ofKind('', PUSH_MARK)).map((row) =>
         JSON.parse(row.payloadJson!),

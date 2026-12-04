@@ -149,7 +149,7 @@ defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).pass
 // Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
 // server names the workspace it loads (POD-6959, since c23d430b86). The fixture loads the one its
 // database already holds; other workspace stores are opened lazily by the worker.
-const server = await startServer({
+const startingServer = startServer({
   port: 0,
   mode: 'hosted',
   trustedProxyHops: 1,
@@ -157,11 +157,13 @@ const server = await startServer({
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
 })
-const store = server.registry.sessionStore
+// Install before the boot's first worker scan can deliver a persisted push.
 const attentionPush =
   process.env.PODIUM_CORE_TEST_ATTENTION_PUSH === '1'
-    ? coreTestAttentionPush(server.registry)
+    ? coreTestAttentionPush(startingServer.then((server) => server.registry))
     : undefined
+const server = await startingServer
+const store = server.registry.sessionStore
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
 if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
