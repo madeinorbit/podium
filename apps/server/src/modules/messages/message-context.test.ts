@@ -188,7 +188,9 @@ describe('the message context registry', () => {
         body: 'hi',
       })
       expect(composed.context).toBe('first\n\nsecond')
-      const warning = logs.at('warn').find((r) => r.fields?.source === 'test:broken')
+      const warning = logs
+        .at('warn')
+        .find((r) => (r.fields as Record<string, unknown> | undefined)?.source === 'test:broken')
       expect(warning?.msg).toContain('message context provider failed')
     } finally {
       logs.restore()
@@ -315,7 +317,13 @@ describe('a message with context, to an ordinary session', () => {
       const r = await sendAs(svc, ID, 'still lands')
       expect(r.ok).toBe(true)
       expect(queued.map((q) => q.text)).toEqual(['still lands'])
-      expect(logs.at('warn').some((rec) => rec.fields?.source === 'test:throws')).toBe(true)
+      expect(
+        logs
+          .at('warn')
+          .some(
+            (rec) => (rec.fields as Record<string, unknown> | undefined)?.source === 'test:throws',
+          ),
+      ).toBe(true)
       expect((await store.messages.getMessage(ID))?.contextAt).toBe(NOW)
     } finally {
       logs.restore()
