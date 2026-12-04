@@ -142,6 +142,10 @@ export interface HarnessLaunchOptions {
   /** Attributed machine-authored context. The adapter must keep this out of the
    * visible user turn and use its harness-native instruction/rules channel. */
   instructions?: AgentInstruction[]
+  /** The session's tool mounts (POD-7776) as MCP configuration JSON
+   *  (`{ mcpServers: { <name>: { type: 'http', url, headers } } }`). Each adapter whose manifest
+   *  takes MCP servers renders it its own way; the headers can hold a secret. */
+  mcpConfig?: string
   /** Daemon-local directory available for adapters whose hidden channel is
    * file-backed (OpenCode inline config and Cursor rule plugins). */
   runtimeDir?: string

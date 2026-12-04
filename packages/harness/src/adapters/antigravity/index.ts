@@ -144,7 +144,13 @@ export const antigravityManifest: AgentManifest = {
   ),
   posture: antigravityPosture,
   launch(opts) {
-    const context = antigravityContext(opts.runtimeDir, composeAgentInstructions(opts.instructions))
+    // The session's tool mounts (POD-7776) go where the exec path's do: the session-only
+    // workspace's `.agents/mcp_config.json`.
+    const context = antigravityContext(
+      opts.runtimeDir,
+      composeAgentInstructions(opts.instructions),
+      opts.mcpConfig,
+    )
     return {
       args: [
         ...modelArgs(opts.model, opts.effort),

@@ -1,0 +1,138 @@
+/**
+ * A SESSION'S TOOL MOUNTS IN THE TERMINAL LAUNCH (POD-7776, criteria 2 and 6).
+ *
+ * The daemon hands every interactive launch the session's tool mounts as one MCP configuration
+ * (`mcpConfig`) and its grants name the mounted servers. Each adapter whose manifest takes MCP
+ * servers renders the mount its own way (ADR 10) and its posture section allows the mounted
+ * server's tools under the default posture, so they run without a question. A harness whose
+ * manifest says `mcp: 'none'` never gets one: the server sends none (tool-mounts.test.ts in the
+ * server), and nothing here renders one.
+ */
+import { join } from 'node:path'
+import type { AgentKind } from '@podium/model'
+import { describe, expect, it } from 'vitest'
+import { testHarnessContext, testLaunchPosture } from './driver/testing/harness-context.js'
+import { agentLaunchCommand, type LaunchSpec } from './launch'
+import { harnessSupportsMcp } from './registry.js'
+
+const RUNTIME_DIR = '/run/podium-test/session'
+const SESSION_TOKEN = 'session-token-s1'
+const MOUNT = {
+  mcpServers: {
+    'test-tools': {
+      type: 'http',
+      url: 'http://127.0.0.1:4100/mcp',
+      headers: { 'x-podium-mcp-token': 'server-token', 'x-podium-mcp-session': SESSION_TOKEN },
+    },
+  },
+}
+const MCP_CONFIG = JSON.stringify(MOUNT)
+const VERSIONS: Partial<Record<AgentKind, string>> = { codex: '0.169.0' }
+
+/** A terminal launch of `kind` with the mount, under the default posture, its grants naming
+ *  the mounted server as the daemon's `podiumGrantsFor` does. */
+function launchWithMount(
+  kind: Exclude<AgentKind, 'shell'>,
+  mcpConfig: string | null = MCP_CONFIG,
+): LaunchSpec {
+  const version = VERSIONS[kind]
+  const harnessContext = testHarnessContext({ kind, ...(version ? { version } : {}) })
+  const { context: _context, ...posture } = testLaunchPosture(harnessContext)
+  return agentLaunchCommand(kind, {
+    cwd: '/work/podium-test',
+    harnessContext,
+    runtimeDir: RUNTIME_DIR,
+    ...(mcpConfig ? { mcpConfig } : {}),
+    posture: {
+      ...posture,
+      grants: { ...posture.grants, mcpServers: mcpConfig ? ['test-tools'] : [] },
+    },
+  })
+}
+
+const argsOf = (spec: LaunchSpec): string[] => spec.args
+const filesOf = (spec: LaunchSpec) => ('files' in spec ? (spec.files ?? []) : [])
+const envOf = (spec: LaunchSpec): Record<string, string> =>
+  ('env' in spec ? spec.env : undefined) ?? {}
+
+describe('tool mounts in the terminal launch', () => {
+  it('claude-code: --mcp-config names an owner-only file in the runtime dir, the server is allowed', () => {
+    const spec = launchWithMount('claude-code')
+    const args = argsOf(spec)
+    const path = join(RUNTIME_DIR, 'claude-tool-mounts.json')
+    expect(args.slice(args.indexOf('--mcp-config'), args.indexOf('--mcp-config') + 2)).toEqual([
+      '--mcp-config',
+      path,
+    ])
+    expect(filesOf(spec)).toContainEqual({ path, contents: MCP_CONFIG })
+    // The secret stays out of the argv.
+    expect(args.join(' ')).not.toContain(SESSION_TOKEN)
+    // The posture section allows every tool of the mounted server, by name.
+    const allowed = args.slice(args.indexOf('--allowedTools') + 1)
+    expect(allowed).toContain('--allowedTools=mcp__test-tools')
+    // Before the prompt boundary, so a variadic flag cannot swallow the prompt.
+    const boundary = args.indexOf('--')
+    if (boundary >= 0) expect(args.indexOf('--mcp-config')).toBeLessThan(boundary)
+  })
+
+  it('codex: -c mcp_servers overrides, the session header inline, the bearer via env, tools approved', () => {
+    const spec = launchWithMount('codex')
+    const args = argsOf(spec)
+    expect(args).toContain('mcp_servers."test-tools".url="http://127.0.0.1:4100/mcp"')
+    expect(args).toContain(
+      'mcp_servers."test-tools".http_headers={"x-podium-mcp-session"="session-token-s1"}',
+    )
+    // The server-wide token rides an env variable the server entry names.
+    const envVar = args
+      .find((arg) => arg.startsWith('mcp_servers."test-tools".bearer_token_env_var='))
+      ?.split('=')[1]
+    expect(envVar).toBeDefined()
+    expect(envOf(spec)[JSON.parse(envVar ?? '""') as string]).toBe('server-token')
+    expect(args.join(' ')).not.toContain('server-token')
+    // The posture section approves the mounted server's tools: no question under the default.
+    expect(args).toContain('mcp_servers."test-tools".default_tools_approval_mode="approve"')
+  })
+
+  it('codex: an authorization header rides an env variable, not the argv', () => {
+    const config = JSON.stringify({
+      mcpServers: {
+        'test-tools': {
+          type: 'http',
+          url: 'http://127.0.0.1:4100/mcp',
+          headers: { authorization: 'Bearer server-token' },
+        },
+      },
+    })
+    const spec = launchWithMount('codex', config)
+    expect(argsOf(spec).join(' ')).not.toContain('server-token')
+    expect(Object.values(envOf(spec))).toContain('server-token')
+  })
+
+  it('antigravity: the mount goes into the session-only workspace it adds', () => {
+    const spec = launchWithMount('antigravity')
+    const root = join(RUNTIME_DIR, 'antigravity-context')
+    expect(argsOf(spec)).toEqual(expect.arrayContaining(['--add-dir', root]))
+    expect(filesOf(spec)).toContainEqual({
+      path: join(root, '.agents', 'mcp_config.json'),
+      contents: MCP_CONFIG,
+    })
+    // The default posture runs Antigravity in its auto mode.
+    expect(argsOf(spec)).toEqual(expect.arrayContaining(['--mode', 'auto']))
+  })
+
+  it('a launch with no mount carries no MCP configuration', () => {
+    for (const kind of ['claude-code', 'codex', 'antigravity'] as const) {
+      const spec = launchWithMount(kind, null)
+      expect(argsOf(spec).join(' ')).not.toMatch(/mcp-config|mcp_servers/)
+      expect(filesOf(spec).some((file) => file.path.includes('mcp'))).toBe(false)
+    }
+  })
+
+  it('takes mounts on exactly the harnesses whose manifest says so', () => {
+    expect(
+      (['claude-code', 'codex', 'antigravity', 'cursor', 'grok', 'opencode', 'pi'] as const).filter(
+        harnessSupportsMcp,
+      ),
+    ).toEqual(['claude-code', 'codex', 'antigravity'])
+  })
+})

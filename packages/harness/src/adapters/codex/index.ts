@@ -387,12 +387,17 @@ export const codexManifest: AgentManifest = {
     // Session identity never enters model-visible instructions.
     // Official hooks bind the stable Podium pane id to Codex's native thread id.
     const instructions = composeAgentInstructions(opts.instructions ?? [])
+    // The session's tool mounts (POD-7776), the way `exec` and the app-server mount them: the
+    // bearer header through an env variable, the rest as `-c` overrides. The posture section
+    // reads these args to approve each mounted server's tools.
+    const mcp = codexMcpArgs(opts.mcpConfig, 'harness')
     return {
       args: [
         ...(opts.resume ? codexResumeArgs(opts.cwd, opts.resume.value) : []),
         ...(isSet(opts.model) ? ['--model', opts.model] : []),
         ...(isSet(opts.effort) ? ['-c', `model_reasoning_effort=${opts.effort}`] : []),
         ...(instructions ? ['-c', `developer_instructions=${JSON.stringify(instructions)}`] : []),
+        ...mcp.args,
         // Trust, the sandbox's loopback, the update menu and the approval
         // mode are the posture section's (./posture.ts), placed before `--`.
         // `--` ends clap's option parsing; without it a prompt starting with `-`
@@ -400,6 +405,7 @@ export const codexManifest: AgentManifest = {
         // Keep this last — a later arg would be parsed as another positional.
         ...promptArgv(opts.initialPrompt),
       ],
+      ...(Object.keys(mcp.env).length > 0 ? { env: mcp.env } : {}),
       cwd: opts.cwd,
     }
   },

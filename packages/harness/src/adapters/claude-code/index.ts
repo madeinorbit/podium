@@ -12,6 +12,7 @@ import {
   type DriverId,
   type HarnessEnvironment,
   isSet,
+  type LaunchFile,
   promptArgv,
   type SelectionContext,
   selectRuntimeDriver,
@@ -249,17 +250,22 @@ export const claudeCodeManifest: AgentManifest = {
   posture: claudeCodePosture,
   launch(opts) {
     const instructions = composeAgentInstructions(opts.instructions)
+    const mcp = claudeMcpMount(opts.mcpConfig, opts.runtimeDir)
     return {
       args: [
         ...(opts.resume ? ['--resume', opts.resume.value] : []),
         ...(isSet(opts.model) ? ['--model', opts.model] : []),
         ...(isSet(opts.effort) ? ['--effort', opts.effort] : []),
         ...(instructions ? ['--append-system-prompt', instructions] : []),
+        // The session's tool mounts (POD-7776). The posture section allows each mounted
+        // server by name (`mcp__<name>`), so its tools run without a question.
+        ...mcp.args,
         // `--` LAST, immediately before the prompt: it ends option parsing so a
         // prompt starting with `-` reaches Claude as the prompt, not as an unknown
         // option [POD-1317]. Nothing may be appended after it.
         ...promptArgv(opts.initialPrompt),
       ],
+      ...(mcp.files.length ? { files: mcp.files } : {}),
       cwd: opts.cwd,
     }
   },
@@ -442,4 +448,21 @@ export const claudeCodeManifest: AgentManifest = {
     if (host !== 'claude.ai' && host !== 'console.anthropic.com') return undefined
     return { intent: url.pathname.startsWith('/oauth/') ? 'login' : 'link' }
   }),
+}
+
+/**
+ * A session's tool mounts for Claude's terminal launch (POD-7776): `--mcp-config` with a file in
+ * the session's runtime directory, written owner-only by the launch's file step, so a mount's
+ * headers (the session tool token) stay out of the process list. With no runtime directory the
+ * configuration goes inline, which Claude also takes. Adds to the person's own servers; it never
+ * replaces them (no `--strict-mcp-config`).
+ */
+export function claudeMcpMount(
+  mcpConfig: string | undefined,
+  runtimeDir: string | undefined,
+): { args: string[]; files: LaunchFile[] } {
+  if (!mcpConfig) return { args: [], files: [] }
+  if (!runtimeDir) return { args: ['--mcp-config', mcpConfig], files: [] }
+  const path = join(runtimeDir, 'claude-tool-mounts.json')
+  return { args: ['--mcp-config', path], files: [{ path, contents: mcpConfig }] }
 }
