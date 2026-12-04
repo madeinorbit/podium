@@ -62,6 +62,9 @@ async function fixture(spawn = false) {
       },
       ...(spawn
         ? {
+            // Spawn now commits its message claim and budget before claiming the wake.
+            // Break that first transaction so the restart helper can replay immediately.
+            transact: fault.wrap(deps.transact),
             spawnOnWake: {
               spawn: async () => {
                 await effect()
