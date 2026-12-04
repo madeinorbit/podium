@@ -1759,6 +1759,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "a feature's reaction to the end of one of its commands, registered with `onCommandEnded` and run inside the transaction that ended the command, with that transaction's store: a throw rolls it back. That contract makes it part of the unit of work; anything it must announce belongs in that store's post-commit mechanisms. The body is the feature's, analysed where the feature writes it down.",
   },
+  'apps/server/src/modules/machine-commands/kinds.ts#ServerCommandKind.writeTurns': {
+    kind: 'opaque',
+    why: "POD-7759's feature-supplied selector of the sessions whose write turns the hand-over takes before its lease: session.run only reads sessionId from the command body and publishes nothing; the callback's body is analysed where the feature defines it.",
+  },
   'apps/server/src/modules/machine-commands/kinds.ts#ServerCommandKind.prepare': {
     kind: 'opaque',
     why: "a kind's optional hand-over step: it builds the body to send from current data, inside the hand-over transaction, with that transaction's store. The frame goes to the daemon only after that transaction commits (`MachineCommandService.handOver`). The body is the feature's, analysed where the feature writes it down.",
