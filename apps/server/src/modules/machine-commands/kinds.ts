@@ -47,6 +47,14 @@ export interface ServerCommandKind<Body = unknown> {
    * throw ends it `failed` with `prepare-failed`.
    */
   readonly prepare?: (command: MachineCommandView, store: SessionStore) => Promise<unknown>
+  /**
+   * The sessions `prepare` writes through the session repository, whose writes to one session
+   * wait their turn in a queue (POD-7759). The hand-over takes their turns BEFORE its
+   * transaction, as the machine report batch does (POD-7725): a write already queued on one of
+   * them waits for the transaction's lease, and a `prepare` inside the transaction that waited
+   * for that write's turn would wait forever.
+   */
+  readonly writeTurns?: (body: unknown) => readonly string[]
 }
 
 /**

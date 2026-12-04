@@ -5999,6 +5999,9 @@ export class SessionRegistry {
       store: this.store,
       nudges: machineNudges,
       linkSupports: machineCommandLink,
+      // A run's hand-over writes its session: that session's write turn comes before the lease.
+      holdWrites: (sessionIds, fn) =>
+        sessionsSvc.repository.holdSessionWrites(sessionIds as SessionId[], fn),
       send: (machineId, message) => {
         if (!machineCommandLink(machineId)) return false
         try {

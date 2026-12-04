@@ -5,6 +5,7 @@
  * The daemon is played by the test: it states marks and sends reports, and reads the frames the
  * service sends to a machine whose socket is "here".
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { asMachineId, firstAdminMemberId, type MachineId, type UserId } from '@podium/model'
 import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -53,14 +54,41 @@ interface Harness {
 
 let h: Harness
 
+/**
+ * Write turns per key, as `SessionRepository` queues one session's writes: a later writer waits
+ * for the earlier one; a write inside a held turn re-enters.
+ */
+class WriteTurns {
+  private readonly tails = new Map<string, Promise<void>>()
+  private readonly scope = new AsyncLocalStorage<ReadonlySet<string>>()
+  run<T>(keys: readonly string[], fn: () => Promise<T>): Promise<T> {
+    const held = this.scope.getStore()
+    const queued = keys.filter((key) => !held?.has(key))
+    if (queued.length === 0) return fn()
+    const inside = new Set([...(held ?? []), ...keys])
+    const run = Promise.all(queued.map((key) => this.tails.get(key))).then(() =>
+      this.scope.run(inside, fn),
+    )
+    const settled = run.then(
+      () => undefined,
+      () => undefined,
+    )
+    for (const key of queued) this.tails.set(key, settled)
+    return run
+  }
+}
+
 /** A server process: its nudges and its command service. */
-const newService = (): MachineCommandService => {
+const newService = (
+  holdWrites?: WriteTurns,
+  kinds: MachineCommandKinds = h.kinds,
+): MachineCommandService => {
   h.nudges = new MachineNudges({ store: h.store, connectedHere: () => [...h.links], pollMs: 0 })
   h.nudges.start()
   const service = new MachineCommandService({
     store: h.store,
     nudges: h.nudges,
-    kinds: h.kinds,
+    kinds,
     send: (machineId, message) => {
       if (!h.links.has(machineId)) return false
       const list = h.frames.get(machineId) ?? []
@@ -70,6 +98,7 @@ const newService = (): MachineCommandService => {
     },
     linkSupports: (machineId) => h.links.has(machineId),
     mayUseMachine: async (member) => h.access.get(member) !== false,
+    ...(holdWrites ? { holdWrites: (keys, fn) => holdWrites.run(keys, fn) } : {}),
     now: () => h.clock,
   })
   service.start()
@@ -356,6 +385,64 @@ describe('the hand-over', () => {
       new Date().toISOString(),
     )
     expect(await h.service.machineSupportsCommands(M1)).toBe(true)
+  })
+
+  it('takes a kind’s write turns before its transaction: a write queued on them cannot deadlock it (POD-7759)', async () => {
+    const turns = new WriteTurns()
+    // A kind of its own whose prepare writes through the session's turn.
+    const kinds = createMachineCommandKinds()
+    await stopService()
+    h.service = newService(turns, kinds)
+    const order: string[] = []
+    let entered!: () => void
+    const inPrepare = new Promise<void>((resolve) => {
+      entered = resolve
+    })
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    kinds.define({
+      kind: 'test.probe',
+      schema: z.object({ s: z.string() }),
+      writeTurns: (body) => [(body as { s: string }).s],
+      // As a run's hand-over writes its session: through that session's write turn.
+      prepare: async (command) => {
+        entered()
+        await gate
+        await turns.run(['s1'], async () => {
+          order.push('prepare')
+        })
+        return command.body
+      },
+    })
+    await createMachineCommand(
+      h.store,
+      { id: 't1', machineId: M1, kind: 'test.probe', partition: 'session:s1', body: { s: 's1' } },
+      { kinds, now: h.clock },
+    )
+    h.links.add(M1)
+    const marked = h.service.onCommandsReceived(M1, {
+      type: 'machineCommandsReceived',
+      databaseId: DB1,
+      epoch: 0,
+      mark: 0,
+    })
+    await inPrepare
+    // Another write to the session, queued while the hand-over prepares: it needs the lease.
+    const sibling = turns.run(['s1'], () =>
+      h.store.transact(async () => {
+        await h.store.machineNudges.raise(M2, 'test', h.clock)
+        order.push('sibling')
+      }),
+    )
+    release()
+    const done = Promise.all([marked, sibling]).then(() => 'done' as const)
+    const stuck = new Promise<'stuck'>((resolve) => setTimeout(() => resolve('stuck'), 3000))
+    expect(await Promise.race([done, stuck])).toBe('done')
+    await flush()
+    expect(order).toEqual(['prepare', 'sibling'])
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['t1'])
   })
 
   it('sends everything above the mark again when the daemon states the same mark: a gap', async () => {

@@ -71,6 +71,11 @@ defineCommandKind<SessionRunCommandBody>({
   // The person the start is for must still be allowed to use the machine at the hand-over
   // (this replaces the lifecycle controller's own re-check).
   recheck: true,
+  // The hand-over writes the session's row (`starting`) through the session repository.
+  writeTurns: (body) => {
+    const sessionId = (body as { sessionId?: unknown } | null)?.sessionId
+    return typeof sessionId === 'string' ? [sessionId] : []
+  },
   prepare: async (command, store) => {
     const h = handlers.get(store)
     if (!h) throw new Error('this process holds no session.run handlers for the workspace')

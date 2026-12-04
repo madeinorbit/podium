@@ -64,6 +64,11 @@ export interface MachineCommandServiceDeps {
   readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
   /** The nudges of this process: a created or cancelled command nudges its machine. */
   readonly nudges: MachineNudges
+  /**
+   * Run `fn` holding the write turns of these sessions (`SessionRepository.holdSessionWrites`),
+   * for a kind's {@link ServerCommandKind.writeTurns}. Without it, no turn is taken.
+   */
+  readonly holdWrites?: <T>(sessionIds: readonly string[], fn: () => Promise<T>) => Promise<T>
   readonly now?: () => number
 }
 
@@ -320,51 +325,68 @@ export class MachineCommandService {
     machineId: MachineId,
     mode: 'resend' | 'new',
     cancels: boolean,
+    turns: readonly string[] = [],
   ): Promise<void> {
     const link = this.links.get(machineId)
     if (!link || this.closed || !this.deps.linkSupports(machineId)) return
     const now = this.now()
-    const plan = await this.store.transact(async () => {
-      const heads = await this.store.machineCommands.heads(machineId, now)
-      if (heads.epoch !== link.epoch) return undefined
-      const expired = await this.store.machineCommands.expireDueOfMachine(machineId, now)
-      await announceEnded(this.store, expired, this.kinds)
-      const rows = await this.store.machineCommands.waitingAbove(
-        machineId,
-        heads.received,
-        MACHINE_COMMAND_SEND_WINDOW,
-      )
-      const out: MachineCommandRow[] = []
-      const access = new Map<UserId, boolean>()
-      let offered = heads.offered
-      for (const row of rows) {
-        if (row.afterSeq !== null) {
-          if (mode === 'resend') out.push(row)
-          continue
-        }
-        const sent = await this.handOverOne(row, heads, offered, access, now)
-        if (sent === 'stop') break
-        if (sent === undefined) continue
-        offered = sent.seq
-        out.push(sent)
-      }
-      if (offered !== heads.offered) {
-        await this.store.machineCommands.writeHeads(
-          {
-            machineId,
-            epoch: heads.epoch,
-            offered,
-            received: heads.received,
-            databaseId: heads.databaseId,
-          },
-          now,
+    // THE SESSIONS' WRITE TURNS BEFORE THE LEASE (POD-7759). A command whose `prepare` writes a
+    // session whose turn this pass does not hold is not handed over here, nor any after it: the
+    // next pass takes the turns of all of them first, then its transaction.
+    const hold = this.deps.holdWrites
+    const held = new Set(turns)
+    let wanted: string[] | undefined
+    const pass = () =>
+      this.store.transact(async () => {
+        wanted = undefined
+        const heads = await this.store.machineCommands.heads(machineId, now)
+        if (heads.epoch !== link.epoch) return undefined
+        const expired = await this.store.machineCommands.expireDueOfMachine(machineId, now)
+        await announceEnded(this.store, expired, this.kinds)
+        const rows = await this.store.machineCommands.waitingAbove(
+          machineId,
+          heads.received,
+          MACHINE_COMMAND_SEND_WINDOW,
         )
-      }
-      return {
-        rows: out,
-        cancels: cancels ? await this.store.machineCommands.cancelsOfMachine(machineId) : [],
-      }
-    })
+        const out: MachineCommandRow[] = []
+        const access = new Map<UserId, boolean>()
+        let offered = heads.offered
+        for (const row of rows) {
+          if (row.afterSeq !== null) {
+            if (mode === 'resend') out.push(row)
+            continue
+          }
+          // Once one command waits for turns, the rest wait too (their order is the numbering):
+          // their turns are gathered, so the next pass takes every turn of the window at once.
+          const rowTurns = hold ? this.writeTurnsOf(row) : []
+          if (wanted || rowTurns.some((turn) => !held.has(turn))) {
+            wanted = [...(wanted ?? held), ...rowTurns]
+            continue
+          }
+          const sent = await this.handOverOne(row, heads, offered, access, now)
+          if (sent === 'stop') break
+          if (sent === undefined) continue
+          offered = sent.seq
+          out.push(sent)
+        }
+        if (offered !== heads.offered) {
+          await this.store.machineCommands.writeHeads(
+            {
+              machineId,
+              epoch: heads.epoch,
+              offered,
+              received: heads.received,
+              databaseId: heads.databaseId,
+            },
+            now,
+          )
+        }
+        return {
+          rows: out,
+          cancels: cancels ? await this.store.machineCommands.cancelsOfMachine(machineId) : [],
+        }
+      })
+    const plan = hold && held.size > 0 ? await hold([...held], pass) : await pass()
     if (!plan) return
     for (const row of plan.rows) {
       this.deps.send(machineId, {
@@ -380,6 +402,18 @@ export class MachineCommandService {
       })
     }
     for (const id of plan.cancels) this.deps.send(machineId, { type: 'machineCommandCancel', id })
+    if (wanted) await this.handOver(machineId, 'new', false, [...new Set(wanted)])
+  }
+
+  /** The write turns a waiting command's `prepare` needs; none for a body that does not parse. */
+  private writeTurnsOf(row: MachineCommandRow): readonly string[] {
+    const turns = this.kinds.get(row.kind)?.writeTurns
+    if (!turns) return []
+    try {
+      return turns(JSON.parse(row.bodyJson) as unknown)
+    } catch {
+      return []
+    }
   }
 
   /**
