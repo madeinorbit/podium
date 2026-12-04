@@ -41,10 +41,12 @@ import {
   bucketMachines,
   type CrashReport,
   normalizeArch,
+  normalizeLabs,
   normalizeOs,
   normalizeVersion,
   TELEMETRY_SCHEMA_VERSION,
   type TelemetryFeature,
+  type TelemetryLabsFlag,
   type TelemetryReport,
   type TelemetryStarEvent,
   type TelemetryStarSurface,
@@ -81,6 +83,9 @@ export interface EmitterDeps {
   /** Baked-in app version; folded to the schema's alphabet ('dev' for source runs). */
   version?: string
   gauges: () => TelemetryGauges
+  /** The Labs flag ids enabled right now, read when a report is built. Unknown
+   *  ids are dropped; absent means the host does not report Labs flags. */
+  labs?: () => readonly string[]
   env?: EnvSource
   loadConfig?: () => PodiumConfig
   now?: () => number
@@ -98,7 +103,10 @@ export class TelemetryEmitter {
   private crashSignatures = new Map<string, number>()
   private crashesThisWindow = 0
   private timer: ReturnType<typeof setTimeout> | undefined
-  private readonly deps: Required<Omit<EmitterDeps, 'version'>> & { version: string }
+  private readonly deps: Required<Omit<EmitterDeps, 'version' | 'labs'>> & {
+    version: string
+    labs: EmitterDeps['labs']
+  }
 
   constructor(deps: EmitterDeps) {
     this.deps = {
@@ -106,6 +114,7 @@ export class TelemetryEmitter {
       installRoot: deps.installRoot,
       version: normalizeVersion(deps.version),
       gauges: deps.gauges,
+      labs: deps.labs,
       env: deps.env ?? process.env,
       loadConfig: deps.loadConfig ?? (() => loadConfig()),
       now: deps.now ?? (() => Date.now()),
@@ -217,6 +226,7 @@ export class TelemetryEmitter {
         version: string
         os: ReturnType<typeof normalizeOs>
         arch: ReturnType<typeof normalizeArch>
+        labs?: TelemetryLabsFlag[]
       }
     | undefined {
     const installId = this.deps.loadConfig().telemetry?.installId
@@ -226,6 +236,18 @@ export class TelemetryEmitter {
       version: this.deps.version,
       os: normalizeOs(this.deps.platform),
       arch: normalizeArch(this.deps.arch),
+      ...this.labs(),
+    }
+  }
+
+  /** The enabled Labs flags, or nothing when the host does not say or its read
+   *  fails: a broken read must cost the field, never the report. */
+  private labs(): { labs?: TelemetryLabsFlag[] } {
+    if (!this.deps.labs) return {}
+    try {
+      return { labs: normalizeLabs(this.deps.labs()) }
+    } catch {
+      return {}
     }
   }
 

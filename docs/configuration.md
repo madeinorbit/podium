@@ -49,6 +49,7 @@ file keys; later file values are operator overrides and are never re-imported.
 | `PODIUM_UPDATE_CHANNEL` | `updateChannel` | `stable` | `resolveUpdateChannel()` |
 | `PODIUM_UPDATE_FEED` | `updateFeed` | GitHub Releases | `resolveUpdateFeed()` |
 | `PODIUM_UPDATE_FEED_POLLING` | `updateFeedPolling` | `on` | `resolveUpdateFeedPolling()` |
+| `PODIUM_DEVELOPMENT` | `features["podium-development"]` | off | `resolveFeatureOverrides()` |
 | `PODIUM_AUTH_MODE` | `auth.mode` | `local` | `resolveAuthMode()` |
 | `PODIUM_AUTH_SIGN_IN_URL` | `auth.signInUrl` | unset (same-origin `/account/sign-in`) | `resolveAuthSignInUrl()` |
 | `PODIUM_MODE` | `mode` | unset (needs setup) | `resolveMode()` |
@@ -75,6 +76,25 @@ A source publisher may still resolve its own local development feed when it
 publishes a target. Validation and multi-instance tooling explicitly set `off`;
 tests that exercise a feed can opt in with `on`. Docker update fixtures enable
 polling only after wiring their local release host.
+
+### `PODIUM_DEVELOPMENT`
+
+Set `1` on every test and development instance. It turns Settings → Labs →
+Podium development on (and locks the toggle), above `config.json`; `0` forces it
+off. Telemetry reports carry the enabled Labs flags, so this is how reports from
+Podium's own test installs are told apart from real ones
+([TELEMETRY.md](TELEMETRY.md)). It is the only Labs flag the environment can set.
+
+For an installed instance whose service does not inherit your shell, set it
+in that instance's `config.json` instead:
+
+```json
+{ "features": { "podium-development": true } }
+```
+
+`scripts/test-instance-feed-policy.sh` writes `PODIUM_DEVELOPMENT=1` (with
+`PODIUM_UPDATE_FEED_POLLING=off`) into a provisioned machine's environment, and
+VPS lab boxes set it already.
 
 ### `PODIUM_MODE`
 

@@ -46,7 +46,7 @@ export function serverFeatureFacts(
   const version = env.PODIUM_APP_VERSION ?? process.env.PODIUM_APP_VERSION ?? 'dev'
   // The channel only when a layer ABOVE the instance preference sets it.
   const resolved = resolveSetting('updateChannel', config, env)
-  const overrides = resolveFeatureOverrides(config)
+  const overrides = resolveFeatureOverrides(config, env)
   return {
     devMode: version === 'dev',
     developmentBuild: isDevChannelVersion(version),

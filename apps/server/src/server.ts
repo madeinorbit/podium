@@ -99,6 +99,7 @@ import { captureServerBuildVersion, serverBuildSourceDigest } from './build-vers
 import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { controlSocketHandler } from './control-socket'
+import { getFeatureStates } from './features'
 import {
   edgeWorkspaceBinding,
   registerArtifactRoute,
@@ -1161,6 +1162,12 @@ export async function startServer(
   const telemetry = wireTelemetry({
     bus: registry.modules.bus,
     machineCount: () => telemetryMachineCount,
+    // Labs flags let reports from Podium's own development and test installs
+    // (Podium development on) be told apart from everyone else's.
+    labs: () =>
+      getFeatureStates(store.settings.committedSettings())
+        .flags.filter((flag) => flag.enabled)
+        .map((flag) => flag.id),
     loadConfig: () => store.settings.telemetryConfig(),
   })
   const repos = new RepoRegistry(registry, store)

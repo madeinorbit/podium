@@ -22,6 +22,7 @@ import {
   InstallAgeBucket,
   MachinesBucket,
   TELEMETRY_FEATURES,
+  TELEMETRY_LABS_FLAGS,
   TELEMETRY_STAR_EVENTS,
   TELEMETRY_STAR_SURFACES,
   TelemetryArch,
@@ -68,6 +69,7 @@ describe('docs/TELEMETRY.md lists every value each closed enum admits', () => {
     ['machines', MachinesBucket.options],
     ['errorType', ErrorType.options],
     ['features', TELEMETRY_FEATURES],
+    ['labs', TELEMETRY_LABS_FLAGS],
     ['githubStar surface', TELEMETRY_STAR_SURFACES],
     ['githubStar event', TELEMETRY_STAR_EVENTS],
   ]

@@ -131,6 +131,14 @@ routing. Drive the smallest affected interaction once and observe the external e
   not several clients on one server
   ([docs/agents/multi-instance.md](docs/agents/multi-instance.md)).
 
+Start every Podium instance you run for testing or development with `PODIUM_DEVELOPMENT=1` in
+its environment: dev servers, named instances, VMs, Docker boxes. It turns Labs → Podium
+development on, which telemetry reports carry, so our own installs can be filtered out. An
+installed instance whose service does not inherit your shell takes
+`"features": {"podium-development": true}` in its `config.json` instead. Provisioned machines get
+it from `scripts/test-instance-feed-policy.sh`; VPS lab boxes already have it
+([docs/configuration.md § PODIUM_DEVELOPMENT](docs/configuration.md#podium_development)).
+
 ## Frontend data
 
 Before changing how a client screen gets or derives data, including `packages/client-graph`
