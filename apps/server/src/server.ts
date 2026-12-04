@@ -1905,13 +1905,16 @@ export async function startServer(
     if (syncChild?.status().state !== 'running' || syncChildCommand === undefined) return undefined
     return syncChildAddress(databaseLocation, syncChildCommand, syncChildReadyPort)
   }
+  const syncRelayFacts = new LifecyclePort<
+    Pick<ReturnType<typeof boundMemberOfRequest>, 'factsOf'>
+  >('Sync relay facts')
   const syncPipe =
     syncChildPlacement === 'off' || rehearsal || recoveryOnly
       ? undefined
       : createSyncPipe({
           target: syncChildTarget,
           // The facts this process's trust boundary works out, as `/client`'s sign-in reads them.
-          factsOf: (request) => memberOfRequest.factsOf(observedRequest(request)),
+          factsOf: (request) => syncRelayFacts.read().factsOf(observedRequest(request)),
         })
   const syncChildComponent = (): SyncChildComponent | undefined => {
     if (syncChild === undefined) return undefined
@@ -2074,6 +2077,7 @@ export async function startServer(
   })
   // Resolves a request in the workspace it is bound to.
   const memberOfRequest = boundMemberOfRequest(workspaceEdge)
+  syncRelayFacts.install(memberOfRequest)
   // SIGN-INS FROM BEFORE SHARED SIGN-IN (POD-6751): only on a server that
   // built its own identity core, and not on a store that cannot be written.
   // The period is fixed here, after the migrations and the local identity
