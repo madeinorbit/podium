@@ -167,9 +167,9 @@ test('Postgres: a grant on one Core hands its mail to the session connected to a
   const cluster = await startCoreTestCluster('pg')
   try {
     const recipient = await target(cluster, 1)
+    await lockMail(cluster, 0, recipient, 'prepare')
     const connected = await attach(cluster, 1, recipient)
     try {
-      await lockMail(cluster, 0, recipient, 'prepare')
       const start = Date.now()
       await lockMail(cluster, 0, recipient, 'grant')
       await delivered(cluster, 1, recipient, connected, 5_000)

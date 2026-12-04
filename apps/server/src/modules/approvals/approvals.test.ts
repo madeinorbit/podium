@@ -22,7 +22,11 @@ import { randomUUID } from 'node:crypto'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { afterCommit } from '../../store/executor/executor'
-import { countStatements, settledCommand } from '../../test-support/statement-count'
+import {
+  countStatements,
+  quietBackgroundWork,
+  settledCommand,
+} from '../../test-support/statement-count'
 import { outsideWriteProvenance } from '../../write-provenance'
 import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
@@ -249,6 +253,9 @@ describe('the person decides with records.effect.edit', () => {
     const measure = async (defer: boolean) => {
       const o = await makeOracle()
       const { id } = await askFor(o, { kind: 'update' })
+      // Local refresh runs after the cause commits; count the command and its
+      // mail write, without unrelated refresh reads racing the probe.
+      await quietBackgroundWork(o.reg)
       const notify = approvalDeps(o).notifyIssue.bind(approvalDeps(o))
       if (defer)
         vi.spyOn(approvalDeps(o), 'notifyIssue').mockImplementation(async (issue, body) => {
@@ -268,9 +275,22 @@ describe('the person decides with records.effect.edit', () => {
           (row) => row.fromName === 'approval-broker',
         ),
       ).toHaveLength(1)
-      return tally.statements
+      return tally
     }
-    expect(await measure(false)).toBeLessThanOrEqual(await measure(true))
+    const saved = await measure(false)
+    const deferred = await measure(true)
+    const delta = [...new Set([...saved.byQuery.keys(), ...deferred.byQuery.keys()])].flatMap(
+      (key) => {
+        const difference = (saved.byQuery.get(key) ?? 0) - (deferred.byQuery.get(key) ?? 0)
+        return difference === 0 ? [] : [{ query: key, difference }]
+      },
+    )
+    console.info('Denial mail statements', {
+      saved: saved.statements,
+      deferred: deferred.statements,
+      delta,
+    })
+    expect(saved.statements, JSON.stringify(delta)).toBeLessThanOrEqual(deferred.statements)
   })
 
   it('no mail when the requesting CLI is still blocked on the decision (it reports itself)', async () => {
