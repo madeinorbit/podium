@@ -20,14 +20,14 @@
 
 import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto'
 import {
-  closeSync,
-  constants,
   existsSync,
+  linkSync,
   mkdirSync,
-  openSync,
+  mkdtempSync,
   readFileSync,
+  rmSync,
   statSync,
-  writeSync,
+  writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -103,18 +103,28 @@ function readKeyFile(path: string): Buffer {
   return key
 }
 
-/** Create a new key file, owner-only, refusing to replace anything already there. */
+/** Publish a complete owner-only key, adopting another creator's winning file. */
 function createKeyFile(path: string): Buffer {
   const dir = dirname(path)
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 })
   const key = randomBytes(KEY_BYTES)
-  const fd = openSync(path, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600)
+  const staging = mkdtempSync(join(dir, '.vault-key-'))
   try {
-    writeSync(fd, `${key.toString('base64')}\n`)
+    const staged = join(staging, 'key')
+    writeFileSync(staged, `${key.toString('base64')}\n`, { flag: 'wx', mode: 0o600 })
+    // Linking publishes all bytes at once and refuses to replace an existing path.
+    // A racing reader can therefore never see a newly created but still empty file.
+    try {
+      linkSync(staged, path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      key.fill(0)
+      return readKeyFile(path)
+    }
+    return key
   } finally {
-    closeSync(fd)
+    rmSync(staging, { recursive: true, force: true })
   }
-  return key
 }
 
 function seal(key: Buffer, plaintext: Buffer): Buffer {
