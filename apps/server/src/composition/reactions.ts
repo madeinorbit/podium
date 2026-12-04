@@ -309,13 +309,41 @@ export const REACTIONS = [
     scopeInvariant: 'Visibility is evaluated for each authenticated subscriber before delivery.',
   },
   {
+    id: 'notify.attention-push',
+    description:
+      'Send attention pushes after a counted state change, unless the member has a visible window.',
+    trigger: 'session.stateChanged',
+    durability: 'durable',
+    replay: {
+      mode: 'startup-reconcile',
+      sourceOfTruth:
+        'notify.attention-push job saved in the session state transaction; current session and member window leases',
+      reauthorizeAtApply: true,
+    },
+    idempotency: { key: 'workspace + session', duplicatePolicy: 'best-effort-repeat' },
+    ordering:
+      'Coalesced by session; current state, owner and visibility checked by the worker before sending.',
+    retry:
+      'At most two claimed attempts; crash after send and before finish can duplicate once. Finish immediately after bounded external sends.',
+    failureOwner: 'background worker',
+    observability: {
+      registry: true,
+      events: ['session.phase'],
+      metrics: ['job runs', 'push failures'],
+    },
+    principal: delegated(),
+    scopeInvariant:
+      'The current session owner must still match the saved recipient; routes are read for that member only.',
+  },
+  {
     id: 'messaging.telegram-attention',
     description: 'Route notification policy decisions to the owning user Telegram binding.',
     trigger: 'notification.telegramRequested',
     durability: 'in-memory',
     replay: {
       mode: 'none',
-      reason: 'Attention pushes are best-effort and are never replayed after restart.',
+      reason:
+        'Live requests from settings replay and other external notices are best-effort; session state attention uses notify.attention-push instead.',
     },
     idempotency: {
       key: 'owner user + session or notification fact + attention transition',

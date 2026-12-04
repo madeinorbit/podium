@@ -1,8 +1,15 @@
-import { type AgentRuntimeState, asIssueId, asSessionId, asUserId, type UserId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asIssueId,
+  asSessionId,
+  asUserId,
+  type UserId,
+} from '@podium/model'
 import { PodiumSettings } from '@podium/runtime'
 import { describe, expect, it, vi } from 'vitest'
 import { openTestStore } from '../../test-support/open-test-store'
 import { EventBus } from '../bus'
+import { NotificationDelivery } from './delivery'
 import { type NotifyDeps, NotifyService, type SessionNoticeInfo } from './service'
 
 /**
@@ -43,6 +50,7 @@ const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
 function harness(input: { routeAvailable: boolean; cwd?: string }) {
   const requested: Array<{ ownerUserId: UserId; text: string }> = []
   const pushed: Array<{ chatId: string }> = []
+  const web: Array<{ title?: string }> = []
   const settings = PodiumSettings.parse({
     notifications: { web: true, ntfyTopic: '', telegramChatId: '4242' },
   })
@@ -55,17 +63,27 @@ function harness(input: { routeAvailable: boolean; cwd?: string }) {
     },
     appendEvent: () => {},
     now: () => NOW,
-    clients: () => [],
-    sessionInfo: () => input.cwd ? { ...info(), name: '', title: '', cwd: input.cwd } : info(),
+    clients: () => [
+      {
+        visible: false,
+        send: (msg) => {
+          if (msg.type === 'attentionEvent') web.push(msg)
+        },
+      },
+    ],
+    sessionInfo: () => (input.cwd ? { ...info(), name: '', title: '', cwd: input.cwd } : info()),
     sessionStates: async () => [],
   }
   const bus = new EventBus()
-  const service = new NotifyService(
-    deps,
-    { ntfy: () => {}, telegram: (config) => pushed.push({ chatId: config.chatId }) },
-    bus,
-  )
-  return { service, bus, requested, pushed, deps }
+  const pushers = {
+    ntfy: () => {},
+    telegram: (config: { chatId: string }) => {
+      pushed.push({ chatId: config.chatId })
+    },
+  }
+  const service = new NotifyService(deps, pushers, bus)
+  const delivery = new NotificationDelivery(deps, pushers)
+  return { service, bus, requested, pushed, deps, delivery, web }
 }
 
 /** The bus schedules listeners; it does not await them. */
@@ -74,13 +92,18 @@ const settle = async (): Promise<void> => {
 }
 
 describe('stopped sessions do not produce phase notices (POD-4992)', () => {
-  it.each(['hibernated', 'exited'] as const)('ignores a state change whose session is already %s when the bus delivers it', async (status) => {
+  it.each([
+    'hibernated',
+    'exited',
+  ] as const)('ignores a state change whose session is already %s when the bus delivers it', async (status) => {
     const h = harness({ routeAvailable: true })
     const appendEvent = vi.fn()
     h.deps.appendEvent = appendEvent
     h.deps.sessionInfo = () => ({ ...info(), status })
     await h.bus.emitSettled('session.stateChanged', {
-      sessionId: asSessionId('s1'), ownerUserId: OWNER, prev: state('working'),
+      sessionId: asSessionId('s1'),
+      ownerUserId: OWNER,
+      prev: state('working'),
       next: { ...state('idle'), idle: { kind: 'done' } },
     })
     expect(appendEvent).not.toHaveBeenCalled()
@@ -93,15 +116,23 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
     const appendEvent = vi.fn()
     h.deps.appendEvent = appendEvent
     await h.bus.emitSettled('session.stateChanged', {
-      sessionId: asSessionId('s1'), ownerUserId: OWNER, prev: state('working'),
+      sessionId: asSessionId('s1'),
+      ownerUserId: OWNER,
+      prev: state('working'),
       next: { ...state('idle'), idle: { kind: 'done' } },
     })
-    expect(appendEvent).toHaveBeenCalledWith(expect.objectContaining({
-      kind: 'session.phase', subject: 's1',
-      payload: expect.objectContaining({
-        producer: 'notify.session.stateChanged', sessionStatus: 'live', phase: 'idle', verdict: 'done',
+    expect(appendEvent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        kind: 'session.phase',
+        subject: 's1',
+        payload: expect.objectContaining({
+          producer: 'notify.session.stateChanged',
+          sessionStatus: 'live',
+          phase: 'idle',
+          verdict: 'done',
+        }),
       }),
-    }))
+    )
   })
 })
 
@@ -116,7 +147,13 @@ describe('the per-user Telegram route gate', () => {
       next: state('needs_user'),
     })
     await settle()
-
+    expect(h.requested).toEqual([])
+    // The background handler uses this same delivery policy, after its durable state check.
+    await h.delivery.notifyExternal(
+      { title: 'needs you', body: 'question' },
+      OWNER,
+      asSessionId('s1'),
+    )
     expect(h.requested.map((r) => r.ownerUserId)).toEqual([OWNER])
   })
 
@@ -130,7 +167,11 @@ describe('the per-user Telegram route gate', () => {
       next: state('needs_user'),
     })
     await settle()
-
+    await h.delivery.notifyExternal(
+      { title: 'needs you', body: 'question' },
+      OWNER,
+      asSessionId('s1'),
+    )
     // Neither the per-user request nor the raw push: an unbound route is not a
     // reason to fall back to the instance-wide chat id.
     expect(h.requested).toEqual([])
@@ -209,12 +250,20 @@ describe('NotifyService under the async store (POD-3820)', () => {
   })
 })
 
-
-it.each(['/src/podium', 'C:\\src\\podium'])('machine paths: notification title from %s', async cwd => {
+it.each([
+  '/src/podium',
+  'C:\\src\\podium',
+])('machine paths: notification title from %s', async (cwd) => {
   const h = harness({ routeAvailable: true, cwd })
-  h.bus.emit('session.stateChanged', { sessionId: asSessionId('s1'), ownerUserId: OWNER, prev: state('working'), next: state('needs_user') })
+  h.bus.emit('session.stateChanged', {
+    sessionId: asSessionId('s1'),
+    ownerUserId: OWNER,
+    prev: state('working'),
+    next: state('needs_user'),
+  })
   await settle()
-  expect(h.requested).toHaveLength(1)
-  expect(h.requested[0]?.text).toContain('podium')
-  expect(h.requested[0]?.text).not.toContain(cwd)
+  expect(h.requested).toHaveLength(0)
+  expect(h.web).toHaveLength(1)
+  expect(h.web[0]?.title).toContain('podium')
+  expect(h.web[0]?.title).not.toContain(cwd)
 })

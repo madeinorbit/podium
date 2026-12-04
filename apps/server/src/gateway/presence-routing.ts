@@ -5,6 +5,7 @@
  * microtask that drains bounded/coalescing queues.
  */
 
+import { createLogger } from '@podium/logger'
 import {
   asSubscriberId,
   PlaneRouter,
@@ -24,6 +25,8 @@ import {
 } from '@podium/protocol'
 import type { ClientConn, ClientRegistry } from './client-registry'
 
+const log = createLogger('server:window-presence')
+
 export const STREAM_QUEUE_MAX_FRAMES = 64
 export const STREAM_EVICT_AFTER_DROPS = 3
 export const STREAM_PUBLISH_MAX_HZ = 60
@@ -33,6 +36,11 @@ export interface PresenceRoutingDeps {
   readonly clients: ClientRegistry
   readonly prepareVisibility: (rooms: readonly RoomRef[]) => Promise<VisibilityResolver>
   readonly now?: () => number
+  readonly windowVisibility?: (
+    conn: ClientConn,
+    visible: boolean,
+    windowId: string,
+  ) => Promise<void>
 }
 
 const identityOf = (principal: Principal): PresenceIdentity => {
@@ -64,6 +72,8 @@ export class PresenceRouting {
   private readonly pressureDrops = new Map<string, number>()
   private flushScheduled = false
   private joiningVisibility: VisibilityResolver | undefined
+  private readonly windowWrites = new Map<string, Promise<void>>()
+  private readonly windowScope = crypto.randomUUID()
 
   constructor(private readonly deps: PresenceRoutingDeps) {
     this.now = deps.now ?? (() => performance.now())
@@ -103,7 +113,8 @@ export class PresenceRouting {
       case 'presenceUpdate':
         if (!this.admitUpdate(target.subscriberId, frame.room)) return
         this.port.publishPresence(target, frame.room, frame.payload, frame.visible)
-        if (frame.visible !== undefined) conn.visible = frame.visible
+        if (frame.visible !== undefined && frame.visible !== conn.visible)
+          await this.setVisible(conn, frame.visible)
         this.scheduleFlush()
         return
       default:
@@ -112,12 +123,37 @@ export class PresenceRouting {
   }
 
   /** Forward mapping of the legacy room-less page visibility frame. */
-  setVisible(conn: ClientConn, visible: boolean): void {
+  async setVisible(conn: ClientConn, visible: boolean): Promise<void> {
     conn.visible = visible
     this.port.setVisible(this.target(conn), visible)
+    await this.writeWindowVisibility(conn, visible)
+  }
+
+  /** Socket ids are process-local (c0, c1, ...); never use one alone as a stored lease key. */
+  windowKey(conn: ClientConn): string {
+    return `${this.windowScope}:${conn.id}`
+  }
+
+  private writeWindowVisibility(conn: ClientConn, visible: boolean): Promise<void> {
+    const write = this.deps.windowVisibility
+    if (!write || (visible && this.deps.clients.get(conn.id) !== conn)) return Promise.resolve()
+    // Disconnect's clear follows any renewal already in flight for this socket.
+    const pending = (this.windowWrites.get(conn.id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => write(conn, visible, this.windowKey(conn)))
+    this.windowWrites.set(conn.id, pending)
+    void pending
+      .finally(() => {
+        if (this.windowWrites.get(conn.id) === pending) this.windowWrites.delete(conn.id)
+      })
+      .catch(() => {})
+    return pending
   }
 
   disconnect(conn: ClientConn): void {
+    void this.writeWindowVisibility(conn, false).catch((error: unknown) => {
+      log.warn('window visibility clear failed; its lease will expire', { error })
+    })
     const subscriberId = asSubscriberId(conn.id)
     this.port.disconnect(subscriberId)
     for (const key of this.lastUpdateAt.keys()) {
@@ -185,7 +221,8 @@ export class PresenceRouting {
       if (
         this.deps.clients.get(conn.id) !== conn ||
         !this.deps.subscriptions.has(key, subscriberId)
-      ) continue
+      )
+        continue
       if (visibility.canSee(conn.principal, room) === true) continue
       this.port.evict(this.target(conn), room)
     }

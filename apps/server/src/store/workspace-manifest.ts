@@ -207,6 +207,13 @@ export const TABLE_MANIFEST = {
     'natural',
     'work handed to one machine of the workspace (POD-7688); the id is chosen from the thing it serves',
   ),
+  member_window_presence: {
+    class: 'install',
+    origin: 'schema',
+    idgen: 'natural',
+    reason:
+      'operational window leases (POD-7342), keyed by workspace and member; the global handle avoids the workspace write lock, as jobs does. The repository binds both keys; no row is synced or captured',
+  },
   jobs: {
     class: 'install',
     origin: 'schema',
@@ -541,6 +548,7 @@ export const INSTALL_TABLE_EXPORTS = {
   server_secrets: 'serverSecrets',
   maintenance_leases: 'maintenanceLeases',
   jobs: 'jobs',
+  member_window_presence: 'memberWindowPresence',
 } as const satisfies Partial<Record<InstallTableName, string>>
 export type InstallTableExport = (typeof INSTALL_TABLE_EXPORTS)[keyof typeof INSTALL_TABLE_EXPORTS]
 
@@ -620,6 +628,13 @@ export const GLOBAL_REPOSITORY_FILES: ReadonlyMap<
     {
       reason:
         "a workspace's maintenance repository; the maintenance lease it reads and renews is the install's fence (maintenance_leases, an install table)",
+    },
+  ],
+  [
+    'apps/server/src/store/member-window-presence.ts',
+    {
+      reason:
+        'window visibility leases use the global handle so renewing a device takes no workspace write lock; every operation binds its workspace and member (POD-7342)',
     },
   ],
   [

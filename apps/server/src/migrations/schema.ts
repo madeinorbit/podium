@@ -5188,6 +5188,19 @@ export const concertmasterEntries = sqliteTable(
   ],
 )
 
+/** Operational visibility leases, never synced. A member can have windows on several edges. */
+export const memberWindowPresence = sqliteTable(
+  'member_window_presence',
+  {
+    workspaceId: text('workspace_id').notNull(),
+    memberId: text('member_id').notNull(),
+    /** Window id -> database-clock expiry in epoch milliseconds. Pruned on each update. */
+    leasesJson: text('leases_json').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.memberId] })],
+)
+
 /**
  * BACKGROUND JOBS (POD-7291; POD-6954 design 4.7). One row per (workspace, kind, key): work a
  * background worker runs once it is due. A worker takes a due row with one guarded update that

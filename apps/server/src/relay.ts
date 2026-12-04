@@ -1574,6 +1574,15 @@ export class SessionRegistry {
       clients: clientRegistry,
       prepareVisibility: prepareRoomVisibility,
       now: this.now,
+      windowVisibility: async (conn, visible, windowId) => {
+        if (conn.principal.kind !== 'user') return
+        await this.store.database.memberWindowPresence.update(
+          this.store.workspaceId,
+          conn.principal.user,
+          windowId,
+          visible,
+        )
+      },
     })
     // TOPICS (ADR 7 Amendment 2, POD-5800): the SAME registry, a second router.
     // The metrics producer's snapshot reads the hosts service, which is built

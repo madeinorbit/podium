@@ -12,7 +12,8 @@ import type { WorkspaceId } from '@podium/model'
  * lock from it), and the per-workspace write slot reads it at admission.
  *
  * A global context may write only `meta`, `server_secrets`, `maintenance_leases`,
- * the job queue `jobs` (POD-7291) and the provisioning insert of a workspace's
+ * the job queue `jobs` (POD-7291), operational `member_window_presence` leases (POD-7342),
+ * and the provisioning insert of a workspace's
  * `sync_feed` row (C3).
  */
 export type StoreContext =

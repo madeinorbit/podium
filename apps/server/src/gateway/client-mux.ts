@@ -120,7 +120,8 @@ const DISPATCH: Dispatcher = {
   tabRelease: toSessions,
   transcriptSubscribe: toSessions,
   transcriptUnsubscribe: toSessions,
-  presence: (mux, conn, msg) => mux.presence.setVisible(conn, msg.visible),
+  presence: (mux, conn, msg) =>
+    mux.enqueueSessionWork(conn, () => mux.presence.setVisible(conn, msg.visible)),
   viewState: toSessions,
   setSessionDraft: toSessions,
   draftEdit: toSessions,

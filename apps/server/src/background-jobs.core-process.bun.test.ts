@@ -21,11 +21,14 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
+  CAP_SESSION_AGENT_STATE_V1,
   type ControlMessage,
   type DaemonMessage,
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
+import { ATTENTION_PUSH } from './modules/notify/attention-push'
+import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   TEST_FLAGGED_JOB,
@@ -82,6 +85,7 @@ async function openDevice(route: CoreTestRoute) {
   )
   await until('feedResume', () => frames.some((frame) => frame.type === 'feedResume'))
   return {
+    socket,
     rows: (entity: string) =>
       frames
         .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
@@ -870,6 +874,187 @@ test.each([
       `[POD-7755] ${engine}: background worker child idle RSS ${await residentMb(child.pid)} MB ` +
         `(server ${await residentMb(cluster.route(0).pid)} MB)`,
     )
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+/** A real daemon report enters whichever serving process owns the machine socket. */
+async function attentionSession(cluster: Cluster, via: number) {
+  const daemon = await cluster.enrollDaemon(via)
+  const socket = await cluster.connectDaemon(via, daemon, [
+    CAP_SESSION_AGENT_STATE_V1,
+    CAP_MACHINE_SESSIONS_HELD_V1,
+    CAP_MACHINE_REPORTS_V1,
+  ])
+  const frames: ControlMessage[] = []
+  socket.on('message', (raw, binary) => {
+    if (!binary) frames.push(JSON.parse(raw.toString()) as ControlMessage)
+  })
+  const link = {
+    send: (msg: DaemonMessage) => socket.send(JSON.stringify(msg)),
+    waitFor: async <T extends ControlMessage>(matches: (frame: ControlMessage) => frame is T) =>
+      await until('the daemon control frame', () => frames.find(matches)),
+  }
+  const reports = daemonReportHistory(`attention-${daemon.machineId}`)
+  await reports.attach(link)
+  link.send({
+    type: 'inventoryReport',
+    machineId: daemon.machineId,
+    inventory: fixtureInventory(),
+  } as DaemonMessage)
+  const held = await link.waitFor(
+    (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
+      frame.type === 'machineSessionsHeldRequest',
+  )
+  link.send({
+    type: 'machineSessionsHeld',
+    requestId: held.requestId,
+    sessions: [],
+    otherDurableLabels: [],
+  })
+  const { sessionId } = await until('the attention session is created', async () => {
+    try {
+      return (await cluster.session(via, {
+        op: 'create',
+        machineId: daemon.machineId,
+        agentKind: 'codex',
+      })) as { sessionId: string }
+    } catch {
+      return undefined
+    }
+  })
+  await until('the attention spawn', () =>
+    frames.some((frame) => frame.type === 'spawn' && frame.sessionId === sessionId),
+  )
+  link.send({
+    type: 'bind',
+    sessionId,
+    cmd: 'codex',
+    cwd: '/proj',
+    agentKind: 'codex',
+    geometry: { cols: 80, rows: 24 },
+  } as DaemonMessage)
+  await until(
+    'the attention session is live',
+    async () =>
+      ((await cluster.session(via, { op: 'read', sessionId })) as { status?: string }).status ===
+      'live',
+  )
+  let tick = 0
+  return {
+    sessionId,
+    async state(phase: 'working' | 'needs_user' | 'errored') {
+      const answer = await reports.send([
+        {
+          kind: 'sessionAgentState',
+          body: {
+            sessionId,
+            state: {
+              phase,
+              since: new Date(Date.parse('2026-12-01T10:00:00.000Z') + tick++ * 1000).toISOString(),
+              nativeSubagentCount: 0,
+            },
+          },
+        },
+      ])
+      expect(answer.refused).toEqual([])
+    },
+  }
+}
+
+test.each([
+  0, 1,
+])('attention push: ingress on process %s, shared visibility and separate Postgres worker', async (via) => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'api,machine', 2: 'worker' },
+    jobPollMs: 200,
+    env: {
+      0: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+      1: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+      2: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+    },
+  })
+  try {
+    await cluster.attentionPush(0, { action: 'configure' })
+    const session = await attentionSession(cluster, via)
+    const senderPid = cluster.route(2).pid
+    const pushes = async () =>
+      (await cluster.attentionPush(0, { action: 'pushes' })) as CoreAttentionPush[]
+    const expectCount = async (count: number) => {
+      await until(`${count} attention pushes`, async () => (await pushes()).length === count)
+      await delay(250)
+      const sent = await pushes()
+      expect(sent).toHaveLength(count)
+      expect(sent.every((push) => push.pid === senderPid)).toBe(true)
+      expect(sent.every((push) => push.topic === 'attention-test-topic')).toBe(true)
+    }
+    const finished = async () =>
+      await until(
+        'the attention job finished',
+        async () => (await cluster.jobRow(0, ATTENTION_PUSH.kind, session.sessionId)) == null,
+      )
+
+    await session.state('needs_user')
+    await expectCount(1)
+    await session.state('needs_user') // The unchanged attention phase does not count again.
+    await expectCount(1)
+
+    // The device is connected to the OTHER serving process, never the state ingress.
+    const other = 1 - via
+    const device = await openDevice(cluster.route(other))
+    device.socket.send(JSON.stringify({ type: 'presence', visible: true }))
+    await until(
+      'the other edge stored visible',
+      async () => (await cluster.attentionPush(0, { action: 'visible' })) === true,
+    )
+    await session.state('errored')
+    await finished()
+    await expectCount(1)
+
+    const alsoVisible = await openDevice(cluster.route(via))
+    alsoVisible.socket.send(JSON.stringify({ type: 'presence', visible: true }))
+    // Wait for this socket's write, not just for the already visible member row.
+    alsoVisible.socket.send(JSON.stringify({ type: 'ping' }))
+    await delay(250)
+    device.socket.send(JSON.stringify({ type: 'presence', visible: false }))
+    expect(await cluster.attentionPush(0, { action: 'visible' })).toBe(true)
+    await session.state('needs_user')
+    await finished()
+    await expectCount(1)
+    await alsoVisible.close()
+    await until(
+      'all windows hidden',
+      async () => (await cluster.attentionPush(0, { action: 'visible' })) === false,
+    )
+    await session.state('errored')
+    await expectCount(2)
+
+    device.socket.send(JSON.stringify({ type: 'presence', visible: true }))
+    await until(
+      'the other edge renewed visible',
+      async () => (await cluster.attentionPush(0, { action: 'visible' })) === true,
+    )
+    await session.state('needs_user')
+    await finished()
+    await expectCount(2)
+    expect(await cluster.attentionPush(other, { action: 'expire' })).toBe(false)
+    await session.state('errored')
+    await expectCount(3)
+
+    // The row is committed while the worker is down, then undone before its first claim.
+    await cluster.stop(2)
+    await session.state('working')
+    await session.state('needs_user')
+    expect(await cluster.jobRow(0, ATTENTION_PUSH.kind, session.sessionId)).not.toBeNull()
+    await session.state('working')
+    await cluster.start(2)
+    await finished()
+    await expectCount(3)
+    expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
+    expect((await cluster.jobDiagnostics(1)).runners).toEqual([])
+    await device.close()
   } finally {
     await cluster.close()
   }

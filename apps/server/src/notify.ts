@@ -53,7 +53,7 @@ export function attentionNotice(
   }
 }
 
-/** Fire-and-forget mobile push via ntfy.sh. Failures are logged, never thrown. */
+/** Best-effort mobile push via ntfy.sh; resolves after the bounded send attempt. */
 export async function pushNtfy(topic: string, notice: AttentionNotice): Promise<void> {
   // Publish as a JSON body, NOT via the X-Title header: titles carry the session
   // name, and Claude sets non-ASCII spinner titles (e.g. '✳ …'). undici rejects
@@ -62,6 +62,7 @@ export async function pushNtfy(topic: string, notice: AttentionNotice): Promise<
   // The JSON body is UTF-8 and has no such restriction.
   await fetch('https://ntfy.sh', {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       topic,
@@ -87,6 +88,7 @@ type PushTelegramFetch = (
 
 interface PushTelegramOptions {
   fetch?: PushTelegramFetch
+  threadRef?: string
 }
 
 type TelegramResponseBody = {
@@ -117,10 +119,12 @@ export async function pushTelegramText(
   const url = `https://api.telegram.org/bot${botToken}/sendMessage`
   await send(url, {
     method: 'POST',
+    signal: AbortSignal.timeout(10_000),
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
       chat_id: chatId,
       text,
+      ...(opts.threadRef ? { message_thread_id: Number(opts.threadRef) } : {}),
     }),
   })
     .then(async (res) => {
@@ -136,11 +140,11 @@ export async function pushTelegramText(
     })
 }
 
-/** Fire-and-forget Telegram push. Failures are logged, never thrown. */
-export function pushTelegram(
+/** Best-effort Telegram push; resolves after the bounded send attempt. */
+export async function pushTelegram(
   config: TelegramConfig,
   notice: AttentionNotice,
   opts: PushTelegramOptions = {},
-): void {
-  pushTelegramText(config, `${notice.title}\n\n${notice.body}`, opts)
+): Promise<void> {
+  await pushTelegramText(config, `${notice.title}\n\n${notice.body}`, opts)
 }

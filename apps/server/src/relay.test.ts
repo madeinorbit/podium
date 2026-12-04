@@ -33,7 +33,10 @@ import {
   type ControlMessage,
 } from '@podium/protocol/daemon'
 import { afterAll, describe, expect, it, vi } from 'vitest'
+import { createJobKinds } from './modules/jobs/kinds'
+import { defineAttentionPushJob } from './modules/notify/attention-push-job'
 import { memberFacts } from './store/fixtures/test-support'
+import { runJobNow } from './test-support/jobs'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { testStoreRecords } from './test-support/record-writer'
 import { clientSessionViews } from './test-support/session-views'
@@ -3074,6 +3077,10 @@ describe('agent state', () => {
           onBehalfOf: firstAdminMemberId(),
         },
       })
+      const kinds = createJobKinds()
+      const pushJob = defineAttentionPushJob(kinds, { ntfy, telegram }, async (_store, request) => {
+        telegramRequest(request)
+      })
       await attachHostDaemon(reg, () => {})
       const { sessionId } = await reg.modules.sessions.createSession({
         agentKind: 'claude-code',
@@ -3104,8 +3111,14 @@ describe('agent state', () => {
           title: 'keyboard needs you',
           body: 'SQLite or Postgres?',
         })
-      // The client event goes out before the external pushes, which follow the
-      // owner's telegram binding read: wait for them rather than racing it.
+      // The serving process sent the in-app event and executed no push code.
+      expect(ntfy).not.toHaveBeenCalled()
+      expect(telegramRequest).not.toHaveBeenCalled()
+      await runJobNow(store.database, kinds, {
+        kind: pushJob.kind,
+        workspace: store.workspaceId,
+        key: sessionId,
+      })
       await expect
         .poll(() => ntfy)
         .toHaveBeenCalledWith('podium-topic', {
@@ -3136,6 +3149,11 @@ describe('agent state', () => {
         },
       })
 
+      await runJobNow(store.database, kinds, {
+        kind: pushJob.kind,
+        workspace: store.workspaceId,
+        key: sessionId,
+      })
       expect(ntfy).not.toHaveBeenCalled()
       expect(telegramRequest).not.toHaveBeenCalled()
       expect(telegram).not.toHaveBeenCalled()

@@ -18,12 +18,14 @@ import { SocketHub, type WebSocketLike } from './socket-hub'
  *  the suspend path is what happens BEFORE the socket goes away. */
 class LoggingSocket implements WebSocketLike {
   readonly log: string[] = []
+  readonly frames: Array<{ type: string; visible?: boolean }> = []
   onopen: ((ev: unknown) => void) | null = null
   onmessage: ((ev: { data: unknown }) => void) | null = null
   onclose: ((ev: unknown) => void) | null = null
   onerror: ((ev: unknown) => void) | null = null
   closed = false
   send(data: string): void {
+    this.frames.push(JSON.parse(data) as { type: string; visible?: boolean })
     const type = String((JSON.parse(data) as { type?: unknown }).type)
     this.log.push(type)
     // ANSWER THE PINGS. An unanswered ping force-closes the socket after
@@ -184,5 +186,28 @@ describe('suspend', () => {
     sockets[0]?.onclose?.({})
     vi.advanceTimersByTime(60_000)
     expect(sockets).toHaveLength(1)
+  })
+})
+
+describe('visible window lease renewal', () => {
+  it('sends at most 61 visibility writes in an uninterrupted visible hour, then clears on hide', () => {
+    vi.useFakeTimers()
+    const { sockets, hub } = makeHub()
+    hub.connect()
+    const socket = sockets[0]!
+    socket.open()
+    const presence = () => socket.frames.filter((frame) => frame.type === 'presence')
+    expect(presence()).toEqual([{ type: 'presence', visible: true }])
+    for (let tick = 0; tick < 3_600_000 / 2_500; tick++) {
+      vi.advanceTimersByTime(2_500)
+    }
+    expect(presence()).toHaveLength(61)
+    hub.setVisible(false)
+    expect(presence()).toHaveLength(62)
+    expect(presence().at(-1)).toEqual({ type: 'presence', visible: false })
+    for (let tick = 0; tick < 120_000 / 2_500; tick++) {
+      vi.advanceTimersByTime(2_500)
+    }
+    expect(presence()).toHaveLength(62)
   })
 })

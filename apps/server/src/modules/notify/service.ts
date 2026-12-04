@@ -10,11 +10,9 @@ import {
   type TelegramConfig,
 } from '../../notify'
 import type { EventBus } from '../bus'
+import { NotificationDelivery, type NotificationPushers } from './delivery'
 
-export interface NotificationPushers {
-  ntfy(topic: string, notice: AttentionNotice): void
-  telegram(config: TelegramConfig, notice: AttentionNotice): void
-}
+export type { NotificationPushers } from './delivery'
 
 export const DEFAULT_NOTIFICATION_PUSHERS: NotificationPushers = {
   ntfy: pushNtfy,
@@ -134,11 +132,14 @@ export class NotifyService {
    *  the blob-only reading rather than guessing. */
   private readonly lastTelegramKeys = new Map<string, string>()
 
+  private readonly delivery: NotificationDelivery
+
   constructor(
     private readonly deps: NotifyDeps,
     private readonly pushers: NotificationPushers = DEFAULT_NOTIFICATION_PUSHERS,
     bus: EventBus,
   ) {
+    this.delivery = new NotificationDelivery(deps, pushers)
     bus.on('session.stateChanged', async ({ sessionId, ownerUserId, prev, next, observation }) => {
       // No ambient operator fallback: unresolved ownership means no recipient.
       if (!ownerUserId) return
@@ -169,38 +170,6 @@ export class NotifyService {
     return info.name || info.title || machinePathBasename(info.cwd) || 'agent'
   }
 
-  private async sendTelegram(
-    ownerUserId: UserId | undefined,
-    config: TelegramConfig,
-    notice: AttentionNotice,
-    sessionId?: SessionId,
-  ): Promise<void> {
-    if (ownerUserId && this.deps.requestTelegram) {
-      // AWAITED [POD-3820]. The route request is asynchronous and its
-      // implementations touch the store; dropping the promise here is the shape
-      // that wedged the lock queue. Awaiting a nested store write is the fix —
-      // it makes the inner transaction a savepoint of the caller's span instead
-      // of a sibling the executor refuses.
-      await this.deps.requestTelegram({
-        ownerUserId,
-        text: notice.title + '\n\n' + notice.body,
-        ...(sessionId ? { sessionId } : {}),
-      })
-      return
-    }
-    this.pushers.telegram(config, notice)
-  }
-
-  private async telegramEnabled(
-    ownerUserId: UserId,
-    settings: NotificationSettings,
-    botToken: string,
-  ): Promise<boolean> {
-    if (!botToken.trim()) return false
-    return this.deps.telegramRouteAvailable
-      ? await this.deps.telegramRouteAvailable(ownerUserId)
-      : isTelegramEnabled(settings, botToken)
-  }
   /**
    * Replay the current blocked states to a target that just became reachable.
    *
@@ -243,9 +212,9 @@ export class NotifyService {
       if (!state) continue
       const notice = attentionNotice(this.attentionNoticeName(info), undefined, state)
       if (!notice) continue
-      if (sendNtfy) this.pushers.ntfy(nextNtfy, notice)
-      if (sendTelegram && (await this.telegramEnabled(ownerUserId, next, botToken)))
-        await this.sendTelegram(ownerUserId, telegram, notice, info.sessionId)
+      if (sendNtfy) await this.pushers.ntfy(nextNtfy, notice)
+      if (sendTelegram && (await this.delivery.telegramEnabled(ownerUserId, next, botToken)))
+        await this.delivery.sendTelegram(ownerUserId, telegram, notice, info.sessionId)
     }
   }
 
@@ -264,17 +233,7 @@ export class NotifyService {
    *    subscription's subscriber may be an issue.
    */
   async notifyExternal(notice: AttentionNotice, ownerUserId?: UserId): Promise<void> {
-    // The RECIPIENT's own routing (POD-6291): a notice for Bob goes to Bob's
-    // ntfy topic and Bob's Telegram, never to whoever the instance read as.
-    const settings = (await this.deps.getSettings(ownerUserId)).notifications
-    if (settings.ntfyTopic) this.pushers.ntfy(settings.ntfyTopic, notice)
-    const botToken = await this.deps.telegramBotToken()
-    if (
-      ownerUserId
-        ? await this.telegramEnabled(ownerUserId, settings, botToken)
-        : isTelegramEnabled(settings, botToken)
-    )
-      await this.sendTelegram(ownerUserId, telegramConfig(settings, botToken), notice)
+    await this.delivery.notifyExternal(notice, ownerUserId)
   }
 
   /**
@@ -334,13 +293,14 @@ export class NotifyService {
     const name = this.attentionNoticeName(info)
     const notice = attentionNotice(name, prev, next)
     if (!notice) return
-    await this.notifyNotice(ownerUserId, info, notice)
+    await this.notifyNotice(ownerUserId, info, notice, false)
   }
 
   private async notifyNotice(
     ownerUserId: UserId,
     info: SessionNoticeInfo,
     notice: AttentionNotice,
+    external = true,
   ): Promise<void> {
     const settings = (await this.deps.getSettings(ownerUserId)).notifications
     if (settings.web) {
@@ -352,15 +312,10 @@ export class NotifyService {
       }
       for (const c of this.deps.clients(ownerUserId)) c.send(event)
     }
-    const botToken = await this.deps.telegramBotToken()
-    const telegram = telegramConfig(settings, botToken)
-    const telegramEnabled = await this.telegramEnabled(ownerUserId, settings, botToken)
-    if (settings.ntfyTopic || telegramEnabled) {
-      const someoneWatching = [...this.deps.clients(ownerUserId)].some((c) => c.visible)
-      if (!someoneWatching) {
-        if (settings.ntfyTopic) this.pushers.ntfy(settings.ntfyTopic, notice)
-        if (telegramEnabled) await this.sendTelegram(ownerUserId, telegram, notice, info.sessionId)
-      }
+    if (external) {
+      await this.delivery.notifyExternal(notice, ownerUserId, info.sessionId, async () =>
+        [...this.deps.clients(ownerUserId)].some((c) => c.visible),
+      )
     }
   }
 }

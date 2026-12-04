@@ -99,7 +99,9 @@ beforeEach(async () => {
       sessionStates: async () => sessionStates,
     },
     {
-      ntfy: (topic, notice) => ntfy.push({ topic, title: notice.title }),
+      ntfy: (topic, notice) => {
+        ntfy.push({ topic, title: notice.title })
+      },
       telegram: () => {
         throw new Error('the relay routes Telegram per member, never through the blob')
       },

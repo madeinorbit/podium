@@ -72,7 +72,7 @@ One server database holds one or more workspaces, and no statement reads or writ
 | `preparedGlobal` | install tables only: its `t` is typed `GlobalTables`, so `t.issues` does not compile | any store handle | the files `GLOBAL_REPOSITORY_FILES` in `store/workspace-manifest.ts` lists, each with its reason (the provisioning insert in `store/database.ts`, the install keys of `meta` read by the settings, issues and machine-record repositories, the update recovery checkpoint) |
 | `preparedAcross` | a `SELECT` over many workspaces | the fleet handle (`fleetDb`) only | a fleet job that finds the workspaces with work, then does the work through each `database.workspace(id)`. It is made with an entry of the allowlist, and nothing writes across workspaces |
 
-A global context may write only `meta`, `server_secrets`, `maintenance_leases`, `jobs` (the background job rows, keyed by workspace; see [Background jobs](#background-jobs)) and the provisioning insert of a workspace's `sync_feed` row.
+A global context may write only `meta`, `server_secrets`, `maintenance_leases`, `jobs` (the background job rows, keyed by workspace; see [Background jobs](#background-jobs)), `member_window_presence` (operational window leases, keyed by workspace and member), and the provisioning insert of a workspace's `sync_feed` row.
 
 **The cross-workspace allowlist** (`store/cross-workspace-allowlist.ts`) lists every statement that may touch more than one workspace, or a workspace's rows from outside it, with its file, name, reason, the index that serves it and the owning issue. Among them: the provisioning insert (`provisionWorkspaceFeed`, `INSERT INTO sync_feed … ON CONFLICT (workspace_id) DO NOTHING`, global because the row it inserts is the row the workspace's lock takes), the janitor's list of workspaces with a feed (`listWorkspacesWithFeed`), and the background jobs' due scan (`JOB_DUE_SCAN`, one bounded read of `jobs` over every workspace through `idx_jobs_due (lane, due_at)`). A raw `SELECT` outside the definition registry, such as a janitor read, is listed as `raw-read` with its exact SQL. Migrations are raw SQL outside the registry and stay off it. A fleet read that needs a range across workspaces declares its own index, `(due_at, workspace_id)` style, in its entry.
 
@@ -194,6 +194,14 @@ registry, scheduling and the runner.
 A new kind defines itself with `defineJobKind` in its module and is loaded by
 `modules/jobs/server-kinds.ts`. Its tests use `test-support/jobs.ts`: run it once, run it twice,
 crash between an outside effect and the finish, and assert the loop budget.
+
+Attention pushes (`notify.attention-push`, POD-7342) are scheduled by the session repository
+inside the state write, because their transition rule needs the prior state. The worker reads
+the current session and member routes, then checks `member_window_presence` by the database
+clock. Devices renew their own window lease through the existing presence socket once per
+minute while visible, with a 90-second expiry. One operational row per workspace/member keeps
+each window's expiry, so hiding one window cannot erase another edge's window. Updates prune
+expired windows, write no change-log row, and take no workspace write lock.
 
 ## Reactions
 

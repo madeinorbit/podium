@@ -26,6 +26,7 @@ import type { AutoContinueController } from '../../auto-continue'
 import type { SessionRow, SessionStore } from '../../store'
 import type { WriteFunnel } from '../funnel'
 import type { MemoryService } from '../memory/service'
+import { scheduleAttentionPush } from '../notify/attention-push'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import type { SessionLedger, SessionWriter } from './lifecycle'
 
@@ -820,6 +821,24 @@ export class SessionRepository {
           const rows = entries.map(({ session }, index) => session.toRow(toPersist[index]!))
           if (rows.length === 1) await this.store.sessions.upsertSession(scope, rows[0]!)
           else await this.store.sessions.upsertSessions(scope, rows)
+          // This reaction needs the previous value. Save its job in the state write's
+          // transaction; the deferred in-app event must never be the push's source.
+          for (const [index, { session }] of entries.entries()) {
+            const draft = toPersist[index]!
+            if (
+              draft.agentState !== session.agentState &&
+              draft.agentStateLive &&
+              (draft.status === 'starting' || draft.status === 'live')
+            ) {
+              await scheduleAttentionPush(
+                this.store,
+                session.sessionId,
+                session.ownerUserId,
+                session.agentState,
+                draft.agentState,
+              )
+            }
+          }
         },
       })
       changes = committed.changes

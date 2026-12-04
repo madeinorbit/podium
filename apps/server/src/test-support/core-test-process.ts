@@ -31,6 +31,7 @@ import type { MessageRow } from '../store'
 import { newCredentialId } from '../store/credentials'
 import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
+import { coreTestAttentionPush } from './core-test-attention-push'
 import type {
   CoreMailMoveAttempt,
   CoreMemberConnection,
@@ -148,6 +149,10 @@ const server = await startServer({
   ...(syncChild === undefined ? {} : { syncChild }),
 })
 const store = server.registry.sessionStore
+const attentionPush =
+  process.env.PODIUM_CORE_TEST_ATTENTION_PUSH === '1'
+    ? coreTestAttentionPush(server.registry)
+    : undefined
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
 if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
@@ -696,6 +701,10 @@ process.on('message', (command: CoreTestCommand) => {
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'job') return
   const run = async (): Promise<unknown> => {
+    if (command.op === 'attentionPush') {
+      if (!attentionPush) throw new Error('attention push observation is not enabled')
+      return await attentionPush(command.input)
+    }
     if (command.op === 'schedule') {
       const kind = jobKinds.get(command.kind)
       if (!kind) throw new Error(`unknown job kind ${command.kind}`)

@@ -144,6 +144,7 @@ import { MachineReportsRepository } from './store/machine-reports'
 import { MachineSettingStateRepository } from './store/machine-setting-state'
 import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
 import { MaintenanceRepository } from './store/maintenance'
+import { MemberWindowPresenceRepository } from './store/member-window-presence'
 import { MessagesRepository } from './store/messages'
 import { MessagingSessionAttachmentsRepository } from './store/messaging-session-attachments'
 import { MessagingTopicsRepository } from './store/messaging-topics'
@@ -609,6 +610,7 @@ export class StoreDatabase {
       close: () => transport.close(),
     }
     this.jobs = new JobsRepository(this.queries)
+    this.memberWindowPresence = new MemberWindowPresenceRepository(this.queries)
     this.wakeUps = new WakeUpHub({
       transport: notified,
       readHeads: async (ids) => await feedHeadsOf(fleet, ids),
@@ -633,6 +635,7 @@ export class StoreDatabase {
    * `modules/jobs` (`scheduleJob`), which also wakes the runners after the commit.
    */
   readonly jobs: JobsRepository
+  readonly memberWindowPresence: MemberWindowPresenceRepository
 
   /**
    * Run `listener` when ANOTHER connection committed to this database since this store's

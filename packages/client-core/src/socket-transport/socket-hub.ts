@@ -542,6 +542,7 @@ export class SocketHub {
   /** THE subscription seam: one handler Set per event kind (see HubEvents). */
   private readonly eventObservers = new Map<HubEventKind, Set<AnyHubEventHandler>>()
   private lastVisible = true
+  private lastWindowVisibilityAt = 0
   /** Desktop/layout-derived view state. Imperative renderer leases are merged
    * over this before a frame is sent, so a mobile route cannot be overwritten
    * by the desktop layout reaction's next report. */
@@ -719,6 +720,7 @@ export class SocketHub {
           ...(entry.since ? { since: entry.since } : {}),
         })
       }
+      this.sendWindowVisibility()
       // Restore lossy room membership from the SAME registry as the durable feed.
       // Updates are full-state and never enter the control queue.
       for (const frame of this.subscriptionRegistry.reconnectFrames()) {
@@ -869,6 +871,8 @@ export class SocketHub {
     this.sendPing()
     this.heartbeatTimer = setInterval(() => {
       this.sendPing()
+      if (this.lastVisible && Date.now() - this.lastWindowVisibilityAt >= 60_000)
+        this.sendWindowVisibility()
       // The retry cadence of a `transient` topic close: a key the server shed
       // or could not decide is asked again here, never at once, so a failure
       // that persists costs one ask per heartbeat and cannot spin.
@@ -1388,6 +1392,7 @@ export class SocketHub {
   /** Report page visibility; the server's smart router skips mobile push while visible. */
   setVisible(visible: boolean): void {
     this.lastVisible = visible
+    this.sendWindowVisibility()
     this.subscriptionRegistry.updateVisibility(visible)
     for (const subscription of this.subscriptionRegistry.snapshot()) {
       if (subscription.room === undefined) continue
@@ -1398,6 +1403,13 @@ export class SocketHub {
         visible,
       })
     }
+  }
+
+  /** One lease renewal per minute, on the existing authenticated control socket. */
+  private sendWindowVisibility(): void {
+    if (!this.connectedFlag) return
+    this.lastWindowVisibilityAt = Date.now()
+    this.sendRaw({ type: 'presence', visible: this.lastVisible })
   }
 
   /**

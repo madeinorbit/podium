@@ -21,6 +21,7 @@ import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
+import type { CoreAttentionPushOp } from './core-test-attention-push'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
@@ -64,6 +65,7 @@ export type CoreMachineCommandOp =
  * the Core's runners and background worker child (`ServerHandle.jobs`).
  */
 export type CoreJobOp =
+  | { op: 'attentionPush'; input: CoreAttentionPushOp }
   | { op: 'schedule'; kind: string; key: string; payload: unknown; delayMs?: number }
   | { op: 'row'; kind: string; key: string }
   | { op: 'marks' }
@@ -1272,6 +1274,10 @@ export async function startCoreTestCluster(
       } | null
     },
     /** Every run of a test job so far, as `{ key, pid, attempt }`, read through process `index`. */
+    async attentionPush(index: number, input: CoreAttentionPushOp): Promise<unknown> {
+      return await coreAt(index).job({ op: 'attentionPush', input })
+    },
+
     async jobRuns(index: number): Promise<{ key: string; pid: number; attempt: number }[]> {
       const marks = (await coreAt(index).job({ op: 'marks' })) as string[]
       return marks.map((mark) => {
