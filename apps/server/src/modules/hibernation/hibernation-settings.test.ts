@@ -169,7 +169,7 @@ describe('the parking facts of a session', () => {
     )
   })
 
-  it('follow a session attachment through the saved-record listener', async () => {
+  it('follow a session attachment through local refresh', async () => {
     const w = await world()
     const issue = await w.reg.issues.crud.create(w.writer, {
       repoPath: '/r',

@@ -850,6 +850,8 @@ export class SessionRegistry {
   private readonly messageSweep: ReturnType<typeof setInterval> | undefined
   /** Stops the delivery eligibility's local refresh (POD-7843). */
   private offEligibilityRefresh: (() => void) | undefined
+  /** Stops the parking facts' local refresh after saved routing changes. */
+  private offParkingFactsRefresh: (() => void) | undefined
   /** The credential expiry sweep (credential management §7). */
   private readonly credentialExpirySweep: ReturnType<typeof setInterval> | undefined
   /** Queued-INPUT sweep (POD-1703) — the PTY queue's own backstop. The sweep
@@ -2462,15 +2464,18 @@ export class SessionRegistry {
       )
     }
     // Saved routing facts also cover writes that bypass a resident session's methods.
-    this.bus.on('oplog.appended', async ({ changes }) => {
-      const sessions: SessionId[] = []
-      for (const change of changes) {
-        if (change.entity === 'session') sessions.push(asSessionId(change.id))
-        else if (change.entity === 'issueProjection')
-          await parkingFacts.refreshIssue(asIssueId(change.id))
-      }
-      await parkingFacts.refresh(sessions)
-    })
+    this.offParkingFactsRefresh = localRefreshOf(this.store).on(
+      ['session', 'issueProjection'],
+      async (change) => {
+        if ('all' in change) {
+          await parkingFacts.refreshAll()
+        } else if (change.kind === 'session') {
+          await parkingFacts.refresh(change.ids.map(asSessionId))
+        } else {
+          for (const id of change.ids) await parkingFacts.refreshIssue(asIssueId(id))
+        }
+      },
+    )
     // THE POLICY (POD-7681): every machine of the workspace holds the same `hibernation` value;
     // its revision rose in the commit that changed it.
     this.bus.on('settings.changed', ({ previous, next }) => {
@@ -6218,6 +6223,7 @@ export class SessionRegistry {
     this.quotaBackfill.dispose()
     clearInterval(this.messageSweep)
     this.offEligibilityRefresh?.()
+    this.offParkingFactsRefresh?.()
     await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()
     clearInterval(this.credentialExpirySweep)
