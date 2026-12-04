@@ -11,8 +11,11 @@ export type SocketConstructor = new (
   options?: NativeSocketOptions,
 ) => WebSocketLike
 
-/** A bearer belongs to one HTTP authority's /client endpoint, including scheme.
- * Keep this check shared with the transitional native constructor decorator. */
+/** The client app's two socket endpoints (POD-7768): requests and saved data. */
+const LOGIN_SOCKET_PATHS: ReadonlySet<string> = new Set(['/client', '/feed'])
+
+/** A bearer belongs to one HTTP authority's /client and /feed endpoints, including
+ * scheme. Keep this check shared with the transitional native constructor decorator. */
 export function socketLoginOptions(
   url: string,
   httpOrigin: string | null,
@@ -26,7 +29,7 @@ export function socketLoginOptions(
     const origin = new URL(httpOrigin)
     matches =
       socket.protocol === (origin.protocol === 'https:' ? 'wss:' : 'ws:') &&
-      socket.pathname === '/client' &&
+      LOGIN_SOCKET_PATHS.has(socket.pathname) &&
       socket.hostname === origin.hostname &&
       socket.port === origin.port
   } catch {

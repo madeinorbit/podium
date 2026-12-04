@@ -4,8 +4,9 @@ import { describe, expect, it, vi } from 'vitest'
 import { cookieCredentials } from '../accounts/storage'
 import type { PodiumClientApi } from '../api'
 import { memoryStorage } from '../replica/contract'
-import { createEngineHub } from '../runtime-root/connection/hub'
+import { createEngineFeedSocket, createEngineHub } from '../runtime-root/connection/hub'
 import {
+  type CompanionReports,
   type FeedServerFrame,
   type FeedSinkPort,
   SocketHub,
@@ -209,25 +210,48 @@ describe('login carriage', () => {
     get: vi.fn(async () => 'unreleased-secret'),
   }
 
-  it.each([false, true])('the engine threads login carriage into a hub with feed=%s', (onFeed) => {
+  it.each([
+    false,
+    true,
+  ])('the engine threads login carriage into both sockets, feed=%s', (onFeed) => {
     const { calls, Socket } = socketCalls()
+    const makeSocket = createSocketLogin({
+      credentials: native,
+      httpOrigin: 'https://one.test',
+      bearer: () => 'released',
+      Socket,
+    })
+    const feed = onFeed ? sink() : undefined
     const hub = createEngineHub({
-      wsClientUrl: 'wss://one.test/client',
+      wsClientUrl: 'wss://one.test/client?v=5&workspace=blue',
       api: {} as PodiumClientApi,
       replica: createReplicaFixture({ storage: memoryStorage() }),
       onFatalError: vi.fn(),
-      feed: onFeed ? sink() : undefined,
-      makeSocket: createSocketLogin({
-        credentials: native,
-        httpOrigin: 'https://one.test',
-        bearer: () => 'released',
-        Socket,
-      }),
+      feed,
+      ...(feed
+        ? {
+            companion: (reports: CompanionReports) =>
+              createEngineFeedSocket({
+                wsClientUrl: 'wss://one.test/client?v=5&workspace=blue',
+                feed,
+                reports,
+                onHealth: () => {},
+                makeSocket,
+              }),
+          }
+        : {}),
+      makeSocket,
     })
     try {
       hub.connect()
-      expect(calls).toHaveLength(1)
-      expect(calls[0]![2]).toEqual({ headers: { Authorization: 'Bearer released' } })
+      // The feed socket first: the hub hands its lifecycle on before dialling.
+      const paths = calls.map((args) => new URL(String(args[0])).pathname)
+      expect(paths).toEqual(onFeed ? ['/feed', '/client'] : ['/client'])
+      for (const args of calls) {
+        expect(args[2]).toEqual({ headers: { Authorization: 'Bearer released' } })
+        // The same query (the wire version and the workspace) on both.
+        expect(new URL(String(args[0])).searchParams.get('workspace')).toBe('blue')
+      }
     } finally {
       hub.dispose()
     }
@@ -281,10 +305,22 @@ describe('login carriage', () => {
     'wss://one.test/client',
     'wss://one.test:8443/terminal',
     'wss://one.test:8443/client/child',
+    'ws://one.test:8443/feed',
+    'wss://other.test:8443/feed',
+    'wss://one.test/feed',
+    'wss://one.test:8443/feed/child',
     'invalid',
   ])('does not carry a bearer to %s', (url) => {
     const prior = { headers: { 'X-Trace': 'trace' }, custom: 1 }
     expect(socketLoginOptions(url, 'https://one.test:8443', 'secret', prior)).toBe(prior)
+  })
+
+  it('carries the bearer to /feed on the same authority (POD-7768)', () => {
+    expect(
+      socketLoginOptions('wss://one.test:8443/feed?v=5', 'https://one.test:8443', 'secret'),
+    ).toEqual({
+      headers: { Authorization: 'Bearer secret' },
+    })
   })
 
   it('preserves native request options while setting the scoped Authorization header', () => {

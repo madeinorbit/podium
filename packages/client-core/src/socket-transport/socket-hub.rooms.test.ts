@@ -41,13 +41,7 @@ describe('SocketHub rooms and principal lifecycle', () => {
     const hub = new SocketHub({
       url: 'ws://transport.test',
       makeSocket: () => socket,
-      feed: {
-        kindTokens: () => {},
-        helloFields: () => null,
-        connected: vi.fn(),
-        disconnected: vi.fn(),
-        frame: vi.fn(),
-      },
+      feedSubscription: true,
     })
     const room = { kind: 'session' as const, id: asSessionId('s-room') }
     const roomStates: unknown[] = []

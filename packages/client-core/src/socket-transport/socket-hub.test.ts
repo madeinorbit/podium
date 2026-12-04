@@ -1,21 +1,24 @@
-import { z } from 'zod'
-import { HelloMessage, CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION, versionSupport } from '@podium/protocol'
-import { parseServerOrigin, resolveServerConfig } from '../transport'
 import { addSink } from '@podium/logger'
 import { asMachineId, asSessionId } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
+  CLIENT_WIRE_VERSION,
   ClientPtyInputMetadata,
   decodeBinaryEnvelope,
   encode,
   encodeBinaryEnvelope,
-  type ServerMessage,
-  type FeedDeltaMessage,
   type FeedBootstrapMessage,
+  type FeedDeltaMessage,
+  HelloMessage,
+  MIN_CLIENT_WIRE_VERSION,
+  type ServerMessage,
+  versionSupport,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { FEED_DELTA_RESYNC_QUEUE_DEPTH, SocketHub, type WebSocketLike } from './socket-hub'
+import { z } from 'zod'
+import { parseServerOrigin, resolveServerConfig } from '../transport'
+import { SocketHub, type WebSocketLike } from './socket-hub'
 
 class FakeSocket implements WebSocketLike {
   sent: string[] = []
@@ -86,24 +89,47 @@ const b64Bytes = (...bytes: number[]): string => btoa(String.fromCharCode(...byt
 const utf8 = (s: string): Uint8Array => new TextEncoder().encode(s)
 
 describe('SocketHub', () => {
-  it('advertises HTTP bootstrap and requests a fresh world without closing the socket', () => {
+  it('asks /client for the cap and the wire version, never with a feed position (POD-7768)', () => {
     const socket = new FakeSocket()
-    const close = vi.spyOn(socket, 'close')
-    const connected = vi.fn()
-    const fresh = vi.fn()
-    const makeSocket = vi.fn(() => socket)
-    const hub = new SocketHub({
-      url: 'ws://x', makeSocket,
-      feed: { syncHttp: true, requestRebootstrap: fresh, kindTokens: () => {}, helloFields: () => null, connected, disconnected() {}, frame() {} },
-    })
+    const makeSocket = vi.fn((_url: string) => socket)
+    const hub = new SocketHub({ url: 'ws://x/client', makeSocket, feedSubscription: true })
     hub.connect()
+    expect(new URL(makeSocket.mock.calls[0]![0]!).searchParams.getAll('cap')).toEqual([
+      'sync.http.v1',
+    ])
     socket.open()
-    expect(socket.parsed().find(msg => msg.type === 'hello')?.caps).toContain('sync.http.v1')
-    expect(connected).toHaveBeenCalledWith(false)
-    hub.rebootstrap()
-    expect(fresh).toHaveBeenCalledTimes(1)
-    expect(makeSocket).toHaveBeenCalledTimes(1)
-    expect(close).not.toHaveBeenCalled()
+    const hello = socket.parsed().find((msg) => msg.type === 'hello')
+    expect(hello?.caps).toContain('sync.http.v1')
+    expect(hello).toMatchObject({
+      wireVersion: CLIENT_WIRE_VERSION,
+      wireVersionMin: MIN_CLIENT_WIRE_VERSION,
+    })
+    expect(hello).not.toHaveProperty('feedCursor')
+    hub.dispose()
+  })
+
+  it('drops a saved-data frame arriving on /client unparsed and unapplied (POD-7768)', () => {
+    const { sock, hub } = setup()
+    const skews: unknown[] = []
+    hub.on('wireSkew', (skew) => skews.push(skew))
+    hub.connect()
+    sock.open()
+    for (const type of ['feedDelta', 'feedRescope', 'feedResyncRequired', 'feedResume']) {
+      // Not even valid frames: were they parsed, each would count as refused.
+      sock.onmessage?.({ data: JSON.stringify({ type, garbage: true }) })
+    }
+    sock.recv({
+      type: 'feedDelta',
+      feedId: 'f',
+      epoch: 'e',
+      fromSeq: 0,
+      seq: 1,
+      minAvailableSeq: 0,
+      changes: [],
+    })
+    expect(skews).toEqual([])
+    expect(hub.wireSkew()).toBeNull()
+    expect(hub.connected).toBe(true)
     hub.dispose()
   })
 
@@ -119,7 +145,9 @@ describe('SocketHub', () => {
       type: 'hello',
       clientId: '',
       viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: ['topics.v1'],
+      caps: ['topics.v1', 'sync.http.v1'],
+      wireVersion: CLIENT_WIRE_VERSION,
+      wireVersionMin: MIN_CLIENT_WIRE_VERSION,
     })
   })
 
@@ -175,7 +203,12 @@ describe('SocketHub', () => {
 
     // Input acknowledgement is independent of output: this welcome grants only
     // input, yet the client must switch the input path to the binary envelope.
-    sock.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0', caps: [CAP_TERMINAL_INPUT_BINARY_V1] })
+    sock.recv({
+      type: 'welcome',
+      kindTokens: {},
+      clientId: 'c0',
+      caps: [CAP_TERMINAL_INPUT_BINARY_V1],
+    })
     const inputs = ['\u0000\u001b[200~é💩', 'paste\nblock', '\r']
     for (const input of inputs) conn.sendInput(input)
 
@@ -233,19 +266,9 @@ describe('SocketHub', () => {
     const malformed = new BrowserSocket()
     const replacement = new BrowserSocket()
     let socketIndex = 0
-    const tasks: Array<() => void> = []
-    const feedFrames: unknown[] = []
     const malformedHub = new SocketHub({
       url: 'ws://x',
       makeSocket: () => (socketIndex++ === 0 ? malformed : replacement),
-      feed: {
-        kindTokens: () => {},
-        helloFields: () => null,
-        connected: () => {},
-        disconnected: () => {},
-        frame: (frame) => feedFrames.push(frame),
-      },
-      scheduleFeedTask: (task) => tasks.push(task),
     })
     const frames: Uint8Array[] = []
     const conn = malformedHub.attach(asSessionId('s1'), {
@@ -253,16 +276,6 @@ describe('SocketHub', () => {
     })
     malformedHub.connect()
     malformed.open()
-    malformed.recv({
-      type: 'feedDelta',
-      feedId: 'invalid-feed',
-      epoch: 'invalid-epoch',
-      fromSeq: 0,
-      seq: 0,
-      minAvailableSeq: 0,
-      changes: [],
-    })
-    expect(tasks).toHaveLength(1)
     malformed.recvBinary(Uint8Array.of(0, 1))
     expect(malformed.closeCalls).toBe(1)
     expect(malformedHub.wireSkew()?.refusedFrames).toBe(1)
@@ -283,9 +296,6 @@ describe('SocketHub', () => {
     })
     expect(frames).toEqual([])
     expect(malformed.closeCalls).toBe(1)
-    tasks.shift()?.()
-    expect(feedFrames).toEqual([])
-    expect(malformedHub.feedBudget().tasks).toBe(0)
     conn.requestControl()
     malformed.onclose?.({})
     malformedHub.connectNow()
@@ -311,173 +321,6 @@ describe('SocketHub', () => {
     expect(hub.clientId).toBe('c0')
   })
 
-  it('yields one feed frame per task and reports feed budgets', () => {
-    const sock = new FakeSocket()
-    const tasks: Array<() => void> = []
-    const frames: unknown[] = []
-    const timings: unknown[] = []
-    const hub = new SocketHub({
-      url: 'ws://x',
-      makeSocket: () => sock,
-      feed: {
-        kindTokens: () => {},
-        helloFields: () => null,
-        connected: () => {},
-        disconnected: () => {},
-        frame: (frame) => frames.push(frame),
-      },
-      scheduleFeedTask: (task) => tasks.push(task),
-    })
-    hub.on('feedTask', (timing) => timings.push(timing))
-    hub.connect()
-    sock.open()
-
-    const rawBootstrap = (last: boolean) =>
-      JSON.stringify({
-        type: 'feedDelta',
-        feedId: 'feed-1',
-        epoch: 'e1',
-        fromSeq: 0,
-        seq: 0,
-        minAvailableSeq: 0,
-        changes: [],
-      })
-    sock.onmessage?.({ data: rawBootstrap(false) })
-    sock.onmessage?.({ data: rawBootstrap(true) })
-
-    expect(frames).toHaveLength(0)
-    expect(tasks).toHaveLength(1)
-    tasks.shift()?.()
-
-    expect(frames).toHaveLength(1)
-    expect(tasks).toHaveLength(1)
-    tasks.shift()?.()
-    expect(frames).toHaveLength(2)
-    expect(timings).toEqual([
-      expect.objectContaining({
-        kind: 'feedDelta',
-        yielded: true,
-        overTaskBudget: false,
-        overInteractabilityBudget: false,
-      }),
-      expect.objectContaining({ kind: 'feedDelta', yielded: true }),
-    ])
-    expect(hub.feedBudget()).toMatchObject({ tasks: 2, yieldedTasks: 2, maxQueueDepth: 2 })
-    hub.dispose()
-  })
-
-  it('discards yielded feed frames when their socket closes', () => {
-    const sock = new FakeSocket()
-    const tasks: Array<() => void> = []
-    const frames: unknown[] = []
-    const hub = new SocketHub({
-      url: 'ws://x',
-      makeSocket: () => sock,
-      feed: {
-        kindTokens: () => {},
-        helloFields: () => null,
-        connected: () => {},
-        disconnected: () => {},
-        frame: (frame) => frames.push(frame),
-      },
-      scheduleFeedTask: (task) => tasks.push(task),
-    })
-    hub.connect()
-    sock.open()
-    sock.recv({
-      type: 'feedDelta',
-      feedId: 'old-feed',
-      epoch: 'old-epoch',
-      fromSeq: 0,
-      seq: 0,
-      minAvailableSeq: 0,
-      changes: [],
-    })
-
-    expect(tasks).toHaveLength(1)
-    sock.close()
-    tasks.shift()?.()
-
-    expect(frames).toEqual([])
-    expect(hub.feedBudget().tasks).toBe(0)
-    hub.dispose()
-  })
-
-  it('recovers an HTTP delta backlog without a socket cycle', () => {
-    const sock = new FakeSocket()
-    const close = vi.spyOn(sock, 'close')
-    const fresh = vi.fn()
-    const hub = new SocketHub({ url: 'ws://x', makeSocket: () => sock,
-      scheduleFeedTask: () => {},
-      feed: { syncHttp: true, requestRebootstrap: fresh, kindTokens: () => {}, helloFields: () => null, connected() {}, disconnected() {}, frame() {} },
-    })
-    hub.connect()
-    sock.open()
-    for (let seq = 1; seq <= FEED_DELTA_RESYNC_QUEUE_DEPTH + 1; seq++) {
-      sock.recv({ type: 'feedDelta', feedId: 'f', epoch: 'e', fromSeq: seq - 1, seq, minAvailableSeq: 0, changes: [] })
-    }
-    expect(fresh).toHaveBeenCalledTimes(1)
-    expect(close).not.toHaveBeenCalled()
-    expect(hub.feedBudget().backlogResyncs).toBe(1)
-    hub.dispose()
-  })
-
-  it('trades a runaway delta backlog for a snapshot resync instead of replaying it', () => {
-    // The terminal shape this bounds: deltas arrive faster than one-per-macrotask
-    // replay can drain them, the queue only grows, and the main thread never
-    // catches up. Past the bound the queue is dropped and the socket cycled —
-    // the fresh admission's pushed world replaces the whole backlog with ONE
-    // install through HTTP recovery.
-    const sock = new FakeSocket()
-    const tasks: Array<() => void> = []
-    const frames: unknown[] = []
-    let disconnects = 0
-    const rebootstrap = vi.fn()
-    const hub = new SocketHub({
-      url: 'ws://x',
-      makeSocket: () => sock,
-      feed: {
-        requestRebootstrap: rebootstrap,
-        // No position to present: these cases are about the backlog bound, and a
-        // cold hello is the honest answer for a hub that has installed nothing.
-        kindTokens: () => {},
-        helloFields: () => null,
-        connected: () => {},
-        disconnected: () => {
-          disconnects += 1
-        },
-        frame: (frame) => frames.push(frame),
-      },
-      scheduleFeedTask: (task) => tasks.push(task),
-    })
-    hub.connect()
-    sock.open()
-
-    const rawDelta = (seq: number) =>
-      JSON.stringify({
-        type: 'feedDelta',
-        feedId: 'f1',
-        epoch: 'e1',
-        fromSeq: seq - 1,
-        seq,
-        minAvailableSeq: 0,
-        changes: [],
-      })
-    for (let seq = 1; seq <= FEED_DELTA_RESYNC_QUEUE_DEPTH + 1; seq += 1) {
-      sock.onmessage?.({ data: rawDelta(seq) })
-    }
-
-    // The backlog was dropped, not replayed: whatever was scheduled before the
-    // bound tripped delivers nothing.
-    while (tasks.length > 0) tasks.shift()?.()
-    expect(frames).toEqual([])
-    expect(hub.feedBudget().backlogResyncs).toBe(1)
-    // The socket was cycled, which is what makes the server push a fresh world.
-    expect(disconnects).toBe(0)
-    expect(rebootstrap).toHaveBeenCalledOnce()
-    hub.dispose()
-  })
-
   it('quarantines a poisoned host in a batch and still exposes the rest (lenient route)', () => {
     const { sock, hub } = setup()
     hub.connect()
@@ -493,7 +336,6 @@ describe('SocketHub', () => {
     const captured: { level: string }[] = []
     const restore = addSink({ name: 'hub-test-capture', write: (r) => captured.push(r) })
     // Raw frame (bypasses the typed encode) carrying one poisoned element.
-    // The feed's frames are parsed on the feed ingress queue; a host list takes this route.
     sock.onmessage?.({ data: JSON.stringify({ type: 'hostMetricsChanged', hosts: [good, bad] }) })
     // The whole list is NOT dropped — the good host survives, the bad one is gone…
     expect(hub.wireSkew()?.quarantined).toBe(1)
@@ -909,7 +751,12 @@ describe('SessionConnection (hub-backed)', () => {
     ]
     try {
       for (const frame of frames) {
-        sock.recv({ type: 'outputFrame', sessionId: asSessionId('s1'), ...frame, data: b64(frame.data) })
+        sock.recv({
+          type: 'outputFrame',
+          sessionId: asSessionId('s1'),
+          ...frame,
+          data: b64(frame.data),
+        })
       }
       expect(onFrame.mock.calls.map(([bytes]) => bytes)).toEqual(frames.map((f) => utf8(f.data)))
       expect(onReset).not.toHaveBeenCalled()
@@ -1345,7 +1192,12 @@ describe('reattach + offline input queue', () => {
     hub.connect()
     sockets[0]?.open()
     const conn = hub.attach(asSessionId('s1'))
-    sockets[0]?.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0', caps: [CAP_TERMINAL_INPUT_BINARY_V1] })
+    sockets[0]?.recv({
+      type: 'welcome',
+      kindTokens: {},
+      clientId: 'c0',
+      caps: [CAP_TERMINAL_INPUT_BINARY_V1],
+    })
     conn.sendInput('first')
     expect(sockets[0]?.binarySent).toHaveLength(1)
 
@@ -1396,7 +1248,10 @@ describe('reattach + offline input queue', () => {
     let resets = 0
     const events: string[] = []
     hub.attach(asSessionId('s1'), {
-      onReset: () => { resets += 1; events.push('reset') },
+      onReset: () => {
+        resets += 1
+        events.push('reset')
+      },
       onState: () => events.push('state'),
       onAttached: () => events.push('attached'),
       onFrame: () => events.push('frame'),
@@ -1421,7 +1276,10 @@ describe('reattach + offline input queue', () => {
     })
     expect(resets).toBe(1)
     sock.recv({
-      type: 'outputFrame', sessionId: asSessionId('s1'), seq: 0, epoch: 1,
+      type: 'outputFrame',
+      sessionId: asSessionId('s1'),
+      seq: 0,
+      epoch: 1,
       data: b64('\x1bcpicture'),
     })
     expect(resets).toBe(1)
@@ -1746,16 +1604,12 @@ describe('view state', () => {
     hub.reportTabRelease(asSessionId('s1')) // before connect
     hub.connect()
     sockets[0]?.open()
-    expect(sockets[0]?.parsed()).not.toContainEqual(
-      expect.objectContaining({ type: 'tabRelease' }),
-    )
+    expect(sockets[0]?.parsed()).not.toContainEqual(expect.objectContaining({ type: 'tabRelease' }))
     sockets[0]?.close()
     vi.advanceTimersByTime(30_000)
     expect(sockets.length).toBe(2)
     sockets[1]?.open()
-    expect(sockets[1]?.parsed()).not.toContainEqual(
-      expect.objectContaining({ type: 'tabRelease' }),
-    )
+    expect(sockets[1]?.parsed()).not.toContainEqual(expect.objectContaining({ type: 'tabRelease' }))
   })
 })
 
@@ -1927,23 +1781,37 @@ it('sends client hello and web/mobile URLs that deployed integer-only gates acce
   })
   const sent: string[] = []
   const socket: WebSocketLike = {
-    onopen: null, onmessage: null, onclose: null, onerror: null,
-    send(data) { sent.push(data) }, close() {},
+    onopen: null,
+    onmessage: null,
+    onclose: null,
+    onerror: null,
+    send(data) {
+      sent.push(data)
+    },
+    close() {},
   }
   const hub = new SocketHub({
-    url: 'ws://compat.test/client', makeSocket: () => socket,
-    feed: { syncHttp: true, kindTokens: () => {}, helloFields: () => null, connected() {}, disconnected() {}, frame() {} },
+    url: 'ws://compat.test/client',
+    makeSocket: () => socket,
   })
   try {
     hub.connect()
     socket.onopen?.({})
-    const hello = sent.map(raw => JSON.parse(raw)).find(frame => frame.type === 'hello')
-    expect(hello).toMatchObject({ wireVersion: CLIENT_WIRE_VERSION, wireVersionMin: MIN_CLIENT_WIRE_VERSION })
+    const hello = sent.map((raw) => JSON.parse(raw)).find((frame) => frame.type === 'hello')
+    expect(hello).toMatchObject({
+      wireVersion: CLIENT_WIRE_VERSION,
+      wireVersionMin: MIN_CLIENT_WIRE_VERSION,
+    })
     expect(deployedHello.parse(hello).wireVersion).toBe(CLIENT_WIRE_VERSION)
     expect(deployedHello.parse(hello)).not.toHaveProperty('wireVersionMin')
     const urls = [
       parseServerOrigin('https://compat.test')!.wsClientUrl,
-      resolveServerConfig({ protocol: 'https:', host: 'compat.test', origin: 'https://compat.test', search: '' }).wsClientUrl,
+      resolveServerConfig({
+        protocol: 'https:',
+        host: 'compat.test',
+        origin: 'https://compat.test',
+        search: '',
+      }).wsClientUrl,
     ]
     for (const raw of urls) {
       const url = new URL(raw)

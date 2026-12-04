@@ -38,7 +38,6 @@ class FakeSocket implements WebSocketLike {
   }
 }
 
-
 afterEach(() => {
   vi.useRealTimers()
 })
@@ -49,7 +48,7 @@ describe('PresenceRooms over a real SocketHub', () => {
     const hub = new SocketHub({
       url: 'ws://transport.test',
       makeSocket: () => socket,
-      feed: { kindTokens: () => {}, helloFields: () => null, connected: vi.fn(), disconnected: vi.fn(), frame: vi.fn() },
+      feedSubscription: true,
     })
     const rooms = new PresenceRooms(hub)
     const room = { kind: 'session' as const, id: asSessionId('s-room') }

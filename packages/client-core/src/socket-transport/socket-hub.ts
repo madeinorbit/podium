@@ -1,10 +1,9 @@
-import { createLogger, getProcessContext } from '@podium/logger'
+import { createLogger } from '@podium/logger'
 import type {
   Geometry,
   IssueDepProjection,
   IssueEventWire,
   LayoutWire,
-  MachineId,
   MessageRecordWire,
   RepoProjection,
   SessionId,
@@ -13,7 +12,7 @@ import type {
   SlimIssueProjection,
   TranscriptItem,
 } from '@podium/model'
-import { asMachineId, interactionRowId, layoutRowId, messageRecordRowId } from '@podium/model'
+import { interactionRowId, layoutRowId, messageRecordRowId } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -55,8 +54,20 @@ import {
 import { applyServerLogLevel } from '../logging/level-command'
 import { clientRecoveryId } from '../logging/recovery'
 import { type EchoLatencyStats, EchoLatencyTracker } from './echo-latency'
-import type { FeedHelloFields } from './feed-hello'
-import { createFeedTaskScheduler, type FeedTaskScheduler } from './feed-scheduler'
+import type { FeedSkewDrop } from './feed-socket'
+import {
+  clientLogOrigin,
+  closeEventCause,
+  HEARTBEAT_INTERVAL_MS,
+  HEARTBEAT_TIMEOUT_MS,
+  helloViewport,
+  interactionNow,
+  jitteredReconnectMs,
+  nextReconnectBase,
+  RECONNECT_MIN_MS,
+  type SocketCloseCause,
+  type WebSocketLike,
+} from './socket-common'
 import {
   type ClientSubscription,
   ClientSubscriptionRegistry,
@@ -67,93 +78,7 @@ import {
 
 const log = createLogger('client-core:socket-hub').child({ clientRecoveryId })
 
-/**
- * This client's `hello.origin`, derived from the logger's process context
- * (POD-1920). Returns the wrapper object so an absent role sends NO field at
- * all: `origin: undefined` and a missing key are the same on the wire, but only
- * the second is what an older build would have sent, and the server's reading of
- * "absent means not individually addressable" is written against that.
- *
- * `v` can legitimately be missing here while appearing on the same client's
- * records: the browser resolves its build stamp asynchronously after boot, and
- * hello is sent once per connection. Role and machine — the two an operator
- * selects on — are set before the socket opens.
- */
-function clientLogOrigin(): { origin: { role: string; v?: string; machineId?: MachineId } } | null {
-  const { role, v, machineId } = getProcessContext()
-  if (typeof role !== 'string' || role === '') return null
-  return {
-    origin: {
-      role,
-      ...(typeof v === 'string' ? { v } : {}),
-      // The logger's process context is an untyped bag, so the brand is asserted
-      // on the way OUT of it rather than re-validated: the value was put there by
-      // `installClientLogging`, which takes a `MachineId`.
-      ...(typeof machineId === 'string' ? { machineId: asMachineId(machineId) } : {}),
-    },
-  }
-}
-
-const interactionNow = (): number =>
-  typeof performance !== 'undefined' && typeof performance.now === 'function'
-    ? performance.now()
-    : Date.now()
-
-export interface WebSocketLike {
-  /** Browser sockets expose this; native bridges may omit it and stay on base64. */
-  binaryType?: 'blob' | 'arraybuffer'
-  /** Native bridges may expose an explicit binary sink instead of browser send(). */
-  sendBinary?(data: Uint8Array): void
-  send(data: string): void
-  close(): void
-  readonly bufferedAmount?: number
-  onopen: ((ev: unknown) => void) | null
-  onmessage: ((ev: { data: unknown }) => void) | null
-  onclose: ((ev: unknown) => void) | null
-  onerror?: ((ev: unknown) => void) | null
-}
-
-/**
- * WHY a socket ended — observability only, threaded into the reconnect warn.
- * Four reconnects in 30s used to be undiagnosable from client logs: a server
- * 1006, a heartbeat timeout against a wedged event loop and a network drop all
- * printed the identical 'socket closed — reconnecting'. The teardown path is
- * shared (see {@link SocketHub.onSocketClosed}), so the cause rides in from
- * whichever door the close came through.
- */
-export type SocketCloseCause =
-  | { cause: 'close-event'; code: number; reason: string; wasClean: boolean }
-  | { cause: 'heartbeat-timeout'; silentForMs: number }
-  | { cause: 'wake' }
-  | { cause: 'server-relocation' }
-  | { cause: 'suspend' }
-
-/** Best-effort read of the CloseEvent fields off the seam's `unknown` event —
- *  non-browser socket doubles may deliver nothing at all. */
-function closeEventCause(ev: unknown): SocketCloseCause {
-  const event = (typeof ev === 'object' && ev !== null ? ev : {}) as {
-    code?: unknown
-    reason?: unknown
-    wasClean?: unknown
-  }
-  return {
-    cause: 'close-event',
-    code: typeof event.code === 'number' ? event.code : 0,
-    reason: typeof event.reason === 'string' ? event.reason : '',
-    wasClean: event.wasClean === true,
-  }
-}
-
-/**
- * THE `hello` FRAME'S VIEWPORT FIELD, and nothing else.
- *
- * It is required by the wire schema and read by no server code. It once seeded
- * every `SessionConnection`'s birth grid, which is what put a hardcoded 80x24
- * inside a terminal that had never asked for one (POD-3239 B8). It no longer
- * does, so a fixed transport bootstrap is the honest value: there is no session
- * here to have a size.
- */
-const HELLO_VIEWPORT = { cols: 80, rows: 24 } as const
+export type { SocketCloseCause, WebSocketLike } from './socket-common'
 
 export type TerminalOutcome = 'unauthorized' | 'unreachable' | 'unsupported'
 
@@ -224,26 +149,23 @@ export interface SocketHubOptions {
   makeSocket?: (url: string) => WebSocketLike
   onError?: (message: string, event?: unknown) => void
   /**
-   * WIRE v2 (POD-376): opt this hub into the FEED, and hand every frame to the
-   * kernel Replica.
-   *
-   * PROVIDING THIS IS THE ADVERTISEMENT. `hello` gains `wireVersion`, so the
-   * server resolves the identity adapter instead of the v1 translation, and
-   * this connection receives every canonical feed envelope untranslated.
-   *
-   * Mutually exclusive with the legacy feed sink: one wire per connection.
+   * Hold the durable feed key in the subscription registry (its mode flag). Saved
+   * data itself arrives on the feed socket (POD-7768), never on this one.
    */
-  feed?: FeedSinkPort
+  feedSubscription?: boolean
   /**
-   * Schedule one feed envelope. Production uses a macrotask so the
-   * browser can service input and paint between bootstrap chunks; tests may
-   * inject a deterministic scheduler.
-   *
-   * The default is NOT a timer — see {@link createFeedTaskScheduler}. A hidden
-   * tab clamps `setTimeout` to ≥1 s, which used to throttle this whole queue to
-   * one frame per second (POD-2058 F6).
+   * Subscribe to "this principal's access moved" (POD-6947), which the replica's
+   * sink learns from the feed: the hub's live topics then ask the server again
+   * for every key it was refused.
    */
-  scheduleFeedTask?: (task: () => void) => void
+  onAccessMoved?: (listener: () => void) => void
+  /**
+   * THE SECOND SOCKET (POD-7768). Built by the connection service with the
+   * hub's report seam; the hub passes on its lifecycle commands, so the two come
+   * and go together, and folds the companion's lost links and unreadable frames
+   * into its own `link` and `wireSkew`. It never learns what the companion carries.
+   */
+  companion?: (reports: CompanionReports) => CompanionSocket
   /**
    * Liveness ping cadence. Default {@link HEARTBEAT_INTERVAL_MS} (2.5 s) — the
    * web value, which is deliberately fast because each ping doubles as this
@@ -259,107 +181,22 @@ export interface SocketHubOptions {
   heartbeatIntervalMs?: number
 }
 
-/** The frames the v2 wire carries. Narrowed off the parsed union rather than
- *  restated, so a new member of the family is a compile error here — and off the
- *  LENIENT union since POD-1610, because the rows that reach a sink may include
- *  kinds this build has no arm for (ignored downstream) and must no longer cost
- *  the whole frame. */
-export type FeedServerFrame = Extract<
-  ServerMessageLenient,
-  { type: 'feedDelta' | 'feedRescope' | 'feedResyncRequired' | 'feedResume' }
->
-
-/** Main-thread budgets for the safe, pre-worker feed boundary. */
-export const FEED_TASK_BUDGET_MS = 16.7
-export const FEED_INTERACTABILITY_BUDGET_MS = 50
-
-/** Beyond this live-delta backlog, ask the kernel for one HTTP snapshot.
- * The existing socket stays connected and can resume live framing after install. */
-export const FEED_DELTA_RESYNC_QUEUE_DEPTH = 256
-
-export interface FeedTaskTiming {
-  kind: FeedServerFrame['type']
-  durationMs: number
-  /** Feed frames still waiting after this task was dequeued. */
-  queuedFrames: number
-  yielded: true
-  overTaskBudget: boolean
-  overInteractabilityBudget: boolean
+/** The commands a companion socket follows: the hub's own lifecycle. */
+export interface CompanionSocket {
+  connect(): void
+  connectNow(): void
+  wake(): void
+  suspend(): void
+  retarget(origin: string): void
+  dispose(): void
 }
 
-export interface FeedBudgetSnapshot {
-  tasks: number
-  yieldedTasks: number
-  maxTaskMs: number
-  overTaskBudget: number
-  overInteractabilityBudget: number
-  maxQueueDepth: number
-  /** Times the delta backlog crossed {@link FEED_DELTA_RESYNC_QUEUE_DEPTH} and
-   *  the queue was traded for a snapshot resync. Non-zero means the client fell
-   *  terminally behind and recovered — worth knowing, never silent. */
-  backlogResyncs: number
-}
-
-/**
- * Scheduling hint only — `parseServerMessageLenient` remains authoritative.
- * The canonical encoder writes `type` first, which lets this avoid JSON.parse
- * before yielding the expensive feed path. A malformed or hand-written frame
- * simply falls through to the existing synchronous parser.
- */
-function feedFrameTypeHint(raw: string): FeedServerFrame['type'] | null {
-  const match =
-    /^\s*\{\s*"type"\s*:\s*"(feedDelta|feedRescope|feedResyncRequired|feedResume)"/.exec(raw)
-  return (match?.[1] as FeedServerFrame['type'] | undefined) ?? null
-}
-
-/**
- * Where v2 frames go. Implemented by the kernel Replica's client-side consumer
- * (`@podium/client-core/replica/feed`); the transport knows nothing about
- * replicas, feed positions or storage.
- *
- * The two lifecycle calls are here rather than left to the embedder because the
- * transport is the only thing that knows when the socket is up: the kernel
- * Replica's `stale` posture — "visible, never blank" — is entered on
- * {@link disconnected} and resumed by the replica on {@link connected}; an embedder
- * polling `hub.connected` would enter it late, at a different moment than frames stop.
- */
-export interface FeedSinkPort {
-  /**
-   * The sink's own `hello` fields, or null when it holds no resumable position
-   * (POD-2061). Read ONCE per connection, immediately before `hello` is sent.
-   *
-   * AN OPAQUE FRAGMENT, AND THAT IS THE LAYERING. The transport must not learn
-   * what a feed position is — `boundary.test.ts` asserts that as a source
-   * property, and it is the same rule the two lifecycle calls below already
-   * obey. So the sink names the wire field and fills it; this class only decides
-   * WHETHER to ask (see `requestRebootstrap`) and spreads what it gets. A hub
-   * that read `.seq` here would be the second place the D7 ladder lives.
-   */
-  readonly syncHttp?: boolean
-  kindTokens(tokens: SyncKindTokens): void
-  requestRebootstrap?(reason?: string): void
-  helloFields(): FeedHelloFields | null
-  /**
-   * The socket is open and `hello` has advertised the wire version.
-   *
-   * `worldPromised` is what this connection's `hello` bought: true when no
-   * position was presented, which is the pre-POD-2061 contract — the server
-   * serves every such connection one initial world, and a walk may wait for it.
-   * False when a position WAS presented: the server may answer with a resume
-   * grant instead, so nothing here may promise a world that is not coming.
-   */
-  connected(worldPromised: boolean): void
-  /** The socket ended. The replica holds its last-known slice, marked stale. */
-  disconnected(): void
-  /** One frame, in arrival order. Order IS the correctness property (ADR 2 D9). */
-  frame(frame: FeedServerFrame): void
-  /**
-   * The sink calls `listener` each time a frame it applied says this
-   * principal's access moved (POD-6947). The transport learns that it moved,
-   * never how: its live topics ask the server again for every key it was
-   * refused. A sink without it leaves those keys to the next socket.
-   */
-  onAccessMoved?(listener: () => void): void
+/** What a companion socket tells the hub. */
+export interface CompanionReports {
+  /** A lost link or a welcome, reported on `link` with the source `feed`. */
+  link(state: 'lost' | 'welcomed', cause?: SocketCloseCause): void
+  /** A frame, or a row in one, it could not read: folded into `wireSkew`. */
+  skew(drop: FeedSkewDrop): void
 }
 
 type InputIntent = {
@@ -394,10 +231,6 @@ const PRESENCE_OUTBOUND_BUDGET_BYTES = 64 * 1024
 // latency probe: each ping's round-trip feeds the connection-health indicator, so
 // the interval is seconds, not tens of seconds. Reconnect backoff is capped low:
 // the common cause here is a backend redeploy that is back within seconds.
-const HEARTBEAT_INTERVAL_MS = 2_500
-const HEARTBEAT_TIMEOUT_MS = 10_000
-const RECONNECT_MIN_MS = 500
-const RECONNECT_MAX_MS = 10_000
 
 // Health thresholds. Degraded = the UI shows a yellow dot (typing will feel laggy);
 // down = red (input is not reaching the agent). RTT alone never maps to "down" —
@@ -421,6 +254,10 @@ const PING_QUEUE_CAP = 8
 // reconnect, so a blip doesn't silently swallow input. Capped so a long outage
 // can't replay an unbounded burst of stale typing into the agent on return.
 const INPUT_QUEUE_CAP = 1_000
+
+/** The four frames the feed socket carries (POD-7768), by their leading `type`. */
+const SAVED_DATA_FRAME =
+  /^\s*\{\s*"type"\s*:\s*"(?:feedDelta|feedRescope|feedResyncRequired|feedResume)"/
 
 export interface AttentionEvent {
   sessionId: SessionId
@@ -511,8 +348,6 @@ export interface HubEvents {
   /** The server said something this build could not read. Fires on every drop,
    *  carrying the running tally — see {@link WireSkew}. */
   wireSkew: [skew: WireSkew]
-  /** One yielded feed task, for long-task and interactability budget telemetry. */
-  feedTask: [timing: FeedTaskTiming]
   attention: [event: AttentionEvent]
   openUrl: [request: SessionOpenUrlMessage]
   openUrlResult: [result: SessionOpenUrlResultMessage]
@@ -547,9 +382,10 @@ export interface HubEvents {
    * `welcome`, sent only to an authenticated connection). A wake or suspend
    * is not a loss. A loss carries the socket's close cause when there was a
    * socket to close: the server's close code says why it ended the link
-   * (POD-6910).
+   * (POD-6910). `source` is `feed` for the companion feed socket's link
+   * (POD-7768), absent for this socket's own.
    */
-  link: [state: 'lost' | 'welcomed', cause?: SocketCloseCause]
+  link: [state: 'lost' | 'welcomed', cause?: SocketCloseCause, source?: 'feed']
   /** The server announced a planned move over this live socket (a transfer). */
   serverRelocation: [move: { publicUrl: string; transferId: string; claimToken?: string }]
   /**
@@ -582,31 +418,9 @@ export class SocketHub {
   /** Mutable because a server move deliberately changes the authority this client dials. */
   private serverUrl: string
   private readonly makeSocket: (url: string) => WebSocketLike
-  private readonly scheduleFeedTask: (task: () => void) => void
-  /** Only set when this hub built its own scheduler — an injected one belongs to
-   *  the caller and is not this class's to tear down. */
-  private ownFeedScheduler: FeedTaskScheduler | undefined
   private readonly subscriptionRegistry: ClientSubscriptionRegistry
-  private readonly feedIngressQueue: Array<{
-    raw: string
-    socket: WebSocketLike
-    kind: FeedServerFrame['type']
-  }> = []
-  private feedIngressScheduled = false
-  private feedIngressGeneration = 0
-  /** Running count of `feedDelta` entries in `feedIngressQueue` — the number the
-   *  resync bound compares, kept as a counter because computing it would scan the
-   *  queue on every enqueue. */
-  private feedDeltaQueueDepth = 0
-  private readonly feedBudgetStats: FeedBudgetSnapshot = {
-    tasks: 0,
-    yieldedTasks: 0,
-    maxTaskMs: 0,
-    overTaskBudget: 0,
-    overInteractabilityBudget: 0,
-    maxQueueDepth: 0,
-    backlogResyncs: 0,
-  }
+  /** The feed socket that follows this hub's lifecycle (POD-7768), if any. */
+  private readonly companion: CompanionSocket | undefined
   private socket: WebSocketLike | undefined
   /** Sockets that violated the binary wire contract stay inert while their
    * asynchronous close handshake finishes. A WeakSet scopes the latch to the
@@ -742,28 +556,18 @@ export class SocketHub {
   constructor(opts: SocketHubOptions) {
     this.opts = opts
     this.serverUrl = opts.url
-    this.subscriptionRegistry = new ClientSubscriptionRegistry(opts.feed !== undefined)
+    this.subscriptionRegistry = new ClientSubscriptionRegistry(opts.feedSubscription === true)
     // A grant given or taken (POD-6947): what the server refused or revoked is
     // asked again, and it decides as it always does. It keeps no refusals.
-    opts.feed?.onAccessMoved?.(() => {
+    opts.onAccessMoved?.(() => {
       this.subscriptionRegistry.forgetClosedTopicAsks()
       this.askTopics()
     })
     this.makeSocket = opts.makeSocket ?? ((url) => new WebSocket(url) as unknown as WebSocketLike)
-    if (opts.scheduleFeedTask !== undefined) {
-      this.ownFeedScheduler = undefined
-      this.scheduleFeedTask = opts.scheduleFeedTask
-    } else {
-      // Runtime dispose is reversible: React StrictMode starts the SAME runtime
-      // again after its probe cleanup. Resolve the owned scheduler at every
-      // enqueue so dispose can release its MessageChannel and the replacement
-      // socket can lazily receive a fresh one. Capturing this first scheduler
-      // forever stranded every feed frame delivered after that remount.
-      this.scheduleFeedTask = (task) => {
-        this.ownFeedScheduler ??= createFeedTaskScheduler()
-        this.ownFeedScheduler.schedule(task)
-      }
-    }
+    this.companion = opts.companion?.({
+      link: (state, cause) => this.emit('link', state, cause, 'feed'),
+      skew: (drop) => this.recordSkew(drop),
+    })
   }
 
   get connected(): boolean {
@@ -786,6 +590,7 @@ export class SocketHub {
     endpoint.protocol = target.protocol === 'https:' || target.protocol === 'wss:' ? 'wss:' : 'ws:'
     endpoint.host = target.host
     endpoint.hash = ''
+    this.companion?.retarget(origin)
     if (endpoint.toString() === this.serverUrl) return
     this.serverUrl = endpoint.toString()
     if (this.socket !== undefined) {
@@ -798,7 +603,13 @@ export class SocketHub {
     return this.clientIdValue
   }
 
+  /** Dial this socket and its companion. */
   connect(): void {
+    this.companion?.connect()
+    this.dial()
+  }
+
+  private dial(): void {
     if (this.socket !== undefined) return
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
@@ -812,14 +623,15 @@ export class SocketHub {
 
     let socket: WebSocketLike
     try {
+      // The server requires the cap on `/client` in this window (until POD-7769),
+      // before the upgrade as well as in `hello`.
       const attachUrl = new URL(this.serverUrl)
-      if (this.opts.feed?.syncHttp) attachUrl.searchParams.append('cap', CAP_SYNC_HTTP_V1)
+      attachUrl.searchParams.append('cap', CAP_SYNC_HTTP_V1)
       socket = this.makeSocket(attachUrl.href)
     } catch (err) {
       // A constructor throw before first contact is a config problem (bad URL) —
       // surface it; once we have connected successfully, retry like any other drop.
       log.warn('socket could not be opened', { err, everConnected: this.everConnected })
-      this.opts.feed?.disconnected()
       this.emit('link', 'lost')
       if (this.everConnected) this.scheduleReconnect()
       else this.opts.onError?.(errorMessage(err, 'WebSocket connection failed'), err)
@@ -852,34 +664,21 @@ export class SocketHub {
       // The backoff is NOT reset here — see `markAlive`. A TCP accept is not
       // evidence that the server works.
       this.startHeartbeat(Date.now() - dialledAt)
-      // WHAT THIS CONNECTION ASKS FOR, decided before `hello` is built and used
-      // twice below: once as the fields it carries, once as what the sink is told
-      // it bought. Read the opaque fields once for a consistent hello.
-      const helloFields = this.opts.feed?.helloFields() ?? null
       this.sendRaw({
         type: 'hello',
         clientId: this.clientIdValue,
-        viewport: { ...HELLO_VIEWPORT, dpr: globalThis.devicePixelRatio ?? 1 },
+        viewport: helloViewport(),
         // TOPICS (ADR 7 Amendment 2): every hub speaks them, so `caps` is always sent.
         caps: [
           CAP_TOPICS_V1,
-          ...(this.opts.feed?.syncHttp ? [CAP_SYNC_HTTP_V1] : []),
+          CAP_SYNC_HTTP_V1,
           ...(acceptsBinaryOutput ? [CAP_TERMINAL_OUTPUT_BINARY_V1] : []),
           ...(acceptsBinaryInput ? [CAP_TERMINAL_INPUT_BINARY_V1] : []),
         ],
-        // WIRE v2 (POD-376). Sent only in feed mode: an absent `wireVersion` IS
-        // the v1 advertisement (`wire-feed-edge.ts` — "a pre-cutover client
-        // cannot be made to send a field it was never built with"), so a hub
-        // with no feed sink must keep saying nothing rather than announcing a
-        // version it has nowhere to put.
-        ...(this.opts.feed
-          ? { wireVersion: CLIENT_WIRE_VERSION, wireVersionMin: MIN_CLIENT_WIRE_VERSION }
-          : {}),
-        // WHERE THIS REPLICA STANDS (POD-2061), filled by the sink and spread
-        // unread — see `FeedSinkPort.helloFields`. Present, and the server may
-        // answer with a resume grant and no world; absent, and this is exactly
-        // the pre-POD-2061 connection, which is what a fresh-world request wants.
-        ...(helloFields ?? {}),
+        // The wire version, which the server requires of every client app's
+        // socket. No feed position: saved data has its own socket (POD-7768).
+        wireVersion: CLIENT_WIRE_VERSION,
+        wireVersionMin: MIN_CLIENT_WIRE_VERSION,
         // HOW THIS CLIENT NAMES ITSELF to an operator (POD-1920). Read from the
         // logger's process context rather than taken as a hub option, because
         // that context is what stamps the records the server files under this
@@ -889,11 +688,6 @@ export class SocketHub {
         // this connection says is being forwarded yet either.
         ...(clientLogOrigin() ?? {}),
       })
-      // Start both opaque feed sinks before restoring attaches and presence.
-      // A world is promised iff this connection presented nothing to resume from:
-      // the server serves such a connection its world unconditionally, and that
-      // promise is what a cold walk waits on instead of cycling the socket.
-      this.opts.feed?.connected(!this.opts.feed.syncHttp && helloFields === null)
       // The legacy adapter independently decides whether and how to catch up.
       for (const sessionId of this.connections.keys()) {
         if (this.terminalAttachDenials.has(sessionId)) continue
@@ -951,13 +745,9 @@ export class SocketHub {
         return
       }
       const raw = ev.data
-      const kind = feedFrameTypeHint(raw)
-      if (kind !== null) {
-        this.enqueueFeedFrame(raw, socket, kind)
-        return
-      }
-      // Control, terminal and legacy messages keep their existing synchronous
-      // delivery semantics. Only the JSON-heavy v2 feed path yields.
+      // Saved data is the feed socket's (POD-7768). Until the server stops
+      // sending it here (POD-7769), it is dropped before the parse it would cost.
+      if (SAVED_DATA_FRAME.test(raw)) return
       this.route(raw)
     }
     socket.onerror = (ev) => {
@@ -988,13 +778,6 @@ export class SocketHub {
     this.socket = undefined
     this.inputBinaryTransport = false
     this.inputBinaryAcknowledged = false
-    // Frames from a closed socket cannot be installed after a replacement
-    // socket starts a new feed identity/stream.
-    this.clearFeedIngress()
-    // D7 stale-visible: the replica keeps serving its last-known slice, marked
-    // stale. Told here rather than by an embedder watching `connected`, so the
-    // posture changes at the same instant the frames stop.
-    this.opts.feed?.disconnected()
     this.notifyConnections()
     if (!this.intentionalClose) this.evaluateHealth(true)
     // A wake tears a possibly-dead socket down only to dial again at once: that
@@ -1021,21 +804,16 @@ export class SocketHub {
   private scheduleReconnect(): number {
     if (this.reconnectTimer !== undefined) return this.pendingRetryMs
     const base = this.reconnectDelay
-    // [base/2, base). A fleet that lost the same server in the same second must
-    // not come back in lockstep — the same reason the log forwarder jitters its
-    // retries (`logging/forward-sink.ts`). Without this a server restart brings
-    // every client back at 0.5/1/2/4/8/10s together, each paying a hello, an
-    // attach fan-out and a world.
-    const jittered = Math.floor(base / 2 + Math.random() * (base / 2))
+    const jittered = jitteredReconnectMs(base)
     this.pendingRetryMs = jittered
     this.reconnectTimer = setTimeout(() => {
       this.reconnectTimer = undefined
       // `debug`: one line per attempt is flight-recorder context, not something
       // an operator wants forwarded during an hour-long outage.
       log.debug('reconnecting', { afterMs: jittered })
-      this.connect()
+      this.dial()
     }, jittered)
-    this.reconnectDelay = Math.min(base * 2, RECONNECT_MAX_MS)
+    this.reconnectDelay = nextReconnectBase(base)
     return jittered
   }
 
@@ -1054,13 +832,16 @@ export class SocketHub {
    * offline until something else called `connect()`.
    */
   connectNow(): void {
+    // First, and whatever this socket's own state: the feed socket may be the
+    // one that is down.
+    this.companion?.connectNow()
     if (this.socket !== undefined || this.disposed) return
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
       this.reconnectTimer = undefined
     }
     this.reconnectDelay = RECONNECT_MIN_MS
-    this.connect()
+    this.dial()
   }
 
   /** `handshakeMs`: how long the socket took to open, the link's first round trip. */
@@ -1176,8 +957,9 @@ export class SocketHub {
    * socket takes the same path: one extra hello is cheaper than a frozen UI.
    */
   wake(): void {
+    this.companion?.wake()
     if (this.socket !== undefined) this.forceClose({ cause: 'wake' })
-    this.connect()
+    this.dial()
   }
 
   /**
@@ -1194,11 +976,8 @@ export class SocketHub {
    * what un-suppresses ntfy/Telegram push for this person — must be sent before
    * this runs, because this closes the socket those frames would have left on.
    */
-  rebootstrap(): void {
-    this.opts.feed?.requestRebootstrap?.()
-  }
-
   suspend(): void {
+    this.companion?.suspend()
     this.intentionalClose = true
     if (this.reconnectTimer !== undefined) {
       clearTimeout(this.reconnectTimer)
@@ -1794,14 +1573,7 @@ export class SocketHub {
     this.stopHeartbeat()
     this.socket?.close()
     this.socket = undefined
-    this.clearFeedIngress()
-    // The MessageChannel this hub owns (POD-2058) closes with the hub.
-    // Not inside `clearFeedIngress`: that helper also runs
-    // on the backlog resync, which clears the queue and keeps draining, and a
-    // scheduler disposed there would leave the next frame with nothing to wake
-    // it.
-    this.ownFeedScheduler?.dispose()
-    this.ownFeedScheduler = undefined
+    this.companion?.dispose()
     this.connectedFlag = false
     this.inputBinaryTransport = false
     this.inputBinaryAcknowledged = false
@@ -1810,105 +1582,14 @@ export class SocketHub {
     this.notifyConnections()
   }
 
-  /** Running feed-task budget counters for diagnostics and acceptance probes. */
-  feedBudget(): FeedBudgetSnapshot {
-    return { ...this.feedBudgetStats }
-  }
-
   private rejectBinaryFrame(socket: WebSocketLike, err: unknown): void {
     log.warn('closing a socket after a binary protocol violation', { err })
     this.recordSkew({ refusedFrames: 1, error: err })
     this.invalidSockets.add(socket)
     this.connectedFlag = false
     this.inputBinaryAcknowledged = false
-    this.clearFeedIngress()
     this.stopHeartbeat()
     socket.close()
-  }
-
-  private enqueueFeedFrame(
-    raw: string,
-    socket: WebSocketLike,
-    kind: FeedServerFrame['type'],
-  ): void {
-    this.feedIngressQueue.push({ raw, socket, kind })
-    if (kind === 'feedDelta') this.feedDeltaQueueDepth += 1
-    this.feedBudgetStats.maxQueueDepth = Math.max(
-      this.feedBudgetStats.maxQueueDepth,
-      this.feedIngressQueue.length,
-    )
-    // A backlog past the bound is terminal under replay (see the constant's
-    // header): drop it and let an HTTP snapshot replace it with one
-    // install. Feed-mode only — the legacy sink has no `requestRebootstrap`
-    // contract, and a v1 hub never receives these frames anyway.
-    if (this.opts.feed !== undefined && this.feedDeltaQueueDepth > FEED_DELTA_RESYNC_QUEUE_DEPTH) {
-      this.feedBudgetStats.backlogResyncs += 1
-      log.warn('feed delta backlog exceeded the replay bound — resyncing from a snapshot', {
-        recoveryReason: 'backlog-bound',
-        queuedDeltas: this.feedDeltaQueueDepth,
-        queuedFrames: this.feedIngressQueue.length,
-        bound: FEED_DELTA_RESYNC_QUEUE_DEPTH,
-      })
-      this.clearFeedIngress()
-      this.opts.feed?.requestRebootstrap?.('backlog-bound')
-      return
-    }
-    if (this.feedIngressScheduled) return
-    this.feedIngressScheduled = true
-    const generation = this.feedIngressGeneration
-    this.scheduleFeedTask(() => this.drainFeedIngress(generation))
-  }
-
-  /** Drop the queued feed frames and invalidate any drain already scheduled.
-   *  Shared by dispose and the backlog resync — the two paths where replaying
-   *  what is queued would be wrong. */
-  private clearFeedIngress(): void {
-    this.feedIngressQueue.length = 0
-    this.feedDeltaQueueDepth = 0
-    this.feedIngressScheduled = false
-    this.feedIngressGeneration += 1
-  }
-
-  /**
-   * Process exactly one feed envelope per scheduled task. This is the first
-   * cooperative boundary: a later worker can take over the same queue without
-   * changing the Replica's ordering, quarantine or atomic-install rules.
-   */
-  private drainFeedIngress(generation: number): void {
-    if (generation !== this.feedIngressGeneration) return
-    this.feedIngressScheduled = false
-    const entry = this.feedIngressQueue.shift()
-    if (entry === undefined) return
-    if (entry.kind === 'feedDelta') this.feedDeltaQueueDepth -= 1
-
-    if (this.socket === entry.socket && !this.invalidSockets.has(entry.socket)) {
-      const startedAt = interactionNow()
-      try {
-        this.route(entry.raw)
-      } finally {
-        const durationMs = Math.max(0, interactionNow() - startedAt)
-        const overTaskBudget = durationMs > FEED_TASK_BUDGET_MS
-        const overInteractabilityBudget = durationMs > FEED_INTERACTABILITY_BUDGET_MS
-        this.feedBudgetStats.tasks += 1
-        this.feedBudgetStats.yieldedTasks += 1
-        this.feedBudgetStats.maxTaskMs = Math.max(this.feedBudgetStats.maxTaskMs, durationMs)
-        if (overTaskBudget) this.feedBudgetStats.overTaskBudget += 1
-        if (overInteractabilityBudget) this.feedBudgetStats.overInteractabilityBudget += 1
-        this.emit('feedTask', {
-          kind: entry.kind,
-          durationMs,
-          queuedFrames: this.feedIngressQueue.length,
-          yielded: true,
-          overTaskBudget,
-          overInteractabilityBudget,
-        })
-      }
-    }
-
-    if (this.feedIngressQueue.length > 0 && !this.feedIngressScheduled) {
-      this.feedIngressScheduled = true
-      this.scheduleFeedTask(() => this.drainFeedIngress(generation))
-    }
   }
 
   private route(raw: string): void {
@@ -2005,7 +1686,6 @@ export class SocketHub {
     },
     welcome: (msg) => {
       this.clientIdValue = msg.clientId
-      this.opts.feed?.kindTokens(msg.kindTokens)
       this.inputBinaryAcknowledged =
         this.inputBinaryTransport && msg.caps?.includes(CAP_TERMINAL_INPUT_BINARY_V1) === true
       if (msg.caps?.includes(CAP_TOPICS_V1) === true && msg.accountUser !== undefined) {
@@ -2029,39 +1709,13 @@ export class SocketHub {
       }
       this.connections.get(msg.sessionId)?._outcome(msg.outcome)
     },
-    // ---- wire v2 (POD-308 built it, POD-376 consumes it) ----
-    // WHICH WIRE THIS HUB SPEAKS IS PER CONNECTION, not per build. Without a
-    // `feed` sink the hub sends no `wireVersion`, the server serves it through
-    // the v1 edge adapter, and these frames never arrive — so forwarding to an
-    // absent sink is the correct no-op rather than a swallowed frame. With one,
-    // `hello` announces the version and the server's identity adapter passes the
-    // canonical frames through untouched.
-    //
-    // FORWARDED RAW, IN ARRIVAL ORDER, AND NOTHING ELSE HAPPENS HERE. No
-    // cursor bookkeeping, no gap detection, no heal — every one of those is the
-    // kernel Replica's, and a transport that did any of them would be the second
-    // place the ladder lives. Note in particular what is NOT done: this does not
-    // call `healMetadata()` on a suspect frame the way the removed v1 `metadataDelta`
-    // handler did. The v2 frame certifies its own range, so a gap is something the Replica sees in
-    // `fromSeq` and resolves down its own ladder; healing from here would be the
-    // transport deciding a rung. Parser quarantine counts are ignored here too.
-    //
-    // The rollout order is server → clients → daemons
-    // (docs/rearch-wire-cutover-rollout.md): this is the CLIENT step, and it stays
-    // separately deployable because the sink is optional — a build that ships it
-    // with the flag off is byte-for-byte a v1 peer.
-    feedDelta: (msg) => {
-      this.opts.feed?.frame(msg)
-    },
-    feedRescope: (msg) => {
-      this.opts.feed?.frame(msg)
-    },
-    feedResyncRequired: (msg) => {
-      this.opts.feed?.frame(msg)
-    },
-    feedResume: (msg) => {
-      this.opts.feed?.frame(msg)
-    },
+    // Saved data arrives on the feed socket (POD-7768). These four never get
+    // here (`SAVED_DATA_FRAME` drops them unparsed); the arms exist because the
+    // table is total over the protocol.
+    feedDelta: () => {},
+    feedRescope: () => {},
+    feedResyncRequired: () => {},
+    feedResume: () => {},
     presenceRoomState: (msg) => {
       this.emit('presenceRoomState', msg)
     },

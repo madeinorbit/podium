@@ -1,7 +1,7 @@
 import {
   createSocketLogin,
-  socketLoginOptions,
   type SocketConstructor,
+  socketLoginOptions,
 } from '@podium/client-core/live-connection'
 
 let activeOrigin: string | null = null
@@ -21,7 +21,7 @@ export function configureNativeWebSocketCredential(
  * React Native's WebSocket accepts native request headers as its third argument,
  * while the browser constructor intentionally does not. Client-core owns socket
  * lifecycle but constructs the ambient WebSocket, so this narrowly decorates
- * only `/client` sockets for the currently selected server.
+ * only the `/client` and `/feed` sockets for the currently selected server.
  */
 export function installNativeWebSocketAuthentication(): void {
   if (installed || typeof globalThis.WebSocket !== 'function') return

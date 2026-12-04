@@ -33,10 +33,10 @@ import {
 } from '@podium/runtime/server-follow'
 import type { HubEvents } from '../socket-transport/socket-hub'
 
+export { type BrowserFollowOptions, browserFollowAdopt } from './relocation'
 export type { FollowEvent, ServerIdentity, ServerMove }
 /** Re-exported for a client's ask at a failed cold start, where no hub runs yet (spec rule 4). */
 export { locateServer, proveServer, ServerFollower }
-export { browserFollowAdopt, type BrowserFollowOptions } from './relocation'
 
 export interface FollowPorts {
   loadIdentity(): ServerIdentity | undefined
@@ -108,8 +108,10 @@ export function followHub(
       })
   }
 
-  const offLink = hub.on('link', (state) => {
-    if (stopped) return
+  const offLink = hub.on('link', (state, _cause, source) => {
+    // The request socket's link alone: a move takes both sockets, and a feed
+    // socket that drops on its own (a Sync process restart) is no move.
+    if (stopped || source === 'feed') return
     if (state === 'welcomed') {
       follower.connected()
       learnIdentity()

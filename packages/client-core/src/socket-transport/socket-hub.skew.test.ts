@@ -4,10 +4,12 @@
  * The incident's entire trace was one `console.warn` on a page nobody had a
  * console open on. The hub now keeps a tally and fans it out, so a UI can say
  * what the console said — and, crucially, keeps saying it, because the condition
- * does not heal.
+ * does not heal. Saved data arrives on the feed socket (POD-7768), which reports
+ * what it could not read into the same tally.
  */
 
 import { describe, expect, it, vi } from 'vitest'
+import { FeedSocket } from './feed-socket'
 import { SocketHub, type WebSocketLike, type WireSkew } from './socket-hub'
 
 class FakeSocket implements WebSocketLike {
@@ -32,18 +34,34 @@ class FakeSocket implements WebSocketLike {
 
 function setup() {
   const sock = new FakeSocket()
+  const feedSock = new FakeSocket()
   const hub = new SocketHub({
-    url: 'ws://x',
+    url: 'ws://x/client',
     makeSocket: () => sock,
-    // A feed sink makes this a v2 connection, which is where the frames land.
-    feed: { kindTokens: () => {}, helloFields: () => null, connected: () => {}, disconnected: () => {}, frame: () => {} },
-    // Keep the diagnostic assertions synchronous; production uses the default
-    // yielding scheduler, covered by the feed-ingress boundary test.
-    scheduleFeedTask: (task) => task(),
+    // The feed socket, as the connection service builds it: its unreadable
+    // frames land in the hub's tally.
+    companion: (reports) =>
+      new FeedSocket({
+        url: 'ws://x/feed',
+        makeSocket: () => feedSock,
+        sink: {
+          kindTokens: () => {},
+          helloFields: () => null,
+          connected: () => {},
+          disconnected: () => {},
+          frame: () => {},
+        },
+        // Keep the diagnostic assertions synchronous; production uses the default
+        // yielding scheduler, covered by the feed-ingress drain test.
+        scheduleFeedTask: (task) => task(),
+        onSkew: reports.skew,
+        onLink: reports.link,
+      }),
   })
   hub.connect()
   sock.open()
-  return { sock, hub }
+  feedSock.open()
+  return { sock: feedSock, hub }
 }
 
 const bootstrap = (changes: unknown[]) =>

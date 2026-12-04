@@ -55,5 +55,6 @@ export const NAVIGATION_FALLBACK_DENYLIST = [
   /^\/account/,
   /^\/org/,
   /^\/client/,
+  /^\/feed/,
   /^\/daemon/,
 ]

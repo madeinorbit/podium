@@ -8,8 +8,10 @@
  * workspace as "reconnecting" and dialled again every second or two, forever.
  *
  * `watchSignIn` tells the two apart by asking the server, never by timing.
- * Every lost link (a socket that closed on its own, or a dial that failed)
- * asks `GET /auth/status`:
+ * Every lost link of either socket (a socket that closed on its own, or a dial
+ * that failed; the request socket and the feed socket, POD-7768) asks
+ * `GET /auth/status`, so a sign-in that only one of them hears end still ends
+ * both:
  *
  *  - an answer that says this device is not signed in (or is signed in as
  *    someone else) → the sign-in is gone: `onSignedOut` fires once, and the

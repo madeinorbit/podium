@@ -1,16 +1,18 @@
 /**
  * THE POSITION A CONNECTION PRESENTS, AND WHAT IT BUYS (POD-2061).
  *
- * Two facts about this hub, and they are the whole client half of the change:
+ * Two facts about the feed socket (POD-7768; the hub's until then), and they are
+ * the whole client half of the change:
  * the `hello` it sends carries whatever the sink handed it, unread; and the sink
  * is told whether that purchased a world. Everything else — which cursor, when
  * to resume, what to do with the answer — belongs to the replica side, and the
  * transport-ownership boundary test asserts that it stays there.
  */
 
+import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
+import { FeedSocket } from './feed-socket'
 import type { FeedHelloFields, FeedSinkPort, WebSocketLike } from './index'
-import { SocketHub } from './socket-hub'
 
 class FakeSocket implements WebSocketLike {
   sent: string[] = []
@@ -48,19 +50,19 @@ function setup(fields: () => FeedHelloFields | null) {
     disconnected: () => {},
     frame: () => {},
   }
-  const hub = new SocketHub({
-    url: 'ws://x',
+  const hub = new FeedSocket({
+    url: 'ws://x/feed',
     makeSocket: () => {
       const socket = new FakeSocket()
       sockets.push(socket)
       return socket
     },
-    feed,
+    sink: feed,
   })
   return { hub, sockets, promised }
 }
 
-describe('a reconnecting hub presents the replica position', () => {
+describe('a reconnecting feed socket presents the replica position', () => {
   it('carries the sink fields in hello and reports no promised world', () => {
     const { hub, sockets, promised } = setup(() => POSITION)
     hub.connect()
@@ -81,8 +83,6 @@ describe('a reconnecting hub presents the replica position', () => {
     expect(promised).toEqual([true])
   })
 
-
-
   it('reads the position once per connection', () => {
     const fields = vi.fn(() => POSITION)
     const { hub, sockets } = setup(fields)
@@ -96,18 +96,19 @@ describe('a reconnecting hub presents the replica position', () => {
   })
 })
 
-
-it('advertises HTTP sync at attach and hello for the shared web/native hub', () => {
+it('advertises HTTP sync and the wire version at attach and hello', () => {
   const socket = new FakeSocket()
   const makeSocket = vi.fn((_url: string) => socket)
-  const hub = new SocketHub({
-    url: 'ws://x/client?v=3&workspace=blue',
+  const hub = new FeedSocket({
+    url: 'ws://x/feed?v=3&workspace=blue',
     makeSocket,
-    feed: {
+    sink: {
       syncHttp: true,
       kindTokens: () => {},
       helloFields: () => POSITION,
-      connected() {}, disconnected() {}, frame() {},
+      connected() {},
+      disconnected() {},
+      frame() {},
     },
   })
   try {
@@ -117,6 +118,7 @@ it('advertises HTTP sync at attach and hello for the shared web/native hub', () 
     expect(url.searchParams.get('workspace')).toBe('blue')
     socket.open()
     expect(socket.hello()?.caps).toContain('sync.http.v1')
+    expect(socket.hello()?.wireVersion).toBe(CLIENT_WIRE_VERSION)
   } finally {
     hub.dispose()
   }

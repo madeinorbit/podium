@@ -13,6 +13,7 @@
 import { parseReplicaNamespaceKey } from '@podium/client-core/replica'
 import {
   type FeedSinkPort,
+  FeedSocket,
   SocketHub,
   type WebSocketLike,
 } from '@podium/client-core/socket-transport'
@@ -37,6 +38,7 @@ vi.mock('@/lib/accounts', async (importOriginal) => {
 })
 
 class FakeSocket implements WebSocketLike {
+  constructor(readonly path: string) {}
   onopen: ((ev: unknown) => void) | null = null
   onmessage: ((ev: { data: unknown }) => void) | null = null
   onclose: ((ev: unknown) => void) | null = null
@@ -64,6 +66,8 @@ const bobSignedIn = {
 }
 
 let sockets: FakeSocket[] = []
+/** The newest socket on one path: `/client` (the hub) or `/feed` (POD-7768). */
+const newest = (path: string) => sockets.filter((socket) => socket.path === path).at(-1)
 
 afterEach(() => {
   cleanup()
@@ -95,21 +99,31 @@ function Workspace({ auth }: { auth: AuthBootstrap }) {
       disconnected: () => {},
       frame: () => {},
     }
+    const makeSocket = (url: string) => {
+      const socket = new FakeSocket(new URL(url).pathname)
+      sockets.push(socket)
+      return socket
+    }
+    // Both sockets, as the connection service builds them (POD-7768).
     const hub = new SocketHub({
       url: 'ws://team-server/client',
-      feed,
-      makeSocket: () => {
-        const socket = new FakeSocket()
-        sockets.push(socket)
-        return socket
-      },
+      feedSubscription: true,
+      makeSocket,
+      companion: (reports) =>
+        new FeedSocket({
+          url: 'ws://team-server/feed',
+          sink: feed,
+          makeSocket,
+          onLink: reports.link,
+          onSkew: reports.skew,
+        }),
     })
     const stop = startSignInEndedWatch(hub, {
       httpOrigin: 'https://team-server',
       principal: { userId: identity.memberId as never, syncBoundaryId: identity.syncBoundaryId },
     })
     hub.connect()
-    sockets.at(-1)?.open()
+    for (const socket of sockets) socket.open()
     return () => {
       stop()
       hub.dispose()
@@ -123,7 +137,7 @@ async function bobIsWorking() {
   vi.stubGlobal('fetch', fetchMock)
   render(<LoginGate>{(auth) => <Workspace auth={auth} />}</LoginGate>)
   expect(await screen.findByText('BOB-WORKSPACE')).toBeTruthy()
-  expect(sockets).toHaveLength(1)
+  expect(sockets.map((socket) => socket.path).sort()).toEqual(['/client', '/feed'])
   return fetchMock
 }
 
@@ -136,24 +150,35 @@ describe("Bob's open client when his sign-in ends (POD-6910)", () => {
       SIGN_IN_ENDED_CLOSE.signedOut,
       { needsAuth: true, authed: false },
       'You were signed out on this device.',
+      '/client',
     ],
     [
       'Alice removes Bob',
       SIGN_IN_ENDED_CLOSE.accessEnded,
       { needsAuth: true, authed: false },
       'You no longer have access to this server.',
+      '/client',
     ],
-  ])('%s: sign-in screen with the reason, data erased, no reconnect loop', async (_case, close, status, copy) => {
+    [
+      'Alice removes Bob, and only the feed socket hears it first',
+      SIGN_IN_ENDED_CLOSE.accessEnded,
+      { needsAuth: true, authed: false },
+      'You no longer have access to this server.',
+      '/feed',
+    ],
+  ])('%s: sign-in screen with the reason, data erased, no reconnect loop', async (_case, close, status, copy, path) => {
     const fetchMock = await bobIsWorking()
     fetchMock.mockResolvedValue(statusAnswer(status))
 
-    act(() => sockets[0]?.closedBy(close.code, close.reason))
+    act(() => newest(path)?.closedBy(close.code, close.reason))
 
     expect(await screen.findByText(copy)).toBeTruthy()
     expect(await screen.findByLabelText(/password/i)).toBeTruthy()
     expect(screen.queryByText('BOB-WORKSPACE')).toBeNull()
     expect(removePrincipal).toHaveBeenCalledExactlyOnceWith(BOB)
-    // The workspace is gone and so is its hub: nothing dials the server again.
+    // The signed-out screen is shown once.
+    expect(screen.getAllByText(copy)).toHaveLength(1)
+    // The workspace is gone and so are both sockets: nothing dials the server again.
     const dialled = sockets.length
     await wait(1_200)
     expect(sockets.length).toBe(dialled)
@@ -165,7 +190,7 @@ describe("Bob's open client when his sign-in ends (POD-6910)", () => {
       statusAnswer({ needsAuth: true, authed: false, denied: 'not_workspace_member' }),
     )
     // The device was asleep when Bob was removed: its socket just died.
-    act(() => sockets[0]?.closedBy(1006))
+    act(() => newest('/client')?.closedBy(1006))
     expect(await screen.findByText('You no longer have access to this server.')).toBeTruthy()
     expect(removePrincipal).toHaveBeenCalledExactlyOnceWith(BOB)
   })
@@ -175,13 +200,15 @@ describe("Bob's open client when his sign-in ends (POD-6910)", () => {
     // No server answers: the status request fails like any request offline.
     fetchMock.mockRejectedValue(new TypeError('Failed to fetch'))
 
-    act(() => sockets[0]?.closedBy(1006))
+    act(() => newest('/client')?.closedBy(1006))
+    act(() => newest('/feed')?.closedBy(1006))
     await wait(1_200)
 
     expect(screen.getByText('BOB-WORKSPACE')).toBeTruthy()
     expect(screen.queryByLabelText(/password/i)).toBeNull()
     expect(removePrincipal).not.toHaveBeenCalled()
-    // Reconnecting: the hub dialled again.
-    expect(sockets.length).toBeGreaterThan(1)
+    // Reconnecting: both sockets dialled again.
+    expect(sockets.filter((socket) => socket.path === '/client').length).toBeGreaterThan(1)
+    expect(sockets.filter((socket) => socket.path === '/feed').length).toBeGreaterThan(1)
   })
 })

@@ -2,12 +2,22 @@ import { existsSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 
-const sourcePath = fileURLToPath(new URL('./socket-hub.ts', import.meta.url))
-const source = readFileSync(sourcePath, 'utf8')
-const executable = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+const readSource = (name: string) => {
+  const text = readFileSync(fileURLToPath(new URL(name, import.meta.url)), 'utf8')
+  return { text, executable: text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '') }
+}
+// The request socket and, since POD-7768, the feed socket: the two transports.
+const hub = readSource('./socket-hub.ts')
+const feedSocket = readSource('./feed-socket.ts')
 
 describe('transport ownership boundary', () => {
-  it('contains no feed position, healing, WATERMARK, RESCOPE, or EVICT semantics', () => {
+  it.each([
+    ['socket-hub.ts', hub],
+    ['feed-socket.ts', feedSocket],
+  ])('%s contains no feed position, healing, WATERMARK, RESCOPE, or EVICT semantics', (_name, {
+    text: source,
+    executable,
+  }) => {
     for (const forbidden of [
       'fetchChangesSince',
       'initialCursor',
@@ -48,24 +58,25 @@ describe('transport ownership boundary', () => {
    * would fail the check above, but so would every honest way of writing it, and
    * a check that only fires on the honest spellings is not a check.
    */
-  it('spreads the feed sink hello fields without reading them', () => {
-    expect(executable).toMatch(/const helloFields = this\.opts\.feed\?\.helloFields\(\) \?\? null/)
+  it('the feed socket spreads the sink hello fields without reading them', () => {
+    const { executable } = feedSocket
+    expect(executable).toMatch(/const helloFields = this\.opts\.sink\.helloFields\(\)/)
     expect(executable).toMatch(/\.\.\.\(helloFields \?\? \{\}\)/)
     // What the sink is told it bought is a boolean derived from PRESENCE alone.
     expect(executable).toMatch(
-      /this\.opts\.feed\?\.connected\(!this\.opts\.feed\.syncHttp && helloFields === null\)/,
+      /this\.opts\.sink\.connected\(!this\.opts\.sink\.syncHttp && helloFields === null\)/,
     )
   })
 
-  it.each([
-    'feedDelta',
-    'feedRescope',
-    'feedResyncRequired',
-    'feedResume',
-  ] as const)('forwards %s opaquely to the Replica port', (family) => {
-    expect(source).toMatch(
-      new RegExp(`${family}: \\(msg\\) => \\{\\s*this\\.opts\\.feed\\?\\.frame\\(msg\\)\\s*\\}`),
+  it('the feed socket forwards the four feed frames opaquely to the Replica port', () => {
+    expect(feedSocket.executable).toMatch(
+      /case 'feedDelta':\s*case 'feedRescope':\s*case 'feedResyncRequired':\s*case 'feedResume':\s*this\.opts\.sink\.frame\(msg\)/,
     )
+  })
+
+  it('the request socket holds no sink and sends no feed position (POD-7768)', () => {
+    expect(hub.executable).not.toMatch(/helloFields|FeedSinkPort|\.frame\(msg\)/)
+    expect(hub.executable).toMatch(/feedDelta: \(\) => \{\}/)
   })
 
   it('has no terminal-client protocol implementation residue', () => {

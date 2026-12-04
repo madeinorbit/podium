@@ -1,13 +1,21 @@
 /**
- * SOCKET HUB CONSTRUCTION (#262): the SocketHub in metadata
- * delta mode, persisting after apply into the replica. Moved out of the old
- * engine wiring (POD-6681); the connection service (`./connection-service.ts`)
- * is its one caller.
+ * SOCKET CONSTRUCTION (#262, POD-7768): the request socket (SocketHub, `/client`)
+ * and the feed socket (`/feed`) that delivers saved data into the replica. Moved
+ * out of the old engine wiring (POD-6681); the connection service
+ * (`./connection-service.ts`) is the one caller of both.
  */
 
 import type { PodiumClientApi } from '../../api'
 import type { Replica } from '../../replica/kernel/facade'
-import { type FeedSinkPort, SocketHub } from '../../socket-transport'
+import {
+  type CompanionReports,
+  type FeedSinkPort,
+  FeedSocket,
+  type FeedSocketHealth,
+  feedSocketUrl,
+  SocketHub,
+  type SocketHubOptions,
+} from '../../socket-transport'
 
 /** SocketHub construction seam — injectable so engine unit tests run a fake hub. */
 export type CreateHub = (opts: ConstructorParameters<typeof SocketHub>[0]) => SocketHub
@@ -26,11 +34,13 @@ export function createEngineHub(args: {
   replica: Replica
   onFatalError: (message: string) => void
   createHub?: CreateHub
-  /** The platform replica owns catch-up and worker bootstrap over HTTP. */
+  /** The replica's sink: the hub holds the feed key and follows its access moves. */
   feed?: FeedSinkPort
+  /** The feed socket, built with the hub's report seam (`createEngineFeedSocket`). */
+  companion?: SocketHubOptions['companion']
   /** Liveness ping cadence, when the platform has an opinion (native: 10 s). */
   heartbeatIntervalMs?: number
-  makeSocket?: import('../../socket-transport').SocketHubOptions['makeSocket']
+  makeSocket?: SocketHubOptions['makeSocket']
 }): SocketHub {
   const make: CreateHub = args.createHub ?? ((opts) => new SocketHub(opts))
   const heartbeat =
@@ -42,8 +52,40 @@ export function createEngineHub(args: {
     onError: (message) => {
       if (!isInitialConnectivityError(message)) args.onFatalError(message)
     },
-    feed: args.feed,
+    ...(args.feed
+      ? {
+          feedSubscription: true,
+          onAccessMoved: (listener: () => void) => args.feed?.onAccessMoved?.(listener),
+        }
+      : {}),
+    ...(args.companion ? { companion: args.companion } : {}),
     ...(args.makeSocket ? { makeSocket: args.makeSocket } : {}),
     ...heartbeat,
+  })
+}
+
+/**
+ * THE FEED SOCKET'S CONSTRUCTION (POD-7768): the second connection, to `/feed`,
+ * derived from the request socket's endpoint and dialled with the same login
+ * carriage and liveness cadence. The connection service is its one caller.
+ */
+export function createEngineFeedSocket(args: {
+  wsClientUrl: string
+  feed: FeedSinkPort
+  reports: CompanionReports
+  onHealth: (health: FeedSocketHealth) => void
+  heartbeatIntervalMs?: number
+  makeSocket?: SocketHubOptions['makeSocket']
+}): FeedSocket {
+  return new FeedSocket({
+    url: feedSocketUrl(args.wsClientUrl),
+    sink: args.feed,
+    onLink: (state, cause) => args.reports.link(state, cause),
+    onSkew: (drop) => args.reports.skew(drop),
+    onHealth: args.onHealth,
+    ...(args.makeSocket ? { makeSocket: args.makeSocket } : {}),
+    ...(args.heartbeatIntervalMs !== undefined
+      ? { heartbeatIntervalMs: args.heartbeatIntervalMs }
+      : {}),
   })
 }

@@ -1,10 +1,14 @@
 /**
  * THE CONNECTION SERVICE (POD-6681; detailed design 2.1).
  *
- * One per signed-in user, inside the runtime root. It owns the socket for that
- * user's whole session and nothing outside the root reaches it:
+ * One per signed-in user, inside the runtime root. It owns that user's two
+ * sockets for their whole session and nothing outside the root reaches them:
  *
- * - it builds the SocketHub (`./hub.ts`), with the platform's heartbeat cadence;
+ * - it builds the SocketHub (`./hub.ts`, the request socket `/client`), with the
+ *   platform's heartbeat cadence, and the feed socket (`/feed`, POD-7768) that
+ *   carries saved data into the replica. The hub passes its lifecycle on to the
+ *   feed socket, so every reconnect, wake, suspend, retarget and stop below
+ *   moves both; the feed socket's lost links reach the hub's `link` event;
  * - it dials once the root starts (a zero-delay timer, so the first paint is
  *   not held up by the dial);
  * - it reconnects at once when the client comes back on screen and when the
@@ -15,7 +19,10 @@
  * - it tells the outbox when the connection's health returns, so the queue
  *   drains after a server restart behind a healthy network;
  * - it writes the connection condition (state, ping, clock skew, the server's
- *   build and features) into the LiveStore with the frame. It does not touch
+ *   build and features) into the LiveStore with the frame. The state is the
+ *   worse of the two sockets: a person is online only when both are welcomed,
+ *   and a feed socket down for {@link FEED_DOWN_NOTICE_MS} turns it to
+ *   `connecting`. Ping and server identity come from the hub. It does not touch
  *   the readings: when the connection is declared lost the hub marks every
  *   held topic unknown and asks it again (POD-6945), and each reading follows
  *   its topic.
@@ -30,9 +37,16 @@ import type { LiveFrameQueue } from '../../live/frame-queue'
 import type { ConnectionCondition, ConnectionState, LiveStore } from '../../live/live-store'
 import { hasDomWindow } from '../../platform-globals'
 import type { Replica } from '../../replica/kernel/facade'
-import type { FeedSinkPort, SocketHub, SocketHubOptions } from '../../socket-transport'
+import type {
+  CompanionReports,
+  FeedSinkPort,
+  FeedSocket,
+  FeedSocketHealth,
+  SocketHub,
+  SocketHubOptions,
+} from '../../socket-transport'
 import type { ConnectionHealth } from '../../socket-transport/socket-hub'
-import { type CreateHub, createEngineHub } from './hub'
+import { type CreateHub, createEngineFeedSocket, createEngineHub } from './hub'
 import { domVisibility, type VisibilitySource } from './visibility'
 
 export interface ConnectionServiceOptions {
@@ -51,7 +65,8 @@ export interface ConnectionServiceOptions {
   readonly visibility?: VisibilitySource
   /** Test seam: replaces SocketHub construction. */
   readonly createHub?: CreateHub
-  /** Wire-v2 feed sink (POD-1223), from the platform's replica assembly. */
+  /** The replica's feed sink (POD-1223), from the platform's replica assembly.
+   *  Given, the service opens the feed socket next to the hub (POD-7768). */
   readonly feed?: FeedSinkPort
   /** Liveness ping cadence. Default: the hub's own (2.5 s). Native passes 10 s. */
   readonly heartbeatIntervalMs?: number
@@ -59,17 +74,34 @@ export interface ConnectionServiceOptions {
   readonly makeSocket?: SocketHubOptions['makeSocket']
 }
 
-/** The connection condition the hub's readings describe. */
-export function connectionStateOf(health: ConnectionHealth, connected: boolean): ConnectionState {
+/** How long the feed socket may be down, with the hub up, before the state says so.
+ *  A Sync process restart or a single dropped socket comes back inside it. */
+export const FEED_DOWN_NOTICE_MS = 3_000
+
+/**
+ * The connection condition the two sockets' readings describe. The hub's rule
+ * first; then the feed socket's: not yet welcomed after the first dial, or down
+ * for {@link FEED_DOWN_NOTICE_MS} after a loss, is `connecting` (the
+ * reconnecting state), never better than the hub's.
+ */
+export function connectionStateOf(
+  health: ConnectionHealth,
+  connected: boolean,
+  feed?: FeedSocketHealth,
+  now: number = Date.now(),
+): ConnectionState {
   if (health.status === 'down') return 'offline'
   // Before the first connection the hub reports `ok` with no socket: the
   // first dial, not a loss (the fatal-error page owns that messaging).
   if (!connected) return 'connecting'
+  if (feed !== undefined && feed.status === 'down') {
+    if (!feed.everUp || now - feed.since >= FEED_DOWN_NOTICE_MS) return 'connecting'
+  }
   return health.status === 'degraded' ? 'degraded' : 'online'
 }
 
 export class ConnectionService {
-  /** The user's socket. Read only inside the runtime root (and, until POD-6682, the old store). */
+  /** The user's request socket. Read only inside the runtime root (and, until POD-6682, the old store). */
   readonly hub: SocketHub
   /** Where this client learns whether it is on screen (POD-2055 WP-C4). */
   readonly visibility: VisibilitySource
@@ -78,6 +110,9 @@ export class ConnectionService {
   private readonly visibilityListeners = new Set<() => void>()
   private readonly reconnectListeners = new Set<() => void>()
   private connectTimer: ReturnType<typeof setTimeout> | null = null
+  /** Re-reads the condition once a feed-only loss has lasted {@link FEED_DOWN_NOTICE_MS}. */
+  private feedNoticeTimer: ReturnType<typeof setTimeout> | null = null
+  private feedSocketValue: FeedSocket | undefined
   private offs: Array<() => void> = []
   private started = false
   /** Whether the socket and listeners were released since the last start (or construction). */
@@ -95,10 +130,47 @@ export class ConnectionService {
       createHub: options.createHub,
       makeSocket: options.makeSocket,
       feed: options.feed,
+      ...(options.feed !== undefined
+        ? { companion: (reports) => this.buildFeedSocket(reports) }
+        : {}),
       ...(options.heartbeatIntervalMs !== undefined
         ? { heartbeatIntervalMs: options.heartbeatIntervalMs }
         : {}),
     })
+  }
+
+  /** The user's feed socket (POD-7768), when the platform gave a feed sink. */
+  get feedSocket(): FeedSocket | undefined {
+    return this.feedSocketValue
+  }
+
+  private buildFeedSocket(reports: CompanionReports): FeedSocket {
+    const { feed } = this.options
+    if (feed === undefined) throw new Error('a feed socket needs the replica feed sink')
+    this.feedSocketValue = createEngineFeedSocket({
+      wsClientUrl: this.options.wsClientUrl,
+      feed,
+      reports,
+      onHealth: (health) => this.onFeedHealth(health),
+      ...(this.options.makeSocket ? { makeSocket: this.options.makeSocket } : {}),
+      ...(this.options.heartbeatIntervalMs !== undefined
+        ? { heartbeatIntervalMs: this.options.heartbeatIntervalMs }
+        : {}),
+    })
+    return this.feedSocketValue
+  }
+
+  private onFeedHealth(health: FeedSocketHealth): void {
+    if (this.feedNoticeTimer !== null) clearTimeout(this.feedNoticeTimer)
+    this.feedNoticeTimer = null
+    if (!this.started || !this.options.networkEnabled) return
+    this.queueCondition()
+    if (health.status === 'down' && health.everUp) {
+      this.feedNoticeTimer = setTimeout(() => {
+        this.feedNoticeTimer = null
+        if (this.started) this.queueCondition()
+      }, FEED_DOWN_NOTICE_MS)
+    }
   }
 
   /**
@@ -193,6 +265,10 @@ export class ConnectionService {
       clearTimeout(this.connectTimer)
       this.connectTimer = null
     }
+    if (this.feedNoticeTimer !== null) {
+      clearTimeout(this.feedNoticeTimer)
+      this.feedNoticeTimer = null
+    }
     for (const off of this.offs.splice(0)) {
       try {
         off()
@@ -223,11 +299,14 @@ export class ConnectionService {
       const health = hub.connectionHealth()
       const identity = hub.serverIdentity()
       const skewMs = hub.clockSkewMs()
-      const state = connectionStateOf(health, hub.connected)
+      const feed = this.feedSocketValue?.health()
+      const state = connectionStateOf(health, hub.connected, feed)
       const previous = live.connection
+      // A state the feed socket decided began when the feed socket changed.
+      const feedDecided = feed !== undefined && state === 'connecting' && hub.connected
       const next: ConnectionCondition = {
         state,
-        since: state === previous.state ? previous.since : health.since,
+        since: state === previous.state ? previous.since : feedDecided ? feed.since : health.since,
         ...(health.rttMs !== null && state !== 'offline' ? { pingMs: health.rttMs } : {}),
         ...(skewMs !== null ? { skewMs } : {}),
         ...(identity?.build !== undefined ? { serverBuild: identity.build } : {}),

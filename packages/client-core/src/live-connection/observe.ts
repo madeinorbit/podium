@@ -21,23 +21,35 @@ export function onReconnect(
 /**
  * A RECONNECT THE SERVER KEEPS REFUSING (POD-6940). Every lost link after the
  * first one since the last welcome: the first is the drop itself, each later
- * one is a dial that failed. The hub dials once per backoff step, so this fires
- * at most once per step. A browser cannot read why an upgrade was refused (a
+ * one is a dial that failed. A browser cannot read why an upgrade was refused (a
  * server on a newer wire answers 426), so the caller asks over plain HTTP.
  * `dial` counts the refused dials since the last welcome, from 1.
+ *
+ * BOTH SOCKETS, ONE QUESTION (POD-7768). The request socket and the feed socket
+ * are counted apart, each from its own welcome, and this fires when the larger
+ * count grows: a server that refuses both asks once per backoff step, as it did
+ * when there was one socket, and a server that refuses only the feed is still
+ * asked.
  */
 export function onReconnectRefused(
   hub: Pick<SocketHub, 'on'>,
   refused: (dial: number) => void,
 ): () => void {
-  let lost = 0
-  return hub.on('link', (state) => {
+  const lost = { client: 0, feed: 0 }
+  let asked = 0
+  return hub.on('link', (state, _cause, source) => {
+    const socket = source ?? 'client'
     if (state === 'welcomed') {
-      lost = 0
+      lost[socket] = 0
+      asked = Math.max(lost.client, lost.feed) - 1
+      if (asked < 0) asked = 0
       return
     }
-    if (lost > 0) refused(lost)
-    lost++
+    lost[socket]++
+    const dial = Math.max(lost.client, lost.feed) - 1
+    if (dial <= asked) return
+    asked = dial
+    refused(dial)
   })
 }
 
