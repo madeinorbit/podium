@@ -122,7 +122,7 @@ export async function spawnFixture(
     events: store.events,
     transact: options.transact ?? store.transact.bind(store),
     soleActiveMember: async () => asUserId(owner.id),
-    legacyRowOwner: () => asUserId(owner.id),
+    legacyRowOwner: async () => asUserId(owner.id),
     issues: { reports: { getMeta: async () => undefined } } as unknown as IssueService,
     sessions: {
       sessionById: async () => undefined,
