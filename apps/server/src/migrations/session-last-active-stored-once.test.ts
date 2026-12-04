@@ -23,6 +23,7 @@ const STORED_ONCE = DRIZZLE_MIGRATIONS.findIndex((m) =>
 )
 const DROPPED = ['last_active_publish_after', 'published_last_active_at']
 const RELOADED = ['message', 'session', 'sessionUserState']
+const EXACT = '2999-01-01T00:05:00.000Z'
 
 describe('the migration on SQLite', () => {
   it('drops the published time, indexes the stored one and reloads the session kinds', () => {
@@ -38,6 +39,32 @@ describe('the migration on SQLite', () => {
         `INSERT INTO sync_kind (workspace_id, kind, generation) VALUES ('ws_other', 'session', 7)
          ON CONFLICT (workspace_id, kind) DO UPDATE SET generation = 7`,
       ).run()
+      // A session whose published copy is behind its exact time: every required column filled
+      // with a neutral value, the two times set apart.
+      const required = (
+        db.prepare('PRAGMA table_info(sessions)').all() as Array<{
+          name: string
+          type: string
+          notnull: number
+          dflt_value: string | null
+        }>
+      ).filter((column) => column.notnull === 1 && column.dflt_value === null)
+      const seeded: Record<string, string | number> = Object.fromEntries(
+        required.map((column) => [column.name, /INT|REAL/i.test(column.type) ? 0 : ''] as const),
+      )
+      Object.assign(seeded, {
+        id: 'lagging',
+        workspace_id: 'ws_other',
+        last_active_at: EXACT,
+        published_last_active_at: '2999-01-01T00:00:00.000Z',
+      })
+      db.exec('PRAGMA foreign_keys = OFF')
+      db.prepare(
+        `INSERT INTO sessions (${Object.keys(seeded).join(', ')})
+         VALUES (${Object.keys(seeded)
+           .map(() => '?')
+           .join(', ')})`,
+      ).run(...Object.values(seeded))
       const generations = () =>
         db
           .prepare(
@@ -70,6 +97,10 @@ describe('the migration on SQLite', () => {
       expect(indexes).not.toContain('idx_sessions_published_active')
       expect(indexes).not.toContain('idx_sessions_pending_activity')
 
+      // The one stored time is the exact one, and the synced record reads that column.
+      expect(
+        db.prepare(`SELECT last_active_at AS at FROM sessions WHERE id = 'lagging'`).get(),
+      ).toEqual({ at: EXACT })
       // Every feed reloads the three kinds, one generation up from where each stood.
       const after = generations()
       expect(after.map((g) => `${g.workspace}/${g.kind}`)).toEqual(
