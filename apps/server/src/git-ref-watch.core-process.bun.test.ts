@@ -52,7 +52,8 @@ test.each([
   'pg',
 ] as const)('%s: the connected process refreshes issues, defaults, repositories and worker writes', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    roles: { 0: 'api,sync', 1: 'worker' },
+    // Process 0 holds the daemon link (the `machine` role); process 1 only runs jobs.
+    roles: { 0: 'api,machine', 1: 'worker' },
     wakeUpPollMs: 250,
     jobPollMs: 100,
   })
