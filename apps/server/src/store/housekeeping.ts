@@ -110,7 +110,7 @@ const explicitExpiry = prepared((db, t) =>
         lte(t.messages.expiresAt, param(t.messages.expiresAt, 'now')),
       ),
     )
-    .orderBy(asc(t.messages.expiresAt), asc(t.messages.id))
+    .orderBy(sql`${t.messages.expiresAt} ASC NULLS LAST`, asc(t.messages.id))
     .limit(sql.placeholder('limit'))
     .prepare(),
 )
@@ -142,7 +142,7 @@ const nextExplicitExpiry = prepared((db, t) =>
         isNotNull(t.messages.expiresAt),
       ),
     )
-    .orderBy(asc(t.messages.expiresAt))
+    .orderBy(sql`${t.messages.expiresAt} ASC NULLS LAST`)
     .limit(1)
     .prepare(),
 )
