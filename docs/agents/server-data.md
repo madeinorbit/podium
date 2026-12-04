@@ -206,6 +206,14 @@ timestamp to answer whether the member is visible. One operational row per works
 each window's expiry, so hiding one window cannot erase another edge's window. Updates prune
 expired windows, write no change-log row, and take no workspace write lock.
 
+Inbox notice pushes (`reaction.notices.push`, POD-7939) watch inserts of `inboxNotice` only.
+The job commits with the new notice; duplicates, reads and resolutions schedule no new send.
+The worker re-reads the open notice, recipient preferences and current channel routes. Like
+attention pushes, it finishes immediately after at most two sends and permits only two claimed
+attempts, so a crash after a send can duplicate it once. Inbox pushes do not depend on window
+visibility. Projector-lag housekeeping and its notice writes run on the worker without machine
+links.
+
 ## Reactions
 
 Server code that must run because a record was saved is a **reaction** (POD-7842; POD-7833

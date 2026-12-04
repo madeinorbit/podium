@@ -1,16 +1,10 @@
 /**
  * THE ONE WAY IN (POD-6881, spec §13): `emitNotice` and `resolveNotices` over
- * the real store, with the push recorded. Acceptance 2 (one open notice per key,
- * a new one after resolving, the count) and 8 (push only for the kinds the
- * person switched on, the notice's own words only, nothing for a duplicate).
+ * the real store. Acceptance 2 (one open notice per key, a new one after
+ * resolving, the count). Durable push policy is exercised in push-job.test.ts.
  */
 
-import {
-  asUserId,
-  type NoticePushPreferences,
-  NoticePushPreferences as NoticePushSchema,
-  type UserId,
-} from '@podium/model'
+import { asUserId, type UserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -26,11 +20,7 @@ const BOB: UserId = asUserId('mem_notice_bob')
 
 let store: SessionStore
 let service: NoticeService
-let pushed: { user: UserId; message: Record<string, unknown> }[]
-let prefs: Map<UserId, NoticePushPreferences>
 let clock = 0
-
-const defaults = (): NoticePushPreferences => NoticePushSchema.parse({})
 
 function mention(over: Partial<EmitNoticeInput> = {}): EmitNoticeInput {
   return {
@@ -46,14 +36,8 @@ function mention(over: Partial<EmitNoticeInput> = {}): EmitNoticeInput {
 
 beforeEach(async () => {
   store = await openTestStore(':memory:')
-  pushed = []
-  prefs = new Map()
   service = new NoticeService({
     notices: store.notices,
-    pushPreferences: async (user) => prefs.get(user) ?? defaults(),
-    push: async (user, message) => {
-      pushed.push({ user, message: { ...message } })
-    },
     now: () => new Date(Date.UTC(2026, 10, 13, 0, 0, clock++)).toISOString(),
   })
 })
@@ -128,71 +112,5 @@ describe('reading and the cap', () => {
     }
     await service.markAllRead(ALICE)
     expect(await service.list(ALICE, { limit: 200 })).toHaveLength(READ_EVENT_NOTICES_KEPT)
-  })
-})
-
-describe('push by kind (acceptance 8)', () => {
-  it('pushes a mention and a credential needing attention by default, and not a share', async () => {
-    await service.emitNotice(mention())
-    await service.emitNotice(
-      mention({
-        kind: 'credential-attention',
-        subject: { kind: 'credential', id: 'cred_1' },
-        dedupeKey: 'credential-attention:cred_1',
-        title: 'Work key needs attention',
-      }),
-    )
-    await service.emitNotice(
-      mention({
-        kind: 'credential-shared',
-        subject: { kind: 'credential', id: 'cred_2' },
-        dedupeKey: `credential-shared:cred_2:${ALICE}`,
-        title: 'Bob gave you use of “Team key”',
-      }),
-    )
-    expect(pushed.map((p) => p.message.title)).toEqual([
-      'Bob mentioned you on POD-1: Fix the sign-in',
-      'Work key needs attention',
-    ])
-  })
-
-  it('pushes nothing for a kind the person switched off, and a share once switched on', async () => {
-    prefs.set(ALICE, { ...defaults(), mention: false, credentialShared: true })
-    await service.emitNotice(mention())
-    await service.emitNotice(
-      mention({
-        kind: 'credential-shared',
-        subject: { kind: 'credential', id: 'cred_2' },
-        dedupeKey: `credential-shared:cred_2:${ALICE}`,
-        title: 'Bob gave you use of “Team key”',
-      }),
-    )
-    expect(pushed.map((p) => p.message.title)).toEqual(['Bob gave you use of “Team key”'])
-  })
-
-  it('pushes to the recipient only, once, with the notice’s title and body and nothing else', async () => {
-    await service.emitNotice(mention())
-    await service.emitNotice(mention())
-    expect(pushed).toEqual([
-      {
-        user: ALICE,
-        message: {
-          title: 'Bob mentioned you on POD-1: Fix the sign-in',
-          body: '@Alice can you look?',
-        },
-      },
-    ])
-  })
-
-  it('a failed push leaves the notice and does not fail the emit', async () => {
-    const failing = new NoticeService({
-      notices: store.notices,
-      pushPreferences: async () => defaults(),
-      push: async () => {
-        throw new Error('ntfy down')
-      },
-    })
-    await expect(failing.emitNotice(mention())).resolves.toBeUndefined()
-    expect(await failing.unreadCount(ALICE)).toBe(1)
   })
 })

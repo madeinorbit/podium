@@ -1,8 +1,9 @@
 import { asUserId } from '@podium/model'
 import { PROJECTOR_LAG_CHECK_EVERY_MS, PROJECTOR_LAG_MAX_ROWS } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { recordWritingStores } from '../ledger-composition'
+import { effectPublication } from '../modules/effects/published-input'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
-import { registerMachineHousekeeping } from '../modules/housekeeping/machine-work'
 import {
   PROJECTOR_LAG_JOB,
   type ProjectorLagFacts,
@@ -12,13 +13,15 @@ import {
   projectorLagNotice,
   projectorLagNoticeKey,
 } from '../modules/housekeeping/projector-lag-job'
+import { seedHousekeepingJobs } from '../modules/housekeeping/schedule'
 import { createJobKinds } from '../modules/jobs/kinds'
-import { SessionRegistry } from '../relay'
+import { NoticeService } from '../modules/notices/emit'
+import { noticePushReaction } from '../modules/notices/reactions'
 import type { SessionStore } from '../store'
 import { seedHousekeepingBacklog } from '../test-support/housekeeping'
 import { runJobNow } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
-import { countStatements, quietBackgroundWork } from '../test-support/statement-count'
+import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 
@@ -37,28 +40,23 @@ const stalled: ProjectorLagFacts = {
   ],
 }
 let store: SessionStore | undefined
-let registry: SessionRegistry | undefined
+let stores: ReturnType<typeof recordWritingStores> | undefined
 afterEach(async () => {
-  await registry?.dispose()
+  vi.restoreAllMocks()
+  await stores?.flush()
   await store?.close()
-  registry = undefined
+  stores = undefined
   store = undefined
 })
 
 async function fixture() {
   const s = await openTestStore(':memory:')
   store = s
-  const reg = await SessionRegistry.create(s, undefined, {
-    instanceId: 'default',
-    backgroundWork: false,
+  // The actual worker composition, with no relay or machine-housekeeping adapter.
+  stores = recordWritingStores({ workspace: async () => s }, {
+    now: Date.now, effectExecutors: effectPublication([]),
   })
-  registry = reg
-  await quietBackgroundWork(reg)
-  registerMachineHousekeeping(s, {
-    modules: reg.modules,
-    stewardTick: async () => {},
-    connectScan: async () => {},
-  })
+  await stores.store(s.workspaceId)
   await s.events.saveRuntimeEventProjectionCursor(BOARD, 5_502_587, CURSOR_AT)
   let now = T0
   const kinds = createJobKinds()
@@ -66,8 +64,8 @@ async function fixture() {
   const reads = vi
     .spyOn(s.housekeeping, 'projectorLagFacts')
     .mockResolvedValue({ cursors: [...stalled.cursors] })
-  const emit = vi.spyOn(reg.modules.notices, 'emitNotice')
-  const resolve = vi.spyOn(reg.modules.notices, 'resolveNotices')
+  const emit = vi.spyOn(NoticeService.prototype, 'emitNotice')
+  const resolve = vi.spyOn(NoticeService.prototype, 'resolveNotices')
   const run = async () =>
     await runJobNow(s.database, kinds, {
       kind: PROJECTOR_LAG_JOB.kind,
@@ -81,7 +79,6 @@ async function fixture() {
     )
   return {
     s,
-    reg,
     reads,
     emit,
     resolve,
@@ -112,6 +109,8 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     expect(notices[0]).toMatchObject({ subjectId: BOARD, dedupeKey: projectorLagNoticeKey(BOARD) })
     expect(notices[0]?.body).toContain('has waited 3 days')
     expect(notices[0]?.body).toContain('more than 10,000 events wait')
+    expect(await f.s.database.jobs.ofKind(f.s.workspaceId, noticePushReaction.jobKind.kind))
+      .toMatchObject([{ lane: 'worker', key: expect.any(String) }])
     f.advance()
     await f.run()
     expect(f.emit).toHaveBeenCalledTimes(1)
@@ -149,19 +148,39 @@ describe('the projector-lag housekeeping job (POD-7765)', () => {
     const f = await fixture()
     await f.run()
     const before = await f.payload()
-    const emit = f.reg.modules.notices.emitNotice.bind(f.reg.modules.notices)
-    f.emit.mockImplementationOnce(async (notice) => {
-      await emit(notice)
+    const open = f.s.notices.open.bind(f.s.notices)
+    vi.spyOn(f.s.notices, 'open').mockImplementationOnce(async (notice) => {
+      await open(notice)
       throw new Error('notice write aborted')
     })
     f.advance()
     expect((await f.run())?.error).toContain('notice write aborted')
     expect(await f.payload()).toEqual(before)
     expect(await f.s.notices.allOpen()).toEqual([])
+    expect(await f.s.database.jobs.ofKind(f.s.workspaceId, noticePushReaction.jobKind.kind)).toEqual([])
     expect((await f.run())?.error).toBeUndefined()
     expect(
       (await f.s.notices.allOpen()).filter((n) => n.kind === 'projector-lagging'),
     ).toHaveLength(1)
+  })
+
+  it('moves an existing machine-link schedule to the worker without losing its sample or due date', async () => {
+    const f = await fixture()
+    await f.run()
+    const previous = (await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, ''))!
+    await f.s.database.jobs.schedule({
+      workspace: f.s.workspaceId, kind: PROJECTOR_LAG_JOB.kind, key: '', lane: 'machine-link',
+      dueAt: previous.dueAt!, payloadJson: previous.payloadJson,
+    })
+    await seedHousekeepingJobs(f.s.database, f.s.workspaceId)
+    const moved = await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, '')
+    expect(moved).toMatchObject({ lane: 'worker', dueAt: previous.dueAt, payloadJson: previous.payloadJson })
+    const revision = moved!.revision
+    await seedHousekeepingJobs(f.s.database, f.s.workspaceId)
+    expect((await f.s.database.jobs.get(f.s.workspaceId, PROJECTOR_LAG_JOB.kind, ''))?.revision).toBe(revision)
+    f.advance()
+    expect((await f.run())?.error).toBeUndefined()
+    expect(f.emit).toHaveBeenCalledOnce()
   })
 
   it('a failed read leaves the sample unconsumed and the job retryable', async () => {

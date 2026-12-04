@@ -2665,12 +2665,9 @@ export class SessionRegistry {
       this.bus,
     )
     // THE NOTICE INBOX (POD-6881, spec §13): the one way into a person's inbox,
-    // pushed through that person's own channels for the kinds they switched on.
+    // Its insert-only reaction queues pushes in the same transaction for the worker.
     const notices = new NoticeService({
       notices: this.store.notices,
-      pushPreferences: async (user) =>
-        (await this.store.settings.getSettingsFor(user)).notifications.notices,
-      push: async (user, message) => await notify.notifyExternal(message, user),
       now: () => new Date(this.now()).toISOString(),
     })
     machineNotices.install(notices)

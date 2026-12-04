@@ -344,7 +344,6 @@ export function defineHousekeepingJobs(registry: JobKinds, now: () => number = D
       return registry.define({
         ...housekeepingJob(name),
         maxItems: HOUSEKEEPING_BATCHES[name],
-        needsMachineLink: { removedBy: 'POD-7939' },
         recurring: { everyMs: PROJECTOR_LAG_CHECK_EVERY_MS },
         run: (ctx) => runProjectorLag(ctx, now()),
       })

@@ -345,7 +345,7 @@ export const REACTIONS = [
     replay: {
       mode: 'none',
       reason:
-        'Live requests from settings replay and other external notices are best-effort; session state attention uses notify.attention-push instead.',
+        'Live requests from settings replay and steward notices are best-effort; session attention and inbox notice pushes use durable worker jobs.',
     },
     idempotency: {
       key: 'owner user + session or notification fact + attention transition',

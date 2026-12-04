@@ -1,6 +1,7 @@
 /** Observe real outbound push calls in a Core test without contacting external services. */
 import { randomUUID } from 'node:crypto'
 import { asUserId } from '@podium/model'
+import { asSystemWrite } from '../plain-command-scope'
 import type { SessionRegistry } from '../relay'
 
 const PUSH_MARK = 'test.attention-push'
@@ -9,6 +10,7 @@ export type CoreAttentionPushOp =
   | { action: 'pushes' }
   | { action: 'visible' }
   | { action: 'expire' }
+  | { action: 'notice'; key: string; rollback?: boolean }
 
 export interface CoreAttentionPush {
   readonly pid: number
@@ -44,6 +46,23 @@ export function coreTestAttentionPush(registry: SessionRegistry) {
     const member = await store.users.earliestAdmin()
     if (!member) throw new Error('the attention fixture needs its administrator')
     const owner = asUserId(member.id)
+    if (op.action === 'notice') {
+      const emit = async () => await asSystemWrite(async () => await registry.modules.notices.emitNotice({
+        recipientUserId: owner, kind: 'mention', subject: { kind: 'server', id: 'notice-test' },
+        title: `notice ${op.key}`, body: 'durable notice body', dedupeKey: op.key,
+      }))
+      if (op.rollback) {
+        try {
+          await store.transact(async () => {
+            await emit()
+            throw new Error('test notice rollback')
+          })
+        } catch (error) {
+          if (!(error instanceof Error) || error.message !== 'test notice rollback') throw error
+        }
+      } else await emit()
+      return (await store.notices.listOpen(owner, { limit: 50 })).find((row) => row.dedupeKey === op.key) ?? null
+    }
     if (op.action === 'configure') {
       const settings = await store.settings.getSettingsFor(owner)
       await store.settings.setSettingsFor(

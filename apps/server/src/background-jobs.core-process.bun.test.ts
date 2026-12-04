@@ -10,7 +10,7 @@ import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { asMutationId, mintDeviceId } from '@podium/model'
+import { asMutationId, asUserId, mintDeviceId, noticeRowId } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
@@ -37,6 +37,7 @@ import {
   TELEGRAM_UPDATE_MAX_AGE_MS,
 } from './modules/messaging/telegram-jobs'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
+import { noticePushReaction } from './modules/notices/reactions'
 import { telegramBotId } from './store/telegram-poll'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
@@ -257,6 +258,56 @@ test.each([
   } finally {
     await cluster.close()
     api.close()
+  }
+}, 180_000)
+
+test.each([0, 1])('notice push: committed on process %s, survives ingress death and sends only on the Postgres worker', async (via) => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'api,machine', 2: 'worker' },
+    jobPollMs: 200,
+    env: {
+      0: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+      1: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+      2: { PODIUM_CORE_TEST_ATTENTION_PUSH: '1' },
+    },
+  })
+  try {
+    const owner = asUserId(await cluster.attentionPush(0, { action: 'configure' }) as string)
+    await cluster.stop(2)
+    const key = `notice-${randomUUID()}`
+    const notice = await cluster.attentionPush(via, { action: 'notice', key }) as { id: string }
+    expect(await cluster.attentionPush(via, { action: 'notice', key })).toEqual(notice)
+    const jobKey = noticeRowId(owner, notice.id)
+    const jobKind = noticePushReaction.jobKind.kind
+    expect(await cluster.jobRow(1 - via, jobKind, jobKey)).toMatchObject({ lane: 'worker', revision: 1 })
+    expect(await cluster.attentionPush(1 - via, { action: 'pushes' })).toEqual([])
+
+    // The emitter is gone before a worker can take the row; a second edge observes delivery.
+    await cluster.stop(via)
+    await cluster.start(2)
+    await until('the durable notice reached the worker', async () => {
+      const sent = await cluster.attentionPush(1 - via, { action: 'pushes' }) as CoreAttentionPush[]
+      return sent.length === 1 && sent
+    })
+    await until('the notice push job finished', async () =>
+      (await cluster.jobRow(1 - via, jobKind, jobKey)) == null,
+    )
+    const sent = await cluster.attentionPush(1 - via, { action: 'pushes' }) as CoreAttentionPush[]
+    expect(sent).toEqual([expect.objectContaining({
+      pid: cluster.route(2).pid, topic: 'attention-test-topic', title: `notice ${key}`,
+    })])
+    expect(await cluster.attentionPush(1 - via, { action: 'notice', key: 'rolled-back', rollback: true })).toBeNull()
+    await cluster.start(via)
+    expect(await cluster.attentionPush(via, { action: 'notice', key })).toEqual(notice)
+    await delay(250)
+    expect(await cluster.attentionPush(1 - via, { action: 'pushes' })).toHaveLength(1)
+    expect(await cluster.jobRow(via, jobKind, jobKey)).toBeNull()
+    for (const index of [0, 1]) {
+      expect((await cluster.jobDiagnostics(index)).runners.every((runner) => runner.lane === 'machine-link')).toBe(true)
+    }
+  } finally {
+    await cluster.close()
   }
 }, 180_000)
 

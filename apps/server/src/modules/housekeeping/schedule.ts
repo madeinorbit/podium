@@ -43,7 +43,6 @@ export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new M
   ['connect-scans', 'POD-7303'],
   ['automation-fires', 'POD-7301'],
   ['steward-poll', 'POD-7301'],
-  ['projector-lag', 'POD-7939'],
 ])
 
 export function housekeepingJob(name: 'projector-lag'): typeof PROJECTOR_LAG_JOB
@@ -123,7 +122,20 @@ export async function seedHousekeepingJobs(
     'projector-lag',
   ] as const) {
     // Provisioning runs at boot as well: do not advance an already scheduled recurrence.
-    if ((await database.jobs.get(workspaceId, housekeepingJob(name).kind, '')) === undefined)
-      await scheduleHousekeeping(database, workspaceId, name)
+    const ref = housekeepingJob(name)
+    const existing = await database.jobs.get(workspaceId, ref.kind, '')
+    if (existing === undefined) await scheduleHousekeeping(database, workspaceId, name)
+    else if (existing.lane !== ref.lane) {
+      // A kind moved off machine links must take its saved sample and due date with it.
+      await database.jobs.schedule({
+        workspace: workspaceId,
+        kind: ref.kind,
+        key: '',
+        lane: ref.lane,
+        dueAt: existing.dueAt ?? 0,
+        payloadJson: existing.payloadJson,
+      })
+      afterCommit(() => database.wakeUps.publishJob(workspaceId), 'housekeeping lane wake-up')
+    }
   }
 }

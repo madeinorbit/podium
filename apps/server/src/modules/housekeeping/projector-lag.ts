@@ -28,8 +28,8 @@
  *
  * The reads are the cursor rows (one per projector) and, per cursor, one seek
  * for the oldest runtime event above it and a walk of at most
- * {@link PROJECTOR_LAG_MAX_ROWS} + 1 index entries. This kind temporarily uses
- * the machine-link lane until notice pushes are durable (POD-7939).
+ * {@link PROJECTOR_LAG_MAX_ROWS} + 1 index entries. Notice delivery is a separate
+ * durable reaction, so both jobs run on workers without machine links.
  */
 import {
   PROJECTOR_LAG_CHECK_EVERY_MS,
@@ -105,7 +105,7 @@ export const ProjectorLagState = z
 export type ProjectorLagState = z.infer<typeof ProjectorLagState>
 export const PROJECTOR_LAG_JOB: JobKindRef<ProjectorLagState> = {
   kind: 'housekeeping.projector-lag',
-  lane: 'machine-link',
+  lane: 'worker',
   payload: ProjectorLagState,
 }
 

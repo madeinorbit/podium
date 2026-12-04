@@ -10,8 +10,7 @@ import {
 import { asSystemWrite } from '../../plain-command-scope'
 import type { JobRunContext } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
-import type { EmitNoticeInput } from '../notices/emit'
-import { machineHousekeeping } from './machine-work'
+import { type EmitNoticeInput, NoticeService } from '../notices/emit'
 import { PROJECTOR_LAG_JOB, type ProjectorLagState, ProjectorLagWatch } from './projector-lag'
 
 const log = createLogger('server:housekeeping:projector-lag')
@@ -62,7 +61,10 @@ export async function runProjectorLag(
     // The sample, inbox rows, and next sample commit together. Losing this hold
     // rolls all of them back; a failed notice never consumes the verdict.
     const observed = watch.check(await store.housekeeping.projectorLagFacts(ctx.maxItems))
-    const notices = machineHousekeeping(store).modules.notices
+    const notices = new NoticeService({
+      notices: store.notices,
+      now: () => new Date(nowMs).toISOString(),
+    })
     for (const observation of observed) {
       if (observation.state === 'caught-up') {
         await asSystemWrite(
