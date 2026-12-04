@@ -61,10 +61,20 @@ async function world(watching = true) {
   })
   await seedMailMove(store, store.hostMachine.id)
   await store.attachChangeLog()
+  // Scheduling counts belong to this declaration; the Core matrix uses the full registry.
+  const reactions = createReactionRegistry({ jobKinds: createJobKinds(MACHINE_LINK_ALLOWLIST) })
+  if (watching) {
+    reactions.define({
+      ...messagesRecheckAfterMove,
+      maxItems: messagesRecheckAfterMove.jobKind.maxItems,
+      needsMachineLink: { removedBy: 'POD-7344' },
+      run: messagesRecheckAfterMove.jobKind.run,
+    })
+  }
   composeLedger(store, {
     now: Date.now,
     effectExecutors: effectPublication([]),
-    reactions: watching ? serverReactions : createReactionRegistry({ jobKinds: createJobKinds() }),
+    reactions,
   })
   return store
 }
