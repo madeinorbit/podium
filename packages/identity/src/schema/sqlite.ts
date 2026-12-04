@@ -202,6 +202,7 @@ export const identityInvitation = sqliteTable(
     // The invitations of one membership, and the pending ones of a workspace.
     index('identity_invitation_member_idx').on(table.workspaceId, table.memberId),
     index('identity_invitation_expires_idx').on(table.expiresAt),
+    index('identity_invitation_workspace_expires_idx').on(table.workspaceId, table.expiresAt),
   ],
 )
 

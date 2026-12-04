@@ -124,6 +124,7 @@ export function workspaceIdentity(
 
   return {
     workspaceId,
+    membershipStorage: workspace.binding.sameDatabase ? 'shared' : 'separate',
     core,
     resolve,
 

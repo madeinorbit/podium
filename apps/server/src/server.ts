@@ -160,6 +160,7 @@ import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
+import { bindFileJobStorage } from './modules/files/job-storage'
 import { connectScanThroughEffect } from './modules/fleet/discovery-effects'
 import { registerMachineHousekeeping } from './modules/housekeeping/machine-work'
 import type { JobRunner } from './modules/jobs/runner'
@@ -846,6 +847,13 @@ export async function startServer(
   const transferBootMode = serverTransferBootMode(stateDir())
   const recoveryOnly = transferBootMode === 'recovery-only'
   if (!recoveryOnly) assertWritableServerBoot(stateDir())
+  let backgroundFilesPaused = false
+  const pauseBackgroundFiles = async () => {
+    backgroundFilesPaused = true
+    await jobsStarting
+    await backgroundWorkerChild?.close()
+  }
+  let resumeBackgroundFiles = () => {}
   const portableStateFence = new PortableStateFence()
   if (recoveryOnly) await portableStateFence.acquire()
   // WHERE USER FILES LIVE (POD-6963 design 2.8): the state directory or one
@@ -886,7 +894,11 @@ export async function startServer(
       fence: portableStateFence,
     })
   }
-  const workspaceFiles = fileStorage.storage.forWorkspace(loadedWorkspaceId)
+  const workspaceFiles = bindFileJobStorage(
+    database,
+    fileStorage.storage,
+    portableStateFence,
+  ).forWorkspace(loadedWorkspaceId)
   // Legacy reads remain available while the background pass splits the lake.
   // Mirror writes join the same per-file conversion before touching its parts.
   const lakeConversionAbort = new AbortController()
@@ -962,6 +974,7 @@ export async function startServer(
         config,
         process.env,
       )) === 'on'
+  bindFileJobStorage(database, fileStorage.storage, portableStateFence, lakeEnabled)
 
   /**
    * LATE-BOUND, because the two halves are constructed in this order and cannot
@@ -1022,6 +1035,10 @@ export async function startServer(
       : {}),
     files: workspaceFiles,
     portableStateFence,
+    backgroundFileWork: {
+      pause: () => pauseBackgroundFiles(),
+      resume: () => resumeBackgroundFiles(),
+    },
     // Inbound daemon pairing is a HUB capability, injected here (the composition
     // root) so core (relay/machines) never imports hub/pairing — see roles.ts.
     // Node role = no manager = `pair` handshakes rejected, minting throws; the
@@ -1087,29 +1104,28 @@ export async function startServer(
   })
   openedIdentity = identity
   const membershipCatchUp =
-    !identity.local && !recoveryOnly && !rehearsal && runs.worker
+    !identity.local &&
+    identity.workspace.membershipStorage !== 'shared' &&
+    !recoveryOnly &&
+    !rehearsal &&
+    runs.worker
       ? startMembershipCatchUp(identity.workspace, opts.membershipCatchUpSchedulerForTests)
       : undefined
   if (membershipCatchUp) started.add('worker.membershipCatchUp')
-  // Expired invitations and one-time codes are deleted hourly (section 2.3).
-  // Not on a store that cannot be written, and not in a boot rehearsal.
   // LEGACY(remove-after: 2027-06): bootstrap and sweep pre-upgrade device sign-ins.
   // The sign-in carry-over (POD-6751) is built below, once the request
   // resolver exists; the same hourly timer sweeps its leftovers.
   let signInCarryOver: SignInCarryOver | undefined
   let stopIdentitySweep = (): void => {}
   if (!recoveryOnly && !rehearsal && runs.worker) {
-    started.add('worker.identitySweep')
-    const sweep = setInterval(() => {
-      void identity.workspace.core
-        .sweep()
-        .catch((err) => log.warn('identity sweep failed; the next hour retries', { err }))
+    started.add('worker.signInCarryOverSweep')
+    const signInCarryOverSweep = setInterval(() => {
       void signInCarryOver
         ?.sweep()
         .catch((err) => log.warn('sign-in carry-over sweep failed; the next hour retries', { err }))
     }, IDENTITY_SWEEP_INTERVAL_MS)
-    sweep.unref?.()
-    stopIdentitySweep = () => clearInterval(sweep)
+    signInCarryOverSweep.unref?.()
+    stopIdentitySweep = () => clearInterval(signInCarryOverSweep)
   }
   // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
   // status route, pairing, the tRPC `auth.*` procedures and the exposure
@@ -2832,16 +2848,24 @@ export async function startServer(
                 hostMachine,
               })
           : placement.command
-      backgroundWorkerChild = new ChildSupervisor({
-        name: 'background worker',
-        // The child writes effect records as this server does: it is told which kinds this
-        // server serves (POD-7755), as the sync worker is (POD-6770).
-        command: () => withServedEffectKinds(command(), servedEffectKinds()),
-        stopGraceMs: BACKGROUND_WORKER_STOP_BOUND_MS + 3_000,
-        ...(placement !== 'child' && placement.stallMs !== undefined
-          ? { stallMs: placement.stallMs }
-          : {}),
-      })
+      const startBackgroundChild = () => {
+        if (backgroundFilesPaused || jobsClosing) return
+        backgroundWorkerChild = new ChildSupervisor({
+          name: 'background worker',
+          // The child writes effect records as this server does: it is told which kinds this
+          // server serves (POD-7755), as the sync worker is (POD-6770).
+          command: () => withServedEffectKinds(command(), servedEffectKinds()),
+          stopGraceMs: BACKGROUND_WORKER_STOP_BOUND_MS + 3_000,
+          ...(placement !== 'child' && placement.stallMs !== undefined
+            ? { stallMs: placement.stallMs }
+            : {}),
+        })
+      }
+      startBackgroundChild()
+      resumeBackgroundFiles = () => {
+        backgroundFilesPaused = false
+        if (!jobsClosing) startBackgroundChild()
+      }
       started.add('worker.backgroundWorker')
     })().catch((error) => {
       log.warn('background jobs failed to start', { err: error })

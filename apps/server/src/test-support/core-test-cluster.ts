@@ -86,7 +86,14 @@ export type CoreJobOp =
       sessionId?: string
       due?: number
     }
-  | { op: 'schedule'; kind: string; key: string; payload: unknown; delayMs?: number }
+  | {
+      op: 'schedule'
+      kind: string
+      key: string
+      payload: unknown
+      delayMs?: number
+      install?: boolean
+    }
   | { op: 'row'; kind: string; key: string }
   | { op: 'marks' }
   | { op: 'diagnostics' }
@@ -1312,13 +1319,22 @@ export async function startCoreTestCluster(
     },
     async scheduleTestJob(
       index: number,
-      job: { kind?: string; key: string; payload?: unknown; delayMs?: number },
+      job: {
+        kind?: string
+        key: string
+        payload?: unknown
+        delayMs?: number
+        install?: boolean
+        noPayload?: boolean
+      },
     ): Promise<number | null> {
       return (await coreAt(index).job({
         op: 'schedule',
         kind: job.kind ?? 'test.job',
         key: job.key,
-        payload: job.kind?.startsWith('housekeeping.') ? undefined : (job.payload ?? {}),
+        payload:
+          job.noPayload || job.kind?.startsWith('housekeeping.') ? undefined : (job.payload ?? {}),
+        ...(job.install ? { install: true } : {}),
         ...(job.delayMs === undefined ? {} : { delayMs: job.delayMs }),
       })) as number | null
     },

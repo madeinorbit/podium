@@ -19,7 +19,7 @@
  */
 
 import type { IssueId } from '@podium/model'
-import { and, asc, eq, gt, lt, or, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, lte, or, sql } from 'drizzle-orm'
 import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
 
@@ -146,11 +146,21 @@ const uploadsCreatedBefore = prepared((db, t) =>
     .where(
       inWorkspace(
         t.artifactUploads,
-        lt(t.artifactUploads.createdAt, param(t.artifactUploads.createdAt, 'before')),
+        lte(t.artifactUploads.createdAt, param(t.artifactUploads.createdAt, 'before')),
       ),
     )
     .orderBy(asc(t.artifactUploads.createdAt))
     .limit(sql.placeholder('limit'))
+    .prepare(),
+)
+
+const oldestUpload = prepared((db, t) =>
+  db
+    .select({ createdAt: t.artifactUploads.createdAt })
+    .from(t.artifactUploads)
+    .where(inWorkspace(t.artifactUploads))
+    .orderBy(asc(t.artifactUploads.createdAt))
+    .limit(1)
     .prepare(),
 )
 
@@ -180,7 +190,10 @@ export class ArtifactUploadsRepository {
   private readonly db: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
 
-  constructor(queries: WorkspaceQueries) {
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly expiryCreated?: (at: number) => Promise<void>,
+  ) {
     this.db = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
   }
@@ -190,14 +203,17 @@ export class ArtifactUploadsRepository {
    * competing `begin` never resets an upload whose chunks have arrived.
    */
   async begin(row: ArtifactUploadRow): Promise<boolean> {
-    const result = await insertUpload(this.db).run({
-      issueId: row.issueId,
-      uploadId: row.uploadId,
-      beginJson: row.beginJson,
-      receivedJson: encodeReceived(row.received),
-      createdAt: row.createdAt,
+    return await this.createOrJoinTransaction(async () => {
+      const result = await insertUpload(this.db).run({
+        issueId: row.issueId,
+        uploadId: row.uploadId,
+        beginJson: row.beginJson,
+        receivedJson: encodeReceived(row.received),
+        createdAt: row.createdAt,
+      })
+      if (Number(result.changes) === 1) await this.expiryCreated?.(row.createdAt)
+      return Number(result.changes) === 1
     })
-    return Number(result.changes) === 1
   }
 
   async get(issueId: IssueId, uploadId: string): Promise<ArtifactUploadRow | undefined> {
@@ -253,6 +269,10 @@ export class ArtifactUploadsRepository {
       afterUpload: after?.uploadId ?? '',
       limit,
     })
+  }
+
+  async oldestCreatedAt(): Promise<number | undefined> {
+    return (await oldestUpload(this.db).get())?.createdAt
   }
 
   /** Uploads begun before `before` (epoch ms), oldest first, at most `limit`. */

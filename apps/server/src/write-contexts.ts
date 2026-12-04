@@ -55,6 +55,10 @@ export interface SystemWriteOriginSpec {
 }
 
 export const SYSTEM_WRITE_ORIGINS = {
+  'credentials.expiry': {
+    what: 'credential expiry notices and the attention audit from the background worker',
+    kind: 'server',
+  },
   housekeeping: {
     what: 'background message expiry and bounded queue retention',
     kind: 'server',

@@ -831,6 +831,7 @@ export class CredentialsRepository {
   constructor(
     queries: WorkspaceQueries,
     private readonly vault: () => VaultKeyCheck | undefined,
+    private readonly expiryChanged?: (id: CredentialId, expiresAt: string | null) => Promise<void>,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -860,21 +861,24 @@ export class CredentialsRepository {
   }
 
   async insert(input: NewCredential): Promise<CredentialRecord> {
-    const identity = input.identity ?? {}
-    const [row] = await insertCredential(this.db).all({
-      id: input.id ?? newCredentialId(),
-      ownerUserId: input.ownerUserId,
-      label: input.label,
-      type: input.type,
-      identity: JSON.stringify(identity),
-      identityFingerprint: identity.fingerprint ?? null,
-      expiresAt: input.expiresAt ?? null,
-      legacyId: input.legacyId ?? null,
-      legacyKey: input.legacyKey ?? null,
-      now: now(),
+    return await this.createOrJoinTransaction(async () => {
+      const identity = input.identity ?? {}
+      const [row] = await insertCredential(this.db).all({
+        id: input.id ?? newCredentialId(),
+        ownerUserId: input.ownerUserId,
+        label: input.label,
+        type: input.type,
+        identity: JSON.stringify(identity),
+        identityFingerprint: identity.fingerprint ?? null,
+        expiresAt: input.expiresAt ?? null,
+        legacyId: input.legacyId ?? null,
+        legacyKey: input.legacyKey ?? null,
+        now: now(),
+      })
+      if (!row) throw new Error('credential insert returned no row')
+      await this.expiryChanged?.(asCredentialId(row.id), row.expiresAt)
+      return toRecord(row)
     })
-    if (!row) throw new Error('credential insert returned no row')
-    return toRecord(row)
   }
 
   async get(id: CredentialId): Promise<CredentialRecord | undefined> {
@@ -947,7 +951,10 @@ export class CredentialsRepository {
     status: CredentialStatus,
     reason: string | null = null,
   ): Promise<void> {
-    await setCredentialStatus(this.db).run({ id, status, statusReason: reason, now: now() })
+    await this.createOrJoinTransaction(async () => {
+      await setCredentialStatus(this.db).run({ id, status, statusReason: reason, now: now() })
+      if (status === 'revoked') await this.expiryChanged?.(id, null)
+    })
   }
 
   /** It was shown to work at `at` (a provider accepted it). */
@@ -956,7 +963,10 @@ export class CredentialsRepository {
   }
 
   async setExpiresAt(id: CredentialId, expiresAt: string | null): Promise<void> {
-    await setCredentialExpiry(this.db).run({ id, expiresAt, now: now() })
+    await this.createOrJoinTransaction(async () => {
+      await setCredentialExpiry(this.db).run({ id, expiresAt, now: now() })
+      await this.expiryChanged?.(id, expiresAt)
+    })
   }
 
   /** The provider reported a plan or rate limit until `until`; null clears it. */
@@ -1031,6 +1041,7 @@ export class CredentialsRepository {
   async remove(id: CredentialId): Promise<void> {
     await this.createOrJoinTransaction(async () => {
       await deleteSecretsOf(this.db).run({ credentialId: id })
+      await this.expiryChanged?.(id, null)
       await setCredentialStatus(this.db).run({
         id,
         status: 'revoked',

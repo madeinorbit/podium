@@ -11,7 +11,6 @@ import type {
   Attribution,
   EffectTarget,
   IssueId,
-  IssuePanelArtifactWire,
   MachineId,
   MessageHeld,
   NotInConversationCause,
@@ -146,7 +145,6 @@ import {
 import { DurableStops } from './modules/credentials/durable-stops'
 import { recordFoundLogins } from './modules/credentials/found-logins'
 import {
-  CREDENTIAL_EXPIRY_SWEEP_MS,
   CREDENTIAL_TURN_BOUNDARY,
   type FetchLike as CredentialFetch,
   CredentialHealth,
@@ -165,8 +163,6 @@ import { awaitEffectSettled } from './modules/effects/await'
 import { EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
-import { type FileStorageJobName, fileStorageJobs } from './modules/files/file-jobs'
-import { ORPHAN_AUDIT_EVERY_MS, OrphanAudit } from './modules/files/orphan-audit'
 import { registerFileWriteEffect } from './modules/files/write-effect'
 import { registerDiscoveryEffects } from './modules/fleet/discovery-effects'
 import { registerFolderEffects } from './modules/fleet/folder-effects'
@@ -203,7 +199,7 @@ import './modules/hibernation/settings'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
 import { GitRefWatchRefresh } from './modules/issues/git-ref-watch-refresh'
 import { readIssue, readIssues } from './modules/issues/issue-reader'
-import { PENDING_UPLOAD_SWEEP_MS, PendingUploadStore } from './modules/issues/pending-uploads'
+import { PendingUploadStore } from './modules/issues/pending-uploads'
 import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/reassign-notice'
 import { makeAgentRelayDispatch } from './modules/issues/relay-dispatch'
 import { AgentRelayGate } from './modules/issues/relay-gate'
@@ -469,6 +465,7 @@ interface SessionRegistryOptions {
    * server does.
    */
   files?: BlobStore
+  backgroundFileWork?: { pause(): Promise<void>; resume(): void }
   portableStateFence?: PortableStateFence
   /** Live model-list probe (grok/cursor/opencode `models`). Injected in tests so the
    *  catalog never shells out; defaults to the real CLI probe. */
@@ -898,13 +895,11 @@ export class SessionRegistry {
   private readonly offMemoryRefreshes: (() => void)[] = []
   private readonly refreshTrustedNetworks: () => Promise<void>
   /** The credential expiry sweep (credential management §7). */
-  private readonly credentialExpirySweep: ReturnType<typeof setInterval> | undefined
   /** Queued-INPUT sweep (POD-1703) — the PTY queue's own backstop. The sweep
    *  above walks the message LEDGER; this one re-arms the drains that actually
    *  move bytes, which had no timer at all. */
   private readonly queuedInputSweep: ReturnType<typeof setInterval> | undefined
   /** Unclaimed composer uploads past their day (POD-2148). */
-  private readonly pendingUploadSweep: ReturnType<typeof setInterval> | undefined
   private readonly effectsRunner: EffectsRunner
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
@@ -1022,9 +1017,6 @@ export class SessionRegistry {
         this.modules.sessions.runtimeGateway.replayBoardProjection(),
       )
       this.startBackground('shipping startup recovery deferred', () => this.shipping.reconcile())
-      this.startBackground('credential expiry sweep failed', () =>
-        this.modules.credentialHealth.checkExpiry(),
-      )
     }
   }
 
@@ -1923,6 +1915,7 @@ export class SessionRegistry {
     // (modules/server-transfer/source-fence.ts).
     const sourceFence = sourceTransferFence({
       daemon: () => this.localDaemonPortableState,
+      background: options.backgroundFileWork,
       mirror: {
         pause: async () => await memory.pauseMirroringForTransfer(),
         resume: async () => await memory.resumeMirroringAfterTransfer(),
@@ -5925,15 +5918,7 @@ export class SessionRegistry {
         }, DELIVERY_RETRY_BACKSTOP_MS)
     this.messageSweep?.unref?.()
     // The credential expiry sweep (§7): a notice two weeks before, attention at expiry.
-    const sweepCredentialExpiry = () => {
-      this.startBackground('credential expiry sweep failed', () =>
-        this.modules.credentialHealth.checkExpiry(),
-      )
-    }
-    this.credentialExpirySweep = backgroundDisabled
-      ? undefined
-      : setInterval(sweepCredentialExpiry, CREDENTIAL_EXPIRY_SWEEP_MS)
-    this.credentialExpirySweep?.unref?.()
+
     // The PTY queue's backstop (POD-1703). Faster than the ledger sweep because
     // it is cheap — `drain` is single-flight and returns immediately on a
     // session with an empty queue or one already draining — and because what it
@@ -5946,48 +5931,6 @@ export class SessionRegistry {
           })
         }, QUEUED_INPUT_SWEEP_MS)
     this.queuedInputSweep?.unref?.()
-    // The workspace's file jobs (POD-6963 design 2.9). Hourly, and once at
-    // boot: composer uploads nobody sent within a day (POD-2148) and CLI
-    // transfers interrupted a day ago, each a query over its table plus
-    // idempotent deletes; a server-transfer fence skips a pass rather than
-    // failing it. Daily, starting an hour after boot: the orphan audit, which
-    // deletes what no row references. All three run in this process until
-    // POD-6962's lease-owned jobs exist; `fileJobs` is the seam it replaces.
-    const fileJobs = fileStorageJobs()
-    const orphanAudit = new OrphanAudit(workspaceFiles, this.store.workspaceId, {
-      pendingUploads: this.store.pendingUploads,
-      artifactUploads: this.store.artifactUploads,
-      panelArtifacts: async (issueIds) =>
-        (await this.store.issues.panel.forIssues(
-          'issuePanelArtifact',
-          issueIds,
-        )) as IssuePanelArtifactWire[],
-      // With the lake off nothing writes parts, and `transcripts/` is not audited.
-      ...(options.transcriptLake ? { lake: this.store.conversations.mirror } : {}),
-    })
-    let nextOrphanAuditAt = Date.now() + PENDING_UPLOAD_SWEEP_MS / 2
-    const runFileJob = (name: FileStorageJobName, job: () => Promise<unknown>) => {
-      void fileJobs.run(name, job).catch((err: unknown) => {
-        log.warn('file storage job failed', { job: name, err })
-      })
-    }
-    const sweepFiles = () => {
-      if (backgroundDisabled) return
-      runFileJob('pending-upload-sweep', () => pendingUploads.sweep())
-      runFileJob('artifact-upload-sweep', () => issueArtifacts.sweepUploads())
-      if (Date.now() >= nextOrphanAuditAt) {
-        nextOrphanAuditAt = Date.now() + ORPHAN_AUDIT_EVERY_MS
-        runFileJob('orphan-audit', async () => {
-          const report = await orphanAudit.run()
-          log.info('file orphan audit', { roots: report.roots })
-        })
-      }
-    }
-    sweepFiles()
-    this.pendingUploadSweep = backgroundDisabled
-      ? undefined
-      : setInterval(sweepFiles, PENDING_UPLOAD_SWEEP_MS)
-    this.pendingUploadSweep?.unref?.()
     // Reads through the same fan-out `quota.summary` serves, so the sampler adds
     // no new path to the daemons — only a clock behind the one that exists.
     // A recorded window belongs to the reporting machine's custodian (POD-6300).
@@ -6350,7 +6293,6 @@ export class SessionRegistry {
 
   async dispose(): Promise<void> {
     this.stopping = true
-    clearInterval(this.credentialExpirySweep)
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
     await this.memberAccess.close()
@@ -6379,9 +6321,7 @@ export class SessionRegistry {
     for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()
-    clearInterval(this.credentialExpirySweep)
     clearInterval(this.queuedInputSweep)
-    clearInterval(this.pendingUploadSweep)
     this.modules.messages.dispose()
     this.modules.machines.dispose()
     this.shipping.dispose()

@@ -771,7 +771,7 @@ process.on('message', (command: CoreTestCommand) => {
       const kind = jobKinds.get(command.kind)
       if (!kind) throw new Error(`unknown job kind ${command.kind}`)
       return await scheduleJob(store.database, kind, {
-        workspaceId: store.workspaceId,
+        ...(command.install ? {} : { workspaceId: store.workspaceId }),
         key: command.key,
         payload: command.payload,
         ...(command.delayMs === undefined ? {} : { due: { delayMs: command.delayMs } }),

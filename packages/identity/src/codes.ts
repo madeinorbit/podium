@@ -6,6 +6,7 @@
  * an account with no login method needs no sign-in first.
  */
 import { timingSafeEqual } from 'node:crypto'
+import { saveCode } from './expiry'
 import type { Runtime } from './runtime'
 import { defaultPhrase, isGeneratedIdentifier, newPublicId, newSecret, sha256Hex } from './secrets'
 import {
@@ -22,7 +23,6 @@ import {
   deleteSignInsOfAccount,
   deleteUnusedCodesOfAccount,
   discardTransferClaim,
-  insertCode,
   insertPasswordMethod,
   liveResetCode,
   openAttemptByChallenge,
@@ -93,7 +93,7 @@ export function oneTimeCodeOperations(
       const id = newPublicId()
       const code = newSecret()
       const stored: StoredDevice = input.signInLife ? { life: input.signInLife } : {}
-      await insertCode(runtime.db()).run({
+      await saveCode(runtime, {
         id,
         purpose: input.purpose,
         accountId: input.accountId,
@@ -164,7 +164,7 @@ export function oneTimeCodeOperations(
       const now = runtime.now()
       const id = newPublicId()
       const expiresAt = new Date(now.getTime() + HAND_OVER_ATTEMPT_MS)
-      await insertCode(runtime.db()).run({
+      await saveCode(runtime, {
         id,
         purpose: input.purpose,
         accountId: null,
@@ -205,6 +205,7 @@ export function oneTimeCodeOperations(
           sourceSignInId: source.id,
           expiresAt,
         })
+        if (bound) await runtime.config.database.expiryCreated?.({ expiresAt })
         return bound ? { code, expiresAt } : 'ended'
       })
     },

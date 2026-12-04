@@ -1,0 +1,55 @@
+import type { BlobStorage, PortableStateWriteFence } from '@podium/blob-store'
+import type { StoreDatabase } from '../../store'
+import { scheduleFileAudit } from './cleanup-refs'
+
+/** Live process dependencies only: no stored facts or workspace row cache. */
+const storage = new WeakMap<
+  StoreDatabase,
+  { files: BlobStorage; fence: PortableStateWriteFence; auditTranscripts: boolean }
+>()
+
+/** Both serving and worker compositions receive the very same backend and namespace. */
+export function bindFileJobStorage(
+  database: StoreDatabase,
+  files: BlobStorage,
+  fence: PortableStateWriteFence,
+  auditTranscripts = true,
+): BlobStorage {
+  storage.set(database, { files, fence, auditTranscripts })
+  return {
+    forWorkspace(workspace) {
+      const source = files.forWorkspace(workspace)
+      return {
+        conditionalWrites: source.conditionalWrites,
+        get: source.get.bind(source),
+        head: source.head.bind(source),
+        delete: source.delete.bind(source),
+        list: source.list.bind(source),
+        put: async (key, body, options) => {
+          await scheduleFileAudit(database, workspace)
+          return await source.put(key, body, options)
+        },
+        copy: async (from, to, options) => {
+          await scheduleFileAudit(database, workspace)
+          return await source.copy(from, to, options)
+        },
+      }
+    },
+  }
+}
+
+export function fileJobStorage(database: StoreDatabase): {
+  files: BlobStorage
+  fence: PortableStateWriteFence
+  auditTranscripts: boolean
+} {
+  const found = storage.get(database)
+  if (!found) throw new Error('file cleanup requires its storage composition')
+  return found
+}
+
+export function filePassFenced(error: unknown): boolean {
+  return (
+    error instanceof Error && /portable state is fenced for server transfer/.test(error.message)
+  )
+}

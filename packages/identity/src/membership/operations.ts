@@ -10,6 +10,7 @@
  * stays.
  */
 import { toAccount } from '../accounts'
+import { saveCode, saveInvitation } from '../expiry'
 import {
   inGeneratedDomain,
   isGeneratedIdentifier,
@@ -18,7 +19,7 @@ import {
   normaliseEmail,
   sha256Hex,
 } from '../secrets'
-import { accountByEmail, accountById, deleteSignInsOfAccount, insertCode } from '../statements'
+import { accountByEmail, accountById, deleteSignInsOfAccount } from '../statements'
 import {
   type Account,
   type AccountOperations,
@@ -38,7 +39,6 @@ import {
   deleteCodesOfAccount,
   deleteLoginMethodsOfAccount,
   type InvitationRow,
-  insertInvitation,
   invitationByHash,
   invitationById,
   liveMembershipOfAccount,
@@ -248,7 +248,7 @@ export function membershipOperations(
       return await change(async () => {
         if (!(link.expiresAt.getTime() > runtime.now().getTime())) return false
         if (link.kind === 'password-reset') {
-          await insertCode(db()).run({
+          await saveCode(runtime, {
             id: link.id,
             purpose: 'password-reset',
             accountId: link.accountId,
@@ -286,7 +286,7 @@ export function membershipOperations(
         } else if (existing.invitedEmail === null && email !== null) {
           await engine.write({ ...existing, invitedEmail: email }, 'update', actor, false)
         }
-        await insertInvitation(db()).run({
+        await saveInvitation(runtime, {
           id: link.id,
           workspaceId,
           memberId,
@@ -353,7 +353,7 @@ export function membershipOperations(
           token,
           expiresAt: new Date(now.getTime() + days * DAY_MS),
         }
-        await insertInvitation(db()).run({
+        await saveInvitation(runtime, {
           id: invitation.id,
           workspaceId,
           memberId,

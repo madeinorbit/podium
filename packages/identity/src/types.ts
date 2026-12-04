@@ -114,9 +114,13 @@ export type SqliteDb = Omit<SQLiteAsyncDatabase<'async', any, any>, 'transaction
 // biome-ignore lint/suspicious/noExplicitAny: the query result kind and relations differ per driver and are never read
 export type PgDb = Omit<PgAsyncDatabase<any, any>, 'transaction'>
 
-export type IdentityDatabase =
+export type IdentityDatabase = (
   | { dialect: 'sqlite'; db: SqliteDb; transaction: TransactionPort<SqliteDb> }
   | { dialect: 'pg'; db: PgDb; transaction: TransactionPort<PgDb> }
+) & {
+  /** Save a background cleanup deadline in the SAME transaction as its reason. */
+  expiryCreated?(expiry: { workspaceId?: string; expiresAt: Date }): Promise<void>
+}
 
 /** Runs fn in one transaction and hands it the handle its statements must use. */
 export type TransactionPort<Db> = <T>(fn: (db: Db) => Promise<T>) => Promise<T>
@@ -147,7 +151,7 @@ export interface IdentityCore {
   membersOfAccount(accountId: string): Promise<{ workspaceId: string; memberId: string }[]>
   /** Present when `libraryRoutes` is configured: the library's own HTTP handler. */
   libraryHandler?: (request: Request, facts: ConnectionFacts) => Promise<Response>
-  /** Deletes expired invitations and one-time codes. Called by the server on a timer, hourly. */
+  /** Deletes expired invitations and one-time codes. Manual whole-database maintenance; production cleanup uses saved deadlines. */
   sweep(): Promise<void>
   /**
    * Runs fn in one transaction of the database port. Every operation of this
@@ -161,6 +165,8 @@ export interface IdentityCore {
 }
 
 export interface WorkspaceIdentity {
+  /** Whether memberships and application member rows commit in the same database. */
+  readonly membershipStorage?: 'shared' | 'separate'
   readonly workspaceId: string
   readonly core: IdentityCore
   resolve(request: Request, facts: ConnectionFacts): Promise<Resolution>

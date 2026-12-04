@@ -9,4 +9,9 @@ export async function loadServerJobKinds(): Promise<void> {
   await import('../machine-commands/sweep-job-kinds')
   await import('../members/access-follow-up-job')
   await import('../notify/attention-push-job')
+
+  // Deadline maintenance (POD-7295).
+  await import('../credentials/expiry-job')
+  await import('../files/cleanup-jobs')
+  await import('../../identity/expiry-job')
 }

@@ -19,6 +19,7 @@
 export interface SourceFenceParts {
   /** The co-located daemon's portable writers, when this process hosts one. */
   daemon?: (() => { pauseAndDrain(): Promise<void>; resume(): void } | undefined) | undefined
+  background?: { pause(): Promise<void>; resume(): void }
   mirror: { pause(): Promise<void>; resume(): Promise<void> }
   portable: { acquire(): Promise<void>; release(): void }
   store: { begin(): Promise<void>; end(): Promise<void> }
@@ -34,9 +35,12 @@ export function sourceTransferFence(parts: SourceFenceParts): SourceFence {
     async fence() {
       const daemon = parts.daemon?.()
       await daemon?.pauseAndDrain()
+      let backgroundPaused = false
       let mirrorPaused = false
       let portableHeld = false
       try {
+        await parts.background?.pause()
+        backgroundPaused = true
         await parts.mirror.pause()
         mirrorPaused = true
         await parts.portable.acquire()
@@ -45,6 +49,7 @@ export function sourceTransferFence(parts: SourceFenceParts): SourceFence {
       } catch (error) {
         if (portableHeld) parts.portable.release()
         if (mirrorPaused) await parts.mirror.resume()
+        if (backgroundPaused) parts.background?.resume()
         daemon?.resume()
         throw error
       }
@@ -53,6 +58,7 @@ export function sourceTransferFence(parts: SourceFenceParts): SourceFence {
       await parts.store.end()
       parts.portable.release()
       await parts.mirror.resume()
+      parts.background?.resume()
       parts.daemon?.()?.resume()
     },
   }

@@ -63,20 +63,21 @@ import type { SessionStore } from '../../store'
 import type { CredentialRecord, CredentialRemovalCursor } from '../../store/credentials'
 import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
 import { MEMBERSHIP_ACTOR, recordCredentialEvent, type SystemCredentialActor } from './events'
+import { EXPIRY_NOTICE_MS } from './expiry'
 import { CREDENTIAL_RESOURCE_KIND } from './may-use'
 import type { Placements } from './placements'
 
 const log = createLogger('server:credentials')
 
 const DAY_MS = 86_400_000
+
 /** A notice goes out this long before a recorded expiry (spec §7). */
-export const EXPIRY_NOTICE_MS = 14 * DAY_MS
+export { EXPIRY_NOTICE_MS } from './expiry'
 /** A Claude token is issued for a year (`claude setup-token`). */
 export const CLAUDE_TOKEN_LIFETIME_MS = 365 * DAY_MS
 /** How long a limit is assumed to last when the provider does not say. */
 export const DEFAULT_LIMIT_MS = 60 * 60_000
 /** How often the server looks for credentials that expire soon or expired. */
-export const CREDENTIAL_EXPIRY_SWEEP_MS = 60 * 60_000
 /**
  * The agent phases that are between turns: entering one is the turn boundary a
  * restart after renewal, or a stop after removal, waits for.

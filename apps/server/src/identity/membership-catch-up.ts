@@ -21,7 +21,10 @@ export interface MembershipCatchUpStatus {
   maximumDelayMs: number
 }
 
-/** Hosted only. No second authorization fact: catch-up writes the ordinary member row. */
+/**
+ * Separate identity DB has no atomic scheduling; follow-up POD-7947.
+ * Shared-database bindings apply member rows in the membership transaction and never poll.
+ */
 export function startMembershipCatchUp(
   workspace: Pick<WorkspaceIdentity, 'catchUp'>,
   scheduler: MembershipCatchUpScheduler = schedule,

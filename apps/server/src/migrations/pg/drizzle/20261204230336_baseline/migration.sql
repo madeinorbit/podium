@@ -2252,6 +2252,7 @@ CREATE INDEX "account_userId_idx" ON "account" ("user_id");--> statement-breakpo
 CREATE INDEX "account_providerId_idx" ON "account" ("provider_id");--> statement-breakpoint
 CREATE INDEX "identity_invitation_member_idx" ON "identity_invitation" ("workspace_id","member_id");--> statement-breakpoint
 CREATE INDEX "identity_invitation_expires_idx" ON "identity_invitation" ("expires_at");--> statement-breakpoint
+CREATE INDEX "identity_invitation_workspace_expires_idx" ON "identity_invitation" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE UNIQUE INDEX "identity_membership_live_account_idx" ON "identity_membership" ("workspace_id","account_id") WHERE account_id is not null and status in ('active', 'disabled');--> statement-breakpoint
 CREATE INDEX "identity_membership_account_idx" ON "identity_membership" ("account_id");--> statement-breakpoint
 CREATE INDEX "identity_membership_version_idx" ON "identity_membership" ("workspace_id","version");--> statement-breakpoint
@@ -2525,4 +2526,33 @@ SELECT DISTINCT workspace_id, 'housekeeping.steward-poll', '', 'machine-link', 0
 FROM podium_events WHERE true ON CONFLICT DO NOTHING;--> statement-breakpoint
 DELETE FROM maintenance_commands WHERE job_kind NOT IN ('worktree-gc', 'connect-scan');--> statement-breakpoint
 -- Preserve the prior steward activation watermark so an upgrade cannot skip pending events.
-UPDATE steward_state SET key = 'background-worker-ownership-v1' WHERE key = 'janitor-ownership-v1';
+UPDATE steward_state SET key = 'background-worker-ownership-v1' WHERE key = 'janitor-ownership-v1';--> statement-breakpoint
+-- Existing timer reasons. Portable SQL also appended to the unfrozen Postgres baseline.
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'credentials.expiry', id, 'worker', 0, 0, 0 FROM credentials
+WHERE expires_at IS NOT NULL AND status <> 'revoked'
+ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'files.pending-upload-expiry', '', 'worker', MIN(created_at) + 86400000, 0, 0
+FROM pending_uploads WHERE true GROUP BY workspace_id
+ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'files.artifact-upload-expiry', '', 'worker', MIN(created_at) + 86400000, 0, 0
+FROM artifact_uploads WHERE true GROUP BY workspace_id
+ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'files.orphan-audit', '', 'worker', 0, 0, 0 FROM (
+  SELECT workspace_id FROM pending_uploads UNION SELECT workspace_id FROM artifact_uploads
+  UNION SELECT workspace_id FROM issue_panel_artifacts
+  UNION SELECT workspace_id FROM conversation_segments WHERE mirrored_bytes > 0
+  UNION SELECT workspace_id FROM conversation_segment_incarnations WHERE mirrored_bytes > 0
+) AS stored_files WHERE true
+ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT invitation.workspace_id, 'identity.invitation-expiry', '', 'worker', 0, 0, 0
+FROM identity_invitation AS invitation JOIN sync_feed AS feed ON feed.workspace_id = invitation.workspace_id
+WHERE true GROUP BY invitation.workspace_id
+ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;--> statement-breakpoint
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT '', 'identity.code-expiry', '', 'worker', 0, 0, 0 WHERE EXISTS (SELECT 1 FROM identity_one_time_code)
+ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;

@@ -1,5 +1,14 @@
 import { bootStage } from './boot-timing'
 import type { HostMachine } from './host-machine'
+import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from './identity/expiry-refs'
+import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
+import {
+  ARTIFACT_UPLOAD_EXPIRY,
+  PENDING_UPLOAD_EXPIRY,
+  scheduleUploadExpiry,
+} from './modules/files/cleanup-refs'
+import { scheduleJob } from './modules/jobs/schedule'
+import { GLOBAL_CONTEXT } from './store/executor/transaction-context'
 /**
  * Durable server-side store. Single writer (the server).
  *
@@ -1121,6 +1130,24 @@ export class StoreDatabase {
     return await this.lifecycle.updateSigningKey(opts)
   }
 
+  /** Account-level one-time codes have no workspace. Only the cleanup worker uses this port. */
+  identityCodesDatabase(): IdentityDatabase {
+    const db = this.queries.rootDb
+    if (dialectOf(db) === 'pg')
+      return {
+        dialect: 'pg',
+        db: db as unknown as PgDb,
+        transaction: (fn) =>
+          this.transactFor(GLOBAL_CONTEXT, async () => await fn(db as unknown as PgDb)),
+      }
+    return {
+      dialect: 'sqlite',
+      db: db as unknown as SqliteDb,
+      transaction: (fn) =>
+        this.transactFor(GLOBAL_CONTEXT, async () => await fn(db as unknown as SqliteDb)),
+    }
+  }
+
   private transferFenceHeld = false
 
   /** Synchronous write guard for activity callbacks sharing this connection. */
@@ -1485,7 +1512,23 @@ export class SessionStore {
     this.readPositions = new UserReadPositionRepository(this.queries)
     this.settingsAudit = new SettingsAuditRepository(this.queries)
     this.nativeLogins = new NativeLoginsRepository(this.queries)
-    this.credentials = new CredentialsRepository(this.queries, () => this.vaultKeyCheck)
+    this.credentials = new CredentialsRepository(
+      this.queries,
+      () => this.vaultKeyCheck,
+      async (id, expiresAt) => {
+        const due = credentialExpiryDue(expiresAt)
+        if (due === undefined) {
+          await this.database.jobs.cancel(this.workspaceId, CREDENTIAL_EXPIRY.kind, id)
+        } else {
+          await scheduleJob(this.database, CREDENTIAL_EXPIRY, {
+            workspaceId: this.workspaceId,
+            key: id,
+            payload: undefined,
+            due: { at: due },
+          })
+        }
+      },
+    )
     this.grants = new GrantsRepository(this.queries)
     this.machines = new MachinesRepository(
       this.queries,
@@ -1554,8 +1597,21 @@ export class SessionStore {
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
     this.locks = new LocksRepository(this.queries)
-    this.artifactUploads = new ArtifactUploadsRepository(this.queries)
-    this.pendingUploads = new PendingUploadsRepository(this.queries)
+    this.artifactUploads = new ArtifactUploadsRepository(
+      this.queries,
+      async (at) =>
+        await scheduleUploadExpiry(
+          this.database,
+          this.workspaceId,
+          ARTIFACT_UPLOAD_EXPIRY.kind,
+          at,
+        ),
+    )
+    this.pendingUploads = new PendingUploadsRepository(
+      this.queries,
+      async (at) =>
+        await scheduleUploadExpiry(this.database, this.workspaceId, PENDING_UPLOAD_EXPIRY.kind, at),
+    )
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {
@@ -1801,12 +1857,26 @@ export class SessionStore {
    */
   identityDatabase(): IdentityDatabase {
     const { rootDb, createOrJoinTransaction } = this.queries
+    const expiryCreated: NonNullable<IdentityDatabase['expiryCreated']> = async (expiry) => {
+      if (expiry.workspaceId !== undefined && expiry.workspaceId !== this.workspaceId)
+        throw new Error('identity expiry belongs to another workspace')
+      await scheduleJob(
+        this.database,
+        expiry.workspaceId === undefined ? IDENTITY_CODE_EXPIRY : IDENTITY_INVITATION_EXPIRY,
+        {
+          ...(expiry.workspaceId === undefined ? {} : { workspaceId: this.workspaceId }),
+          payload: undefined,
+          due: { at: expiry.expiresAt.getTime() },
+        },
+      )
+    }
     // The drizzle instance is the engine's own (POD-6979): the package writes each
     // statement for both dialects and picks by the one named here.
     if (dialectOf(rootDb) === 'pg') {
       const db = rootDb as unknown as PgDb
       return {
         dialect: 'pg',
+        expiryCreated,
         db,
         transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
       }
@@ -1814,6 +1884,7 @@ export class SessionStore {
     const db = rootDb as unknown as SqliteDb
     return {
       dialect: 'sqlite',
+      expiryCreated,
       db,
       transaction: (fn) => createOrJoinTransaction(async () => await fn(db)),
     }

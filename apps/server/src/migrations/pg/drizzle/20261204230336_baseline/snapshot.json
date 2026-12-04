@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "03d36c89-832a-41e1-81a6-802ca4db65fa",
+  "id": "263005fc-dbeb-40c0-8bd0-c6db57de94a6",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -22138,6 +22138,34 @@
       "method": "btree",
       "concurrently": false,
       "name": "identity_invitation_expires_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "identity_invitation"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "expires_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "identity_invitation_workspace_expires_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "identity_invitation"

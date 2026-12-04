@@ -1,0 +1,449 @@
+import { randomUUID } from 'node:crypto'
+import { blobKey } from '@podium/blob-store'
+import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
+import { asIssueId, asUserId } from '@podium/model'
+import { afterEach, expect, it } from 'vitest'
+import { buildIdentity } from '../../../../packages/identity/src/core'
+import { saveCode, saveInvitation } from '../../../../packages/identity/src/expiry'
+import { invitationById } from '../../../../packages/identity/src/membership/statements'
+import { codeById } from '../../../../packages/identity/src/statements'
+import { defineIdentityExpiryJobs } from '../identity/expiry-job'
+import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from '../identity/expiry-refs'
+import { recordWritingStores } from '../ledger-composition'
+import { CREDENTIAL_EXPIRY, EXPIRY_NOTICE_MS } from '../modules/credentials/expiry'
+import { defineCredentialExpiry } from '../modules/credentials/expiry-job'
+import { defineFileCleanupJobs } from '../modules/files/cleanup-jobs'
+import {
+  ARTIFACT_UPLOAD_EXPIRY,
+  FILE_ORPHAN_AUDIT,
+  PENDING_UPLOAD_EXPIRY,
+  UPLOAD_MAX_AGE_MS,
+} from '../modules/files/cleanup-refs'
+import { bindFileJobStorage } from '../modules/files/job-storage'
+import { pendingUploadKey } from '../modules/issues/pending-uploads'
+import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
+import { JobRunner } from '../modules/jobs/runner'
+import { PortableStateFence } from '../modules/server-transfer/portable-fence'
+import type { SessionStore } from '../store'
+import {
+  crashBetweenEffectAndFinish,
+  expectWithinLoopBudget,
+  runJobNow,
+  runJobTwice,
+} from '../test-support/jobs'
+import { openTestStore } from '../test-support/open-test-store'
+import { countStatements } from '../test-support/statement-count'
+import { openWorkspaceStores } from '../test-support/workspace-stores'
+
+const OWNER = asUserId('user:expiry-owner')
+const stores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of stores.splice(0)) await store.close()
+})
+
+async function fixture(liveTime = false) {
+  const store = await openTestStore(':memory:')
+  stores.push(store)
+  let time = Date.now()
+  const clock = () => (liveTime ? Date.now() : time)
+  const kinds = createJobKinds()
+  const fast: JobKinds = {
+    ...kinds,
+    define: <P>(def: JobKindDefinition<P>) => kinds.define({ ...def, holdMs: 1_000 }),
+  }
+  defineCredentialExpiry(fast, clock)
+  defineFileCleanupJobs(fast, clock)
+  defineIdentityExpiryJobs(fast, clock)
+  const fence = new PortableStateFence()
+  const bucket = new MemoryBucket({ now: () => clock() - UPLOAD_MAX_AGE_MS - 1 })
+  const storage = new MemoryBlobStorage(bucket)
+  const files = bindFileJobStorage(store.database, storage, fence, false).forWorkspace(
+    store.workspaceId,
+  )
+  const identity = await buildIdentity({
+    database: store.identityDatabase(),
+    secret: 'test-identity-secret-with-no-production-use',
+    loginMethods: { password: true },
+    mail: null,
+    selfSignUp: false,
+    accounts: 'local',
+    hosts: { kind: 'self-hosted' },
+    sameMachine: null,
+    rateLimit: { storage: 'memory' },
+    newMemberId: () => randomUUID(),
+    now: () => new Date(time),
+  })
+  // Compose once before the runner: the worker's hooks publish notices through the log.
+  await recordWritingStores(store.database, {
+    now: clock,
+    effectExecutors: { get: () => undefined },
+  }).store(store.workspaceId)
+  return {
+    store,
+    kinds,
+    files,
+    fence,
+    identity,
+    time: clock,
+    advance: (ms: number) => {
+      time += ms
+    },
+  }
+}
+
+const refs = [
+  CREDENTIAL_EXPIRY,
+  PENDING_UPLOAD_EXPIRY,
+  ARTIFACT_UPLOAD_EXPIRY,
+  FILE_ORPHAN_AUDIT,
+  IDENTITY_INVITATION_EXPIRY,
+  IDENTITY_CODE_EXPIRY,
+]
+for (const ref of refs)
+  for (const mode of ['twice', 'crash'] as const) {
+    it(`${ref.kind} is repeat safe after ${mode}, without a client app or machine`, async () => {
+      const f = await fixture()
+      const { store, identity } = f
+      let key = ''
+      const uploadId = randomUUID()
+      const orphanKey = blobKey('artifacts/iss_expiry/orphan/file.txt')
+      if (ref === CREDENTIAL_EXPIRY) {
+        key = (
+          await store.credentials.insert({
+            ownerUserId: OWNER,
+            label: 'Key',
+            type: 'anthropic.api-key',
+            expiresAt: new Date(f.time() - 1).toISOString(),
+          })
+        ).id
+      } else if (ref === PENDING_UPLOAD_EXPIRY) {
+        await store.pendingUploads.insert({
+          id: uploadId,
+          ownerUserId: OWNER,
+          filename: 'a',
+          entry: 'a',
+          mediaType: 'text/plain',
+          size: 1,
+          createdAt: f.time() - UPLOAD_MAX_AGE_MS - 1,
+        })
+        await f.files.put(pendingUploadKey({ id: uploadId, entry: 'a' }), new Uint8Array([1]))
+      } else if (ref === ARTIFACT_UPLOAD_EXPIRY) {
+        await store.artifactUploads.begin({
+          issueId: asIssueId('iss_expiry'),
+          uploadId,
+          beginJson: '{}',
+          received: [],
+          createdAt: f.time() - UPLOAD_MAX_AGE_MS - 1,
+        })
+        await f.files.put(
+          blobKey(`artifacts/.uploads/iss_expiry/${uploadId}/0000/00000000`),
+          new Uint8Array([1]),
+        )
+      } else if (ref === FILE_ORPHAN_AUDIT) await f.files.put(orphanKey, new Uint8Array([1]))
+      else if (ref === IDENTITY_INVITATION_EXPIRY)
+        await saveInvitation(identity.runtime, {
+          id: 'expired-invitation',
+          workspaceId: store.workspaceId,
+          memberId: 'invited',
+          tokenHash: 'a'.repeat(64),
+          email: null,
+          createdBy: 'setup',
+          now: new Date(f.time() - 1_000),
+          expiresAt: new Date(f.time() - 1),
+        })
+      else
+        await saveCode(identity.runtime, {
+          id: 'expired-code',
+          purpose: 'hand-over',
+          accountId: null,
+          codeHash: 'a'.repeat(64),
+          receiverChallenge: null,
+          device: null,
+          createdBy: null,
+          now: new Date(f.time() - 1_000),
+          expiresAt: new Date(f.time() - 1),
+        })
+      const target = {
+        kind: ref.kind,
+        workspace: ref === IDENTITY_CODE_EXPIRY ? undefined : store.workspaceId,
+        key,
+      }
+      if (mode === 'twice')
+        for (const result of await runJobTwice(store.database, f.kinds, target)) {
+          expect(result?.outcome).not.toBe('failed')
+          expectWithinLoopBudget(result)
+        }
+      else {
+        const result = await crashBetweenEffectAndFinish(store.database, f.kinds, target)
+        expect(result?.outcome).not.toBe('failed')
+        expectWithinLoopBudget(result)
+      }
+      if (ref === CREDENTIAL_EXPIRY) {
+        expect((await store.credentials.get(key as never))?.status).toBe('attention')
+        expect(await store.notices.listOpen(OWNER, { limit: 10 })).toHaveLength(1)
+      }
+      if (ref === PENDING_UPLOAD_EXPIRY)
+        expect(await store.pendingUploads.get(uploadId)).toBeUndefined()
+      if (ref === ARTIFACT_UPLOAD_EXPIRY)
+        expect(await store.artifactUploads.get(asIssueId('iss_expiry'), uploadId)).toBeUndefined()
+      if (ref === FILE_ORPHAN_AUDIT) expect(await f.files.head(orphanKey)).toBeUndefined()
+      if (ref === IDENTITY_INVITATION_EXPIRY)
+        expect(
+          await invitationById(identity.runtime.db()).run({ id: 'expired-invitation' }),
+        ).toEqual([])
+      if (ref === IDENTITY_CODE_EXPIRY)
+        expect(await codeById(identity.runtime.db()).run({ id: 'expired-code' })).toEqual([])
+    })
+  }
+
+it('re-reads a later credential expiry; warning and attention each appear once, and clear/remove cancel atomically', async () => {
+  const f = await fixture()
+  const s = f.store
+  const original = f.time() + EXPIRY_NOTICE_MS
+  const record = await s.credentials.insert({
+    ownerUserId: OWNER,
+    label: 'Renewed key',
+    type: 'anthropic.api-key',
+    expiresAt: new Date(original).toISOString(),
+  })
+  const target = { kind: CREDENTIAL_EXPIRY.kind, workspace: s.workspaceId, key: record.id }
+  await s.credentials.setExpiresAt(record.id, new Date(original + EXPIRY_NOTICE_MS).toISOString())
+  await runJobNow(s.database, f.kinds, target)
+  expect(await s.notices.listOpen(OWNER, { limit: 10 })).toHaveLength(0)
+  expect((await s.database.jobs.get(s.workspaceId, target.kind, target.key))?.dueAt).toBe(original)
+  f.advance(EXPIRY_NOTICE_MS)
+  await runJobTwice(s.database, f.kinds, target)
+  expect(await s.notices.listOpen(OWNER, { limit: 10 })).toHaveLength(1)
+  f.advance(EXPIRY_NOTICE_MS)
+  await crashBetweenEffectAndFinish(s.database, f.kinds, target)
+  expect(await s.notices.listOpen(OWNER, { limit: 10 })).toHaveLength(2)
+  await s.credentials.setExpiresAt(record.id, new Date(f.time() + 1_000).toISOString())
+  await expect(
+    s.transact(async () => {
+      await s.credentials.remove(record.id)
+      expect(await s.database.jobs.get(s.workspaceId, target.kind, target.key)).toBeUndefined()
+      throw new Error('rollback')
+    }),
+  ).rejects.toThrow('rollback')
+  expect(await s.database.jobs.get(s.workspaceId, target.kind, target.key)).toBeDefined()
+  await s.credentials.setExpiresAt(record.id, null)
+  expect(await s.database.jobs.get(s.workspaceId, target.kind, target.key)).toBeUndefined()
+  await s.credentials.setExpiresAt(record.id, new Date(f.time() + 1_000).toISOString())
+  await s.credentials.remove(record.id)
+  expect(await s.database.jobs.get(s.workspaceId, target.kind, target.key)).toBeUndefined()
+})
+
+it('a fenced file pass removes nothing, owes a retry, and succeeds after release', async () => {
+  const f = await fixture()
+  const id = randomUUID()
+  await f.store.pendingUploads.insert({
+    id,
+    ownerUserId: OWNER,
+    filename: 'a',
+    entry: 'a',
+    mediaType: 'text/plain',
+    size: 1,
+    createdAt: f.time() - UPLOAD_MAX_AGE_MS - 1,
+  })
+  const key = pendingUploadKey({ id, entry: 'a' })
+  await f.files.put(key, new Uint8Array([1]))
+  await f.fence.acquire()
+  const target = { kind: PENDING_UPLOAD_EXPIRY.kind, workspace: f.store.workspaceId }
+  expect((await runJobNow(f.store.database, f.kinds, target))?.outcome).not.toBe('failed')
+  expect(await f.files.head(key)).toBeDefined()
+  expect(await f.store.pendingUploads.get(id)).toBeDefined()
+  expect(await f.store.database.jobs.get(f.store.workspaceId, target.kind, '')).toBeDefined()
+  f.fence.release()
+  await runJobNow(f.store.database, f.kinds, target)
+  expect(await f.files.head(key)).toBeUndefined()
+})
+
+it('only stored bytes create an audit row; a nonempty workspace re-arms daily', async () => {
+  const f = await fixture()
+  const db = f.store.database
+  expect(await db.jobs.get(f.store.workspaceId, FILE_ORPHAN_AUDIT.kind, '')).toBeUndefined()
+  const id = randomUUID()
+  await f.store.pendingUploads.insert({
+    id,
+    ownerUserId: OWNER,
+    filename: 'a',
+    entry: 'a',
+    mediaType: 'text/plain',
+    size: 1,
+    createdAt: f.time(),
+  })
+  await f.files.put(pendingUploadKey({ id, entry: 'a' }), new Uint8Array([1]))
+  await runJobNow(db, f.kinds, { kind: FILE_ORPHAN_AUDIT.kind, workspace: f.store.workspaceId })
+  expect(
+    (await db.jobs.get(f.store.workspaceId, FILE_ORPHAN_AUDIT.kind, ''))?.dueAt,
+  ).toBeGreaterThanOrEqual(f.time() + UPLOAD_MAX_AGE_MS)
+})
+
+it('each producer adds one scheduling statement, and upload cleanup reads a fixed bounded batch', async () => {
+  const f = await fixture()
+  const s = f.store
+  const row = {
+    ownerUserId: OWNER,
+    filename: 'a',
+    entry: 'a',
+    mediaType: 'text/plain',
+    size: 1,
+    createdAt: f.time() - UPLOAD_MAX_AGE_MS - 1,
+  }
+  expect(
+    (await countStatements(s, () => s.pendingUploads.insert({ ...row, id: randomUUID() })))
+      .statements,
+  ).toBe(2)
+  expect(
+    (
+      await countStatements(s, () =>
+        s.artifactUploads.begin({
+          issueId: asIssueId('iss_expiry'),
+          uploadId: randomUUID(),
+          beginJson: '{}',
+          received: [],
+          createdAt: row.createdAt,
+        }),
+      )
+    ).statements,
+  ).toBe(2)
+  expect(
+    (
+      await countStatements(s, () =>
+        s.credentials.insert({
+          ownerUserId: OWNER,
+          label: 'key',
+          type: 'anthropic.api-key',
+          expiresAt: new Date(f.time()).toISOString(),
+        }),
+      )
+    ).statements,
+  ).toBe(2)
+  const counts = []
+  for (const backlog of [2, 200]) {
+    for (let n = 0; n < backlog; n++) await s.pendingUploads.insert({ ...row, id: randomUUID() })
+    const sample = await countStatements(s, () =>
+      runJobNow(s.database, f.kinds, {
+        kind: PENDING_UPLOAD_EXPIRY.kind,
+        workspace: s.workspaceId,
+      }),
+    )
+    // Excludes transaction protocol; a full run has a single delete whatever the batch size.
+    expect(
+      [...sample.byQuery]
+        .filter(([sql]) => /DELETE FROM .?pending_uploads/i.test(sql))
+        .reduce((n, [, count]) => n + count, 0),
+    ).toBe(1)
+    counts.push(sample.statements)
+  }
+  expect(counts[0]).toBe(counts[1])
+})
+
+it('an idle minute with 100 workspaces polls jobs only, with no converted per-workspace statement', async () => {
+  const workspaces = await openWorkspaceStores(Array.from({ length: 100 }, (_, n) => `idle-${n}`))
+  const s = workspaces[0]!
+  stores.push(s)
+  const kinds = createJobKinds()
+  defineCredentialExpiry(kinds)
+  defineFileCleanupJobs(kinds)
+  defineIdentityExpiryJobs(kinds)
+  // Other housekeeping has separate coverage; measure only the converted kinds' empty minute.
+  const result = await countStatements(s, async () => {
+    for (let n = 0; n < 20; n++) await s.database.jobs.due('worker', 32)
+  })
+  expect(result.statements).toBe(20)
+  expect([...result.byQuery.keys()].every((sql) => /from ["`]?jobs/i.test(sql))).toBe(true)
+  for (const workspace of workspaces)
+    for (const ref of refs)
+      expect(await s.database.jobs.get(workspace.workspaceId, ref.kind, '')).toBeUndefined()
+})
+
+for (const ref of refs)
+  it(`${ref.kind} fires by its deadline plus polling, with no connected clients`, async () => {
+    const f = await fixture(true)
+    const s = f.store
+    const due = Date.now() + 200
+    const id = randomUUID()
+    let key = ''
+    let check: () => Promise<boolean>
+    if (ref === CREDENTIAL_EXPIRY) {
+      key = (
+        await s.credentials.insert({
+          ownerUserId: OWNER,
+          label: 'Due key',
+          type: 'anthropic.api-key',
+          expiresAt: new Date(due + EXPIRY_NOTICE_MS).toISOString(),
+        })
+      ).id
+      check = async () => (await s.notices.listOpen(OWNER, { limit: 10 })).length === 1
+    } else if (ref === PENDING_UPLOAD_EXPIRY) {
+      await s.pendingUploads.insert({
+        id,
+        ownerUserId: OWNER,
+        filename: 'a',
+        entry: 'a',
+        mediaType: 'text/plain',
+        size: 1,
+        createdAt: due - UPLOAD_MAX_AGE_MS,
+      })
+      check = async () => (await s.pendingUploads.get(id)) === undefined
+    } else if (ref === ARTIFACT_UPLOAD_EXPIRY) {
+      await s.artifactUploads.begin({
+        issueId: asIssueId('iss_expiry'),
+        uploadId: id,
+        beginJson: '{}',
+        received: [],
+        createdAt: due - UPLOAD_MAX_AGE_MS,
+      })
+      check = async () => (await s.artifactUploads.get(asIssueId('iss_expiry'), id)) === undefined
+    } else if (ref === FILE_ORPHAN_AUDIT) {
+      const orphan = blobKey('artifacts/iss_expiry/orphan/a')
+      await f.files.put(orphan, new Uint8Array([1]))
+      await s.database.jobs.schedule({
+        workspace: s.workspaceId,
+        kind: ref.kind,
+        key,
+        lane: 'worker',
+        dueAt: due,
+        payloadJson: null,
+      })
+      check = async () => (await f.files.head(orphan)) === undefined
+    } else if (ref === IDENTITY_INVITATION_EXPIRY) {
+      await saveInvitation(f.identity.runtime, {
+        id,
+        workspaceId: s.workspaceId,
+        memberId: 'invited',
+        tokenHash: 'b'.repeat(64),
+        email: null,
+        createdBy: 'setup',
+        now: new Date(),
+        expiresAt: new Date(due),
+      })
+      check = async () => (await invitationById(f.identity.runtime.db()).run({ id })).length === 0
+    } else {
+      await saveCode(f.identity.runtime, {
+        id,
+        purpose: 'hand-over',
+        accountId: null,
+        codeHash: 'b'.repeat(64),
+        receiverChallenge: null,
+        device: null,
+        createdBy: null,
+        now: new Date(),
+        expiresAt: new Date(due),
+      })
+      check = async () => (await codeById(f.identity.runtime.db()).run({ id })).length === 0
+    }
+    const runner = new JobRunner({
+      database: s.database,
+      kinds: f.kinds,
+      lane: 'worker',
+      pollMs: 50,
+    })
+    runner.start()
+    try {
+      await expect.poll(check, { timeout: 1_000, interval: 20 }).toBe(true)
+    } finally {
+      await runner.close(0)
+    }
+  })

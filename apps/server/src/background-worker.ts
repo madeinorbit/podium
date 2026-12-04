@@ -1,3 +1,7 @@
+import type { BlobStorage, PortableStateWriteFence } from '@podium/blob-store'
+import { createServerFileStorage } from './file-storage'
+import { bindFileJobStorage } from './modules/files/job-storage'
+import { PortableStateFence } from './modules/server-transfer/portable-fence'
 /**
  * THE BACKGROUND WORKER PROCESS (POD-7291; POD-6954 design 4.7).
  *
@@ -73,6 +77,11 @@ export interface BackgroundWorkerOptions {
   readonly secondWriter: boolean
   /** The effect kinds the server serves (its executor registry's). */
   readonly effectKinds: readonly string[]
+  readonly fileStorage?: {
+    storage: BlobStorage
+    fence: PortableStateWriteFence
+    auditTranscripts?: boolean
+  }
   readonly runner?: Omit<JobRunnerOptions, 'database' | 'lane' | 'workspaceStore'>
 }
 
@@ -95,6 +104,37 @@ export async function startBackgroundWorker(
     wakeUp: storeWakeUpOptions(),
     ...(options.secondWriter ? { secondWriter: true } : {}),
   })
+  if (options.fileStorage) {
+    bindFileJobStorage(
+      database,
+      options.fileStorage.storage,
+      options.fileStorage.fence,
+      options.fileStorage.auditTranscripts,
+    )
+  } else {
+    // Same inherited configuration and state root as the serving process, for disk AND S3.
+    const { loadConfig, resolveFileStorage, resolveTranscriptLake } = await import(
+      '@podium/runtime/config'
+    )
+    const { stateDir } = await import('@podium/runtime/local-machine')
+    const config = loadConfig()
+    const fence = new PortableStateFence()
+    const files = createServerFileStorage(resolveFileStorage(config, process.env), {
+      stateDir: stateDir(),
+      fence,
+    })
+    const store = await database.workspace(options.bootWorkspace)
+    bindFileJobStorage(
+      database,
+      files.storage,
+      fence,
+      resolveTranscriptLake(
+        (await store.settings.getSettings()).transcripts.mirror,
+        config,
+        process.env,
+      ) === 'on',
+    )
+  }
   await database.localWakeUps?.start()
   // Each workspace's store is composed on its first job: the child writes records as the
   // server does, and holds nothing for a workspace it never ran a job of.

@@ -20,9 +20,18 @@
  */
 
 import type { ArtifactId, IssueId, UserId } from '@podium/model'
-import { asc, eq, gt, isNull, lt, sql } from 'drizzle-orm'
-import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
-import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
+import { asc, eq, gt, isNull, lte, sql } from 'drizzle-orm'
+import type { TransactionRunner, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
+import {
+  inListOf,
+  inListSize,
+  inListValues,
+  inWorkspace,
+  param,
+  prepared,
+  preparedFamily,
+  WORKSPACE,
+} from './executor/sync-drizzle'
 
 /** One held upload. */
 export interface PendingUploadRow {
@@ -160,6 +169,13 @@ const deleteUpload = prepared((db, t) =>
     .prepare(),
 )
 
+const deleteUploadBatch = preparedFamily((db, t, size: number) =>
+  db
+    .delete(t.pendingUploads)
+    .where(inWorkspace(t.pendingUploads, inListOf(t.pendingUploads.id, size, 'ids')))
+    .prepare(),
+)
+
 const uploadsCreatedBefore = prepared((db, t) =>
   db
     .select({ id: t.pendingUploads.id, entry: t.pendingUploads.entry })
@@ -167,11 +183,21 @@ const uploadsCreatedBefore = prepared((db, t) =>
     .where(
       inWorkspace(
         t.pendingUploads,
-        lt(t.pendingUploads.createdAt, param(t.pendingUploads.createdAt, 'before')),
+        lte(t.pendingUploads.createdAt, param(t.pendingUploads.createdAt, 'before')),
       ),
     )
     .orderBy(asc(t.pendingUploads.createdAt))
     .limit(sql.placeholder('limit'))
+    .prepare(),
+)
+
+const oldestUpload = prepared((db, t) =>
+  db
+    .select({ createdAt: t.pendingUploads.createdAt })
+    .from(t.pendingUploads)
+    .where(inWorkspace(t.pendingUploads))
+    .orderBy(asc(t.pendingUploads.createdAt))
+    .limit(1)
     .prepare(),
 )
 
@@ -219,24 +245,32 @@ function fromStored(row: StoredRow): PendingUploadRow {
 export class PendingUploadsRepository {
   private readonly db: WorkspaceDb
 
-  constructor(queries: WorkspaceQueries) {
+  private readonly transact: TransactionRunner
+  constructor(
+    queries: WorkspaceQueries,
+    private readonly expiryCreated?: (at: number) => Promise<void>,
+  ) {
     this.db = queries.db
+    this.transact = queries.createOrJoinTransaction
   }
 
   /** Record an upload. False when the id is already recorded (a re-run conversion). */
   async insert(row: PendingUploadRow): Promise<boolean> {
-    const result = await insertUpload(this.db).run({
-      id: row.id,
-      ownerUserId: row.ownerUserId,
-      filename: row.filename,
-      entry: row.entry,
-      mediaType: row.mediaType,
-      size: row.size,
-      createdAt: row.createdAt,
-      claimedIssueId: row.claimed?.issueId ?? null,
-      claimedArtifactId: row.claimed?.artifactId ?? null,
+    return await this.transact(async () => {
+      const result = await insertUpload(this.db).run({
+        id: row.id,
+        ownerUserId: row.ownerUserId,
+        filename: row.filename,
+        entry: row.entry,
+        mediaType: row.mediaType,
+        size: row.size,
+        createdAt: row.createdAt,
+        claimedIssueId: row.claimed?.issueId ?? null,
+        claimedArtifactId: row.claimed?.artifactId ?? null,
+      })
+      if (Number(result.changes) === 1) await this.expiryCreated?.(row.createdAt)
+      return Number(result.changes) === 1
     })
-    return Number(result.changes) === 1
   }
 
   async get(id: string): Promise<PendingUploadRow | undefined> {
@@ -280,6 +314,16 @@ export class PendingUploadsRepository {
    */
   async page(after: string, limit: number): Promise<PendingUploadRow[]> {
     return (await uploadsAfter(this.db).all({ after, limit })).map(fromStored)
+  }
+
+  async deleteBatch(ids: readonly string[]): Promise<void> {
+    if (!ids.length) return
+    const size = inListSize(ids.length)
+    await deleteUploadBatch(this.db, size).run(inListValues(ids, size, 'ids'))
+  }
+
+  async oldestCreatedAt(): Promise<number | undefined> {
+    return (await oldestUpload(this.db).get())?.createdAt
   }
 
   /** Uploads made before `before` (epoch ms), oldest first, at most `limit`. */

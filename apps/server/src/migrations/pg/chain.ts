@@ -211,6 +211,22 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
       .map((sql) => sql.trim())
       .filter(Boolean),
   )
+  const timerReasonsName = sqliteNames.find((name) => name.endsWith('_recurring-timer-jobs'))
+  if (timerReasonsName) {
+    const timerReasons = readFileSync(
+      join(SQLITE_DRIZZLE_DIR, timerReasonsName, 'migration.sql'),
+      'utf8',
+    )
+    const start = timerReasons.indexOf('-- Existing timer reasons.')
+    if (start < 0) throw new Error('the recurring timer jobs migration has no backfill')
+    statements.push(
+      ...timerReasons
+        .slice(start)
+        .split(STATEMENT_BREAKPOINT)
+        .map((text) => text.trim())
+        .filter(Boolean),
+    )
+  }
   // The key order and layout drizzle-kit's `generate` writes, so a later
   // `drizzle-kit generate --config drizzle.config.pg.ts` reads this as its own.
   const written = {
