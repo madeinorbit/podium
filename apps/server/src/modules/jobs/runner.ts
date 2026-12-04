@@ -18,6 +18,14 @@
  * Any other kind's signal fires when its hold has run out by this process's count. Either way
  * the run's late finish changes nothing: every finish is guarded by holder and attempt.
  *
+ * TWO POOLS (POD-7905). A held kind (a long poll) waits on the network, not on this process, so
+ * its runs do not take the `concurrency` slots of ordinary runs: they have their own cap,
+ * `heldConcurrency` (default {@link DEFAULT_JOB_HELD_CONCURRENCY}). A scan stops only when both
+ * pools are full, claims a row only when its pool has room, and skips the kinds of a full pool
+ * in the statement itself, so many due rows it cannot take do not fill its bound. ONE renewal
+ * statement per tick renews every held run of this runner (`jobs.renewMany`); a run the
+ * statement leaves out lost its hold, and its signal fires. Each run keeps its own deadline.
+ *
  * LANES. A background worker process runs lane `worker`. A process with daemon links runs lane
  * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
  * runner measures how long each run blocks the loop against `loopBudgetMs`.
@@ -43,6 +51,7 @@ import { GLOBAL_CONTEXT } from '../../store/executor/transaction-context'
 import {
   type ClaimedJob,
   type DueJob,
+  holdId,
   INSTALL_JOB_SCOPE,
   type JobFinish,
   type JobHold,
@@ -76,6 +85,26 @@ export function jobPollMsFromEnvironment(
 export const DEFAULT_JOB_SCAN_LIMIT = 32
 /** Runs at once on lane `worker`. Lane `machine-link` runs one at a time. */
 export const DEFAULT_JOB_CONCURRENCY = 4
+/**
+ * Runs of held kinds at once, beside the ordinary ones (POD-7905). A held run is a long poll:
+ * a socket and a few objects, and one row of the one renewal statement per tick.
+ */
+export const DEFAULT_JOB_HELD_CONCURRENCY = 256
+/** The environment variable that sets a process's held-run cap (operators and tests). */
+export const JOB_HELD_CONCURRENCY_ENV = 'PODIUM_JOB_HELD_CONCURRENCY'
+
+/** {@link JOB_HELD_CONCURRENCY_ENV} as a number; `undefined` when unset. Refuses a bad value. */
+export function jobHeldConcurrencyFromEnvironment(
+  env: Record<string, string | undefined>,
+): number | undefined {
+  const raw = env[JOB_HELD_CONCURRENCY_ENV]?.trim()
+  if (!raw) return undefined
+  const n = Number(raw)
+  if (!Number.isSafeInteger(n) || n < 1) {
+    throw new Error(`${JOB_HELD_CONCURRENCY_ENV} must be a whole number, at least 1`)
+  }
+  return n
+}
 /** How long a run on a serving loop may block it (POD-6954 design 4.7). */
 export const DEFAULT_LOOP_BUDGET_MS = 50
 /** The summary log's period. */
@@ -105,6 +134,8 @@ export interface JobRunnerOptions {
   readonly pollMs?: number
   readonly scanLimit?: number
   readonly concurrency?: number
+  /** Runs of held kinds at once, beside `concurrency` (POD-7905). */
+  readonly heldConcurrency?: number
   readonly loopBudgetMs?: number
   /** Called after every run (tests and the supervisor's heartbeat). */
   readonly onRun?: (result: JobRunResult) => void
@@ -159,7 +190,11 @@ export interface JobRunnerDiagnostics {
   /** The one workspace this runner serves, when bound (lane `machine-link`). */
   readonly workspace?: WorkspaceId
   readonly running: number
+  /** Of `running`, the runs of held kinds (their own pool, POD-7905). */
+  readonly runningHeld: number
   readonly scans: number
+  /** Renewal statements of the held runs, one per tick (POD-7905). */
+  readonly renewals: number
   readonly kinds: Readonly<Record<string, JobKindStats>>
   /** Due rows of kinds this process does not know (an older binary). */
   readonly unknownKinds: readonly string[]
@@ -169,8 +204,23 @@ export interface JobRunnerDiagnostics {
 
 interface ActiveRun {
   readonly hold: JobHold
+  readonly held: boolean
   readonly abort: AbortController
   readonly settled: Promise<void>
+}
+
+/** A held run as the renewal tick sees it (POD-7905). */
+interface HeldWatch {
+  readonly kind: JobKind
+  readonly hold: JobHold
+  /** Its renewal interval: a third of its hold. */
+  readonly every: number
+  /** A renewal requested at `requestedAt` covered it. */
+  renewed(requestedAt: number): void
+  /** A renewal found its row taken over. */
+  lost(): void
+  /** Still running and not aborted: a renewal is wanted. */
+  wanted(): boolean
 }
 
 export class JobRunner {
@@ -183,9 +233,18 @@ export class JobRunner {
   private readonly pollMs: number
   private readonly scanLimit: number
   private readonly concurrency: number
+  private readonly heldConcurrency: number
   private readonly loopBudgetMs: number
   private readonly random: () => number
   private readonly active = new Set<ActiveRun>()
+  /** Runs of held kinds among `active`. */
+  private activeHeld = 0
+  /** The held runs the renewal tick renews, by hold id. */
+  private readonly heldWatches = new Map<string, HeldWatch>()
+  private renewTimer: ReturnType<typeof setInterval> | undefined
+  private renewEvery = 0
+  private renewing = false
+  private renewals = 0
   private readonly stats = new Map<string, JobKindStats>()
   private readonly unknownKinds = new Set<string>()
   private scans = 0
@@ -219,6 +278,10 @@ export class JobRunner {
     this.scanLimit = options.scanLimit ?? DEFAULT_JOB_SCAN_LIMIT
     this.concurrency =
       options.lane === 'machine-link' ? 1 : (options.concurrency ?? DEFAULT_JOB_CONCURRENCY)
+    this.heldConcurrency = options.heldConcurrency ?? DEFAULT_JOB_HELD_CONCURRENCY
+    if (!(this.concurrency >= 1) || !(this.heldConcurrency >= 1)) {
+      throw new Error('a job runner needs room for at least one run in each pool')
+    }
     this.loopBudgetMs = options.loopBudgetMs ?? DEFAULT_LOOP_BUDGET_MS
     this.random = options.random ?? Math.random
   }
@@ -275,15 +338,39 @@ export class JobRunner {
     this.pollTimer.unref?.()
   }
 
+  /** Whether the pool of held (or ordinary) runs has room for one more. */
+  private hasRoom(held: boolean): boolean {
+    return held
+      ? this.activeHeld < this.heldConcurrency
+      : this.active.size - this.activeHeld < this.concurrency
+  }
+
+  /** The kinds of this lane whose pool is full: the scan skips them (POD-7905). */
+  private kindsWithoutRoom(): string[] {
+    const heldFull = !this.hasRoom(true)
+    const ordinaryFull = !this.hasRoom(false)
+    if (!heldFull && !ordinaryFull) return []
+    return this.kinds
+      .all()
+      .filter((kind) => kind.lane === this.lane && (kind.held === true ? heldFull : ordinaryFull))
+      .map((kind) => kind.kind)
+      .sort()
+  }
+
   private async scanAndRun(): Promise<void> {
-    if (this.active.size >= this.concurrency) return
+    if (!this.hasRoom(true) && !this.hasRoom(false)) return
     this.scans += 1
     const due = shuffle(
-      await this.database.jobs.due(this.lane, this.scanLimit, this.workspace),
+      await this.database.jobs.due(
+        this.lane,
+        this.scanLimit,
+        this.workspace,
+        this.kindsWithoutRoom(),
+      ),
       this.random,
     )
     for (const row of due) {
-      if (this.closing || this.active.size >= this.concurrency) return
+      if (this.closing || (!this.hasRoom(true) && !this.hasRoom(false))) return
       const kind = this.kinds.get(row.kind)
       if (kind === undefined) {
         if (!this.unknownKinds.has(row.kind)) {
@@ -296,6 +383,8 @@ export class JobRunner {
         continue
       }
       if (kind.lane !== this.lane) continue
+      // Its pool filled during this scan: leave it for a later one.
+      if (!this.hasRoom(kind.held === true)) continue
       await this.claimAndStart(kind, row)
     }
   }
@@ -360,11 +449,14 @@ export class JobRunner {
     const result = new Promise<JobRunResult>((resolve) => {
       resolveResult = resolve
     })
+    const held = kind.held === true
     const run: ActiveRun = {
       hold,
+      held,
       abort,
       settled: this.run(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
         this.active.delete(run)
+        if (held) this.activeHeld -= 1
         this.record(r)
         resolveResult(r)
         // There may be more due, or this run left work for itself.
@@ -372,6 +464,7 @@ export class JobRunner {
       }),
     }
     this.active.add(run)
+    if (held) this.activeHeld += 1
     return result
   }
 
@@ -585,8 +678,9 @@ export class JobRunner {
   }
 
   /**
-   * A held kind renews its hold at a third of its length and aborts when a renewal finds the
-   * row taken over. Any other kind aborts when its hold has run out by this process's count.
+   * A held kind's hold is renewed by the runner's renewal tick, at least every third of its
+   * length, and the run aborts when a renewal finds the row taken over or none lands in time.
+   * Any other kind aborts when its hold has run out by this process's count.
    */
   private watchHold(
     kind: JobKind,
@@ -601,7 +695,6 @@ export class JobRunner {
     }
     let stopped = false
     const every = Math.max(10, Math.floor(kind.holdMs / 3))
-    let pending = false
     let deadline: ReturnType<typeof setTimeout> | undefined
     const armDeadline = (requestedAt: number) => {
       clearTimeout(deadline)
@@ -616,30 +709,79 @@ export class JobRunner {
       deadline.unref?.()
     }
     armDeadline(claimRequestedAt)
-    const timer = setInterval(() => {
-      if (stopped || pending || abort.signal.aborted) return
-      pending = true
-      const requestedAt = performance.now()
-      void this.database.jobs.renew(hold, kind.holdMs).then(
-        (until) => {
-          pending = false
-          if (until === undefined && !stopped) {
-            abort.abort(new Error('the hold was taken over'))
-          } else if (!stopped && !abort.signal.aborted) {
-            armDeadline(requestedAt)
-          }
-        },
-        (error) => {
-          pending = false
-          log.warn('a job hold renewal failed', { kind: kind.kind, err: error })
-        },
-      )
-    }, every)
-    timer.unref?.()
+    const id = holdId(hold.workspaceId, hold.kind, hold.key)
+    this.heldWatches.set(id, {
+      kind,
+      hold,
+      every,
+      renewed: (requestedAt) => {
+        if (!stopped && !abort.signal.aborted) armDeadline(requestedAt)
+      },
+      lost: () => {
+        if (!stopped) abort.abort(new Error('the hold was taken over'))
+      },
+      wanted: () => !stopped && !abort.signal.aborted,
+    })
+    this.armRenewals()
     return () => {
       stopped = true
-      clearInterval(timer)
       clearTimeout(deadline)
+      if (this.heldWatches.get(id)?.hold === hold) this.heldWatches.delete(id)
+      this.armRenewals()
+    }
+  }
+
+  /**
+   * Keep the renewal tick at the shortest interval of the held runs, and stopped while none
+   * runs (POD-7905).
+   */
+  private armRenewals(): void {
+    let every = Number.POSITIVE_INFINITY
+    for (const watch of this.heldWatches.values()) every = Math.min(every, watch.every)
+    if (!Number.isFinite(every)) {
+      if (this.renewTimer) clearInterval(this.renewTimer)
+      this.renewTimer = undefined
+      this.renewEvery = 0
+      return
+    }
+    if (this.renewTimer && this.renewEvery === every) return
+    if (this.renewTimer) clearInterval(this.renewTimer)
+    this.renewEvery = every
+    this.renewTimer = setInterval(() => void this.renewHeld(), every)
+    this.renewTimer.unref?.()
+  }
+
+  /**
+   * ONE renewal statement for every held run of this runner (POD-7905). A run the statement
+   * did not renew lost its hold; a failed statement leaves each run to its own deadline.
+   */
+  private async renewHeld(): Promise<void> {
+    if (this.renewing) return
+    const watches = [...this.heldWatches.values()].filter((w) => w.wanted())
+    if (watches.length === 0) return
+    this.renewing = true
+    const holdMs = new Map(watches.map((w) => [w.kind.kind, w.kind.holdMs]))
+    const requestedAt = performance.now()
+    try {
+      this.renewals += 1
+      const renewed = await this.database.jobs.renewMany(
+        this.holder,
+        watches.map((w) => w.hold),
+        holdMs,
+      )
+      for (const watch of watches) {
+        const { workspaceId, kind, key } = watch.hold
+        if (renewed.has(holdId(workspaceId, kind, key))) watch.renewed(requestedAt)
+        else watch.lost()
+      }
+    } catch (error) {
+      log.warn('the job hold renewal failed', {
+        holder: this.holder,
+        runs: watches.length,
+        err: error,
+      })
+    } finally {
+      this.renewing = false
     }
   }
 
@@ -710,7 +852,9 @@ export class JobRunner {
       lane: this.lane,
       ...(this.workspace === undefined ? {} : { workspace: this.workspace }),
       running: this.active.size,
+      runningHeld: this.activeHeld,
       scans: this.scans,
+      renewals: this.renewals,
       kinds: Object.fromEntries([...this.stats].map(([kind, s]) => [kind, { ...s }])),
       unknownKinds: [...this.unknownKinds],
       notTakenHere,

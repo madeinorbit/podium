@@ -2750,11 +2750,19 @@ export async function startServer(
     // links, and lane `worker` inline in a worker-only process or in ONE supervised child.
     jobsStarting = (async () => {
       if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
-      const { jobKinds, JobRunner, jobPollMsFromEnvironment, loadServerJobKinds } = await import(
-        './modules/jobs'
-      )
+      const {
+        jobKinds,
+        JobRunner,
+        jobHeldConcurrencyFromEnvironment,
+        jobPollMsFromEnvironment,
+        loadServerJobKinds,
+      } = await import('./modules/jobs')
       const pollMs = jobPollMsFromEnvironment(process.env)
-      const jobPoll = pollMs === undefined ? {} : { pollMs }
+      const heldConcurrency = jobHeldConcurrencyFromEnvironment(process.env)
+      const jobPoll = {
+        ...(pollMs === undefined ? {} : { pollMs }),
+        ...(heldConcurrency === undefined ? {} : { heldConcurrency }),
+      }
       await loadServerJobKinds()
       if (jobsClosing) return
       // A job's store writes records through its workspace's ledger composition: the relay's

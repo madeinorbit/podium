@@ -458,7 +458,9 @@ The child is the same program: the compiled binary re-runs itself with
 `PODIUM_BACKGROUND_WORKER=1` and the argument `background-worker` (the desktop app's sidecar is
 that binary), and a source checkout runs `scripts/cli.ts` the same way.
 `PODIUM_JOB_POLL_MS` sets how often a process scans for due jobs when no wake-up arrives
-(default 3000).
+(default 3000). `PODIUM_JOB_HELD_CONCURRENCY` caps the runs of held job kinds (long polls such
+as a Telegram bot's) a worker keeps at once (default 256). They do not take the four slots of
+ordinary jobs, and one statement per tick renews all of them.
 
 Every process still builds the in-memory service graph over its store, with that
 graph's own housekeeping timers (session residency, the superagent's turn reaper),

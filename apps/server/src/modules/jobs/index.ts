@@ -21,15 +21,18 @@ export {
 export { MACHINE_LINK_ALLOWLIST } from './machine-link-allowlist'
 export {
   DEFAULT_JOB_CONCURRENCY,
+  DEFAULT_JOB_HELD_CONCURRENCY,
   DEFAULT_JOB_POLL_MS,
   DEFAULT_JOB_SCAN_LIMIT,
   DEFAULT_LOOP_BUDGET_MS,
+  JOB_HELD_CONCURRENCY_ENV,
   JOB_POLL_MS_ENV,
   type JobKindStats,
   JobRunner,
   type JobRunnerDiagnostics,
   type JobRunnerOptions,
   type JobRunResult,
+  jobHeldConcurrencyFromEnvironment,
   jobPollMsFromEnvironment,
 } from './runner'
 export { type JobDue, type ScheduleJobOptions, scheduleJob } from './schedule'

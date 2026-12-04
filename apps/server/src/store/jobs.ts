@@ -16,7 +16,8 @@
  *   and no hold is running. The database lets exactly one claimer win; the caller checks the
  *   returned row. A held row is due again when its hold runs out, so a holder that dies leaves
  *   a row the next scan finds.
- * - RENEW (`renew`): a holder moves its hold (and so `due_at`) forward.
+ * - RENEW (`renew`; `renewMany` for all of a holder's held runs in one statement): a holder
+ *   moves its hold (and so `due_at`) forward.
  * - FINISH: `finishDone` deletes the row, or releases it to its pending due time;
  *   `finishAgain` releases it to a next due time; `finishFailed` backs it off; `park` and
  *   `drop` end it at its retry limit; `release` hands an interrupted run back. Every finish is
@@ -311,6 +312,42 @@ const renewJob = preparedGlobal((db, t) => {
     .prepare()
 })
 
+/**
+ * RENEW MANY (POD-7905): {@link renewJob} for every held run of one holder in ONE statement,
+ * whatever their number. The runs travel as ONE bound JSON array of their keys and attempts,
+ * and the hold lengths as ONE bound JSON object by kind (a handful of held kinds), so the
+ * statement has one shape. The lookup is the primary key's (`workspace_id, kind, job_key`) for
+ * each listed run; `holder` and `attempt` guard it as every renewal is guarded. Returns the
+ * keys it renewed: a run whose key is missing lost its hold.
+ */
+const renewJobs = preparedGlobal((db, t) => {
+  const now = dbNow(db)
+  const pg = dialectOf(db) === 'pg'
+  const listed = pg
+    ? sql`(SELECT r.w COLLATE "C", r.k COLLATE "C", r.key COLLATE "C", r.a
+        FROM json_to_recordset(CAST(${P('rows')} AS json)) AS r(w text, k text, key text, a bigint))`
+    : sql`(SELECT value ->> '$.w', value ->> '$.k', value ->> '$.key', value ->> '$.a'
+        FROM json_each(${P('rows')}))`
+  const holdMs = pg
+    ? sql`CAST(CAST(${P('holds')} AS json) ->> ${j(t).kind} AS bigint)`
+    : sql`(SELECT value FROM json_each(${P('holds')}) WHERE key = ${j(t).kind})`
+  return db
+    .update(j(t))
+    .set({
+      holdUntil: sql`${now} + ${holdMs}`,
+      dueAt: sql`${now} + ${holdMs}`,
+      updatedAt: now,
+    })
+    .where(
+      and(
+        eq(j(t).holder, P('holder')),
+        sql`(${j(t).workspaceId}, ${j(t).kind}, ${j(t).jobKey}, ${j(t).attempt}) IN ${listed}`,
+      ),
+    )
+    .returning({ workspaceId: j(t).workspaceId, kind: j(t).kind, key: j(t).jobKey })
+    .prepare()
+})
+
 /** DONE, nothing pending: the row leaves. */
 const deleteDone = preparedGlobal((db, t) =>
   db
@@ -374,9 +411,21 @@ const releaseInterrupted = preparedGlobal((db, t) => {
 })
 
 /**
+ * The kinds a due scan skips (POD-7905): ONE bound JSON array, `[]` for none. A runner whose
+ * pool of a kind is full names that pool's kinds, so many due rows it cannot take now (due
+ * polls of held kinds) do not fill the scan's bound and hide the rows it can. A filter on the
+ * `(lane, due_at)` range: the scan keeps its index.
+ */
+function notOfKinds(db: StoreDrizzle, t: GlobalTables): SQL {
+  return dialectOf(db) === 'pg'
+    ? sql`${j(t).kind} NOT IN (SELECT json_array_elements_text(CAST(${P('skip')} AS json)) COLLATE "C")`
+    : sql`${j(t).kind} NOT IN (SELECT value FROM json_each(${P('skip')}))`
+}
+
+/**
  * THE DUE SCAN (cross-workspace allowlist: `JOB_DUE_SCAN`): the next due rows of a lane, of every workspace, in due order, bounded by
  * `limit`. A held row is due at the end of its hold, so this range finds the rows whose holder
- * died too; it skips rows a running hold covers.
+ * died too; it skips rows a running hold covers, and the kinds the runner has no room for.
  */
 const dueScan = preparedGlobal((db, t) => {
   const now = dbNow(db)
@@ -395,6 +444,7 @@ const dueScan = preparedGlobal((db, t) => {
           eq(j(t).lane, P('lane')),
           lte(j(t).dueAt, now),
           sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
+          notOfKinds(db, t),
         ),
       )
       // NULLS FIRST is SQLite's own order for ASC, written out for Postgres, whose index on
@@ -428,6 +478,7 @@ const dueScanOfWorkspace = preparedGlobal((db, t) => {
         eq(j(t).workspaceId, P('workspace')),
         lte(j(t).dueAt, now),
         sql`(${j(t).holdUntil} IS NULL OR ${j(t).holdUntil} <= ${now})`,
+        notOfKinds(db, t),
       ),
     )
     .orderBy(sql`${j(t).dueAt} ASC NULLS FIRST`)
@@ -589,13 +640,20 @@ export class JobsRepository {
 
   /**
    * The next due rows of `lane`, in due order: one statement. With `workspace`, only that
-   * workspace's rows (a runner that serves one workspace).
+   * workspace's rows (a runner that serves one workspace). Rows of the kinds in `skip` are
+   * passed over (a runner with no room for them, POD-7905).
    */
-  async due(lane: JobLane, limit: number, workspace?: string): Promise<DueJob[]> {
+  async due(
+    lane: JobLane,
+    limit: number,
+    workspace?: string,
+    skip: readonly string[] = [],
+  ): Promise<DueJob[]> {
+    const kinds = JSON.stringify(skip)
     const rows =
       workspace === undefined
-        ? await dueScan(this.db).all({ lane, limit })
-        : await dueScanOfWorkspace(this.db).all({ lane, workspace, limit })
+        ? await dueScan(this.db).all({ lane, limit, skip: kinds })
+        : await dueScanOfWorkspace(this.db).all({ lane, workspace, limit, skip: kinds })
     return rows.map((r) => ({
       workspaceId: r.workspaceId,
       kind: r.kind,
@@ -623,6 +681,36 @@ export class JobsRepository {
   async renew(hold: JobHold, holdMs: number): Promise<number | undefined> {
     const [row] = await renewJob(this.db).all({ ...guard(hold), holdMs })
     return row?.holdUntil ?? undefined
+  }
+
+  /**
+   * {@link renew} for many holds of `holder` in ONE statement (POD-7905), each by its kind's
+   * `holdMs`. Returns the holds it renewed, by {@link holdId}; a hold left out is no longer
+   * this holder's. Nothing to renew runs nothing.
+   */
+  async renewMany(
+    holder: string,
+    holds: readonly JobHold[],
+    holdMsOfKind: ReadonlyMap<string, number>,
+  ): Promise<Set<string>> {
+    if (holds.length === 0) return new Set()
+    const ms: Record<string, number> = {}
+    for (const hold of holds) {
+      if (hold.holder !== holder) {
+        throw new Error(`jobs.renewMany: a hold of ${hold.holder} renewed as ${holder}`)
+      }
+      const holdMs = holdMsOfKind.get(hold.kind)
+      if (holdMs === undefined) throw new Error(`jobs.renewMany: no holdMs for ${hold.kind}`)
+      ms[hold.kind] = holdMs
+    }
+    const renewed = await renewJobs(this.db).all({
+      holder,
+      rows: JSON.stringify(
+        holds.map((h) => ({ w: h.workspaceId, k: h.kind, key: h.key, a: h.attempt })),
+      ),
+      holds: JSON.stringify(ms),
+    })
+    return new Set(renewed.map((r) => holdId(r.workspaceId, r.kind, r.key)))
   }
 
   /**
@@ -705,6 +793,11 @@ export class JobsRepository {
     const row = await jobByKey(this.db).get({ workspace, kind, key })
     return row ? toRow(row) : undefined
   }
+}
+
+/** A row's identity, as {@link JobsRepository.renewMany} returns it. */
+export function holdId(workspaceId: string, kind: string, key: string): string {
+  return `${workspaceId}\u0000${kind}\u0000${key}`
 }
 
 function guard(hold: JobHold) {
