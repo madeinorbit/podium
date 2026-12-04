@@ -14,16 +14,16 @@ import {
   connectPgTest,
   dropPgTestDatabases,
   type PgTestDatabase,
+  pgRunPrefix,
   pgTestDatabasesCreated,
   pgTestEnvironment,
-  pgRunPrefix,
-  quotePgIdentifier,
   pgWorkerDatabase,
+  quotePgIdentifier,
   testStoreEngine,
 } from '../test-support/pg-test-database'
 import {
-  containerRunArgs,
   containerAdminUrl,
+  containerRunArgs,
   PG_TEST_DEFAULT_PORT,
   PG_TEST_PORT_ENV,
   PG_TEST_TMPFS_MIB,
@@ -148,7 +148,9 @@ describe('the test server tmpfs and the lane workers (POD-6994)', () => {
   })
 
   it('refuses an unknown worker budget instead of charging a single worker', async () => {
-    await expect(preparePgTestServer({}, undefined, Number.NaN)).rejects.toThrow('invalid worker count')
+    await expect(preparePgTestServer({}, undefined, Number.NaN)).rejects.toThrow(
+      'invalid worker count',
+    )
   })
 })
 
@@ -168,7 +170,11 @@ function smallTemplate(): PgTemplateSource {
 function admissionProcess() {
   const modulePath = fileURLToPath(new URL('../test-support/pg-test-host.ts', import.meta.url))
   const source = smallTemplate()
-  const child = spawn(process.execPath, ['--eval', `
+  const child = spawn(
+    process.execPath,
+    [
+      '--eval',
+      `
     import { preparePgTestServer } from ${JSON.stringify(modulePath)}
     try {
       const prepared = await preparePgTestServer(${JSON.stringify(localEnv)}, {
@@ -182,9 +188,14 @@ function admissionProcess() {
       console.log(JSON.stringify({ admitted: false, error: String(error) }))
       process.exitCode = 1
     }
-  `], { stdio: ['pipe', 'pipe', 'pipe'] })
+  `,
+    ],
+    { stdio: ['pipe', 'pipe', 'pipe'] },
+  )
   let stderr = ''
-  child.stderr.on('data', (data) => { stderr += String(data) })
+  child.stderr.on('data', (data) => {
+    stderr += String(data)
+  })
   const exited = new Promise<number | null>((resolve) => child.once('close', resolve))
   const outcome = new Promise<{
     admitted: boolean
@@ -196,8 +207,11 @@ function admissionProcess() {
     child.stdout.on('data', (data) => {
       stdout += String(data)
       if (stdout.includes('\n')) {
-        try { resolve(JSON.parse(stdout.trim().split('\n')[0] as string)) }
-        catch (error) { reject(error) }
+        try {
+          resolve(JSON.parse(stdout.trim().split('\n')[0] as string))
+        } catch (error) {
+          reject(error)
+        }
       }
     })
     child.once('error', reject)
@@ -246,7 +260,9 @@ describe.skipIf(testStoreEngine() !== 'pg' || process.env.PODIUM_TEST_PG_URL !==
       const name = `${pgRunPrefix(outcome.runId as string)}0_${process.child.pid}_1`
       const admin = connectPgTest(localUrl)
       try {
-        await admin.unsafe(`CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(outcome.template as string)} STRATEGY FILE_COPY`)
+        await admin.unsafe(
+          `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(outcome.template as string)} STRATEGY FILE_COPY`,
+        )
       } finally {
         await admin.close({ timeout: 5 })
       }
@@ -263,7 +279,9 @@ describe.skipIf(testStoreEngine() !== 'pg' || process.env.PODIUM_TEST_PG_URL !==
       const name = `${pgRunPrefix(first.runId)}0_${process.pid}_1`
       const admin = connectPgTest(localUrl)
       try {
-        await admin.unsafe(`CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(first.template)} STRATEGY FILE_COPY`)
+        await admin.unsafe(
+          `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(first.template)} STRATEGY FILE_COPY`,
+        )
       } finally {
         await admin.close({ timeout: 5 })
       }
@@ -277,8 +295,15 @@ describe.skipIf(testStoreEngine() !== 'pg' || process.env.PODIUM_TEST_PG_URL !==
     })
 
     it('does not strand capacity after a template build fails', async () => {
-      const failed = { ...smallTemplate(), async build() { throw new Error('injected build failure') } }
-      await expect(preparePgTestServer(localEnv, failed, 3)).rejects.toThrow('injected build failure')
+      const failed = {
+        ...smallTemplate(),
+        async build() {
+          throw new Error('injected build failure')
+        },
+      }
+      await expect(preparePgTestServer(localEnv, failed, 3)).rejects.toThrow(
+        'injected build failure',
+      )
       runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
     })
   },

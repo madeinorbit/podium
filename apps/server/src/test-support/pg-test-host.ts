@@ -481,6 +481,12 @@ export function runStartedAt(name: string): number | undefined {
   return Number.isFinite(seconds) ? seconds * 1000 : undefined
 }
 
+/** Ordinary worker and standalone Bun clone names both carry the creating pid. */
+function databaseWorkerIsAlive(name: string): boolean | undefined {
+  const pid = /^t_[0-9a-z]+_[0-9a-f]{6}_(?:[0-9]+_|bun_)([0-9]+)(?:_[0-9]+)?$/.exec(name)?.[1]
+  return pid === undefined ? undefined : processIsAlive(Number(pid))
+}
+
 async function dropWhere(adminUrl: string, keep: (name: string) => boolean): Promise<number> {
   const admin = connectPgTest(adminUrl)
   try {
@@ -504,10 +510,7 @@ async function dropWhere(adminUrl: string, keep: (name: string) => boolean): Pro
  * Older harnesses have no ledger: keep their templates and refuse admission while
  * any of their databases may still be in use, rather than deleting another lane's work.
  */
-async function sweepStale(
-  adminUrl: string,
-  currentTemplate: string,
-): Promise<RunReservation[]> {
+async function sweepStale(adminUrl: string, currentTemplate: string): Promise<RunReservation[]> {
   const reservations = readReservations()
   const admin = connectPgTest(adminUrl)
   try {
@@ -515,13 +518,17 @@ async function sweepStale(
       "SELECT datname FROM pg_database WHERE starts_with(datname, 't_') OR starts_with(datname, 'podium_tpl_')",
     )
     const busy = new Set(
-      (await admin.unsafe<{ datname: string }>('SELECT DISTINCT datname FROM pg_stat_activity'))
-        .map(({ datname }) => datname),
+      (
+        await admin.unsafe<{ datname: string }>('SELECT DISTINCT datname FROM pg_stat_activity')
+      ).map(({ datname }) => datname),
     )
     const live = reservations.filter(
       (row) =>
         processIsAlive(row.pid) ||
-        [...busy].some((name) => name?.startsWith(pgRunPrefix(row.runId))),
+        [...busy].some((name) => name?.startsWith(pgRunPrefix(row.runId))) ||
+        databases.some(({ datname }) =>
+          datname.startsWith(pgRunPrefix(row.runId)) && databaseWorkerIsAlive(datname),
+        ),
     )
     let swept = 0
     let untracked = false
@@ -541,12 +548,11 @@ async function sweepStale(
       if (!datname.startsWith('t_')) continue
       const owner = reservations.find((row) => datname.startsWith(pgRunPrefix(row.runId)))
       if (owner && live.includes(owner)) continue
-      // The old harness encoded its worker's pid in ordinary clones and Bun clones.
-      const pid = /^t_[0-9a-z]+_[0-9a-f]{6}_(?:[0-9]+_|bun_)([0-9]+)(?:_[0-9]+)?$/.exec(datname)?.[1]
       const started = runStartedAt(datname)
-      const mayBeLive = owner === undefined && (
-        pid ? processIsAlive(Number(pid)) : started === undefined || Date.now() - started < STALE_RUN_MS
-      )
+      const mayBeLive =
+        owner === undefined &&
+        (databaseWorkerIsAlive(datname) ??
+          (started === undefined || Date.now() - started < STALE_RUN_MS))
       if (busy.has(datname) || mayBeLive || !(await drop(datname))) {
         if (owner) {
           if (!live.includes(owner)) live.push(owner)
@@ -599,7 +605,8 @@ export async function preparePgTestServer(
     throw new Error(`postgres test harness: invalid worker count ${workers}`)
   }
   const runId = newRunId()
-  const dropRun = (adminUrl: string) => dropWhere(adminUrl, (name) => !name.startsWith(pgRunPrefix(runId)))
+  const dropRun = (adminUrl: string) =>
+    dropWhere(adminUrl, (name) => !name.startsWith(pgRunPrefix(runId)))
   const configured = env[PG_TEST_URL_ENV]
   if (configured) {
     await waitUntilReady(configured)
@@ -607,7 +614,9 @@ export async function preparePgTestServer(
       adminUrl: configured,
       template: await ensureTemplate(configured, source),
       runId,
-      async drop() { await dropRun(configured) },
+      async drop() {
+        await dropRun(configured)
+      },
     }
   }
   const port = testPort(env)
@@ -616,7 +625,10 @@ export async function preparePgTestServer(
     await ensureContainer(port)
     await waitUntilReady(adminUrl)
     const reservations = await sweepStale(adminUrl, templateName(source.digest))
-    const reservedMib = reservations.reduce((sum, row) => sum + row.workers * PG_TEST_TMPFS_MIB_PER_WORKER, 0)
+    const reservedMib = reservations.reduce(
+      (sum, row) => sum + row.workers * PG_TEST_TMPFS_MIB_PER_WORKER,
+      0,
+    )
     const checkSpace = async () => {
       const problem = tmpfsWorkerProblem(workers, await tmpfsFreeMib(), reservedMib)
       if (problem !== undefined) throw new Error(problem)
@@ -628,7 +640,9 @@ export async function preparePgTestServer(
     await checkSpace()
     writeReservations([...reservations, { runId, pid: process.pid, template, workers }])
     return {
-      adminUrl, template, runId,
+      adminUrl,
+      template,
+      runId,
       async drop() {
         await withHostLock(async () => {
           // Keep the reservation until cleanup succeeds, including setup failures.
