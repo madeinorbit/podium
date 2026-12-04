@@ -1,4 +1,4 @@
-import { asThreadId, asWorkspaceId, firstAdminMemberId } from '@podium/model'
+import { asThreadId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
@@ -167,14 +167,14 @@ describe('waiting mail after a move', () => {
         },
       },
     } as unknown as RegistryModules
-    const run = async (attempt: number, activeModules: RegistryModules = modules) =>
+    const run = async (attempt: number) =>
       await kind.run({
         kind: kind.kind,
         key: '',
         workspaceId: store.workspaceId,
         store,
         database: store.database,
-        modules: activeModules,
+        modules,
         payload: {
           recordKind: 'session',
           recordId: MAIL_MOVE_SESSION,
@@ -193,16 +193,6 @@ describe('waiting mail after a move', () => {
     expect(await run(2)).toEqual({ again: { delayMs: 1_000 } })
     expect(await run(100)).toEqual({ again: { delayMs: 1_000 } })
     expect(sweeps).toBe(0)
-    const enrollments = vi.spyOn(store.machines, 'listMachines')
-    expect(
-      await run(1, {
-        ...modules,
-        workspaceId: asWorkspaceId('mail-move-other-workspace'),
-        machines: { onlineMachineIds: () => [store.hostMachine!.id] },
-      } as unknown as RegistryModules),
-    ).toEqual({ again: { delayMs: 1_000 } })
-    expect(sweeps).toBe(0)
-    expect(enrollments).not.toHaveBeenCalled()
     const empty = await openTestStore(':memory:', null)
     stores.push(empty)
     expect(await empty.machines.listMachines()).toEqual([])

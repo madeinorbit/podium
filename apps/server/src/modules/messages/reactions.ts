@@ -26,9 +26,7 @@ export const messagesRecheckAfterMove = defineReaction({
   run: async (ctx) => {
     if (!ctx.store) throw new Error(`${ctx.kind} requires a workspace`)
     const modules = ctx.modules
-    // The lane scans every workspace; a process's modules serve only their own.
-    if (!modules || modules.workspaceId !== ctx.store.workspaceId)
-      return { again: { delayMs: 1_000 } }
+    if (!modules) return { again: { delayMs: 1_000 } }
     // Until the Machine service lease (POD-7344), a machine-link-capable process may have no
     // links for this workspace. Keep the saved sweep for a process that can hand the mail on.
     // There is no persisted online fact; an enrolled, non-revoked machine may be elsewhere.
