@@ -224,6 +224,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261203174726_session-activity-report", sql: "ALTER TABLE `sessions` ADD `last_human_input_at` text;--> statement-breakpoint\nALTER TABLE `sessions` ADD `active` integer DEFAULT 0 NOT NULL;--> statement-breakpoint\nALTER TABLE `sessions` ADD `busy` integer DEFAULT 0 NOT NULL;" },
   { name: "20261203200532_machine-commands-partition-kind", sql: "CREATE INDEX `idx_machine_commands_partition_kind` ON `machine_commands` (`workspace_id`,`partition_key`,`kind`,`created_at`);" },
   { name: "20261203213324_sync-capture-changed-columns", sql: "ALTER TABLE `sync_capture` ADD `changed` text;" },
+  { name: "20261204004821_message-context", sql: "ALTER TABLE `messages` ADD `context` text;--> statement-breakpoint\nALTER TABLE `messages` ADD `context_at` text;--> statement-breakpoint\nALTER TABLE `messages` ADD `focus_json` text;" },
 ]
 
 /**
