@@ -7496,6 +7496,20 @@ const durableSendsWith = (daemon: ControlMessage[], needle: string): DurableSend
     (message): message is DurableSendRequest =>
       message.type === 'runtimeDurableSendRequest' && message.text.includes(needle),
   )
+/**
+ * One durable row handed on: exactly one fresh write, and anything after it the
+ * same row as a recovery. The queue insert changes the session record, and the
+ * refresh of that record re-arms the drain (POD-7852). This fake daemon never
+ * answers a forward, so that re-arm hands the row on again as a recovery, which
+ * a real daemon answers by row id without typing it twice.
+ */
+const handedOnOnce = (sends: DurableSendRequest[], sessionId: SessionId): void => {
+  const fresh = sends.filter((request) => !request.deliveryRecovery)
+  expect(fresh).toHaveLength(1)
+  for (const request of sends) {
+    expect(request).toMatchObject({ sessionId, rowId: fresh[0]!.rowId })
+  }
+}
 const ptyInputsWith = (daemon: ControlMessage[], needle: string) =>
   daemon.filter(
     (message) =>
@@ -8242,7 +8256,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       // never reaches the daemon.
       expect(durableSendsWith(daemon, 'from a session that is gone')).toEqual([])
       // And the pass lived: the row behind it was handed on.
-      expect(durableSendsWith(daemon, 'the row behind it')).toHaveLength(1)
+      handedOnOnce(durableSendsWith(daemon, 'the row behind it'), sessionId)
       expect(ptyInputsWith(daemon, 'the row behind it')).toEqual([])
     } finally {
       await registry.dispose()
@@ -8330,10 +8344,7 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       })
       await vi.advanceTimersByTimeAsync(20_000)
 
-      expect(durableSendsWith(daemon, 'reply from the child worker')).toHaveLength(1)
-      expect(durableSendsWith(daemon, 'reply from the child worker')[0]?.sessionId).toBe(
-        coordinator,
-      )
+      handedOnOnce(durableSendsWith(daemon, 'reply from the child worker'), coordinator)
       expect(ptyInputsWith(daemon, 'reply from the child worker')).toEqual([])
     } finally {
       await registry.dispose()
