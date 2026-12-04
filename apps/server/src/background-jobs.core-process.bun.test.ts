@@ -880,6 +880,35 @@ test.each([
 }, 180_000)
 
 /** A real daemon report enters whichever serving process owns the machine socket. */
+async function openAttentionDevice(route: CoreTestRoute) {
+  // Presence is on the request socket. Saved data has its separate Sync socket.
+  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const frames: ServerMessage[] = []
+  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
+  await once(socket, 'open')
+  socket.send(
+    JSON.stringify({
+      type: 'hello',
+      clientId: '',
+      viewport: { cols: 80, rows: 24, dpr: 1 },
+      caps: [CAP_SYNC_HTTP_V1],
+      wireVersion: CLIENT_WIRE_VERSION,
+    }),
+  )
+  await until('the attention client welcome', () =>
+    frames.some((frame) => frame.type === 'welcome'),
+  )
+  return {
+    socket,
+    async close() {
+      if (socket.readyState === WebSocket.CLOSED) return
+      const closed = once(socket, 'close')
+      socket.close()
+      await closed
+    },
+  }
+}
+
 async function attentionSession(cluster: Cluster, via: number) {
   const daemon = await cluster.enrollDaemon(via)
   const sessionId = `attention-${randomUUID()}`
@@ -994,7 +1023,7 @@ test.each([
 
     // The device is connected to the OTHER serving process, never the state ingress.
     const other = 1 - via
-    const device = await openDevice(cluster.route(other))
+    const device = await openAttentionDevice(cluster.route(other))
     device.socket.send(JSON.stringify({ type: 'presence', visible: true }))
     await until(
       'the other edge stored visible',
@@ -1004,7 +1033,7 @@ test.each([
     await finished()
     await expectCount(1)
 
-    const alsoVisible = await openDevice(cluster.route(via))
+    const alsoVisible = await openAttentionDevice(cluster.route(via))
     alsoVisible.socket.send(JSON.stringify({ type: 'presence', visible: true }))
     // Wait for this socket's write, not just for the already visible member row.
     alsoVisible.socket.send(JSON.stringify({ type: 'ping' }))
