@@ -1995,37 +1995,6 @@ export const messageReads = pgTable(
   ],
 )
 
-export const messageWakeCooldowns = pgTable(
-  'message_wake_cooldowns',
-  {
-    key: textC('key').notNull().$type<SqliteRow<'messageWakeCooldowns'>['key']>(),
-    attemptedAt: isoTimestamp('attempted_at')
-      .notNull()
-      .$type<SqliteRow<'messageWakeCooldowns'>['attemptedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'messageWakeCooldowns'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'message_wake_cooldowns_pk', columns: [table.workspaceId, table.key] }),
-  ],
-)
-
-export const sessionMessageHops = pgTable(
-  'session_message_hops',
-  {
-    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionMessageHops'>['sessionId']>(),
-    hop: int8('hop').notNull().$type<SqliteRow<'sessionMessageHops'>['hop']>(),
-    setAt: isoTimestamp('set_at').notNull().$type<SqliteRow<'sessionMessageHops'>['setAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'sessionMessageHops'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'session_message_hops_pk', columns: [table.workspaceId, table.sessionId] }),
-  ],
-)
-
 export const messageSpawnBudgets = pgTable(
   'message_spawn_budgets',
   {
@@ -2041,6 +2010,22 @@ export const messageSpawnBudgets = pgTable(
       name: 'message_spawn_budgets_pk',
       columns: [table.workspaceId, table.issueKey, table.day],
     }),
+  ],
+)
+
+export const messageWakeCooldowns = pgTable(
+  'message_wake_cooldowns',
+  {
+    key: textC('key').notNull().$type<SqliteRow<'messageWakeCooldowns'>['key']>(),
+    attemptedAt: isoTimestamp('attempted_at')
+      .notNull()
+      .$type<SqliteRow<'messageWakeCooldowns'>['attemptedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'messageWakeCooldowns'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'message_wake_cooldowns_pk', columns: [table.workspaceId, table.key] }),
   ],
 )
 
@@ -2851,6 +2836,21 @@ export const sessionDrafts = pgTable(
   },
   (table) => [
     primaryKey({ name: 'session_drafts_pk', columns: [table.workspaceId, table.sessionId] }),
+  ],
+)
+
+export const sessionMessageHops = pgTable(
+  'session_message_hops',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionMessageHops'>['sessionId']>(),
+    hop: int8('hop').notNull().$type<SqliteRow<'sessionMessageHops'>['hop']>(),
+    setAt: isoTimestamp('set_at').notNull().$type<SqliteRow<'sessionMessageHops'>['setAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionMessageHops'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_message_hops_pk', columns: [table.workspaceId, table.sessionId] }),
   ],
 )
 
@@ -4289,6 +4289,97 @@ export const telegramChatBindings = pgTable(
   },
   (table) => [
     primaryKey({ name: 'telegram_chat_bindings_pk', columns: [table.workspaceId, table.chatId] }),
+  ],
+)
+
+export const telegramInbox = pgTable(
+  'telegram_inbox',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'telegramInbox'>['workspaceId']>(),
+    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramInbox'>['botId']>(),
+    updateId: int8('update_id').notNull().$type<SqliteRow<'telegramInbox'>['updateId']>(),
+    chatId: textC('chat_id').notNull().$type<SqliteRow<'telegramInbox'>['chatId']>(),
+    updateJson: jsonText('update_json').notNull().$type<SqliteRow<'telegramInbox'>['updateJson']>(),
+    receivedAt: isoTimestamp('received_at')
+      .notNull()
+      .$type<SqliteRow<'telegramInbox'>['receivedAt']>(),
+    handledAt: isoTimestamp('handled_at').$type<SqliteRow<'telegramInbox'>['handledAt']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'telegram_inbox_pk',
+      columns: [table.workspaceId, table.botId, table.updateId],
+    }),
+    index('idx_telegram_inbox_chat').on(
+      table.workspaceId,
+      table.botId,
+      table.chatId,
+      table.handledAt,
+      table.updateId,
+    ),
+    index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
+  ],
+)
+
+export const telegramPollState = pgTable(
+  'telegram_poll_state',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'telegramPollState'>['workspaceId']>(),
+    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramPollState'>['botId']>(),
+    nextOffset: int8('next_offset')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'telegramPollState'>['nextOffset']>(),
+  },
+  (table) => [primaryKey({ name: 'telegram_poll_state_pk', columns: [table.workspaceId] })],
+)
+
+export const telegramReplies = pgTable(
+  'telegram_replies',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'telegramReplies'>['workspaceId']>(),
+    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramReplies'>['botId']>(),
+    updateId: int8('update_id').notNull().$type<SqliteRow<'telegramReplies'>['updateId']>(),
+    ordinal: int8('ordinal').notNull().$type<SqliteRow<'telegramReplies'>['ordinal']>(),
+    method: textC('method').notNull().$type<SqliteRow<'telegramReplies'>['method']>(),
+    bodyJson: jsonText('body_json').notNull().$type<SqliteRow<'telegramReplies'>['bodyJson']>(),
+    state: textC('state')
+      .notNull()
+      .default(sql`'pending'`)
+      .$type<SqliteRow<'telegramReplies'>['state']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'telegram_replies_pk',
+      columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
+    }),
+  ],
+)
+
+export const telegramSetups = pgTable(
+  'telegram_setups',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'telegramSetups'>['workspaceId']>(),
+    setupId: textC('setup_id').notNull().$type<SqliteRow<'telegramSetups'>['setupId']>(),
+    botId: textC('bot_id').notNull().$type<SqliteRow<'telegramSetups'>['botId']>(),
+    userId: textC('user_id').notNull().$type<SqliteRow<'telegramSetups'>['userId']>(),
+    code: textC('code').notNull().$type<SqliteRow<'telegramSetups'>['code']>(),
+    createdAt: isoTimestamp('created_at')
+      .notNull()
+      .$type<SqliteRow<'telegramSetups'>['createdAt']>(),
+    expiresAt: isoTimestamp('expires_at')
+      .notNull()
+      .$type<SqliteRow<'telegramSetups'>['expiresAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'telegram_setups_pk', columns: [table.workspaceId, table.setupId] }),
+    index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
   ],
 )
 

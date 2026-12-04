@@ -1946,6 +1946,46 @@ CREATE TABLE "telegram_chat_bindings" (
 	CONSTRAINT "telegram_chat_bindings_pk" PRIMARY KEY("workspace_id","chat_id")
 );
 --> statement-breakpoint
+CREATE TABLE "telegram_inbox" (
+	"workspace_id" text COLLATE "C",
+	"bot_id" text COLLATE "C",
+	"update_id" bigint,
+	"chat_id" text COLLATE "C" NOT NULL,
+	"update_json" json NOT NULL,
+	"received_at" timestamp(3) with time zone NOT NULL,
+	"handled_at" timestamp(3) with time zone,
+	CONSTRAINT "telegram_inbox_pk" PRIMARY KEY("workspace_id","bot_id","update_id")
+);
+--> statement-breakpoint
+CREATE TABLE "telegram_poll_state" (
+	"workspace_id" text COLLATE "C",
+	"bot_id" text COLLATE "C" NOT NULL,
+	"next_offset" bigint DEFAULT 0 NOT NULL,
+	CONSTRAINT "telegram_poll_state_pk" PRIMARY KEY("workspace_id")
+);
+--> statement-breakpoint
+CREATE TABLE "telegram_replies" (
+	"workspace_id" text COLLATE "C",
+	"bot_id" text COLLATE "C",
+	"update_id" bigint,
+	"ordinal" bigint,
+	"method" text COLLATE "C" NOT NULL,
+	"body_json" json NOT NULL,
+	"state" text COLLATE "C" DEFAULT 'pending' NOT NULL,
+	CONSTRAINT "telegram_replies_pk" PRIMARY KEY("workspace_id","bot_id","update_id","ordinal")
+);
+--> statement-breakpoint
+CREATE TABLE "telegram_setups" (
+	"workspace_id" text COLLATE "C",
+	"setup_id" text COLLATE "C",
+	"bot_id" text COLLATE "C" NOT NULL,
+	"user_id" text COLLATE "C" NOT NULL,
+	"code" text COLLATE "C" NOT NULL,
+	"created_at" timestamp(3) with time zone NOT NULL,
+	"expires_at" timestamp(3) with time zone NOT NULL,
+	CONSTRAINT "telegram_setups_pk" PRIMARY KEY("workspace_id","setup_id")
+);
+--> statement-breakpoint
 CREATE TABLE "transcript_costs" (
 	"machine_id" text COLLATE "C",
 	"native_id" text COLLATE "C",
@@ -2377,6 +2417,9 @@ CREATE INDEX "idx_superagent_messages_thread" ON "superagent_messages" ("workspa
 CREATE INDEX "idx_superagent_queued_thread_order" ON "superagent_queued_inputs" ("workspace_id","thread_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_superagent_threads_owner" ON "superagent_threads" ("workspace_id","owner_user_id","archived","updated_at");--> statement-breakpoint
 CREATE INDEX "idx_superagent_threads_running" ON "superagent_threads" ("workspace_id","turn_running");--> statement-breakpoint
+CREATE INDEX "idx_telegram_inbox_chat" ON "telegram_inbox" ("workspace_id","bot_id","chat_id","handled_at","update_id");--> statement-breakpoint
+CREATE INDEX "idx_telegram_inbox_pairing" ON "telegram_inbox" ("workspace_id","bot_id","received_at");--> statement-breakpoint
+CREATE INDEX "idx_telegram_setups_user" ON "telegram_setups" ("workspace_id","user_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_costs_issue" ON "transcript_costs" ("workspace_id","issue_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_costs_session" ON "transcript_costs" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_text_segment" ON "transcript_text" ("workspace_id","machine_id","native_id","id");--> statement-breakpoint
