@@ -8,11 +8,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'owned by POD-7917: message delivery retry backstop.',
   },
   {
-    file: 'relay.ts',
-    name: 'SessionRegistry.constructor:this.queuedInputSweep',
-    reason: 'owned by POD-7916: queued-input delivery.',
-  },
-  {
     file: 'auto-continue.ts',
     name: 'AutoContinueController.tick:loop.timer',
     reason: 'owned by POD-7676: session continuation moves to its machine.',

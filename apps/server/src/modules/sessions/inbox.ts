@@ -96,18 +96,6 @@ export interface InterruptCommandRequest {
 
 const log = createLogger('server:session-inbox')
 
-/**
- * Cadence of the queued-input sweep — see {@link SessionInbox.sweepQueuedInputs}
- * (POD-1703).
- *
- * A minute, against the ledger sweep's five: this one re-arms rows a person is
- * waiting on, and a pass over a session with nothing pending (or one already
- * draining) is a map lookup and a return. Not shorter, because a row the drain
- * genuinely cannot deliver yet — a session mid-wake, a CLI still rehydrating —
- * is better left to finish its current pass than re-entered every few seconds.
- */
-export const QUEUED_INPUT_SWEEP_MS = 60_000
-
 /** Stable queue key for the prompt supplied in the session creation request. */
 const INITIAL_PROMPT_QUEUE_ID_PREFIX = 'session-initial-prompt:'
 
@@ -352,11 +340,6 @@ export interface InboxQueuePort {
   requestRetract(id: string, at: number): Promise<void>
   /** The daemon answered the retract "too late": the row goes on as it was. */
   clearRetract(id: string): Promise<void>
-  /** Every session holding at least one pending row — the work list for
-   *  {@link SessionInbox.sweepQueuedInputs} (POD-1703). Optional so the many
-   *  fixtures that satisfy this port with enqueue/list/delete alone stay valid;
-   *  without it the sweep is a no-op rather than a crash. */
-  sessionsWithPending?(): Promise<SessionId[]>
 }
 
 export type InboxEnqueueRow = Parameters<InboxQueuePort['enqueue']>[0]
@@ -724,8 +707,6 @@ export function archivedSessionSendReason(session: Pick<Session, 'archived'>): s
 
 export class SessionInbox {
   private readonly activeDrains = new Set<SessionId>()
-  /** True while a queued-input sweep is running — see {@link sweepQueuedInputs}. */
-  private sweepingQueuedInputs = false
   /** Generation fence for binds racing a shell drain. */
   private readonly drainGenerations = new Map<SessionId, number>()
   /** Set by {@link dispose}; read at every drain re-entry point. */
@@ -1429,44 +1410,6 @@ export class SessionInbox {
   }
 
   /**
-   * Re-arm delivery for every session still holding a queued row (POD-1703).
-   *
-   * THE MISSING HALF OF THE RETRY STORY. The message ledger has had a slow sweep
-   * since #237, but the PTY queue — the table the bytes actually wait in — had
-   * none, and `drain` was re-armed from only three places: the enqueue itself, a
-   * daemon bind, and a machine reattach. None is a timer, so any pass that ended
-   * without settling the row left it for a daemon reconnect that a healthy
-   * long-lived session never performs. Every stuck row observed live had
-   * `attempts = 0` on a parked session — queued, never typed once, the oldest 33
-   * days old.
-   *
-   * Deliberately just a re-arm, not a delivery path of its own: `drain` is
-   * single-flight, checks liveness and readiness, and carries the row's own
-   * attempt budget, so a pass that still cannot deliver costs one no-op. That is
-   * what makes it safe to run over every pending session on a fixed interval.
-   */
-  async sweepQueuedInputs(): Promise<void> {
-    // SINGLE-FLIGHT ON THE SWEEP, over the per-session one the fan-out already
-    // has (POD-3258). `drain` is fenced by `activeDrains`, so an overlapping
-    // sweep could never double-deliver a row even without this. What it fences
-    // is the enumeration itself: `sessionsWithPending` is a store read, and once
-    // it awaits, a second tick lands on the same durable queue and walks it
-    // again to reach a fan-out that will refuse every entry. Skipped, not
-    // queued — the sweep is a backstop whose subject is durable, so the next
-    // tick sees whatever is still pending.
-    if (this.sweepingQueuedInputs) return
-    this.sweepingQueuedInputs = true
-    try {
-      const enumeration: Promise<SessionId[]> | undefined = this.deps.queue.sessionsWithPending?.()
-      const pending = await enumeration
-      if (!pending) return
-      for (const sessionId of pending) await this.drain(sessionId)
-    } finally {
-      this.sweepingQueuedInputs = false
-    }
-  }
-
-  /**
    * Deliver this session's queued rows, oldest first, through the runtime
    * contract (POD-4427).
    *
@@ -1481,7 +1424,7 @@ export class SessionInbox {
     SessionId,
     { session: Session; machineId: string; ids: Set<string> }
   >()
-  private readonly forwarding = new Map<SessionId, Promise<void>>()
+  private readonly forwarding = new Map<SessionId, Promise<boolean>>()
 
   /** A drain or a contract forward is running for this session (POD-6160 D2f:
    *  it stays resident until they settle). */
@@ -1489,8 +1432,14 @@ export class SessionInbox {
     return this.activeDrains.has(sessionId) || this.forwarding.has(sessionId)
   }
 
-  /** Admission only: no readiness, confirmation, retry clocks or delivery polling. */
-  private async forwardContractRows(session: Session, justBound: boolean): Promise<void> {
+  /**
+   * Admission only: no readiness, confirmation, retry clocks or delivery polling.
+   *
+   * Answers false when the pass ended EARLY: it stopped while a row it had read still waits for
+   * something other than the daemon's report (design POD-7834 D10). A pass over an empty queue
+   * answers true without a read beyond its one list.
+   */
+  private async forwardContractRows(session: Session, justBound: boolean): Promise<boolean> {
     const sessionId = session.sessionId
     if (justBound) {
       this.forwardedRows.delete(sessionId)
@@ -1499,9 +1448,9 @@ export class SessionInbox {
     const pending = this.forwarding.get(sessionId)
     if (pending) {
       await pending
-      return this.forwardContractRows(session, false)
+      return await this.forwardContractRows(session, false)
     }
-    const run = async () => {
+    const run = async (): Promise<boolean> => {
       let forwarded = this.forwardedRows.get(sessionId)
       if (
         !forwarded ||
@@ -1532,37 +1481,37 @@ export class SessionInbox {
         !archivedSessionSendReason(session)
       const rows = await this.deps.queue.list(sessionId)
       for (const row of rows) {
-        if (!current()) return
+        if (!current()) return false
         // A RETRACT STILL WAITING FOR THIS MACHINE goes instead of the row
         // (POD-4776), however long ago it was asked and whatever this binding
         // already forwarded: only the daemon's answer settles it.
         if (row.retractRequestedAt != null) {
           const retracted = await this.sendRetract(session, row)
-          if (retracted === 'waiting') return
+          if (retracted === 'waiting') return false
           continue
         }
         if (binding.ids.has(row.id)) continue
-        if (!this.deps.contractDeliver || !this.deps.queue.reserveDelivery) return
-        if (this.deps.inputHeld?.(session)) return
+        if (!this.deps.contractDeliver || !this.deps.queue.reserveDelivery) return false
+        if (this.deps.inputHeld?.(session)) return false
         const allowed = await this.deps.authorization.authorizeAtDrain({
           sessionId,
           principal: row.principal,
           sourceMessageId: row.sourceMessageId,
           queuedAt: row.queuedAt,
         })
-        if (!current()) return
+        if (!current()) return false
         // A cancel can race asynchronous admission. The durable row remains the authority.
         if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id)) continue
-        if (!current()) return
+        if (!current()) return false
         if (!allowed.ok) {
           // Revocation cannot erase an existing owner's work or acceptance proof.
           if (row.deliveryOwner === 'daemon') {
-            if (!this.deps.contractCancel) return
+            if (!this.deps.contractCancel) return false
             const cancelled = await this.deps.contractCancel(sessionId, row.id)
-            if (!current() || !('ok' in cancelled && cancelled.ok)) return
+            if (!current() || !('ok' in cancelled && cancelled.ok)) return false
             if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id))
               continue
-            if (!current()) return
+            if (!current()) return false
           }
           await this.deps.authorization.rejected({
             queueId: row.id,
@@ -1583,28 +1532,28 @@ export class SessionInbox {
           row.attachments?.filter(isStaged)
         if (row.attachments?.some((attachment) => !isStaged(attachment))) {
           const staged = await this.stageRowAttachments(sessionId, row.attachments)
-          if (!current()) return
+          if (!current()) return false
           if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id))
             continue
-          if (!current()) return
+          if (!current()) return false
           if ('retry' in staged) {
             log.warn('chat upload staging failed; the row stays queued', {
               sessionId,
               rowId: row.id,
               reason: staged.retry,
             })
-            return
+            return false
           }
           if ('fail' in staged) {
             // The same end as a refused sender: what an earlier forward handed
             // the daemon is withdrawn first, then the row fails visibly.
             if (row.deliveryOwner === 'daemon') {
-              if (!this.deps.contractCancel) return
+              if (!this.deps.contractCancel) return false
               const cancelled = await this.deps.contractCancel(sessionId, row.id)
-              if (!current() || !('ok' in cancelled && cancelled.ok)) return
+              if (!current() || !('ok' in cancelled && cancelled.ok)) return false
               if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id))
                 continue
-              if (!current()) return
+              if (!current()) return false
             }
             await this.deps.authorization.rejected({
               queueId: row.id,
@@ -1631,15 +1580,15 @@ export class SessionInbox {
           row.sourceMessageId !== null &&
           (await this.deps.authorization.held?.({ sourceMessageId: row.sourceMessageId })) ===
             'durable'
-        if (!current()) return
+        if (!current()) return false
         // The durable reservation precedes every possible external write. On a
         // replacement owner it means confirm-or-fail, never replay the prompt.
         const reservedHere = row.deliveryOwner !== 'daemon'
         const attemptsBeforeReservation = row.attempts
         if (reservedHere) await this.deps.queue.reserveDelivery(row.id)
-        if (!current()) return
+        if (!current()) return false
         if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id)) continue
-        if (!current()) return
+        if (!current()) return false
         binding.ids.add(row.id)
         try {
           // Await custody in FIFO order. A queued receipt is NOT acceptance;
@@ -1656,7 +1605,7 @@ export class SessionInbox {
             delivery: row.delivery,
             ...(attachments?.length ? { attachments } : {}),
           })
-          if (!current()) return
+          if (!current()) return false
           if (receipt.outcome !== 'queued' && receipt.outcome !== 'accepted') {
             binding.ids.delete(row.id)
             if (receipt.outcome === 'refused') {
@@ -1665,9 +1614,9 @@ export class SessionInbox {
               if (reservedHere && REFUSALS_PROVING_NO_WRITE.has(receipt.refusal.reason)) {
                 await this.deps.queue.releaseDelivery?.(row.id, attemptsBeforeReservation)
               }
-              // The row stays queued and the next bind or sweep forwards it
-              // again; nothing about it is uncertain, so nothing is reported
-              // beyond the log (POD-4775).
+              // The row stays queued and the next bind, session change or
+              // queued input retry forwards it again; nothing about it is
+              // uncertain, so nothing is reported beyond the log (POD-4775).
               log.warn('contract queue forward refused; the row stays queued', {
                 sessionId,
                 rowId: row.id,
@@ -1678,8 +1627,8 @@ export class SessionInbox {
               // had (accepted, typed, typing or dispatched with a prior
               // attempt). A slow answer says nothing about that custody, so it
               // must never undo the known delivery: the row stays queued for
-              // the next bind/sweep and only the daemon's fenced delivery
-              // outcome settles it.
+              // the next bind or queued input retry, and only the daemon's
+              // fenced delivery outcome settles it.
               log.warn('contract queue recovery forward unanswered; the row stays queued', {
                 sessionId,
                 rowId: row.id,
@@ -1691,14 +1640,15 @@ export class SessionInbox {
                 "the agent's machine did not answer the forward in time",
               )
             }
-            return
+            return false
           }
         } catch (error) {
-          if (!current()) return
+          if (!current()) return false
           binding.ids.delete(row.id)
           log.warn('contract queue forwarding failed', { sessionId, err: error })
           // POD-5296: same as above — a failed recovery forward keeps the
-          // known delivery and stays queued for the next bind/sweep.
+          // known delivery and stays queued for the next bind or queued
+          // input retry.
           if (!recovery) {
             await this.reportContractUnconfirmed(
               sessionId,
@@ -1706,15 +1656,16 @@ export class SessionInbox {
               "the agent's machine did not answer the forward",
             )
           }
-          return
+          return false
         }
       }
       if (current()) this.deps.broadcast()
+      return true
     }
     const operation = run()
     this.forwarding.set(sessionId, operation)
     try {
-      await operation
+      return await operation
     } finally {
       if (this.forwarding.get(sessionId) === operation) this.forwarding.delete(sessionId)
     }
@@ -1757,7 +1708,7 @@ export class SessionInbox {
    *
    * Recovery forwards never reach here (POD-5296): re-asking an id the daemon
    * already had cannot undo the known delivery, so a slow answer to one keeps
-   * the row queued for the next bind/sweep instead.
+   * the row queued for the next bind or queued input retry instead.
    *
    * The frame went toward the machine, so the text may still be typed; the row
    * stays queued, the next forward carries it as a recovery the daemon answers
@@ -2041,23 +1992,40 @@ export class SessionInbox {
     })
   }
 
-  async drain(sessionId: SessionId, opts?: { justBound?: boolean }): Promise<void> {
+  async drain(
+    sessionId: SessionId,
+    opts?: {
+      justBound?: boolean
+      /**
+       * Called when the pass ended EARLY on a running session (`starting` or `live`): a row it
+       * read still waits for something other than the daemon's report, and nothing about the
+       * session may change to start the pass again. The local refresh schedules the queued
+       * input retry here (POD-7916, design POD-7834 D10). Never called for an empty queue.
+       */
+      onEarlyEnd?: () => Promise<void>
+    },
+  ): Promise<void> {
     const session = this.deps.getSession(sessionId)
     if (!session || this.disposed) return
+    const ended = async (complete: boolean): Promise<void> => {
+      if (complete || !opts?.onEarlyEnd || this.disposed) return
+      const now = this.deps.getSession(sessionId)
+      if (now?.status === 'starting' || now?.status === 'live') await opts.onEarlyEnd()
+    }
     // Agents always forward (POD-4427): the driver contract is the only
     // delivery. Plain-terminal shells (POD-4278) keep the raw transport below:
     // they have no driver, and chat-to-shell types into the PTY the operator
     // is watching.
     if (session.agentKind !== 'shell') {
-      const forwarding = this.forwardContractRows(session, opts?.justBound === true).catch(
-        (error) => {
+      const forwarding = this.forwardContractRows(session, opts?.justBound === true)
+        .then(ended)
+        .catch((error) => {
           log.warn('contract admission failed', { sessionId, err: error })
-        },
-      )
+        })
       holdOperation(forwarding)
       return
     }
-    await this.forwardShellRows(session)
+    await ended(await this.forwardShellRows(session))
   }
 
   /**
@@ -2071,9 +2039,10 @@ export class SessionInbox {
    * rows are sent once and settled, with no agent-activity gate or confirmation
    * poll. Single-flight per session so concurrent re-arms cannot double-send.
    */
-  private async forwardShellRows(session: Session): Promise<void> {
+  /** Answers false when the pass ended early with a row still queued (see `drain`). */
+  private async forwardShellRows(session: Session): Promise<boolean> {
     const sessionId = session.sessionId
-    if (this.activeDrains.has(sessionId)) return
+    if (this.activeDrains.has(sessionId)) return false
     const generation = (this.drainGenerations.get(sessionId) ?? 0) + 1
     this.drainGenerations.set(sessionId, generation)
     this.activeDrains.add(sessionId)
@@ -2083,17 +2052,19 @@ export class SessionInbox {
       this.activeDrains.has(sessionId) &&
       this.deps.getSession(sessionId) === session
     try {
+      // A pass that stops before its read, or for want of a bound PTY, is not an early end: a
+      // newer pass owns the session, or the PTY bind starts the pass again.
       for (;;) {
-        if (!isCurrent()) return
-        if (!this.deps.daemon.canSendInput(sessionId)) return
-        if (session.status !== 'live' && session.status !== 'starting') return
+        if (!isCurrent()) return true
+        if (!this.deps.daemon.canSendInput(sessionId)) return true
+        if (session.status !== 'live' && session.status !== 'starting') return true
         const blockedReason = archivedSessionSendReason(session)
         const rows = await this.deps.queue.list(sessionId)
         const head = rows[0]
-        if (!head) return
+        if (!head) return true
         if (blockedReason) {
           await this.reportShellBlocked(session, head, blockedReason)
-          return
+          return false
         }
         // A live menu holds the shell: bytes typed now would answer the wrong
         // question (#473). The row waits for the menu-cleared re-arm in
@@ -2104,10 +2075,10 @@ export class SessionInbox {
             head,
             'the agent is waiting for an answer before this input can be sent',
           )
-          return
+          return false
         }
         // Held for a withdrawn credential: the row stays queued (POD-7591).
-        if (this.deps.inputHeld?.(session)) return
+        if (this.deps.inputHeld?.(session)) return false
         // The security boundary is HERE, immediately before the daemon gateway.
         // Nothing accepted at enqueue is trusted now.
         const authorized = await this.deps.authorization.authorizeAtDrain({
@@ -2115,7 +2086,7 @@ export class SessionInbox {
           principal: head.principal,
           sourceMessageId: head.sourceMessageId,
         })
-        if (!isCurrent()) return
+        if (!isCurrent()) return false
         // A cancel can race asynchronous admission. The durable row remains the authority.
         if (!(await this.deps.queue.list(sessionId)).some((row) => row.id === head.id)) continue
         if (!authorized.ok) {
@@ -2128,7 +2099,7 @@ export class SessionInbox {
           })
           continue
         }
-        if (!this.deps.daemon.canSendInput(sessionId)) return
+        if (!this.deps.daemon.canSendInput(sessionId)) return true
         this.sendShellText(session, {
           sessionId,
           text: head.text,
@@ -2137,7 +2108,7 @@ export class SessionInbox {
           ...(head.sourceMessageId ? { sourceMessageId: head.sourceMessageId } : {}),
         })
         await this.settleDelivered(session, head)
-        if (!isCurrent()) return
+        if (!isCurrent()) return false
         this.deps.broadcast()
       }
     } finally {
@@ -2274,7 +2245,7 @@ export class SessionInbox {
     if (input.prev?.phase === 'needs_user' && input.next.phase !== 'needs_user') {
       // NOT awaited: this is a re-arm on a state edge, and a drain pass that
       // fails loses nothing — the row is durable and the next bind, reconnect,
-      // enqueue or sweep re-arms a fresh one (rule 57; see `dispose`).
+      // enqueue or queued input retry re-arms a fresh one (rule 57; see `dispose`).
       void this.drain(input.sessionId)
     }
     const ownerUserId = await this.deps.ownerOf(input.sessionId)

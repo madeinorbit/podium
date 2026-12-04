@@ -118,6 +118,7 @@ import { SessionNaming } from './naming'
 import { SessionObserverIdentity } from './observer-identity'
 import { sessionsWithOpenPark } from './park-command'
 import { SessionBroadcastCoordinator } from './publication/broadcast'
+import { enqueueWithRetry } from './queued-input-retry'
 import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
 import { SessionRepository } from './repository'
@@ -598,9 +599,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       snapshot: (sessionId, machineId) => bag.rpc.runtimeSnapshot(sessionId, machineId),
     }),
   })
+  // THE ROW AND ITS RETRY IN ONE TRANSACTION (POD-7916, design POD-7834 D10): every enqueue,
+  // the running session's and the parked one's with its wake (POD-7919), upserts the retry job.
   const enqueue: InboxQueuePort['enqueue'] = (row) => {
     const actor = inboxActorColumns(row.principal.attribution.actor)
-    return store.sync.enqueueMessage({
+    return enqueueWithRetry(store, {
       id: row.id,
       sessionId: row.sessionId,
       text: row.text,
@@ -642,12 +645,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       deleteUnreserved: (id) => store.sync.deleteUnreservedQueuedMessage(id),
       requestRetract: (id, at) => store.sync.requestQueuedRetract(id, at),
       clearRetract: (id) => store.sync.clearQueuedRetract(id),
-      // The per-session tally of the durable queue, read as a work list for
-      // the queue sweep (POD-1703).
-      sessionsWithPending: async () => {
-        const counts: Promise<Map<SessionId, number>> = store.sync.queuedMessageCounts()
-        return [...(await counts).keys()]
-      },
     },
     daemon: {
       canSendInput: (sessionId) => {

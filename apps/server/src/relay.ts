@@ -281,7 +281,7 @@ import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
 import { AccessStopHolds } from './modules/sessions/access-stop-holds'
-import { QUEUED_INPUT_SWEEP_MS, SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
+import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy } from './modules/sessions/launch-config'
 import { SessionLifecycle } from './modules/sessions/lifecycle'
@@ -292,6 +292,7 @@ import {
 import type { SessionLiveKind, SessionLiveTopics } from './modules/sessions/live-topics'
 import { registerParkHandOver } from './modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from './modules/sessions/projection-failure'
+import { QUEUED_INPUT_NUDGE, scheduleQueuedInputRetry } from './modules/sessions/queued-input-retry'
 import { SessionReadToolkit } from './modules/sessions/read-toolkit'
 import { readSessionRefs } from './modules/sessions/refs'
 import { registerSessionRunHandlers } from './modules/sessions/run-command'
@@ -894,12 +895,6 @@ export class SessionRegistry {
   private accessStopHolds: AccessStopHolds | undefined
   private readonly offMemoryRefreshes: (() => void)[] = []
   private readonly refreshTrustedNetworks: () => Promise<void>
-  /** The credential expiry sweep (credential management §7). */
-  /** Queued-INPUT sweep (POD-1703) — the PTY queue's own backstop. The sweep
-   *  above walks the message LEDGER; this one re-arms the drains that actually
-   *  move bytes, which had no timer at all. */
-  private readonly queuedInputSweep: ReturnType<typeof setInterval> | undefined
-  /** Unclaimed composer uploads past their day (POD-2148). */
   private readonly effectsRunner: EffectsRunner
   /** Machine commands (POD-7688): the hand-over, the reports and the sweep. */
   readonly machineCommands: MachineCommandService
@@ -3822,15 +3817,22 @@ export class SessionRegistry {
     //
     // ISSUE CHANGES GO IN ONE BATCH (POD-1597): per issue, the recompute walks the issue's
     // members, so they are handed over together, after the sessions of the same pass.
-    // When the feed lost track (`all`), the delivery and inbox sweeps run once: they
-    // re-check waiting messages and re-arm already queued inputs.
+    // When the feed lost track (`all`), the delivery sweep runs once and the queued input retry
+    // is due now (POD-7916): they re-check waiting messages and re-arm already queued inputs.
+    //
+    // A PASS THAT ENDED EARLY ON A RUNNING SESSION schedules the queued input retry a minute
+    // ahead (POD-7916, design POD-7834 D10): nothing about an idle session may change to start
+    // the pass again. One upsert, and only for a running session whose queue still holds a row;
+    // an empty queue costs nothing beyond the pass's own read.
+    const retryQueuedInputLater = async () => await scheduleQueuedInputRetry(this.store)
     this.offEligibilityRefresh = localRefreshOf(this.store).on(
       ['session', 'issueProjection'],
       async (change) => {
         if ('all' in change) {
           if (change.kind === 'session') {
+            log.info('the local refresh lost track of the change log; queued input retry due now')
             await messagesSvc.sweep()
-            await sessionsSvc.inbox.sweepQueuedInputs()
+            await scheduleQueuedInputRetry(this.store, 0)
           }
           return
         }
@@ -3847,7 +3849,7 @@ export class SessionRegistry {
           const session = found.get(id)
           await messagesSvc.onSessionEligibilityChanged(id, session)
           if (session?.machineId && machines.hasDaemon(session.machineId))
-            await sessionsSvc.inbox.drain(id)
+            await sessionsSvc.inbox.drain(id, { onEarlyEnd: retryQueuedInputLater })
         }
       },
     )
@@ -5884,20 +5886,6 @@ export class SessionRegistry {
           })
         }, DELIVERY_RETRY_BACKSTOP_MS)
     this.messageSweep?.unref?.()
-    // The credential expiry sweep (§7): a notice two weeks before, attention at expiry.
-
-    // The PTY queue's backstop (POD-1703). Faster than the ledger sweep because
-    // it is cheap — `drain` is single-flight and returns immediately on a
-    // session with an empty queue or one already draining — and because what it
-    // heals is a person waiting on a message that has already been accepted.
-    this.queuedInputSweep = backgroundDisabled
-      ? undefined
-      : setInterval(() => {
-          void sessionsSvc.inbox.sweepQueuedInputs().catch((err: unknown) => {
-            log.warn('queued input sweep failed', { err })
-          })
-        }, QUEUED_INPUT_SWEEP_MS)
-    this.queuedInputSweep?.unref?.()
     // Reads through the same fan-out `quota.summary` serves, so the sampler adds
     // no new path to the daemons — only a clock behind the one that exists.
     // A recorded window belongs to the reporting machine's custodian (POD-6300).
@@ -6047,6 +6035,17 @@ export class SessionRegistry {
     machineNudges.on(MACHINE_SETTINGS_NUDGE, (machineId) =>
       machineSettings.deliverCurrent(machineId),
     )
+    // QUEUED INPUT (POD-7916, design POD-7834 D10): the queued input job found a running session
+    // of this machine holding a row. One read of the machine's waiting sessions, then the
+    // forward pass of each, entered as every other entry point enters a session.
+    machineNudges.on(QUEUED_INPUT_NUDGE, async (machineId) => {
+      if (!machines.hasDaemon(machineId)) return
+      for (const sessionId of await this.store.queuedInput.sessionsWaitingOn(machineId)) {
+        await sessionsSvc.residency.withSession(sessionId, 'sessions.queuedInput', async (s) => {
+          if (s) await sessionsSvc.inbox.drain(sessionId)
+        })
+      }
+    })
     // A credential removed on a process with no link to the machine (the member access follow-up
     // on a background worker, POD-7880): its placements there are removed now.
     machineNudges.on(PLACEMENT_REMOVAL_NUDGE, (machineId) =>
@@ -6288,7 +6287,6 @@ export class SessionRegistry {
     for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()
-    clearInterval(this.queuedInputSweep)
     this.modules.messages.dispose()
     this.modules.machines.dispose()
     this.shipping.dispose()

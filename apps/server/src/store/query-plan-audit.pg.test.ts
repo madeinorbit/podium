@@ -196,6 +196,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix returns one entry whatever the upload backlog.',
   ],
   [
+    'apps/server/src/store/queued-input.ts:machinesWaiting',
+    "The queued input retry job's read (POD-7916): it walks queued_messages_session, the index of a transient queue that holds only undelivered text, and finds each row's session by primary key; the sort de-duplicates and orders the machines of those few rows, and LIMIT bounds what it returns. Under the forced settings the plan is clean; the sorts above are the planner's choice on an empty catalogue.",
+  ],
+  [
     'apps/server/src/store/jobs.ts:parkedByKind',
     'Walks the partial index idx_jobs_parked, which holds the parked job rows only: a diagnostics read of the jobs that stopped at their retry limit, never the live queue (POD-7291).',
   ],

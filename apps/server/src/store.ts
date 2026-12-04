@@ -167,6 +167,7 @@ import { ObservationCheckpointsRepository } from './store/observation-checkpoint
 import { ParkingFactsRepository } from './store/parking-facts'
 import { PendingUploadsRepository } from './store/pending-uploads'
 import { PersonMemoryRepository } from './store/person-memory'
+import { QueuedInputRepository } from './store/queued-input'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
@@ -1392,6 +1393,8 @@ export class SessionStore {
   readonly sessionToolTokens: SessionToolTokensRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
+  /** Where queued input waits on a running session: the queued input retry's reads (POD-7916). */
+  readonly queuedInput: QueuedInputRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
   readonly interactions: InteractionsRepository
   readonly workflows: WorkflowsRepository
@@ -1596,6 +1599,7 @@ export class SessionStore {
     this.parkingFacts = new ParkingFactsRepository(this.queries)
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
+    this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
     this.locks = new LocksRepository(this.queries)

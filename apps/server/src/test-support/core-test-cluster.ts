@@ -27,6 +27,7 @@ import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
 import type { CoreShippingOp } from './core-test-shipping'
+import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -181,6 +182,8 @@ export type CoreSessionRowOp =
 export type CoreSessionOp =
   /** Queue through the real inbox; optionally stop in its first post-commit callback. */
   | { op: 'queuedWake'; action: 'queue' | 'state'; holdAfterCommit?: boolean }
+  /** The queued input retry (POD-7916): see `core-test-queued-input.ts`. */
+  | { op: 'queuedInput'; input: CoreQueuedInputOp }
   /** Lock-mail atomicity and recovery through the production services (POD-7852). */
   | {
       op: 'lockMail'

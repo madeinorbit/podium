@@ -48,6 +48,7 @@ import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import { coreTestShipping } from './core-test-shipping'
+import { coreTestQueuedInput } from './core-test-queued-input'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -168,6 +169,7 @@ const attentionPush =
     : undefined
 const server = await startingServer
 const store = server.registry.sessionStore
+const queuedInput = coreTestQueuedInput(server.registry)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
 if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
@@ -336,6 +338,7 @@ process.on('message', (command: CoreTestCommand) => {
         await queueWake(server.registry)
         return null
       }
+      if (command.op === 'queuedInput') return await queuedInput(command.input)
       if (command.op === 'lockMail') {
         const locks = server.registry.modules.locks
         const input = { repoPath: '/core-test', name: command.name }

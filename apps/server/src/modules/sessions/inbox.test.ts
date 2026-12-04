@@ -285,7 +285,6 @@ function harness(
         const row = rows.find((candidate) => candidate.id === id)
         if (row) delete row.retractRequestedAt
       },
-      sessionsWithPending: async () => [...new Set(rows.map((row) => row.sessionId))],
     },
     daemon: {
       canSendInput: options.canSendInput ?? (() => true),
@@ -3271,7 +3270,7 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
     expect(typedTexts(h.sent)).toEqual([PROMPT])
   })
 
-  it('sweepQueuedInputs delivers a row no bind or reattach would ever revisit', async () => {
+  it('the queued input retry delivers a row no bind or reattach would ever revisit', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
     const h = harness({ status: 'hibernated', transcriptAvailable: true, agentKind: 'shell' })
@@ -3294,22 +3293,11 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
     await vi.advanceTimersByTimeAsync(120_000)
     expect(typedTexts(h.sent)).toEqual([])
 
-    // The sweep is the timer that was missing.
-    await h.inbox.sweepQueuedInputs()
+    // The queued input job's nudge runs the pass in the holder (POD-7916): the retry that
+    // was missing.
+    await h.inbox.drain(SID)
     await vi.advanceTimersByTimeAsync(9_000)
     expect(typedTexts(h.sent)).toEqual([PROMPT])
-  })
-
-  it('sweepQueuedInputs is a no-op for a queue port that cannot list pending sessions', async () => {
-    vi.useFakeTimers()
-    vi.setSystemTime(0)
-    const h = harness()
-    // The optional port method keeps the many fixtures that supply only
-    // enqueue/list/delete valid; without it the sweep must not throw.
-    ;(
-      h.inbox as unknown as { deps: { queue: Record<string, unknown> } }
-    ).deps.queue.sessionsWithPending = undefined
-    await expect(h.inbox.sweepQueuedInputs()).resolves.not.toThrow()
   })
 })
 
@@ -3787,7 +3775,7 @@ describe('agent drain via the runtime contract', () => {
     expect(h.promptFailed).toHaveBeenCalledTimes(1)
     expect(h.promptFailed).toHaveBeenCalledWith(expect.objectContaining({ unconfirmed: true }))
     expect(h.rejected).toEqual([])
-    await h.inbox.sweepQueuedInputs()
+    await h.inbox.drain(SID)
     await vi.advanceTimersByTimeAsync(0)
     expect(h.contractCalls).toEqual([
       expect.objectContaining({ deliveryRecovery: false }),
@@ -4248,10 +4236,10 @@ describe('agent drain via the runtime contract', () => {
     ])
     expect(h.interrupted).not.toHaveBeenCalled()
     expect(h.typing).not.toHaveBeenCalled()
-    // Nothing on the server decides it: a sweep with the machine still away
+    // Nothing on the server decides it: a retry with the machine still away
     // asks again and changes nothing.
     h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' })
-    await h.inbox.sweepQueuedInputs()
+    await h.inbox.drain(SID)
     await vi.advanceTimersByTimeAsync(0)
     expect(h.rows).toHaveLength(1)
     // Reconnect: the bind's forward sends the retract, never the row again.
@@ -4346,5 +4334,176 @@ describe('agent drain via the runtime contract', () => {
     })
     expect(h.contractInterrupts).toEqual([SID])
     expect(h.sent).toEqual([])
+  })
+})
+
+/**
+ * A FORWARD PASS THAT ENDS EARLY ASKS FOR THE QUEUED INPUT RETRY (POD-7916, design POD-7834
+ * D10). The local refresh hands `drain` an `onEarlyEnd`; the pass calls it when it stopped on a
+ * running session with a row still waiting for something other than the daemon's report. One
+ * test per way a pass ends early: each asks once, and the pass the retry's nudge runs once the
+ * cause is gone settles or forwards the row. An empty queue, a parked session and a pass that
+ * hands every row over never ask.
+ */
+describe('the early end of a forward pass (POD-7916)', () => {
+  const waiting = (
+    over: Partial<QueuedInboxMessage> = {},
+  ): QueuedInboxMessage & { sessionId: SessionId; queuedAt: number } => ({
+    delivery: 'when-ready',
+    id: 'row-1',
+    sessionId: SID,
+    queuedAt: 1,
+    text: 'hello',
+    attempts: 0,
+    deliveryOwner: null,
+    inputOrigin: 'controller',
+    principal: agentPrincipal(),
+    sourceMessageId: 'm-1',
+    ...over,
+  })
+  const depsOf = (h: ReturnType<typeof harness>) =>
+    (h.inbox as unknown as { deps: Record<string, unknown> }).deps
+  /** One pass as the local refresh runs it: the callback it hands over, settled. */
+  const pass = async (h: ReturnType<typeof harness>) => {
+    const onEarlyEnd = vi.fn(async () => {})
+    await h.inbox.drain(SID, { onEarlyEnd })
+    await vi.advanceTimersByTimeAsync(10)
+    return onEarlyEnd
+  }
+  /** The pass the retry's nudge runs in the holder. */
+  const retry = async (h: ReturnType<typeof harness>) => {
+    await h.inbox.drain(SID)
+    await vi.advanceTimersByTimeAsync(10)
+  }
+  const unverified = (): TurnReceipt => ({
+    outcome: 'unverified',
+    deliveredAs: 'when-ready',
+    verificationWindowMs: 12_000,
+    at: new Date().toISOString(),
+  })
+
+  it('never asks for an empty queue, a parked session or a pass that hands every row over', async () => {
+    vi.useFakeTimers()
+    const empty = harness({ contractReceipts: [] })
+    expect(await pass(empty)).not.toHaveBeenCalled()
+
+    const parked = harness({ status: 'hibernated', contractReceipts: [] })
+    parked.rows.push(waiting())
+    expect(await pass(parked)).not.toHaveBeenCalled()
+    expect(parked.contractCalls).toEqual([])
+
+    const handed = harness({ contractReceipts: [] })
+    handed.rows.push(waiting())
+    expect(await pass(handed)).not.toHaveBeenCalled()
+    expect(handed.contractCalls).toEqual([expect.objectContaining({ turnId: 'row-1' })])
+  })
+
+  it('held input (a withdrawn credential) asks, and is forwarded once released', async () => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [] })
+    let held = true
+    depsOf(h).inputHeld = () => held
+    h.rows.push(waiting())
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.contractCalls).toEqual([])
+    held = false
+    await retry(h)
+    expect(h.contractCalls).toEqual([expect.objectContaining({ turnId: 'row-1' })])
+  })
+
+  it('a retract waiting for the machine asks, and the retract settles once answered', async () => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [] })
+    h.rows.push(waiting({ attempts: 1, deliveryOwner: 'daemon', retractRequestedAt: 5 }))
+    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' } as never)
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.rows).toHaveLength(1)
+    await retry(h)
+    expect(h.rows).toEqual([])
+    expect(h.interrupted).toHaveBeenCalledTimes(1)
+    expect(h.contractCalls).toEqual([])
+  })
+
+  it('a refused authorisation whose cancel is unanswered asks, and is refused once answered', async () => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [] })
+    h.rows.push(waiting({ attempts: 1, deliveryOwner: 'daemon' }))
+    h.revoke()
+    h.contractCancel.mockResolvedValueOnce({ reason: 'not_running' } as never)
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.rows).toHaveLength(1)
+    expect(h.rejected).toEqual([])
+    await retry(h)
+    expect(h.rows).toEqual([])
+    expect(h.rejected).toHaveLength(1)
+  })
+
+  it('a chat upload that cannot be staged yet asks, and is forwarded once staged', async () => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [] })
+    const upload = { id: 'up-1', filename: 'a.png', mediaType: 'image/png', kind: 'image' as const }
+    depsOf(h).stageChatUpload = vi
+      .fn()
+      .mockResolvedValueOnce({ retry: 'the machine is busy' })
+      .mockResolvedValueOnce({ ref: { ...upload, path: '/staged/a.png' } })
+    h.rows.push(waiting({ attachments: [upload] }))
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.contractCalls).toEqual([])
+    await retry(h)
+    expect(h.contractCalls).toEqual([
+      expect.objectContaining({
+        turnId: 'row-1',
+        attachments: [expect.objectContaining({ path: '/staged/a.png' })],
+      }),
+    ])
+  })
+
+  it('a refused forward asks, and is forwarded again once the machine takes it', async () => {
+    vi.useFakeTimers()
+    const h = harness({
+      contractReceipts: [{ outcome: 'refused', refusal: { reason: 'not_running' } }],
+    })
+    // The store's release: a refusal that proves nothing was written undoes the reservation.
+    const queue = depsOf(h).queue as {
+      releaseDelivery?: (id: string, attempts: number) => Promise<void>
+    }
+    queue.releaseDelivery = async (id, attempts) => {
+      const row = h.rows.find((candidate) => candidate.id === id)
+      if (row) Object.assign(row, { attempts, deliveryOwner: null })
+    }
+    h.rows.push(waiting())
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.rows).toEqual([
+      expect.objectContaining({ id: 'row-1', attempts: 0, deliveryOwner: null }),
+    ])
+    await retry(h)
+    expect(h.contractCalls).toEqual([
+      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: false }),
+      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: false }),
+    ])
+  })
+
+  it('an unanswered recovery forward asks, and is forwarded again as recovery', async () => {
+    vi.useFakeTimers()
+    const h = harness({ contractReceipts: [unverified()] })
+    h.rows.push(waiting({ attempts: 1, deliveryOwner: 'daemon' }))
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.promptFailed).not.toHaveBeenCalled()
+    await retry(h)
+    expect(h.contractCalls).toEqual([
+      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: true }),
+      expect.objectContaining({ turnId: 'row-1', deliveryRecovery: true }),
+    ])
+  })
+
+  it('a starting session with a transcript asks, and is forwarded once live', async () => {
+    vi.useFakeTimers()
+    const h = harness({ status: 'starting', transcriptAvailable: true, contractReceipts: [] })
+    h.rows.push(waiting())
+    expect(await pass(h)).toHaveBeenCalledTimes(1)
+    expect(h.contractCalls).toEqual([])
+    h.setStatus('live')
+    await retry(h)
+    expect(h.contractCalls).toEqual([expect.objectContaining({ turnId: 'row-1' })])
   })
 })

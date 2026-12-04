@@ -39,8 +39,15 @@ const config = JSON.parse(readFileSync(configPath, 'utf8')) as ServerProcessConf
 addSink(createConsoleSink())
 
 // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main process
-// serves no saved data); under a test runner it is off unless asked.
-const server = await startServer({ port: config.port, host: '127.0.0.1', syncChild: 'child' })
+// serves no saved data); under a test runner it is off unless asked. So is the background
+// worker child, which runs the jobs a self-hosted server runs, the queued input retry among
+// them (POD-7916): without it a row whose forward ended early would wait for its next bind.
+const server = await startServer({
+  port: config.port,
+  host: '127.0.0.1',
+  syncChild: 'child',
+  backgroundWorker: 'child',
+})
 // The transport fixture's enrollment (`enrolled-server.ts`), inlined because
 // the token must be the SAME one across restarts, not a fresh uuid.
 await server.registry.modules.machines.ensureHostMachine(

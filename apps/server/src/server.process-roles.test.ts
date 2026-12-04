@@ -28,7 +28,7 @@ const priorEnv = {
 const ALL: readonly ServerProcessRole[] = ['api', 'machine', 'worker']
 
 /** The registry's periodic sweeps (relay.ts): created only with the worker role. */
-const REGISTRY_SWEEPS = ['messageSweep', 'queuedInputSweep'] as const
+const REGISTRY_SWEEPS = ['messageSweep'] as const
 
 describe('server process roles', () => {
   let stateDir: string

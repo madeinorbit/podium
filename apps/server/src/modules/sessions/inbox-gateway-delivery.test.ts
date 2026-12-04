@@ -171,7 +171,6 @@ function harness(
         const row = rows.find((candidate) => candidate.id === id)
         if (row) delete row.retractRequestedAt
       },
-      sessionsWithPending: async () => [...new Set(rows.map((row) => row.sessionId))],
     },
     daemon: {
       canSendInput: () => true,
@@ -391,10 +390,10 @@ describe('previous-release rows drain once through the gateway (POD-4427 migrati
     ])
     expect(h.promptFailed).toHaveLength(1)
 
-    // The sweep tick (relay.ts, QUEUED_INPUT_SWEEP_MS). Whatever the daemon
+    // The queued input retry's pass (POD-7916). Whatever the daemon
     // answers now, what it was ASKED is to confirm, not to type.
     receipt = acceptedReceipt()
-    await h.inbox.sweepQueuedInputs()
+    await h.inbox.drain(SID)
     await flush()
 
     expect(h.contractSends).toHaveLength(2)

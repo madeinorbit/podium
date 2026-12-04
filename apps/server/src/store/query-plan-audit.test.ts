@@ -225,6 +225,10 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "Sorts only the active effect records: the seek on idx_effects_status_deadline reads the pending and running ones, a few in the whole table, never a target's finished history (POD-7031).",
   ],
   ['apps/server/src/store/events.ts:highestEventId', MIN_MAX_SEEK],
+  [
+    'apps/server/src/store/queued-input.ts:machinesWaiting',
+    "The queued input retry job's read (POD-7916): it walks queued_messages, a transient queue that holds only undelivered text, and probes each row's session by primary key. The temporary tree sorts and de-duplicates the machines of those few rows, never a session's history; LIMIT bounds what it returns.",
+  ],
   ['packages/sync/src/adapters/sqlite/sync-repository.ts:advanceFloor', MIN_MAX_SEEK],
   [
     'packages/sync/src/adapters/sqlite/sync-repository.ts:bumpCapturedKindGenerations',
@@ -1923,6 +1927,10 @@ describe('POD-7034 — every statement under the operator statistics', () => {
    * scan the same statement takes at 512 ids.
    */
   const OPERATOR_PLANS: ReadonlyMap<string, string> = new Map<string, string>([
+    [
+      'apps/server/src/store/queued-input.ts:machinesWaiting',
+      "The queued input retry job's read (POD-7916): on a server with one workspace every queued row is the workspace's, so the range on queued_messages_session reads the queue the job is about, a transient table of undelivered text; each row's session is found by primary key, and the temporary tree de-duplicates their machines.",
+    ],
     [
       'apps/server/src/store/sessions.ts:readAtOfUser',
       "One person's read times of every session: on a server with one member every row is theirs, so the scan reads the rows the seek on the (user_id, session_id) key would; with more members the statistics give fewer rows a person and it seeks.",
