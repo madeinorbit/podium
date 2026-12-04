@@ -991,6 +991,15 @@ export async function createDaemonHostRuntime(args: {
     // sees the app and would otherwise be told their machine is offline.
     log.error(diagnostic.title, { code: diagnostic.code, detail: diagnostic.body })
   }
+  if (ingest.socketConflict) {
+    // Hooks still arrive on the loopback port; only the user-only socket is
+    // missing, so this daemon carries on rather than never becoming ready
+    // (POD-7877).
+    log.warn('hook ingest socket is served by another process; hooks use the loopback port', {
+      path: ingest.socketConflict.path,
+      waitedMs: ingest.socketConflict.waitedMs,
+    })
+  }
 
   const outputScheduler = new OutputScheduler({ flush: sendOutput })
 
@@ -1271,7 +1280,9 @@ export async function createDaemonHostRuntime(args: {
     sessionCwdTracker,
     reattachGate: gates.reattachGate,
     tailSeedGate: gates.tailSeedGate,
-    hookSocketPath: instance.hookSocketPath,
+    // The socket this daemon actually serves, not the one it was configured
+    // with: a session pointed at a socket another process holds posts into it.
+    hookSocketPath: ingest.socketPath,
     bindingStore,
     sessionBinding,
     hookEndpointFor: (sessionId) => ingest.endpointFor(sessionId),

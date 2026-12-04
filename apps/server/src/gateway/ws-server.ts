@@ -285,6 +285,8 @@ export function wsOriginVerdict(
 export interface WsTransportDeps {
   desktopStreams?: DesktopStreamTransport
   timers?: SweepTimers
+  /** Test seam for {@link OUTDATED_CLIENT_LINGER_MS}. */
+  outdatedClientLingerMs?: number
   /**
    * The facts of a daemon's upgrade request, read the way sign-in reads them
    * (its peer address and the trusted proxy hops are the server's). Absent: no
@@ -323,10 +325,21 @@ interface SocketData {
   stream?: DesktopStreamSocket
   /** A client below the minimum wire version: sent this frame, then closed. */
   outdated?: PeerHelloRejected
+  /** The pending close of an outdated client's socket. */
+  outdatedClose?: ReturnType<typeof setTimeout>
 }
 
 /** Close code for a client socket refused as too old (policy violation). */
 const OUTDATED_CLIENT_CLOSE = { code: 1008, reason: 'client wire version too old' } as const
+/**
+ * How long an outdated client's socket stays open after its one frame
+ * (POD-7877). Closing in the same tick as the upgrade lost the frame on the
+ * 0.4.0 lab run: behind the tunnel, every 0.3.1 tab saw the handshake succeed
+ * and then a 1006 close with no frame, 24 times, and never reloaded. Left
+ * open, the frame arrives, the tab re-checks /version and reloads, which
+ * closes the socket from its side well before this.
+ */
+export const OUTDATED_CLIENT_LINGER_MS = 30_000
 
 type SocketEvent = 'message' | 'close' | 'pong' | 'drain'
 type SocketListener = (...args: never[]) => void
@@ -477,9 +490,17 @@ export function attachWebSockets(
     sendPings: false,
     open(native) {
       if (native.data.outdated) {
-        // Never registered as a client: no listener, no heartbeat, no data.
+        // Never registered as a client: no listener, no heartbeat, no data. Its
+        // input is ignored (`message` finds no socket). Not closed at once: a
+        // proxy in front can drop the frame of a connection the origin ends in
+        // the same tick as the upgrade (see OUTDATED_CLIENT_LINGER_MS).
         native.sendText(JSON.stringify(native.data.outdated))
-        native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason)
+        const timer = setTimeout(
+          () => native.close(OUTDATED_CLIENT_CLOSE.code, OUTDATED_CLIENT_CLOSE.reason),
+          deps.outdatedClientLingerMs ?? OUTDATED_CLIENT_LINGER_MS,
+        )
+        ;(timer as { unref?: () => void }).unref?.()
+        native.data.outdatedClose = timer
         return
       }
       const socket = new NativeGatewaySocket(native)
@@ -551,6 +572,7 @@ export function attachWebSockets(
       socket.emit('pong')
     },
     close(native) {
+      if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
       const socket = native.data.socket
       if (!socket) return
       clients.delete(socket)

@@ -1,5 +1,6 @@
 /** Compiled CLI entry. Native helpers ship beside podium-cli; legacy abduco
  * adoption uses the TypeScript unix-socket client and embeds no executable. */
+import { runLiveFileChildIfRequested } from '../apps/server/src/migrations/live-file-child.js'
 import { runSnapshotVerifierChildIfRequested } from '../apps/server/src/migrations/snapshot-verifier-child.js'
 import { main } from './cli.js'
 
@@ -10,6 +11,8 @@ import { main } from './cli.js'
 // The recovery-snapshot verifier runs as a child of this same binary (POD-3068).
 // Answered before `main` so a verification never boots a server, and gated on an
 // environment variable so the CLI grows no public subcommand for it.
-if (!(await runSnapshotVerifierChildIfRequested())) {
+// The live database files are read by a child of this binary too (POD-7865): a
+// descriptor the server itself closed would release SQLite's locks on them.
+if (!(await runSnapshotVerifierChildIfRequested()) && !(await runLiveFileChildIfRequested())) {
   await main()
 }

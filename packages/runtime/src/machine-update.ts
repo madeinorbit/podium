@@ -1,4 +1,3 @@
-import { fsyncPath } from './fsync'
 import { createHash } from 'node:crypto'
 import {
   closeSync,
@@ -11,10 +10,11 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { readAppliedMigrations } from './migration-ledger'
 import { UpdateGrantMessage, type UpdateStatusMessage, type UpdateTarget } from '@podium/protocol'
 import { z } from 'zod'
-import { UpdateGateError, type UpdateFailure } from './update-failure'
+import { fsyncPath } from './fsync'
+import { readAppliedMigrations } from './migration-ledger'
+import { type UpdateFailure, UpdateGateError } from './update-failure'
 
 /** Pins the installed update across parent/server process boundaries. */
 export const MACHINE_UPDATE_GRANT_ENV = 'PODIUM_MACHINE_UPDATE_GRANT'
@@ -93,7 +93,14 @@ const Journal = z.object({
   percent: z.number().optional(),
   updatedAt: z.number(),
   completed: z.record(
-    z.object({ fingerprint: z.string(), phase: MachineUpdatePhase, detail: z.string().optional(), reasonCode: z.string().optional(), reportedAt: z.number().optional(), version: z.string().optional() }),
+    z.object({
+      fingerprint: z.string(),
+      phase: MachineUpdatePhase,
+      detail: z.string().optional(),
+      reasonCode: z.string().optional(),
+      reportedAt: z.number().optional(),
+      version: z.string().optional(),
+    }),
   ),
   activationHeld: z.boolean().default(false),
   authority: z.number(),
@@ -146,7 +153,11 @@ export function readMachineUpdateJournal(runtimeDir: string): MachineUpdateJourn
  * Hashing keeps opaque grant IDs (including path separators) inside the runtime directory.
  */
 export function machineUpdateMigrationsPath(runtimeDir: string, grantId: string): string {
-  return join(runtimeDir, 'machine-update-migrations', createHash('sha256').update(grantId).digest('hex') + '.json')
+  return join(
+    runtimeDir,
+    'machine-update-migrations',
+    createHash('sha256').update(grantId).digest('hex') + '.json',
+  )
 }
 function readMigrationReceipt(
   runtimeDir: string,
@@ -329,14 +340,23 @@ export class MachineUpdateExecutor {
   reportFailure(failure: UpdateFailure, version?: string): void {
     this.unsolicited = undefined
     if (this.journal) {
-      if (this.journal.phase === 'stuck' && this.journal.reasonCode === failure.reasonCode && this.journal.detail === failure.detail) return
-      this.transition('stuck', { ...failure, reportedVersion: version ?? this.deps.adapter.runningVersion() })
-    }
-    else {
+      if (
+        this.journal.phase === 'stuck' &&
+        this.journal.reasonCode === failure.reasonCode &&
+        this.journal.detail === failure.detail
+      )
+        return
+      this.transition('stuck', {
+        ...failure,
+        reportedVersion: version ?? this.deps.adapter.runningVersion(),
+      })
+    } else {
       this.unsolicited = {
-        type: 'updateStatus', state: 'stuck',
+        type: 'updateStatus',
+        state: 'stuck',
         version: version ?? this.deps.adapter.runningVersion(),
-        ...failure, reportedAt: this.deps.now?.() ?? Date.now(),
+        ...failure,
+        reportedAt: this.deps.now?.() ?? Date.now(),
       }
       this.replay()
     }
@@ -350,16 +370,25 @@ export class MachineUpdateExecutor {
     const detail = `Daemon refused: ${reason}.`
     if (this.unsolicited?.detail === detail) return
     this.unsolicited = {
-      type: 'updateStatus', state: 'current', version: this.deps.adapter.runningVersion(),
-      reasonCode: 'daemon-refused', detail, reportedAt: this.deps.now?.() ?? Date.now(),
+      type: 'updateStatus',
+      state: 'current',
+      version: this.deps.adapter.runningVersion(),
+      reasonCode: 'daemon-refused',
+      detail,
+      reportedAt: this.deps.now?.() ?? Date.now(),
     }
     this.replay()
   }
   reportGrantRefusal(grant: UpdateGrantMessage, error: unknown): void {
     this.refusedGrants.set(grant.grantId, {
-      type: 'updateStatus', grantId: grant.grantId, targetVersion: grant.target.version,
-      version: this.deps.adapter.runningVersion(), state: 'rejected',
-      reasonCode: 'grant-refused', detail: String(error), reportedAt: this.deps.now?.() ?? Date.now(),
+      type: 'updateStatus',
+      grantId: grant.grantId,
+      targetVersion: grant.target.version,
+      version: this.deps.adapter.runningVersion(),
+      state: 'rejected',
+      reasonCode: 'grant-refused',
+      detail: String(error),
+      reportedAt: this.deps.now?.() ?? Date.now(),
     })
     this.replay()
   }
@@ -441,13 +470,16 @@ export class MachineUpdateExecutor {
       }
       if (grant.issuedAt === undefined)
         throw new Error('unauthorized-target: supervisor requires dated exact authorization')
-      const history: z.infer<typeof AuthorityHistory> = structuredClone(prior?.authorityHistory ?? {
-        watermarks: {},
-        ...(prior ? { legacyFloor: prior.authority } : {}),
-      })
-      const floor = domain === 'legacy'
-        ? prior?.authority
-        : Math.max(history.watermarks[domain] ?? -1, history.legacyFloor ?? -1)
+      const history: z.infer<typeof AuthorityHistory> = structuredClone(
+        prior?.authorityHistory ?? {
+          watermarks: {},
+          ...(prior ? { legacyFloor: prior.authority } : {}),
+        },
+      )
+      const floor =
+        domain === 'legacy'
+          ? prior?.authority
+          : Math.max(history.watermarks[domain] ?? -1, history.legacyFloor ?? -1)
       if (floor !== undefined && grant.issuedAt <= floor)
         throw new Error('stale-authorization: target predates accepted source authority')
       if (prior && (committed(prior.phase) || (this.active && terminal(prior.phase))))
@@ -503,7 +535,10 @@ export class MachineUpdateExecutor {
       release()
     }
   }
-  async cancel(grantId: string, failure?: { detail: string; reasonCode: string }): Promise<boolean> {
+  async cancel(
+    grantId: string,
+    failure?: { detail: string; reasonCode: string },
+  ): Promise<boolean> {
     const release = await this.acquireAdmission()
     try {
       return await this.cancelAccepted(grantId, failure)
@@ -511,14 +546,20 @@ export class MachineUpdateExecutor {
       release()
     }
   }
-  private async cancelAccepted(grantId: string, failure?: { detail: string; reasonCode: string }): Promise<boolean> {
+  private async cancelAccepted(
+    grantId: string,
+    failure?: { detail: string; reasonCode: string },
+  ): Promise<boolean> {
     if (!this.journal || this.journal.grant.grantId !== grantId) return false
     if (committed(this.journal.phase)) return false
     if (terminal(this.journal.phase)) return this.journal.phase === 'canceled'
     this.abort?.abort()
     await this.active
     await this.deps.adapter.discard()
-    this.transition('canceled', failure ?? { detail: 'Update canceled before activation.', reasonCode: 'update-canceled' })
+    this.transition(
+      'canceled',
+      failure ?? { detail: 'Update canceled before activation.', reasonCode: 'update-canceled' },
+    )
     return true
   }
   private run(): Promise<void> {
@@ -590,7 +631,10 @@ export class MachineUpdateExecutor {
         try {
           await this.deps.adapter.recoverActivation?.(journal.grant, journal.prepared)
         } catch (error) {
-          this.transition('stuck', { detail: String(error), reasonCode: 'activation-recovery-failed' })
+          this.transition('stuck', {
+            detail: String(error),
+            reasonCode: 'activation-recovery-failed',
+          })
         }
       }
     } finally {
@@ -612,9 +656,37 @@ export class MachineUpdateExecutor {
       release()
     }
   }
+  /**
+   * A HANDOVER THAT COULD NOT ROLL BACK LEFT THE TARGET RUNNING (POD-7877).
+   *
+   * When a successor misses its health gate after migrations ran, the outgoing
+   * parent cannot go back: it reports `stuck / rollback-refused-*` and respawns
+   * its children from the install directory, which holds the target. On the
+   * 0.3.1 -> 0.4.0 lab run that verdict then stood for good, replayed on every
+   * reconnect, while the machine ran the new version. A later healthy boot of
+   * this parent on exactly the authorized artifact is the proof the update
+   * landed, so the verdict becomes `current`.
+   */
+  private landedAfterRefusedRollback(journal: MachineUpdateJournal): boolean {
+    return (
+      journal.phase === 'stuck' &&
+      journal.reasonCode?.startsWith('rollback-refused-') === true &&
+      journal.prepared?.digest !== undefined &&
+      this.deps.adapter.runningVersion() === journal.grant.target.version &&
+      this.deps.adapter.runningDigest?.() === journal.prepared.digest
+    )
+  }
   /** Called under admission, or by the active run after its restart completes. */
   private async confirmJournalBoot(healthy: boolean): Promise<void> {
     const journal = this.journal
+    if (journal && healthy && this.landedAfterRefusedRollback(journal)) {
+      this.transition('current', {
+        reasonCode: 'update-current',
+        detail: `Update confirmed on version ${journal.grant.target.version}.`,
+        reportedVersion: this.deps.adapter.runningVersion(),
+      })
+      return
+    }
     if (!journal || terminal(journal.phase)) {
       this.replay()
       return
@@ -624,7 +696,11 @@ export class MachineUpdateExecutor {
       const identityMatches =
         this.deps.adapter.runningVersion() === journal.grant.target.version &&
         this.deps.adapter.runningDigest?.() === journal.prepared?.digest
-      if (identityMatches) this.transition('current', { reasonCode: 'update-current', detail: `Update confirmed on version ${journal.grant.target.version}.` })
+      if (identityMatches)
+        this.transition('current', {
+          reasonCode: 'update-current',
+          detail: `Update confirmed on version ${journal.grant.target.version}.`,
+        })
       else if (this.active)
         this.transition('stuck', {
           detail: 'Successor running artifact identity does not match the authorized target.',

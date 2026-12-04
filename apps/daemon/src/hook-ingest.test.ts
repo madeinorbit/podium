@@ -1,12 +1,17 @@
-import { boundaryHookResponse, createBoundaryContext } from '@podium/harness/driver/host'
-import { composeResponders } from './mail-injector'
 import { access, mkdtemp, rm } from 'node:fs/promises'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import {
+  boundaryHookResponse,
+  createBoundaryContext,
+  HOOK_BODY_MAX_BYTES,
+  type HookIngest,
+  startHookIngest,
+} from '@podium/harness/driver/host'
 import { asSessionId, type SessionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { HOOK_BODY_MAX_BYTES, type HookIngest, startHookIngest } from '@podium/harness/driver/host'
+import { composeResponders } from './mail-injector'
 
 describe('hook ingest', () => {
   let ingest: HookIngest
@@ -210,18 +215,73 @@ describe('hook ingest Unix socket', () => {
   )
 
   it.skipIf(process.platform === 'win32')(
-    'never unlinks another live instance socket',
+    'never unlinks another live instance socket: waits, then serves on the loopback port alone (POD-7877)',
     async () => {
       const root = await mkdtemp(join(tmpdir(), 'podium-hook-socket-'))
       const socketPath = join(root, 'ingest.sock')
       const first = await startHookIngest({ port: 0, socketPath, onPayload: () => {} })
+      const slept: number[] = []
+      const got: unknown[] = []
+      // A successor booting while its predecessor still listens. It used to
+      // reject with EADDRINUSE, which failed the whole daemon host runtime and
+      // left a process that never became ready (U1 of the 0.4.0 update retest).
+      const second = await startHookIngest({
+        port: 0,
+        socketPath,
+        socketWaitMs: 1_000,
+        sleep: async (ms) => {
+          slept.push(ms)
+        },
+        onPayload: (_sid, payload) => got.push(payload),
+      })
       try {
-        await expect(
-          startHookIngest({ port: 0, socketPath, onPayload: () => {} }),
-        ).rejects.toMatchObject({ code: 'EADDRINUSE' })
+        expect(second.socketPath).toBeUndefined()
+        expect(second.socketConflict).toEqual({ path: socketPath, waitedMs: 1_000 })
+        expect(slept.reduce((sum, ms) => sum + ms, 0)).toBe(1_000)
+        // Hooks still arrive, on the port sessions are given instead.
+        expect(
+          (await post(second.endpointFor(asSessionId('pane-b')), { session_id: 'thread-b' }))
+            .status,
+        ).toBe(200)
+        await new Promise((r) => setTimeout(r, 10))
+        expect(got).toEqual([{ session_id: 'thread-b' }])
+        // The live socket was left to its owner.
         expect((await postSocket(socketPath, asSessionId('pane-a'), {})).status).toBe(200)
       } finally {
+        await second.close()
         await first.close()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'takes the socket over once its previous owner lets go during the wait (POD-7877)',
+    async () => {
+      const root = await mkdtemp(join(tmpdir(), 'podium-hook-socket-'))
+      const socketPath = join(root, 'ingest.sock')
+      const first = await startHookIngest({ port: 0, socketPath, onPayload: () => {} })
+      let firstClosed = false
+      const second = await startHookIngest({
+        port: 0,
+        socketPath,
+        socketWaitMs: 10_000,
+        // The predecessor exits while the successor waits.
+        sleep: async () => {
+          if (!firstClosed) {
+            firstClosed = true
+            await first.close()
+          }
+        },
+        onPayload: () => {},
+      })
+      try {
+        expect(firstClosed).toBe(true)
+        expect(second.socketConflict).toBeUndefined()
+        expect(second.socketPath).toBe(socketPath)
+        expect((await postSocket(socketPath, asSessionId('pane-a'), {})).status).toBe(200)
+      } finally {
+        await second.close()
         await rm(root, { recursive: true, force: true })
       }
     },
@@ -327,14 +387,16 @@ describe('hook-ingest respondTo', () => {
   })
 })
 
-
 describe('prime response deadline', () => {
   it('cancels a timed-out fetch without consuming prime or calling later responders', async () => {
     let resolve!: (value: { ok: boolean; result: string }) => void
     let calls = 0
     let laterCalls = 0
     const context = createBoundaryContext(async () => {
-      if (++calls === 1) return new Promise<{ ok: boolean; result: string }>((done) => { resolve = done })
+      if (++calls === 1)
+        return new Promise<{ ok: boolean; result: string }>((done) => {
+          resolve = done
+        })
       return { ok: true, result: 'fresh prime' }
     })
     const ing = await startHookIngest({
@@ -343,7 +405,10 @@ describe('prime response deadline', () => {
       respondTimeoutMs: 30,
       boundaryContext: (_sessionId, payload, signal) =>
         boundaryHookResponse(context.respond, payload, signal),
-      respondTo: composeResponders(async () => { laterCalls++; return null }),
+      respondTo: composeResponders(async () => {
+        laterCalls++
+        return null
+      }),
     })
     try {
       const endpoint = ing.endpointFor(asSessionId('deadline'))
@@ -362,13 +427,13 @@ describe('prime response deadline', () => {
   })
 })
 
-
 it('delivers driver prime even when all legacy responders are absent', async () => {
   const context = createBoundaryContext(async () => ({ ok: true, result: 'driver prime' }))
   const ing = await startHookIngest({
     port: 0,
     onPayload: () => {},
-    boundaryContext: (_sessionId, payload, signal) => boundaryHookResponse(context.respond, payload, signal),
+    boundaryContext: (_sessionId, payload, signal) =>
+      boundaryHookResponse(context.respond, payload, signal),
   })
   try {
     const endpoint = ing.endpointFor(asSessionId('driver-only'))
@@ -441,10 +506,7 @@ describe('prime boundary per-harness parity', () => {
   // HTTP arms run everywhere; the Codex arm rides the instance Unix socket
   // its real hooks post to, so it skips where sockets are unavailable.
   const httpHarnesses = ['claude-code', 'grok'] as const
-  const runHttp = (
-    name: string,
-    fn: (harness: ParityHarness) => Promise<void>,
-  ): void => {
+  const runHttp = (name: string, fn: (harness: ParityHarness) => Promise<void>): void => {
     it.each(httpHarnesses)(`%s ${name}`, fn)
   }
   const runCodex = (name: string, fn: (harness: ParityHarness) => Promise<void>): void => {
@@ -466,7 +528,10 @@ describe('prime boundary per-harness parity', () => {
       const first = await ing.post(parityPayload(harness, 'SessionStart'))
       expect(first.status).toBe(200)
       expect(JSON.parse(first.text)).toEqual({
-        hookSpecificOutput: { hookEventName: 'SessionStart', additionalContext: `${harness} prime` },
+        hookSpecificOutput: {
+          hookEventName: 'SessionStart',
+          additionalContext: `${harness} prime`,
+        },
       })
       // Prime-first: the legacy/mail chain is never consulted while the
       // driver answers, so it cannot double-deliver or consume its cooldown.
@@ -478,8 +543,14 @@ describe('prime boundary per-harness parity', () => {
       await ing.close()
     }
   }
-  runHttp('answers start with driver prime and leaves mail silent while prime answers', answersStartOnce)
-  runCodex('answers start with driver prime and leaves mail silent while prime answers', answersStartOnce)
+  runHttp(
+    'answers start with driver prime and leaves mail silent while prime answers',
+    answersStartOnce,
+  )
+  runCodex(
+    'answers start with driver prime and leaves mail silent while prime answers',
+    answersStartOnce,
+  )
 
   const cancelsExpired: (harness: ParityHarness) => Promise<void> = async (harness) => {
     let resolve!: (value: { ok: boolean; result: string }) => void
@@ -542,6 +613,12 @@ describe('prime boundary per-harness parity', () => {
       await ing.close()
     }
   }
-  runHttp('primes once from the driver, then falls through to later responders', primesOnceThenFallsThrough)
-  runCodex('primes once from the driver, then falls through to later responders', primesOnceThenFallsThrough)
+  runHttp(
+    'primes once from the driver, then falls through to later responders',
+    primesOnceThenFallsThrough,
+  )
+  runCodex(
+    'primes once from the driver, then falls through to later responders',
+    primesOnceThenFallsThrough,
+  )
 })

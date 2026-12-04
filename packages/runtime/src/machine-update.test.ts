@@ -4,12 +4,12 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   beginMachineUpdateMigrations,
+  type MachineUpdateAdapter,
   MachineUpdateExecutor,
   machineUpdateJournalPath,
   machineUpdateMigrationsPath,
   readAppliedUpdateMigrations,
   readMachineUpdateJournal,
-  type MachineUpdateAdapter,
 } from './machine-update'
 
 const roots: string[] = []
@@ -139,5 +139,78 @@ describe('machine update migration journal', () => {
     expect(dirname(machineUpdateMigrationsPath(runtimeDir, '../../elsewhere'))).toBe(
       join(runtimeDir, 'machine-update-migrations'),
     )
+  })
+})
+
+describe('a stuck verdict after a refused rollback (POD-7877)', () => {
+  /**
+   * The 0.3.1 -> 0.4.0 lab run: the successor parent missed its health gate
+   * after migrations ran, the outgoing parent could not roll back, reported
+   * `stuck / rollback-refused-migrations` against the old version and respawned
+   * its children from the install directory, which held the target. That
+   * verdict was replayed on every reconnect while the machine ran the target.
+   */
+  async function stuckAfterRefusedRollback(reasonCode = 'rollback-refused-migrations') {
+    const { runtimeDir } = await fixture()
+    const journal = JSON.parse(readFileSync(machineUpdateJournalPath(runtimeDir), 'utf8'))
+    writeFileSync(
+      machineUpdateJournalPath(runtimeDir),
+      JSON.stringify({
+        ...journal,
+        phase: 'stuck',
+        reasonCode,
+        reportedVersion: '1.0.0',
+        detail: 'rollback unavailable: schema migrations already applied',
+        prepared: { digest: 'new', releaseHadMigrations: true },
+      }),
+    )
+    return runtimeDir
+  }
+  function executorOn(runtimeDir: string, running: { version: string; digest: string }) {
+    const reports: { state: string; version: string; reasonCode?: string }[] = []
+    const executor = new MachineUpdateExecutor({
+      runtimeDir,
+      adapter: {
+        ...adapter,
+        runningVersion: () => running.version,
+        runningDigest: () => running.digest,
+      },
+      report: (status) => reports.push(status),
+    })
+    return { executor, reports }
+  }
+
+  it('becomes current once this parent boots healthy on exactly the authorized artifact', async () => {
+    const runtimeDir = await stuckAfterRefusedRollback()
+    const { executor, reports } = executorOn(runtimeDir, { version: '2.0.0', digest: 'new' })
+    await executor.confirmBoot(true)
+    expect(readMachineUpdateJournal(runtimeDir)).toMatchObject({
+      phase: 'current',
+      reasonCode: 'update-current',
+      reportedVersion: '2.0.0',
+    })
+    expect(reports.at(-1)).toMatchObject({
+      state: 'current',
+      version: '2.0.0',
+      reasonCode: 'update-current',
+    })
+  })
+
+  it('stays stuck on another artifact, an unhealthy boot, or a failure that is not a refused rollback', async () => {
+    const wrongDigest = await stuckAfterRefusedRollback()
+    await executorOn(wrongDigest, { version: '2.0.0', digest: 'other' }).executor.confirmBoot(true)
+    expect(readMachineUpdateJournal(wrongDigest)?.phase).toBe('stuck')
+
+    const oldVersion = await stuckAfterRefusedRollback()
+    await executorOn(oldVersion, { version: '1.0.0', digest: 'old' }).executor.confirmBoot(true)
+    expect(readMachineUpdateJournal(oldVersion)?.phase).toBe('stuck')
+
+    const unhealthy = await stuckAfterRefusedRollback()
+    await executorOn(unhealthy, { version: '2.0.0', digest: 'new' }).executor.confirmBoot(false)
+    expect(readMachineUpdateJournal(unhealthy)?.phase).toBe('stuck')
+
+    const otherFailure = await stuckAfterRefusedRollback('successor-wrong-artifact')
+    await executorOn(otherFailure, { version: '2.0.0', digest: 'new' }).executor.confirmBoot(true)
+    expect(readMachineUpdateJournal(otherFailure)?.phase).toBe('stuck')
   })
 })
