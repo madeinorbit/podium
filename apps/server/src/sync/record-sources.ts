@@ -914,11 +914,23 @@ export const RECORD_SOURCES: RecordSources = {
     ),
   ],
   message: [
-    // Not its delivery bookkeeping: the record carries the status.
+    // Not its delivery bookkeeping: the record carries the status. Nor the
+    // message context and the sender focus (POD-7777), which the server types
+    // to the agent and which no published value carries.
     via(
       messages,
       MESSAGE_KEYS,
-      { allBut: [messages.deliveredAt, messages.deliveredTo, messages.injectedAt, messages.hop] },
+      {
+        allBut: [
+          messages.deliveredAt,
+          messages.deliveredTo,
+          messages.injectedAt,
+          messages.hop,
+          messages.context,
+          messages.contextAt,
+          messages.focusJson,
+        ],
+      },
       messageIds,
       {
         rows: `{row}.${messages.fromKind.name} = 'operator' AND {row}.${messages.toKind.name} = 'session'`,

@@ -116,6 +116,11 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'adds sessions.last_human_input_at, sessions.active and sessions.busy (defaults null, 0, 0, ' +
     "no backfill): the daemon's last activity report (POD-7679), which the session record does " +
     'not read (record-sources.ts leaves them out with the other activity columns)',
+  '20261204004821_message-context':
+    'adds messages.context, messages.context_at and messages.focus_json without a backfill ' +
+    '(POD-7777): what the server types to the agent in front of a message, and the sender ' +
+    'focus it is composed from. The message record does not carry them (messageRecordOf), ' +
+    'and record-sources.ts leaves them out of the message capture',
 }
 
 // Released migrations are immutable. Each exception names a later corrective
