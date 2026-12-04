@@ -90,7 +90,7 @@ describe('the hub says when its link is lost or welcomed (POD-5921)', () => {
     h.hub.connect()
     h.sockets[0]!.open()
     h.hub.retarget('https://new.example')
-    expect(h.urls.at(-1)).toBe('wss://new.example/client?workspace=team')
+    expect(h.urls.at(-1)).toBe('wss://new.example/client?workspace=team&cap=sync.http.v1')
     expect(h.hub.url).toBe('wss://new.example/client?workspace=team')
     expect(h.links).toEqual([])
     h.hub.dispose()
@@ -116,7 +116,7 @@ describe('the hub says when its link is lost or welcomed (POD-5921)', () => {
       },
     ])
     // Not the built-in rewrite: the socket did not move by itself.
-    expect(h.urls).toEqual(['wss://old.example/client?workspace=team'])
+    expect(h.urls).toEqual(['wss://old.example/client?workspace=team&cap=sync.http.v1'])
     h.hub.dispose()
   })
 })

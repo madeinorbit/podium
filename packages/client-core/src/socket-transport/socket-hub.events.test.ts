@@ -145,9 +145,12 @@ describe('SocketHub subscription seam (on/emit)', () => {
       hub.connect()
       sockets[0]!.open()
       hub.retarget('https://target.example')
-      const expected = new URL(source.toString())
+      // The request socket always names the sync cap the server requires (POD-7768).
+      const dialed = new URL(source.toString())
+      dialed.searchParams.append('cap', 'sync.http.v1')
+      const expected = new URL(dialed.toString())
       expected.host = 'target.example'
-      expect(urls).toEqual([source.toString(), expected.toString()])
+      expect(urls).toEqual([dialed.toString(), expected.toString()])
       sockets[1]!.open()
       sockets[1]!.close()
       vi.advanceTimersByTime(2_000)

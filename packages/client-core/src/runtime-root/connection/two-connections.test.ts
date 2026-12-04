@@ -22,7 +22,7 @@ import { observeLiveConnection } from '../../live-connection/observe'
 import { watchSignIn } from '../../live-connection/sign-in-watch'
 import type { Replica } from '../../replica/kernel/facade'
 import type { FeedServerFrame, FeedSinkPort, WebSocketLike } from '../../socket-transport'
-import { ConnectionService, FEED_DOWN_NOTICE_MS } from './connection-service'
+import { ConnectionService, connectionStateOf, FEED_DOWN_NOTICE_MS } from './connection-service'
 import type { VisibilitySource } from './visibility'
 
 class ManualFrames implements LiveFrameScheduler {
@@ -298,7 +298,12 @@ describe('two sockets per signed-in client app (POD-7768)', () => {
     newest('/feed').open()
     expect(newest('/feed').hello()).toMatchObject(CURSOR)
     newest('/feed').welcome()
-    expect(state()).toBe('online')
+    // The feed no longer decides: the state is the request socket's own (degraded here,
+    // its fake server having left three seconds of pings unanswered).
+    expect(state()).not.toBe('connecting')
+    expect(state()).toBe(
+      connectionStateOf(connection.hub.connectionHealth(), connection.hub.connected),
+    )
   })
 
   it('a dropped request socket: saved data keeps arriving, attaches come back', async () => {
