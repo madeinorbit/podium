@@ -22,6 +22,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import type { SessionStore } from '../../store'
+import { spanOpen } from '../../store/executor/executor'
 import { captureLogs } from '../../test-support/capture-logs'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -319,6 +320,34 @@ describe('a message with context, to an ordinary session', () => {
     } finally {
       logs.restore()
     }
+  })
+})
+
+describe('when the providers run', () => {
+  it('a send inside a unit of work runs them after the commit, outside every write', async () => {
+    const store = await openTestStore(':memory:')
+    const inWrite: boolean[] = []
+    const machineCalls: string[] = []
+    // A provider that asks a machine (a transcript read, say): legal only
+    // outside a write, which is where the delivery attempt runs it.
+    const provider: MessageContextProvider = {
+      source: 'test:machine',
+      prepare: async (input) => {
+        inWrite.push(spanOpen())
+        machineCalls.push(input.sessionId)
+        return { content: 'read from the machine' }
+      },
+    }
+    const { svc, queued } = serverOn(store, [session()], [provider])
+    await store.transact(async () => {
+      const r = await sendAs(svc, ID, 'sent in a unit of work')
+      expect(r.message.deliveryStatus).toBe('stored')
+      expect(machineCalls).toEqual([])
+    })
+    await vi.waitFor(() => expect(queued).toHaveLength(1))
+    expect(inWrite).toEqual([false])
+    expect(machineCalls).toEqual([S1])
+    expect(queued[0]?.text).toBe(typedWith('read from the machine', 'sent in a unit of work'))
   })
 })
 
