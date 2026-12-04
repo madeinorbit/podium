@@ -259,7 +259,8 @@ function endsClosedTurn(event: RuntimeEvent): boolean {
  * WHAT ONE SESSION-LEDGER TRANSACTION MAY CARRY SEVERAL OF (POD-7429).
  *
  * A complete transcript item changes no turn, state, ask or fence: its only
- * durable effects are its event row, the restart head and the session's recency.
+ * durable effects are its event row and the restart head (the session's recency is the
+ * daemon's sessionLastActive report, POD-7678).
  * A run of them from one session (a turn-end reconcile, a catch-up) commits as
  * one transaction, so change capture rebuilds the session record once per batch
  * instead of once per item. Every other arm keeps its own transaction.
@@ -275,8 +276,9 @@ function turnEpochMatches(event: RuntimeEvent): boolean {
 /**
  * The single durable application gate for the coarse Agent Runtime stream.
  *
- * Ingress orders/deduplicates, then commits the event-log row, restart head and
- * session-recency projection in one session-ledger transaction. The board is a
+ * Ingress orders/deduplicates, then commits the event-log row and restart head in one
+ * session-ledger transaction; it writes the session row only for a field the event changes
+ * (an `oomKilled` stop reason), never for recency (POD-7678). The board is a
  * separate oplog projector: it advances its own durable event-id cursor only
  * after a safe-repeat application, so a crash after ingress but before fan-out
  * is recovered by {@link replayBoardProjection} at boot or the next delivery.

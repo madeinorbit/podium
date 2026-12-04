@@ -13,6 +13,7 @@ import { attachCommandDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { started } from '../test-support/session-run'
+import { countStatements } from '../test-support/statement-count'
 import { RUNTIME_EVENT_LOG_KIND, type RuntimeEventLogRecord } from './events'
 import { afterCommit } from './executor/executor'
 
@@ -153,6 +154,16 @@ async function bindContract(
   await bindCompletion
   return sessionId
 }
+
+/** The statements of a tally that write the sessions table (POD-7678). */
+const sessionRowWrites = (byQuery: ReadonlyMap<string, number>): string[] =>
+  [...byQuery.keys()].filter((key) => /^(insert into|update) "sessions"[ (]/i.test(key))
+
+/** How many statements of a tally insert runtime event rows. */
+const eventRowInserts = (byQuery: ReadonlyMap<string, number>): number =>
+  [...byQuery]
+    .filter(([key]) => /^insert into "podium_events"[ (]/i.test(key))
+    .reduce((n, [, count]) => n + count, 0)
 
 describe('durable runtime observation gate', () => {
   it('paces and resumes an interrupted 2,000-item turn-end replay before a live turn without losing order, aliases or fences', async () => {
@@ -347,20 +358,28 @@ describe('durable runtime observation gate', () => {
       const before = (await store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
       const saves = vi.spyOn(store.events, 'saveRuntimeEventCheckpoint')
       acks.length = 0
-      await Promise.all([
-        send(terminalItemEvent({ at, seq: 3, item: item(3) }), 'a'),
-        send(terminalItemEvent({ at, seq: 4, item: item(4) }), 'b'),
-        // Same cursor as the event before it: decided against that event's head.
-        send(terminalItemEvent({ at, seq: 4, item: item(4) }), 'b-again'),
-        send({ ...terminalItemEvent({ at, seq: 5, item: item(5) }), at: 'not a time' }, 'bad-time'),
-        send(
-          { ...terminalItemEvent({ at, seq: 6, item: item(6) }), observerGeneration: 0 },
-          'stale',
-        ),
-        send(terminalItemEvent({ at, seq: 7, item: item(7) }), 'c'),
-      ])
+      const batch = await countStatements(store, () =>
+        Promise.all([
+          send(terminalItemEvent({ at, seq: 3, item: item(3) }), 'a'),
+          send(terminalItemEvent({ at, seq: 4, item: item(4) }), 'b'),
+          // Same cursor as the event before it: decided against that event's head.
+          send(terminalItemEvent({ at, seq: 4, item: item(4) }), 'b-again'),
+          send(
+            { ...terminalItemEvent({ at, seq: 5, item: item(5) }), at: 'not a time' },
+            'bad-time',
+          ),
+          send(
+            { ...terminalItemEvent({ at, seq: 6, item: item(6) }), observerGeneration: 0 },
+            'stale',
+          ),
+          send(terminalItemEvent({ at, seq: 7, item: item(7) }), 'c'),
+        ]),
+      )
       expect(saves).toHaveBeenCalledTimes(1)
-      saves.mockRestore()
+      // A run that changes no session field writes no sessions row (POD-7678): the event rows
+      // and the checkpoint commit alone.
+      expect(sessionRowWrites(batch.byQuery)).toEqual([])
+      expect(eventRowInserts(batch.byQuery)).toBeGreaterThan(0)
       expect(acks.map((ack) => [ack.deliveryId, ack.outcome, ack.rejectionReason])).toEqual([
         ['a', 'committed', undefined],
         ['b', 'committed', undefined],
@@ -384,6 +403,14 @@ describe('durable runtime observation gate', () => {
         'slice-4',
         'slice-7',
       ])
+      // The single-event path (POD-7678): one item, its event row and checkpoint, no sessions row.
+      const single = await countStatements(store, () =>
+        send(terminalItemEvent({ at, seq: 8, item: item(8) }), 'single'),
+      )
+      expect(saves).toHaveBeenCalledTimes(2)
+      saves.mockRestore()
+      expect(sessionRowWrites(single.byQuery)).toEqual([])
+      expect(eventRowInserts(single.byQuery)).toBeGreaterThan(0)
     } finally {
       await registry.dispose()
       await store.close()
@@ -793,6 +820,9 @@ describe('durable runtime observation gate', () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const sessionId = await bindContract(registry, store)
+    // No runtime event writes a conversation's summary: a full turn leaves it alone (POD-7678,
+    // taken over from POD-7307).
+    const summaries = vi.spyOn(store.conversations.index, 'setMeta')
     const initial = await registry.modules.sessions.sessionById(sessionId)
     expect(initial).toBeDefined()
     const legacyAt = new Date(Date.parse(initial?.lastActiveAt ?? '') + 1_000).toISOString()
@@ -1112,6 +1142,8 @@ describe('durable runtime observation gate', () => {
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(7)
 
     await restarted.modules.sessions.runtimeGateway.replayBoardProjection()
+    expect(summaries).not.toHaveBeenCalled()
+    summaries.mockRestore()
     await restarted.dispose()
     await store.close()
   })

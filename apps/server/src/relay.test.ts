@@ -4960,6 +4960,37 @@ describe('hibernation', () => {
     expect((await reg.modules.sessions.listSessions(undefined, 'rpc'))[0]?.status).toBe('starting')
   })
 
+  // POD-7678 (24): with the 12-second write gone, a wake is stored by the write that wakes. Both
+  // callers of `markResumed`: reopening a live session by its resume ref, and a resurrect. The
+  // row is read straight from the store, as a restart right after would find it.
+  it('stores each wake in the row by the write that wakes', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const sessionId = await liveSession(reg, daemon)
+    const stored = async () =>
+      (await reg.sessionStore.sessions.getSession(sessionId as SessionId))?.lastResumedAt ?? null
+    const before = await stored()
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    await reg.modules.issueSessionLifecycle.resumeSession({
+      agentKind: 'claude-code',
+      cwd: '/w',
+      resume: { kind: 'claude-session', value: 'abc-123' },
+      conversationId: 'abc-123',
+    })
+    const reopened = await stored()
+    expect(reopened).not.toBeNull()
+    expect(reopened).not.toBe(before)
+    await reg.modules.sessions.hibernateSession({ sessionId })
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
+      ok: true,
+    })
+    const woke = await stored()
+    expect(woke).not.toBeNull()
+    expect(Date.parse(woke!)).toBeGreaterThan(Date.parse(reopened!))
+  })
+
   // The daemon REFUSES a spawn frame carrying neither `binding` nor
   // `adoptedBinding` (MISSING_SESSION_BINDING_MESSAGE), so a resurrect that
   // omitted it left every parked session unresumable — green on both sides of

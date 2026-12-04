@@ -204,3 +204,68 @@ describe('the sessionLastActive report on the server (POD-7678)', () => {
     expect((await s.row()).lastActiveAt).toBe(at(20))
   })
 })
+
+describe('a terminal size the daemon reported (POD-7678, 25)', () => {
+  it('is in the row after an immediate restart, with no 12-second write', async () => {
+    const s = await shell()
+    await s.reg.gateway.routeDaemonFrame(s.machineId, {
+      type: 'geometryApplied',
+      sessionId: s.sessionId,
+      geometry: { cols: 132, rows: 40 },
+    })
+    // The server stops at once: no timer is left to write the size.
+    await s.reg.dispose()
+    registries.splice(registries.indexOf(s.reg), 1)
+    expect(await s.store.sessions.getSession(s.sessionId as SessionId)).toMatchObject({
+      geometry: { cols: 132, rows: 40 },
+    })
+  })
+})
+
+describe('the work list on a second client app (POD-7678, 15)', () => {
+  it('follows activity within one gap, with the server clock frozen and no timer', async () => {
+    // The server's clock stands still: whatever moves the order is the report, not a timer.
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.parse('2999-01-01T00:00:00.000Z') })
+    try {
+      const store = await openTestStore(':memory:')
+      const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+      registries.push(reg)
+      await attachHostDaemon(reg, () => {})
+      const machineId = reg.sessionStore.hostMachine!.id
+      const ids: string[] = []
+      for (const cwd of ['/older', '/newer']) {
+        const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd })
+        await reg.gateway.routeDaemonFrame(machineId, {
+          type: 'bind',
+          sessionId,
+          cmd: 'bash',
+          cwd,
+          agentKind: 'shell',
+          geometry: { cols: 80, rows: 24 },
+        })
+        ids.push(sessionId)
+      }
+      const [older, newer] = ids as [string, string]
+      const from = (await store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
+      const lastActive = (sessionId: string, time: string) =>
+        reportToServer(reg, machineId, 'sessionLastActive', { sessionId, at: time })
+      /** The work list as a client app that applied the synced session changes orders it. */
+      const workList = async () => {
+        const latest = new Map<string, string>()
+        for (const change of await store.sync.changesSince(from, 10_000)) {
+          if (change.entity !== 'session' || change.payload === null) continue
+          const value = JSON.parse(change.payload) as { lastActiveAt?: string }
+          if (value.lastActiveAt) latest.set(change.entityId, value.lastActiveAt)
+        }
+        return [...latest].sort((a, b) => (a[1] < b[1] ? 1 : -1)).map(([id]) => id)
+      }
+      await lastActive(newer, at(10))
+      expect(await workList()).toEqual([newer])
+      // The older session becomes active, 30 s later: under one gap.
+      await lastActive(older, at(40))
+      expect(await workList()).toEqual([older, newer])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
