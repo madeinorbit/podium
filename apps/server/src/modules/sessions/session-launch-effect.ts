@@ -71,6 +71,7 @@ import type { EffectExecutor, EffectOutcome } from '../effects/registry'
 import { NO_TARGET } from '../sync-write/registry'
 import { sessionCommandCtx } from './command-ctx'
 import { type CreateInput, createSessionNow, resumeSessionNow } from './command-plane'
+import { LAUNCH_FAULT, launchErrorOfRecord } from './launch-error'
 import {
   type HeldDraftArtifact,
   SESSION_LAUNCH_KIND,
@@ -80,6 +81,7 @@ import type { SessionWriter } from './lifecycle'
 import { NO_LONGER_ALLOWED } from './lifecycle-controller'
 import type { SessionSpawnResult } from './session-start'
 
+export { launchErrorOfRecord } from './launch-error'
 export {
   createThroughLaunchEffect,
   refuseUnplaceable,
@@ -465,24 +467,6 @@ function launchFailed(error: unknown): EffectOutcome {
   return isClientRefusal(error)
     ? refused(message)
     : { status: 'failed', error: { code: LAUNCH_FAULT, message } }
-}
-
-/** The record code of a launch that failed rather than refused. */
-const LAUNCH_FAULT = 'failed'
-
-/**
- * The error a failed launch's caller gets when the run's own error is not in
- * this process (`errorOf` no longer holds it, or another
- * process ran the record): a refusal in its own words, a fault as a plain error,
- * which every transport answers with a generic sentence (POD-7617).
- */
-export function launchErrorOfRecord(
-  row: { readonly error?: { readonly code: string; readonly message: string } | undefined },
-  fallback: string,
-): Error {
-  const message = row.error?.message ?? fallback
-  if (row.error === undefined || row.error.code === LAUNCH_FAULT) return new Error(message)
-  return new TRPCError({ code: 'PRECONDITION_FAILED', message })
 }
 
 /**

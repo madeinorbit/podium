@@ -42,6 +42,7 @@ import {
   type RecordSourcePort,
 } from '@podium/sync'
 import { FEED_RESCOPE_THRESHOLD } from '@podium/sync/bootstrap-worker'
+import { composedLedgerOf, registerComposedLedger } from './composed-ledger'
 import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { makeEffectFeedCapture } from './modules/effects/feed'
@@ -63,6 +64,7 @@ import { applyAfterCommit, spanOpen } from './store/executor/executor'
 import { installSessionSourceWrites } from './sync/session-source-writes'
 import { WriteContexts } from './write-contexts'
 
+export { composedLedgerOf } from './composed-ledger'
 export {
   composeReading,
   composeReadLedger,
@@ -94,19 +96,12 @@ export interface LedgerComposition {
   flush(): Promise<void>
 }
 
-const composed = new WeakMap<SessionStore, LedgerComposition>()
-
-/** `store`'s composition, if one was built. */
-export function composedLedgerOf(store: SessionStore): LedgerComposition | undefined {
-  return composed.get(store)
-}
-
 /** `store`'s composition: the one already built, else a new one with `options`. */
 export function ledgerFor(
   store: SessionStore,
   options: LedgerCompositionOptions,
 ): LedgerComposition {
-  return composed.get(store) ?? composeLedger(store, options)
+  return composedLedgerOf(store) ?? composeLedger(store, options)
 }
 
 /**
@@ -186,7 +181,7 @@ export function composeLedger(
     writes,
     flush: async () => await ledger.authority.flushAccessMoves(),
   }
-  composed.set(store, composition)
+  registerComposedLedger(store, composition)
   return composition
 }
 

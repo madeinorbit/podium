@@ -20,7 +20,8 @@ import {
 import type { RegistryModules } from '../../relay'
 import { refusalAsTrpcError } from '../sync-write/route-adapter'
 import type { CreateInput, ResumeInput } from './command-plane'
-import { launchErrorOfRecord, type SessionLaunchInput } from './session-launch-effect'
+import { launchErrorOfRecord } from './launch-error'
+import type { SessionLaunchInput } from './session-launch-effect'
 import { sessionPrincipal } from './session-principal'
 import type { SessionSpawnResult } from './session-start'
 

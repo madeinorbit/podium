@@ -56,6 +56,13 @@ export const SITES: CompositionSite[] = [
     note: 'Process boot. Its own comments call the order load-bearing ("Order matters between these two"), and nothing was checking it.',
   },
   {
+    id: 'start-sync-process',
+    file: 'apps/server/src/sync-process.ts',
+    kind: 'constructor',
+    container: 'startSyncProcess',
+    note: 'The Sync process assembles its read-only store, workspace admission, feed listener and heartbeat in startup order.',
+  },
+  {
     id: 'session-store',
     file: 'apps/server/src/store.ts',
     kind: 'constructor',

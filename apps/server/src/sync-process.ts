@@ -290,7 +290,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   const connectionOf = new Map<NativeGatewaySocket, FeedConnection>()
   const now = Date.now
 
-  const compose = async (id: WorkspaceId): Promise<SyncWorkspace> => {
+  async function compose(id: WorkspaceId): Promise<SyncWorkspace> {
     const store = await step('opening the workspace store', () => database.workspace(id))
     const identity = await step('opening the identity', () =>
       openServerIdentity(store, {
@@ -403,7 +403,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     }
   }
 
-  const endAccess = (conn: FeedConnection): void => {
+  function endAccess(conn: FeedConnection): void {
     log.info('a feed socket ended: the member has no access', {
       workspaceId: conn.workspace.id,
       memberId: conn.principal.user,
@@ -482,7 +482,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     log.info('workspace composition dropped', { workspaceId: workspace.id })
   }
 
-  const detach = (conn: FeedConnection): void => {
+  function detach(conn: FeedConnection): void {
     if (!conn.workspace.connections.delete(conn)) return
     conn.workspace.feed.detach(conn.id)
     release(conn.workspace)
@@ -524,7 +524,7 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     connection?: FeedConnection
   }
 
-  const onFrame = (conn: FeedConnection, raw: string | Buffer): void => {
+  function onFrame(conn: FeedConnection, raw: string | Buffer): void {
     if (typeof raw !== 'string') {
       protocolError(conn)
       return
@@ -652,11 +652,11 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
    * would be accepted: the main process's pipe asks this way when its own upgrade to the child
    * was refused, because a refused WebSocket client learns no body (POD-7767).
    */
-  const upgradeFeed = async (
+  async function upgradeFeed(
     request: Request,
     url: URL,
     server: NativeServer<FeedSocketData> | undefined,
-  ): Promise<Response | undefined> => {
+  ): Promise<Response | undefined> {
     let held: SyncWorkspace | undefined
     try {
       const answer = await admitClientUpgrade(request, url, {

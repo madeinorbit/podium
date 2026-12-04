@@ -1,5 +1,5 @@
 import type { SessionId } from '@podium/model'
-import { composedLedgerOf } from '../../ledger-composition'
+import { composedLedgerOf } from '../../composed-ledger'
 import type { SessionStore } from '../../store'
 import { isSystemLockSession, OPERATOR_LOCK_SESSION } from '../../store/locks'
 import { saveSystemIssueNotice } from '../../system-notices'
