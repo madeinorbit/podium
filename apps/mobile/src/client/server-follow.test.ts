@@ -165,7 +165,8 @@ describe('the phone follows a moved server (POD-5921)', () => {
       { via: 'transfer', origin: NEW, transferId: frame.transferId, claimToken: 'c'.repeat(64) },
     ])
     // The hub did not dial the target by itself, without a credential.
-    expect(urls).toEqual(['wss://old-words.trycloudflare.com/client'])
+    // (The request socket always names the sync cap the server requires, POD-7768.)
+    expect(urls).toEqual(['wss://old-words.trycloudflare.com/client?cap=sync.http.v1'])
     stop()
     hub.dispose()
 
