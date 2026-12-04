@@ -195,6 +195,8 @@ async function fixture() {
       }
     }
     await registry.modules.sessions.flushBroadcasts()
+    // The app's socket has every row the log holds now (POD-7769: the feed follows the log).
+    await relayFeed(registry).flush()
   }
   const localState = () => handle.state()
   const projectedState = async () =>
