@@ -1889,6 +1889,26 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "a job kind's payload schema (a zod schema in practice) checking the payload a schedule stores (POD-7291). Validation decides and returns; it writes nothing and tells no one.",
   },
+  'apps/server/src/modules/housekeeping/schedule.ts#<module>.housekeepingJob': {
+    kind: 'contained',
+    why: 'Selects immutable housekeeping kind metadata (name, lane and payload schema); it neither reads stored rows nor schedules or publishes work.',
+  },
+  'apps/server/src/store/events.ts#EventsRepository.eventAppended': {
+    kind: 'contained',
+    why: 'The workspace-store hook reads the steward policy and schedules its job in the event append transaction; rollback discards the job and its wake-up runs only after the outer commit.',
+  },
+  'apps/server/src/store/messages.ts#MessagesRepository.expiryScheduled': {
+    kind: 'contained',
+    why: 'The workspace-store hook upserts the earliest expiry job inside the message insert transaction; it sends no message and defers the worker wake-up until the outer commit.',
+  },
+  'apps/server/src/store/machines.ts#MachinesRepository.connectionScheduled': {
+    kind: 'contained',
+    why: 'The workspace-store hook schedules the keyed connect-scan job in the enrollment or reconnect transaction; it makes no daemon request, and the wake-up waits for the outer commit.',
+  },
+  'apps/server/src/store/executor/post-commit.ts#CommitRegistration.live': {
+    kind: 'contained',
+    why: 'Reads whether a transaction registration survived rollback, so the housekeeping producer memo can discard an aborted savepoint deadline; it returns a boolean and writes or publishes nothing.',
+  },
   'apps/server/src/modules/machine-commands/kinds.ts#CommandEndedHandler.CommandEndedHandler': {
     kind: 'opaque',
     why: "a feature's reaction to the end of one of its commands, registered with `onCommandEnded` and run inside the transaction that ended the command, with that transaction's store: a throw rolls it back. That contract makes it part of the unit of work; anything it must announce belongs in that store's post-commit mechanisms. The body is the feature's, analysed where the feature writes it down.",
