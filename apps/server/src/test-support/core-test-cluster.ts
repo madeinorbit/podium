@@ -414,6 +414,8 @@ function spawnCore(
   roles: string | undefined = undefined,
   jobs: CoreJobOptions = {},
   effectMode?: 'execute' | 'observe',
+  /** More environment for this process, set last (POD-7901: a deployment's own settings). */
+  extraEnv: Readonly<Record<string, string>> = {},
 ) {
   // SQLITE: ONE FILE, SEVERAL WRITERS (POD-7704). Every Core shares the first one's state
   // directory, so its database file and its local wake-up socket; the first boots the file and
@@ -471,6 +473,7 @@ function spawnCore(
               PODIUM_CORE_TEST_WORKER_STALL_MS: String(jobs.stallMs),
               PODIUM_BACKGROUND_WORKER_HEARTBEAT_MS: String(Math.max(50, jobs.stallMs / 6)),
             }),
+        ...extraEnv,
       },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     },
@@ -848,6 +851,7 @@ export async function startCoreTestCluster(
     workerStallMs,
     reactions = false,
     syncChild = {},
+    env = {},
   }: {
     postgresProcesses?: number
     /** Core processes on the SQLite file: the first boots it, every other is a second writer. */
@@ -880,6 +884,8 @@ export async function startCoreTestCluster(
      * self-hosted server does. On SQLite only one of them may: the child's socket is the file's.
      */
     syncChild?: Readonly<Record<number, boolean>>
+    /** More environment of a process, by index, e.g. a deployment setting (POD-7901). */
+    env?: Readonly<Record<number, Readonly<Record<string, string>>>>
   } = {},
 ) {
   const size = engine === 'pg' ? postgresProcesses : sqliteProcesses
@@ -957,6 +963,7 @@ export async function startCoreTestCluster(
           : effectExecutors.includes(index)
             ? 'execute'
             : 'observe',
+        env[index],
       )
     cores.set(index, core)
     try {

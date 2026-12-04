@@ -223,6 +223,7 @@ import { compressHttpResponse } from './response-compression'
 import { resolveServerRole, type ServerRoleConfig } from './roles'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { configuredMcpUrl, MCP_URL_ENV, serverMcpUrl } from './server-mcp-url'
 import { type ServerCapabilities, type ServerMode, serverCapabilities } from './server-mode'
 import { createServerReadiness } from './server-readiness'
 import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
@@ -817,6 +818,16 @@ export async function startServer(
   // hold this server's session cookie (PDM-26).
   assertAppUrlCompatible(config, process.env)
   const feedPollingEnabled = resolveUpdateFeedPolling(config, process.env)
+  // Where an agent reaches the `/mcp` route when the deployment names it (POD-7901); a malformed
+  // value fails the boot here.
+  const mcpUrlConfigured = configuredMcpUrl(process.env)
+  // Asked at each start, so the listener's port and a changed public URL are read once known.
+  const ownMcpUrl = (): string | undefined =>
+    serverMcpUrl({
+      configured: mcpUrlConfigured,
+      apiPort: runs.api && boundPort > 0 ? boundPort : undefined,
+      publicUrl: claimedPublicUrl(),
+    })
   const updateScope = resolveUpdateScope(config, process.env)
   const fleetOnly = updateScope === 'fleet-only'
   ensureInstanceStateIdentity({ instanceId })
@@ -1003,6 +1014,9 @@ export async function startServer(
     // The server's baked product label is the Phase 1 target identity. The richer
     // release-manifest descriptor remains an optional /version publication seam.
     targetVersion: () => appVersion,
+    // THE `/mcp` URL OF EVERY PROCESS (POD-7901): a start resolved in a process that does not
+    // serve the API mounts the route too.
+    serverMcpUrl: () => ownMcpUrl(),
     // Absent under `transcriptLake: 'off'` (PDM-26), which is the no-op shape
     // TranscriptLake already supports — the mirror and the indexer are simply
     // never constructed. Spread rather than `undefined` so its absence keeps
@@ -2710,6 +2724,13 @@ export async function startServer(
 
     settled = true
     boundPort = server.port
+    // A process that resolves starts and knows no `/mcp` URL starts every agent without the
+    // server's tools: said once, with the setting that fixes it.
+    if (runs.machine && !ownMcpUrl()) {
+      log.warn(
+        `no /mcp URL for session tool mounts: agents started here get no Podium tools; set ${MCP_URL_ENV} or the public URL`,
+      )
+    }
     // BACKGROUND JOBS (POD-7291; design 4.7), off the listen path like the janitor below. With
     // the worker role: the kinds flagged `needsMachineLink` on this loop when it holds daemon
     // links, and lane `worker` inline in a worker-only process or in ONE supervised child.

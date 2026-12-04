@@ -35,6 +35,7 @@
  * | PODIUM_UPDATE_SCOPE           | config.updateScope      | `resolveUpdateScope()` — 'fleet-only' = CI owns server  |
  * | PODIUM_TRANSCRIPT_LAKE        | config.transcriptLake   | `resolveTranscriptLake()` — 'off' = no mirroring        |
  * | PODIUM_SERVER_ROLES           | — (env-only, per process)| `resolveServerProcessRoles()` — api,machine,worker,sync; api,machine,worker if unset |
+ * | PODIUM_MCP_URL                | — (env-only, per process)| apps/server `configuredMcpUrl()` — where agents reach `/mcp` |
  * | PODIUM_FILE_STORAGE_BACKEND   | config.fileStorage      | `resolveFileStorage()` — 'local' (default) or 's3'     |
  * | PODIUM_FILE_STORAGE_ENDPOINT/_BUCKET/_REGION | config.fileStorage.* | `resolveFileStorage()` — the bucket, for 's3' |
  * | PODIUM_FILE_STORAGE_ACCESS_KEY_ID/_SECRET_ACCESS_KEY | — (env-only secret) | `resolveFileStorage()` — the bucket's key pair |

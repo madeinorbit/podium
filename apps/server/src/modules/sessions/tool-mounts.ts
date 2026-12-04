@@ -25,6 +25,10 @@ export interface SessionToolMountContext extends SessionInstructionContext {
    *  time a provider asks for it, derived again for every later start. A provider that mounts
    *  the server's own `/mcp` route sends it so the route knows the calling session. */
   sessionToolToken(): Promise<string>
+  /** Where the agent reaches this deployment's own `/mcp` route (POD-7901), the same in every
+   *  server process, the ones that do not serve the API included. Undefined when the deployment
+   *  names none: a provider that mounts the route then contributes nothing. */
+  serverMcpUrl: string | undefined
 }
 
 /** What a provider contributes for one start: the mount's URL and headers. */
@@ -61,6 +65,8 @@ export class SessionToolMountRegistry {
       sessionToolToken(input: SessionToolMountInput): Promise<string>
       /** Whether this harness takes MCP servers (the manifest's `mcp`); a test may replace it. */
       supportsMcp?(agentKind: AgentKind): boolean
+      /** This deployment's own `/mcp` URL, asked once per start (`server-mcp-url.ts`). */
+      serverMcpUrl?(): string | undefined
     },
   ) {}
 
@@ -100,6 +106,7 @@ export class SessionToolMountRegistry {
     let token: Promise<string> | undefined
     const context: SessionToolMountContext = {
       ...input,
+      serverMcpUrl: this.deps.serverMcpUrl?.(),
       sessionToolToken: () => {
         token ??= this.deps.sessionToolToken(input)
         return token

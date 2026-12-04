@@ -78,6 +78,38 @@ describe('SessionToolMountRegistry', () => {
     expect(await mounts.mountsFor(INPUT)).toHaveLength(1)
   })
 
+  it("hands every provider the deployment's own /mcp URL, asked at each start (POD-7901)", async () => {
+    let url: string | undefined
+    const token = vi.fn(async () => 'tok-s1')
+    const mounts = new SessionToolMountRegistry({
+      sessionToolToken: token,
+      serverMcpUrl: () => url,
+    })
+    // The shape of the server's own `podium` mount: the route's URL with the session's token,
+    // nothing when the process knows no URL.
+    mounts.register({
+      source: 'test:server',
+      mountName: 'podium',
+      mount: async (context) =>
+        context.serverMcpUrl
+          ? {
+              url: context.serverMcpUrl,
+              headers: { authorization: `Bearer ${await context.sessionToolToken()}` },
+            }
+          : null,
+    })
+    expect(await mounts.mountsFor(INPUT)).toEqual([])
+    expect(token).not.toHaveBeenCalled()
+    url = 'https://api.example.com/mcp'
+    expect(await mounts.mountsFor(INPUT)).toEqual([
+      {
+        name: 'podium',
+        url: 'https://api.example.com/mcp',
+        headers: { authorization: 'Bearer tok-s1' },
+      },
+    ])
+  })
+
   it('fails the start on a contribution that is not a mount, naming no header value', async () => {
     const { registry: mounts } = registry()
     mounts.register({

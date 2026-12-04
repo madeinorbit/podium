@@ -148,6 +148,21 @@ const server = await startServer({
   ...(syncChild === undefined ? {} : { syncChild }),
 })
 const store = server.registry.sessionStore
+// THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
+// with the session's tool token, nothing when this process knows no URL.
+if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
+  server.registry.modules.sessionToolMounts.register({
+    source: 'test:server-mcp',
+    mountName: 'podium',
+    mount: async (context) =>
+      context.serverMcpUrl
+        ? {
+            url: context.serverMcpUrl,
+            headers: { authorization: `Bearer ${await context.sessionToolToken()}` },
+          }
+        : null,
+  })
+}
 const gitWatch = coreTestGitWatch(server.registry)
 let memoryRefresh: ReturnType<typeof coreTestMemoryRefresh> | undefined
 const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS

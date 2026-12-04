@@ -349,6 +349,7 @@ import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/execut
 import { readKindTokens } from './sync/kind-tokens'
 import type { SyncDeltaPorts } from './sync/route-support'
 import { autoContinueSender, systemIssueNotice } from './system-notices'
+import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
 // Re-exported so repo-registry/superagent/tests keep importing the daemon-RPC
@@ -391,6 +392,13 @@ interface SessionRegistryOptions {
    * composition root supplies the baked app version; fixtures may omit it.
    */
   targetVersion?: () => string | undefined
+  /**
+   * Where an agent reaches this deployment's own `/mcp` route (POD-7901, `server-mcp-url.ts`),
+   * asked at every start: the same answer in a process that does not serve the API. Undefined:
+   * this process knows none, and a tool mount of the route is left out. Hosted mode adds the
+   * workspace here. Absent: none.
+   */
+  serverMcpUrl?: () => string | undefined
   /** Public half of this server's update-signing key, sent on every successful machine hello. */
   updatePubkey?: () => string
   /** Signed transition path to the current update key. */
@@ -1103,6 +1111,10 @@ export class SessionRegistry {
     )
     const sessionToolMounts = new SessionToolMountRegistry({
       sessionToolToken: async ({ sessionId }) => await sessionToolTokens.tokenFor(sessionId),
+      serverMcpUrl: () => {
+        const url = options.serverMcpUrl?.()
+        return url ? selfCallUrl(url, this.capabilities.mode, this.store.workspaceId) : undefined
+      },
     })
     const liveSessions = new Map<SessionId, Session>()
     // THE CLIENT CONNECTION SET, built before the sessions service that reads it:

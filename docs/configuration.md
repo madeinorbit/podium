@@ -359,6 +359,22 @@ listeners, sockets, timers or loops. Concretely:
 - A `sync` process answers `/feed`, `/health` and `/version`, and every other path
   with 404.
 
+### `PODIUM_MCP_URL` — where agents reach `/mcp`
+
+A session's agent is started with the server's own tools mounted: an MCP server at the
+`/mcp` route. The route is an `api` part, but the start is resolved by the process that
+holds the daemon's link (`machine`), so every process must know the route's URL. Each
+answers, first one wins:
+
+1. `PODIUM_MCP_URL` in the process's environment, an absolute `https://` or `http://` URL
+   with no credentials. A split deployment sets the same value on every process.
+2. In a process that serves `api`: its own listener, `http://127.0.0.1:<port>/mcp`. This is
+   every self-hosted install, where nothing needs setting.
+3. The public URL (`PODIUM_PUBLIC_URL` / `publicUrl`) with the path `/mcp`.
+
+A `machine` process that finds none warns at start, and its agents start without the
+server's tools. A hosted server adds the session's workspace to the URL.
+
 Every process logs the socket paths it serves once at start (`serving sockets`). A
 process with no role list also says there that `/client` serves saved data (until
 the client apps move to `/feed`).
