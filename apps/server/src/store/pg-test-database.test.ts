@@ -227,91 +227,86 @@ function admissionProcess() {
 // run them locally with at most two workers, so one three-worker child can fit.
 describe.skipIf(
   testStoreEngine() !== 'pg' ||
-  process.env.PODIUM_TEST_PG_URL !== localUrl ||
-  Number(process.env.PODIUM_TEST_WORKERS ?? 2) > 2,
-)(
-  'shared Postgres volume admission',
-  () => {
-    const runs: PgTestRun[] = []
-    const children: ReturnType<typeof admissionProcess>[] = []
-    afterEach(async () => {
-      for (const { child, exited } of children.splice(0)) {
-        child.stdin.end('release\n')
-        child.kill('SIGKILL')
-        await exited
-      }
-      for (const run of runs.splice(0)) await run.drop()
-    })
+    process.env.PODIUM_TEST_PG_URL !== localUrl ||
+    Number(process.env.PODIUM_TEST_WORKERS ?? 2) > 2,
+)('shared Postgres volume admission', () => {
+  const runs: PgTestRun[] = []
+  const children: ReturnType<typeof admissionProcess>[] = []
+  afterEach(async () => {
+    for (const { child, exited } of children.splice(0)) {
+      child.stdin.end('release\n')
+      child.kill('SIGKILL')
+      await exited
+    }
+    for (const run of runs.splice(0)) await run.drop()
+  })
 
-    it('admits only one of two simultaneous runs whose combined budgets do not fit', async () => {
-      const first = admissionProcess()
-      const second = admissionProcess()
-      children.push(first, second)
-      const outcomes = await Promise.all([first.outcome, second.outcome])
-      expect(outcomes.filter((result) => result.admitted)).toHaveLength(1)
-      expect(outcomes.find((result) => !result.admitted)?.error).toMatch(/reserved by other runs/)
-      for (const [index, process] of [first, second].entries()) {
-        if (outcomes[index]?.admitted) process.child.stdin.end('release\n')
-        expect(await process.exited).toBe(outcomes[index]?.admitted ? 0 : 1)
-      }
-      children.length = 0
-      // Teardown returned the capacity; a new run of the same size fits again.
-      runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
-    })
+  it('admits only one of two simultaneous runs whose combined budgets do not fit', async () => {
+    const first = admissionProcess()
+    const second = admissionProcess()
+    children.push(first, second)
+    const outcomes = await Promise.all([first.outcome, second.outcome])
+    expect(outcomes.filter((result) => result.admitted)).toHaveLength(1)
+    expect(outcomes.find((result) => !result.admitted)?.error).toMatch(/reserved by other runs/)
+    for (const [index, process] of [first, second].entries()) {
+      if (outcomes[index]?.admitted) process.child.stdin.end('release\n')
+      expect(await process.exited).toBe(outcomes[index]?.admitted ? 0 : 1)
+    }
+    children.length = 0
+    // Teardown returned the capacity; a new run of the same size fits again.
+    runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
+  })
 
-    it('reclaims a killed owner and its clones before admitting another run', async () => {
-      const process = admissionProcess()
-      children.push(process)
-      const outcome = await process.outcome
-      expect(outcome.admitted).toBe(true)
-      const name = `${pgRunPrefix(outcome.runId as string)}0_${process.child.pid}_1`
-      const admin = connectPgTest(localUrl)
-      try {
-        await admin.unsafe(
-          `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(outcome.template as string)} STRATEGY FILE_COPY`,
-        )
-      } finally {
-        await admin.close({ timeout: 5 })
-      }
-      process.child.kill('SIGKILL')
-      await process.exited
-      children.length = 0
-      runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
-      expect(await existing([name, outcome.template as string])).toEqual([])
-    })
-
-    it('keeps a live template and clone, then prunes the template after release', async () => {
-      const first = await preparePgTestServer(localEnv, smallTemplate())
-      runs.push(first)
-      const name = `${pgRunPrefix(first.runId)}0_${process.pid}_1`
-      const admin = connectPgTest(localUrl)
-      try {
-        await admin.unsafe(
-          `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(first.template)} STRATEGY FILE_COPY`,
-        )
-      } finally {
-        await admin.close({ timeout: 5 })
-      }
-      const second = await preparePgTestServer(localEnv, smallTemplate())
-      runs.push(second)
-      expect((await existing([first.template, name])).sort()).toEqual([first.template, name].sort())
-      await first.drop()
-      runs.push(await preparePgTestServer(localEnv, smallTemplate()))
-      expect(await existing([first.template, name])).toEqual([])
-      expect(await existing([second.template])).toEqual([second.template])
-    })
-
-    it('does not strand capacity after a template build fails', async () => {
-      const failed = {
-        ...smallTemplate(),
-        async build() {
-          throw new Error('injected build failure')
-        },
-      }
-      await expect(preparePgTestServer(localEnv, failed, 3)).rejects.toThrow(
-        'injected build failure',
+  it('reclaims a killed owner and its clones before admitting another run', async () => {
+    const process = admissionProcess()
+    children.push(process)
+    const outcome = await process.outcome
+    expect(outcome.admitted).toBe(true)
+    const name = `${pgRunPrefix(outcome.runId as string)}0_${process.child.pid}_1`
+    const admin = connectPgTest(localUrl)
+    try {
+      await admin.unsafe(
+        `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(outcome.template as string)} STRATEGY FILE_COPY`,
       )
-      runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
-    })
-  },
-)
+    } finally {
+      await admin.close({ timeout: 5 })
+    }
+    process.child.kill('SIGKILL')
+    await process.exited
+    children.length = 0
+    runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
+    expect(await existing([name, outcome.template as string])).toEqual([])
+  })
+
+  it('keeps a live template and clone, then prunes the template after release', async () => {
+    const first = await preparePgTestServer(localEnv, smallTemplate())
+    runs.push(first)
+    const name = `${pgRunPrefix(first.runId)}0_${process.pid}_1`
+    const admin = connectPgTest(localUrl)
+    try {
+      await admin.unsafe(
+        `CREATE DATABASE ${quotePgIdentifier(name)} TEMPLATE ${quotePgIdentifier(first.template)} STRATEGY FILE_COPY`,
+      )
+    } finally {
+      await admin.close({ timeout: 5 })
+    }
+    const second = await preparePgTestServer(localEnv, smallTemplate())
+    runs.push(second)
+    expect((await existing([first.template, name])).sort()).toEqual([first.template, name].sort())
+    await first.drop()
+    runs.push(await preparePgTestServer(localEnv, smallTemplate()))
+    expect(await existing([first.template, name])).toEqual([])
+    expect(await existing([second.template])).toEqual([second.template])
+  })
+
+  it('does not strand capacity after a template build fails', async () => {
+    const failed = {
+      ...smallTemplate(),
+      async build() {
+        throw new Error('injected build failure')
+      },
+    }
+    await expect(preparePgTestServer(localEnv, failed, 3)).rejects.toThrow('injected build failure')
+    runs.push(await preparePgTestServer(localEnv, smallTemplate(), 3))
+  })
+})
