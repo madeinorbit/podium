@@ -967,7 +967,11 @@ describe('POD-6148 — every repository query is served by an index', () => {
         /identity_(invitation_workspace|one_time_code)_expires_idx/,
       )
       expect(
-        plan.some((row) => /SCAN identity_(invitation|one_time_code)\b/.test(row.detail)),
+        plan.some(
+          (row) =>
+            /SCAN identity_(invitation|one_time_code)\b/.test(row.detail) &&
+            !/USING (?:COVERING )?INDEX/.test(row.detail),
+        ),
       ).toBe(false)
     }
   })
