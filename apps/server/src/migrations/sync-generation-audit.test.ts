@@ -166,7 +166,7 @@ function missingBumps(sql: string): string[] {
 
 describe('synced data migration generations', () => {
   it('housekeeping jobs changes no synced record generation', () => {
-    const migration = DRIZZLE_MIGRATIONS.find((m) => m.name === '20261204055905_housekeeping-jobs')
+    const migration = DRIZZLE_MIGRATIONS.find((m) => m.name.endsWith('_housekeeping-jobs'))
     expect(migration).toBeDefined()
     // Install jobs and private occurrence receipts only: no model values change.
     expect(missingBumps(migration!.sql)).toEqual([])

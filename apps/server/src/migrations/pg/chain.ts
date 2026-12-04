@@ -198,8 +198,10 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
   const statements = patched(await generateMigration(empty, snapshot))
   // The portable data backfill is also part of a fresh Postgres chain. Before the
   // baseline freezes there is no deployed older Postgres schema to upgrade.
+  const housekeepingName = sqliteNames.find((name) => name.endsWith('_housekeeping-jobs'))
+  if (!housekeepingName) throw new Error('the housekeeping jobs migration is missing')
   const housekeeping = readFileSync(
-    join(SQLITE_DRIZZLE_DIR, '20261204055905_housekeeping-jobs', 'migration.sql'),
+    join(SQLITE_DRIZZLE_DIR, housekeepingName, 'migration.sql'),
     'utf8',
   )
   const backfill = housekeeping.slice(housekeeping.indexOf('-- Every existing workspace'))
