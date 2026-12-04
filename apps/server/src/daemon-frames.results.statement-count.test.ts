@@ -44,7 +44,7 @@ interface Fixture {
 }
 
 /** `size` bound sessions, the first on an issue. */
-async function fixture(size: number, followEffects = false): Promise<Fixture> {
+async function fixture(size: number): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   // Pin one inbound frame, with no unrelated timer-driven ledger/queue/file
   // sweeps. On a remote engine those can otherwise overlap the counted window.
@@ -53,7 +53,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     rehearseBoot: true,
   })
   await settledCommand(() => attachHostDaemon(reg, () => {}, { repos: ['/repo'] }))
-  await quietBackgroundWork(reg, { keepLocalRefresh: followEffects })
+  await quietBackgroundWork(reg)
   // Complete the normal startup cursor load explicitly; later frames still
   // exercise the live durable board projection and all of its statements.
   await reg.modules.sessions.runtimeGateway.replayBoardProjection()
@@ -336,10 +336,11 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
   const approval = pin<Approval>(
     'approvalExecResult',
     async (size) => {
-      const f = await fixture(size, true)
+      const f = await fixture(size)
       // This case owns an executing approval. Start that dispatcher explicitly
       // in the otherwise maintenance-free fixture; decideApproval awaits it.
       f.reg.modules.effects?.runner.start()
+      await settledEffects(f.store, f.reg.modules.effects?.runner)
       const { id } = await settledCommand(() =>
         fileApproval(f.reg, {
           op: { kind: 'update' },
