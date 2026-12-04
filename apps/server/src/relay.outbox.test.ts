@@ -318,6 +318,19 @@ describe('queueText (durable outbox sends)', () => {
           expect.objectContaining({ type: 'spawn', sessionId: target }),
         ),
       )
+      // The woken process binds and the drain hands the row on, so the daemon holds it when the
+      // revocation lands. A wake is a `session.run` since POD-7680: the row of a woken session is
+      // handed on at its bind, no longer while it is starting.
+      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(target))
+      await vi.waitFor(() =>
+        expect(daemon).toContainEqual(
+          expect.objectContaining({
+            type: 'runtimeDurableSendRequest',
+            sessionId: target,
+            rowId: 'revoke-before-drain',
+          }),
+        ),
+      )
       // User lifecycle writes intentionally have no repository API yet.
       // @ts-expect-error test-only revocation through SessionStore's private connection
       const db = reg.sessionStore.db as {
@@ -335,6 +348,7 @@ describe('queueText (durable outbox sends)', () => {
         (message) =>
           message.type === 'runtimeDurableSendRequest' && message.rowId === 'revoke-before-drain',
       ).length
+      // The daemon binds the session again (a reconnect): the drain checks the row's sender anew.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(target))
       await settle(reg, target)
 
