@@ -28,9 +28,12 @@ function fanoutScenario(offset: number): EffectOnceScenario {
     trigger: async (registry) => {
       const h = await fixture(registry)
       try {
-        await Promise.all(Array.from({ length: 6 }, async (_, i) =>
-          await h.trigger(spawnMessage(`fanout-${offset + i}`), FANOUT_ISSUE),
-        ))
+        await Promise.all(
+          Array.from(
+            { length: 6 },
+            async (_, i) => await h.trigger(spawnMessage(`fanout-${offset + i}`), FANOUT_ISSUE),
+          ),
+        )
       } finally {
         h.service.dispose()
       }
@@ -43,11 +46,19 @@ export const SPAWN_BUDGET_SCENARIOS: Readonly<Record<string, EffectOnceScenario>
   'messages.spawn-once': {
     seed: async (registry) => {
       const h = await fixture(registry)
-      try { await h.seed() } finally { h.service.dispose() }
+      try {
+        await h.seed()
+      } finally {
+        h.service.dispose()
+      }
     },
     trigger: async (registry) => {
       const h = await fixture(registry)
-      try { await h.trigger() } finally { h.service.dispose() }
+      try {
+        await h.trigger()
+      } finally {
+        h.service.dispose()
+      }
     },
     count: async (registry) => await spawnedSessionCount(registry.sessionStore, 'spawn-once-'),
   },

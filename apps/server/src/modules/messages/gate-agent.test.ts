@@ -820,11 +820,13 @@ describe('agent spawn (gate)', () => {
     )
     expect(result.disposition).toBe('spawning')
     for (let used = 2; used <= SPAWN_BUDGET_PER_DAY; used++) {
-      await expect(gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' }))
-        .resolves.toMatchObject({ spawnBudget: { used, limit: SPAWN_BUDGET_PER_DAY } })
+      await expect(
+        gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' }),
+      ).resolves.toMatchObject({ spawnBudget: { used, limit: SPAWN_BUDGET_PER_DAY } })
     }
-    await expect(gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' }))
-      .rejects.toThrow(/spawn budget exhausted/)
+    await expect(
+      gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' }),
+    ).rejects.toThrow(/spawn budget exhausted/)
     expect(spawns).toHaveLength(SPAWN_BUDGET_PER_DAY - 1)
   })
 

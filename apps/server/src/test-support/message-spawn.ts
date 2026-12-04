@@ -2,10 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { asIssueId, asSessionId, asThreadId, asUserId, type IssueId } from '@podium/model'
 import type { IssueService } from '../modules/issues/service'
-import {
-  type MessageDeliveryDeps,
-  MessageDeliveryService,
-} from '../modules/messages/service'
+import { type MessageDeliveryDeps, MessageDeliveryService } from '../modules/messages/service'
 import type { MessageWriter } from '../modules/messages/writer'
 import type { MessageRow, SessionStore } from '../store'
 import { spanOpen } from '../store/executor/executor'
@@ -42,7 +39,10 @@ export function spawnMessage(id = 'spawn-once'): MessageRow {
   }
 }
 
-export async function spawnedSessionCount(store: SessionStore, messagePrefix = ''): Promise<number> {
+export async function spawnedSessionCount(
+  store: SessionStore,
+  messagePrefix = '',
+): Promise<number> {
   return (await store.sessions.sessionsWithIdPrefix(`${SPAWN_SESSION_PREFIX}${messagePrefix}`))
     .length
 }
@@ -141,7 +141,9 @@ export async function spawnFixture(
     writer,
     spawnOnWake,
     seed: async (message = spawnMessage()) =>
-      await writer.commit({ write: async (scope) => await store.messages.addMessage(scope, message) }),
+      await writer.commit({
+        write: async (scope) => await store.messages.addMessage(scope, message),
+      }),
     trigger: async (message = spawnMessage(), issueId: IssueId | null = SPAWN_ISSUE) =>
       await attemptSpawn(service, writer, message, issueId),
   }

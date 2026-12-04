@@ -87,8 +87,9 @@ async function spawnCase(): Promise<EffectOnceCase<Instance>> {
 
 async function budgetRows(store: SessionStore) {
   const queries = legacyWorkspaceQueries(store.database.queries, store.workspaceId)
-  return await store.transact(async () =>
-    await queries.rootDb.all<{ issue_key: string; day: string; count: number }>(sql`
+  return await store.transact(
+    async () =>
+      await queries.rootDb.all<{ issue_key: string; day: string; count: number }>(sql`
       SELECT issue_key, day, count FROM message_spawn_budgets
       WHERE workspace_id = ${store.workspaceId} ORDER BY issue_key, day
     `),
@@ -104,7 +105,10 @@ describe('the spawn budget and message claim are durable', () => {
     await expectEffectOnceAcrossRestart(await spawnCase())
   })
 
-  it.each(['refused', 'throwing'] as const)('a %s spawn releases its claim and spends both retries', async (failure) => {
+  it.each([
+    'refused',
+    'throwing',
+  ] as const)('a %s spawn releases its claim and spends both retries', async (failure) => {
     const h = await open()
     try {
       await h.seed()
@@ -242,15 +246,20 @@ describe('the spawn budget and message claim are durable', () => {
           { issue_key: SPAWN_ISSUE, day: SPAWN_AT.slice(0, 10), count: 1 },
         ])
       },
-      teardown: async (h) => { h.brakes.dispose(); await h.close() },
+      teardown: async (h) => {
+        h.brakes.dispose()
+        await h.close()
+      },
     }
     await expectConstantStatements(pin, 2)
     await expectArmed(pin, 2, (h, size) => {
       const take = h.store.messages.takeSpawnBudget.bind(h.store.messages)
-      const spy = vi.spyOn(h.store.messages, 'takeSpawnBudget').mockImplementation(async (...args) => {
-        for (let i = 0; i < size; i++) await h.store.messages.getWakeCooldown(`other-${i}`)
-        return await take(...args)
-      })
+      const spy = vi
+        .spyOn(h.store.messages, 'takeSpawnBudget')
+        .mockImplementation(async (...args) => {
+          for (let i = 0; i < size; i++) await h.store.messages.getWakeCooldown(`other-${i}`)
+          return await take(...args)
+        })
       return () => spy.mockRestore()
     })
   })
@@ -259,8 +268,12 @@ describe('the spawn budget and message claim are durable', () => {
     const h = await open()
     try {
       await h.seed()
-      const log = vi.spyOn(h.store.events, 'listEventsSince').mockRejectedValue(new Error('no log read'))
-      const byDay = vi.spyOn(h.store.events, 'listSpawnEventsOfDay').mockRejectedValue(new Error('no event count'))
+      const log = vi
+        .spyOn(h.store.events, 'listEventsSince')
+        .mockRejectedValue(new Error('no log read'))
+      const byDay = vi
+        .spyOn(h.store.events, 'listSpawnEventsOfDay')
+        .mockRejectedValue(new Error('no event count'))
       const budget = vi.spyOn(h.store.messages, 'takeSpawnBudget')
       await h.trigger()
       const repeat = await countStatements(h.store, async () => await h.trigger())
@@ -269,7 +282,10 @@ describe('the spawn budget and message claim are durable', () => {
       expect(budget).toHaveBeenCalledTimes(1)
       expect(log).not.toHaveBeenCalled()
       expect(byDay).not.toHaveBeenCalled()
-      expect(await h.service.takeSpawnBudget(asIssueId('another-issue'))).toEqual({ ok: true, count: 1 })
+      expect(await h.service.takeSpawnBudget(asIssueId('another-issue'))).toEqual({
+        ok: true,
+        count: 1,
+      })
     } finally {
       await h.close()
     }

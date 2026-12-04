@@ -12,9 +12,9 @@ import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
+import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 import { seedMessage } from './seed-message'
-import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {
