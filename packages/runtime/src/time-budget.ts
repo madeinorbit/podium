@@ -18,14 +18,14 @@ export interface TimeBudgetedJobMetrics {
   totalDurationMs: number
   /** Longest measured span between macrotask yields. */
   maxUninterruptedSliceMs: number
-  /** Placement signal: this job should move to a worker/janitor when practical. */
+  /** Placement signal: this job should move to a background worker when practical. */
   exceededPlacementThreshold: boolean
 }
 
 export interface TimeBudgetedJobOptions {
   /** Target uninterrupted slice. Defaults to 12ms (the specified 8–16ms band). */
   sliceBudgetMs?: number
-  /** Total-duration threshold for worker/janitor placement. Defaults to 50ms. */
+  /** Total-duration threshold for background worker placement. Defaults to 50ms. */
   placementThresholdMs?: number
   /** Checked before every bounded unit and after every macrotask yield. */
   signal?: AbortSignal

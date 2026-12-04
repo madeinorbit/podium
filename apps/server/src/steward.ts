@@ -453,9 +453,8 @@ export interface StewardDeps {
 }
 
 const CURSOR_KEY = 'cursor'
-/** A janitor tick is background work: bound one request tightly enough that the
- * coordinating server can keep serving while a genuinely interrupted janitor
- * catches up. The first ownership claim skips dark-run history entirely. */
+/** Bound one job's event window while its backlog catches up. The first
+ * ownership claim skips history accumulated while the steward was disabled. */
 export const STEWARD_EVENT_LIMIT = 10
 const COMPLETION_NOTE_TAG = '[completion-note]'
 
@@ -588,7 +587,7 @@ export class StewardService {
     // window. Two polls overlapping therefore both read the pre-advance cursor
     // and both handle the same events. The handlers are idempotent and
     // mutation-keyed, so this is survivable rather than corrupting, but it is
-    // the same window done twice and the timer and the janitor drive the same
+    // the same window done twice and jobs can be retried on the same
     // instance. Skipped, not queued: the cursor is durable, so whatever a
     // dropped poll would have read is still past the cursor for the next one.
     if (this.ticking) return

@@ -5,9 +5,8 @@
  * docs keep working. It is the ONE place that injects the in-process host
  * modules (apps/server + apps/daemon) into the CLI — apps/cli itself never
  * imports app code (boundary rule: the CLI depends only on @podium/protocol,
- * @podium/model, @podium/runtime and @podium/issue-client). The janitor is no
- * longer among them: every server owns its worker thread and imports
- * @podium/janitor itself (PDM-27).
+ * @podium/model, @podium/runtime and @podium/issue-client). The server starts
+ * its background worker as a separate process of the same program.
  */
 
 import type { CliRuntimeOptions, HostModules } from '../apps/cli/src/cli'

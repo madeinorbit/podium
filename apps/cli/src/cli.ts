@@ -112,6 +112,7 @@ const SELF_PARSED_FLAGS: Readonly<Record<string, FlagDeclaration>> = {
   'set-server': declareFlags({ known: [] }),
   'server-transfer-promote': declareFlags({ known: [] }),
   'server-transfer-retire-daemon': declareFlags({ known: [] }),
+  // LEGACY(remove-after: 2027-03): route old launcher scripts to the retired-command explanation.
   janitor: declareFlags({ known: [] }),
 }
 
@@ -245,7 +246,7 @@ export type LaunchPlan =
   | { kind: 'set-server'; target: string }
   | { kind: 'server-transfer-promote'; transferId: string }
   | { kind: 'server-transfer-retire-daemon' }
-  /** Thin parent: supervises server (+ janitor worker) and optional daemon [POD-2505]. */
+  /** Thin parent: supervises server (+ background worker) and optional daemon [POD-2505]. */
   | {
       kind: 'parent'
       port: number
@@ -1033,7 +1034,7 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '                        api,machine,worker or sync alone (default: api,machine,worker)',
     '  daemon [--local] [--server <url>] [--pair <code>] [--name <name>]',
     '                        Run only the daemon (connects to a server)',
-    '  parent                Supervise server (+ janitor worker) and daemon children',
+    '  parent                Supervise server (+ background worker) and daemon children',
     '  supervisor            Run only machine presence and update delivery',
     '  client                Nothing to run locally; points at a remote server',
     '',

@@ -56,9 +56,9 @@ import {
 } from './setup'
 
 /** The roles that must be running for a given deployment mode. `client` and unset host
- *  nothing; `all-in-one` is the desktop sidecar (server + janitor + daemon in one PID).
+ *  nothing; `all-in-one` is the desktop sidecar entry for server and daemon services.
  *  Parent-supervised installs register the parent plus its OS children (server, daemon);
- *  janitor is a server worker and is no longer a peer role [POD-2505]. */
+ *  background worker is the server's own child process. */
 export function rolesForMode(mode: PodiumConfig['mode']): RunRole[] {
   if (mode === 'all-in-one') return ['parent', 'server', 'daemon']
   if (mode === 'server') return ['parent', 'server']
@@ -68,6 +68,7 @@ export function rolesForMode(mode: PodiumConfig['mode']): RunRole[] {
 }
 
 /** Role ids a machine can run, in plan order. */
+// LEGACY(remove-after: 2027-03): include the retired role when reclaiming old installations.
 export const MACHINE_ROLES: RunRole[] = ['parent', 'server', 'janitor', 'daemon', 'all-in-one']
 
 /**

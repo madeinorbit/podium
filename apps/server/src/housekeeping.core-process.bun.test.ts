@@ -74,6 +74,12 @@ test('every housekeeping kind is claimed once across two competing processes on 
       expect(
         runs(after, housekeepingJob(name).kind) - runs(before, housekeepingJob(name).kind),
       ).toBe(1)
+    for (const process of after)
+      for (const runner of process.runners)
+        for (const name of HOUSEKEEPING_NAMES) {
+          const stats = runner.kinds[housekeepingJob(name).kind]
+          expect(stats?.failed ?? 0, stats?.lastError).toBe(0)
+        }
     expect(after[0]!.runners.every((r) => r.lane === 'machine-link')).toBe(true)
     expect(after[1]!.runners.every((r) => r.lane === 'worker')).toBe(true)
   } finally {
@@ -127,37 +133,6 @@ test('hosted worker expires a message with no worker call to the serving process
       true,
     )
 
-    test('a due automation records its occurrence with no client connected to its workspace', async () => {
-      const pollMs = 200
-      const cluster = await startCoreTestCluster('pg', {
-        postgresProcesses: 2,
-        roles: { 0: 'api,machine,worker', 1: 'worker' },
-        jobPollMs: pollMs,
-      })
-      try {
-        const due = Date.now() + 500
-        await cluster.housekeeping(0, { action: 'seed-automation', key: 'no-client', due })
-        await until(
-          async () =>
-            (
-              (await cluster.housekeeping(0, {
-                action: 'automation-runs',
-                key: 'no-client',
-              })) as unknown[]
-            ).length > 0,
-        )
-        // Poll jitter is at most 20%; allow one local round trip to read the outcome.
-        expect(Date.now() - due).toBeLessThan(pollMs * 1.2 + 100)
-        const runs = (await cluster.housekeeping(0, {
-          action: 'automation-runs',
-          key: 'no-client',
-        })) as { firedAt: string; outcome: string }[]
-        expect(runs).toHaveLength(1)
-        expect(runs[0]?.firedAt).toBe(new Date(due).toISOString())
-      } finally {
-        await cluster.close()
-      }
-    }, 180_000)
     const worker = await cluster.jobDiagnostics(1)
     expect(
       worker.runners.some((r) => (r.kinds['housekeeping.message-expiry']?.runs ?? 0) > 0),
@@ -170,6 +145,59 @@ test('hosted worker expires a message with no worker call to the serving process
       (await fetch(`${cluster.route(0).httpUrl}/maintenance/handshake`, { method: 'POST' })).status,
     ).toBe(404)
   } finally {
+    await cluster.close()
+  }
+}, 180_000)
+
+test('a due automation records its occurrence with no client connected to its workspace', async () => {
+  const pollMs = 200
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api,machine,worker', 1: 'worker' },
+    jobPollMs: pollMs,
+  })
+  let socket: WebSocket | undefined
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    socket = await cluster.connectDaemon(0, daemon)
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId: 'automation-target', machineId: daemon.machineId, status: 'live' },
+    })
+    const due = Date.now() + 500
+    await cluster.housekeeping(0, {
+      action: 'seed-automation',
+      key: 'no-client',
+      due,
+      sessionId: 'automation-target',
+    })
+    await until(
+      async () =>
+        (
+          (await cluster.housekeeping(0, {
+            action: 'automation-runs',
+            key: 'no-client',
+          })) as unknown[]
+        ).length > 0,
+    )
+    // Poll jitter is at most 20%; allow one local round trip to read the outcome.
+    expect(Date.now() - due).toBeLessThan(pollMs * 1.2 + 100)
+    await until(async () =>
+      (
+        (await cluster.housekeeping(0, { action: 'automation-runs', key: 'no-client' })) as {
+          outcome: string
+        }[]
+      ).some((run) => run.outcome === 'spawned'),
+    )
+    const runs = (await cluster.housekeeping(0, {
+      action: 'automation-runs',
+      key: 'no-client',
+    })) as { firedAt: string; outcome: string }[]
+    expect(runs).toHaveLength(1)
+    expect(runs[0]?.firedAt).toBe(new Date(due).toISOString())
+    expect(runs[0]?.outcome).toBe('spawned')
+  } finally {
+    socket?.terminate()
     await cluster.close()
   }
 }, 180_000)
@@ -197,6 +225,9 @@ test('self-hosted worker child drains 100,000 prune rows immediately in batches 
       if (remaining) await delay(10)
     } while (remaining)
     expect(samples).toBeGreaterThan(1)
+    console.info(
+      `HOUSEKEEPING-BACKLOG ${JSON.stringify({ rows: 100_000, samples, maxRequestMs: max })}`,
+    )
     expect(max).toBeLessThan(100)
     expect((await cluster.jobDiagnostics(0)).runners.every((r) => r.lane === 'machine-link')).toBe(
       true,

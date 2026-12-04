@@ -37,7 +37,7 @@ export type Fields = Record<string, unknown>
 
 /** The process-bound context attached once at boot. */
 export interface ProcessContext {
-  /** `server` | `daemon` | `janitor` | `cli` | `web` | `desktop` | `mobile`. */
+  /** `server` | `daemon` | `worker` | `cli` | `web` | `desktop` | `mobile`. */
   role?: string
   /** App version — `PODIUM_APP_VERSION` / `serverBuildVersion()`. */
   v?: string

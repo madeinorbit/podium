@@ -31,7 +31,7 @@ export async function messageWritesNeedAWriter(
   await store.messages.markDispatched(row.id, sessionId, row.createdAt)
   // @ts-expect-error a stamp beside the status too
   await store.messages.requestRetract(row.id, row.createdAt)
-  // @ts-expect-error the janitor's expiry too
+  // @ts-expect-error background expiry requires a writer too
   await store.messages.expireObserved({
     id: row.id,
     createdAt: row.createdAt,

@@ -1,7 +1,9 @@
 /** Housekeeping reasons are saved jobs; no workspace is polled to discover its deadlines. */
 import type { WorkspaceId } from '@podium/model'
 import type { StoreDatabase } from '../../store'
-import { afterCommit } from '../../store/executor/executor'
+import type { TransactionUnit } from '../../store/executor/context'
+import { afterCommit, openSpanFrame, postCommit } from '../../store/executor/executor'
+import type { CommitRegistration } from '../../store/executor/post-commit'
 import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 
@@ -21,6 +23,15 @@ export const HOUSEKEEPING_NAMES = [
   'connect-scans',
 ] as const
 export type HousekeepingName = (typeof HOUSEKEEPING_NAMES)[number]
+
+interface ScheduledReason {
+  readonly at: number
+  readonly registration: CommitRegistration
+  readonly previous?: ScheduledReason
+}
+// Transaction-local work memo, not a row cache. Registration liveness preserves
+// savepoint rollback: an aborted earlier deadline cannot hide the parent's reason.
+const scheduled = new WeakMap<TransactionUnit, Map<string, ScheduledReason>>()
 
 export const MACHINE_HOUSEKEEPING: ReadonlyMap<HousekeepingName, string> = new Map([
   ['issue-auto-archive', 'POD-7301/POD-7303'],
@@ -46,13 +57,27 @@ export async function scheduleHousekeeping(
   key = '',
   at = 0,
 ): Promise<void> {
-  if (name === 'message-expiry') {
+  const frame = openSpanFrame()
+  let memo: Map<string, ScheduledReason> | undefined
+  let previous: ScheduledReason | undefined
+  const memoKey = JSON.stringify([workspaceId, name, name === 'message-expiry' ? '' : key])
+  if (frame) {
+    memo = scheduled.get(frame.unit)
+    if (!memo) {
+      memo = new Map()
+      scheduled.set(frame.unit, memo)
+    }
+    previous = memo.get(memoKey)
+    while (previous && !previous.registration.live()) previous = previous.previous
+    if (previous && previous.at <= at) return
+  }
+  if (name === 'message-expiry' || name === 'connect-scans') {
     const ref = housekeepingJob(name)
     const result = await database.jobs.schedule(
       {
         workspace: workspaceId,
         kind: ref.kind,
-        key: '',
+        key: name === 'message-expiry' ? '' : key,
         lane: ref.lane,
         dueAt: at,
         payloadJson: null,
@@ -60,15 +85,21 @@ export async function scheduleHousekeeping(
       { onlyEarlier: true },
     )
     if (result.dueAt !== null)
-      afterCommit(() => database.wakeUps.publishJob(workspaceId), 'message expiry wake-up')
-    return
+      afterCommit(() => database.wakeUps.publishJob(workspaceId), `${name} wake-up`)
+  } else {
+    await scheduleJob(database, housekeepingJob(name), {
+      workspaceId,
+      key,
+      payload: undefined,
+      due: { at },
+    })
   }
-  await scheduleJob(database, housekeepingJob(name), {
-    workspaceId,
-    key,
-    payload: undefined,
-    due: { at },
-  })
+  if (memo)
+    memo.set(memoKey, {
+      at,
+      registration: postCommit().effect(() => {}, 'housekeeping producer memo'),
+      previous,
+    })
 }
 
 /** Called in the provisioning transaction. Existing rows keep their due dates. */

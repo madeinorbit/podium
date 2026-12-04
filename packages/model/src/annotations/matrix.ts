@@ -121,7 +121,7 @@ const perUserState = (
  * The sweep (POD-385, `docs/agents/pod-385-matrix-coverage-sweep.md`) found a
  * family of durable classes that are (a) written only by the Authority itself as
  * `system`, (b) never replicated to any replica, and (c) owned by nobody:
- * janitor leases and their idempotency receipts, the steward's cursor KV, the
+ * job holds and outside-effect receipts, the steward's cursor KV, the
  * notification arbiter's once-until-ack claims, wake cooldowns, subscription
  * delivery receipts, id allocation counters, the feed's identity row.
  *
@@ -2620,11 +2620,8 @@ const COORDINATION_ROWS: readonly MatrixRow[] = [
   // -------------------------------------------------------------------------
   // POD-1211 — the coordination-shaped half of POD-385's fourteen.
   //
-  // Two rows for the janitor, not one, and the reason is POD-731's test rather
-  // than taste: the LEASE is a lease machine (`cmd` — grant / renew / fence /
-  // expire) and the COMMAND RECEIPTS are dedupe bookkeeping (`single-writer`,
-  // keyed by the run key). One row cannot carry two conflict rules, and a note
-  // is not a column a totality test can check.
+  // Outside-effect receipts remain dedupe bookkeeping keyed by the occurrence.
+  // Job claims live in the separate jobs table and use guarded holds.
   // -------------------------------------------------------------------------
   serverBookkeeping({
     id: ROW.maintenanceCommandReceipts,

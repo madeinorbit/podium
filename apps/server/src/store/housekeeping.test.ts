@@ -1,5 +1,5 @@
-import { asSessionId } from '@podium/model'
-import { afterEach, expect, it } from 'vitest'
+import { asMachineId, asSessionId } from '@podium/model'
+import { afterEach, expect, it, vi } from 'vitest'
 import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
 import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
@@ -110,7 +110,7 @@ it('expires once on replay, re-arms a future deadline and never expires a handed
       })
     expect(
       (await run.runNow(housekeepingJob('message-expiry').kind, store.workspaceId))?.outcome,
-    ).toBe('again')
+    ).toBeUndefined()
     expect(
       (await store.database.jobs.get(store.workspaceId, housekeepingJob('message-expiry').kind, ''))
         ?.dueAt,
@@ -135,6 +135,54 @@ it('coalesces expiry to one row and does not rewrite it for equal or later deadl
   expect((await s.database.jobs.ofKind(s.workspaceId, kind)).length).toBe(1)
 })
 
+it('commits connect scans with enrollment and reconnect, including when no device record changed', async () => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const machine = {
+    id: asMachineId('hook-machine'),
+    name: 'Machine',
+    hostname: 'machine',
+    tokenHash: '',
+    ownerUserId: null,
+    podiumManaged: false,
+    assignment: { server: false, agentExecution: true },
+    assignmentEvidence: { version: 1 as const, source: 'test', requestId: 'connect' },
+  }
+  const kind = housekeepingJob('connect-scans').kind
+  const job = () => s.database.jobs.get(s.workspaceId, kind, machine.id)
+  await expect(
+    s.transact(async () => {
+      await s.machines.enrollMachine(machine)
+      throw new Error('rollback connect')
+    }),
+  ).rejects.toThrow('rollback connect')
+  expect(await job()).toBeUndefined()
+  expect(await s.machines.enrollMachine(machine)).toBe(true)
+  expect((await job())?.dueAt).toBe(0)
+  const held = await s.database.jobs.claim({
+    workspace: s.workspaceId,
+    kind,
+    key: machine.id,
+    lane: 'machine-link',
+    holder: 'connect-test',
+    holdMs: 60_000,
+  })
+  expect(held).toBeDefined()
+  await s.database.jobs.finish({ ...held!, holder: 'connect-test' }, { kind: 'done' })
+  await expect(
+    s.transact(async () => {
+      await s.machines.touchMachine(machine.id, machine.hostname)
+      throw new Error('rollback reconnect')
+    }),
+  ).rejects.toThrow('rollback reconnect')
+  expect(await job()).toBeUndefined()
+  await s.machines.touchMachine(machine.id, machine.hostname)
+  const first = await job()
+  expect(first?.dueAt).toBe(0)
+  await scheduleHousekeeping(s.database, s.workspaceId, 'connect-scans', machine.id, 60_000)
+  expect(await job()).toEqual(first)
+})
+
 it('retains and prunes outside-effect receipts in bounded oldest-first batches', async () => {
   store = await openTestStore(':memory:')
   for (let i = 0; i < 7; i++)
@@ -147,6 +195,42 @@ it('retains and prunes outside-effect receipts in bounded oldest-first batches',
   expect(await store.maintenance.getCommand('worktree-gc', '2')).toBeDefined()
   expect(await store.maintenance.pruneCommandsBatch('2000-01-05T00:00:00.000Z', 100)).toBe(2)
   expect(await store.maintenance.getCommand('worktree-gc', '4')).toBeDefined()
+})
+
+it('coalesces producer writes within the transaction and forgets rolled-back savepoint deadlines', async () => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const schedule = (at: number) =>
+    scheduleHousekeeping(s.database, s.workspaceId, 'steward-poll', '', at)
+  const spy = vi.spyOn(s.database.jobs, 'schedule')
+  try {
+    await s.transact(async () => {
+      await schedule(1_000)
+      await schedule(2_000)
+      await expect(
+        s.transact(async () => {
+          await schedule(500)
+          throw new Error('rollback deadline')
+        }),
+      ).rejects.toThrow('rollback deadline')
+      await schedule(750)
+      await schedule(900)
+      await s.transact(async () => {
+        await schedule(100)
+      })
+      await schedule(200)
+    })
+    expect(spy).toHaveBeenCalledTimes(4)
+    expect(
+      (await s.database.jobs.get(s.workspaceId, housekeepingJob('steward-poll').kind, ''))?.dueAt,
+    ).toBe(100)
+    await s.transact(async () => {
+      await schedule(1_000)
+    })
+    expect(spy).toHaveBeenCalledTimes(5)
+  } finally {
+    spy.mockRestore()
+  }
 })
 
 it('schedules orphan queue retention in its insert transaction and drains at most 100 rows per run', async () => {

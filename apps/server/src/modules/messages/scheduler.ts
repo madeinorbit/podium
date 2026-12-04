@@ -291,7 +291,7 @@ export class DeliveryScheduler {
   // ---- entry path 3: the slow retry backstop -------------------------------
 
   /** Slow delivery backstop. Calendar expiry belongs exclusively to the fenced
-   *  janitor; this actor-owned retry may resolve live session state. */
+   *  background worker; this actor-owned retry may resolve live session state. */
   async sweep(): Promise<void> {
     const now = this.deps.now()
     // SINGLE-FLIGHT ON THE PASS, NOT ON THE TIMER HANDLE (POD-3258). A retry

@@ -2836,8 +2836,8 @@ export class MessageDeliveryService {
   }
 
   /**
-   * THE JANITOR'S OBSERVED EXPIRY (POD-4765): the row moves to `expired` only
-   * if every fact the janitor observed is still current. The server's own
+   * OBSERVED EXPIRY (POD-4765): the row moves to `expired` only
+   * if every observed fact is still current. The server's own
    * delivery work (`messages.delivery`, POD-6602).
    */
   async expireObserved(

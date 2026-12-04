@@ -629,7 +629,7 @@ export const CONFIG_MIGRATIONS: readonly ConfigMigration[] = [
  * Bring a raw config object up to {@link CURRENT_CONFIG_VERSION}, in order.
  *
  * Reads host evidence for v3, but does not write. The write is the caller's, and deliberately: this
- * runs on every `loadConfig` in every process — server, daemon, janitor, each
+ * runs on every `loadConfig` in every process — server, daemon, worker, each
  * CLI invocation — and a loader that rewrites the file would have N processes
  * racing to save the same result on every boot. The CLI entry point persists it
  * once (`migrateConfigFile`); everyone else gets the migrated shape in memory
@@ -1111,7 +1111,7 @@ export function saveConfig(config: PodiumConfig, path = configPath()): void {
  *
  * Separate from `loadConfig` on purpose — see {@link migrateConfig}: the loader
  * runs in every process, and a loader that wrote would have the server, the
- * daemon, the janitor and every CLI invocation racing to save the same result on
+ * daemon, the background worker and every CLI invocation racing to save the same result on
  * every boot. Here the write happens on the one invocation a human ran.
  *
  * Returns the migrations applied, or [] when the file was already current (or
@@ -1193,7 +1193,7 @@ export function resolveLocalServerHost(env: EnvSource = process.env): string {
  * applied to a whole URL (POD-1607).
  *
  * POD-1585 fixed the bundled daemon's hard-coded `localhost`; every CLI verb still had
- * its own copy of it (`podium issue`, `mail`, `session`, the janitor's `--server`, the
+ * its own copy of it (`podium issue`, `mail`, `session`, the worker's `--server`, the
  * health poll, the daemon's `ws://`). Bind `PODIUM_HOST` to a real interface — what the
  * setup wizard tells you to do to reach Podium from another device — and loopback is not
  * listening, so every one of those dials was refused while a browser reached the server

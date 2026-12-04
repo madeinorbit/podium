@@ -736,8 +736,8 @@ export class IssueAttentionModule {
   }
 
   /**
-   * Single-issue auto-archive for the fenced janitor command [POD-925].
-   * Revalidates every durable + live precondition at apply time; the janitor
+   * Single-issue auto-archive for the background job [POD-925].
+   * Revalidates every durable + live precondition at apply time; the job
    * observation is only a proposal.
    */
   async tryAutoArchiveObserved(
@@ -762,7 +762,7 @@ export class IssueAttentionModule {
     // WHOSE read (POD-1229). `archived` is a SHARED column, so exactly one
     // reader may gate it — the task's assignee (POD-6291). A proposal naming
     // anyone else is REFUSED rather than quietly evaluated against the wrong
-    // person: that refusal is what makes "the janitor and the server must ask
+    // person: that refusal is what makes "the job and the server must ask
     // the same principal" a checked fact instead of two constants that happen
     // to match.
     if (observed.readerUserId !== row.ownerUserId) return 'precondition'
@@ -820,7 +820,7 @@ export class IssueAttentionModule {
   /**
    * EVERYTHING archiving an issue releases (POD-567). Both triggers funnel here —
    * the manual/cascade flip that `update()` detects, and the read-gated sweep
-   * above (plus its fenced janitor twin) — so the two can never drift into
+   * above (plus its observed-job twin) — so the two can never drift into
    * archiving the same issue by different amounts.
    *
    * Processes first, then disk: `cascadeArchiveSessions` parks each member

@@ -10,7 +10,7 @@
  * logs to say so.
  *
  * Each report is a debug line and the latest number per job ({@link snapshot}),
- * which the janitor's counters expose. The gauge warns when the backlog was
+ * which the background worker's counters expose. The gauge warns when the backlog was
  * above zero and did not shrink across
  * {@link STALL_RUNS} consecutive runs, then repeats the warning at most once per
  * {@link REPEAT_WARN_MS} while the stall lasts, and says once when it drains

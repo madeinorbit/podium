@@ -2,9 +2,9 @@
  * Real-process proof for the native shell's supervised backend shape.
  *
  * Tauri launches one external-payload parent for a local all-in-one installation.
- * That parent must host the server, janitor, and daemon together while the native
+ * That parent must host the server, background worker, and daemon while the native
  * frame supervises its handover chain. Planner tests can establish the requested
- * roles, but only a real boot can establish that the janitor handshakes and the
+ * roles, but only a real boot can establish that the worker starts and the
  * parent reports its installed payload and services on the machine plane.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
@@ -72,7 +72,7 @@ afterEach(async () => {
 })
 
 describe('desktop-supervised local stack', () => {
-  it('hosts a live server, janitor lease, and machine supervisor in one versioned child', async () => {
+  it('hosts a live server, housekeeping jobs, and machine supervisor in one versioned child', async () => {
     const stateDir = await mkdtemp(join(tmpdir(), 'podium-desktop-stack-'))
     roots.push(stateDir)
     prepareSetupEnrollment(true, true, stateDir)
@@ -145,13 +145,9 @@ describe('desktop-supervised local stack', () => {
       await readFile(dbPath)
       const db = openDatabase(dbPath, { readOnly: true })
       try {
-        const lease = db
-          .prepare(
-            'SELECT generation_id, protocol_version, schema_version FROM maintenance_leases WHERE name = ?',
-          )
-          .get('janitor') as
-          | { generation_id: string; protocol_version: number; schema_version: string }
-          | undefined
+        const jobs = db
+          .prepare('SELECT count(*) AS n FROM jobs WHERE kind LIKE ?')
+          .get('housekeeping.%-prune') as { n: number }
         const machine = db
           .prepare(
             'SELECT app_version, presence_source, install_kind, service_report_json FROM machines WHERE app_version = ?',
@@ -164,22 +160,22 @@ describe('desktop-supervised local stack', () => {
               service_report_json: string
             }
           | undefined
-        lastFacts = { lease, machine }
-        return lease && machine?.presence_source === 'supervisor' && machine.service_report_json
-          ? { lease, machine }
+        lastFacts = { jobs, machine }
+        return jobs.n >= 4 &&
+          machine?.presence_source === 'supervisor' &&
+          machine.service_report_json
+          ? { jobs, machine }
           : undefined
       } finally {
         db.close()
       }
-    }, 'the janitor lease and daemon build report').catch((error) => {
+    }, 'the housekeeping rows and daemon build report').catch((error) => {
       throw new Error(
         `${String(error)}\nlast facts: ${JSON.stringify(lastFacts)}\nchild output:\n${output.slice(-16000)}`,
       )
     })
 
-    expect(observed.lease.generation_id).toMatch(/^janitor_/)
-    expect(observed.lease.protocol_version).toBeGreaterThan(0)
-    expect(observed.lease.schema_version).toMatch(/^maintenance-/)
+    expect(observed.jobs.n).toBeGreaterThanOrEqual(4)
     expect(observed.machine).toEqual({
       app_version: version,
       presence_source: 'supervisor',

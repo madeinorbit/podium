@@ -88,7 +88,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'effects.system': {
-    what: 'an effect record the server itself asks for, with no caller (the janitor connect scan)',
+    what: 'an effect record the server itself asks for, with no caller (the connect-scan job)',
     kind: 'server',
   },
   'shipping.lanes': {
@@ -184,7 +184,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'messages.delivery': {
-    what: "the server's own delivery work: a send's hand-on after its commit, the eligibility retries, the boot walk and the slow sweep, a retract's request to the machine after its commit, a failure notice's delivery, the janitor's observed expiry",
+    what: "the server's own delivery work: a send's hand-on after its commit, the eligibility retries, the boot walk and the slow sweep, a retract's request to the machine after its commit, a failure notice's delivery, and observed expiry",
     kind: 'server',
   },
   'messages.server': {

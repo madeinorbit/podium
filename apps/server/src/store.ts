@@ -551,7 +551,7 @@ export class StoreDatabase {
   private constructor(
     /**
      * Where the database is, which names its engine: a SQLite file path or a Postgres
-     * URL. What a sync worker or the janitor opens its own read session on. Never logged:
+     * URL. Sync and background workers open their own connections here. Never logged:
      * a URL carries its credential.
      */
     readonly location: string,
@@ -1492,6 +1492,9 @@ export class SessionStore {
       this.grants,
       this.grants.machineRecordWrites,
     )
+    this.machines.setConnectionScheduled(async (machineId) => {
+      await scheduleHousekeeping(this.database, this.workspaceId, 'connect-scans', machineId)
+    })
     this.signInCarryOver = new SignInCarryOverRepository(this.queries)
     this.users = new UsersRepository(
       this.queries,

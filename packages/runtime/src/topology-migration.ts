@@ -1,3 +1,4 @@
+// LEGACY(remove-after: 2027-03): retire the old three-unit topology and its removed maintenance role.
 /**
  * Single-unit topology migration [POD-2506].
  *
@@ -19,8 +20,8 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { DEFAULT_INSTANCE_ID, instanceServiceName, instanceTimerName } from './instance'
-import type { RunRole } from './run-registry'
 import type { SupervisedChild } from './parent-supervisor'
+import type { RunRole } from './run-registry'
 
 /** Shared by migration evidence and the CLI's unit writer. */
 export function userUnitDir(env: NodeJS.ProcessEnv = process.env): string {

@@ -253,7 +253,7 @@ export interface MainThreadCpu {
  * The main thread's user and system time, in clock ticks, from
  * `/proc/self/task/<pid>/stat` fields 14 and 15. The main thread's tid equals
  * the pid, and the THREAD's row is the point: `/proc/self/stat` is the whole
- * process, worker threads included, and a janitor thread burning a core would
+ * process, worker threads included, and a background thread burning a core would
  * read as a busy event loop.
  *
  * Field 2 (`comm`) is parenthesised and may itself contain spaces and a `)`, so

@@ -1,6 +1,6 @@
 // Detached spawn + ensure-up for the split headless backend. Under the parent
 // model [POD-2505] a host box starts one detached `parent` which supervises
-// server (+ its janitor worker) and optional daemon. Daemon-only joins still spawn
+// server (+ its background worker child) and optional daemon. Daemon-only joins still spawn
 // a bare daemon. See docs/internal/superpowers/specs/2026-08-20-updater-convergence-spec.md
 import { type ChildProcess, spawn } from 'node:child_process'
 import { mkdirSync, openSync } from 'node:fs'

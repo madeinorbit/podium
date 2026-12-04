@@ -13,7 +13,7 @@
  *     `sync_feed` row (contract C3, C4). It runs in the global context because the row it
  *     inserts is the row a workspace's write transaction locks, so no workspace lock can cover
  *     it yet;
- *   - a raw SELECT of a process that reads the database without the store (the janitor), listed
+ *   - a raw SELECT of a process that reads the database without the store, listed
  *     with its SQL text: the audit finds the text in the file and holds it to the cross-workspace
  *     rule (a read). Such a read only lists the workspaces with work; the work then reads each
  *     workspace's own rows.

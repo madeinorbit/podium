@@ -11,12 +11,13 @@ export function reconcileSentences(result: ReconcileResult): string[] {
     'mask-legacy': 'Runtime-masked legacy services until reboot.',
     'start-parent': `Started parent service ${parent}.`,
     'retire-legacy': 'Stopped and removed legacy service units after the parent became healthy.',
-    'abort-keep-legacy': 'The parent health wait expired; restored legacy services and disabled the parent service.',
+    'abort-keep-legacy':
+      'The parent health wait expired; restored legacy services and disabled the parent service.',
     'spawn-detached-parent': 'Started a detached parent process.',
-    'reclaim-stale-roles': 'Reclaimed the stale janitor process.',
+    'reclaim-stale-roles': 'Reclaimed the retired maintenance process.',
     'refuse-foreground': 'Left foreground supervision unchanged; it cannot restart this machine.',
   }
-  const sentences = result.actions.flatMap((action) => actions[action] ? [actions[action]] : [])
+  const sentences = result.actions.flatMap((action) => (actions[action] ? [actions[action]] : []))
   if (result.actions.at(-1) === 'await-healthy') {
     sentences.push(
       `Topology handover is unfinished: waiting for ${parent} to report healthy before retiring legacy services.`,

@@ -1,5 +1,5 @@
 /** Focused fixture for the real housekeeping handlers, over either store engine. */
-import { actorUser, asAutomationId, asThreadId, asUserId } from '@podium/model'
+import { actorUser, asAutomationId, asSessionId, asThreadId, asUserId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { scheduleHousekeeping } from '../modules/housekeeping/schedule'
@@ -102,6 +102,7 @@ export async function seedHousekeepingAutomation(
   store: SessionStore,
   id: string,
   due: number,
+  targetSessionId?: string,
 ): Promise<void> {
   const owner = await store.users.earliestAdmin()
   if (!owner) throw new Error('test workspace needs an owner')
@@ -115,7 +116,7 @@ export async function seedHousekeepingAutomation(
       scheduleKind: 'once',
       cron: null,
       runAt: new Date(due).toISOString(),
-      targetSessionId: null,
+      targetSessionId: targetSessionId ? asSessionId(targetSessionId) : null,
       agentKind: 'claude-code',
       model: '',
       effort: '',

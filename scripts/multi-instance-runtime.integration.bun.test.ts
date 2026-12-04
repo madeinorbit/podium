@@ -282,7 +282,7 @@ function buildPackagedCli(): string {
       'process.env.PODIUM_APP_VERSION="9.9.9"',
       join(scriptsDir, 'cli-compiled.ts'),
       join(buildRoot, 'apps/daemon/src/discovery-worker.ts'),
-      join(buildRoot, 'apps/server/src/janitor-worker.ts'),
+      join(buildRoot, 'apps/server/src/sync-worker/sync-worker.ts'),
       '--outfile',
       executable,
     ],

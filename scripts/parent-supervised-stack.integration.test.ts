@@ -2,10 +2,10 @@
  * FULL-STACK proof for the parent-supervised topology [POD-2505].
  *
  * This file drives the REAL `scripts/cli.ts` — the real parent, the real server
- * with the janitor co-hosted, the real daemon, a real SQLite database — and
+ * with its background worker child, the real daemon, a real SQLite database — and
  * asserts exactly two things:
  *
- *   1. TOPOLOGY: parent + server (+ janitor) + daemon come up in priority order
+ *   1. TOPOLOGY: parent + server (+ worker) + daemon come up in priority order
  *      from the install invocation, and `/version` reports the components.
  *   2. HANDOVER + PROGRESS RESUME: a self-handover on the real stack completes —
  *      the old parent exits only after the successor is serving with its daemon
@@ -249,7 +249,7 @@ interface VersionBody {
   appVersion?: string
   target?: { version?: string }
   components?: {
-    janitor?: { state?: string; progressVersion?: number }
+    backgroundWorker?: { state?: string; pid?: number }
     daemon?: { state?: string }
   }
   daemonConnected?: boolean
@@ -267,7 +267,7 @@ async function waitHealthy(stack: Stack): Promise<VersionBody> {
     const body = await readVersion(stack.port)
     return body?.daemonConnected === true &&
       body.components?.daemon?.state === 'connected' &&
-      body.components?.janitor?.state === 'running'
+      body.components?.backgroundWorker?.state === 'running'
       ? body
       : undefined
   }, `stack healthy; log:\n${stack.output()}`)
@@ -335,11 +335,9 @@ describe('parent-supervised stack', () => {
         await readFile(dbPath)
         const db = openDatabase(dbPath, { readOnly: true })
         try {
-          const lease = db
-            .prepare(
-              'SELECT generation_id, protocol_version, schema_version FROM maintenance_leases WHERE name = ?',
-            )
-            .get('janitor') as { generation_id: string } | undefined
+          const jobs = db
+            .prepare('SELECT count(*) AS n FROM jobs WHERE kind LIKE ?')
+            .get('housekeeping.%-prune') as { n: number }
           const parentRec = await readFile(join(stack.stateDir, 'run', 'parent.pid'), 'utf8').catch(
             () => undefined,
           )
@@ -349,43 +347,39 @@ describe('parent-supervised stack', () => {
           const daemonRec = await readFile(join(stack.stateDir, 'run', 'daemon.pid'), 'utf8').catch(
             () => undefined,
           )
-          if (lease && parentRec && serverRec && daemonRec) {
-            return { lease, parentRec, serverRec, daemonRec }
+          if (jobs.n >= 4 && parentRec && serverRec && daemonRec) {
+            return { jobs, parentRec, serverRec, daemonRec }
           }
           throw new Error(
-            `missing lease=${!lease} parent=${!parentRec} server=${!serverRec} daemon=${!daemonRec}; ` +
+            `missing jobs=${jobs.n < 4} parent=${!parentRec} server=${!serverRec} daemon=${!daemonRec}; ` +
               `log:\n${stack.output()}`,
           )
         } finally {
           db.close()
         }
       },
-      'parent+server+daemon pidfiles and janitor lease',
+      'parent+server+daemon pidfiles and housekeeping rows',
       15_000,
     )
 
-    expect(observed.lease.generation_id).toMatch(/^janitor_/)
+    expect(observed.jobs.n).toBeGreaterThanOrEqual(4)
     const records = [observed.parentRec, observed.serverRec, observed.daemonRec].map((record) =>
       JSON.parse(record),
     ) as Array<{ role: string; pid: number }>
     expect(records.map((record) => record.role)).toEqual(['parent', 'server', 'daemon'])
     expect(records.every((record) => alive(record.pid))).toBe(true)
-    // The parent owns the record; the janitor has NO OS role of its own any more.
+    // The parent owns the record; the background worker is the server's own child.
     expect(records[0]?.pid).toBe(stack.parentPid)
-    expect(
-      await readFile(join(stack.stateDir, 'run', 'janitor.pid'), 'utf8').catch(() => undefined),
-    ).toBeUndefined()
     expect(registeredParentVisible(stack)).toBe(true)
 
     const healthy = await waitHealthy(stack)
-    expect(healthy.components?.janitor?.state).toBe('running')
+    expect(healthy.components?.backgroundWorker?.state).toBe('running')
     expect(healthy.components?.daemon?.state).toBe('connected')
     expect(healthy.daemonConnected).toBe(true)
-    // The janitor's advance token — what the parent's watchdog rule reads.
-    expect(typeof healthy.components?.janitor?.progressVersion).toBe('number')
+    expect(alive(healthy.components?.backgroundWorker?.pid ?? 0)).toBe(true)
 
     expect(stack.parent.exitCode, stack.output()).toBeNull()
-    // Two OS children, no more: the janitor is inside the server.
+    // The parent directly owns the server and daemon; the worker belongs to the server.
     expect(childrenOf(stack.parentPid)).toHaveLength(2)
   })
 
@@ -624,7 +618,7 @@ describe('parent-supervised stack', () => {
               const body = await readVersion(stack.port)
               return body?.daemonConnected === true &&
                 body.components?.daemon?.state === 'connected' &&
-                body.components?.janitor?.state === 'running'
+                body.components?.backgroundWorker?.state === 'running'
                 ? body
                 : undefined
             },

@@ -534,7 +534,7 @@ export interface EffectsModule {
   /** One kind's newest record on a target that is still running, or that succeeded. */
   newestOnTarget: EffectsRepository['newestOnTarget']
   /**
-   * A record the server itself asks for (the janitor's connect scan, POD-6396):
+   * A record the server itself asks for (the connect-scan job, POD-6396):
    * no caller, so no `sync.submit`; the kind's schema and deadline still apply,
    * and the trigger runs it after the commit like any other.
    */
@@ -5907,7 +5907,7 @@ export class SessionRegistry {
           })().catch(() => {}),
       },
     })
-    // Steward timer RETIRED [POD-925]: janitor owns steward-poll cadence.
+    // Steward deadlines are saved jobs; no registry timer polls them.
     // this.steward.start()
     // Transcript-echo confirmation (#834) [POD-834 §04d]: a message the substrate
     // typed into a PTY reappears as a user turn carrying its `[podium message
@@ -6395,7 +6395,7 @@ export class SessionRegistry {
     await this.ledger.authority.flushAccessMoves()
   }
 
-  /** Fenced janitor entry: one bounded steward poll with
+  /** One bounded steward job with
    * deliveries-before-cursor-advance. First ownership seeds past the source
    * topology's intentionally dark history. */
   async runStewardTick(): Promise<void> {

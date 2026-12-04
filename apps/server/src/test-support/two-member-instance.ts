@@ -585,7 +585,7 @@ export async function startTwoMemberInstance(
             .flatMap((frame) => frame.changes)
         },
         bootstrap: async () => {
-          // This host's no-janitor seam omits its normal sync worker. Resolve
+          // This host's test seam omits its normal sync worker. Resolve
           // the real sign-in cookie through the identity package before the
           // fixture worker builds/scopes the snapshot; never infer a member from
           // the test name. The request is the loopback one the feed socket

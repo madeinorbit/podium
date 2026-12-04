@@ -324,11 +324,9 @@ describe('every status write goes through the guarded move (the grep proof)', ()
       .map(({ path }) => path)
 
   it('no production file but the repository updates the messages table', () => {
-    const files = [
-      ...sources(SERVER_SRC),
-      ...sources(join(REPO, 'packages/janitor/src')),
-      ...sources(join(REPO, 'apps/daemon/src')),
-    ].map((path) => ({ path: relative(REPO, path), source: readFileSync(path, 'utf8') }))
+    const files = [...sources(SERVER_SRC), ...sources(join(REPO, 'apps/daemon/src'))].map(
+      (path) => ({ path: relative(REPO, path), source: readFileSync(path, 'utf8') }),
+    )
     expect(files.length).toBeGreaterThan(300)
     expect(messageWriters(files)).toEqual(['apps/server/src/store/messages.ts'])
   })
@@ -339,12 +337,15 @@ describe('every status write goes through the guarded move (the grep proof)', ()
     expect(
       messageWriters([
         { path: 'apps/server/src/modules/planted/service.ts', source: update },
-        { path: 'packages/janitor/src/planted.ts', source: raw },
+        { path: 'apps/server/src/modules/housekeeping/planted.ts', source: raw },
         { path: 'apps/server/src/test-support/workspace-seeds/planted.ts', source: update },
         { path: 'apps/server/src/modules/planted/service.test.ts', source: raw },
         { path: 'apps/server/src/modules/planted/commented.ts', source: `// ${update}` },
       ]),
-    ).toEqual(['apps/server/src/modules/planted/service.ts', 'packages/janitor/src/planted.ts'])
+    ).toEqual([
+      'apps/server/src/modules/planted/service.ts',
+      'apps/server/src/modules/housekeeping/planted.ts',
+    ])
   })
 
   it('inside the repository, only the guarded move sets delivery_status', () => {

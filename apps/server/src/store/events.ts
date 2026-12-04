@@ -1616,11 +1616,11 @@ export class EventsRepository {
   }
 
   /**
-   * Claim the janitor-owned steward cadence once, seeding it at the event-log
+   * Claim background ownership of the steward once, seeding it at the event-log
    * head in the same transaction.
    *
    * Source-run deployments retired the server timer before they gained the
-   * supervisor-owned janitor. Their old cursor can therefore be weeks behind
+   * supervised background worker. Their old cursor can therefore be weeks behind
    * even though the steward was intentionally dark. Replaying that history on
    * the first installed boot violates the existing first-enable contract and,
    * on a mature database, can monopolize the server loop for tens of seconds.

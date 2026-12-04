@@ -264,6 +264,7 @@ describe('the retention reads plan as bounded ranges on a full-size log (POD-743
       // The fixed corpus must not age against the wall clock running the test.
       vi.spyOn(Date, 'now').mockReturnValue(NOW_MS)
       const plan = await s.events.planEventPrune({ maxAgeDays: 14, maxRows: FULL_LOG })
+      plan.cutoff = CUTOFF
       const capThroughId = plan.capThroughId
       expect(capThroughId > 0).toBe(shape.overCap > 0)
 

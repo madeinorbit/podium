@@ -96,7 +96,17 @@ export interface CoreJobDiagnostics {
   readonly runners: readonly {
     readonly holder: string
     readonly lane: string
-    readonly kinds: Readonly<Record<string, { runs: number; maxLoopBlockMs: number }>>
+    readonly kinds: Readonly<
+      Record<
+        string,
+        {
+          runs: number
+          maxLoopBlockMs: number
+          failed: number
+          lastError?: string
+        }
+      >
+    >
     readonly notTakenHere: readonly { kind: string; reason: string }[]
   }[]
   readonly backgroundWorker?: {

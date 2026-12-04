@@ -15,7 +15,7 @@ export function sourceRedeployUnit(instanceId: string): string {
  * published dev target. The authenticated Update Podium mutation calls this
  * capability after granting the fleet. A short delay lets the mutation response
  * reach the browser before systemd runs the existing install/typecheck gate and
- * restarts server, daemon and janitor together.
+ * restarts server, daemon and background worker together.
  *
  * There is no longer a web unit among them: the server builds `apps/web/dist`
  * itself, in a batch-tier transient scope, as a step it sequences (POD-1985 —

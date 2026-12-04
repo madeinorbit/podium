@@ -14,8 +14,7 @@
  *     so they are pinned by a source scan — reverting any one of them to the literal
  *     reddens this file.
  *
- * The janitor's own dial left this file with PDM-27: it is a worker the SERVER
- * starts, so the assertion lives beside it in apps/server/src/janitor-host.test.ts.
+ * Background workers open their own stores and never dial the server's write routes.
  */
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

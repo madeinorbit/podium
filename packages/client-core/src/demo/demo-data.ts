@@ -111,8 +111,8 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
   }),
   session({
     sessionId: asSessionId('demo-mission-gc-agent'),
-    title: 'Worktree GC janitor sweep',
-    name: 'Worktree GC janitor sweep',
+    title: 'Worktree GC background job',
+    name: 'Worktree GC background job',
     issueId: 'demo-mission-gc',
     agentColor: 'orange',
     lastActiveAt: min(12),
@@ -346,25 +346,25 @@ const DEMO_MISSION: DemoIssue[] = [
     createdBy: { actor: actorUser(asUserId('demo-user')), onBehalfOf: asUserId('demo-user') },
     seq: 564,
     parentId: asIssueId('demo-mission-root'),
-    title: 'Worktree GC janitor sweep',
+    title: 'Worktree GC background job',
     description:
-      'Closed issues that were never archived keep their disk checkout forever, and sub-issues are outside the archive sweep entirely. Add a janitor that proposes reclaimable checkouts rather than removing them silently.',
+      'Closed issues that were never archived keep their disk checkout forever, and sub-issues are outside the archive sweep entirely. Add a background job that proposes reclaimable checkouts.',
     stage: 'review',
-    branch: 'issue/564-worktree-gc-janitor-sweep',
+    branch: 'issue/564-worktree-gc-background-job',
     gitState: {
       updatedAt: min(18),
-      branch: 'issue/564-worktree-gc-janitor-sweep',
+      branch: 'issue/564-worktree-gc-background-job',
       ahead: 1,
       dirtyFiles: 0,
       shared: false,
     },
     activityNotes:
-      'Done and committed (f5cc373). The janitor finds closed issues whose checkout is still on disk — including sub-issues, which the archive sweep can never reach — and by default only PROPOSES them.',
+      'Done and committed (f5cc373). The background job finds closed issues whose checkout is still on disk — including sub-issues, which the archive sweep can never reach — and by default only PROPOSES them.',
     notesUpdatedAt: min(18),
     panel: {
       todos: [
         { text: 'worktreeGc setting: mode (off/propose/auto) + afterDays', done: true },
-        { text: 'worktree-gc janitor proposes reclaimable checkouts', done: true },
+        { text: 'worktree-gc job proposes reclaimable checkouts', done: true },
         { text: 'Dirty tree refuses and is reported', done: true },
       ],
       artifacts: [],

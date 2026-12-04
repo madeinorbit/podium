@@ -421,7 +421,7 @@ function LegendSwatch({ className, label }: { className: string; label: string }
 }
 
 /**
- * Reclaim tab — the janitor's candidate list for this machine (POD-563).
+ * Reclaim tab — the background worker's candidate list for this machine (POD-563).
  *
  * A PROPOSAL, not a queue. Candidates come from the server's issue rows plus
  * machine-routed git worktree inventory and are rendered with a checkbox and
@@ -429,7 +429,7 @@ function LegendSwatch({ className, label }: { className: string; label: string }
  * the ticked rows only, and every path to it — batch or per-row — goes through
  * {@link ReclaimConfirmDialog}, which names the consequences before anything is
  * stopped. There is no apply-everything button on purpose: the operator asked
- * for the janitor's list to be approved row by row rather than accepted whole.
+ * for the candidate list to be approved row by row rather than accepted whole.
  *
  * Freeing keeps the branch (an `issue.stop` record); a dirty tree refuses and lands in
  * "held" with the server's reason.

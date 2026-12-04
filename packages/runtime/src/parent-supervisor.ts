@@ -16,13 +16,13 @@ import type {
 } from '@podium/model'
 import type { ChildLifecycleReport, LifecycleRole } from './lifecycle-channel'
 
-/** Children the parent owns as OS processes. Janitor is a server worker, not a child. */
+/** Children the parent owns directly. The server supervises its background worker. */
 export type SupervisedChild = 'server' | 'daemon'
 
 /** Exit class for a supervised child (spec §8 component-failure policy). */
 export type ChildExitClass = 'crash' | 'refusal'
 
-/** systemd / janitor-compatible refusal exit (EX_CONFIG). */
+/** systemd-compatible refusal exit (EX_CONFIG). */
 export const CHILD_REFUSAL_EXIT_CODE = 78
 
 /** Default backoff ladder for crash restarts (ms). */
@@ -232,11 +232,7 @@ export interface HandoverHealthProbe {
   serverVersion: string | null
   /** True when THIS HOST's daemon is connected to the server (not bare /health). */
   daemonConnected: boolean
-  /**
-   * Janitor co-host state as the server reports it, when it reports one.
-   * Feeds the watchdog's component-advance rule; never gates handover health —
-   * a degraded janitor must not block a release (§8 component-failure policy).
-   */
+  // LEGACY(remove-after: 2027-03): during handover an older server can still report this field.
   janitor?: { state: 'running' | 'degraded' | 'stopped'; progressVersion?: number }
 }
 
@@ -438,10 +434,8 @@ export function isDaemonHandoverHealthy(
 }
 
 /**
- * How long a janitor that claims to be RUNNING may leave its progress token
- * unchanged before the parent stops petting the systemd watchdog. The janitor's
- * tick is 30s, so this is 20 ticks: comfortably past a slow tick or a long
- * maintenance pass, and unambiguous about a wedged worker.
+ * How long an older server's component may leave its progress token unchanged
+ * before the parent stops petting the systemd watchdog during an upgrade.
  */
 export const COMPONENT_WEDGED_MS = 600_000
 
@@ -457,14 +451,15 @@ export interface WatchdogAdvance {
  *
  * The watchdog's contract is "the parent is not wedged", and §8 is explicit that
  * DEGRADED must never bubble to systemd — a serving server beats a suicide over a
- * stopped janitor. So a janitor that is stopped, degraded, or simply not reported
+ * stopped component. So a component that is stopped, degraded, or simply not reported
  * always pets. What must become visible is the third state the event loop cannot
  * see on its own: a component that says it is RUNNING while its progress token
  * has not moved for {@link COMPONENT_WEDGED_MS}. That withholds the pet, and
  * systemd restarts the unit.
  *
- * Pure so the rule is testable without a notify socket or a real janitor.
+ * Pure so the rule is testable without a notify socket or a real component.
  */
+// LEGACY(remove-after: 2027-03): consume component progress from an older server during handover.
 export function watchdogPetDecision(input: {
   janitor?: HandoverHealthProbe['janitor']
   advance: WatchdogAdvance

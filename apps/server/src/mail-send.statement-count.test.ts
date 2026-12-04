@@ -250,6 +250,16 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       console.info(
         `HOUSEKEEPING-MAIL-COST ${JSON.stringify({ without: [without.small.statements, without.large.statements], with: [withExpiry.small.statements, withExpiry.large.statements] })}`,
       )
+      const base = pinnedCountFor(
+        {
+          sqlite: 88,
+          pg: 90,
+          reason: 'Existing ordinary-send budget before housekeeping producers.',
+        },
+        testStoreEngine(),
+      )
+      expect(withExpiry.small.statements).toBeLessThanOrEqual(base + 2)
+      expect(withExpiry.large.statements).toBeLessThanOrEqual(base + 2)
     },
     fixtureTimeout * 2,
   )

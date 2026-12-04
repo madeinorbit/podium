@@ -180,6 +180,7 @@ export function instanceCommandName(instanceId: string = resolveInstanceId()): s
   return id === DEFAULT_INSTANCE_ID ? 'podium' : `podium-${id}`
 }
 
+// LEGACY(remove-after: 2027-03): resolve the retired unit name only for upgrade cleanup.
 export type InstanceServiceRole =
   | 'parent'
   | 'server'

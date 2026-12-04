@@ -148,8 +148,7 @@ defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).pass
 
 // Exercise hosted authentication on loopback using the normal trusted proxy path. A hosted
 // server names the workspace it loads (POD-6959, since c23d430b86). The fixture loads the one its
-// database already holds, as hosted mode did before: a second workspace would make the janitor,
-// which serves a database of one workspace, refuse to start.
+// database already holds; other workspace stores are opened lazily by the worker.
 const server = await startServer({
   port: 0,
   mode: 'hosted',
@@ -760,6 +759,7 @@ process.on('message', (command: CoreTestCommand) => {
           store,
           command.key ?? 'due',
           command.due ?? Date.now(),
+          command.sessionId,
         )
       if (command.action === 'automation-runs')
         return await store.automations.listRuns(asAutomationId(command.key ?? 'due'))

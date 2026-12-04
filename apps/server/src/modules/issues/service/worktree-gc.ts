@@ -21,7 +21,7 @@ type ReleaseWorktreeResult = { freed: true } | { freed: false; reason?: string }
 /**
  * Closed-worktree reclamation policy and its fail-safe release gates (POD-564).
  * Kept separate from the issue's interactive git workflow: this capability owns
- * janitor revalidation, candidate selection, and unattended-release refusal.
+ * background-job revalidation, candidate selection, and unattended-release refusal.
  */
 export class IssueWorktreeGcModule {
   constructor(
@@ -223,7 +223,7 @@ export class IssueWorktreeGcModule {
   }
 
   /**
-   * Revalidate a janitor observation against live settings, row state, age, and
+   * Revalidate a background-job observation against live settings, row state, age, and
    * live path occupancy before proposing or releasing anything.
    */
   async tryObserved(observed: WorktreeGcObservation, nowMs: number, principal: CommandPrincipal) {

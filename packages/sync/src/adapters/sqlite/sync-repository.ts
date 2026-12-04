@@ -447,7 +447,7 @@ const insertAppliedMutation = prepared((db, t) =>
 /**
  * ONE BATCH OF THE RECEIPT PRUNE (POD-7035): the oldest `batchSize` receipts
  * applied before the cutoff, read off the front of
- * `idx_applied_mutations_applied_at`. The janitor sends one batch per command;
+ * `idx_applied_mutations_applied_at`. The background job takes one batch per run;
  * the boot path's single unbatched `DELETE … WHERE applied_at < ?` is gone, so a
  * long uptime never turns into hundreds of megabytes deleted in one statement.
  * The batch is named by its key, `(workspace_id, mutation_id)`, not by SQLite's

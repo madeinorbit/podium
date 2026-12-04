@@ -790,7 +790,7 @@ async function main(): Promise<void> {
 // without the CLI running as a side effect.
 if (import.meta.main) {
   await main()
-  // The registry's timers are disposed, but bun:sqlite and the janitor host can
+  // The registry's timers are disposed, but bun:sqlite and the worker host can
   // leave the loop with work; the measurement is written, so leaving is correct.
   process.exit(process.exitCode ?? 0)
 }

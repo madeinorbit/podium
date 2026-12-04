@@ -9,7 +9,7 @@
  * added:
  *
  *  - `pruned`: a job removes rows past a horizon. `by` names the job and the
- *    horizon. The janitor's retention jobs also report their backlog after each
+ *    horizon. The background worker's retention jobs also report their backlog after each
  *    run and warn when it stops shrinking (guard 4, `@podium/runtime/retention-backlog`).
  *  - `bounded`: the table does not grow with work. Its size follows people,
  *    machines, repositories, settings, or a set of live things (one row per open
@@ -38,19 +38,19 @@ const RECORD_OF_WORK =
 export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   // ---- retention jobs ---------------------------------------------------------
   applied_mutations: pruned(
-    "The janitor's applied-mutations-prune, in batches of 100: receipts older than 30 days (APPLIED_MUTATIONS_MAX_AGE_MS, above the 16-day outbox horizon of ADR 3 D11). Large results are stored as a digest.",
+    'The applied-mutations-prune job, in batches of 100: receipts older than 30 days (APPLIED_MUTATIONS_MAX_AGE_MS, above the 16-day outbox horizon of ADR 3 D11). Large results are stored as a digest.',
   ),
   queued_messages: pruned(
-    "Delivery removes a row; the janitor's queued-messages-expiry removes a parked session's rows queued over 14 days ago (QUEUED_MESSAGE_MAX_AGE_MS); a session's removal drops its queue.",
+    "Delivery removes a row; the queued-messages-expiry job removes a parked session's rows queued over 14 days ago (QUEUED_MESSAGE_MAX_AGE_MS); a session's removal drops its queue.",
   ),
   maintenance_commands: pruned(
-    "The janitor's maintenance-commands-prune: receipts older than 14 days (MAINTENANCE_COMMAND_MAX_AGE_MS), oldest first through idx_maintenance_commands_applied_at.",
+    'The maintenance-commands-prune job: receipts older than 14 days (MAINTENANCE_COMMAND_MAX_AGE_MS), oldest first through idx_maintenance_commands_applied_at.',
   ),
   podium_events: pruned(
-    "The janitor's event-log-prune: events older than 14 days, and always the newest 50k rows at most (EVENT_RETENTION_*).",
+    'The event-log-prune job: events older than 14 days, and always the newest 50k rows at most (EVENT_RETENTION_*).',
   ),
   changes: pruned(
-    "The janitor's change-log-prune: per tenant, the newest 500k rows and 30 days at most (CHANGE_KEEP_ROWS, CHANGE_MAX_AGE_MS).",
+    'The change-log-prune job: per tenant, the newest 500k rows and 30 days at most (CHANGE_KEEP_ROWS, CHANGE_MAX_AGE_MS).',
   ),
   effects: pruned(
     "The effect runner's sweep: finished records past their window and soft-deleted tombstones are purged in batches (modules/effects/runner.ts).",

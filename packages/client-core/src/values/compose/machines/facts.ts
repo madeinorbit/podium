@@ -49,7 +49,9 @@ export function reposToViews(repos: readonly GitRepositoryWire[]): RepoView[] {
   // Scanning a path that contains worktrees returns both the parent repo (with its
   // worktrees[]) and each worktree as its own top-level entry. Drop the standalone
   // duplicates so each worktree shows once, nested under its parent.
-  const linkedWorktreePaths = new Set(repos.flatMap((r) => r.worktrees.map((w) => machinePathKey(w.path))))
+  const linkedWorktreePaths = new Set(
+    repos.flatMap((r) => r.worktrees.map((w) => machinePathKey(w.path))),
+  )
   const candidates = repos.filter((r) => !linkedWorktreePaths.has(machinePathKey(r.path)))
 
   // Group by the server-stamped repoId when present. That lets the server's
@@ -60,7 +62,8 @@ export function reposToViews(repos: readonly GitRepositoryWire[]): RepoView[] {
   for (const r of candidates) {
     const origin = normalizeOriginUrl(r.originUrl)
     const key =
-      r.repoId ?? (origin !== '' ? origin : `__no_remote__:${r.machineId ?? ''}:${machinePathKey(r.path)}`)
+      r.repoId ??
+      (origin !== '' ? origin : `__no_remote__:${r.machineId ?? ''}:${machinePathKey(r.path)}`)
     const existing = groups.get(key)
     if (existing) {
       existing.push(r)
@@ -508,7 +511,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 /**
  * Closed issues whose checkout is still on disk and free of live sessions —
- * the same GC candidate predicate as the janitor (POD-564), evaluated on the
+ * the same GC candidate predicate as the background job (POD-564), evaluated on the
  * client so the panel needs no new streaming channel. Age is measured from
  * `closedAt` against `afterDays`. No dirty-tree check (that is apply-time).
  *

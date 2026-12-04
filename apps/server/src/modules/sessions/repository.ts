@@ -1215,7 +1215,7 @@ export class SessionRepository {
         await this.store.messages.clearTurnHop(sessionId)
       }
     }
-    // The mutation receipts are pruned by the janitor, in batches, while the
+    // The mutation receipts are pruned by a background job, in batches, while the
     // server runs (POD-7035), not here: one unbatched delete at boot never ran
     // on a server that stayed up, and after a long uptime it deleted hundreds of
     // megabytes on the boot path. A parked session's queue rows past their

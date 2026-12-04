@@ -66,6 +66,7 @@ export interface TopologyReconcileDeps {
   unmaskUnits?: (units: string[]) => void
   removeUnits?: (units: string[]) => void | Promise<void>
   spawnParent?: (port: number) => number | undefined
+  // LEGACY(remove-after: 2027-03): topology upgrades reclaim the retired process role.
   reclaimRole?: (role: 'janitor') => Promise<void>
   parentHealthy?: () => boolean | Promise<boolean>
   /** How long await-healthy may sit before abort-keep-legacy. Default 90s. */

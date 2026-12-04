@@ -551,24 +551,6 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     writeSites: ['packages/client-core/src/transcript-store/sqlite.ts'],
   },
   {
-    store: 'changes',
-    creatorSites: ['packages/janitor/scripts/change-log-prune-bench.ts'],
-    kind: 'runtime-table',
-    row: null,
-    notEntityState:
-      'The pruning benchmark creates a disposable synthetic change-log table in its scratch database; it is not a second product change-log authority.',
-    writeSites: ['packages/janitor/scripts/change-log-prune-bench.ts'],
-  },
-  {
-    store: 'sync_feed',
-    creatorSites: ['packages/janitor/scripts/change-log-prune-bench.ts'],
-    kind: 'runtime-table',
-    row: null,
-    notEntityState:
-      'Synthetic feed bounds in the isolated pruning benchmark database, discarded with that scratch database and never used as a product feed identity.',
-    writeSites: ['packages/janitor/scripts/change-log-prune-bench.ts'],
-  },
-  {
     store: 'installation_lease',
     creatorSites: ['packages/runtime/src/installation-lease.ts'],
     kind: 'runtime-table',
@@ -930,16 +912,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Downloads an existing authorized artifact to the destination explicitly requested by the caller; the copy keeps its artifact classification rather than creating server state.',
     },
     {
-      file: 'packages/janitor/scripts/change-log-prune-bench.ts',
-      reason:
-        'Creates disposable synthetic rows for the isolated change-log pruning benchmark; no product database or user-owned durable state is opened by this scratch experiment.',
-    },
-    {
-      file: 'packages/janitor/src/janitor-worker.ts',
-      reason:
-        'Uses the configured read-only database observer and writes through the classified maintenance command/lease path; the worker composition creates no independent durable store.',
-    },
-    {
       file: 'packages/runtime/src/config-write-lock.ts',
       reason:
         'Creates process-scoped lock directories and holder metadata to serialize access to already classified installation state; locks are operational exclusion, not independently owned records.',
@@ -1188,11 +1160,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
       file: 'packages/runtime/src/sqlite/index.ts',
       reason:
         'The SQLite driver seam itself — it opens whatever database it is handed. The classes live in the tables, and the callers that own those tables are the entries above.',
-    },
-    {
-      file: 'packages/janitor/src/janitor.ts',
-      reason:
-        'Opens the server database READ-ONLY to observe expiry, and writes through the maintenance lease/command rows, which are classified. It introduces no store of its own.',
     },
     {
       file: 'packages/pty/src/host-bin.ts',

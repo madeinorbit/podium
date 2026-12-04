@@ -123,7 +123,7 @@ export function renderStatus(view: StatusView): string {
       (config.persistence ? `, persistence: ${config.persistence}` : ''),
   )
   // Which roles are relevant to this deployment mode. Parent-supervised hosts
-  // report parent + server + daemon (janitor is a server worker). The
+  // report parent + server + daemon (the server owns its background worker). The
   // `all-in-one` role is only the desktop in-process sidecar.
   const roles: RunRole[] =
     config.mode === 'all-in-one'
@@ -433,6 +433,7 @@ const LOG_COMPONENTS = [
   // a name here its log existed and nothing showed it.
   'parent',
   'server',
+  // LEGACY(remove-after: 2027-03): find and retire processes left by older installations.
   'janitor',
   'daemon',
   'all-in-one',

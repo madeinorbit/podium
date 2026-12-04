@@ -49,12 +49,7 @@ const BINDING_FILES = new Set([
 ])
 
 /** The production source the guard reads. */
-const SOURCE_DIRS = [
-  'apps/server/src',
-  'packages/sync/src',
-  'packages/janitor/src',
-  'packages/identity/src',
-]
+const SOURCE_DIRS = ['apps/server/src', 'packages/sync/src', 'packages/identity/src']
 
 const ALLOWLIST_MODULE = 'apps/server/src/store/cross-workspace-allowlist.ts'
 

@@ -5,7 +5,7 @@
  * of each workspace whose job it runs (`ledger-composition.ts`, POD-7755: records, visibility,
  * the Ledger and its write contexts, the store's write hooks and the command-ended settlers),
  * the job runner on lane `worker`, and the lifecycle line to the server that started it. No
- * listener, no socket to a device or a daemon, no subscriber or feed state, no janitor, no
+ * listener, no socket to a device or a daemon, no subscriber or feed state, no
  * request handling, and no call to another server process: everything a job changes reaches
  * others through the database (the log tail, machine commands, job wake-ups). So a job and every
  * handler it runs write records here exactly as in a serving process: a Stop whose command the

@@ -1669,8 +1669,6 @@
         "src/modules/effects/runner.ts",
         "src/modules/effects/sync-write.ts",
         "src/modules/effects/writer.ts",
-        "src/modules/events/retention.test.ts",
-        "src/modules/events/retention.ts",
         "src/modules/files/file-isolation.test.ts",
         "src/modules/files/file-jobs.ts",
         "src/modules/files/file-sweeps.test.ts",

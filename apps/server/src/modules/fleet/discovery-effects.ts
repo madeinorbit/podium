@@ -325,7 +325,7 @@ export const GITHUB_CLI_TIMEOUT = 'GitHub CLI request timed out'
 export const newMachineEffectId = (): string => mintDeviceId('eff_')
 
 /**
- * The server's own machine scan (the janitor's connect scan), as an effect
+ * The server's own machine scan (the connect-scan job), as an effect
  * record with no caller behind it. Joins the same scan when one already runs
  * there. Answers once the record has settled.
  */

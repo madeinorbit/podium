@@ -2674,7 +2674,7 @@ export class MessagesRepository {
     ).map(mapMessage)
   }
 
-  /** Apply one janitor-observed expiry only if every observed durable fact is
+  /** Apply one observed expiry only if every observed durable fact is
    * still current. Server time eligibility is checked by MaintenanceService
    * immediately before this conditional write in the same transaction. */
   async expireObserved(

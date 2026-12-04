@@ -11,7 +11,7 @@
  * last one closes, the reading half of the ledger composition (`read-composition.ts`), a
  * `FeedPosition` that only reads the feed identity, a `FeedServing` with its log tail, the
  * workspace's identity resolved read only (no last-seen stamp), and a `MemberAccessFollower`.
- * No relay, no session registry, no job runner, no tRPC router, no janitor, no daemon link.
+ * No relay, no session registry, no job runner, no tRPC router, no daemon link.
  *
  * WHAT IT SERVES. `/feed`, admitted by the same checks as `/client` in the same order with the
  * same refusal bodies (`gateway/client-upgrade.ts`); `/health`; `/version` (its role, its socket

@@ -197,7 +197,7 @@ export function renderServerUnit(
 
 function renderPackagedParent(c: RenderContext): string {
   return `[Unit]
-Description=Podium parent supervisor (server + daemon children; janitor as server worker)
+Description=Podium parent supervisor (server + daemon children; background worker owned by server)
 After=network-online.target
 Wants=network-online.target
 

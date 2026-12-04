@@ -3,7 +3,7 @@
  * user [spec, hosted sign-in §8, A2].
  *
  * Open mode acts as this member. The break-glass CLI mints for this member. The
- * server resolves `firstAdminMemberId(store)` from this store, and the janitor
+ * server resolves `firstAdminMemberId(store)` from this store, and the background worker
  * resolves this same rule from its own database handle. Those four used to spell one
  * literal, `'user:sole'`, and agreed because a constant cannot disagree with
  * itself; now that the id is minted per installation they agree because they ask

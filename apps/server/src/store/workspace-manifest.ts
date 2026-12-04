@@ -340,7 +340,7 @@ export const TABLE_MANIFEST = {
   snoozes: workspace('natural', "a member's snoozes"),
   steward_state: workspace(
     'natural',
-    'event-once marks, the event cursor and the janitor claim over the workspace event log',
+    'event-once marks, the event cursor and background ownership of the workspace event log',
   ),
   subscription_deliveries: workspace(
     'natural',

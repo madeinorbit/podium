@@ -480,7 +480,7 @@ export class QuotaHistoryRepository {
   /**
    * Drop windows that reset before `cutoffMs`.
    *
-   * Pruned inline by the writer rather than by a janitor job: a new job kind
+   * Pruned inline by the writer rather than by a background job: a new job kind
    * would force a `MAINTENANCE_PROTOCOL_VERSION` bump, because an older server
    * fails to parse a `MaintenanceCommand` naming a kind it does not know. A
    * single indexed DELETE on a table of this size does not warrant that.

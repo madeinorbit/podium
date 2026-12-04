@@ -132,7 +132,7 @@ function sessionOwnerFor(row: IssueRow, opts?: { onBehalfOf?: UserId }): { owner
 export class IssueGitWorkflowModule {
   /** The activity digest, reached only through its own module (POD-1606). */
   private readonly assistant: IssueAssistantDigestModule
-  /** Closed-worktree reclamation and janitor revalidation (POD-564). */
+  /** Closed-worktree reclamation and background-job revalidation (POD-564). */
   private readonly worktreeGc: IssueWorktreeGcModule
   /** Epic integration, reached only through its own module (POD-417). */
   private readonly integration: IssueEpicIntegrationModule

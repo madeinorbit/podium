@@ -7,7 +7,7 @@
  *
  * `DEFAULT_GEOMETRY` is read by session-start (spawn frame), lifecycle (headless
  * port) and relay. `APPLIED_MUTATIONS_MAX_AGE_MS` is the receipt horizon the
- * maintenance service hands the janitor's prune and the receipt-retention test
+ * housekeeping code hands the prune job and the receipt-retention test
  * imports. lifecycle re-exports both so existing call sites are unaffected.
  */
 
@@ -32,6 +32,6 @@ export const DEFAULT_GEOMETRY: Geometry = { cols: 80, rows: 24 }
  * would find no receipt and run a second time. What made the table large was
  * not the horizon but bulky results (the ledger now stores a digest above
  * `RECEIPT_RESULT_MAX_BYTES`) and a prune that ran only at boot (now the
- * janitor's, in batches).
+ * background worker's, in batches).
  */
 export const APPLIED_MUTATIONS_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000

@@ -206,7 +206,6 @@ const PROJECTS = [
   'packages/commands',
   'packages/harness',
   'packages/issue-client',
-  'packages/janitor',
   'packages/model',
   'packages/protocol',
   'packages/pty',

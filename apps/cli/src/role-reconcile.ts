@@ -67,11 +67,8 @@ export function roleUnitBody(
     case 'server':
       return renderServerUnit({ instanceId: id, port: ctx.port })
     case 'janitor':
-      // PDM-27: no janitor unit is ever written again. The name still resolves
-      // (`roleUnit`) because a LEGACY unit or detached process from an older
-      // install is still stopped and disabled during the topology migration —
-      // retiring one is not the same as being able to render one.
-      throw new Error('the janitor is a server worker and has no unit of its own')
+      // LEGACY(remove-after: 2027-03): retain unit-name resolution to stop old installations.
+      throw new Error('the retired maintenance role has no unit of its own')
     case 'daemon':
       // Bare `podium daemon`: serverUrl + pair code come from config, which the cutover
       // (or promotion) has already rewritten — never pin a stale URL into the unit.
@@ -108,9 +105,8 @@ export function managedRoleSupervisor(
       if (role === 'parent') return spawnDetached('parent', { port: ctx.port })
       if (role === 'daemon') return spawnDetached('daemon', {})
       if (role === 'janitor')
-        // PDM-27: every server hosts its own janitor thread, so there is no
-        // sibling process to spawn — only legacy ones left to retire.
-        throw new Error('the janitor is a server worker and is never spawned as a peer')
+        // LEGACY(remove-after: 2027-03): old roles may be stopped but never spawned.
+        throw new Error('the retired maintenance role cannot be spawned')
       return spawnDetached('server', { port: ctx.port })
     })
   const writeUnit = deps.writeUnit ?? ((_role, _unit, body) => writeUserUnit(_unit, body))

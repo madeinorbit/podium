@@ -29,7 +29,7 @@ const defined = (key: string): Field => ({ from: key, when: 'defined' })
 /**
  * SYSTEM-STARTED KINDS THAT STAY OFF THE FEED (POD-6941).
  *
- * The janitor's connect scan starts a `machine.scan` record with no creator
+ * The connect-scan job starts a `machine.scan` record with no creator
  * for every machine about once a minute, and each scan moves its record four
  * times (pending, running, its stage, the result with every repository found):
  * most of the change log, for records no device receives. Feed visibility

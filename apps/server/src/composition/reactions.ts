@@ -39,6 +39,7 @@ export interface ReactionDefinition {
     | 'startup'
     | 'housekeeping.job'
     | 'store.messages.insert'
+    | 'store.machines.connect'
     | 'daemon.discovery'
     | 'mirror.bytes'
     /** The workspace wake-up (`store/workspace-wake-up.ts`): the log tail follows it. */
@@ -477,29 +478,29 @@ export const REACTIONS = [
   {
     id: 'housekeeping.connect-producer',
     description:
-      'A live machine connection schedules its shallow scan even when no device record changed.',
-    trigger: 'machine.connected',
+      'Enrollment and reconnect save a shallow-scan job with the durable machine last-seen write.',
+    trigger: 'store.machines.connect',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
-      sourceOfTruth: 'machine last-seen receipt; the live machine reconnects after restart',
+      sourceOfTruth: 'the job row committed with machine enrollment or lastSeenAt',
       reauthorizeAtApply: true,
     },
     idempotency: {
-      key: 'workspace + machine + last-seen boundary',
-      duplicatePolicy: 'deduplicate',
+      key: 'workspace + machine; earlier due wins',
+      duplicatePolicy: 'coalesce',
     },
     ordering:
-      'The daemon link is attached before the connection event; the job rechecks connectivity.',
-    retry: 'An offline machine keeps its job due later; restarting reconnects the live link.',
+      'The machine write and its scan job commit together; the job rechecks connectivity and lastSeenAt.',
+    retry: 'An offline machine keeps its job due later; a reconnect advances its due time.',
     failureOwner: 'housekeeping connect-scans (POD-7303)',
     observability: {
       registry: true,
-      events: ['machine.connected'],
+      events: ['machine enrollment and last-seen writes'],
       metrics: ['housekeeping.connect-scans job runs'],
     },
     principal: system(),
-    scopeInvariant: 'The listener and its job use only the workspace whose machine link connected.',
+    scopeInvariant: 'The repository hook and its job use only the machine write’s workspace.',
   },
   {
     id: 'housekeeping.expiry-producer',

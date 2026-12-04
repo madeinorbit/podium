@@ -832,6 +832,12 @@ export class MachinesRepository {
 
   private readonly scope: WorkspaceDb
   protected readonly createOrJoinTransaction: TransactionRunner
+  private connectionScheduled: ((id: MachineId) => Promise<void>) | undefined
+
+  /** Enrollment and reconnect save their scan in the same transaction as lastSeenAt. */
+  setConnectionScheduled(schedule: (id: MachineId) => Promise<void>): void {
+    this.connectionScheduled = schedule
+  }
 
   constructor(
     queries: WorkspaceQueries,
@@ -927,6 +933,7 @@ export class MachinesRepository {
         )
         if (result.changes === 1 && m.ownerUserId && (await this.custodian(m.id)) === null)
           await this.setMachineOwner(m.id, m.ownerUserId)
+        if (result.changes === 1) await this.connectionScheduled?.(m.id as MachineId)
       })
     })
   }
@@ -1430,6 +1437,7 @@ export class MachinesRepository {
         if (result.changes === 1) {
           await this.grantRepository.removeAllForResource('machine', m.id)
           if (ownerUserId) await this.setMachineOwner(m.id, ownerUserId)
+          await this.connectionScheduled?.(m.id)
         }
         return result.changes === 1
       })
@@ -1472,15 +1480,15 @@ export class MachinesRepository {
 
   async touchMachine(id: string, hostname: string): Promise<void> {
     await this.machineRecordWrites.compare(async () => {
-      await this.committed.write(
-        async () =>
-          await touchMachineOf(this.db).all({
-            id: id as MachineId,
-            now: new Date().toISOString(),
-            hostname,
-          }),
-        'upsert',
-      )
+      await this.committed.write(async () => {
+        const rows = await touchMachineOf(this.db).all({
+          id: id as MachineId,
+          now: new Date().toISOString(),
+          hostname,
+        })
+        if (rows.length) await this.connectionScheduled?.(rows[0]!.id)
+        return rows
+      }, 'upsert')
     })
   }
 }
