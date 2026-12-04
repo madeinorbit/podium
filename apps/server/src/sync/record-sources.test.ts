@@ -123,7 +123,10 @@ interface Corpus {
 async function buildCorpus(): Promise<Corpus> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-  await attachHostDaemon(reg, () => {}, { repos: [] })
+  // The corpus needs the session's rows, not its process: a daemon that ran the start
+  // (POD-7758) would poll the never-bound session's status every 20 ms, and those reads
+  // land in whichever builder's table probe is attached at the time.
+  await attachHostDaemon(reg, () => {}, { repos: [], runSessionRuns: false })
   const issueStore = reg.issues.reports.store
   await issueStore.commitRepoWrite(
     issueStore.serverWriter,
