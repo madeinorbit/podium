@@ -155,14 +155,17 @@ async function bindContract(
   return sessionId
 }
 
-/** The statements of a tally that write the sessions table (POD-7678). */
+/**
+ * The statements of a tally that write the sessions table (POD-7678). Anywhere in the key: on
+ * Postgres a write carries its change capture in a `WITH` before it.
+ */
 const sessionRowWrites = (byQuery: ReadonlyMap<string, number>): string[] =>
-  [...byQuery.keys()].filter((key) => /^(insert into|update) "sessions"[ (]/i.test(key))
+  [...byQuery.keys()].filter((key) => /(insert into|update) "sessions"[ (]/i.test(key))
 
 /** How many statements of a tally insert runtime event rows. */
 const eventRowInserts = (byQuery: ReadonlyMap<string, number>): number =>
   [...byQuery]
-    .filter(([key]) => /^insert into "podium_events"[ (]/i.test(key))
+    .filter(([key]) => /insert into "podium_events"[ (]/i.test(key))
     .reduce((n, [, count]) => n + count, 0)
 
 describe('durable runtime observation gate', () => {

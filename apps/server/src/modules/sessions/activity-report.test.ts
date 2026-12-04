@@ -212,7 +212,7 @@ describe('a terminal size the daemon reported (POD-7678, 25)', () => {
       type: 'geometryApplied',
       sessionId: s.sessionId,
       geometry: { cols: 132, rows: 40 },
-    })
+    } as never)
     // The server stops at once: no timer is left to write the size.
     await s.reg.dispose()
     registries.splice(registries.indexOf(s.reg), 1)
@@ -248,7 +248,10 @@ describe('the work list on a second client app (POD-7678, 15)', () => {
       const [older, newer] = ids as [string, string]
       const from = (await store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
       const lastActive = (sessionId: string, time: string) =>
-        reportToServer(reg, machineId, 'sessionLastActive', { sessionId, at: time })
+        reportToServer(reg, machineId, 'sessionLastActive', {
+          sessionId: sessionId as SessionId,
+          at: time,
+        })
       /** The work list as a client app that applied the synced session changes orders it. */
       const workList = async () => {
         const latest = new Map<string, string>()

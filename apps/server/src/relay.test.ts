@@ -4986,6 +4986,8 @@ describe('hibernation', () => {
     expect(await reg.modules.issueSessionLifecycle.resurrectSession({ sessionId })).toMatchObject({
       ok: true,
     })
+    // The wake is stamped by the hand-over's one write.
+    await runStarted(reg, sessionId)
     const woke = await stored()
     expect(woke).not.toBeNull()
     expect(Date.parse(woke!)).toBeGreaterThan(Date.parse(reopened!))

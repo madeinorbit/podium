@@ -184,7 +184,8 @@ describe("a session's last-active time through the sender", () => {
     // The first value goes at once.
     expect(d.saved()).toEqual([{ sessionId: ONE, at: iso(start) }])
     let last = start
-    while (Date.now() - start < 5 * SESSION_LAST_ACTIVE_MIN_GAP_MS) {
+    // Events for five whole gaps: the last one 100 ms before the fifth gap ends.
+    while (Date.now() - start < 5 * SESSION_LAST_ACTIVE_MIN_GAP_MS - 100) {
       await vi.advanceTimersByTimeAsync(100)
       last = Date.now()
       d.lastActive.sent(runtimeEvent(ONE, 'item', iso(last)))

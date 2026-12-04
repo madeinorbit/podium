@@ -214,12 +214,13 @@ const IDENTITY_STATEMENTS = 27
 const ACTIVITY_STATEMENTS = 6
 
 /**
- * The last-active report of one session (POD-7678), measured on vega3: the mechanism's
+ * The last-active report of one session (POD-7678), measured on vega3 over integrate 2bd7423b01
+ * (the mail re-check is a local refresh there, POD-7843): the mechanism's
  * statements, the session row's write and, because the session record carries the time, its
  * capture and publication (the projection's reads of the record's other sources). At most one
  * per session per `SESSION_LAST_ACTIVE_MIN_GAP_MS`.
  */
-const LAST_ACTIVE_STATEMENTS = 17
+const LAST_ACTIVE_STATEMENTS = 15
 
 const pin = (
   name: string,
