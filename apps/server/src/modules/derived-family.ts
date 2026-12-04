@@ -174,6 +174,7 @@ export interface FamilyState {
    */
   readonly readiness?: Context['readiness']
   readonly requestCoordinatorRestart?: Context['requestCoordinatorRestart']
+  readonly handOffActivation?: Context['handOffActivation']
   /**
    * PODIUM CONNECT'S PUBLISHER, for one family: `setup.complete` writes the
    * public URL and prods it so the new URL is published now rather than on the
@@ -491,6 +492,7 @@ export const familyState = (ctx: Context): FamilyState => ({
   ...(ctx.requestCoordinatorRestart
     ? { requestCoordinatorRestart: ctx.requestCoordinatorRestart }
     : {}),
+  ...(ctx.handOffActivation ? { handOffActivation: ctx.handOffActivation } : {}),
   ...(ctx.loopAccounting ? { loopAccounting: ctx.loopAccounting } : {}),
   ...(ctx.connect ? { connect: ctx.connect } : {}),
   ...(ctx.tunnelHealth ? { tunnelHealth: ctx.tunnelHealth } : {}),

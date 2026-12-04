@@ -11,6 +11,7 @@ import {
   type PodiumConfig,
   resolveInstanceId,
   resolvePort,
+  saveConfig,
 } from '@podium/runtime/config'
 import { type LiveConnectivity, readLiveConnectivity } from '@podium/runtime/connectivity'
 import { CRASH_MAX_EVENTS, type CrashEvent, createCrashStore } from '@podium/runtime/crash-store'
@@ -269,7 +270,50 @@ export interface RestartDeps {
   start?: typeof import('./cli-spawn').startDetachedStack
   wait?: typeof import('./cli-spawn').waitForHealth
   tunnelExists?: (unit: string) => Promise<boolean>
+  /** Whether systemd knows this instance's parent unit. Default: `systemctl --user show`. */
+  parentInstalled?: (unit: string) => Promise<boolean>
+  /** Install and start the managed backend. Default: setup's `startBackendEngine`. */
+  install?: (
+    mode: 'all-in-one' | 'server' | 'daemon',
+    port: number,
+  ) => Promise<{ effectivePersistence: 'systemd' | 'detached'; message: string }>
+  saveConfig?: (config: PodiumConfig) => void
+  /** The process this restart replaces (the setup page's hand-off sets it, POD-7924). */
+  predecessorPid?: number
+  stopPredecessor?: (pid: number) => Promise<void>
   out?: (line: string) => void
+}
+
+/** TERM, then wait for the process to go; KILL after the budget. */
+async function stopProcess(pid: number, budgetMs = 30_000): Promise<void> {
+  const alive = () => {
+    try {
+      process.kill(pid, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  if (!alive()) return
+  try {
+    process.kill(pid, 'SIGTERM')
+  } catch {
+    return
+  }
+  const deadline = Date.now() + budgetMs
+  while (alive() && Date.now() < deadline) await new Promise((r) => setTimeout(r, 200))
+  if (alive()) {
+    try {
+      process.kill(pid, 'SIGKILL')
+    } catch {
+      // Gone between the check and the kill.
+    }
+  }
+}
+
+function predecessorFromEnv(env: NodeJS.ProcessEnv = process.env): number | undefined {
+  const pid = Number(env.PODIUM_RESTART_AFTER_PID)
+  return Number.isInteger(pid) && pid > 0 && pid !== process.pid ? pid : undefined
 }
 
 /** Restart the selected instance using its existing supervisor. */
@@ -282,10 +326,45 @@ export async function restartCommand(deps: RestartDeps = {}): Promise<void> {
   const instance = deps.instanceId ?? resolveInstanceId()
   const tunnel = instanceServiceName('tunnel', instance)
   const restart = deps.restart ?? restartSystemdUnits
+  const out = deps.out ?? console.log
+  const { capture } = await import('./cli-doctor')
+  const unitLoaded = async (unit: string) =>
+    (await capture('systemctl', ['--user', 'show', unit, '--property=LoadState', '--value'])) ===
+    'loaded'
   const errors: string[] = []
+  // THE PROCESS THIS RESTART REPLACES (POD-7924): the foreground setup process whose
+  // "Restart Podium now" spawned us. It holds the port, so it goes first.
+  const predecessor = deps.predecessorPid ?? predecessorFromEnv()
+  if (predecessor !== undefined) await (deps.stopPredecessor ?? stopProcess)(predecessor)
   try {
-    if (config.persistence === 'systemd') {
-      restart([desiredParentUnit(instance)])
+    const parentUnit = desiredParentUnit(instance)
+    if (
+      config.persistence === 'systemd' &&
+      mode !== 'supervisor' &&
+      !(await (deps.parentInstalled ?? unitLoaded)(parentUnit))
+    ) {
+      // RECORDED, NEVER INSTALLED (POD-7924). The browser setup can only write the
+      // choice; restarting a unit that does not exist was the whole plan, so the first
+      // restart after it installs the service (or falls back to detached and says so).
+      const install =
+        deps.install ??
+        (async (m, port) => {
+          const { startBackendEngine } = await import('./cli-setup')
+          return await startBackendEngine({ persistence: 'systemd', mode: m, port })
+        })
+      const result = await install(mode, resolvePort(config))
+      ;(deps.saveConfig ?? saveConfig)({
+        ...(deps.config ?? loadConfig()),
+        persistence: result.effectivePersistence,
+      })
+      out(result.message)
+      if (mode === 'server' || mode === 'all-in-one') {
+        const { waitForHealth } = await import('./cli-spawn')
+        if (!(await (deps.wait ?? waitForHealth)(resolvePort(config), config.bindHost)))
+          throw new Error('The server did not answer after restarting. Run podium doctor.')
+      }
+    } else if (config.persistence === 'systemd') {
+      restart([parentUnit])
       if (mode === 'server' || mode === 'all-in-one') {
         const { waitForHealth } = await import('./cli-spawn')
         if (!(await (deps.wait ?? waitForHealth)(resolvePort(config), config.bindHost)))
@@ -311,19 +390,14 @@ export async function restartCommand(deps: RestartDeps = {}): Promise<void> {
   }
   // The tunnel may be systemd-managed even when the backend is detached. Try it even
   // if the server failed to start, so one failure never skips the second restart.
-  const { capture } = await import('./cli-doctor')
-  const tunnelExists =
-    deps.tunnelExists ??
-    (async (unit) =>
-      (await capture('systemctl', ['--user', 'show', unit, '--property=LoadState', '--value'])) ===
-      'loaded')
+  const tunnelExists = deps.tunnelExists ?? unitLoaded
   try {
     if (await tunnelExists(tunnel)) restart([tunnel])
   } catch (error) {
     errors.push((error as Error).message)
   }
   if (errors.length) throw new Error(errors.join(' '))
-  ;(deps.out ?? console.log)('Podium restarted.')
+  out('Podium restarted.')
 }
 
 /**

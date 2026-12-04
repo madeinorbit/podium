@@ -1283,7 +1283,12 @@ export function alreadyRunningMessage(
  * host modules; every other subcommand path never loads them.
  */
 export interface HostModules {
-  startServer(opts: { port: number; roles?: readonly string[] }): Promise<{
+  startServer(opts: {
+    port: number
+    roles?: readonly string[]
+    /** `setup.activate` with no supervising parent (POD-7924); see activation-handoff.ts. */
+    handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
+  }): Promise<{
     port: number
     /** In-process daemon channel [POD-196] — passed to the all-in-one daemon
      *  so per-frame traffic skips the loopback WebSocket entirely. */
@@ -1463,9 +1468,29 @@ async function runInProcess(
     const { startServer, isAddressInUseError } = host
     let server: Awaited<ReturnType<typeof startServer>>
     try {
+      // NOTHING SUPERVISES A FOREGROUND `podium` (POD-7924): no parent line, not the
+      // desktop sidecar. Its setup page's "Restart Podium now" hands the activation
+      // to a detached `podium restart`, which replaces this process.
+      const unsupervised =
+        !lifecycle &&
+        process.env.PODIUM_UNDER_PARENT !== '1' &&
+        process.env.PODIUM_DESKTOP_SUPERVISED !== '1'
+      const handOffActivation = unsupervised
+        ? await (async () => {
+            const { createActivationHandoff, spawnDetachedRestart } = await import(
+              './activation-handoff'
+            )
+            return createActivationHandoff({
+              pid: process.pid,
+              config: () => loadConfig(),
+              spawnRestart: spawnDetachedRestart,
+            })
+          })()
+        : undefined
       server = await startServer({
         port,
         ...(plan.serverRoles ? { roles: plan.serverRoles } : {}),
+        ...(handOffActivation ? { handOffActivation } : {}),
       })
     } catch (err) {
       // The port is taken (the common case on podium-host: the systemd podium-server

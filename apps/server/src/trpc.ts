@@ -118,6 +118,9 @@ export interface Context {
   /** Source-host only: schedule the verified redeploy unit after an operator
    * authorizes a target newer than this server's boot identity. */
   requestCoordinatorRestart?: () => void | Promise<void>
+  /** `setup.activate` only, when no parent supervises this server: the launcher
+   *  hands the activation to a detached `podium restart` (POD-7924). */
+  handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
   /** This coordinator's own install shape; absent remains unknown and visible. */
   serverInstallKind?: 'installed' | 'source'
   /** Required by updater endpoints; supplied by server composition. */
