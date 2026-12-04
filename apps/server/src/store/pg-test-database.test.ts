@@ -173,6 +173,7 @@ function admissionProcess() {
   const child = spawn(
     process.execPath,
     [
+      '--conditions=@podium/source',
       '--eval',
       `
     import { preparePgTestServer } from ${JSON.stringify(modulePath)}
