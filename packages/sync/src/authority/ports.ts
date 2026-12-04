@@ -356,6 +356,14 @@ export interface CommittedPage {
   /** How many rows the read returned: a full page means more may follow. */
   readonly rowsRead: number
   readonly changes: readonly SequencedChange[]
+  /**
+   * Rows after the position asked for are no longer in the log: the first row
+   * read does not follow it and the log's floor, read after the rows, is above
+   * it plus one (a prune took them). A first row that does not follow the
+   * position while the floor is not above it is a number assigned to no row,
+   * and loses nothing (POD-7944).
+   */
+  readonly missing?: true
   /** A row of the page could not be read (a missing or broken payload); `changes` is empty. */
   readonly corrupt?: true
 }
@@ -462,9 +470,10 @@ export interface AuthorityPort {
   subscribe(principal: Principal, subscriber: ChangeSubscriber): () => void
 
   /**
-   * POD-7288 — ONE statement: the log rows after `from`, at most `limit`. The
-   * reader is told nothing about other principals; it scopes with
-   * {@link scopeEach}.
+   * POD-7288 — ONE statement: the log rows after `from`, at most `limit`, and
+   * the log's floor only when the first row does not follow `from` (POD-7944,
+   * {@link CommittedPage.missing}). The reader is told nothing about other
+   * principals; it scopes with {@link scopeEach}.
    */
   committedAfter(from: number, limit: number): Promise<CommittedPage>
 

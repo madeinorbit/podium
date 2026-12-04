@@ -35,10 +35,14 @@
  *
  * WHY NOTHING IS DELIVERED TWICE OR OUT OF ORDER. Every batch is taken inside one pass, and
  * one pass runs at a time (`kick`). A read asks for the rows after the position, and its
- * batch is taken only when its first seq is the position plus one; it is handed on and the
- * position moves to its last seq before the next read. So the seqs handed on are
- * strictly increasing and consecutive: each seq at most once, in order, and a seq is never
- * skipped silently. A hole (the log pruned rows the tail had not read, or a corrupt row) is
+ * batch is taken only when no row after the position is missing from it; it is handed on and
+ * the position moves to its last seq before the next read. So the seqs handed on are
+ * strictly increasing and every row after the position is handed on: each seq at most once,
+ * in order, and a row is never skipped silently. A number assigned to no row (an empty
+ * workspace's head is raised from 0 to 1 at boot, so its first row is 2) is no row to miss:
+ * a first seq above the position plus one is a hole only when the log's floor, read after
+ * the rows, is above it too (`CommittedPage.missing`, POD-7944). A hole (the log pruned rows
+ * the tail had not read, or a corrupt row) is
  * handed on as a rescope through the rows read, so every socket re-bootstraps instead of
  * certifying a range it never received. The publisher (`FeedPublisher`) frames each
  * connection from its own position as well, so a range it has already certified is never
@@ -231,9 +235,10 @@ export class FeedTail {
     const page = await this.deps.authority.committedAfter(position, pageRows)
     if (this.following !== following || following.position !== position) return false
     if (page.firstSeq === undefined) return false
-    if (page.firstSeq !== position + 1 || page.corrupt === true) {
+    if (page.missing === true || page.corrupt === true) {
       // A hole: rows after the position are gone (pruned before this tail read them) or
-      // cannot be read. Certifying the range without them would be a silent gap.
+      // cannot be read. Certifying the range without them would be a silent gap. A number
+      // assigned to no row (an empty head raised to 1, POD-7944) is not one: nothing is lost.
       log.warn('the log tail found a hole after its position; every socket rescopes', {
         workspaceId: this.deps.workspaceId,
         position,

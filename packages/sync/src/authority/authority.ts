@@ -484,16 +484,23 @@ export class Authority implements AuthorityPort {
 
   /**
    * See {@link AuthorityPort.committedAfter}. One statement: the range read
-   * with no upper bound but the page. No floor read: the rows a statement
-   * returns are rows the log holds, and a caller that needs them to follow
-   * `from` without a gap compares `firstSeq` with `from + 1`.
+   * with no upper bound but the page. The floor is read only when the first row
+   * does not follow `from` (POD-7944): a number assigned to no row (an empty
+   * head raised to 1) is a hole that loses nothing; a floor above `from + 1`,
+   * read AFTER the rows, means a prune took rows the read did not return.
    */
   async committedAfter(from: number, limit: number): Promise<CommittedPage> {
     const rows = await this.deps.store.changesInRange(from, Number.MAX_SAFE_INTEGER, limit)
+    const firstSeq = rows[0]?.seq
+    const missing =
+      firstSeq !== undefined &&
+      firstSeq !== from + 1 &&
+      !(await retainsAfter(this.deps.store, from))
     const page = {
-      firstSeq: rows[0]?.seq,
+      firstSeq,
       throughSeq: rows[rows.length - 1]?.seq ?? from,
       rowsRead: rows.length,
+      ...(missing ? { missing: true as const } : {}),
     }
     try {
       return { ...page, changes: sequencedChangesOf(rows) }

@@ -7,7 +7,11 @@ export function emptyLocalRefreshStore(): LocalRefreshStore {
   return {
     workspaceId: SELF_HOSTED_WORKSPACE_ID,
     database: { wakeUps: { subscribe: () => () => {} } },
-    sync: { maxChangeSeq: async () => 0, changeRefsInRange: async () => [] },
+    sync: {
+      maxChangeSeq: async () => 0,
+      minAvailableSeq: async () => 1,
+      changeRefsInRange: async () => [],
+    },
   }
 }
 

@@ -23,9 +23,18 @@
  *
  * THE POSITION is the log number up to which the listeners were told, in memory only. The feed
  * starts at the log head; a listener loads its own state when it registers, and is told only
- * of what changed after. When the rows after the position are no longer in the retained log
- * (the first row read is not the position plus one), every listener is called with
- * `all: true` and the position jumps to the head.
+ * of what changed after. When the rows after the position are no longer in the retained log,
+ * every listener is called with `all: true` and the position jumps to the head.
+ *
+ * A HOLE IS NOT A PRUNE [POD-7944]. A log number may be assigned to no row: an empty
+ * workspace's head is raised from 0 to 1 at boot (`raiseEmptyHead`, ADR 2 D12), so its first
+ * row is 2, and a feed that read head 0 before the raise finds 2 after its position 0. So a
+ * first row that is not the position plus one is only a QUESTION: the feed then reads the log's
+ * floor, the lowest number still retained (`sync_feed.floor_seq`), and the rows were pruned
+ * only when the floor is above the position plus one; the rule every other reader of the log
+ * uses (`retainsAfter` in `@podium/sync`). The floor is read AFTER the names: a prune moves it
+ * in the same transaction as its delete, so a prune that removed rows the read did not return
+ * has moved it by then. The read of a contiguous page costs no extra statement.
  *
  * WHY THE ROWS AFTER THE POSITION ARE COMPLETE: the rule the Sync log tail relies on
  * (`gateway/feed-tail.ts`, "WHY THE ROWS AFTER THE POSITION ARE COMPLETE"). A workspace's log
@@ -78,6 +87,8 @@ export interface LocalRefreshDeps {
     Partial<Pick<WorkspaceWakeUps, 'subscribeEffects' | 'subscribeNotificationConfig'>>
   /** The workspace's log head: the highest log number assigned. */
   readonly readHead: () => Promise<number>
+  /** The workspace's log floor: the lowest log number still retained (`head + 1` when empty). */
+  readonly readFloor: () => Promise<number>
   /** The names of the rows in `(from, through]`, ascending, at most `limit`. One statement. */
   readonly readNames: (
     from: number,
@@ -258,16 +269,25 @@ export class LocalRefreshFeed {
       while (this.following === following) {
         const position: number = following.position
         const names = await this.deps.readNames(position, Number.MAX_SAFE_INTEGER, page)
-        if (this.following !== following || names.length === 0) return
-        if (names[0]!.seq !== position + 1) {
+        const first = names[0]
+        const last = names[names.length - 1]
+        if (this.following !== following || first === undefined || last === undefined) return
+        if (first.seq !== position + 1 && position + 1 < (await this.deps.readFloor())) {
           // Rows after the position were pruned: nobody can tell what changed in them.
           const head = await this.deps.readHead()
+          log.warn('local refresh lost track: rows after its position were pruned', {
+            workspaceId: this.deps.workspaceId,
+            position,
+            firstSeq: first.seq,
+            head,
+          })
           await this.tellAll()
           following.position = Math.max(position, head)
           return
         }
+        // Contiguous, or a hole of numbers assigned to no row (A HOLE IS NOT A PRUNE).
         await this.tell(names)
-        following.position = names[names.length - 1]!.seq
+        following.position = last.seq
         if (names.length < page) return
       }
     } catch (err) {
@@ -334,6 +354,7 @@ export interface LocalRefreshStore {
   }
   readonly sync: {
     maxChangeSeq(): Promise<number>
+    minAvailableSeq(): Promise<number>
     changeRefsInRange(
       from: number,
       through: number,
@@ -352,6 +373,7 @@ export function localRefreshOf(store: LocalRefreshStore): LocalRefreshFeed {
       workspaceId: store.workspaceId,
       wakeUps: store.database.wakeUps,
       readHead: async () => await store.sync.maxChangeSeq(),
+      readFloor: async () => await store.sync.minAvailableSeq(),
       readNames: async (from, through, limit) =>
         await store.sync.changeRefsInRange(from, through, limit),
     })
