@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { Text } from 'react-native'
+import { Platform, Text } from 'react-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { refreshToServedBuild } from '../lib/served-build'
 import { MobileSyncBoundary } from './MobileSyncBoundary'
 import { MobileSyncProgressStore } from './mobile-sync-progress'
 import {
@@ -9,12 +10,15 @@ import {
   watchWorkspaceResume,
 } from './workspace-refresh'
 
+vi.mock('../lib/served-build', () => ({ refreshToServedBuild: vi.fn() }))
+
 function Subtitle() {
   return <Text>{useWorkspaceRefreshSubtitle() ?? '11 need you'}</Text>
 }
 
 afterEach(() => {
   cleanup()
+  vi.clearAllMocks()
   vi.useRealTimers()
 })
 
@@ -49,6 +53,126 @@ function phoneLifecycle(store: MobileSyncProgressStore) {
 }
 
 describe('MobileSyncBoundary', () => {
+  it.each([
+    'web',
+    'ios',
+  ] as const)('shows the app update notice before cold sync opens on %s', (platform) => {
+    const previousPlatform = Platform.OS
+    ;(Platform as { OS: string }).OS = platform
+    try {
+      const store = new MobileSyncProgressStore()
+      const retry = vi.fn()
+      store.begin('cold')
+      const message =
+        platform === 'web'
+          ? 'Reload to pick up the build the server is serving.'
+          : 'Update Podium on this device to continue.'
+      const view = render(
+        <MobileSyncBoundary
+          store={store}
+          onRetry={retry}
+          versionNotice={{ message, update: 'app' }}
+        >
+          <Text>unfinished workspace</Text>
+        </MobileSyncBoundary>,
+      )
+
+      expect(view.getByText('This app needs an update to continue.')).toBeTruthy()
+      expect(view.getByText(message)).toBeTruthy()
+      expect(view.getByTestId('launch-ready-view')).toBeTruthy()
+      expect(view.queryByText('STILL STARTING')).toBeNull()
+      expect(view.queryByText('unfinished workspace')).toBeNull()
+      expect(view.queryByTestId('sync-content')).toBeNull()
+      fireEvent.click(view.getByRole('button', { name: platform === 'web' ? 'Reload' : 'Retry' }))
+      if (platform === 'web') {
+        expect(refreshToServedBuild).toHaveBeenCalledOnce()
+        expect(retry).not.toHaveBeenCalled()
+      } else {
+        expect(retry).toHaveBeenCalledOnce()
+        expect(refreshToServedBuild).not.toHaveBeenCalled()
+      }
+    } finally {
+      ;(Platform as { OS: string }).OS = previousPlatform
+    }
+  })
+
+  it('replaces an already stalled or failed cold screen when the version probe answers', async () => {
+    const store = new MobileSyncProgressStore()
+    const retry = vi.fn()
+    store.begin('cold')
+    const view = render(
+      <MobileSyncBoundary store={store} onRetry={retry} stallAfterMs={0}>
+        <Text>unfinished workspace</Text>
+      </MobileSyncBoundary>,
+    )
+    expect(await view.findByText('STILL STARTING')).toBeTruthy()
+    act(() => {
+      store.noteEvent({
+        type: 'bootstrap-failed',
+        cause: 'cold-start',
+        attempts: 3,
+        error: 'world unavailable',
+      })
+    })
+    view.rerender(
+      <MobileSyncBoundary
+        store={store}
+        onRetry={retry}
+        versionNotice={{ message: 'Update Podium on this device to continue.', update: 'app' }}
+      >
+        <Text>unfinished workspace</Text>
+      </MobileSyncBoundary>,
+    )
+
+    expect(view.getByText('This app needs an update to continue.')).toBeTruthy()
+    expect(view.queryByText('STILL STARTING')).toBeNull()
+    expect(view.queryByText('world unavailable')).toBeNull()
+    expect(view.queryByText('unfinished workspace')).toBeNull()
+  })
+
+  it('names the server update and keeps Retry when the server is older', () => {
+    const store = new MobileSyncProgressStore()
+    const retry = vi.fn()
+    store.begin('cold')
+    const view = render(
+      <MobileSyncBoundary
+        store={store}
+        onRetry={retry}
+        versionNotice={{
+          message: 'Your server is running an older version of Podium than this app.',
+          update: 'server',
+        }}
+      >
+        <Text>unfinished workspace</Text>
+      </MobileSyncBoundary>,
+    )
+
+    expect(
+      view.getByText('Your server is behind this app. Update your server to continue.'),
+    ).toBeTruthy()
+    expect(view.queryByText('This app needs an update to continue.')).toBeNull()
+    expect(view.queryByText('unfinished workspace')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Retry' }))
+    expect(retry).toHaveBeenCalledOnce()
+    expect(refreshToServedBuild).not.toHaveBeenCalled()
+  })
+
+  it('keeps saved workspace content open when a version notice arrives on a warm start', () => {
+    const store = new MobileSyncProgressStore()
+    store.begin('stale')
+    const view = render(
+      <MobileSyncBoundary
+        store={store}
+        versionNotice={{ message: 'Update Podium on this device to continue.', update: 'app' }}
+      >
+        <Text>cached workspace</Text>
+      </MobileSyncBoundary>,
+    )
+
+    expect(view.getByText('cached workspace')).toBeTruthy()
+    expect(view.queryByText('UPDATE REQUIRED')).toBeNull()
+  })
+
   it.each([
     'heal',
     'full download',

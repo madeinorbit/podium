@@ -1,6 +1,8 @@
 import { type ReplicaFailure, replicaBootCopy } from '@podium/client-core/replica-assembly'
 import { httpsRequiredRefusal } from '@podium/protocol'
-import { Linking, StyleSheet, Text, View } from 'react-native'
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native'
+import type { MobileVersionNotice } from '../client/mobile-live-connection'
+import { refreshToServedBuild } from '../lib/served-build'
 import { color, font, mono, monoLabel, radius, sans, space } from '../theme/theme'
 import { PressableScale } from './PressableScale'
 
@@ -23,18 +25,41 @@ import { PressableScale } from './PressableScale'
  *    still succeed on its own. Saying "failed" here would be a lie on a slow
  *    phone, so it says what is true (this is taking longer than it should) and
  *    offers the same retry without claiming the first attempt is dead.
+ *  - `kind: 'version-mismatch'` — the handshake named which peer needs updating.
+ *    Show its notice before the workspace can open, with the platform's remedy.
  */
-export function BootTroubleScreen({
-  kind,
-  detail,
-  cause,
-  onRetry,
-}: {
-  kind: 'failed' | 'stalled'
-  detail: string | null
-  cause?: ReplicaFailure | undefined
-  onRetry: () => void
-}) {
+export function BootTroubleScreen(
+  props:
+    | {
+        kind: 'failed' | 'stalled'
+        detail: string | null
+        cause?: ReplicaFailure | undefined
+        onRetry: () => void
+      }
+    | { kind: 'version-mismatch'; notice: MobileVersionNotice; onRetry: () => void },
+) {
+  if (props.kind === 'version-mismatch') {
+    const reload = props.notice.update === 'app' && Platform.OS === 'web'
+    return (
+      <View style={styles.root}>
+        <Text style={styles.label}>UPDATE REQUIRED</Text>
+        <Text style={styles.headline}>
+          {props.notice.update === 'server'
+            ? 'Your server is behind this app. Update your server to continue.'
+            : 'This app needs an update to continue.'}
+        </Text>
+        <Text style={styles.body}>{props.notice.message}</Text>
+        <PressableScale
+          onPress={reload ? refreshToServedBuild : props.onRetry}
+          style={styles.button}
+          accessibilityRole="button"
+        >
+          <Text style={styles.buttonText}>{reload ? 'Reload' : 'Retry'}</Text>
+        </PressableScale>
+      </View>
+    )
+  }
+  const { kind, detail, cause, onRetry } = props
   const copy = replicaBootCopy(
     kind === 'stalled' ? { kind: 'boot-stalled' } : (cause ?? { kind: 'unknown' }),
   )

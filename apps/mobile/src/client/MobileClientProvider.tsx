@@ -106,7 +106,7 @@ import { LaunchReadyView } from './launch-ready'
 import { MobileSyncBoundary } from './MobileSyncBoundary'
 import { platformMemorySignals } from './memory-signals'
 import { openMobileEntityStore } from './mobile-entity-store'
-import { mobileVersionObservers } from './mobile-live-connection'
+import { type MobileVersionNotice, mobileVersionObservers } from './mobile-live-connection'
 import { installMobileMetadataStorage } from './mobile-metadata-storage'
 import { attachMobilePool, useMobilePool } from './mobile-pool'
 import { createMobileSyncFetch } from './mobile-sync-fetch'
@@ -545,7 +545,7 @@ function MobileHubAttach({
   onDisconnected: () => void
   httpOrigin: string
   bearer: string | null
-  onVersionNotice: (message: string) => void
+  onVersionNotice: (message: string, update: MobileVersionNotice['update']) => void
   /** How this client follows a moved server (POD-5921); absent in demo mode. */
   follow: FollowPorts | undefined
   /** Asks the server after every lost link whether this sign-in still holds (POD-6910). */
@@ -627,7 +627,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
   const connectivity = useMemo(() => createPlatformConnectivity(), [])
   useEffect(() => () => connectivity?.dispose(), [connectivity])
   const { error, report: reportError, notices } = useShellErrorChannel()
-  const [notice, setNotice] = useState<{ message: string; tone: NoticeTone } | null>(null)
+  const [notice, setNotice] = useState<
+    { message: string; tone: NoticeTone } | (MobileVersionNotice & { tone: NoticeTone }) | null
+  >(null)
   // FOLLOWING A MOVED SERVER (POD-5921). Native: the identity lives on the
   // saved profile and a move is the SAME profile at the new origin, so the
   // SecureStore bearer comes along. Web: the page came from the server, so the
@@ -778,7 +780,8 @@ function LiveProvider({ children }: { children: ReactNode }) {
     [bearer, config.httpOrigin],
   )
   const reportVersionNotice = useCallback(
-    (message: string) => setNotice({ message, tone: 'warning' }),
+    (message: string, update: MobileVersionNotice['update']) =>
+      setNotice({ message, update, tone: 'warning' }),
     [],
   )
   // AsyncStorage is Promise-only; hydrate the side-cache bridge before the store
@@ -1107,6 +1110,7 @@ function LiveProvider({ children }: { children: ReactNode }) {
           store={openedReplica.syncProgress}
           visibility={connectivity?.visibility}
           onRetry={openedReplica.syncProgress.retry}
+          versionNotice={notice !== null && 'update' in notice ? notice : null}
         >
           {children}
         </MobileSyncBoundary>

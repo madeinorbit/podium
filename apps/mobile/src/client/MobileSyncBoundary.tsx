@@ -13,6 +13,7 @@ import {
   type LaunchSplashStatusSource,
   useLaunchSplashStatus,
 } from './launch-ready'
+import type { MobileVersionNotice } from './mobile-live-connection'
 import type {
   MobileSyncPhase,
   MobileSyncProgressStore,
@@ -81,6 +82,7 @@ export function MobileSyncBoundary({
   visibility,
   children,
   onRetry,
+  versionNotice,
   stallAfterMs = COLD_SYNC_STALL_MS,
 }: {
   store: MobileSyncProgressStore
@@ -88,6 +90,8 @@ export function MobileSyncBoundary({
   children: ReactNode
   /** Reopens the principal-scoped replica after a terminal or stalled cold sync. */
   onRetry?: (() => void) | undefined
+  /** Handshake evidence remains visible while cold sync keeps routes unmounted. */
+  versionNotice?: MobileVersionNotice | null | undefined
   /** Injected by tests; production leaves the deliberately generous default. */
   stallAfterMs?: number | undefined
 }) {
@@ -98,14 +102,26 @@ export function MobileSyncBoundary({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `sync.attempt` re-arms the stall timer for each new attempt
   useEffect(() => {
     setColdStalled(false)
-    if (!sync.blocking || sync.failure !== null || onRetry === undefined) {
+    if (!sync.blocking || sync.failure !== null || onRetry === undefined || versionNotice) {
       return
     }
     // The replica's own bounded retry ladder keeps running. This timer only
     // retires the opaque splash and offers a recovery action if a cold network
     // sync has made no usable world available for an unusually long time.
     return watchReplicaBoot(() => setColdStalled(true), stallAfterMs)
-  }, [onRetry, stallAfterMs, sync.blocking, sync.failure, sync.attempt])
+  }, [onRetry, stallAfterMs, sync.blocking, sync.failure, sync.attempt, versionNotice])
+
+  if (sync.blocking && versionNotice) {
+    return (
+      <LaunchReadyView>
+        <BootTroubleScreen
+          kind="version-mismatch"
+          notice={versionNotice}
+          onRetry={onRetry ?? store.retry}
+        />
+      </LaunchReadyView>
+    )
+  }
 
   if (sync.blocking && onRetry !== undefined && (sync.failure !== null || coldStalled)) {
     return (

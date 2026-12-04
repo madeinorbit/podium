@@ -1,5 +1,5 @@
-import { CLIENT_WIRE_VERSION, wireSchemaDigest } from '@podium/protocol'
 import { cookieCredentials } from '@podium/client-core/accounts'
+import { CLIENT_WIRE_VERSION, wireSchemaDigest } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { mobileVersionObservers } from './mobile-live-connection'
 
@@ -33,6 +33,7 @@ describe('mobile version remedy over the shared observer', () => {
     observer.onReconnect!()
     await vi.waitFor(() => expect(report).toHaveBeenCalledOnce())
     expect(report.mock.calls[0]![0]).toContain('Update your server to continue.')
+    expect(report.mock.calls[0]![1]).toBe('server')
     observer.dispose()
   })
   it('keeps refusal severity and the older-server remedy across further unreadable frames', async () => {
@@ -69,6 +70,7 @@ describe('mobile version remedy over the shared observer', () => {
     expect(report.mock.calls[0]![0]).toContain(
       delivery === 'browser' ? 'Reload' : 'Update Podium on this device',
     )
+    expect(report.mock.calls[0]![1]).toBe('app')
     observer.dispose()
   })
   it('reports a repeated refused-redial verdict once, and again after the server matched', async () => {
