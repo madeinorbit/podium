@@ -1010,7 +1010,7 @@ describe('MessageDeliveryService.send', () => {
 
   // [POD-1365] Measured in production: the coordinator preference was applied at SEND
   // time only. A coordinator that is mid-turn cannot take an fyi immediately, so the row
-  // stays queued with NO recipient recorded — and the drain path (onSessionIdle) then
+  // stays queued with NO recipient recorded — and the delivery re-check then
   // hands the issue's pending mail to whichever OTHER member reaches idle first. On a
   // fan-out the coordinator is busy by definition and a classifier/worker idles often,
   // so this is not a race the coordinator sometimes loses: it loses every time. Three
@@ -1035,7 +1035,7 @@ describe('MessageDeliveryService.send', () => {
     expect(r.message.deliveredTo).toBe('sCoord')
 
     // The peer reaching a turn boundary changes nothing.
-    svc.onSessionIdle(asSessionId('sWorker'))
+    await store.messages.clearTurnHop(asSessionId('sWorker'))
     expect(queued.map((q) => q.sessionId)).toEqual(['sCoord'])
     expect((await store.messages.getMessage(r.message.id))!.deliveredTo).toBe('sCoord')
   })
@@ -1169,7 +1169,7 @@ describe('MessageDeliveryService.send', () => {
     expect(r.message.deliveryStatus).toBe('stored')
     expect(r.message.deliveredTo).toBeNull()
 
-    svc.onSessionIdle(asSessionId('sWorker'))
+    await store.messages.clearTurnHop(asSessionId('sWorker'))
     expect(sent.map((s) => s.sessionId)).not.toContain('sWorker')
     expect(queued.map((s) => s.sessionId)).not.toContain('sWorker')
     expect((await store.messages.getMessage(r.message.id))!.deliveredTo).not.toBe('sWorker')
@@ -1456,7 +1456,7 @@ describe('self-delivery suppression (§09-H)', () => {
     )
     expect(queued.map((q) => q.sessionId)).toEqual(['s2'])
     // The sender reaching its turn boundary changes nothing.
-    svc.onSessionIdle(asSessionId('s1'))
+    await store.messages.clearTurnHop(asSessionId('s1'))
     expect(queued.map((q) => q.sessionId)).toEqual(['s2'])
     expect((await store.messages.getMessage(r.message.id))!.deliveredTo).toBe('s2')
     await echo(svc, asSessionId('s2'), r.message.id)
@@ -1752,7 +1752,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
 
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('dispatched')
     queuedSourceIds.add(sent.message.id)
-    svc.onSessionIdle(asSessionId('s1'))
+    await store.messages.clearTurnHop(asSessionId('s1'))
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('dispatched')
     const retracted = await svc.cancel(w, sent.message.id)
     expect(retracted.deliveryStatus).toBe('cancelled')
@@ -2214,7 +2214,7 @@ describe('containment brakes', () => {
     expect(JSON.parse(r.message.clampedFrom!).reasons.join()).toContain('hop limit')
     expect(attention.some((a) => a.messageId === r.message.id)).toBe(true)
     // The NEXT turn (idle again) clears the hop context: hop resets to 0.
-    svc.onSessionIdle(sessions[0]!.sessionId)
+    await store.messages.clearTurnHop(sessions[0]!.sessionId)
     const r2 = await svc.send(
       w,
       { kind: 'agent', issueId: ISSUE.id, sessionId: asSessionId('s1') },
@@ -3913,7 +3913,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     expect(queued).toHaveLength(1)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
     clock += LONG_AFTER_MS + 1_000
-    svc.onSessionIdle(asSessionId('s1'))
+    await store.messages.clearTurnHop(asSessionId('s1'))
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
     await svc.sweep()
     expect(queued).toHaveLength(1) // and nothing re-pushes it
@@ -3946,7 +3946,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     expect((await store.messages.getMessage(r1.message.id))!.deliveryStatus).toBe('dispatched')
     // A turn boundary must NOT flip them delivered: the server does not know
     // which turn took them. The daemon's settlement, an echo or a read does.
-    svc.onSessionIdle(s.sessionId)
+    await store.messages.clearTurnHop(s.sessionId)
     expect((await store.messages.getMessage(r1.message.id))!.deliveryStatus).toBe('dispatched')
     expect((await store.messages.getMessage(r2.message.id))!.deliveryStatus).toBe('dispatched')
     await svc.readInbox(w, [{ kind: 'issue', id: ISSUE.id }], { consume: asSessionId('s1') })
@@ -3987,7 +3987,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
     // A turn boundary cannot confirm what was never shown; an inbox read can.
     clock += LONG_AFTER_MS + 1_000
-    svc.onSessionIdle(s.sessionId)
+    await store.messages.clearTurnHop(s.sessionId)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
     // ... and the sweep must not nudge again past the echo window.
     await svc.sweep()

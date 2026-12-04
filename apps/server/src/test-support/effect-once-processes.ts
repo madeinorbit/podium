@@ -27,6 +27,7 @@ export interface EffectOnceAcrossProcesses {
 export async function expectEffectOnceAcrossProcesses(
   engine: TestStoreEngine,
   scenario: string,
+  verify?: (cluster: Awaited<ReturnType<typeof startCoreTestCluster>>) => Promise<void>,
 ): Promise<EffectOnceAcrossProcesses> {
   const cluster = await startCoreTestCluster(engine, {
     // Two writing processes, neither holding a machine link the test would have to serve.
@@ -57,6 +58,7 @@ export async function expectEffectOnceAcrossProcesses(
       throw new Error(`${scenario}: a trigger failed: ${JSON.stringify(triggers)}`)
     if (counts.some((count) => count !== 1))
       throw new Error(`${scenario}: the effect happened ${JSON.stringify(counts)} times, not once`)
+    await verify?.(cluster)
     return { counts, triggers }
   } finally {
     await cluster.close()

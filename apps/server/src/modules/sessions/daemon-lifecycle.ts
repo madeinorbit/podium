@@ -89,6 +89,8 @@ export interface SessionDaemonLifecyclePorts {
   onSessionAttention(sessionId: SessionId): void
   /** The turn ended: the owning issue's git state may have changed [POD-98]. */
   onSessionTurnEnd(sessionId: SessionId): void
+  /** Clear a message-triggered turn's hop in the state report's transaction. */
+  messageTurnEnded(sessionId: SessionId): Promise<void>
   /**
    * A real process death (`session.exited`). `turnHadEnded` is the daemon's end report's flag
    * (POD-7757): the agent's turn had ended and nothing was typed after it.
@@ -698,11 +700,18 @@ export class SessionDaemonLifecycle {
     // the turn first has parked the session, and a state reported for its old process must not
     // land on the parked row or run its reactions (POD-4992).
     let stored = false
-    await this.write(session, (draft) => {
-      if (draft.status !== 'starting' && draft.status !== 'live') return
-      session.storeAgentState(next, draft, report.replayed === true)
-      stored = true
-    })
+    await this.write(
+      session,
+      (draft) => {
+        if (draft.status !== 'starting' && draft.status !== 'live') return
+        session.storeAgentState(next, draft, report.replayed === true)
+        stored = true
+      },
+      async () => {
+        if (stored && report.replayed !== true && next.phase === 'idle' && prev?.phase !== 'idle')
+          await this.ports.messageTurnEnded(sessionId)
+      },
+    )
     if (!stored) {
       log.info('agent state report dropped', {
         sessionId,

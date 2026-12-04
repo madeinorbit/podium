@@ -1399,6 +1399,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.bus.emit('issue.sessionDerived', { kind: 'attention', sessionId }),
     onSessionTurnEnd: (sessionId) =>
       bag.bus.emit('issue.sessionDerived', { kind: 'turnEnd', sessionId }),
+    messageTurnEnded: (sessionId) => store.messages.clearTurnHop(sessionId),
     emitSessionExited: (sessionId, code, spawnedBy, turnHadEnded) =>
       bag.emitSessionExited(sessionId, code, spawnedBy, turnHadEnded),
     toMachine: (machineId, message) => bag.toMachine(machineId, message),

@@ -10,6 +10,7 @@ import { asSessionId, asUserId, type MachineId, type SessionId } from '@podium/m
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
+import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {
@@ -88,6 +89,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 }
 
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
+  ...MESSAGE_HOP_SCENARIOS,
   /**
    * SETTLED ONCE (POD-7911, design POD-7834 D4): the daemon reports the row failed (never typed)
    * to two processes at once. One claims the row and writes the owner's notice; the other finds

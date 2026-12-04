@@ -681,10 +681,6 @@ function notInConversationWords(cause: NotInConversationCause): FailureWords {
 }
 
 export class MessageDeliveryService {
-  /** hop of the message that triggered the CURRENT turn per session — set at
-   *  delivery, cleared when the session goes idle (turn ended). Messages the
-   *  session sends within that turn carry hop + 1 (brake 3). */
-  private readonly turnHop = new Map<string, number>()
   /** needs-attention already emitted per `${messageId}|${reason}` — the sweep
    *  re-attempts every 60s and must not spam the event log / notify path. */
   private readonly attentionEmitted = new Set<string>()
@@ -1097,7 +1093,7 @@ export class MessageDeliveryService {
     // surfaces to the human (ping-pong loops die out, nothing is dropped).
     let hop = 0
     if (from.kind === 'agent' && from.sessionId !== undefined) {
-      const triggerHop = this.turnHop.get(from.sessionId)
+      const triggerHop = await this.deps.messages.turnHopOf(from.sessionId)
       if (triggerHop !== undefined) hop = triggerHop + 1
     }
     let hopClamped = false
@@ -2532,18 +2528,6 @@ export class MessageDeliveryService {
 
   // ---- retriggers ----
 
-  /**
-   * A session's turn ended (phase → idle): clear the hop context for the
-   * finished turn, so anything the session sends next starts a fresh chain
-   * (brake 3). That is all this edge does. It confirms nothing and delivers
-   * nothing [POD-4661, POD-4775]: the server's idle edge is its own lagging
-   * copy of the agent's phase, and only the daemon's settlement, a receipt, the
-   * transcript echo or an inbox read says a message arrived.
-   */
-  onSessionIdle(sessionId: SessionId): void {
-    this.turnHop.delete(sessionId)
-  }
-
   /** One recipient's live meta, through the narrow read when the composition
    *  root wired it [POD-1653]. Undefined for a session this service cannot see. */
   private async targetOf(sessionId: SessionId): Promise<SessionMeta | undefined> {
@@ -2986,14 +2970,14 @@ export class MessageDeliveryService {
     sessionId: SessionId,
   ): Promise<void> {
     const at = this.deps.now()
-    const outcome = await commitMessages(
-      writer,
-      async (scope) => await this.deps.messages.markDispatched(scope, message.id, sessionId, at),
-    )
+    const outcome = await commitMessages(writer, async (scope) => {
+      const outcome = await this.deps.messages.markDispatched(scope, message.id, sessionId, at)
+      // Only a new hand-off starts a message-triggered turn; a repeat cannot
+      // restore a finished turn's hop. The row and status commit together.
+      if (moved(outcome)) await this.deps.messages.setTurnHop(sessionId, message.hop, at)
+      return outcome
+    })
     if (moved(outcome)) {
-      // The injected message triggers the receiver's next turn — anything it
-      // sends within that turn chains at hop + 1 (cleared when it goes idle).
-      this.turnHop.set(sessionId, message.hop)
       await this.emitTransition(
         { ...message, deliveryStatus: 'dispatched', deliveredTo: sessionId, injectedAt: at },
         'message.injected',
@@ -3008,12 +2992,12 @@ export class MessageDeliveryService {
     sessionId: SessionId,
   ): Promise<void> {
     const at = this.deps.now()
-    const outcome = await commitMessages(
-      writer,
-      async (scope) => await this.deps.messages.markTyped(scope, message.id, sessionId, at),
-    )
+    const outcome = await commitMessages(writer, async (scope) => {
+      const outcome = await this.deps.messages.markTyped(scope, message.id, sessionId, at)
+      if (moved(outcome)) await this.deps.messages.setTurnHop(sessionId, message.hop, at)
+      return outcome
+    })
     if (moved(outcome)) {
-      this.turnHop.set(sessionId, message.hop)
       await this.emitTransition(
         {
           ...message,
@@ -3115,10 +3099,11 @@ export class MessageDeliveryService {
     via: 'echo' | 'boundary' | 'injection' | 'ack',
   ): Promise<void> {
     const at = this.deps.now()
-    const outcome = await commitMessages(
-      writer,
-      async (scope) => await this.deps.messages.markDelivered(scope, message.id, sessionId, at),
-    )
+    const outcome = await commitMessages(writer, async (scope) => {
+      const outcome = await this.deps.messages.markDelivered(scope, message.id, sessionId, at)
+      if (moved(outcome)) await this.deps.messages.setTurnHop(sessionId, message.hop, at)
+      return outcome
+    })
     if (moved(outcome)) {
       // THE MIRRORS MOVE WITH THE COMMIT [POD-3259, spec §6 rule 12]: process-owned
       // state describing a durable transition sits AFTER the write that makes the
@@ -3139,7 +3124,6 @@ export class MessageDeliveryService {
           } catch {}
         }, 'legacy-mail-mirror-read')
       }
-      this.turnHop.set(sessionId, message.hop)
       await this.emitTransition(
         { ...message, deliveryStatus: 'confirmed', deliveredAt: at, deliveredTo: sessionId },
         'message.delivered',
