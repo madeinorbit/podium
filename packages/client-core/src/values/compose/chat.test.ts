@@ -1,7 +1,13 @@
-import { asSessionId, asThreadId, type TranscriptItem } from '@podium/model'
+import {
+  asSessionId,
+  asThreadId,
+  MESSAGE_CONTEXT_CLOSE,
+  MESSAGE_CONTEXT_OPEN,
+  type TranscriptItem,
+} from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView } from '../../session-values'
-import { buildChatRows, pairToolResults } from '../chat'
+import { buildChatRows, messageContextOf, pairToolResults } from '../chat'
 import {
   chatActivityState,
   chatSendRoute,
@@ -236,6 +242,52 @@ describe('operator prompts and the sticky continuation', () => {
     const ctx = item({ role: 'user', text: '[BTW CONTEXT] seed' })
     expect(isOperatorPrompt(ctx, opts)).toBe(true)
     expect(isOperatorPrompt(ctx, { collapseMachineContext: true })).toBe(false)
+  })
+
+  it('reads the message after a context block as the prompt, in every conversation (POD-7777)', () => {
+    const withBody = item({
+      role: 'user',
+      text: `${MESSAGE_CONTEXT_OPEN}\nseed\n${MESSAGE_CONTEXT_CLOSE}\n\nhello`,
+    })
+    const onlyContext = item({
+      role: 'user',
+      text: `${MESSAGE_CONTEXT_OPEN}\nseed\n${MESSAGE_CONTEXT_CLOSE}\n\n`,
+    })
+    for (const collapseMachineContext of [false, true]) {
+      expect(isOperatorPrompt(withBody, { collapseMachineContext })).toBe(true)
+      expect(isOperatorPrompt(onlyContext, { collapseMachineContext })).toBe(false)
+    }
+    const seen: string[] = []
+    isOperatorPrompt(withBody, {
+      collapseMachineContext: false,
+      operatorTextOf: (text) => {
+        seen.push(text)
+        return undefined
+      },
+    })
+    expect(seen).toEqual(['hello'])
+  })
+
+  it('splits a context block from the message, and keeps the old superagent blocks whole', () => {
+    expect(
+      messageContextOf({
+        role: 'user',
+        text: `${MESSAGE_CONTEXT_OPEN}\nctx\n${MESSAGE_CONTEXT_CLOSE}\n\nhello`,
+      }),
+    ).toEqual({ context: 'ctx', body: 'hello', legacy: false, label: 'message context' })
+    expect(messageContextOf({ role: 'user', text: '[BTW CONTEXT] seed' })).toEqual({
+      context: '[BTW CONTEXT] seed',
+      body: '',
+      legacy: true,
+      label: 'session context',
+    })
+    expect(
+      messageContextOf({
+        role: 'assistant',
+        text: `${MESSAGE_CONTEXT_OPEN}\nx\n${MESSAGE_CONTEXT_CLOSE}`,
+      }),
+    ).toBeNull()
+    expect(messageContextOf({ role: 'user', text: 'plain' })).toBeNull()
   })
 
   it('respects an envelope whose operator half is empty', () => {

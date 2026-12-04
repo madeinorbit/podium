@@ -1,12 +1,14 @@
 import {
   asSessionId,
+  MESSAGE_CONTEXT_CLOSE,
+  MESSAGE_CONTEXT_OPEN,
   type MessageRecordWire,
   type SessionOffer,
   type TranscriptItem,
 } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
-import { type OutboxChatSend } from '../conversation/sends'
 import { claudeRecordToItems } from '../../../harness/src/adapters/claude-code/transcript'
+import type { OutboxChatSend } from '../conversation/sends'
 import { createSendsFixture } from './model-test-support'
 import type { ConversationPendingTurn } from './projection'
 
@@ -405,6 +407,40 @@ describe('MobX sends over synced records', () => {
     // A rolling live window must not resurrect a completed send's bubble.
     feed.set([user('entry-8', 'later prompt')])
     expect(controller.getSnapshot().bubbles).toEqual([])
+    controller.dispose()
+  })
+
+  it('settles a message typed with a context block in front exactly as one without (POD-7777)', async () => {
+    const feed = transcript()
+    const synced = records()
+    const controller = createSendsFixture({
+      sessionId: asSessionId('s1'),
+      transcript: feed.port,
+      records: synced.port,
+      createDeliveryId: () => 'msg-1',
+      deliver: async () => ({ state: 'sent' }),
+    })
+    controller.start()
+    await controller.submit({ text: 'please ship it' })
+    synced.set([record('msg-1', { body: 'please ship it', status: 'typed' })])
+    expect(states(controller)).toEqual(['msg-1:sent'])
+    synced.set([
+      record('msg-1', {
+        body: 'please ship it',
+        status: 'confirmed',
+        transcriptItem: { id: 'entry-7', cursor: 'c7' },
+      }),
+    ])
+    // The agent's history holds the server's context block in front of the
+    // words: the item is longer than the body, and the id alone matches it.
+    feed.set([
+      user(
+        'entry-7',
+        `${MESSAGE_CONTEXT_OPEN}\nthe user is looking at POD-1\n${MESSAGE_CONTEXT_CLOSE}\n\nplease ship it`,
+      ),
+    ])
+    expect(controller.getSnapshot().bubbles).toEqual([])
+    expect(controller.getSnapshot().pending).toEqual([])
     controller.dispose()
   })
 
