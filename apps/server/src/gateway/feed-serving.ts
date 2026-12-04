@@ -33,19 +33,9 @@ import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
+import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
 import { FeedTail } from './feed-tail'
 import { type EdgePeer, type FeedFrame, WireFeedEdge } from './wire-feed-edge'
-
-/**
- * The bound D9 holds the authority's memory to, per connection.
- *
- * Sized in serialized bytes and generous on purpose: overflow DEMOTES a
- * connection to a re-bootstrap, which is correct under real backpressure and
- * merely expensive under a burst. 8 MiB is well above the largest observed
- * full-list rebuild on this server and well below anything that threatens the
- * process with a hundred connections.
- */
-export const FEED_SEND_QUEUE_MAX_BYTES = 8 * 1024 * 1024
 
 const log = createLogger('server:gateway')
 
@@ -828,21 +818,6 @@ export class FeedServing {
   async bumpEpoch(cause: Parameters<FeedPublisher['bumpEpoch']>[0]): Promise<void> {
     await this.publisher.bumpEpoch(cause)
     await this.flush(await this.deps.authority.cursor())
-  }
-
-  /** Connected-peer version telemetry — the rollout's "may I raise the floor". */
-  versions() {
-    return this.edge.versions()
-  }
-
-  /** The window this server advertises, for the handshake and for /health. */
-  support() {
-    return this.edge.support()
-  }
-
-  /** Adapters whose expiry condition has arrived (the audit asserts this is empty). */
-  expiredAdapters(): readonly string[] {
-    return this.edge.expiredAdapters()
   }
 
   /** The persisted `(feedId, epoch)` this server is serving (ADR 2 D1); {@link FeedPosition}. */

@@ -38,7 +38,7 @@
 import type { ConnectionFacts } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import { jsonRefusal } from './client-upgrade'
-import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-serving'
+import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
 import type { NativeServer, NativeServerWebSocket, NativeWebSocketHandler } from './native-socket'
 import { RELAY_SECRET_HEADER, relayFactHeaders } from './relay-facts'
 import { shouldCompressWebSocketFrame } from './ws-send'
