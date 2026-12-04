@@ -29,11 +29,12 @@ import {
 import WebSocket from 'ws'
 import { ATTENTION_PUSH } from './modules/notify/attention-push'
 import type { CoreAttentionPush } from './test-support/core-test-attention-push'
-import { TELEGRAM_POLL } from './modules/messaging/telegram-job-refs'
+import { TELEGRAM_POLL, TELEGRAM_REPLIES } from './modules/messaging/telegram-job-refs'
 import {
   TELEGRAM_POLL_HOLD_MS,
   TELEGRAM_UPDATE_MAX_AGE_MS,
 } from './modules/messaging/telegram-jobs'
+import { telegramBotId, telegramChatJobKey } from './store/telegram-poll'
 import { type CoreTestRoute, startCoreTestCluster } from './test-support/core-test-cluster'
 import {
   TEST_FLAGGED_JOB,
@@ -224,6 +225,20 @@ test.each([
     const count = api.polls.length
     await delay(300)
     expect(api.polls).toHaveLength(count)
+  } catch (error) {
+    console.error('Telegram process test failed', {
+      engine,
+      polls: api.polls.slice(-10),
+      replies: api.replies,
+      poll: await cluster.jobRow(0, TELEGRAM_POLL.kind, ''),
+      reply: await cluster.jobRow(
+        0,
+        TELEGRAM_REPLIES.kind,
+        telegramChatJobKey(telegramBotId('test:token'), '42'),
+      ),
+      processes: Array.from({ length: cluster.size }, (_, index) => cluster.output(index)),
+    })
+    throw error
   } finally {
     await cluster.close()
     api.close()
