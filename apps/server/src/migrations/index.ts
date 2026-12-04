@@ -40,6 +40,10 @@ import {
   unknownAppliedMigrations,
 } from './ledger-guards'
 import { applySchemaRepairs, repairReason, schemaRepairsAfter } from './repair'
+import {
+  RUNTIME_BOARD_FAST_FORWARD_MIGRATION,
+  reportRuntimeBoardFastForward,
+} from './runtime-board-fast-forward'
 
 const log = createLogger('server:migrations')
 
@@ -318,6 +322,9 @@ export function runDrizzleMigrations(
       log.warn('legacy sessions lack authoritative delegation; explicit authorization required', {
         count: row.count,
       })
+  }
+  if (pending.some((m) => m.name === RUNTIME_BOARD_FAST_FORWARD_MIGRATION)) {
+    reportRuntimeBoardFastForward(db, log)
   }
   // AFTER the migrations, never before: the rebuild that drops the column is
   // itself one of the migrations that may have just run.
