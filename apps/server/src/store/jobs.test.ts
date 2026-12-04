@@ -844,6 +844,51 @@ describe('held runs have their own pool (POD-7905)', () => {
     await runner.close(500)
   })
 
+  it('a long held run that pages through work for many hold lengths keeps its row and finishes (POD-7916)', async () => {
+    const holdMs = 300
+    let pages = 0
+    let aborted = false
+    kinds.define({
+      kind: 'test.paged',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      holdMs,
+      run: async (ctx) => {
+        ctx.signal.addEventListener('abort', () => {
+          aborted = true
+        })
+        // Busy for five hold lengths, a page at a time, as a keyset-paged retry run is.
+        const until = performance.now() + holdMs * 5
+        while (performance.now() < until) {
+          if (ctx.signal.aborted) return undefined
+          await ctx.checkpoint(async () => await writeMarker(`page-${pages}`))
+          pages += 1
+          await sleep(40)
+        }
+        return 'done'
+      },
+    })
+    await scheduleHeld('test.paged', [''])
+    const runner = new JobRunner({ database, kinds, lane: 'worker', holder: 'a', pollMs: 60_000 })
+    const other = new JobRunner({ database, kinds, lane: 'worker', holder: 'b', pollMs: 60_000 })
+    const results: string[] = []
+    const running = runner.runNow('test.paged').then((r) => results.push(r?.outcome ?? 'none'))
+    // Nobody else takes it while it runs.
+    for (let i = 0; i < 6; i++) {
+      await sleep(holdMs / 2)
+      if (results.length === 0) expect(await other.runNow('test.paged')).toBeUndefined()
+    }
+    await running
+    expect(results).toEqual(['done'])
+    expect(aborted).toBe(false)
+    expect(pages).toBeGreaterThan(10)
+    expect(runner.diagnostics().renewals).toBeGreaterThan(3)
+    expect(await database.jobs.get('', 'test.paged', '')).toBeUndefined()
+    await runner.close(0)
+    await other.close(0)
+  })
+
   it('reads its held cap from the environment', async () => {
     const { jobHeldConcurrencyFromEnvironment } = await import('../modules/jobs/runner')
     expect(jobHeldConcurrencyFromEnvironment({})).toBeUndefined()
