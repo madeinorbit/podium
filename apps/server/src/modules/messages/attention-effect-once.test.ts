@@ -43,7 +43,7 @@ interface AttentionInside {
 const inside = (svc: MessageDeliveryService) => svc as unknown as AttentionInside
 
 async function open(path?: string, fault = new TransactionFault(), now: () => string = () => NOW) {
-  const store = await openTestStore(path)
+  const store = await openTestStore(path ?? ':memory:')
   const notifiedInSpans: boolean[] = []
   const notify = vi.fn(async (_notice: { messageId: string; reason: string; body: string }) => {
     notifiedInSpans.push(spanOpen())
