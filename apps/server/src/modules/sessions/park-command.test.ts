@@ -234,6 +234,8 @@ describe('a wake cancels the park', () => {
     const f = await server()
     await connect(f)
     const sessionId = await bound(f)
+    // Keep this park on the server; a connected current daemon takes it asynchronously.
+    f.reg.gateway.detachDaemon(f.machine)
     expect(await f.reg.modules.sessions.hibernateSession({ sessionId })).toEqual({ ok: true })
     const [id] = await openParkCommands(f.store, sessionId)
 
@@ -245,6 +247,8 @@ describe('a wake cancels the park', () => {
 
     expect(await getMachineCommand(f.store, id!)).toMatchObject({ state: 'cancelled' })
     expect(await openParkCommands(f.store, sessionId)).toEqual([])
+    const { sent } = await connect(f)
+    expect(sent.some((m) => m.type === 'machineCommand' && m.id === id)).toBe(false)
   })
 
   it('a park already handed over is asked to cancel when the session wakes', async () => {

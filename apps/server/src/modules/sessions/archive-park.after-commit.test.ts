@@ -20,6 +20,7 @@ import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
+import { runStarted } from '../../test-support/session-run'
 import { clientSessionViews } from '../../test-support/session-views'
 import { cancelMachineCommand } from '../machine-commands'
 
@@ -61,6 +62,7 @@ async function liveResumable(reg: SessionRegistry): Promise<SessionId> {
     cwd: '/r',
   })
   const machine = reg.sessionStore.hostMachine!.id
+  await runStarted(reg, sessionId)
   await reg.gateway.routeDaemonFrame(machine, {
     type: 'bind',
     sessionId,
@@ -108,7 +110,7 @@ describe('archive park is stored with the archive (POD-6349, POD-7756)', () => {
     await new Promise((resolve) => setTimeout(resolve, 50))
 
     expect(stopsFor(daemon, sessionId)).toHaveLength(0)
-    expect(await parksOf(reg, sessionId)).toHaveLength(0)
+    await vi.waitFor(async () => expect(await parksOf(reg, sessionId)).toHaveLength(0))
     expect(await meta(reg, sessionId)).toMatchObject({ archived: false, status: 'live' })
   })
 

@@ -21,6 +21,7 @@ import { TRIGGER_RULES } from '../../steward'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
+import { endFirstStart, nextRunCommand, runStarted } from '../../test-support/session-run'
 import {
   countStatements,
   describeGrowth,
@@ -54,14 +55,14 @@ const CURRENT_DAEMON_CAPS = [
   CAP_MACHINE_REPORTS_V1,
 ]
 
-async function connect(f: Server) {
+async function connect(f: Server, opts: { runSessionRuns?: false } = {}) {
   const sent: ControlMessage[] = []
   await attachHostDaemon(
     f.reg,
     (message) => {
       sent.push(message)
     },
-    { caps: CURRENT_DAEMON_CAPS },
+    { caps: CURRENT_DAEMON_CAPS, ...opts },
   )
   const request = sent.find((m) => m.type === 'machineSessionsHeldRequest') as
     | { requestId: string }
@@ -72,17 +73,19 @@ async function connect(f: Server) {
 const BIND = { cmd: 'claude', agentKind: 'claude-code', geometry: { cols: 100, rows: 30 } } as const
 
 /** A session the daemon started and bound. */
-async function bound(f: Server, cwd: string): Promise<SessionId> {
+async function bound(f: Server, cwd: string, played?: ControlMessage[]): Promise<SessionId> {
   const { sessionId } = await f.reg.modules.sessions.createSession({
     agentKind: 'claude-code',
     cwd,
   })
+  if (!played) await runStarted(f.reg, sessionId)
   await f.reg.gateway.routeDaemonFrame(f.machine, {
     type: 'bind',
     sessionId,
     cwd,
     ...BIND,
   } as never)
+  if (played) await endFirstStart(f.reg, f.machine, played, sessionId)
   return sessionId
 }
 
@@ -199,18 +202,18 @@ describe('the held list on the store', () => {
 
   it('does not end a start the daemon could not list yet', async () => {
     const f = await server()
-    const first = await connect(f)
+    const first = await connect(f, { runSessionRuns: false })
     // Sent after the request: the answer cannot name it.
     const { sessionId } = await f.reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r/late',
     })
-    expect(first.sent.map((m) => m.type)).toContain('spawn')
+    expect(await nextRunCommand(first.sent, sessionId)).toMatchObject({ kind: 'session.run' })
     await answer(f, first.requestId, [])
     expect(f.reg.modules.sessions.sessions.get(sessionId)?.status).toBe('starting')
     // A start the daemon received before the request is in its list, as starting.
     f.reg.gateway.detachDaemon(f.machine)
-    const second = await connect(f)
+    const second = await connect(f, { runSessionRuns: false })
     const s = f.reg.modules.sessions.sessions.get(sessionId)!
     await answer(f, second.requestId, [
       { sessionId, durableLabel: s.durableLabel, state: 'starting' },
@@ -305,12 +308,15 @@ describe('a durable end report', () => {
 
   it('ends a failed start and a failed recovery with their reason', async () => {
     const f = await server()
-    const { sent } = await connect(f)
+    const { sent } = await connect(f, { runSessionRuns: false })
     const { sessionId: start } = await f.reg.modules.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r/start',
     })
-    const recover = await bound(f, '/r/recover')
+    await nextRunCommand(sent, start)
+    const recover = await bound(f, '/r/recover', sent)
+    // Only the two end reports below: the recovery fixture's first start reported too.
+    const savedBefore = sent.filter((m) => m.type === 'machineReportsSaved').length
     await reportToServer(f.reg, f.machine, 'sessionEnded', {
       sessionId: start,
       end: { kind: 'start-failed', message: 'no such binary' },
@@ -323,7 +329,7 @@ describe('a durable end report', () => {
     const recovered = await f.store.sessions.getSession(recover)
     expect(recovered?.status).toBe('exited')
     expect(recovered?.spawnFailure).toBe('the durable host is gone')
-    expect(sent.filter((m) => m.type === 'machineReportsSaved')).toHaveLength(2)
+    expect(sent.filter((m) => m.type === 'machineReportsSaved')).toHaveLength(savedBefore + 2)
   })
 })
 
@@ -361,6 +367,7 @@ describe('a parked or retired end report', () => {
       agentKind: 'shell',
       cwd: '/r/retired',
     })
+    await runStarted(f.reg, id)
     await f.reg.gateway.routeDaemonFrame(f.machine, {
       type: 'bind',
       sessionId: id,
@@ -387,6 +394,7 @@ describe('a parked or retired end report', () => {
       agentKind: 'shell',
       cwd: '/r/queued',
     })
+    await runStarted(f.reg, id)
     await f.reg.gateway.routeDaemonFrame(f.machine, {
       type: 'bind',
       sessionId: id,

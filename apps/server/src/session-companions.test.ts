@@ -18,6 +18,7 @@ import { memberFacts } from './store/fixtures/test-support'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
 import { feedDelta } from './test-support/feed-delta'
 import { grantMachineUse } from './test-support/host-daemon'
+import { runStarted } from './test-support/session-run'
 
 const NOW = Date.parse('2026-10-02T12:00:00.000Z')
 const B = asUserId('user:b')
@@ -63,6 +64,9 @@ async function fixture() {
     cwd: '/a',
     ownerUserId: A,
   })
+  // Start-material reads build projections too; finish them before installing any spies.
+  await runStarted(o.reg, sessionId)
+  await runStarted(o.reg, aSessionId)
   const a = await sessions.view.principalForTrustedUser(A)
   const b = await sessions.view.principalForTrustedUser(B)
   const stateRows = async (user: typeof A) => {

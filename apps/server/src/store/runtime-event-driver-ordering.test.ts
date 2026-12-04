@@ -31,7 +31,9 @@ import {
 } from '../../../../packages/harness/src/driver/testing/index.js'
 import { SessionRegistry } from '../relay'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
+import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
+import { runStarted } from '../test-support/session-run'
 
 const AT = 1_786_700_000_000
 const options = { origin: 'human', delivery: 'when-ready' } as const
@@ -74,13 +76,14 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
     ownerUserId: firstAdminMemberId(),
     assignment: { server: true, agentExecution: true },
   })
-  await registry.gateway.attachDaemon(store.hostMachine!.id, (message) => {
+  await attachHostDaemon(registry, (message) => {
     commands.push(message)
   })
   const { sessionId } = await registry.modules.sessions.createSession({
     agentKind,
     cwd: '/ordering-fixture',
   })
+  await runStarted(registry, sessionId)
   await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
     type: 'bind',
     sessionId,
@@ -97,6 +100,19 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
     checkpoint: () => store.events.runtimeEventCheckpoint(sessionId),
     async observe(handle: AgentSessionHandle) {
       const snapshot = await handle.snapshot()
+      // Answer the bind's real snapshot request with this driver's binding and generation.
+      const request = commands.find((message) => message.type === 'runtimeSnapshotRequest')
+      if (!request || request.type !== 'runtimeSnapshotRequest')
+        throw new Error('the bind did not ask for its runtime snapshot')
+      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeSnapshotResult',
+        requestId: request.requestId,
+        sessionId,
+        result: { snapshot },
+      })
+      await expect
+        .poll(() => registry.modules.sessions.sessions.get(sessionId)?.contextBootstrapPending())
+        .toBe(false)
       let after = snapshot.cursor
       const forwarded: RuntimeEvent[] = []
       const daemon = daemonAgentState(registry, store.hostMachine!.id)
@@ -111,11 +127,12 @@ async function sessionWorld(agentKind: 'grok' | 'opencode' | 'codex', driverId: 
           deliveryId,
           event,
         })
+        const ack = commands.find(
+          (command) => command.type === 'runtimeEventAck' && command.deliveryId === deliveryId,
+        )
         expect(
-          commands.find(
-            (command) => command.type === 'runtimeEventAck' && command.deliveryId === deliveryId,
-          ),
-          `ingress for ${event.t} in epoch ${event.turnEpoch}`,
+          ack,
+          `ingress for ${event.t} in epoch ${event.turnEpoch}: ${JSON.stringify(ack)}`,
         ).toMatchObject({ outcome: 'committed' })
         // A committed duplicate also gets an ack. Exact log equality proves
         // each new activity event was persisted once. Delivery reports are
