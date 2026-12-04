@@ -87,7 +87,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
   const controllerDeps = (controls.autoContinue as unknown as { deps: AutoContinueDeps }).deps
   controllerDeps.sendContinue = (id) => state.continued.push(id)
 
-  // API/sync Cores have no worker Telegram bridge. The same service, with only the external
+  // API/machine Cores have no worker Telegram bridge. The same service, with only the external
   // adapter replaced, exercises its real reads, fingerprint and local-refresh registration.
   const messaging = new MessagingService({
     bus: registry.modules.bus,

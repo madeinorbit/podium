@@ -6,7 +6,7 @@ import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreMemoryRefreshState } from './test-support/core-test-memory-refresh'
 
 const plainLink = { 'x-forwarded-proto': 'http', 'x-forwarded-for': '198.51.100.8' }
-const roles = { 0: 'api,sync', 1: 'api,sync' }
+const roles = { 0: 'api,machine', 1: 'api,machine' }
 
 async function until<T>(
   read: () => Promise<T>,
