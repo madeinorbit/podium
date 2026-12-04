@@ -26,7 +26,7 @@ import type { IssueService } from '../issues/service'
 import { SPAWN_BUDGET_PER_DAY } from './brakes'
 import { MessageGate, type MessageGateDeps } from './gate'
 import { MailRefusal } from './refusal'
-import { MessageDeliveryService } from './service'
+import { type MessageDeliveryDeps, MessageDeliveryService } from './service'
 
 const ISSUE = {
   id: 'iss_a',
@@ -100,6 +100,7 @@ const PARENT: Capability = {
 async function harness(opts?: {
   sessions?: SessionMeta[]
   spawnSession?: MessageGateDeps['spawnSession']
+  spawnOnWake?: MessageDeliveryDeps['spawnOnWake']
   awaitMachineInventory?: MessageGateDeps['awaitMachineInventory']
   resolveWorkflowStepLaunch?: MessageGateDeps['resolveWorkflowStepLaunch']
   findAgentProfile?: MessageGateDeps['findAgentProfile']
@@ -157,6 +158,7 @@ async function harness(opts?: {
       },
     },
     now: opts?.now ?? (() => new Date().toISOString()),
+    ...(opts?.spawnOnWake ? { spawnOnWake: opts.spawnOnWake } : {}),
   })
   const defaultRetire: MessageGateDeps['retireNotificationFact'] = (factKey, target) => {
     retired.push({ factKey, target })
@@ -766,7 +768,7 @@ describe('agent spawn (gate)', () => {
     )
   })
 
-  it('brake 2 survives a server restart (agent.spawned budgetIssue rides the event ledger)', async () => {
+  it('brake 2 survives a server restart through the saved counter', async () => {
     const first = await harness()
     for (let i = 0; i < SPAWN_BUDGET_PER_DAY; i++) {
       await first.gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' })
@@ -787,7 +789,7 @@ describe('agent spawn (gate)', () => {
    * These three are the ones it did not assert, and each is a property somebody
    * could change without any of the assertions above moving.
    */
-  it('takes the budget BEFORE the spawn, so a failed spawn is still charged (in memory only)', async () => {
+  it('takes the budget BEFORE the spawn and retains a failed charge across restart', async () => {
     const { gate, svc, store } = await harness({
       spawnSession: () => {
         throw new Error("machine 'Builder' is offline")
@@ -801,10 +803,29 @@ describe('agent spawn (gate)', () => {
     // second of the day. A looping agent whose spawns all fail is still braked,
     // which is the reason the ordering is this way round.
     expect((await svc.takeSpawnBudget(asIssueId(ISSUE.id))).count).toBe(2)
-    // …but the charge is IN-MEMORY: no `agent.spawned` event was written, so a
-    // restart forgives it. That asymmetry is the thing to notice if this ever
-    // needs changing — the durable half and the live half disagree on purpose.
+    // The failed spawn has no success event, but its counter unit survives.
     expect(await store.events.listEventsSince(0, { kinds: ['agent.spawned'] })).toEqual([])
+    const restarted = await harness({ store })
+    expect(await restarted.svc.takeSpawnBudget(asIssueId(ISSUE.id))).toEqual({ ok: true, count: 3 })
+  })
+
+  it('charges a message-started spawn and podium agent spawn against the same counter', async () => {
+    const { svc, gate, spawns } = await harness({
+      spawnOnWake: { spawn: async () => ({ ok: true, sessionId: asSessionId('message-child') }) },
+    })
+    const result = await svc.send(
+      messageTestWriter(),
+      { kind: 'system', name: 'spawn-budget-test' },
+      { to: { kind: 'issue', id: ISSUE.id }, body: 'start', lifecycle: 'wake' },
+    )
+    expect(result.disposition).toBe('spawning')
+    for (let used = 2; used <= SPAWN_BUDGET_PER_DAY; used++) {
+      await expect(gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' }))
+        .resolves.toMatchObject({ spawnBudget: { used, limit: SPAWN_BUDGET_PER_DAY } })
+    }
+    await expect(gate.dispatch(PARENT, true, 'spawnAgent', { issue: ISSUE.id, prompt: 'x' }))
+      .rejects.toThrow(/spawn budget exhausted/)
+    expect(spawns).toHaveLength(SPAWN_BUDGET_PER_DAY - 1)
   })
 
   it('records NO budgetIssue on an operator spawn, and does not spend an agent’s budget', async () => {
@@ -813,8 +834,7 @@ describe('agent spawn (gate)', () => {
       await gate.dispatch(OPERATOR, undefined, 'spawnAgent', { issue: ISSUE.id, prompt: `p${i}` })
     }
     // The exemption is visible in the LEDGER, not just in the absence of a
-    // refusal: an operator spawn carries no `budgetIssue`, so the durable
-    // reconstruction after a restart does not count it either.
+    // refusal: an operator spawn carries no `budgetIssue` in its audit record.
     const spawned = await store.events.listEventsSince(0, { kinds: ['agent.spawned'] })
     expect(spawned).toHaveLength(SPAWN_BUDGET_PER_DAY + 3)
     expect(spawned.some((e) => 'budgetIssue' in (e.payload as object))).toBe(false)

@@ -119,6 +119,8 @@ import { cursorOf, DELIVERY_TARGET_PAGE_LIMIT, type DeliveryTarget } from './tar
 /** Chain depth past which lifecycle clamps to wait (brake 3). */
 export const HOP_LIMIT = 5
 export const ATTENTION_CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000
+/** A crashed spawn attempt holds its message for at most ten minutes. */
+export const SPAWN_CLAIM_TTL_MS = 10 * 60_000
 /**
  * The id of the podium message a user transcript entry IS, or null
  * (transcript-echo confirmation, [POD-834]). The server-rendered frame opens
@@ -724,7 +726,6 @@ export class MessageDeliveryService {
     this.notificationArbiter = new NotificationArbiter(deps.notificationFacts, deps.now)
     this.brakes = new DeliveryBrakes({
       messages: deps.messages,
-      events: deps.events,
       now: deps.now,
       onCooldownElapsed: async (targets) => {
         for (const target of targets) this.queueDeliveryTarget(target)
@@ -2525,16 +2526,6 @@ export class MessageDeliveryService {
     wakeClaimed = false,
   ): Promise<DeliveryOutcome> {
     const key = issueId ?? 'no-issue'
-    const day = this.deps.now().slice(0, 10)
-    const count = await this.brakes.spawnCountFor(key, day)
-    if (count >= SPAWN_BUDGET_PER_DAY) {
-      await this.emitTransition(message, 'message.spawn_budget_exhausted')
-      await this.needsAttention(
-        message,
-        `spawn budget exhausted for issue ${key} (${SPAWN_BUDGET_PER_DAY}/day); message stays queued`,
-      )
-      return { ok: true, queued: true, reason: 'spawn budget exhausted', disposition: 'held' }
-    }
     if (!this.deps.spawnOnWake) {
       // TODO(#237 stage 4/5): wire spawnOnWake to SessionLifecycle.spawn — the
       // message becomes the first prompt after prime.
@@ -2544,8 +2535,36 @@ export class MessageDeliveryService {
       )
       return { ok: true, queued: true, reason: 'unresumable', disposition: 'held' }
     }
-    // A spawn attempt IS a wake. Claim before charging the spawn budget or
-    // calling the seam; a losing caller leaves its row stored for the retry.
+    const spawnFactKey = `message.spawn:${message.id}`
+    // Both marks commit before the external spawn. A rollback leaves neither;
+    // a crash after the commit can spend a unit without starting an agent.
+    const admission = await this.deps.transact(async () => {
+      if (
+        !(await this.notificationArbiter.claim(spawnFactKey, 'spawn', {
+          source: 'message.spawn',
+          ttlMs: SPAWN_CLAIM_TTL_MS,
+        }))
+      ) {
+        return 'in-progress'
+      }
+      const budget = await this.brakes.takeSpawnBudget(issueId)
+      if (budget.ok) return 'allowed'
+      await this.notificationArbiter.retire(spawnFactKey, 'spawn')
+      return 'exhausted'
+    })
+    if (admission === 'in-progress') {
+      return { ok: true, queued: true, reason: 'spawn in progress', disposition: 'held' }
+    }
+    if (admission === 'exhausted') {
+      await this.emitTransition(message, 'message.spawn_budget_exhausted')
+      await this.needsAttention(
+        message,
+        `spawn budget exhausted for issue ${key} (${SPAWN_BUDGET_PER_DAY}/day); message stays queued`,
+      )
+      return { ok: true, queued: true, reason: 'spawn budget exhausted', disposition: 'held' }
+    }
+    // A spawn attempt IS a wake. A losing wake claim releases the message's
+    // spawn claim, while the already committed budget unit stays spent.
     if (
       !wakeClaimed &&
       !exemptFromWakeCooldown(principalOfRow(message)) &&
@@ -2554,18 +2573,24 @@ export class MessageDeliveryService {
         cooldowns,
       ))
     ) {
+      await this.notificationArbiter.retire(spawnFactKey, 'spawn')
       return { ok: true, queued: true, reason: 'wake cooldown', disposition: 'held' }
     }
-    this.brakes.chargeSpawn(key, day, count + 1)
-    const r = await this.deps.spawnOnWake.spawn({ issueId, message })
+    let r: Awaited<ReturnType<NonNullable<MessageDeliveryDeps['spawnOnWake']>['spawn']>>
+    try {
+      r = await this.deps.spawnOnWake.spawn({ issueId, message })
+    } catch (error) {
+      await this.notificationArbiter.retire(spawnFactKey, 'spawn')
+      throw error
+    }
     if (r.ok && r.sessionId) {
-      // spawnIssue rides the event so the budget survives restarts (see
-      // spawnCountFor) — it can differ from toId for session-addressed wakes.
+      // Keep the resolved issue in the audit record for session-addressed wakes.
       await this.emitTransition(message, 'message.spawned', { spawnIssue: key })
       const injected = await this.injectAndMark(writer, 'queue', message, r.sessionId, 'spawning')
       if (injected.ok) return injected
       return injected
     }
+    await this.notificationArbiter.retire(spawnFactKey, 'spawn')
     await this.needsAttention(message, `spawn-on-wake failed: ${r.reason ?? 'unknown'}`)
     return { ok: true, queued: true, reason: r.reason ?? 'spawn failed', disposition: 'held' }
   }

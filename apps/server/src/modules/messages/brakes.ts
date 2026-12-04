@@ -10,7 +10,7 @@
  *
  * WHAT THIS OWNS, and what it deliberately does not:
  *
- *  - It owns `wakeCooldownTimers` and `spawnCount` outright. No
+ *  - It owns `wakeCooldownTimers` outright. No
  *    other module holds a reference to any of them; the timers in particular
  *    never leave, which is why {@link DeliveryBrakes.dispose} can promise the
  *    process is clear of them.
@@ -26,7 +26,6 @@
  */
 
 import type { IssueId } from '@podium/model'
-import type { EventsRepository } from '../../store/events'
 import type { MessagesRepository } from '../../store/messages'
 import { type DeliveryTarget, deliveryTargetKey } from './targets'
 
@@ -40,8 +39,7 @@ export const SPAWN_BUDGET_PER_DAY = 10
  * signature here cannot drift from the repository it stands for.
  */
 export interface DeliveryBrakeDeps {
-  messages: Pick<MessagesRepository, 'getWakeCooldown' | 'getWakeCooldowns' | 'claimWakeCooldown'>
-  events: Pick<EventsRepository, 'listSpawnEventsOfDay'>
+  messages: Pick<MessagesRepository, 'getWakeCooldown' | 'getWakeCooldowns' | 'claimWakeCooldown' | 'takeSpawnBudget'>
   now(): string
   /** A cooldown expired: these targets were waiting on it and may be retried
    *  now. Called from a timer, so it must not throw. */
@@ -58,10 +56,6 @@ export class DeliveryBrakes {
       targets: Map<string, DeliveryTarget>
     }
   >()
-  /** message-triggered spawns per issue for the current UTC day (brake 2) — a
-   *  cache over the `message.spawned` event ledger (restart-proof). */
-  private readonly spawnCount = new Map<string, { day: string; count: number }>()
-
   constructor(private readonly deps: DeliveryBrakeDeps) {}
 
   private nowMs(): number {
@@ -133,32 +127,6 @@ export class DeliveryBrakes {
 
   // ---- brake 2: spawn budget -----------------------------------------------
 
-  /** Today's spawn count for an issue key — in-memory cache over the durable
-   *  event ledger (`message.spawned` from the wake seam, plus `agent.spawned`
-   *  rows that carry `budgetIssue` — the gate's budgeted agent spawns), so a
-   *  restart never resets brake 2. The cold read takes only the day's spawn
-   *  events, by kind: never the log (POD-7764). */
-  async spawnCountFor(key: string, day: string): Promise<number> {
-    const entry = this.spawnCount.get(key)
-    if (entry?.day === day) return entry.count
-    let count = 0
-    try {
-      for (const e of await this.deps.events.listSpawnEventsOfDay(day)) {
-        const p = e.payload as { spawnIssue?: string; budgetIssue?: string } | null
-        // agent.spawned rows only count when budgeted (operator spawns are free).
-        const k = e.kind === 'agent.spawned' ? p?.budgetIssue : (p?.spawnIssue ?? 'no-issue')
-        if (k !== undefined && e.ts.slice(0, 10) === day && k === key) count++
-      }
-    } catch {}
-    this.spawnCount.set(key, { day, count })
-    return count
-  }
-
-  /** Record one consumed spawn against today's budget for this key. */
-  chargeSpawn(key: string, day: string, count: number): void {
-    this.spawnCount.set(key, { day, count })
-  }
-
   /** Brake 2 for DIRECT agent spawns (`podium agent spawn`) — the gate shares
    *  the same per-issue daily budget as the spawn-on-wake seam, or a looping
    *  agent could fork-bomb the host with full PTY sessions the wake budget
@@ -166,10 +134,8 @@ export class DeliveryBrakes {
   async takeSpawnBudget(issueId: IssueId | null): Promise<{ ok: boolean; count: number }> {
     const key = issueId ?? 'no-issue'
     const day = this.deps.now().slice(0, 10)
-    const count = await this.spawnCountFor(key, day)
-    if (count >= SPAWN_BUDGET_PER_DAY) return { ok: false, count }
-    this.spawnCount.set(key, { day, count: count + 1 })
-    return { ok: true, count: count + 1 }
+    const count = await this.deps.messages.takeSpawnBudget(key, day, SPAWN_BUDGET_PER_DAY)
+    return { ok: count !== null, count: count ?? SPAWN_BUDGET_PER_DAY }
   }
 
   /**

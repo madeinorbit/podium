@@ -272,8 +272,7 @@ function spawnedEvent(
       sessionId,
       issueId: plan.issueId,
       spawnedBy: plan.spawnedBy,
-      // budgetIssue rides the durable event so brake 2 survives restarts
-      // (spawnCountFor counts it); absent on unbudgeted operator spawns.
+      // Keep budgetIssue in the audit record; absent on unbudgeted operator spawns.
       ...(plan.budgeted ? { budgetIssue: plan.budgetIssueId } : {}),
       harness: actual.harness,
       ...(actual.model ? { model: actual.model } : {}),

@@ -14,6 +14,7 @@ import type { MessageRow } from '../store/types'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
 import { seedMessage } from './seed-message'
+import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {
@@ -166,4 +167,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
       await registry.modules.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
     count: async (registry) => await attentionEvents(registry.sessionStore),
   },
+  // Spawn claims and the shared daily counter (POD-7915).
+  ...SPAWN_BUDGET_SCENARIOS,
 }
