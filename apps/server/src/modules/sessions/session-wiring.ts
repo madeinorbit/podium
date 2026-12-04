@@ -1263,9 +1263,17 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       let becameAvailable = false
       // Contiguous plain items fold together; a reset starts a new buffer.
       for (let start = 0; start < deltas.length; ) {
-        const first = deltas[start]!
+        const first = deltas[start]
+        if (first === undefined) throw new Error('runtime transcript fold: missing first delta')
         let end = start + 1
-        if (!first.reset) while (end < deltas.length && !deltas[end]!.reset) end++
+        if (!first.reset) {
+          while (end < deltas.length) {
+            const next = deltas[end]
+            if (next === undefined) throw new Error('runtime transcript fold: missing next delta')
+            if (next.reset) break
+            end++
+          }
+        }
         const items = deltas.slice(start, end).flatMap((delta) => delta.items)
         if (session.terminal.applyRuntimeDelta(items, first)) becameAvailable = true
         start = end
