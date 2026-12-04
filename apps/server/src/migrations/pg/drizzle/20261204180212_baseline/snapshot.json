@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "a40eca3c-0446-4ae3-8795-9066dbdad28f",
+  "id": "9ec16238-0e2f-403f-8a4d-83421b42206e",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -399,6 +399,12 @@
     {
       "isRlsEnabled": false,
       "name": "maintenance_leases",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "member_window_presence",
       "entityType": "tables",
       "schema": "public"
     },
@@ -9552,6 +9558,58 @@
       "entityType": "columns",
       "schema": "public",
       "table": "maintenance_leases"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "member_window_presence"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "member_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "member_window_presence"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "leases_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "member_window_presence"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "member_window_presence"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -29215,6 +29273,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "maintenance_commands"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "member_id"
+      ],
+      "nameExplicit": false,
+      "name": "member_window_presence_pkey",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "member_window_presence"
     },
     {
       "columns": [

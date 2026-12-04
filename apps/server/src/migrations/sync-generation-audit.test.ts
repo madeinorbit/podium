@@ -138,7 +138,7 @@ const LATER_GENERATION_BUMPS: Readonly<Record<string, string>> = {
 
 /** Operational additions are audited without exempting any record-bearing rewrite. */
 const OPERATIONAL_ONLY = {
-  '20261204055039_member-window-presence': {
+  '20261204180212_member-window-presence': {
     tables: ['member_window_presence'],
     reason: 'adds only database-clock window leases outside the synced data (POD-7342)',
   },

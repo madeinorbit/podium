@@ -937,6 +937,14 @@ CREATE TABLE "maintenance_leases" (
 	"updated_at" timestamp(3) with time zone NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "member_window_presence" (
+	"workspace_id" text COLLATE "C",
+	"member_id" text COLLATE "C",
+	"leases_json" json NOT NULL,
+	"expires_at" bigint NOT NULL,
+	CONSTRAINT "member_window_presence_pkey" PRIMARY KEY("workspace_id","member_id")
+);
+--> statement-breakpoint
 CREATE TABLE "memory_fact_evidence" (
 	"id" text COLLATE "C",
 	"fact_id" text COLLATE "C" NOT NULL,

@@ -893,142 +893,6 @@ export const effects = pgTable(
   ],
 )
 
-export const jobs = pgTable(
-  'jobs',
-  {
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'jobs'>['workspaceId']>(),
-    kind: textC('kind').notNull().$type<SqliteRow<'jobs'>['kind']>(),
-    jobKey: textC('job_key').notNull().$type<SqliteRow<'jobs'>['jobKey']>(),
-    lane: textC('lane').notNull().default(sql`'worker'`).$type<SqliteRow<'jobs'>['lane']>(),
-    dueAt: int8('due_at').$type<SqliteRow<'jobs'>['dueAt']>(),
-    holder: textC('holder').$type<SqliteRow<'jobs'>['holder']>(),
-    holdUntil: int8('hold_until').$type<SqliteRow<'jobs'>['holdUntil']>(),
-    pendingDueAt: int8('pending_due_at').$type<SqliteRow<'jobs'>['pendingDueAt']>(),
-    revision: int8('revision').notNull().default(0).$type<SqliteRow<'jobs'>['revision']>(),
-    attempt: int8('attempt').notNull().default(0).$type<SqliteRow<'jobs'>['attempt']>(),
-    payloadJson: jsonText('payload_json').$type<SqliteRow<'jobs'>['payloadJson']>(),
-    lastError: textC('last_error').$type<SqliteRow<'jobs'>['lastError']>(),
-    parkedAt: int8('parked_at').$type<SqliteRow<'jobs'>['parkedAt']>(),
-    createdAt: int8('created_at').notNull().$type<SqliteRow<'jobs'>['createdAt']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'jobs'>['updatedAt']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'jobs_pk', columns: [table.workspaceId, table.kind, table.jobKey] }),
-    index('idx_jobs_due').on(table.lane, table.dueAt.asc().nullsFirst()),
-    index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
-  ],
-)
-
-export const machineCommands = pgTable(
-  'machine_commands',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'machineCommands'>['id']>(),
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineCommands'>['machineId']>(),
-    seq: int8('seq').notNull().$type<SqliteRow<'machineCommands'>['seq']>(),
-    kind: textC('kind').notNull().$type<SqliteRow<'machineCommands'>['kind']>(),
-    partitionKey: textC('partition_key')
-      .notNull()
-      .$type<SqliteRow<'machineCommands'>['partitionKey']>(),
-    bodyJson: jsonText('body_json').notNull().$type<SqliteRow<'machineCommands'>['bodyJson']>(),
-    onBehalfOf: textC('on_behalf_of').$type<SqliteRow<'machineCommands'>['onBehalfOf']>(),
-    startBy: int8('start_by').$type<SqliteRow<'machineCommands'>['startBy']>(),
-    runIfJson: jsonText('run_if_json').$type<SqliteRow<'machineCommands'>['runIfJson']>(),
-    state: textC('state').notNull().$type<SqliteRow<'machineCommands'>['state']>(),
-    reason: textC('reason').$type<SqliteRow<'machineCommands'>['reason']>(),
-    resultJson: jsonText('result_json').$type<SqliteRow<'machineCommands'>['resultJson']>(),
-    cancelRequested: boolean('cancel_requested')
-      .notNull()
-      .default(false)
-      .$type<SqliteRow<'machineCommands'>['cancelRequested']>(),
-    afterSeq: int8('after_seq').$type<SqliteRow<'machineCommands'>['afterSeq']>(),
-    epoch: int8('epoch').$type<SqliteRow<'machineCommands'>['epoch']>(),
-    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommands'>['createdAt']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineCommands'>['updatedAt']>(),
-    sentAt: int8('sent_at').$type<SqliteRow<'machineCommands'>['sentAt']>(),
-    endedAt: int8('ended_at').$type<SqliteRow<'machineCommands'>['endedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'machineCommands'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'machine_commands_pk', columns: [table.workspaceId, table.id] }),
-    uniqueIndex('idx_machine_commands_seq').on(table.workspaceId, table.machineId, table.seq),
-    index('idx_machine_commands_machine_state').on(
-      table.workspaceId,
-      table.machineId,
-      table.state,
-      table.seq,
-    ),
-    index('idx_machine_commands_state_start_by').on(table.workspaceId, table.state, table.startBy),
-    index('idx_machine_commands_state_ended').on(table.workspaceId, table.state, table.endedAt),
-    index('idx_machine_commands_partition_kind').on(
-      table.workspaceId,
-      table.partitionKey,
-      table.kind,
-      table.createdAt,
-    ),
-  ],
-)
-
-export const machineNudges = pgTable(
-  'machine_nudges',
-  {
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineNudges'>['machineId']>(),
-    topic: textC('topic').notNull().$type<SqliteRow<'machineNudges'>['topic']>(),
-    version: int8('version').notNull().default(0).$type<SqliteRow<'machineNudges'>['version']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineNudges'>['updatedAt']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineNudges'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'machine_nudges_pk',
-      columns: [table.workspaceId, table.machineId, table.topic],
-    }),
-  ],
-)
-
-export const machineCommandHeads = pgTable(
-  'machine_command_heads',
-  {
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineCommandHeads'>['machineId']>(),
-    epoch: int8('epoch').notNull().default(0).$type<SqliteRow<'machineCommandHeads'>['epoch']>(),
-    lastSeq: int8('last_seq')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'machineCommandHeads'>['lastSeq']>(),
-    offered: int8('offered')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'machineCommandHeads'>['offered']>(),
-    received: int8('received')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'machineCommandHeads'>['received']>(),
-    databaseId: textC('database_id').$type<SqliteRow<'machineCommandHeads'>['databaseId']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineCommandHeads'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'machineCommandHeads'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'machine_command_heads_pk', columns: [table.workspaceId, table.machineId] }),
-  ],
-)
-
-export const gitWatchLists = pgTable(
-  'git_watch_lists',
-  {
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'gitWatchLists'>['machineId']>(),
-    revision: int8('revision').notNull().$type<SqliteRow<'gitWatchLists'>['revision']>(),
-    refs: textC('refs').notNull().$type<SqliteRow<'gitWatchLists'>['refs']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'gitWatchLists'>['updatedAt']>(),
-    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'gitWatchLists'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'git_watch_lists_pk', columns: [table.workspaceId, table.machineId] }),
-  ],
-)
-
 export const gitRefTips = pgTable(
   'git_ref_tips',
   {
@@ -1047,97 +911,17 @@ export const gitRefTips = pgTable(
   ],
 )
 
-export const sessionParkingFacts = pgTable(
-  'session_parking_facts',
+export const gitWatchLists = pgTable(
+  'git_watch_lists',
   {
-    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionParkingFacts'>['sessionId']>(),
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionParkingFacts'>['machineId']>(),
-    revision: int8('revision').notNull().$type<SqliteRow<'sessionParkingFacts'>['revision']>(),
-    value: textC('value').notNull().$type<SqliteRow<'sessionParkingFacts'>['value']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'sessionParkingFacts'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'sessionParkingFacts'>['workspaceId']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'gitWatchLists'>['machineId']>(),
+    revision: int8('revision').notNull().$type<SqliteRow<'gitWatchLists'>['revision']>(),
+    refs: textC('refs').notNull().$type<SqliteRow<'gitWatchLists'>['refs']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'gitWatchLists'>['updatedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'gitWatchLists'>['workspaceId']>(),
   },
   (table) => [
-    primaryKey({
-      name: 'session_parking_facts_pk',
-      columns: [table.workspaceId, table.sessionId],
-    }),
-    index('idx_session_parking_facts_machine').on(
-      table.workspaceId,
-      table.machineId,
-      table.sessionId,
-    ),
-  ],
-)
-
-export const sessionToolTokens = pgTable(
-  'session_tool_tokens',
-  {
-    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionToolTokens'>['sessionId']>(),
-    salt: textC('salt').notNull().$type<SqliteRow<'sessionToolTokens'>['salt']>(),
-    tokenHash: textC('token_hash').notNull().$type<SqliteRow<'sessionToolTokens'>['tokenHash']>(),
-    createdAt: int8('created_at').notNull().$type<SqliteRow<'sessionToolTokens'>['createdAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'sessionToolTokens'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'session_tool_tokens_pk', columns: [table.workspaceId, table.sessionId] }),
-    uniqueIndex('idx_session_tool_tokens_hash').on(table.workspaceId, table.tokenHash),
-  ],
-)
-
-export const machineReportHeads = pgTable(
-  'machine_report_heads',
-  {
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineReportHeads'>['machineId']>(),
-    databaseId: textC('database_id').$type<SqliteRow<'machineReportHeads'>['databaseId']>(),
-    epoch: int8('epoch').notNull().default(0).$type<SqliteRow<'machineReportHeads'>['epoch']>(),
-    savedThrough: int8('saved_through')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'machineReportHeads'>['savedThrough']>(),
-    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineReportHeads'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'machineReportHeads'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'machine_report_heads_pk', columns: [table.workspaceId, table.machineId] }),
-  ],
-)
-
-export const machineReportsParked = pgTable(
-  'machine_reports_parked',
-  {
-    machineId: textC('machine_id')
-      .notNull()
-      .$type<SqliteRow<'machineReportsParked'>['machineId']>(),
-    epoch: int8('epoch').notNull().$type<SqliteRow<'machineReportsParked'>['epoch']>(),
-    seq: int8('seq').notNull().$type<SqliteRow<'machineReportsParked'>['seq']>(),
-    kind: textC('kind').notNull().$type<SqliteRow<'machineReportsParked'>['kind']>(),
-    body: textC('body').notNull().$type<SqliteRow<'machineReportsParked'>['body']>(),
-    error: textC('error').notNull().$type<SqliteRow<'machineReportsParked'>['error']>(),
-    parkedAt: int8('parked_at').notNull().$type<SqliteRow<'machineReportsParked'>['parkedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'machineReportsParked'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'machine_reports_parked_pk',
-      columns: [table.workspaceId, table.machineId, table.epoch, table.seq],
-    }),
-    // A kind's parked reports oldest first per machine, read in the index's order: no sort.
-    index('idx_machine_reports_parked_kind_order').on(
-      table.workspaceId,
-      table.kind,
-      table.machineId,
-      table.epoch,
-      table.seq,
-    ),
+    primaryKey({ name: 'git_watch_lists_pk', columns: [table.workspaceId, table.machineId] }),
   ],
 )
 
@@ -1719,6 +1503,32 @@ export const issues = pgTable(
   ],
 )
 
+export const jobs = pgTable(
+  'jobs',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'jobs'>['workspaceId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'jobs'>['kind']>(),
+    jobKey: textC('job_key').notNull().$type<SqliteRow<'jobs'>['jobKey']>(),
+    lane: textC('lane').notNull().default(sql`'worker'`).$type<SqliteRow<'jobs'>['lane']>(),
+    dueAt: int8('due_at').$type<SqliteRow<'jobs'>['dueAt']>(),
+    holder: textC('holder').$type<SqliteRow<'jobs'>['holder']>(),
+    holdUntil: int8('hold_until').$type<SqliteRow<'jobs'>['holdUntil']>(),
+    pendingDueAt: int8('pending_due_at').$type<SqliteRow<'jobs'>['pendingDueAt']>(),
+    revision: int8('revision').notNull().default(0).$type<SqliteRow<'jobs'>['revision']>(),
+    attempt: int8('attempt').notNull().default(0).$type<SqliteRow<'jobs'>['attempt']>(),
+    payloadJson: jsonText('payload_json').$type<SqliteRow<'jobs'>['payloadJson']>(),
+    lastError: textC('last_error').$type<SqliteRow<'jobs'>['lastError']>(),
+    parkedAt: int8('parked_at').$type<SqliteRow<'jobs'>['parkedAt']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'jobs'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'jobs'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'jobs_pk', columns: [table.workspaceId, table.kind, table.jobKey] }),
+    index('idx_jobs_due').on(table.lane, table.dueAt.asc().nullsFirst()),
+    index('idx_jobs_parked').on(table.kind, table.parkedAt).where(sql`parked_at IS NOT NULL`),
+  ],
+)
+
 export const labels = pgTable(
   'labels',
   {
@@ -1787,6 +1597,183 @@ export const locks = pgTable(
     primaryKey({ name: 'locks_pk', columns: [table.workspaceId, table.repoId, table.name] }),
     index('idx_locks_expires').on(table.workspaceId, table.expiresAt),
     index('idx_locks_holder_session').on(table.workspaceId, table.holderSessionId),
+  ],
+)
+
+export const machineCommandHeads = pgTable(
+  'machine_command_heads',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineCommandHeads'>['machineId']>(),
+    epoch: int8('epoch').notNull().default(0).$type<SqliteRow<'machineCommandHeads'>['epoch']>(),
+    lastSeq: int8('last_seq')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandHeads'>['lastSeq']>(),
+    offered: int8('offered')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandHeads'>['offered']>(),
+    received: int8('received')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineCommandHeads'>['received']>(),
+    databaseId: textC('database_id').$type<SqliteRow<'machineCommandHeads'>['databaseId']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineCommandHeads'>['updatedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineCommandHeads'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_command_heads_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
+export const machineCommands = pgTable(
+  'machine_commands',
+  {
+    id: textC('id').notNull().$type<SqliteRow<'machineCommands'>['id']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineCommands'>['machineId']>(),
+    seq: int8('seq').notNull().$type<SqliteRow<'machineCommands'>['seq']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'machineCommands'>['kind']>(),
+    partitionKey: textC('partition_key')
+      .notNull()
+      .$type<SqliteRow<'machineCommands'>['partitionKey']>(),
+    bodyJson: jsonText('body_json').notNull().$type<SqliteRow<'machineCommands'>['bodyJson']>(),
+    onBehalfOf: textC('on_behalf_of').$type<SqliteRow<'machineCommands'>['onBehalfOf']>(),
+    startBy: int8('start_by').$type<SqliteRow<'machineCommands'>['startBy']>(),
+    runIfJson: jsonText('run_if_json').$type<SqliteRow<'machineCommands'>['runIfJson']>(),
+    state: textC('state').notNull().$type<SqliteRow<'machineCommands'>['state']>(),
+    reason: textC('reason').$type<SqliteRow<'machineCommands'>['reason']>(),
+    resultJson: jsonText('result_json').$type<SqliteRow<'machineCommands'>['resultJson']>(),
+    cancelRequested: boolean('cancel_requested')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'machineCommands'>['cancelRequested']>(),
+    afterSeq: int8('after_seq').$type<SqliteRow<'machineCommands'>['afterSeq']>(),
+    epoch: int8('epoch').$type<SqliteRow<'machineCommands'>['epoch']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machineCommands'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineCommands'>['updatedAt']>(),
+    sentAt: int8('sent_at').$type<SqliteRow<'machineCommands'>['sentAt']>(),
+    endedAt: int8('ended_at').$type<SqliteRow<'machineCommands'>['endedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineCommands'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_commands_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('idx_machine_commands_seq').on(table.workspaceId, table.machineId, table.seq),
+    index('idx_machine_commands_machine_state').on(
+      table.workspaceId,
+      table.machineId,
+      table.state,
+      table.seq,
+    ),
+    index('idx_machine_commands_state_start_by').on(table.workspaceId, table.state, table.startBy),
+    index('idx_machine_commands_state_ended').on(table.workspaceId, table.state, table.endedAt),
+    index('idx_machine_commands_partition_kind').on(
+      table.workspaceId,
+      table.partitionKey,
+      table.kind,
+      table.createdAt,
+    ),
+  ],
+)
+
+export const machineNudges = pgTable(
+  'machine_nudges',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineNudges'>['machineId']>(),
+    topic: textC('topic').notNull().$type<SqliteRow<'machineNudges'>['topic']>(),
+    version: int8('version').notNull().default(0).$type<SqliteRow<'machineNudges'>['version']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineNudges'>['updatedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineNudges'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_nudges_pk',
+      columns: [table.workspaceId, table.machineId, table.topic],
+    }),
+  ],
+)
+
+export const machineReportHeads = pgTable(
+  'machine_report_heads',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineReportHeads'>['machineId']>(),
+    databaseId: textC('database_id').$type<SqliteRow<'machineReportHeads'>['databaseId']>(),
+    epoch: int8('epoch').notNull().default(0).$type<SqliteRow<'machineReportHeads'>['epoch']>(),
+    savedThrough: int8('saved_through')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineReportHeads'>['savedThrough']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'machineReportHeads'>['updatedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportHeads'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_report_heads_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
+export const machineReportsParked = pgTable(
+  'machine_reports_parked',
+  {
+    machineId: textC('machine_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportsParked'>['machineId']>(),
+    epoch: int8('epoch').notNull().$type<SqliteRow<'machineReportsParked'>['epoch']>(),
+    seq: int8('seq').notNull().$type<SqliteRow<'machineReportsParked'>['seq']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'machineReportsParked'>['kind']>(),
+    body: textC('body').notNull().$type<SqliteRow<'machineReportsParked'>['body']>(),
+    error: textC('error').notNull().$type<SqliteRow<'machineReportsParked'>['error']>(),
+    parkedAt: int8('parked_at').notNull().$type<SqliteRow<'machineReportsParked'>['parkedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineReportsParked'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_reports_parked_pk',
+      columns: [table.workspaceId, table.machineId, table.epoch, table.seq],
+    }),
+    index('idx_machine_reports_parked_kind_order').on(
+      table.workspaceId,
+      table.kind,
+      table.machineId,
+      table.epoch,
+      table.seq,
+    ),
+  ],
+)
+
+export const machineSettingState = pgTable(
+  'machine_setting_state',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineSettingState'>['machineId']>(),
+    scope: textC('scope').notNull().$type<SqliteRow<'machineSettingState'>['scope']>(),
+    scopeId: textC('scope_id').notNull().$type<SqliteRow<'machineSettingState'>['scopeId']>(),
+    key: textC('key').notNull().$type<SqliteRow<'machineSettingState'>['key']>(),
+    sentRevision: int8('sent_revision')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineSettingState'>['sentRevision']>(),
+    observedRevision: int8('observed_revision')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machineSettingState'>['observedRevision']>(),
+    outcome: textC('outcome').$type<SqliteRow<'machineSettingState'>['outcome']>(),
+    reason: textC('reason').$type<SqliteRow<'machineSettingState'>['reason']>(),
+    observedAt: isoTimestamp('observed_at').$type<SqliteRow<'machineSettingState'>['observedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machineSettingState'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'machine_setting_state_pk',
+      columns: [table.workspaceId, table.machineId, table.scope, table.scopeId, table.key],
+    }),
   ],
 )
 
@@ -1908,6 +1895,21 @@ export const maintenanceLeases = pgTable('maintenance_leases', {
     .notNull()
     .$type<SqliteRow<'maintenanceLeases'>['updatedAt']>(),
 })
+
+export const memberWindowPresence = pgTable(
+  'member_window_presence',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'memberWindowPresence'>['workspaceId']>(),
+    memberId: textC('member_id').notNull().$type<SqliteRow<'memberWindowPresence'>['memberId']>(),
+    leasesJson: jsonText('leases_json')
+      .notNull()
+      .$type<SqliteRow<'memberWindowPresence'>['leasesJson']>(),
+    expiresAt: int8('expires_at').notNull().$type<SqliteRow<'memberWindowPresence'>['expiresAt']>(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.memberId] })],
+)
 
 export const memoryFactEvidence = pgTable(
   'memory_fact_evidence',
@@ -2152,37 +2154,6 @@ export const messages = pgTable(
       sql`delivery_status IN ('stored','dispatched','reached-machine','typing','typed','accepted','confirmed','cancelled','failed','expired','unknown')`,
     ),
     check('messages_delivery_held', sql`delivery_held IN ('memory','durable')`),
-  ],
-)
-
-/** Settings held by the daemon (POD-7689): a setting's delivery state on a machine. */
-export const machineSettingState = pgTable(
-  'machine_setting_state',
-  {
-    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineSettingState'>['machineId']>(),
-    scope: textC('scope').notNull().$type<SqliteRow<'machineSettingState'>['scope']>(),
-    scopeId: textC('scope_id').notNull().$type<SqliteRow<'machineSettingState'>['scopeId']>(),
-    key: textC('key').notNull().$type<SqliteRow<'machineSettingState'>['key']>(),
-    sentRevision: int8('sent_revision')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'machineSettingState'>['sentRevision']>(),
-    observedRevision: int8('observed_revision')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'machineSettingState'>['observedRevision']>(),
-    outcome: textC('outcome').$type<SqliteRow<'machineSettingState'>['outcome']>(),
-    reason: textC('reason').$type<SqliteRow<'machineSettingState'>['reason']>(),
-    observedAt: isoTimestamp('observed_at').$type<SqliteRow<'machineSettingState'>['observedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'machineSettingState'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'machine_setting_state_pk',
-      columns: [table.workspaceId, table.machineId, table.scope, table.scopeId, table.key],
-    }),
   ],
 )
 
@@ -2938,6 +2909,45 @@ export const sessionObservationRebinds = pgTable(
   ],
 )
 
+export const sessionParkingFacts = pgTable(
+  'session_parking_facts',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionParkingFacts'>['sessionId']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionParkingFacts'>['machineId']>(),
+    revision: int8('revision').notNull().$type<SqliteRow<'sessionParkingFacts'>['revision']>(),
+    value: textC('value').notNull().$type<SqliteRow<'sessionParkingFacts'>['value']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'sessionParkingFacts'>['updatedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionParkingFacts'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_parking_facts_pk', columns: [table.workspaceId, table.sessionId] }),
+    index('idx_session_parking_facts_machine').on(
+      table.workspaceId,
+      table.machineId,
+      table.sessionId,
+    ),
+  ],
+)
+
+export const sessionToolTokens = pgTable(
+  'session_tool_tokens',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionToolTokens'>['sessionId']>(),
+    salt: textC('salt').notNull().$type<SqliteRow<'sessionToolTokens'>['salt']>(),
+    tokenHash: textC('token_hash').notNull().$type<SqliteRow<'sessionToolTokens'>['tokenHash']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'sessionToolTokens'>['createdAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionToolTokens'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_tool_tokens_pk', columns: [table.workspaceId, table.sessionId] }),
+    uniqueIndex('idx_session_tool_tokens_hash').on(table.workspaceId, table.tokenHash),
+  ],
+)
+
 export const sessionUserState = pgTable(
   'session_user_state',
   {
@@ -3054,7 +3064,6 @@ export const sessions = pgTable(
       .default(24)
       .$type<SqliteRow<'sessions'>['terminalRows']>(),
     workingMsTotal: int8('working_ms_total').$type<SqliteRow<'sessions'>['workingMsTotal']>(),
-    // LEGACY(remove-after: 2027-01): unread and unwritten since POD-7679; see the SQLite schema.
     inputCount: int8('input_count')
       .notNull()
       .default(0)
