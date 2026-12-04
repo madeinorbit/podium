@@ -2568,13 +2568,12 @@
       "variant": "minimal",
       "wire": {
         "type": "welcome",
-        "clientId": "clientId",
-        "kindTokens": {}
+        "clientId": "clientId"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"welcome\",\"clientId\":\"clientId\",\"kindTokens\":{}}"
+      "encoded": "{\"type\":\"welcome\",\"clientId\":\"clientId\"}"
     },
     {
       "schema": "WelcomeMessage",
