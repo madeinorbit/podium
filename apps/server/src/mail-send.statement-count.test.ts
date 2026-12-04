@@ -253,21 +253,18 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       console.info(
         `HOUSEKEEPING-MAIL-COST ${JSON.stringify({ without: [without.small.statements, without.large.statements], with: [withExpiry.small.statements, withExpiry.large.statements] })}`,
       )
-      const base = pinnedCountFor(
-        {
-          sqlite: 88,
-          pg: 90,
-          reason: 'Existing ordinary-send budget before housekeeping producers.',
-        },
-        testStoreEngine(),
-      )
       const withSteward = await measure(true, true)
       expect(withSteward.small.statements).toBe(withSteward.large.statements)
       console.info(
         `HOUSEKEEPING-STEWARD-COST ${JSON.stringify({ total: [withSteward.small.statements, withSteward.large.statements] })}`,
       )
-      expect(withExpiry.small.statements).toBeLessThanOrEqual(base + 2)
-      expect(withExpiry.large.statements).toBeLessThanOrEqual(base + 2)
+      // Fresh a0a956fd28 baseline: 88 at 5/200 on both engines. One live policy
+      // read + one expiry upsert + one queue upsert = 91 with steward off.
+      // With the default-enabled steward, four event transactions each upsert:
+      // 95. Operation-wide suppression could lose work if a worker finishes the
+      // first job between commits, so only transaction-local reuse is allowed.
+      for (const tally of [withExpiry.small, withExpiry.large]) expect(tally.statements).toBe(91)
+      for (const tally of [withSteward.small, withSteward.large]) expect(tally.statements).toBe(95)
     },
     fixtureTimeout * 3,
   )
@@ -288,7 +285,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
   // Housekeeping: the default-enabled steward schedules its four event transactions;
   // expiry and queue retention each add their own reason. Measured on both engines.
-  // The explicitly disabled budget is pinned separately above against the prior 88/90.
+  // The disabled cost is pinned above against the fresh 88-statement baseline on both engines.
   const trpcSessionStatements = 95
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
