@@ -322,29 +322,49 @@ const renewJob = preparedGlobal((db, t) => {
  */
 const renewJobs = preparedGlobal((db, t) => {
   const now = dbNow(db)
-  const pg = dialectOf(db) === 'pg'
-  const listed = pg
-    ? sql`(SELECT r.w COLLATE "C", r.k COLLATE "C", r.key COLLATE "C", r.a
-        FROM json_to_recordset(CAST(${P('rows')} AS json)) AS r(w text, k text, key text, a bigint))`
-    : sql`(SELECT value ->> '$.w', value ->> '$.k', value ->> '$.key', value ->> '$.a'
-        FROM json_each(${P('rows')}))`
-  const holdMs = pg
-    ? sql`CAST(CAST(${P('holds')} AS json) ->> ${j(t).kind} AS bigint)`
-    : sql`(SELECT value FROM json_each(${P('holds')}) WHERE key = ${j(t).kind})`
+  const holdMs =
+    dialectOf(db) === 'pg'
+      ? sql`CAST(CAST(${P('holds')} AS json) ->> ${j(t).kind} AS bigint)`
+      : sql`(SELECT value FROM json_each(${P('holds')}) WHERE key = ${j(t).kind})`
+  const set = {
+    holdUntil: sql`${now} + ${holdMs}`,
+    dueAt: sql`${now} + ${holdMs}`,
+    updatedAt: now,
+  }
+  const returning = { workspaceId: j(t).workspaceId, kind: j(t).kind, key: j(t).jobKey }
+  if (dialectOf(db) === 'pg') {
+    // Joined to the listed runs on the primary key: a nested loop of key seeks.
+    return db
+      .update(j(t))
+      .set(set)
+      .from(
+        sql`json_to_recordset(CAST(${P('rows')} AS json)) AS r(w text, k text, key text, a bigint)`,
+      )
+      .where(
+        and(
+          sql`${j(t).workspaceId} = r.w COLLATE "C"`,
+          sql`${j(t).kind} = r.k COLLATE "C"`,
+          sql`${j(t).jobKey} = r.key COLLATE "C"`,
+          sql`${j(t).attempt} = r.a`,
+          eq(j(t).holder, P('holder')),
+        ),
+      )
+      .returning(returning)
+      .prepare()
+  }
+  // SQLite seeks the primary key once per listed run (`LIST SUBQUERY`).
   return db
     .update(j(t))
-    .set({
-      holdUntil: sql`${now} + ${holdMs}`,
-      dueAt: sql`${now} + ${holdMs}`,
-      updatedAt: now,
-    })
+    .set(set)
     .where(
       and(
         eq(j(t).holder, P('holder')),
-        sql`(${j(t).workspaceId}, ${j(t).kind}, ${j(t).jobKey}, ${j(t).attempt}) IN ${listed}`,
+        sql`(${j(t).workspaceId}, ${j(t).kind}, ${j(t).jobKey}, ${j(t).attempt}) IN
+          (SELECT value ->> '$.w', value ->> '$.k', value ->> '$.key', value ->> '$.a'
+          FROM json_each(${P('rows')}))`,
       ),
     )
-    .returning({ workspaceId: j(t).workspaceId, kind: j(t).kind, key: j(t).jobKey })
+    .returning(returning)
     .prepare()
 })
 

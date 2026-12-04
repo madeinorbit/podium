@@ -773,10 +773,14 @@ describe('held runs have their own pool (POD-7905)', () => {
         },
         target: () => store,
         run: async (runner) => await runner.renewOnce(),
-        check: async (_result, runner) => {
+        check: async (_result, runner, size) => {
           expect(runner.diagnostics().renewals).toBe(1)
-          expect(runner.diagnostics().runningHeld).toBeGreaterThan(0)
+          expect(runner.diagnostics().runningHeld).toBe(size)
           await runner.close(500)
+          // Closing hands the rows back, due now: remove them so the next size's runner
+          // takes only its own.
+          for (const key of keys(`s${size}-`, size))
+            await database.jobs.cancel('', 'test.poll', key)
         },
       },
       1,
