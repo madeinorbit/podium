@@ -53,13 +53,14 @@ import {
   agentErrorRecoveryInstruction,
   formatAgentError,
   type SessionId,
+  splitMessageContext,
   type ThreadId,
   type TranscriptItem,
 } from '@podium/model'
 import { sessionById } from '../../session-index'
 import type { SessionView } from '../../session-values'
 import { isCodexAsyncQuestion, isInterviewQuestion, isPendingAskQuestion } from '../ask-question'
-import { type ChatBlock, type ChatRow, messageContextOf, transcriptActivityFacts } from '../chat'
+import { type ChatBlock, type ChatRow, MACHINE_CONTEXT_RE, transcriptActivityFacts } from '../chat'
 import { type ReferentExit, type ReferentState, resolveReferent } from '../session-ownership'
 import {
   type ChatActivity,
@@ -315,12 +316,13 @@ export function isOperatorPrompt(item: TranscriptItem, opts: OperatorPromptOptio
   if (!item.text.trim()) return false
   // A message context block is the server's (POD-7777): the prompt is the
   // person's message after it, and a block with nothing after it is none.
-  const split = messageContextOf(item)
-  if (split && (opts.collapseMachineContext || !split.legacy)) {
+  const split = splitMessageContext(item.text)
+  if (split) {
     if (!split.body.trim()) return false
     const operatorText = opts.operatorTextOf?.(split.body)
     return operatorText === undefined || operatorText !== ''
   }
+  if (opts.collapseMachineContext && MACHINE_CONTEXT_RE.test(item.text)) return false
   const operatorText = opts.operatorTextOf?.(item.text)
   return operatorText === undefined || operatorText !== ''
 }
