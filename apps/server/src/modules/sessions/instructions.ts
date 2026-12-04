@@ -1,5 +1,5 @@
-import type { AgentKind, IssueId, SessionId } from '@podium/model'
-import type { AgentInstruction } from '@podium/protocol'
+import type { AgentKind, IssueId, SessionId, UserId } from '@podium/model'
+import type { AgentInstruction, ToolMount } from '@podium/protocol'
 
 export interface SessionInstructionContext {
   sessionId: SessionId
@@ -13,6 +13,8 @@ export interface SessionInstructionContext {
   /** Resurrection only rehydrates instructions already attached to the session;
    * it must not adopt a default that appeared after the conversation began. */
   existingOnly?: boolean
+  /** The session's owner. Tool mount providers get it (POD-7776); every start names it. */
+  ownerUserId?: UserId
 }
 
 export interface SessionInstructionContribution {
@@ -25,13 +27,14 @@ export interface SessionInstructionContribution {
 export interface SessionInstructionProvider {
   /** Stable attribution and de-duplication key carried to the daemon. */
   source: string
-  prepare(
-    context: SessionInstructionContext,
-  ): Promise<SessionInstructionContribution | null>
+  prepare(context: SessionInstructionContext): Promise<SessionInstructionContribution | null>
 }
 
 export interface PreparedSessionInstructions {
   instructions: AgentInstruction[]
+  /** The session's tool mounts for this process start (POD-7776), resolved beside the
+   *  instructions; absent or empty when no provider mounts anything for it. */
+  toolMounts?: ToolMount[]
   commit(): Promise<void>
 }
 

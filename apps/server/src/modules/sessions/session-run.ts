@@ -76,13 +76,13 @@ import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import { NO_LONGER_ALLOWED } from './lifecycle-controller'
+import type { SessionObserverIdentity } from './observer-identity'
 import { cancelOpenParks } from './park-command'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import type { Session } from './session'
 import type { SessionWriter } from './session-lifecycle-types'
 import { homeIdOfDelivery } from './switch-credential'
-import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionWorkspace } from './workspace'
 
 const log = createLogger('server:session-run')
@@ -159,6 +159,7 @@ export interface SessionRunPorts {
     workflowRevisionId?: string
     agentProfileId?: string
     existingOnly?: boolean
+    ownerUserId?: UserId
   }): Promise<PreparedSessionInstructions>
   /** The selection an explicit wake resolves to; throws `ModelValidationError` for a bad one. */
   explicitSelectionFor(
@@ -768,6 +769,7 @@ export class SessionRun {
         ...(first?.workflowRevisionId ? { workflowRevisionId: first.workflowRevisionId } : {}),
         ...(session.agentProfileId ? { agentProfileId: session.agentProfileId } : {}),
         ...(first ? {} : { existingOnly: true }),
+        ownerUserId: session.ownerUserId,
       })
       // A sign-in pane names the home its login goes into; nothing secret.
       const delivered = first?.loginHome
@@ -782,6 +784,8 @@ export class SessionRun {
         ok: true,
         ...(delivered ? { access: delivered } : {}),
         ...(prepared.instructions.length ? { instructions: prepared.instructions } : {}),
+        // Built again for this process start (POD-7776): never stored, never replayed.
+        ...(prepared.toolMounts?.length ? { toolMounts: prepared.toolMounts } : {}),
       })
       committed = prepared
     })

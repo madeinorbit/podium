@@ -54,6 +54,7 @@ import type { AssertMachineUse, HandoffCaller, HandoffPorts } from './handoff/po
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
+import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionRecordReads, SessionSubject } from './records'
 import type { SessionRepository } from './repository'
 import type { Session } from './session'
@@ -61,7 +62,6 @@ import type { SessionWriter } from './session-lifecycle-types'
 import { EXPLICIT_WAKE_ON_LIVE, type RunAnswer, SessionRun } from './session-run'
 import type { SessionStart } from './session-start'
 import type { SessionStateService } from './session-state/service'
-import type { SessionObserverIdentity } from './observer-identity'
 import type { SessionWorkspace } from './workspace'
 
 /** The explicit choices a wake may carry (`--model`, `--effort`, `--force-unknown-model`). */
@@ -116,6 +116,7 @@ export interface SessionRevivalPorts {
     workflowRevisionId?: string
     agentProfileId?: string
     existingOnly?: boolean
+    ownerUserId?: UserId
   }): Promise<PreparedSessionInstructions>
   onWorktreesChanged(repoPath: string, machineId?: MachineId): void
 }

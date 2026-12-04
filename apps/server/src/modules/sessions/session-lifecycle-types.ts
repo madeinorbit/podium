@@ -322,6 +322,7 @@ export interface SessionLifecycleDeps {
     workflowRevisionId?: string
     agentProfileId?: string
     existingOnly?: boolean
+    ownerUserId?: UserId
   }): Promise<PreparedSessionInstructions>
   /** Agent-profile launch resolver (POD-6107); absent = profiles are ignored. */
   agentLaunch?: SessionStartPorts['agentLaunch']

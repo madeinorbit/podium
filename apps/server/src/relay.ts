@@ -295,7 +295,9 @@ import {
   SESSION_LAUNCH_KIND,
   settledSpawnLaunch,
 } from './modules/sessions/session-launch-effect'
+import { SessionToolTokens } from './modules/sessions/session-tool-tokens'
 import { CredentialSwitcher, type SwitchSession } from './modules/sessions/switch-credential'
+import { SessionToolMountRegistry } from './modules/sessions/tool-mounts'
 import {
   bridgeConfigChanged,
   SettingsService,
@@ -691,6 +693,11 @@ export interface RegistryModules {
    *  module seam so a transport wires the framework's implementation rather than
    *  reaching into a service for it. */
   mutations: MutationLedger
+  /** Tool mount providers (POD-7776): MCP servers a session's agent starts with, resolved beside
+   *  the instructions at every start and resume. A feature registers its provider here. */
+  sessionToolMounts: SessionToolMountRegistry
+  /** Each session's tool token (POD-7776): made for a provider, resolved by the `/mcp` route. */
+  sessionToolTokens: SessionToolTokens
 }
 
 /** Projection of a Session to the fields an attention notice needs. */
@@ -1085,6 +1092,14 @@ export class SessionRegistry {
     // Registered at start-up beside the instruction providers; a duplicate
     // source fails the start.
     const messageContext = new MessageContextRegistry()
+    // TOOL MOUNTS (POD-7776): resolved where the instructions are, for every start and resume.
+    const sessionToolTokens = new SessionToolTokens(
+      { sessionToolTokens: this.store.sessionToolTokens, secrets: this.store.secrets },
+      this.now,
+    )
+    const sessionToolMounts = new SessionToolMountRegistry({
+      sessionToolToken: async ({ sessionId }) => await sessionToolTokens.tokenFor(sessionId),
+    })
     const liveSessions = new Map<SessionId, Session>()
     // THE CLIENT CONNECTION SET, built before the sessions service that reads it:
     // the gateway owns it (POD-390), and the mux below is what mutates it.
@@ -2280,7 +2295,14 @@ export class SessionRegistry {
       installedIssueProjection,
       onWorktreesChanged: broadcastWorktreesChanged,
       commitRepoWrite: async (write) => await this.commitServerRepoWrite(write),
-      instructionsForStart: (input) => sessionInstructions.prepare(input),
+      instructionsForStart: async (input) => {
+        const prepared = await sessionInstructions.prepare(input)
+        // A start that names no owner (none does today) gets no mounts: a provider needs it.
+        const toolMounts = input.ownerUserId
+          ? await sessionToolMounts.mountsFor({ ...input, ownerUserId: input.ownerUserId })
+          : []
+        return toolMounts.length ? { ...prepared, toolMounts } : prepared
+      },
       agentLaunch: async (input) => await agentProfiles.launch(input),
       // Installed at the existing issue/session workflow boundary before hydration.
       draftForStart: async (_writer, input) =>
@@ -5430,6 +5452,8 @@ export class SessionRegistry {
       automations: automationService,
       perf,
       logs,
+      sessionToolMounts,
+      sessionToolTokens,
       clientLogLevels,
       fleetLogs,
       fleetLogLevels,
