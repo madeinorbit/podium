@@ -168,19 +168,19 @@ Verified constructor declarations: 168. Forward dependencies: 0. Deferred servic
 | 153 | `processReadState` | `fleetRepos`, `hosts`, `issues`, `rpc` | 5656 |
 | 154 | `cloneRegistry` | — | 5783 |
 | 155 | `agentRelayGate` | `approvals`, `featureEnabled`, `issueCommands`, `issues`, `lockCommands`, `machines`, `messageGate`, `readToolkit`, `sessionsSvc`, `workflowCallerForCapability`, `workflows` | 5809 |
-| 156 | `sweepCredentialExpiry` | — | 5943 |
-| 157 | `fileJobs` | — | 5971 |
-| 158 | `orphanAudit` | `workspaceFiles` | 5972 |
-| 159 | `nextOrphanAuditAt` | — | 5983 |
-| 160 | `runFileJob` | `fileJobs` | 5984 |
-| 161 | `sweepFiles` | `backgroundDisabled`, `issueArtifacts`, `nextOrphanAuditAt`, `orphanAudit`, `pendingUploads`, `runFileJob` | 5989 |
-| 162 | `quotaOwnerOf` | — | 6022 |
-| 163 | `mobileVersions` | — | 6083 |
-| 164 | `memberClientGateway` | — | 6087 |
-| 165 | `accessChangeSubscriptions` | — | 6134 |
-| 166 | `machineNudges` | `machines` | 6144 |
-| 167 | `machineSettings` | `machines` | 6152 |
-| 168 | `machineCommandLink` | `machines` | 6182 |
+| 156 | `sweepCredentialExpiry` | — | 5936 |
+| 157 | `fileJobs` | — | 5964 |
+| 158 | `orphanAudit` | `workspaceFiles` | 5965 |
+| 159 | `nextOrphanAuditAt` | — | 5976 |
+| 160 | `runFileJob` | `fileJobs` | 5977 |
+| 161 | `sweepFiles` | `backgroundDisabled`, `issueArtifacts`, `nextOrphanAuditAt`, `orphanAudit`, `pendingUploads`, `runFileJob` | 5982 |
+| 162 | `quotaOwnerOf` | — | 6015 |
+| 163 | `mobileVersions` | — | 6076 |
+| 164 | `memberClientGateway` | — | 6080 |
+| 165 | `accessChangeSubscriptions` | — | 6127 |
+| 166 | `machineNudges` | `machines` | 6137 |
+| 167 | `machineSettings` | `machines` | 6145 |
+| 168 | `machineCommandLink` | `machines` | 6175 |
 
 Field assignment order (49); an eager read of any of these above its own line fails the audit:
 
@@ -216,25 +216,25 @@ Field assignment order (49); an eager read of any of these above its own line fa
 | 28 | `this.modules` | 5560 |
 | 29 | `this.repoDiscovery` | 5759 |
 | 30 | `this.steward` | 5862 |
-| 31 | `this.messageSweep` | 5934 |
-| 32 | `this.credentialExpirySweep` | 5948 |
-| 33 | `this.queuedInputSweep` | 5956 |
-| 34 | `this.pendingUploadSweep` | 6002 |
-| 35 | `this.eventRetention` | 6009 |
-| 36 | `this.issueAutoArchive` | 6015 |
-| 37 | `this.quotaSampler` | 6023 |
-| 38 | `this.accountQuota` | 6034 |
-| 39 | `this.accountUsage` | 6039 |
-| 40 | `this.quotaBackfill` | 6066 |
-| 41 | `this.automationScheduler` | 6073 |
-| 42 | `this.mobileVersions` | 6084 |
-| 43 | `this.memberAccess` | 6090 |
-| 44 | `this.clientGateway` | 6110 |
-| 45 | `this.unsubscribeAccessChanges` | 6139 |
-| 46 | `this.machineNudges` | 6148 |
-| 47 | `this.machineCommands` | 6184 |
-| 48 | `this.machineReports` | 6219 |
-| 49 | `this.gateway` | 6242 |
+| 31 | `this.messageSweep` | 5927 |
+| 32 | `this.credentialExpirySweep` | 5941 |
+| 33 | `this.queuedInputSweep` | 5949 |
+| 34 | `this.pendingUploadSweep` | 5995 |
+| 35 | `this.eventRetention` | 6002 |
+| 36 | `this.issueAutoArchive` | 6008 |
+| 37 | `this.quotaSampler` | 6016 |
+| 38 | `this.accountQuota` | 6027 |
+| 39 | `this.accountUsage` | 6032 |
+| 40 | `this.quotaBackfill` | 6059 |
+| 41 | `this.automationScheduler` | 6066 |
+| 42 | `this.mobileVersions` | 6077 |
+| 43 | `this.memberAccess` | 6083 |
+| 44 | `this.clientGateway` | 6103 |
+| 45 | `this.unsubscribeAccessChanges` | 6132 |
+| 46 | `this.machineNudges` | 6141 |
+| 47 | `this.machineCommands` | 6177 |
+| 48 | `this.machineReports` | 6212 |
+| 49 | `this.gateway` | 6235 |
 
 ## startServer — `apps/server/src/server.ts`
 
@@ -561,12 +561,12 @@ Verified wiring assignments: 55. Forward dependencies: 0. Deferred (closure) rea
 | 47 | `runtimeGateway` | `rpc` | 1255 |
 | 48 | `receiptSender` | — | 1344 |
 | 49 | `daemonLifecycle` | `autoContinue`, `browserOpen`, `bus`, `daemonProjection`, `records`, `runtimeGateway`, `sessions`, `state` | 1364 |
-| 50 | `sessionTeardown` | `autoContinue`, `bus`, `clients`, `repository`, `residency`, `rpc`, `sessions`, `state`, `view` | 1452 |
-| 51 | `sessionKill` | `autoContinue`, `bus`, `clients`, `repository`, `rpc`, `sessions`, `state` | 1475 |
-| 52 | `sessionClientPlane` | — | 1504 |
-| 53 | `sessionAuthz` | `clientControl`, `records`, `sessions` | 1505 |
-| 54 | `sessionMetaOps` | `funnel`, `records`, `repository`, `sessionTeardown`, `sessions`, `state`, `view` | 1514 |
-| 55 | `sessionRevival` | `autoContinue`, `launchConfig`, `observerIdentity`, `records`, `repository`, `rpc`, `sessions`, `state`, `workspace` | 1539 |
+| 50 | `sessionTeardown` | `autoContinue`, `bus`, `clients`, `repository`, `residency`, `rpc`, `sessions`, `state`, `view` | 1453 |
+| 51 | `sessionKill` | `autoContinue`, `bus`, `clients`, `repository`, `rpc`, `sessions`, `state` | 1476 |
+| 52 | `sessionClientPlane` | — | 1505 |
+| 53 | `sessionAuthz` | `clientControl`, `records`, `sessions` | 1506 |
+| 54 | `sessionMetaOps` | `funnel`, `records`, `repository`, `sessionTeardown`, `sessions`, `state`, `view` | 1515 |
+| 55 | `sessionRevival` | `autoContinue`, `launchConfig`, `observerIdentity`, `records`, `repository`, `rpc`, `sessions`, `state`, `workspace` | 1540 |
 
 ## Session — `apps/server/src/modules/sessions/session.ts`
 
