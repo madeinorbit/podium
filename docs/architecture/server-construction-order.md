@@ -517,61 +517,61 @@ Verified wiring assignments: 55. Forward dependencies: 0. Deferred (closure) rea
 
 | Order | Assignment | Earlier dependencies read at wiring time | Source line |
 |---:|---|---|---:|
-| 1 | `store` | — | 131 |
-| 2 | `sessions` | — | 132 |
-| 3 | `now` | — | 133 |
-| 4 | `mutations` | — | 134 |
-| 5 | `clients` | — | 135 |
-| 6 | `bus` | — | 136 |
-| 7 | `machines` | — | 137 |
-| 8 | `rpc` | — | 138 |
-| 9 | `contextReads` | — | 139 |
-| 10 | `funnel` | — | 146 |
-| 11 | `concurrencyHistory` | `bus` | 147 |
-| 12 | `activityHistory` | `bus` | 154 |
-| 13 | `observerIdentity` | — | 159 |
-| 14 | `launchConfig` | — | 162 |
-| 15 | `naming` | — | 168 |
-| 16 | `machineReconciler` | — | 264 |
-| 17 | `broadcasts` | — | 267 |
-| 18 | `browserOpen` | `clients` | 280 |
-| 19 | `bindingReceipts` | — | 288 |
-| 20 | `daemonProjection` | `bindingReceipts`, `sessions` | 299 |
-| 21 | `workspace` | `rpc` | 328 |
-| 22 | `state` | — | 338 |
-| 23 | `records` | `sessions` | 374 |
-| 24 | `view` | `records`, `state` | 375 |
-| 25 | `liveTopics` | — | 378 |
-| 26 | `repository` | `funnel`, `records`, `sessions`, `state`, `view` | 412 |
-| 27 | `residency` | `sessions` | 438 |
-| 28 | `sessionStart` | `launchConfig`, `repository`, `state`, `view` | 470 |
-| 29 | `headless` | — | 515 |
-| 30 | `sendText` | — | 871 |
-| 31 | `interruptText` | — | 873 |
-| 32 | `interruptTurn` | — | 874 |
-| 33 | `configureSession` | — | 875 |
-| 34 | `queueText` | — | 876 |
-| 35 | `retractQueuedMessage` | — | 878 |
-| 36 | `hasQueuedMessage` | — | 880 |
-| 37 | `queuedMessagePosition` | — | 882 |
-| 38 | `resumeAndSend` | — | 884 |
-| 39 | `answerAskUserQuestion` | — | 886 |
-| 40 | `setSessionDraft` | — | 891 |
-| 41 | `draftRevision` | — | 893 |
-| 42 | `inbox` | — | 894 |
-| 43 | `clientControl` | `browserOpen`, `residency`, `sessions`, `state` | 895 |
-| 44 | `autoContinue` | — | 940 |
-| 45 | `autoContinueSettings` | `autoContinue`, `sessions` | 961 |
-| 46 | `runtimeEventGate` | — | 1234 |
-| 47 | `runtimeGateway` | `rpc` | 1235 |
-| 48 | `receiptSender` | — | 1324 |
-| 49 | `daemonLifecycle` | `autoContinue`, `browserOpen`, `bus`, `daemonProjection`, `records`, `runtimeGateway`, `sessions`, `state` | 1344 |
-| 50 | `sessionTeardown` | `autoContinue`, `bus`, `clients`, `repository`, `residency`, `rpc`, `sessions`, `state`, `view` | 1432 |
-| 51 | `sessionKill` | `autoContinue`, `bus`, `clients`, `repository`, `rpc`, `sessions`, `state` | 1455 |
-| 52 | `sessionClientPlane` | — | 1484 |
-| 53 | `sessionAuthz` | `clientControl`, `records`, `sessions` | 1485 |
-| 54 | `sessionMetaOps` | `funnel`, `records`, `repository`, `sessionTeardown`, `sessions`, `state`, `view` | 1494 |
-| 55 | `sessionRevival` | `autoContinue`, `launchConfig`, `observerIdentity`, `records`, `repository`, `rpc`, `sessions`, `state`, `workspace` | 1519 |
+| 1 | `store` | — | 158 |
+| 2 | `sessions` | — | 159 |
+| 3 | `now` | — | 160 |
+| 4 | `mutations` | — | 161 |
+| 5 | `clients` | — | 162 |
+| 6 | `bus` | — | 163 |
+| 7 | `machines` | — | 164 |
+| 8 | `rpc` | — | 165 |
+| 9 | `contextReads` | — | 166 |
+| 10 | `funnel` | — | 173 |
+| 11 | `concurrencyHistory` | `bus` | 174 |
+| 12 | `activityHistory` | `bus` | 181 |
+| 13 | `observerIdentity` | — | 186 |
+| 14 | `launchConfig` | — | 189 |
+| 15 | `naming` | — | 195 |
+| 16 | `machineReconciler` | — | 291 |
+| 17 | `broadcasts` | — | 294 |
+| 18 | `browserOpen` | `clients` | 307 |
+| 19 | `bindingReceipts` | — | 315 |
+| 20 | `daemonProjection` | `bindingReceipts`, `sessions` | 326 |
+| 21 | `workspace` | `rpc` | 355 |
+| 22 | `state` | — | 365 |
+| 23 | `records` | `sessions` | 401 |
+| 24 | `view` | `records`, `state` | 402 |
+| 25 | `liveTopics` | — | 405 |
+| 26 | `repository` | `funnel`, `records`, `sessions`, `state`, `view` | 439 |
+| 27 | `residency` | `sessions` | 465 |
+| 28 | `sessionStart` | `launchConfig`, `repository`, `state`, `view` | 497 |
+| 29 | `headless` | — | 542 |
+| 30 | `sendText` | — | 891 |
+| 31 | `interruptText` | — | 893 |
+| 32 | `interruptTurn` | — | 894 |
+| 33 | `configureSession` | — | 895 |
+| 34 | `queueText` | — | 896 |
+| 35 | `retractQueuedMessage` | — | 898 |
+| 36 | `hasQueuedMessage` | — | 900 |
+| 37 | `queuedMessagePosition` | — | 902 |
+| 38 | `resumeAndSend` | — | 904 |
+| 39 | `answerAskUserQuestion` | — | 906 |
+| 40 | `setSessionDraft` | — | 911 |
+| 41 | `draftRevision` | — | 913 |
+| 42 | `inbox` | — | 914 |
+| 43 | `clientControl` | `browserOpen`, `residency`, `sessions`, `state` | 915 |
+| 44 | `autoContinue` | — | 960 |
+| 45 | `autoContinueSettings` | `autoContinue`, `sessions` | 981 |
+| 46 | `runtimeEventGate` | — | 1254 |
+| 47 | `runtimeGateway` | `rpc` | 1255 |
+| 48 | `receiptSender` | — | 1344 |
+| 49 | `daemonLifecycle` | `autoContinue`, `browserOpen`, `bus`, `daemonProjection`, `records`, `runtimeGateway`, `sessions`, `state` | 1364 |
+| 50 | `sessionTeardown` | `autoContinue`, `bus`, `clients`, `repository`, `residency`, `rpc`, `sessions`, `state`, `view` | 1452 |
+| 51 | `sessionKill` | `autoContinue`, `bus`, `clients`, `repository`, `rpc`, `sessions`, `state` | 1475 |
+| 52 | `sessionClientPlane` | — | 1504 |
+| 53 | `sessionAuthz` | `clientControl`, `records`, `sessions` | 1505 |
+| 54 | `sessionMetaOps` | `funnel`, `records`, `repository`, `sessionTeardown`, `sessions`, `state`, `view` | 1514 |
+| 55 | `sessionRevival` | `autoContinue`, `launchConfig`, `observerIdentity`, `records`, `repository`, `rpc`, `sessions`, `state`, `workspace` | 1539 |
 
 ## Session — `apps/server/src/modules/sessions/session.ts`
 
