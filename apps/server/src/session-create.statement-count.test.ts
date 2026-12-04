@@ -514,12 +514,14 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7843: the saved-session mail re-check runs outside the counted create: 110 -> 108.
     // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 108 -> 112.
     // POD-7758: first-start command creation and completed hand-over replace direct spawn; start material is separate: 112 -> 129.
-    await expectConstantStatements(trpc, 129)
+    // POD-7845: the launch needs its real local-feed dispatch and settlement, including the
+    // parking/eligibility refreshes that feed owns: 129 -> 158, constant at both sizes.
+    await expectConstantStatements(trpc, 158)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
-    // POD-7758/POD-7759: match the tRPC create's first-start command and completed hand-over.
-    await expectArmed(trpc, 129, plantPerSession)
+    // POD-7758/POD-7759/POD-7845: include the first run's hand-over and real effect dispatch.
+    await expectArmed(trpc, 158, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -532,7 +534,9 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7759: the same session write-turn pass adds six round trips: 148 -> 154.
       // POD-7758: include command creation and completed hand-over, excluding the daemon's start-material request: 154 -> 177.
       // POD-7678: no activity publication runs on a timer, so the window ignores nothing.
-      await expectConstantRoundTrips(trpc, 177)
+      // POD-7845: dispatch/settlement through the real feed adds 29 statements and six
+      // transaction steps for its refreshes: 177 -> 212, constant at both sizes.
+      await expectConstantRoundTrips(trpc, 212)
     },
     60_000,
   )
