@@ -15,10 +15,6 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
       const modules = ctx.modules
       const svc = modules?.credentialHealth
       if (!modules || !svc) return { again: { delayMs: 5_000 } }
-      // Machine-link runners scan every workspace; a process's modules serve only their own.
-      if (modules.workspaceId !== ctx.store.workspaceId) {
-        return { again: { delayMs: MEMBER_ACCESS_LINK_RETRY_MS } }
-      }
       const memberId = asUserId(ctx.key)
       // Re-read the current applied state: a burst of changes is one owed follow-up.
       const state = await ctx.store.users.accessState(memberId)

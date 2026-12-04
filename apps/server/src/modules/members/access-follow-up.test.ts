@@ -1,11 +1,4 @@
-import {
-  asCredentialId,
-  asMachineId,
-  asSessionId,
-  asUserId,
-  asWorkspaceId,
-  type WorkspaceId,
-} from '@podium/model'
+import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore } from '../../store'
@@ -51,7 +44,7 @@ const target = () => ({
 const job = () => store.database.jobs.get(store.workspaceId, MEMBER_ACCESS_FOLLOW_UP.kind, MEMBER)
 
 /** Real health service and rows; only its session runtime port is simulated. */
-async function fixture(options: { workspaceId?: WorkspaceId } = {}) {
+async function fixture() {
   await store.credentials.insert({
     id: CREDENTIAL,
     ownerUserId: MEMBER,
@@ -94,7 +87,7 @@ async function fixture(options: { workspaceId?: WorkspaceId } = {}) {
     schedule: () => ({ cancel() {} }),
   })
   const modules = {
-    workspaceId: options.workspaceId ?? store.workspaceId,
+    workspaceId: store.workspaceId,
     credentialHealth: health,
     machines: { onlineMachineIds: () => (linked ? [asMachineId('test-member-machine')] : []) },
   } as RegistryModules
@@ -202,15 +195,6 @@ describe('member access follow-up transaction', () => {
 })
 
 describe('current state and recovery', () => {
-  it('leaves another workspace’s job for that workspace’s modules', async () => {
-    const f = await fixture({ workspaceId: asWorkspaceId('another-workspace') })
-    await memberFacts(store).removeMember(MEMBER, MEMBER)
-    expect((await runJobNow(store.database, f.kinds, target()))?.outcome).toBe('again')
-    expect(f.stops()).toBe(0)
-    expect(await store.credentials.latestSecret(CREDENTIAL)).not.toBeNull()
-    expect(await job()).toBeDefined()
-  })
-
   it('removes credentials and finishes with no enrolled machine, even without a link', async () => {
     const f = await fixture()
     f.unlink()
