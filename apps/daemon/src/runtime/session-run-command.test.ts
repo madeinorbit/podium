@@ -248,6 +248,21 @@ describe('the session.run kind, on the daemon', () => {
     expect(JSON.stringify(outcome)).not.toContain('sk-test-secret')
   })
 
+  it('hands the start material’s tool mounts to the process start, never to the result (POD-7776)', async () => {
+    const f = fake()
+    const mount = {
+      name: 'test-tools',
+      url: 'http://127.0.0.1:4100/mcp',
+      headers: { 'x-podium-mcp-session': 'session-token-canary' },
+    }
+    f.material = { ...f.material, toolMounts: [mount] }
+    const outcome = await runSessionRun(f.deps, body({}), context())
+    expect(outcome.state).toBe('succeeded')
+    expect(f.starts).toHaveLength(1)
+    expect(f.starts[0]).toMatchObject({ type: 'spawn', toolMounts: [mount] })
+    expect(JSON.stringify(outcome)).not.toContain('session-token-canary')
+  })
+
   it('reports `already` and starts nothing when the daemon holds the running session', async () => {
     const f = fake()
     f.held.set(SID, { state: 'running', cwd: '/live' })

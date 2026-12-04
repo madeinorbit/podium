@@ -396,6 +396,8 @@ export async function runSessionRun(
     ...(first?.initialPrompt ? { initialPrompt: first.initialPrompt } : {}),
     ...(material.access ? { access: material.access } : {}),
     ...(material.instructions?.length ? { instructions: material.instructions } : {}),
+    // Built by the server for this start (POD-7776); never stored here, never replayed.
+    ...(material.toolMounts?.length ? { toolMounts: material.toolMounts } : {}),
   })
   // e. BOUND OR FAILED
   return outcomeOf((await outcome) ?? { kind: 'released' }, result)

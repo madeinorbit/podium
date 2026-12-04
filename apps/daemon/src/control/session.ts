@@ -126,6 +126,7 @@ import type { ControlHandlers, DaemonContext } from './context'
 import { reportEffectiveAuth, sessionProcessEnvironment } from './effective-auth'
 import { dispatchInputBytes } from './legacy-terminal-input'
 import { shellChildEnv } from './session-env'
+import { toolMountsSpec } from './tool-mounts'
 
 const log = createLogger('daemon:session')
 
@@ -861,6 +862,11 @@ export async function launchTerminalProcess(
     const instructions = spec.instructions.supported
       ? spec.instructions.value.instructions
       : undefined
+    // The session's tool mounts (POD-7776), as the MCP configuration the adapter renders.
+    const mcpConfig =
+      spec.mcpServers.supported && spec.mcpServers.value.transport === 'inline'
+        ? spec.mcpServers.value.config
+        : undefined
     const subagentModel = spec.model.subagentModel?.supported
       ? spec.model.subagentModel.value
       : undefined
@@ -873,6 +879,7 @@ export async function launchTerminalProcess(
       ...(spec.model.effort ? { effort: spec.model.effort } : {}),
       ...(spec.initialPrompt ? { initialPrompt: spec.initialPrompt } : {}),
       ...(instructions?.length ? { instructions: [...instructions] } : {}),
+      ...(mcpConfig ? { mcpConfig } : {}),
       runtimeDir,
       ...(spec.env ? { env: spec.env } : {}),
       // THE LAUNCH'S TERMS (POD-6858): an agent's spec carries its posture and
@@ -1538,10 +1545,9 @@ function plainSpecForSpawn(msg: SpawnControl, selection: SpawnSelection): PlainT
     instructions: msg.instructions?.length
       ? { supported: true, value: { instructions: msg.instructions, reprimeOnCompaction: false } }
       : { supported: false, reason: 'the server prepared no instructions for this session' },
-    mcpServers: {
-      supported: false,
-      reason: 'interactive sessions mount MCP through the harness native config file',
-    },
+    // THE SESSION'S TOOL MOUNTS (POD-7776), for this process start only: rendered by the
+    // harness adapter (terminal) or handed to the server driver, never stored.
+    mcpServers: toolMountsSpec(msg.toolMounts),
     ...(msg.env ? { env: msg.env } : {}),
     // An executor takes its first prompt as a turn, not at creation — the
     // headless driver refuses `initialPrompt`.

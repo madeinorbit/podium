@@ -51,6 +51,7 @@ import type {
   AgentObservationAck,
   ObservationInputOrigin,
   ProviderRebindAck,
+  ToolMount,
 } from '@podium/protocol'
 import { ObservationProvider, type SessionObservationCheckpointV1 } from '@podium/protocol'
 import type {
@@ -92,6 +93,8 @@ export type SpawnControl = Extract<ControlMessage, { type: 'spawn' }> & {
   access?: AccessField
   instructions?: AgentInstruction[]
   initialPrompt?: string
+  /** The session's tool mounts, from the start material (POD-7776). */
+  toolMounts?: ToolMount[]
 }
 export type ReattachControl = Extract<ControlMessage, { type: 'reattach' }>
 
