@@ -249,7 +249,6 @@ it('a retry timer uses the caller’s durable timestamp', async () => {
   const elapsed = vi.fn()
   const brakes = new DeliveryBrakes({
     messages: h.store.messages,
-    events: h.store.events,
     now: h.now,
     onCooldownElapsed: elapsed,
   })

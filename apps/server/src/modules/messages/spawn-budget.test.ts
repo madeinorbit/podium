@@ -27,7 +27,7 @@ import {
   expectConstantStatements,
   type StatementPin,
 } from '../../test-support/statement-count'
-import { DeliveryBrakes, SPAWN_BUDGET_PER_DAY } from './brakes'
+import { DeliveryBrakes, SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
 import { type MessageDeliveryDeps, SPAWN_CLAIM_TTL_MS } from './service'
 
 const dirs: string[] = []
@@ -203,6 +203,31 @@ describe('the spawn budget and message claim are durable', () => {
       expect(await spawnedSessionCount(h.store)).toBe(1)
       expect(await h.trigger()).toMatchObject({ reason: 'spawn in progress' })
       expect(await spawnedSessionCount(h.store)).toBe(1)
+    } finally {
+      await h.close()
+    }
+  })
+
+  it('releases the spawn claim when the wake claim loses, retaining the charged unit', async () => {
+    let clock = Date.parse(SPAWN_AT)
+    const h = await open(undefined, () => new Date(clock).toISOString())
+    try {
+      const message = { ...spawnMessage(), fromKind: 'superagent' as const }
+      const key = `superagent|${SPAWN_ISSUE}`
+      await h.seed(message)
+      expect(await h.store.messages.claimWakeCooldown(key, SPAWN_AT, '2026-12-03')).toBe(true)
+      expect(await h.trigger(message)).toMatchObject({ reason: 'wake cooldown', disposition: 'held' })
+      expect(await h.arbiter.isClaimed(FACT_KEY, 'spawn')).toBe(false)
+      expect(await spawnedSessionCount(h.store)).toBe(0)
+      expect(await budgetRows(h.store)).toEqual([
+        { issue_key: SPAWN_ISSUE, day: SPAWN_AT.slice(0, 10), count: 1 },
+      ])
+      clock += WAKE_COOLDOWN_MS + 1
+      expect(await h.trigger(message)).toMatchObject({ disposition: 'spawning' })
+      expect(await spawnedSessionCount(h.store)).toBe(1)
+      expect(await budgetRows(h.store)).toEqual([
+        { issue_key: SPAWN_ISSUE, day: SPAWN_AT.slice(0, 10), count: 2 },
+      ])
     } finally {
       await h.close()
     }
