@@ -10,9 +10,9 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { IssueRow, SessionStore } from './store'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { attachTestClient } from './test-support/client-transport'
-import { relayFeed } from './test-support/relay-feed'
 import { feedDelta } from './test-support/feed-delta'
 import { openTestStore } from './test-support/open-test-store'
+import { relayFeed } from './test-support/relay-feed'
 
 /** The fixture's caller. `addComment` requires a principal (POD-1315) — these
  *  tests exercise the operator seam, so they say so rather than defaulting. */

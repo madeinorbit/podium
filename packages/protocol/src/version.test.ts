@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CLIENT_WIRE_VERSION,
   isProtocolCompatible,
   MIN_CLIENT_WIRE_VERSION,
   versionSupport,
-  CLIENT_WIRE_VERSION,
 } from './version'
 
 describe('wire protocol version', () => {

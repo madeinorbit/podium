@@ -30,9 +30,10 @@
  *
  * - `as(member).trpc` is an HTTP tRPC client for `/trpc`; `as(member).fetch`
  *   any other HTTP route.
- * - `as(member).feed()` opens the real `/client` WebSocket. `bootstrap()` reads
- *   the member's snapshot over HTTP `/sync/bootstrap`; `deltas` collects the
- *   `feedDelta` frames pushed afterwards.
+ * - `as(member).feed()` opens the real `/client` WebSocket and, on an instance started with
+ *   `syncChild`, the real `/feed` WebSocket to the Sync child: saved data reaches a client app
+ *   on `/feed` only (POD-7769). `bootstrap()` reads the member's snapshot over HTTP
+ *   `/sync/bootstrap`; `deltas` collects the `feedDelta` frames pushed afterwards.
  * - `agent(sessionId)` acts as that session's agent over the daemon relay:
  *   `cli([...])` runs `podium issue …`, `mcp(tool, input)` calls an MCP issue tool.
  * - `legacyDeviceFeed()` reads the feed as the device-grade principal
@@ -133,17 +134,23 @@ export const MEMBERS: Readonly<Record<MemberName, FixtureMember>> = {
 
 export const REPO_PATH = '/repo'
 
-/** A member's view of the live feed: a real `/client` socket plus HTTP healing. */
+/**
+ * A member's view of the live feed: a real `/client` socket, the `/feed` socket when the
+ * instance runs its Sync child, and HTTP healing.
+ */
 export interface FeedView {
   /** Every frame the socket received, in order. */
   readonly frames: ServerMessage[]
-  /** Every change carried by a `feedDelta` frame since the socket opened. */
+  /**
+   * Every change carried by a `feedDelta` frame since the `/feed` socket opened. Throws on an
+   * instance without its Sync child: nothing else serves saved data.
+   */
   deltas(): FeedChange[]
   /** The member's bootstrap snapshot over HTTP `/sync/bootstrap`. */
   bootstrap(): Promise<FeedSnapshot>
   /** Wait until a frame satisfies `pred` (or throw after `ms`). */
   until(pred: () => boolean, ms?: number): Promise<void>
-  /** Whether the server closed (or the test closed) the socket. */
+  /** Whether the server closed (or the test closed) either socket. */
   closed(): boolean
   close(): void
 }
@@ -182,7 +189,7 @@ export interface TwoMemberInstance {
   login(member: MemberName): Promise<Response>
   /** A further device sign-in of the member; answers its cookie (`name=value`). */
   signInDevice(member: MemberName): Promise<string>
-  /** Open the `/client` feed socket with any session cookie (a second device, say). */
+  /** Open the member's sockets with any session cookie (a second device, say). */
   feedWith(cookie: string): Promise<FeedView>
   /** Drop that machine's fake daemon and attach it again, as a daemon reconnect does. */
   reconnectDaemon(machineId: MachineId, whileAway?: () => Promise<void>): Promise<void>
@@ -535,39 +542,49 @@ export async function startTwoMemberInstance(
     }
 
     const openFeed = async (cookie: string): Promise<FeedView> => {
-      const ws = new WebSocket(
-        `ws://127.0.0.1:${handle.port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
-        { headers: { cookie } },
-      )
-      sockets.push(ws)
       const frames: ServerMessage[] = []
       let closed = false
-      ws.on('close', () => {
-        closed = true
-      })
-      ws.on('message', (data) => frames.push(JSON.parse(String(data)) as ServerMessage))
-      await new Promise<void>((resolve, reject) => {
-        ws.on('error', reject)
-        ws.on('open', () => {
-          ws.send(
-            JSON.stringify({
-              type: 'hello',
-              clientId: '',
-              viewport: { cols: 80, rows: 24, dpr: 1 },
-              wireVersion: CLIENT_WIRE_VERSION,
-              caps: ['sync.http.v1', 'metadataDelta'],
-            }),
-          )
-          resolve()
+      const open = async (path: '/client' | '/feed') => {
+        const ws = new WebSocket(
+          `ws://127.0.0.1:${handle.port}${path}?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+          { headers: { cookie } },
+        )
+        sockets.push(ws)
+        ws.on('close', () => {
+          closed = true
         })
-      })
+        ws.on('message', (data) => frames.push(JSON.parse(String(data)) as ServerMessage))
+        await new Promise<void>((resolve, reject) => {
+          ws.on('error', reject)
+          ws.on('open', () => {
+            ws.send(
+              JSON.stringify({
+                type: 'hello',
+                clientId: '',
+                viewport: { cols: 80, rows: 24, dpr: 1 },
+                wireVersion: CLIENT_WIRE_VERSION,
+                caps: ['sync.http.v1', 'metadataDelta'],
+              }),
+            )
+            resolve()
+          })
+        })
+        return ws
+      }
+      const request = await open('/client')
       await until(() => frames.some((frame) => frame.type === 'welcome'))
+      const feed = options.syncChild ? await open('/feed') : undefined
+      if (feed) await until(() => frames.some((frame) => frame.type === 'feedResume'))
       return {
         frames,
-        deltas: () =>
-          frames
+        deltas: () => {
+          if (!feed) {
+            throw new Error('saved data is served on /feed only: start with { syncChild: true }')
+          }
+          return frames
             .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
-            .flatMap((frame) => frame.changes),
+            .flatMap((frame) => frame.changes)
+        },
         bootstrap: async () => {
           // This host's no-janitor seam omits its normal sync worker. Resolve
           // the real sign-in cookie through the identity package before the
@@ -590,7 +607,10 @@ export async function startTwoMemberInstance(
         },
         until: async (pred, ms) => await until(pred, ms),
         closed: () => closed,
-        close: () => ws.close(),
+        close: () => {
+          request.close()
+          feed?.close()
+        },
       }
     }
 

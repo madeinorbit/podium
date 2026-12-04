@@ -59,12 +59,12 @@ import { SessionStore } from './store'
 import { permissiveFixturePrincipalAsync } from './test-support/capabilities'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
-import { relayFeed } from './test-support/relay-feed'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
+import { relayFeed } from './test-support/relay-feed'
 import { seedRows } from './test-support/seed-rows'
 import {
   type ProcessStartFrame,

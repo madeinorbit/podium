@@ -1,17 +1,19 @@
 /**
  * SYNC DELIVERY BY LOG TAIL, ACROSS REAL SERVER PROCESSES [POD-7288].
  *
- * Every process that holds a workspace's sockets follows that workspace's log in the
- * database, so a write reaches every device whichever process made it. These cases run
+ * Every Sync process that holds a workspace's `/feed` sockets follows that workspace's log in
+ * the database, so a write reaches every client app whichever process made it. No process that
+ * writes holds saved-data sockets (POD-7769): the writers here serve `api` and `machine`, and
+ * the device is a real `/feed` WebSocket on a process with the role `sync`. These cases run
  * independent Core processes on one Postgres database (`core-test-cluster.ts`), each with
- * production wiring: the wake-up is a real `NOTIFY`, the poll a real timer, the device a
- * real `/client` WebSocket.
+ * production wiring: the wake-up is a real `NOTIFY`, the poll a real timer.
  *
  * The in-process half (`gateway/feed-tail.test.ts`) holds the cases that need to count
  * statements or to stop a pass halfway, and the permission change.
  *
  * The last cases follow a MEMBER'S ACCESS (disabled, removed, a new role) changed through one
- * process to that member's socket on another (`gateway/member-access-follower.ts`).
+ * process to that member's request socket (`/client`) on another
+ * (`gateway/member-access-follower.ts`).
  */
 
 import { expect, test } from 'bun:test'
@@ -38,26 +40,17 @@ async function until(what: string, done: () => boolean | Promise<boolean>, timeo
   }
 }
 
-/** A device: one `/client` socket, every frame it received, in order. */
+/** A device: one `/feed` socket on a Sync process, every frame it received, in order. */
 async function openDevice(
   route: CoreTestRoute,
   cursor?: FeedCursorField,
   headers: Readonly<Record<string, string>> = route.clientHeaders,
 ) {
-  const socket = new WebSocket(route.clientSocketUrl, { headers })
+  const socket = new WebSocket(route.feedSocketUrl, { headers })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
-  socket.send(
-    JSON.stringify({
-      type: 'hello',
-      clientId: '',
-      viewport: { cols: 80, rows: 24, dpr: 1 },
-      caps: [CAP_SYNC_HTTP_V1],
-      wireVersion: CLIENT_WIRE_VERSION,
-      ...(cursor === undefined ? {} : { feedCursor: cursor }),
-    }),
-  )
+  socket.send(JSON.stringify(helloOf(cursor)))
   await until('feedResume', () => frames.some((frame) => frame.type === 'feedResume'))
   const resume = frames.find((frame) => frame.type === 'feedResume') as Extract<
     ServerMessage,
@@ -101,6 +94,35 @@ async function openDevice(
   }
 }
 
+const helloOf = (cursor?: FeedCursorField) => ({
+  type: 'hello',
+  clientId: '',
+  viewport: { cols: 80, rows: 24, dpr: 1 },
+  caps: [CAP_SYNC_HTTP_V1],
+  wireVersion: CLIENT_WIRE_VERSION,
+  ...(cursor === undefined ? {} : { feedCursor: cursor }),
+})
+
+/** A member's request socket (`/client`): welcomed, and closed when their access ends. */
+async function openRequestSocket(route: CoreTestRoute, headers: Readonly<Record<string, string>>) {
+  const socket = new WebSocket(route.clientSocketUrl, { headers })
+  const frames: ServerMessage[] = []
+  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
+  await once(socket, 'open')
+  socket.send(JSON.stringify(helloOf()))
+  await until('welcome', () => frames.some((frame) => frame.type === 'welcome'))
+  return {
+    frames,
+    isClosed: () => socket.readyState === WebSocket.CLOSED,
+    async close() {
+      if (socket.readyState === WebSocket.CLOSED) return
+      const closed = once(socket, 'close')
+      socket.close()
+      await closed
+    },
+  }
+}
+
 /** Create one agent profile through process `index`'s tRPC, as a browser would. */
 async function createProfile(cluster: Cluster, index: number, id: string): Promise<void> {
   const name = names.get(id)
@@ -129,7 +151,10 @@ const profileIds = (count: number, tag: string) =>
 
 test('a write through process A reaches a socket on process B, in order, once; subscriptions follow the socket', async () => {
   // The default poll (3 s): delivery inside a second can only be the NOTIFY.
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2 })
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api,machine', 1: 'sync' },
+  })
   try {
     expect(await cluster.feedTail(1)).toMatchObject({ following: false, wakeUpSubscriptions: 0 })
     const device = await openDevice(cluster.route(1))
@@ -146,12 +171,6 @@ test('a write through process A reaches a socket on process B, in order, once; s
     }
     expect(device.rows('agentProfile').map((row) => row.entityId)).toEqual(ids)
     device.expectInOrderOnce()
-    // Process A holds no socket: it never read the log for the devices of process B.
-    expect(await cluster.feedTail(0)).toMatchObject({
-      following: false,
-      reads: 0,
-      wakeUpSubscriptions: 0,
-    })
 
     await device.close()
     await until('process 1 stops following', async () => {
@@ -167,11 +186,14 @@ test('a write through process A reaches a socket on process B, in order, once; s
   }
 }, 150_000)
 
-test('a write by a worker-only process, which holds no socket, reaches a device on another process', async () => {
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, roles: { 1: 'worker' } })
+test('a write by a worker-only process, which holds no socket, reaches a device on a Sync process', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'worker', 2: 'sync' },
+  })
   try {
     const daemon = await cluster.enrollDaemon(0)
-    const device = await openDevice(cluster.route(0))
+    const device = await openDevice(cluster.route(2))
     const sessionId = `sess-worker-${mintDeviceId('wk_')}`
     const startedAt = performance.now()
     await cluster.sessionRow(1, {
@@ -184,7 +206,6 @@ test('a write by a worker-only process, which holds no socket, reaches a device 
     expect(performance.now() - startedAt).toBeLessThan(2_000)
     expect(device.rows('session').filter((row) => row.entityId === sessionId)).toHaveLength(1)
     device.expectInOrderOnce()
-    expect(await cluster.feedTail(1)).toMatchObject({ following: false, reads: 0 })
     await device.close()
   } finally {
     await cluster.close()
@@ -193,7 +214,11 @@ test('a write by a worker-only process, which holds no socket, reaches a device 
 
 test('a lost wake-up is healed by the poll within its interval', async () => {
   const pollMs = 500
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2, wakeUpPollMs: pollMs })
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 2,
+    roles: { 0: 'api,machine', 1: 'sync' },
+    wakeUpPollMs: pollMs,
+  })
   try {
     const device = await openDevice(cluster.route(1))
     // Let the new subscription's first poll pass before the signals are dropped.
@@ -215,8 +240,11 @@ test('a lost wake-up is healed by the poll within its interval', async () => {
   }
 }, 150_000)
 
-test('a reconnect to another process resumes by cursor, with no gap and no duplicate', async () => {
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 2 })
+test('a reconnect to another Sync process resumes by cursor, with no gap and no duplicate', async () => {
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'sync', 2: 'sync' },
+  })
   try {
     const first = await openDevice(cluster.route(1))
     const before = profileIds(3, 'before')
@@ -225,16 +253,16 @@ test('a reconnect to another process resumes by cursor, with no gap and no dupli
     const cursor = first.cursor()
     await first.close()
 
-    // Written while the device is away; process 0 holds no socket and reads nothing.
+    // Written while the device is away; Sync process 2 holds no socket and reads nothing.
     const away = profileIds(3, 'away')
     for (const id of away) await createProfile(cluster, 0, id)
-    expect((await cluster.feedTail(0)).reads).toBe(0)
+    expect((await cluster.feedTail(2)).reads).toBe(0)
 
-    // The device comes back on the OTHER process, with its cursor.
-    const second = await openDevice(cluster.route(0), cursor)
+    // The device comes back on the OTHER Sync process, with its cursor.
+    const second = await openDevice(cluster.route(2), cursor)
     expect(second.resume.seq).toBe(cursor.seq)
     const after = profileIds(2, 'after')
-    for (const id of after) await createProfile(cluster, 1, id)
+    for (const id of after) await createProfile(cluster, 0, id)
     await until('the second socket has the gap and what followed', () =>
       [...away, ...after].every((id) =>
         second.rows('agentProfile').some((row) => row.entityId === id),
@@ -254,7 +282,10 @@ test('a reconnect to another process resumes by cursor, with no gap and no dupli
 }, 150_000)
 
 test('1,000 concurrent writes on two processes reach a socket on a third in sequence order, no gap, no duplicate', async () => {
-  const cluster = await startCoreTestCluster('pg', { postgresProcesses: 3 })
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'sync', 2: 'api,machine' },
+  })
   try {
     const device = await openDevice(cluster.route(1))
     const writers = [0, 2].map((index) => ({ index, ids: profileIds(500, `w${index}`) }))
@@ -285,21 +316,17 @@ test('1,000 concurrent writes on two processes reach a socket on a third in sequ
     const fromZero = new Set(writers[0]?.ids)
     const writerOf = rows.map((row) => (fromZero.has(row.entityId) ? 0 : 2))
     expect(writerOf.some((writer, i) => i > 0 && writer !== writerOf[i - 1])).toBe(true)
-    expect(await cluster.feedTail(0)).toMatchObject({ following: false, reads: 0 })
     await device.close()
   } finally {
     await cluster.close()
   }
 }, 300_000)
 
-/** A member signed in on process `index`: their device there, and their id. */
+/** A member signed in on process `index`: their request socket there, and their id. */
 async function memberDevice(cluster: Cluster, index: number, name: string) {
   const member = await cluster.addMember(0, { role: 'member', name })
   const route = cluster.route(index)
-  const device = await openDevice(route, undefined, {
-    ...route.clientHeaders,
-    cookie: member.cookie,
-  })
+  const device = await openRequestSocket(route, { ...route.clientHeaders, cookie: member.cookie })
   // The follower's admission read has recorded the member's generation for the socket.
   await until(`${name}'s socket read on process ${index}`, async () => {
     const [conn] = await cluster.memberConnections(index, member.memberId)

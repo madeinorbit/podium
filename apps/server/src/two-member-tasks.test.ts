@@ -25,7 +25,9 @@ import {
 
 /** One person's pins by kind, read the way the boot reconcile reads them. */
 async function pinsOf(
-  repo: { allPinsForBootReconcile(): Promise<{ userId: string; kind: string; entityId: string }[]> },
+  repo: {
+    allPinsForBootReconcile(): Promise<{ userId: string; kind: string; entityId: string }[]>
+  },
   userId: string,
 ): Promise<{ panels: string[]; worktrees: string[]; repos: string[] }> {
   const pins = (await repo.allPinsForBootReconcile()).filter((p) => p.userId === userId)
@@ -36,7 +38,9 @@ async function pinsOf(
 /** One person's tab orders by worktree, read the way the boot reconcile reads them. */
 async function tabOrdersOf(
   repo: {
-    allTabOrdersForBootReconcile(): Promise<{ userId: string; entityId: string; sessionIds: string[] }[]>
+    allTabOrdersForBootReconcile(): Promise<
+      { userId: string; entityId: string; sessionIds: string[] }[]
+    >
   },
   userId: string,
 ): Promise<Record<string, string[]>> {
@@ -53,7 +57,8 @@ let started: IssueId
 const PRIVATE_KEYS = ['machineId', 'coordinatorSessionId', 'startedBySession'] as const
 
 beforeAll(async () => {
-  f = await startTwoMemberInstance()
+  // Pushed changes reach a client app on `/feed`, served by the Sync child (POD-7769).
+  f = await startTwoMemberInstance({ syncChild: true })
   const crud = f.handle.registry.issues.crud
   // A task of Alice's that her session started and coordinates, homed in a
   // worktree on her machine: every execution-private field is set.
@@ -303,7 +308,11 @@ describe('Self: per-user markers are each member’s own, on any task', () => {
         } as never)) as { id: string }
       ).id,
     )
-    await f.handle.registry.issues.crud.update(f.handle.registry.issues.reports.store.serverWriter, finished, { stage: 'done' })
+    await f.handle.registry.issues.crud.update(
+      f.handle.registry.issues.reports.store.serverWriter,
+      finished,
+      { stage: 'done' },
+    )
     const aliceBefore = await store.getIssueUserState(MEMBERS.alice.id, finished)
     for (const id of [f.tasks.bob, finished]) {
       await bob.issues.markRead.mutate({ id } as never)

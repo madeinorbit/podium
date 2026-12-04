@@ -65,9 +65,9 @@ const alive = (pid: number): boolean => {
   }
 }
 
-/** A device: one `/client` socket and the rows it received. */
+/** A device: one `/feed` socket on a Sync process and the rows it received. */
 async function openDevice(route: CoreTestRoute) {
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
@@ -347,16 +347,16 @@ test('a worker-only process runs a whole job; the serving process runs no job co
 test.each([
   ['pg'],
   ['sqlite'],
-] as const)('a write by a job in the worker reaches a device on the serving process (%s)', async (engine) => {
+] as const)('a write by a job in the worker reaches a device on the Sync process (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, {
-    postgresProcesses: 2,
-    sqliteProcesses: 2,
-    roles: { 0: 'api,machine', 1: 'worker' },
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles: { 0: 'api,machine', 1: 'worker', 2: 'sync' },
     jobPollMs: 200,
   })
   try {
     const daemon = await cluster.enrollDaemon(0)
-    const device = await openDevice(cluster.route(0))
+    const device = await openDevice(cluster.route(2))
     const sessionId = `sess-job-${mintDeviceId('jb_')}`
     const at = Date.now()
     await cluster.scheduleTestJob(0, {
@@ -839,6 +839,8 @@ test.each([
     postgresProcesses: 1,
     sqliteProcesses: 1,
     backgroundWorker: { 0: 'child' },
+    // The device's `/feed` is relayed to the Sync child, as a self-hosted server does.
+    syncChild: { 0: true },
     jobPollMs: 200,
   })
   try {

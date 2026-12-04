@@ -11,10 +11,11 @@
  *  - a `Conversation` per session, wired as `the shared React useConversation hook` wires
  *    it (deliver through the outbox, retract, discard, dismiss, and the
  *    catch-up by id on start and on every reconnect, POD-4811), fed by a real
- *    `/client` socket: `transcriptDelta` frames for the history, and the
- *    metadata feed's `message` records (POD-4764) for where each sent message
- *    stands — pushed, never polled. The device's connection is its socket, as
- *    the apps' is the hub's: down when it closes, back when it opens again.
+ *    `/client` socket's `transcriptDelta` frames for the history, and by the
+ *    metadata feed's `message` records (POD-4764) on a real `/feed` socket (the
+ *    Sync child's, POD-7769) for where each sent message stands — pushed, never
+ *    polled. The device's connection is its request socket, as the apps' is the
+ *    hub's: down when it closes, back when it opens again.
  *
  * The network is the device's own: `setOnline(false)` fails every request and
  * closes the socket, exactly what a phone in a tunnel sees. A server restart is
@@ -207,6 +208,9 @@ export class Device {
   private feedIdentity: { feedId: string; epoch: string } | undefined
   private socket: WebSocket | undefined
   private socketTimer: ReturnType<typeof setTimeout> | undefined
+  /** The saved-data socket (`/feed`), beside the request socket. */
+  private feedSocket: WebSocket | undefined
+  private feedTimer: ReturnType<typeof setTimeout> | undefined
   private closed = false
   private nextId: string | undefined
   /** Frames this device's socket received, by type — the first thing to read
@@ -396,7 +400,68 @@ export class Device {
     return tracked
   }
 
+  private openFeedSocket(): void {
+    if (this.closed || !this.online || this.feedSocket) return
+    const ws = new WebSocket(
+      `ws://127.0.0.1:${this.options.serverPort}/feed?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+      { headers: { cookie: this.options.cookie } },
+    )
+    this.feedSocket = ws
+    ws.on('open', () => {
+      ws.send(
+        JSON.stringify({
+          type: 'hello',
+          clientId: '',
+          viewport: { cols: 80, rows: 24, dpr: 1 },
+          wireVersion: CLIENT_WIRE_VERSION,
+          caps: [CAP_SYNC_HTTP_V1],
+        }),
+      )
+    })
+    ws.on('message', (data) => {
+      let frame: {
+        type?: string
+        seq?: number
+        feedId?: string
+        epoch?: string
+        changes?: FeedRow[]
+      }
+      try {
+        frame = JSON.parse(String(data)) as typeof frame
+      } catch {
+        return
+      }
+      const key = `feed:${frame.type ?? '?'}`
+      this.socketFrames.set(key, (this.socketFrames.get(key) ?? 0) + 1)
+      if (frame.type === 'feedResume' && frame.feedId && frame.epoch) {
+        this.feedIdentity = { feedId: frame.feedId, epoch: frame.epoch }
+        void this.catchUp()
+        return
+      }
+      if (frame.type === 'feedDelta' && Array.isArray(frame.changes)) {
+        this.records.apply(frame.changes, frame.seq ?? this.records.cursor)
+      }
+    })
+    const lost = (): void => {
+      if (this.feedSocket !== ws) return
+      this.feedSocket = undefined
+      if (this.closed || !this.online) return
+      this.feedTimer = setTimeout(() => this.openFeedSocket(), 500)
+    }
+    ws.on('close', (code, reason) => {
+      const key = `feed:close:${code}:${String(reason)}`
+      this.socketFrames.set(key, (this.socketFrames.get(key) ?? 0) + 1)
+      lost()
+    })
+    ws.on('error', (error) => {
+      const key = `feed:error:${error.message}`
+      this.socketFrames.set(key, (this.socketFrames.get(key) ?? 0) + 1)
+      lost()
+    })
+  }
+
   private openSocket(): void {
+    this.openFeedSocket()
     if (this.closed || !this.online || this.socket) return
     const ws = new WebSocket(
       `ws://127.0.0.1:${this.options.serverPort}/client?v=${CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
@@ -438,15 +503,6 @@ export class Device {
         return
       }
       this.socketFrames.set(frame.type ?? '?', (this.socketFrames.get(frame.type ?? '?') ?? 0) + 1)
-      if (frame.type === 'feedResume' && frame.feedId && frame.epoch) {
-        this.feedIdentity = { feedId: frame.feedId, epoch: frame.epoch }
-        void this.catchUp()
-        return
-      }
-      if (frame.type === 'feedDelta' && Array.isArray(frame.changes)) {
-        this.records.apply(frame.changes, frame.seq ?? this.records.cursor)
-        return
-      }
       if (frame.type !== 'transcriptDelta' || !frame.sessionId || !Array.isArray(frame.items))
         return
       this.transcripts
@@ -494,6 +550,8 @@ export class Device {
     if (!online) {
       this.socket?.terminate()
       this.socket = undefined
+      this.feedSocket?.terminate()
+      this.feedSocket = undefined
       this.setConnected(false)
       return
     }
@@ -602,8 +660,11 @@ export class Device {
   private teardown(): void {
     this.closed = true
     if (this.socketTimer) clearTimeout(this.socketTimer)
+    if (this.feedTimer) clearTimeout(this.feedTimer)
     this.socket?.terminate()
     this.socket = undefined
+    this.feedSocket?.terminate()
+    this.feedSocket = undefined
     // A reload starts with no socket; its first open is the edge the new
     // conversations catch up on (they also catch up as they start).
     this.connected = false

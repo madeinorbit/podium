@@ -47,7 +47,8 @@ import {
 
 let f: TwoMemberInstance
 beforeAll(async () => {
-  f = await startTwoMemberInstance()
+  // Pushed changes reach a client app on `/feed`, served by the Sync child (POD-7769).
+  f = await startTwoMemberInstance({ syncChild: true })
 }, 60_000)
 afterAll(async () => {
   await f?.close()

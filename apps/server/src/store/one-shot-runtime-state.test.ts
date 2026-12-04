@@ -28,10 +28,10 @@ import {
 } from '../../../../packages/harness/src/driver/testing/index.js'
 import { SessionRegistry } from '../relay'
 import { attachTestClient } from '../test-support/client-transport'
-import { relayFeed } from '../test-support/relay-feed'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { openTestStore } from '../test-support/open-test-store'
+import { relayFeed } from '../test-support/relay-feed'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => {

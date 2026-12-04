@@ -3,8 +3,8 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachTestClient } from '../../test-support/client-transport'
-import { relayFeed } from '../../test-support/relay-feed'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { relayFeed } from '../../test-support/relay-feed'
 
 // POD-797: session broadcasts retain their own POD-722 coalescing behavior but never
 // republish the now-session-free issue residue.

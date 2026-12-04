@@ -32,7 +32,8 @@ let f: TwoMemberInstance
 const DAVE: UserId = asUserId('mem_fixture_dave')
 
 beforeAll(async () => {
-  f = await startTwoMemberInstance()
+  // Pushed changes reach a client app on `/feed`, served by the Sync child (POD-7769).
+  f = await startTwoMemberInstance({ syncChild: true })
   // A third active member, so an edit can ADD a name beside Bob.
   await memberFacts(f.handle.registry.sessionStore).create(
     {

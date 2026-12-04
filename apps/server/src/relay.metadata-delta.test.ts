@@ -13,10 +13,10 @@ import { SessionRegistry } from './relay'
 import { authoritySnapshot } from './test-support/authority-snapshot'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
 import { attachTestClient } from './test-support/client-transport'
-import { relayFeed } from './test-support/relay-feed'
 import { feedDelta } from './test-support/feed-delta'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
+import { relayFeed } from './test-support/relay-feed'
 
 // The split fan-out + catch-up seam (docs/spec/oplog-read-path.md §2.3-2.5):
 // current clients receive scoped feed deltas; direct Authority reads converge a

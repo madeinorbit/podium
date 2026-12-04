@@ -3,14 +3,21 @@
  * (Postgres, or one SQLite file whose other writers are second writers and whose Sync process
  * opens it read only); process 0 serves `api,machine` and signs the fixture's browser in, and a
  * process with the role `sync` alone serves `/feed`. A test client opens `/feed` there, and
- * `/client` on the writing process where the test compares the two.
+ * `/client` on the writing process, which carries no saved data (POD-7769).
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { asMutationId, mintDeviceId } from '@podium/model'
-import { CAP_TOPICS_V1, SYNC_ACCESS_MOVED_HEADER, topicKey } from '@podium/protocol'
+import {
+  CAP_TOPICS_V1,
+  CLIENT_WIRE_VERSION,
+  MIN_CLIENT_WIRE_VERSION,
+  SYNC_ACCESS_MOVED_HEADER,
+  topicKey,
+} from '@podium/protocol'
 import { CAP_MACHINE_REPORTS_V1, type DaemonMessage } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
+import { CLIENT_WIRE_SUPPORT, wireWindowRefusalBody } from './gateway/client-upgrade'
 import {
   type FeedTestClient,
   openFeedClient,
@@ -134,35 +141,40 @@ test.each(
     await second.close()
     expect((await cluster.syncStatus(1)).compositions).toBe(1)
 
-    // ACCEPTANCE 10 and 13: commit-to-frame, beside the writing process's own /client.
-    const client = await openFeedClient(
-      cluster.route(0).clientSocketUrl,
-      cluster.route(0).clientHeaders,
-    )
-    await client.frame('feedResume')
+    // ACCEPTANCE 10 and 13: commit-to-frame. The writing process's `/client`, with and without a
+    // feed position in its hello, is welcomed without shape tokens and carries no saved data
+    // (POD-7769 criteria 8 and 10).
+    const resume = (await feed.frame('feedResume')) as { feedId: string; epoch: string }
+    const requestSockets = [
+      await openFeedClient(cluster.route(0).clientSocketUrl, cluster.route(0).clientHeaders),
+      await openFeedClient(cluster.route(0).clientSocketUrl, cluster.route(0).clientHeaders, {
+        cursor: { feedId: resume.feedId, epoch: resume.epoch, seq: feed.seq() },
+      }),
+    ]
+    for (const client of requestSockets) {
+      const welcome = await client.frame('welcome')
+      expect(welcome).not.toHaveProperty('kindTokens')
+    }
     const changes = 200
     const viaFeed: number[] = []
-    const viaClient: number[] = []
     for (let i = 0; i < changes; i++) {
       const before = feed.changes().length
-      const beforeClient = client.changes().length
       const committed = performance.now()
       await writeSession(cluster, 0, daemon.machineId)
       const written = performance.now()
       await until('the change on /feed', () => feed.changes().length > before, 10_000)
       viaFeed.push(performance.now() - committed)
-      await until('the change on /client', () => client.changes().length > beforeClient, 10_000)
-      viaClient.push(performance.now() - committed)
       if (i === 0) console.log(`[POD-7766] write round trip ${Math.round(written - committed)} ms`)
     }
     const sortedFeed = [...viaFeed].sort((a, b) => a - b)
-    const sortedClient = [...viaClient].sort((a, b) => a - b)
     console.log(
       `[POD-7766] commit to frame over ${changes} changes (${engine}), write call included: ` +
-        `/feed on the sync process p50 ${percentile(sortedFeed, 50).toFixed(1)} p95 ${percentile(sortedFeed, 95).toFixed(1)} p99 ${percentile(sortedFeed, 99).toFixed(1)} ms; ` +
-        `/client on the writer p50 ${percentile(sortedClient, 50).toFixed(1)} p95 ${percentile(sortedClient, 95).toFixed(1)} p99 ${percentile(sortedClient, 99).toFixed(1)} ms`,
+        `/feed on the sync process p50 ${percentile(sortedFeed, 50).toFixed(1)} p95 ${percentile(sortedFeed, 95).toFixed(1)} p99 ${percentile(sortedFeed, 99).toFixed(1)} ms`,
     )
     expect(new Set(sessionIdsOf(feed)).size).toBe(changes)
+    for (const client of requestSockets) {
+      expect(client.frames.filter((frame) => frame.type.startsWith('feed'))).toEqual([])
+    }
     // Design 10's measurement: how many of these ordinary commits were access moves.
     const deltas = feed.frames.filter((frame) => frame.type === 'feedDelta')
     console.log(
@@ -182,7 +194,10 @@ test.each(
     await until('the report on /feed', () => feed.changes().length > beforeReport)
     socket.terminate()
 
-    await client.close()
+    for (const client of requestSockets) {
+      expect(client.frames.filter((frame) => frame.type.startsWith('feed'))).toEqual([])
+      await client.close()
+    }
     await feed.close()
     await until(
       'the composition is dropped',
@@ -323,7 +338,7 @@ test.each(
       headersOf(1, signedOut.cookie),
     )
     await outFeed.frame('feedResume')
-    await outClient.frame('feedResume')
+    await outClient.frame('welcome')
     const signOutAt = Date.now()
     const response = await fetch(`${cluster.route(0).httpUrl}/auth/logout`, {
       method: 'POST',
@@ -343,7 +358,7 @@ test.each(
       headersOf(1, everywhere.cookie),
     )
     await everyFeed.frame('feedResume')
-    await everyClient.frame('feedResume')
+    await everyClient.frame('welcome')
     const everywhereAt = Date.now()
     const ended = await fetch(`${cluster.route(0).httpUrl}/auth/members/sign-out-everywhere`, {
       method: 'POST',
@@ -401,6 +416,11 @@ test.each(
     const base = (url: string) => url.replace(/\?.*$/, '')
     const cases: [string, (url: string) => string, Record<string, string>][] = [
       ['an unsupported wire version (426)', (url) => `${url}&v=1&vmin=1`, clientHeaders],
+      [
+        'a wire-5 app, below the floor (426)',
+        (url) => `${url}&v=${MIN_CLIENT_WIRE_VERSION - 1}&vmin=${MIN_CLIENT_WIRE_VERSION - 1}`,
+        clientHeaders,
+      ],
       ['no sync.http.v1 capability (426)', (url) => base(url), clientHeaders],
       [
         'a workspace not served (404)',
@@ -414,7 +434,25 @@ test.each(
       const viaFeed = await upgradeAnswer(urlOf(cluster.route(1).feedSocketUrl), headers)
       expect(viaClient, what).not.toBe('open')
       expect(viaFeed, what).toEqual(viaClient)
+      // POD-7769 criterion 15: a version refusal names the window this server speaks.
+      if (what.includes('wire')) {
+        expect(viaClient, what).toEqual({
+          status: 426,
+          body: wireWindowRefusalBody(CLIENT_WIRE_SUPPORT),
+        })
+      }
     }
+    // The HTTP download names the server's wire in its first record; an app on another wire
+    // refuses it as `unsupported-version` (`client-core/src/sync-stream/sync-stream.test.ts`).
+    const bootstrap = await fetch(`${cluster.route(0).httpUrl}/sync/bootstrap`, {
+      headers: clientHeaders,
+    })
+    expect(bootstrap.status).toBe(200)
+    const [first] = (await bootstrap.text()).trim().split('\n')
+    expect(JSON.parse(first ?? '{}')).toMatchObject({
+      type: 'syncMeta',
+      wireVersion: CLIENT_WIRE_VERSION,
+    })
     // ACCEPTANCE 8: a frame of the request socket on /feed ends it as a protocol error.
     const feed = await openFeed(cluster, 1)
     await feed.frame('feedResume')
@@ -631,7 +669,7 @@ test.each([
       expect(took).toBeLessThan(dropped ? 2 * pollMs + 1_000 : 2_000)
       if (dropped) expect(await cluster.setWakeUpsDropped(1, false)).toBeGreaterThan(0)
       // The new signal (or, when it was dropped, the poll's heal) re-checked Bob's subscriptions:
-      // the in-process re-check of Bob's own `/client` feed is not the only path (design 10).
+      // the member signal is the only path, with no in-process re-check (POD-7769).
       await until(
         'a visibility re-check on the machine process',
         async () => (await cluster.visibilityRechecks(1)) > visibilityBefore,

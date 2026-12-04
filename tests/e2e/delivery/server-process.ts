@@ -38,7 +38,9 @@ const config = JSON.parse(readFileSync(configPath, 'utf8')) as ServerProcessConf
 // narration the parent gets (see `../daemon-process.ts`).
 addSink(createConsoleSink())
 
-const server = await startServer({ port: config.port, host: '127.0.0.1' })
+// The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main process
+// serves no saved data); under a test runner it is off unless asked.
+const server = await startServer({ port: config.port, host: '127.0.0.1', syncChild: 'child' })
 // The transport fixture's enrollment (`enrolled-server.ts`), inlined because
 // the token must be the SAME one across restarts, not a fresh uuid.
 await server.registry.modules.machines.ensureHostMachine(
@@ -51,6 +53,7 @@ await server.registry.modules.machines.changeAssignment(
   { server: true, agentExecution: true },
   'delivery-outage-lane',
 )
+while (server.syncChild?.status().ready !== true) await new Promise((r) => setTimeout(r, 10))
 // Atomically: the parent polls for the marker's EXISTENCE and then reads it,
 // and a marker seen between create and write reads as an empty pid.
 writeFileSync(`${config.readyFile}.tmp`, String(process.pid), { mode: 0o600 })

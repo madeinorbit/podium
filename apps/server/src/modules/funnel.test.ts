@@ -61,7 +61,7 @@ describe('the funnel delivers nothing to devices; the log tail does (POD-7288)',
     const subscribe = vi.spyOn(ledger.authority, 'subscribe')
     new WriteFunnel({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        authority: ledger.authority,
+      authority: ledger.authority,
     })
     expect(subscribe).not.toHaveBeenCalled()
   })

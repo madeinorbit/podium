@@ -5,8 +5,8 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachTestClient } from './test-support/client-transport'
-import { relayFeed } from './test-support/relay-feed'
 import { openTestStore } from './test-support/open-test-store'
+import { relayFeed } from './test-support/relay-feed'
 
 // Boot-storm regression (the redeploy watchdog-kill incident): a daemon reattach
 // replays one `bind` per surviving session. Pre-fix, EVERY bind ran the full

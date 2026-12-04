@@ -12,7 +12,9 @@ const input = JSON.parse(process.env.PODIUM_SYNC_SERVER_FIXTURE ?? '{}') as {
   member?: { email: string; password: string }
 }
 saveConfig({ mode: 'all-in-one' })
-const server = await startServer({ port: 0 })
+// The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main process
+// serves no saved data); a test runner turns it off unless asked.
+const server = await startServer({ port: 0, syncChild: 'child' })
 await attachHostDaemon(server.registry, () => {}, { repos: input.repos ?? [] })
 const store = server.registry.sessionStore
 const owner = await firstAdminMemberId(store)
@@ -32,6 +34,7 @@ const cookie = cookieOf(
   ),
 )
 while (!server.syncWorker()) await setTimeout(10)
+while (server.syncChild?.status().ready !== true) await setTimeout(10)
 let closing = false
 const close = async () => {
   if (closing) return

@@ -9,8 +9,8 @@ import { CLIENT_WIRE_VERSION } from '@podium/protocol'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
 import { attachTestClient } from './test-support/client-transport'
-import { relayFeed } from './test-support/relay-feed'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { relayFeed } from './test-support/relay-feed'
 
 // Registry wiring at the observation seams (docs/spec/conversation-registry.md):
 // scans mint identities + enrich the wire, sessionResumeRef stamps sessions and

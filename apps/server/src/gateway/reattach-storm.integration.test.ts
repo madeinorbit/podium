@@ -8,8 +8,9 @@
  * systemd watchdog window. `relay.bind-storm.test.ts` pins the pipeline fixes at
  * the REGISTRY level, against a plain function sink. This file pins the property
  * one layer out, where the incident was actually observed: a REAL server, a real
- * HTTP surface, real `/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1` WebSockets receiving the fan-out, and the storm
- * driven through the real gateway.
+ * HTTP surface, real `/client` and `/feed` WebSockets (the request socket and, on the Sync
+ * child, the saved-data socket) receiving the fan-out, and the storm driven through the real
+ * gateway.
  *
  * ---------------------------------------------------------------------------
  * WHY THERE IS NO TIMING ASSERTION HERE
@@ -85,7 +86,16 @@ describe('a daemon reattach storm', () => {
       JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
     )
     process.env.PODIUM_STATE_DIR = stateDir
-    handle = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port: 0 })
+    // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
+    // process serves no saved data); a test runner turns it off unless asked.
+    handle = await startServer({
+      janitorWorkerForTests: noJanitorWorkerForTests,
+      port: 0,
+      syncChild: 'child',
+    })
+    while (handle.syncChild?.status().ready !== true) {
+      await new Promise((resolve) => setTimeout(resolve, 10))
+    }
     machineId = handle.registry.modules.machines.hostMachine!.id
     // A session can only be created on an ONLINE machine, so the host has to be
     // attached before the fixture exists. This sink is superseded by the storm's
@@ -113,7 +123,11 @@ describe('a daemon reattach storm', () => {
     rmSync(stateDir, { recursive: true, force: true })
   })
 
-  /** Connect a real /client socket and collect its frames. Resolves once open. */
+  /**
+   * Connect a real client app, its request socket (`/client`) and its saved-data socket (`/feed`,
+   * on the Sync child since POD-7769), and collect both sockets' frames. Resolves once the feed
+   * is admitted.
+   */
   async function connectClient(port: number) {
     const frames: ServerMessage[] = []
     const sessions = new Map<string, { status?: string }>()
@@ -124,40 +138,45 @@ describe('a daemon reattach storm', () => {
         else sessions.delete(change.entityId)
       }
     }
-    const ws = new WebSocket(
-      `ws://127.0.0.1:${port}/client?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
-    )
-    ws.on('message', (raw) => {
-      const message = JSON.parse(raw.toString()) as ServerMessage
-      frames.push(message)
-      if (message.type === 'feedDelta') apply(message.changes)
-    })
-    let closedWith: number | undefined
-    ws.on('close', (code) => {
-      closedWith = code
-    })
-    await new Promise<void>((resolve, reject) => {
-      ws.on('open', () => resolve())
-      ws.on('error', reject)
-    })
-    ws.send(
-      JSON.stringify({
-        type: 'hello',
-        clientId: '',
-        viewport: { cols: 80, rows: 24, dpr: 1 },
-        caps: [CAP_METADATA_DELTA, 'sync.http.v1'],
-        wireVersion: CLIENT_WIRE_VERSION,
-      }),
-    )
+    const closedWith = new Map<WebSocket, number>()
+    const open = async (path: '/client' | '/feed') => {
+      const socket = new WebSocket(
+        `ws://127.0.0.1:${port}${path}?v=${CLIENT_WIRE_VERSION}&cap=sync.http.v1`,
+      )
+      socket.on('message', (raw) => {
+        const message = JSON.parse(raw.toString()) as ServerMessage
+        frames.push(message)
+        if (message.type === 'feedDelta') apply(message.changes)
+      })
+      socket.on('close', (code) => {
+        closedWith.set(socket, code)
+      })
+      await new Promise<void>((resolve, reject) => {
+        socket.on('open', () => resolve())
+        socket.on('error', reject)
+      })
+      socket.send(
+        JSON.stringify({
+          type: 'hello',
+          clientId: '',
+          viewport: { cols: 80, rows: 24, dpr: 1 },
+          caps: [CAP_METADATA_DELTA, 'sync.http.v1'],
+          wireVersion: CLIENT_WIRE_VERSION,
+        }),
+      )
+      return socket
+    }
+    const ws = await open('/client')
+    const feed = await open('/feed')
     await new Promise<void>((resolve, reject) => {
       const onMessage = (raw: import('ws').RawData): void => {
         const message = JSON.parse(raw.toString()) as ServerMessage
         if (message.type !== 'feedResume') return
-        ws.off('message', onMessage)
+        feed.off('message', onMessage)
         resolve()
       }
-      ws.on('message', onMessage)
-      ws.on('error', reject)
+      feed.on('message', onMessage)
+      feed.on('error', reject)
     })
     // This fixture owns the in-process gateway, with worker threads suppressed.
     // Seed the consumer from the same scoped session query as the HTTP list;
@@ -167,10 +186,12 @@ describe('a daemon reattach storm', () => {
     }
     return {
       ws,
+      feed,
       frames,
       sessions,
-      closed: () => closedWith,
-      /** Event-driven wait — no polling interval, no fixed sleep. */
+      /** The first close code of either socket; undefined while both are open. */
+      closed: () => closedWith.get(ws) ?? closedWith.get(feed),
+      /** Event-driven wait on either socket — no polling interval, no fixed sleep. */
       nextMatching(pred: (m: ServerMessage) => boolean): Promise<ServerMessage> {
         const already = frames.find(pred)
         if (already) return Promise.resolve(already)
@@ -179,9 +200,11 @@ describe('a daemon reattach storm', () => {
             const msg = JSON.parse(raw.toString()) as ServerMessage
             if (!pred(msg)) return
             ws.off('message', onMessage)
+            feed.off('message', onMessage)
             resolve(msg)
           }
           ws.on('message', onMessage)
+          feed.on('message', onMessage)
         })
       },
     }
@@ -357,6 +380,7 @@ describe('a daemon reattach storm', () => {
         for (const client of clients) {
           expect(client.closed(), 'a healthy client was reaped during the storm').toBeUndefined()
           expect(client.ws.readyState).toBe(WebSocket.OPEN)
+          expect(client.feed.readyState).toBe(WebSocket.OPEN)
         }
 
         // …and the fan-out actually reached them. "Socket still open" alone would
@@ -381,7 +405,10 @@ describe('a daemon reattach storm', () => {
           ).toBe(true)
         }
       } finally {
-        for (const client of clients) client.ws.close()
+        for (const client of clients) {
+          client.ws.close()
+          client.feed.close()
+        }
       }
     },
     STORM_TIMEOUT_MS,

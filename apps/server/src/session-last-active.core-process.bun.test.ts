@@ -61,9 +61,9 @@ function daemonOn(socket: WebSocket) {
   }
 }
 
-/** A client app: one `/client` socket and the session changes it received. */
+/** A client app: one `/feed` socket and the session changes it received. */
 async function openClientApp(route: CoreTestRoute) {
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
@@ -101,7 +101,11 @@ test.each([
   'sqlite',
   'pg',
 ] as const)('%s: the last-active time reaches the row and a client app on another process, and survives a restart', async (engine) => {
-  const cluster = await startCoreTestCluster(engine)
+  // Process 0 relays `/feed` to its Sync child, as a self-hosted server does (POD-7769).
+  const cluster = await startCoreTestCluster(
+    engine,
+    engine === 'pg' ? { syncChild: { 0: true } } : {},
+  )
   let app: Awaited<ReturnType<typeof openClientApp>> | undefined
   try {
     const holder = cluster.size - 1
@@ -114,7 +118,8 @@ test.each([
     const row = async (index: number) =>
       (await cluster.sessionRow(index, { op: 'read', sessionId })) as { lastActiveAt: string }
     const lastActive = (at: string) => ({ kind: 'sessionLastActive', body: { sessionId, at } })
-    // The client app follows the feed on process 0; the daemon is connected to the other one.
+    // The client app follows the feed on process 0's Sync child; the daemon is connected to the
+    // other process.
     // Delivery across processes is the Postgres feed tail (POD-7288).
     if (engine === 'pg') app = await openClientApp(cluster.route(0))
     const reports = daemonReportHistory(`database-${daemon.machineId}`)

@@ -59,7 +59,6 @@ const serving = new FeedServing({
   workspaceId: store.workspaceId,
   authority,
   subscriptions: new SubscriptionRegistry(),
-  diagnostics: () => [],
   identity: new FeedIdentityRegistry(
     {
       readIdentity: async () => identity,
@@ -75,7 +74,6 @@ const serving = new FeedServing({
 const funnel = new WriteFunnel({
   workspaceId: store.workspaceId,
   authority,
-  serving,
   bus: new EventBus(),
   onPublished() {},
 })
@@ -124,7 +122,9 @@ if (arm === 'after') {
     }
   })
   const measuredWorker = {
-    delta(input, signal) { return worker.delta(input, signal) },
+    delta(input, signal) {
+      return worker.delta(input, signal)
+    },
     bootstrap(input, signal) {
       relays[input.transferId] = {
         principal: input.principal.user,

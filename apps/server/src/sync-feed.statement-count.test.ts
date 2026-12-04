@@ -44,8 +44,8 @@ import { produceBootstrap } from './sync-worker/producer'
 import type { SyncJob } from './sync-worker/types'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
-import { relayFeed } from './test-support/relay-feed'
 import { testStoreEngine } from './test-support/pg-test-database'
+import { relayFeed } from './test-support/relay-feed'
 import {
   expectConstantRoundTrips,
   type RoundTripTally,
@@ -492,7 +492,9 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
  * (`test-support/relay-feed.ts`); the Sync process's own welcome (its kind tokens) is pinned in
  * `sync-process.core-process.bun.test.ts`.
  */
-describe('feed admission: pinned statement counts at 5 and 200', { timeout: fixtureTimeout }, () => {
+describe('feed admission: pinned statement counts at 5 and 200', {
+  timeout: fixtureTimeout,
+}, () => {
   interface Client extends World {
     inbox: ServerMessage[]
   }

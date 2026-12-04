@@ -18,7 +18,8 @@
  * AUTHENTICATION IS NOT OPTIONAL (POD-317 / POD-1356 / this issue)
  * ---------------------------------------------------------------------------
  *
- * Every real `/client?cap=sync.http.v1` upgrade is refused unless the handshake carries a
+ * Every real `/client?cap=sync.http.v1` and `/feed?cap=sync.http.v1` upgrade is refused unless
+ * the handshake carries a
  * session cookie minted through the real login route. An unauthenticated
  * socket never reaches version negotiation — it dies at the cookie gate
  * (`client-socket.ts`), and waiting for frames from it is a 20s false positive
@@ -121,10 +122,13 @@ describe('the wire window, over real sockets', () => {
     rmSync(stateDir, { recursive: true, force: true })
   })
 
-  /** A real `/client?cap=sync.http.v1` socket that announces itself the way a build does. */
-  async function connect(hello: Record<string, unknown>) {
+  /**
+   * A real socket that announces itself the way a build does: `/feed`, the saved-data socket the
+   * Sync child serves, or `/client`, the request socket, which carries no saved data (POD-7769).
+   */
+  async function connect(hello: Record<string, unknown>, path: '/feed' | '/client' = '/feed') {
     const frames: ServerMessage[] = []
-    const ws = new WebSocket(`ws://127.0.0.1:${handle.port}/client?cap=sync.http.v1`, {
+    const ws = new WebSocket(`ws://127.0.0.1:${handle.port}${path}?cap=sync.http.v1`, {
       headers: { Cookie: cookieHeader },
     })
     ws.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
@@ -179,6 +183,11 @@ describe('the wire window, over real sockets', () => {
       caps: [CAP_METADATA_DELTA, 'sync.http.v1'],
       wireVersion: CLIENT_WIRE_VERSION + 1,
     })
+    // The current build's request socket: welcomed with no shape tokens, never saved data.
+    const request = await connect(
+      { caps: [CAP_METADATA_DELTA, 'sync.http.v1'], wireVersion: CLIENT_WIRE_VERSION },
+      '/client',
+    )
 
     // Control plane works for every admitted socket (auth + welcome), including
     // the two peers the entity plane will refuse. Wait on current's world first
@@ -278,6 +287,10 @@ describe('the wire window, over real sockets', () => {
     // that was never connected: the supported peer DID receive entity frames over
     // the same window.
     expect(current.types().filter((t) => ENTITY_FRAMES.has(t)).length).toBeGreaterThan(0)
+    // The request socket of the same build: welcomed, and no saved data at all (POD-7769).
+    const welcome = await request.nextMatching((m) => m.type === 'welcome')
+    expect(welcome).not.toHaveProperty('kindTokens')
+    expect(request.types().filter((t) => ENTITY_FRAMES.has(t) || t.startsWith('feed'))).toEqual([])
 
     // …and the contract its self-update is driven by. `apps/web`'s version guard
     // fetches exactly this and hard-reloads when its own CLIENT_WIRE_VERSION is below
@@ -295,6 +308,6 @@ describe('the wire window, over real sockets', () => {
       feedScoping: 'per-principal',
     })
 
-    for (const peer of [stale, previous, current, beyond]) peer.ws.close()
+    for (const peer of [stale, previous, current, beyond, request]) peer.ws.close()
   })
 })

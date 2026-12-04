@@ -130,7 +130,7 @@ describe('POD-376 · wire v2 feed into the kernel replica (live server)', () => 
 
     async function openSocket(): Promise<void> {
       const ws = new WebSocket(
-        `ws://127.0.0.1:${server.port}/client?v=${CLIENT_WIRE_VERSION}&vmin=${MIN_CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
+        `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&vmin=${MIN_CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`,
         { headers: { cookie } },
       )
       sockets.push(ws)

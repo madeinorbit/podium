@@ -16,8 +16,8 @@ import { fixtureInventory } from './test-support/daemon-inventory'
 import { forceFeature } from './test-support/features'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
-import { seedRows } from './test-support/seed-rows'
 import { relayFeed } from './test-support/relay-feed'
+import { seedRows } from './test-support/seed-rows'
 import {
   countStatements,
   quietBackgroundWork,

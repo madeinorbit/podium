@@ -77,7 +77,10 @@ describe('POD-6675 · my superagent threads on my other device (live server)', (
     process.env.PODIUM_STATE_DIR = stateDir
     // A configured server: an unconfigured one refuses clients until setup.
     process.env.PODIUM_MODE = 'server'
-    server = await startServer({ port: 0 })
+    // The Sync child serves `/feed`, as a self-hosted server's does (POD-7769: the main
+    // process serves no saved data); a test runner turns it off unless asked.
+    server = await startServer({ port: 0, syncChild: 'child' })
+    while (server.syncChild?.status().ready !== true) await new Promise((r) => setTimeout(r, 10))
     ME = await firstAdminMemberId(server.registry.sessionStore)
     const { invitation } = await server.identity.memberships.invite({
       actor: { memberId: ME },
@@ -212,9 +215,9 @@ describe('POD-6675 · my superagent threads on my other device (live server)', (
       onDropped: (entry) => dropped.push(entry),
     })
 
-    // The URL and the hello the socket hub sends: the version range and the
-    // HTTP-sync capability a feed client advertises before and after upgrade.
-    const url = `ws://127.0.0.1:${server.port}/client?v=${CLIENT_WIRE_VERSION}&vmin=${MIN_CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`
+    // The URL and the hello the feed socket sends (`/feed`, POD-7768): the version range and
+    // the HTTP-sync capability a feed client advertises before and after upgrade.
+    const url = `ws://127.0.0.1:${server.port}/feed?v=${CLIENT_WIRE_VERSION}&vmin=${MIN_CLIENT_WIRE_VERSION}&cap=${CAP_SYNC_HTTP_V1}`
     const ws = new WebSocket(url, {
       headers: { cookie: token },
     })
