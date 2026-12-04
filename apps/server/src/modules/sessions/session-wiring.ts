@@ -42,9 +42,11 @@ import { SessionDaemonProjection } from './daemon-projection'
 import {
   archivedSessionSendReason,
   chatUploadStageAnswer,
+  type InboxQueuePort,
   inboxActorColumns,
   inboxActorFromColumns,
   type QueuedInboxMessage,
+  type QueuedWake,
   SessionInbox,
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
@@ -596,31 +598,32 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       snapshot: (sessionId, machineId) => bag.rpc.runtimeSnapshot(sessionId, machineId),
     }),
   })
+  const enqueue: InboxQueuePort['enqueue'] = (row) => {
+    const actor = inboxActorColumns(row.principal.attribution.actor)
+    return store.sync.enqueueMessage({
+      id: row.id,
+      sessionId: row.sessionId,
+      text: row.text,
+      queuedAt: row.queuedAt,
+      inputOrigin: row.inputOrigin,
+      principalKind: row.principal.kind,
+      principalRef: row.principal.principalRef,
+      delegationRef: row.principal.delegation,
+      actorKind: actor.actorKind,
+      actorId: actor.actorId,
+      onBehalfOf: row.principal.attribution.onBehalfOf,
+      sourceMessageId: row.sourceMessageId,
+      delivery: row.delivery,
+      attachmentsJson: row.attachments?.length ? JSON.stringify(row.attachments) : null,
+    })
+  }
   const inbox = new SessionInbox({
     getSession: (sessionId) => bag.sessions.get(sessionId),
     // Rows to a session whose credential was withdrawn stay queued (POD-7591).
     inputHeld: (session) =>
       deps.credentialInputHeld?.(session.sessionId, credentialNamedBy(session)) ?? false,
     queue: {
-      enqueue: (row) => {
-        const actor = inboxActorColumns(row.principal.attribution.actor)
-        return store.sync.enqueueMessage({
-          id: row.id,
-          sessionId: row.sessionId,
-          text: row.text,
-          queuedAt: row.queuedAt,
-          inputOrigin: row.inputOrigin,
-          principalKind: row.principal.kind,
-          principalRef: row.principal.principalRef,
-          delegationRef: row.principal.delegation,
-          actorKind: actor.actorKind,
-          actorId: actor.actorId,
-          onBehalfOf: row.principal.attribution.onBehalfOf,
-          sourceMessageId: row.sourceMessageId,
-          delivery: row.delivery,
-          attachmentsJson: row.attachments?.length ? JSON.stringify(row.attachments) : null,
-        })
-      },
+      enqueue,
       count: async (sessionId) =>
         (await store.sync.queuedMessageCounts(sessionId)).get(sessionId) ?? 0,
       list: async (sessionId) => {
@@ -829,9 +832,45 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     ownerOf: async (sessionId) => (await ownership.sessionOwner(sessionId))?.owner,
     setSessionDraft: (input) => life.state.setDraft(input),
     draftText: (sessionId) => bag.state.draftText(sessionId),
-    resurrect: (sessionId, principal) => {
-      bag.bus.emit('session.wakeRequested', { sessionId, principal })
+    enqueueWithWake: async (row, principal) => {
+      // Rehearsal queues only: no authorization, command or forward pass.
+      if (process.env.PODIUM_REHEARSAL === '1')
+        return { inserted: await enqueue(row), wake: 'requested' }
+      const authorized = await life.authorizeQueuedInputAtApply({
+        sessionId: row.sessionId,
+        principal,
+        sourceMessageId: null,
+      })
+      if (!authorized.ok) {
+        const reason = authorized.reason ?? 'not authorized'
+        log.warn('wake refused — input stays queued for an explicit resume', {
+          sessionId: row.sessionId,
+          reason,
+        })
+        return { inserted: await enqueue(row), wake: { refused: reason } }
+      }
+      // The cause and its saved wake commit together (POD-7919). The insert and
+      // every nested run/nudge transaction use this workspace's executor frame.
+      // A repeated id inserts nothing and joins the session's open run.
+      return await store.transact<{ inserted: boolean; wake: QueuedWake }>(async () => {
+        const inserted = await enqueue(row)
+        // Late-bound: revival is constructed below; withSession is a residency
+        // lease, so it can reenter the session already held by queueText.
+        const revival: SessionRevival = bag.sessionRevival
+        const result = await revival.resurrectSession({
+          sessionId: row.sessionId,
+          origin: 'queued-message',
+        })
+        if (!result.ok) {
+          const reason = result.reason ?? 'wake failed'
+          log.warn('wake-on-queue failed', { sessionId: row.sessionId, reason })
+          return { inserted, wake: { failed: reason } }
+        }
+        return { inserted, wake: result.requested ? 'requested' : 'running' }
+      })
     },
+    onWakeUnavailable: async (sessionId, reason) =>
+      await deps.onWakeUnavailable?.(sessionId, reason),
     // Take-control / hold-control re-auth at every apply (POD-1081).
     authorizeDrive: (principal, sessionId) => ownership.authorizeClientDrive(principal, sessionId),
     // There is one route (POD-4427): agents go through the runtime gateway and

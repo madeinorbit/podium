@@ -665,6 +665,34 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'The workspace-store hook saves the earliest artifact-upload expiry in the upload creation transaction; it performs no file I/O and registers its worker wake-up after the outer commit.',
   },
+  'apps/server/src/modules/sessions/inbox.ts#SessionInboxDeps.enqueueWithWake': {
+    kind: 'contained',
+    why: 'The parked queue port (POD-7919) checks authorization, then writes the queued row and session.run command through one SessionStore.transact. Nested queue, command and machine-nudge writes join it; the run broadcast and nudge signal register with afterCommit. It awaits no machine link, command reply or network effect.',
+  },
+  'apps/server/src/modules/sessions/inbox.ts#SessionInboxDeps.onWakeUnavailable': {
+    kind: 'contained',
+    why: "The message service's saved attention claim and event for a refused wake (POD-7912) join the caller's transaction; its optional external notification follows the outermost commit.",
+  },
+  'apps/server/src/modules/sessions/inbox.ts#InboxQueuePort.enqueue': {
+    kind: 'contained',
+    why: "The queue insertion wired in session-wiring.ts writes through store.sync.enqueueMessage; its session capture joins the caller's transaction and the Ledger publishes after the outermost commit.",
+  },
+  'apps/server/src/modules/sessions/session-revival.ts#SessionRevivalPorts.withSession': {
+    kind: 'opaque',
+    why: 'SessionResidency.withSession holds a counted residency lease, materializing through store reads only. It invokes the supplied request callback, whose body is walked at the call site; it neither serializes on a second lock nor contacts the machine.',
+  },
+  'apps/server/src/modules/sessions/session-run.ts#SessionRunPorts.withSession': {
+    kind: 'opaque',
+    why: 'The run request reenters SessionResidency.withSession, a residency lease over the held session or store reads. The supplied callback is walked at its call site and the lease adds no external effect.',
+  },
+  'apps/server/src/modules/sessions/session-run.ts#SessionRun.fn': {
+    kind: 'opaque',
+    why: 'The callback passed to SessionRun.withSession, invoked directly only in bare fixtures without a residency port. Its written body is walked at the call site; the wrapper adds no work of its own.',
+  },
+  'apps/server/src/modules/sessions/session-run.ts#SessionRunPorts.explicitSelectionFor': {
+    kind: 'contained',
+    why: 'SessionRevival.explicitSelectionFor reads stored settings and the model catalog and validates a launch choice, without requesting a secret or contacting a machine. Queued wakes supply no explicit choice and do not reach this branch.',
+  },
   'apps/server/src/modules/sessions/inbox.ts#InboxQueuePort.claim': {
     kind: 'contained',
     why: "The settlement's claim (POD-7911): store.sync.claimQueuedMessage, one DELETE ... RETURNING of the queued row through the capture form in the inbox's transaction; its session change commits or rolls back with it, and subscriber delivery follows the outermost commit.",

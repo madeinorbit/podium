@@ -21,9 +21,11 @@ import { captureLogs } from '../../test-support/capture-logs'
 import { testClientPrincipal } from '../../test-support/client-principal'
 import { messageTestWriter } from '../../test-support/message-writer'
 import {
+  type InboxEnqueueRow,
   type InboxPrincipalReference,
   MESSAGE_ENDED_REASON,
   type QueuedInboxMessage,
+  type QueuedWake,
   SessionInbox,
 } from './inbox'
 import type { Session, SessionDurableState } from './session'
@@ -122,9 +124,13 @@ function harness(
   let authorized = true
   const applied = vi.fn(async () => {})
   const injected = vi.fn(async () => {})
-  const resurrect = vi.fn((sessionId: SessionId, principal: InboxPrincipalReference) => {
-    resurrections.push({ sessionId, principal })
-  })
+  const resurrect = vi.fn(
+    async (sessionId: SessionId, principal: InboxPrincipalReference): Promise<QueuedWake> => {
+      resurrections.push({ sessionId, principal })
+      return 'requested'
+    },
+  )
+  const onWakeUnavailable = vi.fn(async (_sessionId: SessionId, _reason: string) => {})
   const interrupted = vi.fn(async () => {})
   const typing = vi.fn(async (_input: { sourceMessageId: string; sessionId: SessionId }) => {})
   const interruptedPending = vi.fn(async () => {})
@@ -231,14 +237,15 @@ function harness(
   const listQueue = vi.fn(async (id: SessionId) =>
     rows.filter((row) => row.sessionId === id).sort((a, b) => a.queuedAt - b.queuedAt),
   )
+  const enqueue = async (row: InboxEnqueueRow) => {
+    if (rows.some((existing) => existing.id === row.id)) return false
+    rows.push({ ...row, attempts: 0 })
+    return true
+  }
   const inbox = new SessionInbox({
     getSession,
     queue: {
-      enqueue: async (row) => {
-        if (rows.some((existing) => existing.id === row.id)) return false
-        rows.push({ ...row, attempts: 0 })
-        return true
-      },
+      enqueue,
       list: listQueue,
       count: async (id: SessionId) => rows.filter((row) => row.sessionId === id).length,
       reserveDelivery: async (id) => {
@@ -331,7 +338,11 @@ function harness(
     ownerOf: options.ownerOf ?? (async () => (options.owner === undefined ? ALICE : options.owner)),
     setSessionDraft,
     draftText: async () => draft,
-    resurrect,
+    enqueueWithWake: async (row, principal) => ({
+      inserted: await enqueue(row),
+      wake: await resurrect(row.sessionId, principal),
+    }),
+    onWakeUnavailable,
     ...(options.contractConfigure
       ? {
           contractConfigure: (input: { sessionId: SessionId; model?: string; effort?: string }) => {
@@ -405,6 +416,7 @@ function harness(
     persistDraft,
     broadcast,
     resurrections,
+    onWakeUnavailable,
     rejected,
     answered,
     promptFailed,

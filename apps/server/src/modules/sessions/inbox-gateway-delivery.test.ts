@@ -217,7 +217,8 @@ function harness(
       draft = text || undefined
     }),
     draftText: async () => draft,
-    resurrect: vi.fn(),
+    enqueueWithWake: vi.fn(async () => ({ inserted: true, wake: 'requested' as const })),
+    onWakeUnavailable: vi.fn(async () => {}),
     contractAnswer: async (input: unknown) => {
       contractAnswers.push(input)
       return { ok: true }

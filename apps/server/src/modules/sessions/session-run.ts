@@ -308,7 +308,7 @@ export class SessionRun {
       if (input.whenNotParked !== 'run') {
         // A stale banner may ask again for a session that is already starting or live:
         // nothing else to start. Republish the row so the device converges.
-        this.ports.broadcastSessions()
+        afterCommit(() => this.ports.broadcastSessions(), 'session-run.already-running')
         return { ok: true }
       }
     } else if (session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
@@ -376,7 +376,7 @@ export class SessionRun {
       })
     })
     if (!outcome.created && explicitWake) return { ok: false, reason: EXPLICIT_WAKE_ON_LIVE }
-    this.ports.broadcastSessions()
+    afterCommit(() => this.ports.broadcastSessions(), 'session-run.requested')
     return {
       ok: true,
       requested: true,

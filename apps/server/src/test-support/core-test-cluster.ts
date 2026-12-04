@@ -179,6 +179,8 @@ export type CoreSessionRowOp =
  * effect record (POD-7675).
  */
 export type CoreSessionOp =
+  /** Queue through the real inbox; optionally stop in its first post-commit callback. */
+  | { op: 'queuedWake'; action: 'queue' | 'state'; holdAfterCommit?: boolean }
   /** Lock-mail atomicity and recovery through the production services (POD-7852). */
   | {
       op: 'lockMail'

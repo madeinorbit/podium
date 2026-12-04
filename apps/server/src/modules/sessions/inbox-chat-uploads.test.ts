@@ -138,7 +138,8 @@ function harness(stage: (attachment: RuntimeAttachmentRef) => StageAnswer) {
     harnessName: harnessDisplayName,
     prepareSend: vi.fn(async () => {}),
     ownerOf: async () => ALICE,
-    resurrect: vi.fn(),
+    enqueueWithWake: vi.fn(async () => ({ inserted: true, wake: 'requested' as const })),
+    onWakeUnavailable: vi.fn(async () => {}),
     contractCancel: vi.fn(async () => ({ ok: true as const })),
     contractDeliver: async (input: (typeof delivered)[number]) => {
       delivered.push(input)

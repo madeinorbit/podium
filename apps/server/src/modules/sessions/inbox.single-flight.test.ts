@@ -65,7 +65,8 @@ describe('SessionInbox.sweepQueuedInputs single-flight (POD-3258)', () => {
       harnessName: harnessDisplayName,
       prepareSend: vi.fn(),
       ownerOf: async () => null,
-      resurrect: vi.fn(),
+      enqueueWithWake: vi.fn(async () => ({ inserted: true, wake: 'requested' as const })),
+      onWakeUnavailable: vi.fn(async () => {}),
     })
     return {
       inbox,

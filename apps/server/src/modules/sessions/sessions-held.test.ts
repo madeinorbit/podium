@@ -27,7 +27,6 @@ import {
   describeGrowth,
   quietBackgroundWork,
 } from '../../test-support/statement-count'
-import type { EventBus } from '../bus'
 import { LOST_REASON } from './machine-reconciler'
 
 const registries: SessionRegistry[] = []
@@ -392,12 +391,19 @@ describe('a parked or retired end report', () => {
 
   it('a message queued before the report does not undo the park, and wakes the session after it (acceptance 17)', async () => {
     const f = await server()
-    await connect(f)
+    const { sent, requestId } = await connect(f)
+    if (!requestId) throw new Error('the daemon needs its initial held-sessions request')
+    await f.reg.gateway.routeDaemonFrame(f.machine, {
+      type: 'machineSessionsHeld',
+      requestId,
+      sessions: [],
+      otherDurableLabels: [],
+    })
     const { sessionId: id } = await f.reg.modules.sessions.createSession({
       agentKind: 'shell',
       cwd: '/r/queued',
     })
-    await runStarted(f.reg, id)
+    await nextRunCommand(sent, id)
     await f.reg.gateway.routeDaemonFrame(f.machine, {
       type: 'bind',
       sessionId: id,
@@ -406,19 +412,23 @@ describe('a parked or retired end report', () => {
       agentKind: 'shell',
       geometry: { cols: 100, rows: 30 },
     } as never)
-    const bus = (f.reg as unknown as { bus: EventBus }).bus
-    const wakes: string[] = []
-    bus.on('session.wakeRequested', ({ sessionId }) => {
-      wakes.push(sessionId)
-    })
+    await endFirstStart(f.reg, f.machine, sent, id)
     // Sent after the daemon parked and before the server applied the report: it waits in the queue.
     await f.store.sync.enqueueMessage({ id: 'q-between', sessionId: id, text: 'hi', queuedAt: 1 })
     await reportToServer(f.reg, f.machine, 'sessionEnded', {
       sessionId: id,
       end: { kind: 'parked', because: 'shell-idle' },
     })
-    expect((await f.store.sessions.getSession(id))?.status).toBe('hibernated')
-    await expect.poll(() => wakes).toEqual([id])
+    await expect
+      .poll(async () => (await f.reg.modules.sessions.sessionRun.newestRun(id))?.body)
+      .toMatchObject({
+        sessionId: id,
+        wish: { origin: 'queued-message' },
+        setup: { priorStatus: 'hibernated' },
+      })
+    expect(await f.store.sync.listQueuedMessages(id)).toMatchObject([
+      { id: 'q-between', text: 'hi' },
+    ])
   })
 
   it('parked for a session that already ended changes nothing', async () => {

@@ -173,56 +173,6 @@ export const REACTIONS = [
     scopeInvariant: 'Writes inherit the acted-on issue scope and stamp no human actor.',
   },
   {
-    id: 'sessions.delegated-wake-on-queue',
-    description:
-      'Wake a parked session after delegated input is durably queued: the wake is saved as a session.run machine command.',
-    trigger: 'session.wakeRequested',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason:
-        'Only the hop from the queued row to the saved wake is in memory: once created, the session.run command survives a restart and waits for an offline machine (POD-7680). A wake lost in that hop is retried by a later resume or send.',
-    },
-    idempotency: { key: 'session id + queued principal reference', duplicatePolicy: 'coalesce' },
-    ordering: 'After durable enqueue; before the inbox attempts ordered FIFO delivery.',
-    retry:
-      'A wake that ends without a start marks the queued rows as needing attention; they stay pending for an explicit later resume.',
-    failureOwner: 'session inbox delivery',
-    observability: {
-      registry: true,
-      events: ['session.wakeRequested'],
-      metrics: ['message delivery attempts'],
-    },
-    principal: delegated(),
-    scopeInvariant:
-      'Resolve the queued delegation live at apply; revocation prevents process wake and delivery.',
-  },
-  {
-    id: 'sessions.system-wake-on-queue',
-    description:
-      'Wake a parked session after system-attributed input is durably queued: the wake is saved as a session.run machine command.',
-    trigger: 'session.wakeRequested',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason:
-        'Only the hop from the queued row to the saved wake is in memory: once created, the session.run command survives a restart and waits for an offline machine (POD-7680). A wake lost in that hop is retried by a later system action.',
-    },
-    idempotency: { key: 'session id + system job reference', duplicatePolicy: 'coalesce' },
-    ordering: 'After durable enqueue; before the inbox attempts ordered FIFO delivery.',
-    retry:
-      'A wake that ends without a start marks the queued rows as needing attention; they stay pending for an explicit later resume.',
-    failureOwner: 'session inbox delivery',
-    observability: {
-      registry: true,
-      events: ['session.wakeRequested'],
-      metrics: ['message delivery attempts'],
-    },
-    principal: system(),
-    scopeInvariant:
-      'Acts only on the existing session binding and never stamps or impersonates a human.',
-  },
-  {
     id: 'messages.turn-boundary-drain',
     description: 'Drain queued messages when a target session becomes idle.',
     trigger: 'session.stateChanged',

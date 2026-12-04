@@ -24,7 +24,6 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
-import type { InboxPrincipalReference } from './sessions/inbox'
 import type { HarnessErrorKind } from './superagent/harness-error'
 
 const log = createLogger('server:bus')
@@ -72,8 +71,6 @@ export interface EventMap {
   'session.statusChanged': { sessionId: SessionId }
   /** The first device took the session or the last one let it go (POD-7681). */
   'session.heldChanged': { sessionId: SessionId }
-  /** Durable queued input requested a best-effort asynchronous wake. */
-  'session.wakeRequested': { sessionId: SessionId; principal: InboxPrincipalReference }
   /** System derived-field maintenance driven by committed/live session facts. */
   'issue.sessionDerived':
     | {

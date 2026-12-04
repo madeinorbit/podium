@@ -2125,6 +2125,7 @@ export class SessionRegistry {
     // are lazy closures — issues/conversations are assigned below, and are only
     // ever invoked after construction completes.
     const queuedApplyHooks: {
+      wakeUnavailable?: (sessionId: SessionId, reason: string) => Promise<void>
       handingOn?: (
         writer: MessageWriter,
         messageId: string,
@@ -2256,6 +2257,8 @@ export class SessionRegistry {
       bus: this.bus,
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
       authorizeQueuedMessage: (messageId) => queuedMessageApply.authorize(messageId),
+      onWakeUnavailable: async (sessionId, reason) =>
+        await queuedApplyHooks.wakeUnavailable?.(sessionId, reason),
       credentialAccessRefused: async (sessionId, credentialId, refusal) => {
         await credentialStops?.accessWithdrawn(sessionId, credentialId, refusal)
       },
@@ -3475,54 +3478,6 @@ export class SessionRegistry {
       }),
     )
 
-    this.bus.on('session.wakeRequested', async ({ sessionId, principal }) => {
-      if (process.env.PODIUM_REHEARSAL === '1') return
-      const authorization: Promise<import('./modules/sessions/inbox').InboxAuthorizationDecision> =
-        sessionsSvc.authorizeQueuedInputAtApply({
-          sessionId,
-          principal,
-          sourceMessageId: null,
-        })
-      const authorized = await authorization
-      // REFUSING THE WAKE IS CORRECT — revocation is supposed to stop a parked
-      // session being woken by input it may no longer accept, and the queued row
-      // stays pending for an explicit later resume. Doing it SILENTLY was not:
-      // the sender is told its message was queued, the session never comes back,
-      // and nothing anywhere records why. A refused wake looked identical to a
-      // broken one for as long as it took to read this line (POD-1650).
-      // A LOG IS NOT A SIGNAL (POD-1703). The line below records why; it does not
-      // tell the person who sent the message, who is still looking at a bubble
-      // that says pending. `onWakeUnavailable` raises the same needs-attention
-      // the spawn-budget path raises, on every row addressed to this session.
-      if (!authorized.ok) {
-        const reason = authorized.reason ?? 'not authorized'
-        log.warn('wake refused — input stays queued for an explicit resume', { sessionId, reason })
-        await messagesSvc.onWakeUnavailable(sessionId, `refused: ${reason}`)
-        return
-      }
-      // THE WAKE IS SAVED (POD-7680): one `session.run` command, which waits for an offline
-      // machine; its end tells the queued rows when it did not start, and the bind drains them.
-      void issueSessionLifecycle
-        .resurrectSession({ sessionId, origin: 'queued-message' })
-        .then(async (result) => {
-          if (!result.ok) {
-            log.warn('wake-on-queue failed', {
-              sessionId,
-              reason: result.reason,
-            })
-            await messagesSvc.onWakeUnavailable(sessionId, result.reason ?? 'wake failed')
-            return
-          }
-          if (result.requested) return
-          // THE WAKE IS AN ELIGIBILITY EDGE (POD-1703). A session that is already running
-          // comes back without a bind; re-arm the drain, a no-op when the bind path ran.
-          await sessionsSvc.inbox.drain(sessionId)
-        })
-        .catch(async (err) => {
-          log.warn('wake-on-queue failed', { sessionId, err })
-          await messagesSvc.onWakeUnavailable(sessionId, 'wake threw')
-        })
-    })
     // The `session.listChanged` republish tail is GONE (POD-1574). It re-derived
     // every issue's payload whenever the session list moved, gated by a dirty
     // check that no writer ever advanced. Neither `IssueProjection` (POD-797 removed
@@ -3814,6 +3769,8 @@ export class SessionRegistry {
       await messagesSvc.failMessagesToRemovedSessions(scope, sessionIds, opts)
     queuedApplyHooks.handingOn = async (writer, messageId, sessionId) =>
       await messagesSvc.onQueuedInputHandingOn(writer, messageId, sessionId)
+    queuedApplyHooks.wakeUnavailable = async (sessionId, reason) =>
+      await messagesSvc.onWakeUnavailable(sessionId, reason)
     queuedApplyHooks.applied = async (messageId, sessionId) =>
       await messagesSvc.onQueuedInputApplied(messageId, sessionId)
     queuedApplyHooks.provenLate = async (messageId, sessionId) =>

@@ -26,7 +26,14 @@ import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-t
 type CoreTestCluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
 import { daemonReportHistory } from './test-support/machine-reports'
+import {
+  QUEUED_WAKE_ROW,
+  QUEUED_WAKE_SCENARIO,
+  QUEUED_WAKE_SESSION,
+  QUEUED_WAKE_TEXT,
+} from './test-support/queued-wake'
 
 const DATABASE_ID = 'core-test-daemon-db'
 const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
@@ -248,55 +255,139 @@ test('pg: two processes asking for the same revision at once make one run comman
   }
 }, 120_000)
 
+type QueuedWakeState = {
+  queued: { id: string; text: string }[]
+  runs: { id: string; state: string }[]
+}
+
+for (const crash of [false, true]) {
+  test.each([
+    'sqlite',
+    'pg',
+  ] as const)(`%s: queued wake ${crash ? 'survives SIGKILL immediately after its commit' : 'waits for an offline machine'} and types the saved text`, async (engine) => {
+    const cluster = await startCoreTestCluster(engine)
+    try {
+      const holder = cluster.size - 1
+      const daemon = await cluster.enrollDaemon(0)
+      await cluster.effectOnce(0, {
+        op: 'seed',
+        scenario: QUEUED_WAKE_SCENARIO,
+        machineId: daemon.machineId,
+      })
+      if (crash) {
+        // No wait for the command: the child stops synchronously at the
+        // queueing COMMIT, before the wake-up signal or any delivery.
+        expect(
+          await cluster.session(holder, {
+            op: 'queuedWake',
+            action: 'queue',
+            holdAfterCommit: true,
+          }),
+        ).toBe('committed')
+        await cluster.kill(holder)
+        await cluster.start(holder)
+      } else {
+        await cluster.effectOnce(holder, { op: 'trigger', scenario: QUEUED_WAKE_SCENARIO })
+      }
+      const saved = (await cluster.session(holder, {
+        op: 'queuedWake',
+        action: 'state',
+      })) as QueuedWakeState
+      expect(saved.queued).toMatchObject([{ id: QUEUED_WAKE_ROW, text: QUEUED_WAKE_TEXT }])
+      expect(saved.runs).toMatchObject([{ state: 'waiting' }])
+
+      // Only now does the machine connect. It starts the saved command and
+      // proves custody of the exact text through the ordinary send receipt.
+      const reports = daemonReportHistory(DATABASE_ID)
+      const { socket, link } = await connect(cluster, holder, daemon, reports, 0)
+      try {
+        const command = await link.waitFor(isRun(QUEUED_WAKE_SESSION), 30_000)
+        expect(command.id).toBe(saved.runs[0]?.id)
+        expect(command.body).toMatchObject({
+          sessionId: QUEUED_WAKE_SESSION,
+          wish: { origin: 'queued-message' },
+        })
+        link.send({
+          type: 'machineCommandsReceived',
+          databaseId: DATABASE_ID,
+          epoch: 0,
+          mark: command.seq,
+        })
+        const requestId = `material-${randomUUID()}`
+        link.send({
+          type: 'sessionStartMaterialRequest',
+          requestId,
+          commandId: command.id,
+          sessionId: QUEUED_WAKE_SESSION,
+          cwd: CWD,
+        } as DaemonMessage)
+        expect(await link.waitFor(isMaterial(requestId))).toMatchObject({ ok: true })
+        link.send({
+          type: 'bind',
+          sessionId: QUEUED_WAKE_SESSION,
+          cmd: 'claude',
+          cwd: CWD,
+          agentKind: 'claude-code',
+          geometry: { cols: 80, rows: 24 },
+        } as DaemonMessage)
+        const result = await reports.send([
+          {
+            kind: 'machineCommandResult',
+            body: { epoch: 0, id: command.id, state: 'succeeded', result: { cwd: CWD } },
+          },
+        ])
+        expect(result.refused).toEqual([])
+        const input = await link.waitFor(
+          (frame): frame is Extract<ControlMessage, { type: 'runtimeDurableSendRequest' }> =>
+            frame.type === 'runtimeDurableSendRequest' && frame.rowId === QUEUED_WAKE_ROW,
+        )
+        // The fake machine types precisely what it received, once.
+        const typed = [input.text]
+        link.send({
+          type: 'runtimeSendResult',
+          requestId: input.requestId,
+          sessionId: QUEUED_WAKE_SESSION,
+          receipt: {
+            outcome: 'accepted',
+            turnEpoch: 1,
+            deliveredAs: 'when-ready',
+            provenBy: 'protocol-ack',
+            at: new Date().toISOString(),
+          },
+        } as DaemonMessage)
+        expect(typed).toEqual([QUEUED_WAKE_TEXT])
+        expect(link.frames.filter(isRun(QUEUED_WAKE_SESSION))).toHaveLength(1)
+        await until(
+          'the restarted session to run',
+          async () =>
+            (
+              (await cluster.sessionRow(holder, {
+                op: 'read',
+                sessionId: QUEUED_WAKE_SESSION,
+              })) as Row
+            )?.status === 'live',
+        )
+      } finally {
+        socket.terminate()
+      }
+    } finally {
+      await cluster.close()
+    }
+  }, 120_000)
+}
+
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: a message queued for a parked session wakes it after a restart between the queueing and the start', async (engine) => {
-  const cluster = await startCoreTestCluster(engine)
-  try {
-    const holder = cluster.size - 1
-    const daemon = await cluster.enrollDaemon(0)
-    const reports = daemonReportHistory(DATABASE_ID)
-    const sessionId = await seedParked(cluster, daemon)
-    // The session existed before the message: the boot loads it, as a running server holds it.
-    await cluster.kill(holder)
-    await cluster.start(holder)
-
-    // Queued while the machine is offline: the wake is a run command that waits.
-    const sent = await cluster.client(holder).sessions.sendText.mutate({
-      sessionId,
-      text: 'wake up',
-      mutationId: `msg_${randomUUID()}`,
-    } as never)
-    expect(sent).toMatchObject({ ok: true })
-    // The wake is saved as a run command, which waits for the machine.
-    const newest = async () =>
-      (await cluster.session(holder, { op: 'newestRun', sessionId })) as {
-        id: string
-        state: string
-      } | null
-    try {
-      await until('the wake to be saved', async () => (await newest()) !== null)
-    } catch (error) {
-      console.log(
-        "the session's messages when the wake was not saved:",
-        JSON.stringify(await cluster.session(holder, { op: 'messages', sessionId })),
-      )
-      throw error
-    }
-    expect((await newest())?.state).toBe('waiting')
-
-    // The process that took the message dies before the machine connects.
-    await cluster.kill(holder)
-    if (engine === 'sqlite') await cluster.start(holder)
-    const next = engine === 'sqlite' ? holder : 0
-    const { socket, link } = await connect(cluster, next, daemon, reports, 0)
-    const command = await link.waitFor(isRun(sessionId), 30_000)
-    expect(command.body).toMatchObject({ sessionId, wish: { origin: 'queued-message' } })
-    socket.terminate()
-  } finally {
-    await cluster.close()
-  }
+] as const)('%s: the same queued message sent by two processes saves one row and one open run', async (engine) => {
+  await expectEffectOnceAcrossProcesses(engine, QUEUED_WAKE_SCENARIO, async (cluster) => {
+    const saved = (await cluster.session(0, {
+      op: 'queuedWake',
+      action: 'state',
+    })) as QueuedWakeState
+    expect(saved.queued).toMatchObject([{ id: QUEUED_WAKE_ROW }])
+    expect(saved.runs).toHaveLength(1)
+  })
 }, 120_000)
 
 test.each([

@@ -67,6 +67,7 @@ import {
   MAIL_MOVE_SESSION,
   seedMailMove,
 } from './mail-move'
+import { QUEUED_WAKE_ROW, queuedWakeState, queueWake } from './queued-wake'
 import { quotaSample } from './quota-history'
 import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
@@ -310,6 +311,31 @@ process.on('message', (command: CoreTestCommand) => {
   }
   if (command.type === 'session') {
     const run = async (): Promise<unknown> => {
+      if (command.op === 'queuedWake') {
+        if (command.action === 'state') return await queuedWakeState(server.registry)
+        if (command.holdAfterCommit) {
+          const enqueue = store.sync.enqueueMessage.bind(store.sync)
+          store.sync.enqueueMessage = async (row) => {
+            const inserted = await enqueue(row)
+            if (row.id === QUEUED_WAKE_ROW) {
+              // At the base this runs immediately after the insert's commit,
+              // before its in-memory wake event. With the saved-wake port it
+              // follows the OUTER commit, including the session.run command.
+              afterCommit(() => {
+                process.send?.({
+                  type: 'sessionDone',
+                  id: command.id,
+                  value: 'committed',
+                } satisfies CoreTestReply)
+                process.kill(process.pid, 'SIGSTOP')
+              }, 'test-queued-wake-committed')
+            }
+            return inserted
+          }
+        }
+        await queueWake(server.registry)
+        return null
+      }
       if (command.op === 'lockMail') {
         const locks = server.registry.modules.locks
         const input = { repoPath: '/core-test', name: command.name }

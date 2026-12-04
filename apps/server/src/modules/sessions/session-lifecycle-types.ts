@@ -85,6 +85,8 @@ export interface SessionLifecycleDeps {
   bus: EventBus
   /** Lazy source-message re-authorization; resolved on every inbox drain. */
   authorizeQueuedMessage?(messageId: string): Promise<import('./inbox').InboxAuthorizationDecision>
+  /** A queued row's wake was refused or failed; the text stays for an explicit resume. */
+  onWakeUnavailable?(sessionId: SessionId, reason: string): Promise<void>
   /**
    * A bound process's credential was refused when judged again (POD-7591):
    * credential health flags and stops the session when the refusal withdraws

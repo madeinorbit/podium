@@ -359,6 +359,9 @@ export interface InboxQueuePort {
   sessionsWithPending?(): Promise<SessionId[]>
 }
 
+export type InboxEnqueueRow = Parameters<InboxQueuePort['enqueue']>[0]
+export type QueuedWake = 'requested' | 'running' | { refused: string } | { failed: string }
+
 export type InboxAuthorizationDecision = { ok: true } | { ok: false; reason: string }
 
 /** The `failed` causes this server reads (POD-4887): none (a refusal), the
@@ -562,21 +565,15 @@ export interface SessionInboxDeps {
   setSessionDraft?(input: { sessionId: SessionId; text: string }): Promise<void>
   /** Read the current draft so automatic recovery never overwrites a human edit. */
   draftText?(sessionId: SessionId): Promise<string | undefined>
-  /**
-   * REQUEST a wake for a parked target; it does not perform one.
-   *
-   * Deliberately `void`, not an outcome. The wake is dispatched by a reaction
-   * (`session.wakeRequested`) that re-authorizes the queued delegation live and
-   * may legitimately refuse — so nothing here can be told whether the session
-   * came back, and the composition root that DOES know is where the refusal and
-   * the failure are reported. This used to be typed as an outcome, which read
-   * like the caller could act on it while the only implementation returned a
-   * hardcoded `{ ok: true }`: the failure branch below it was dead code that
-   * made the silence look handled (POD-1650).
-   *
-   * The queued row is durable either way, so a refused wake loses no input.
-   */
-  resurrect(sessionId: SessionId, principal: InboxPrincipalReference): void
+  /** Authorize the wake, then save the queued row and its session.run command in
+   * one transaction. Repeating an existing row asks for the same open run. A
+   * refused or failed wake keeps the row; a throw rolls both writes back. */
+  enqueueWithWake(
+    row: InboxEnqueueRow,
+    principal: InboxPrincipalReference,
+  ): Promise<{ inserted: boolean; wake: QueuedWake }>
+  /** Report a refused or failed wake after queueing has committed. */
+  onWakeUnavailable(sessionId: SessionId, reason: string): Promise<void>
   /**
    * Live take-control / hold-control gate (POD-1081). When omitted, controller
    * identity is still stamped but policy is open — unit fixtures without a
@@ -774,7 +771,7 @@ export class SessionInbox {
    * durably queued forever even though the caller had been told it was accepted.
    *
    * The lifecycle calls this after applying a real exit. Reuse the oldest row's
-   * principal so the existing wake reaction re-authorizes the same delegation at
+   * principal so the saved wake request re-authorizes the same delegation at
    * apply time.
    *
    * THIS IS THE EXACT GROK ACP REPAIR, not a general crashed-agent policy. Only
@@ -808,7 +805,8 @@ export class SessionInbox {
     const head = (await queuedRows)[0]
     if (!head) return false
     this.invalidateDrain(sessionId)
-    this.deps.resurrect(sessionId, head.principal)
+    const { wake } = await this.deps.enqueueWithWake({ ...head, sessionId }, head.principal)
+    await this.afterQueuedWake(sessionId, wake)
     return true
   }
 
@@ -1323,12 +1321,21 @@ export class SessionInbox {
     // case the earlier pass gave up, but never stack a duplicate behind it.
     // `retract` finds the row by the same key, so a second row would also
     // survive a retract that was meant to withdraw the message entirely.
-    if (
-      input.sourceMessageId &&
-      (await this.hasQueuedMessage(input.sessionId, input.sourceMessageId))
-    ) {
-      if (parked) this.deps.resurrect(input.sessionId, principal)
-      await this.drain(input.sessionId)
+    const queued = input.sourceMessageId
+      ? (await this.deps.queue.list(input.sessionId)).find(
+          (row) => row.sourceMessageId === input.sourceMessageId,
+        )
+      : undefined
+    if (queued) {
+      if (parked) {
+        const { wake } = await this.deps.enqueueWithWake(
+          { ...queued, sessionId: input.sessionId },
+          principal,
+        )
+        await this.afterQueuedWake(input.sessionId, wake)
+      } else {
+        await this.drain(input.sessionId)
+      }
       return { ok: true, queued: true }
     }
     // Persist admission before a row can be drained or reported as queued.
@@ -1350,7 +1357,7 @@ export class SessionInbox {
     // insert does nothing for an id already queued, which is what makes a second
     // push of the same message the row already here — atomically, not by the
     // look-then-insert above, which only spares the admission work.
-    const insertion: Promise<boolean> = this.deps.queue.enqueue({
+    const row: InboxEnqueueRow = {
       id: input.sourceMessageId ?? input.mutationId ?? randomUUID(),
       sessionId: input.sessionId,
       text: input.text,
@@ -1360,17 +1367,30 @@ export class SessionInbox {
       sourceMessageId: input.sourceMessageId ?? null,
       delivery: input.delivery ?? queuedDeliveryFor(input.inputOrigin ?? 'controller'),
       ...(input.attachments?.length ? { attachments: input.attachments } : {}),
-    })
-    const inserted = await insertion
+    }
+    const { inserted, wake } = parked
+      ? await this.deps.enqueueWithWake(row, principal)
+      : { inserted: await this.deps.queue.enqueue(row), wake: undefined }
     if (inserted) {
       const persistence: Promise<void> = this.deps.persist(input.writer, session)
       await persistence
       this.deps.broadcast()
     }
-    // Ask for the wake; the reaction decides and reports. See the port's note.
-    if (parked) this.deps.resurrect(input.sessionId, principal)
-    await this.drain(input.sessionId)
+    if (wake !== undefined) await this.afterQueuedWake(input.sessionId, wake)
+    else await this.drain(input.sessionId)
     return { ok: true, queued: true }
+  }
+
+  private async afterQueuedWake(sessionId: SessionId, wake: QueuedWake): Promise<void> {
+    if (wake === 'requested') return // The machine's bind drains the saved row.
+    if (wake === 'running') {
+      await this.drain(sessionId)
+      return
+    }
+    await this.deps.onWakeUnavailable(
+      sessionId,
+      'refused' in wake ? `refused: ${wake.refused}` : wake.failed,
+    )
   }
 
   /** Current FIFO position for a message-ledger row already handed to the
@@ -1397,7 +1417,10 @@ export class SessionInbox {
       return
     const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)
     const head = (await queuedRows)[0]
-    if (head) this.deps.resurrect(sessionId, head.principal)
+    if (head) {
+      const { wake } = await this.deps.enqueueWithWake({ ...head, sessionId }, head.principal)
+      await this.afterQueuedWake(sessionId, wake)
+    }
   }
 
   async hasQueuedMessage(sessionId: SessionId, sourceMessageId: string): Promise<boolean> {

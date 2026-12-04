@@ -4939,8 +4939,11 @@ describe('hibernation', () => {
     // revoked delegation leaves behind. The gate refuses it, so no spawn may go
     // out; the refusal must still be visible.
     const ghost = 'usr_ghost'
-    reg.bus.emit('session.wakeRequested', {
+    const before = await reg.modules.sessions.sessionRun.newestRun(sessionId)
+    await reg.modules.sessions.queueText({
+      writer: reg.modules.sessions.serverWriter,
       sessionId,
+      text: 'waiting for an explicit resume',
       principal: {
         kind: 'user',
         principalRef: ghost,
@@ -4949,6 +4952,8 @@ describe('hibernation', () => {
     })
 
     expect(daemon.some((m) => m.type === 'spawn')).toBe(false)
+    expect((await reg.modules.sessions.sessionRun.newestRun(sessionId))?.id).toBe(before?.id)
+    expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
     await expect.poll(() => logs.text()).toContain('wake refused')
     logs.restore()
   })
