@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "1f810e68-79e1-4928-843b-874611d38af6",
+  "id": "d7dbfa17-fcdc-4e46-8751-a3178f21a821",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -579,6 +579,12 @@
     {
       "isRlsEnabled": false,
       "name": "session_parking_facts",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "session_tool_tokens",
       "entityType": "tables",
       "schema": "public"
     },
@@ -13010,6 +13016,71 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "name": "session_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_tool_tokens"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "salt",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_tool_tokens"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "token_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_tool_tokens"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_tool_tokens"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_tool_tokens"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
       "name": "user_id",
       "entityType": "columns",
       "schema": "public",
@@ -24302,6 +24373,34 @@
           "opclass": null
         },
         {
+          "value": "token_hash",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_session_tool_tokens_hash",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "session_tool_tokens"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
           "value": "session_id",
           "isExpression": false,
           "asc": true,
@@ -28883,6 +28982,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "session_parking_facts"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "session_id"
+      ],
+      "nameExplicit": true,
+      "name": "session_tool_tokens_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "session_tool_tokens"
     },
     {
       "columns": [

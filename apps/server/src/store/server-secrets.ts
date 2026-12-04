@@ -65,6 +65,9 @@ import { inWorkspace, param, prepared, preparedGlobal, WORKSPACE } from './execu
 /** Internal key of the sign-in signing secret; not a settings secret. */
 export const IDENTITY_SIGNING_SECRET_KEY = 'identity.signingSecret'
 
+/** Internal key of the session tool token key (POD-7776); not a settings secret. */
+export const SESSION_TOOL_TOKEN_SECRET_KEY = 'sessionTools.tokenKey'
+
 /** Internal key of the self-hosted live grant key ring (POD-7311); not a settings secret. */
 export const LIVE_GRANT_KEYS_SECRET_KEY = 'liveGrants.signingKeys'
 
@@ -290,6 +293,27 @@ export class ServerSecretsRepository {
       })
       const minted = await secretValue(this.db).get({ key: FINGERPRINT_SECRET_KEY })
       if (!minted) throw new Error('secret fingerprint key is missing from the database')
+      return Buffer.from(minted.value, 'hex')
+    })
+  }
+
+  /**
+   * The workspace's key of session tool tokens (POD-7776): the clear text of a session's token
+   * is a keyed hash of its id and stored salt under this key, so the database holds only the
+   * token's hash and a start can derive the clear text again. Never included in settings
+   * presence; minted on first use, once: a concurrent first use keeps the row the other wrote.
+   */
+  async sessionToolTokenKey(): Promise<Buffer> {
+    const row = await secretValue(this.db).get({ key: SESSION_TOOL_TOKEN_SECRET_KEY })
+    if (row) return Buffer.from(row.value, 'hex')
+    return await this.createOrJoinTransaction(async () => {
+      await insertSecretIfAbsent(this.db).run({
+        key: SESSION_TOOL_TOKEN_SECRET_KEY,
+        value: randomBytes(32).toString('hex'),
+        updatedAt: new Date().toISOString(),
+      })
+      const minted = await secretValue(this.db).get({ key: SESSION_TOOL_TOKEN_SECRET_KEY })
+      if (!minted) throw new Error('session tool token key is missing from the database')
       return Buffer.from(minted.value, 'hex')
     })
   }

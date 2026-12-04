@@ -4467,6 +4467,31 @@ export const sessionParkingFacts = sqliteTable(
 )
 
 /**
+ * THE TOOL TOKEN OF ONE SESSION (POD-7776): the opaque secret a session's agent sends to the
+ * server's `/mcp` route so the server knows the calling session. Server-only, never synced. The
+ * clear text is never stored: it is a keyed hash of the session id and `salt` under the
+ * workspace's `sessionTools.tokenKey` secret, derived again for every start; `token_hash` is
+ * its SHA-256, which the route looks up. Made when a tool mount provider first asks for it; the
+ * row goes when the session row is purged.
+ */
+export const sessionToolTokens = sqliteTable(
+  'session_tool_tokens',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    /** Random per-session salt, base64url. */
+    salt: text().notNull(),
+    /** SHA-256 of the token's clear text, hex. */
+    tokenHash: text('token_hash').notNull(),
+    createdAt: integer('created_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_tool_tokens_pk' }),
+    uniqueIndex('idx_session_tool_tokens_hash').on(table.workspaceId, table.tokenHash),
+  ],
+)
+
+/**
  * WHAT THE SERVER SAVED OF ONE MACHINE'S REPORTS (POD-7725): the report epoch the server gave
  * out and only raises, the id of the daemon database whose history this is, and "saved through":
  * every report of this epoch numbered at or below it is saved (applied, refused or parked). The

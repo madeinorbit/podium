@@ -61,6 +61,8 @@ const CREATED_AFTER_M1 = new Set([
   'git_watch_lists',
   'git_ref_tips',
   'session_parking_facts',
+  // Created already keyed by workspace: each session's tool token (POD-7776).
+  'session_tool_tokens',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

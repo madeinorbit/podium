@@ -70,6 +70,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   session_parking_facts: bounded(
     'One row per starting or running session; it goes when the session is parked or ends (POD-7681).',
   ),
+  session_tool_tokens: bounded(
+    'At most one row per session; it goes when the session row is purged (POD-7776).',
+  ),
   machine_report_heads: bounded('One row per machine that ever stated its report history.'),
   machine_reports_parked: bounded(
     'Reports whose apply failed, until reapplyParkedReports applies them; bounded by the failures of known report kinds.',

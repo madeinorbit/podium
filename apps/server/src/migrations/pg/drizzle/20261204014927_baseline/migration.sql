@@ -1336,6 +1336,15 @@ CREATE TABLE "session_parking_facts" (
 	CONSTRAINT "session_parking_facts_pk" PRIMARY KEY("workspace_id","session_id")
 );
 --> statement-breakpoint
+CREATE TABLE "session_tool_tokens" (
+	"session_id" text COLLATE "C",
+	"salt" text COLLATE "C" NOT NULL,
+	"token_hash" text COLLATE "C" NOT NULL,
+	"created_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "session_tool_tokens_pk" PRIMARY KEY("workspace_id","session_id")
+);
+--> statement-breakpoint
 CREATE TABLE "session_user_state" (
 	"user_id" text COLLATE "C",
 	"session_id" text COLLATE "C",
@@ -2241,6 +2250,7 @@ CREATE INDEX "idx_quota_windows_series" ON "quota_windows" ("workspace_id","acco
 CREATE INDEX "idx_quota_windows_owner" ON "quota_windows" ("workspace_id","owner_user_id","account_key","window_key","resets_at_ms");--> statement-breakpoint
 CREATE INDEX "idx_quota_windows_resets" ON "quota_windows" ("workspace_id","resets_at_ms");--> statement-breakpoint
 CREATE INDEX "idx_session_parking_facts_machine" ON "session_parking_facts" ("workspace_id","machine_id","session_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "idx_session_tool_tokens_hash" ON "session_tool_tokens" ("workspace_id","token_hash");--> statement-breakpoint
 CREATE INDEX "idx_session_user_state_session" ON "session_user_state" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_sessions_pending_activity" ON "sessions" ("workspace_id","last_active_publish_after","id") WHERE "published_last_active_at" < "last_active_at" AND "deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_sessions_deleted_by_issue" ON "sessions" ("workspace_id","deleted_by_issue_id");--> statement-breakpoint

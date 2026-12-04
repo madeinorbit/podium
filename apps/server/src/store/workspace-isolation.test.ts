@@ -1190,6 +1190,11 @@ const machineReportsGroup: Group = {
       { sessionId: S1, machineId: MACHINE, revision: n, value: `{"tag":"${tag}"}` },
       n,
     )
+    // The same session id in both workspaces, each with its own salt and hash (POD-7776).
+    await store.sessionToolTokens.insertIfAbsent(
+      { sessionId: S1, salt: `${tag}-salt`, tokenHash: 'same-hash' },
+      n,
+    )
   },
   exercises: {
     machineReports: {
@@ -1217,6 +1222,18 @@ const machineReportsGroup: Group = {
           9,
         )
         await store.parkingFacts.delete(S1)
+      },
+    },
+    sessionToolTokens: {
+      read: async ({ store }) => ({
+        one: await store.sessionToolTokens.get(S1),
+        byHash: await store.sessionToolTokens.sessionOf('same-hash'),
+      }),
+      write: async ({ store, tag }) => {
+        await store.sessionToolTokens.insertIfAbsent(
+          { sessionId: asSessionId('s-other'), salt: `${tag}-salt-2`, tokenHash: `${tag}-hash-2` },
+          9,
+        )
       },
     },
     gitWatch: {

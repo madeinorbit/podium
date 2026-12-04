@@ -1158,6 +1158,19 @@ const deleteCheckpointsOfSession = prepared((db, t) =>
   ).prepare(),
 )
 
+/** The session's tool token (POD-7776): server-only, not a synced source, so no capture. */
+const deleteToolTokenOf = prepared((db, t) =>
+  db
+    .delete(t.sessionToolTokens)
+    .where(
+      inWorkspace(
+        t.sessionToolTokens,
+        eq(t.sessionToolTokens.sessionId, param(t.sessionToolTokens.sessionId, 'id')),
+      ),
+    )
+    .prepare(),
+)
+
 const deleteSessionRow = prepared((db, t) =>
   captureWrite(
     db
@@ -2416,6 +2429,7 @@ export class SessionsRepository {
       await deleteSnoozesOf(this.db).run({ id })
       await deleteUserStateOf(this.db).run({ id })
       await deleteOfferOf(this.db).run({ id })
+      await deleteToolTokenOf(this.db).run({ id })
       await this.scrubTabOrders(id)
     })
   }

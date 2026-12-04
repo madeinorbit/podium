@@ -1072,6 +1072,23 @@ export const sessionParkingFacts = pgTable(
   ],
 )
 
+export const sessionToolTokens = pgTable(
+  'session_tool_tokens',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionToolTokens'>['sessionId']>(),
+    salt: textC('salt').notNull().$type<SqliteRow<'sessionToolTokens'>['salt']>(),
+    tokenHash: textC('token_hash').notNull().$type<SqliteRow<'sessionToolTokens'>['tokenHash']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'sessionToolTokens'>['createdAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionToolTokens'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_tool_tokens_pk', columns: [table.workspaceId, table.sessionId] }),
+    uniqueIndex('idx_session_tool_tokens_hash').on(table.workspaceId, table.tokenHash),
+  ],
+)
+
 export const machineReportHeads = pgTable(
   'machine_report_heads',
   {

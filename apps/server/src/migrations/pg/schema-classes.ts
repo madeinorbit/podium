@@ -154,6 +154,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   git_ref_tips: {
     text: 'machine_id repo_path ref tip workspace_id',
   },
+  session_tool_tokens: {
+    text: 'session_id salt token_hash workspace_id',
+  },
   session_parking_facts: {
     text: 'session_id machine_id value workspace_id',
   },

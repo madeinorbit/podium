@@ -157,6 +157,7 @@ import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
 import { ServerSecretsRepository, VAULT_SEALED_SECRET_KEYS } from './store/server-secrets'
+import { SessionToolTokensRepository } from './store/session-tool-tokens'
 import { SessionsRepository } from './store/sessions'
 import { SettingsRepository } from './store/settings'
 import { SettingsAuditRepository } from './store/settings-audit'
@@ -1358,6 +1359,8 @@ export class SessionStore {
   readonly gitWatch: GitWatchRepository
   /** The parking facts of each running session, the daemons' `hibernation-session` settings (POD-7681). */
   readonly parkingFacts: ParkingFactsRepository
+  /** Each session's tool token, its salt and hash only (POD-7776). */
+  readonly sessionToolTokens: SessionToolTokensRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1508,6 +1511,7 @@ export class SessionStore {
     this.machineReports = new MachineReportsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)
     this.parkingFacts = new ParkingFactsRepository(this.queries)
+    this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)

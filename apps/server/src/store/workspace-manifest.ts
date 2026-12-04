@@ -191,6 +191,10 @@ export const TABLE_MANIFEST = {
     'natural',
     "the parking facts of one running session of the workspace (POD-7681), the value of its hibernation-session setting, keyed by the session's id",
   ),
+  session_tool_tokens: workspace(
+    'natural',
+    "the tool token of one session of the workspace (POD-7776), its salt and hash only, keyed by the session's id",
+  ),
   machine_report_heads: workspace(
     'machine',
     "one machine's report epoch and saved-through number (POD-7725), keyed by the machine id of this workspace",
@@ -717,6 +721,8 @@ export const WORKSPACE_SECRET_KEYS: readonly KeyPattern[] = [
   { key: 'notifications.telegramBotToken' },
   // The MAC key of secret fingerprints (fingerprint-key-import.ts).
   { key: 'settings.fingerprintKey' },
+  // The key of session tool tokens (POD-7776).
+  { key: 'sessionTools.tokenKey' },
   // A member's native login snapshot while it moves to a machine.
   { prefix: 'native-login-transfer:' },
 ]
