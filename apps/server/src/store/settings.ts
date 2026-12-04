@@ -51,6 +51,8 @@ import {
 } from '@podium/runtime/config'
 import { TIER_DEFAULTS } from '@podium/telemetry'
 import { eq, sql } from 'drizzle-orm'
+import type { workspaceMeta } from '../migrations/schema'
+import { CommittedRows } from './committed-rows'
 import { applyAfterCommit, spanOpen } from './executor'
 import { operationLoader } from './executor/operation-loader'
 import type {
@@ -115,7 +117,8 @@ const upsertWorkspaceValue = prepared((db, t) =>
       .onConflictDoUpdate({
         target: [t.workspaceMeta.workspaceId, t.workspaceMeta.key],
         set: { value: sql.placeholder('value') },
-      }),
+      })
+      .returning(),
   ).prepare(),
 )
 
@@ -149,6 +152,7 @@ export type InstancePreferencesFeedCapture = (
 
 export class SettingsRepository {
   private committed = normalizeSettings(undefined)
+  readonly committedRows: CommittedRows<typeof workspaceMeta.$inferSelect>
   private instanceFeedCapture: InstancePreferencesFeedCapture | undefined
 
   /** Install the instance preferences feed capture, run inside every blob write. */
@@ -282,6 +286,10 @@ export class SettingsRepository {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
     this.userPreferences = new UserPreferencesRepository(queries, () => this.settingsWritten())
+    this.committedRows = new CommittedRows(queries.createOrJoinTransaction, 'workspace_meta')
+    this.committedRows.subscribe(({ rows }) => {
+      if (rows.some((row) => row.key === 'settings')) this.instanceSettingsOfOperation.invalidate()
+    })
   }
 
   /**
@@ -375,6 +383,16 @@ export class SettingsRepository {
   }
 
   async getSettings(): Promise<PodiumSettings> {
+    return (await this.instanceSettingsOfOperation.load('settings'))!
+  }
+
+  /** One live blob per operation; writes and their commits invalidate the memo. */
+  private readonly instanceSettingsOfOperation = operationLoader<'settings', PodiumSettings>(
+    async () => new Map([['settings', await this.readSettings()]]),
+    { copy: (settings) => structuredClone(settings), perOperation: true, maxBatchSize: 1 },
+  )
+
+  private async readSettings(): Promise<PodiumSettings> {
     const row = await workspaceValue(this.db).get({ key: 'settings' })
     if (!row) return normalizeSettings(undefined)
     try {
@@ -433,7 +451,10 @@ export class SettingsRepository {
    * exactly (checklist item 1, as amended: every column is named).
    */
   private async writeMeta(key: string, value: string): Promise<void> {
-    await upsertWorkspaceValue(this.db).run({ key, value })
+    await this.committedRows.write(
+      async () => await upsertWorkspaceValue(this.db).all({ key, value }),
+      'upsert',
+    )
   }
 
   // -------------------------------------------------------------------------
@@ -483,6 +504,7 @@ export class SettingsRepository {
 
   /** A settings blob or preference write: invalidated after it and, inside a span, after its commit. */
   private settingsWritten(): void {
+    this.instanceSettingsOfOperation.invalidate()
     this.settingsOfOperation.invalidate()
     if (spanOpen())
       applyAfterCommit(() => this.settingsOfOperation.invalidate(), 'settings:resolved-for')

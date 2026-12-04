@@ -579,6 +579,58 @@ describe('UsersRepository.get for a whole operation', () => {
   })
 })
 
+describe('SettingsRepository.getSettings for a whole operation', () => {
+  it('reuses the blob across phases, copies values, and never reuses it across operations', async () => {
+    await withStore(async (store) => {
+      const read = () => store.settings.getSettings()
+      const asks = async () => {
+        const first = await read()
+        const enabled = first.steward.enabled
+        first.steward.enabled = !enabled
+        expect((await read()).steward.enabled).toBe(enabled)
+        await store.transact(async () => {
+          expect((await read()).steward.enabled).toBe(enabled)
+        })
+      }
+      expect((await countStatements(store, () => withOperation(asks))).statements).toBe(1)
+      expect((await countStatements(store, () => withOperation(asks))).statements).toBe(1)
+      expect(
+        (
+          await countStatements(store, async () => {
+            await read()
+            await read()
+          })
+        ).statements,
+      ).toBe(2)
+    })
+  })
+
+  it('sees its writes and commits, and forgets a rolled-back savepoint value', async () => {
+    await withStore(async (store) => {
+      await withOperation(async () => {
+        const initial = await store.settings.getSettings()
+        const next = structuredClone(initial)
+        next.steward.enabled = !initial.steward.enabled
+        await store.transact(async () => {
+          await store.settings.setSettings(next)
+          expect((await store.settings.getSettings()).steward.enabled).toBe(next.steward.enabled)
+          await expect(
+            store.transact(async () => {
+              await store.settings.setSettings(initial)
+              expect((await store.settings.getSettings()).steward.enabled).toBe(
+                initial.steward.enabled,
+              )
+              throw new Error('rollback settings')
+            }),
+          ).rejects.toThrow('rollback settings')
+          expect((await store.settings.getSettings()).steward.enabled).toBe(next.steward.enabled)
+        })
+        expect((await store.settings.getSettings()).steward.enabled).toBe(next.steward.enabled)
+      })
+    })
+  })
+})
+
 describe('SettingsRepository.getSettingsFor for a whole operation', () => {
   const at = '2026-10-17T00:00:00.000Z'
 

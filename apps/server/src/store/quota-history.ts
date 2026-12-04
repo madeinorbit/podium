@@ -480,10 +480,8 @@ export class QuotaHistoryRepository {
   /**
    * Drop windows that reset before `cutoffMs`.
    *
-   * Pruned inline by the writer rather than by a background job: a new job kind
-   * would force a `MAINTENANCE_PROTOCOL_VERSION` bump, because an older server
-   * fails to parse a `MaintenanceCommand` naming a kind it does not know. A
-   * single indexed DELETE on a table of this size does not warrant that.
+   * Pruned inline by the writer. A single indexed DELETE on this small table
+   * needs no separately scheduled background job.
    */
   async prune(cutoffMs: number): Promise<number> {
     const res = await pruneWindows(this.db).run({ cutoffMs })

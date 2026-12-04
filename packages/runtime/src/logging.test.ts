@@ -65,23 +65,23 @@ describe('configureProcessLogging', () => {
   })
 
   it('names the file after the role, so podium logs can find it per component', () => {
-    for (const role of ['server', 'daemon', 'janitor']) {
+    for (const role of ['server', 'daemon', 'worker']) {
       configureProcessLogging({ role, mode: 'detached', dir, env: env() })
       createLogger(`${role}:test`).info('up')
     }
     expect(readRecords(logFilePath('server', dir))[0]).toMatchObject({ role: 'server', msg: 'up' })
     expect(readRecords(logFilePath('daemon', dir))[0]).toMatchObject({ role: 'daemon' })
-    expect(readRecords(logFilePath('janitor', dir))[0]).toMatchObject({ role: 'janitor' })
+    expect(readRecords(logFilePath('worker', dir))[0]).toMatchObject({ role: 'worker' })
   })
 
   it('replaces the previous sink rather than stacking on it', () => {
     // The CLI configures as `cli` before it knows what it was asked to do, then
-    // a `podium janitor` re-configures. Two live sinks would double every record.
+    // a background worker re-configures. Two live sinks would double every record.
     configureProcessLogging({ role: 'cli', mode: 'detached', dir, env: env() })
-    configureProcessLogging({ role: 'janitor', mode: 'detached', dir, env: env() })
-    createLogger('janitor:test').info('once')
+    configureProcessLogging({ role: 'worker', mode: 'detached', dir, env: env() })
+    createLogger('worker:test').info('once')
     expect(getSinks()).toHaveLength(1)
-    expect(readRecords(logFilePath('janitor', dir))).toHaveLength(1)
+    expect(readRecords(logFilePath('worker', dir))).toHaveLength(1)
     expect(existsSync(logFilePath('cli', dir))).toBe(false)
   })
 
@@ -129,7 +129,7 @@ describe('configureProcessLogging', () => {
     it.each([
       'server',
       'daemon',
-      'janitor',
+      'worker',
       'cli',
     ])('stamps %s with a version that distinguishes builds, not the constant dev', (role) => {
       configureProcessLogging({ role, mode: 'detached', dir, env: env() })

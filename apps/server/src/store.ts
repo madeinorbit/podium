@@ -1559,7 +1559,8 @@ export class SessionStore {
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {
-      await scheduleHousekeeping(this.database, this.workspaceId, 'steward-poll')
+      if ((await this.settings.getSettings()).steward.enabled)
+        await scheduleHousekeeping(this.database, this.workspaceId, 'steward-poll')
     })
     this.automations = new AutomationsRepository(this.queries)
     this.effects = new EffectsRepository(this.queries, (ids) =>

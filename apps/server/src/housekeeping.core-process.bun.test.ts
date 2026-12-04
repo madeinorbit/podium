@@ -142,7 +142,12 @@ test('hosted worker expires a message with no worker call to the serving process
     }
     expect(version.components).not.toHaveProperty('janitor')
     expect(
-      (await fetch(`${cluster.route(0).httpUrl}/maintenance/handshake`, { method: 'POST' })).status,
+      (
+        await fetch(`${cluster.route(0).httpUrl}/maintenance/handshake`, {
+          method: 'POST',
+          headers: cluster.route(0).clientHeaders,
+        })
+      ).status,
     ).toBe(404)
   } finally {
     await cluster.close()

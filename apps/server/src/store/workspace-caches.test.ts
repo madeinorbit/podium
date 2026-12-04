@@ -267,6 +267,21 @@ describe('the cache table of design 2.8, each row with the same key in both work
     }
   })
 
+  it('instance settings operation memos keep identical keys isolated by workspace', async () => {
+    for (const tag of TAGS)
+      await stores[tag].settings.setSettings(
+        normalizeSettings({ steward: { enabled: tag === 'a' } }),
+      )
+    await withOperation(async () => {
+      for (let n = 0; n < 2; n++)
+        for (const tag of TAGS)
+          expect((await stores[tag].settings.getSettings()).steward.enabled).toBe(tag === 'a')
+      await stores.a.settings.setSettings(normalizeSettings({ steward: { enabled: false } }))
+      expect((await stores.a.settings.getSettings()).steward.enabled).toBe(false)
+      expect((await stores.b.settings.getSettings()).steward.enabled).toBe(false)
+    })
+  })
+
   it('operation loaders and memos are the repository’s: one operation reading both workspaces gets each its own', async () => {
     for (const tag of TAGS) {
       await stores[tag].sessions.upsertSession(scope, session(tag))

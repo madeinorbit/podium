@@ -878,8 +878,8 @@ install_podium() {
 }
 packaged_components_healthy() {
   container_http_probe "$1" GET http://127.0.0.1:18787/version || return 1
-  jq -e '.components.janitor.state=="running" and
-    (.components.janitor.progressVersion|type=="number") and
+  jq -e '.components.backgroundWorker.state=="running" and
+    (.components.backgroundWorker.pid|type=="number") and
     .components.daemon.state=="connected"' >/dev/null <<<"$HTTP_BODY"
 }
 
@@ -919,7 +919,7 @@ fresh_install() {
   container_exec "$container" "$command" >/dev/null
   wait_for 60 "single packaged parent" container_exec "$container" \
     systemctl --user is-active --quiet "$unit"
-  wait_for 60 "packaged daemon and janitor worker" packaged_components_healthy "$container"
+  wait_for 60 "packaged daemon and background worker" packaged_components_healthy "$container"
   wait_for 60 "one all-in-one update participant" \
     all_in_one_participant_ready "$container" "$BOOTSTRAP_VERSION"
   main_pid="$(container_exec "$container" systemctl --user show "$unit" -p MainPID --value)"
@@ -2722,7 +2722,7 @@ main() {
   start_container "$FLEET_B" fleet-b -v "$WORK/bootstrap:/bootstrap:ro"
 
   fresh_install "$FLEET_A" >"$WORK/logs/fresh-install.log" 2>&1
-  pass fresh-install "install.sh claimed identity and dev channel, then yielded one parent, server+daemon children, a running in-server janitor, and no janitor process/unit"
+  pass fresh-install "install.sh claimed identity and dev channel, then yielded one parent, server+daemon children, and a supervised background worker child"
 
   CURRENT_SCENARIO=diagnostic-version
   diagnostic_version

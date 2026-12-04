@@ -35,7 +35,7 @@ server_version_is() {
   http_probe GET "http://127.0.0.1:$SERVER_PORT/version" || return 1
   jq -e --arg version "$1" '.appVersion==$version and
       .components.daemon.state=="connected" and
-      .components.janitor.state=="running"' >/dev/null <<<"$HTTP_BODY"
+      .components.backgroundWorker.state=="running"' >/dev/null <<<"$HTTP_BODY"
 }
 
 server_target_is() {
@@ -340,7 +340,7 @@ run_server_lane() {
     jq -r '.[0].NetworkSettings.Ports["18787/tcp"][0].HostPort')"
   fresh_install "$SERVER_CONSUMER" >"$WORK/logs/server-install.log" 2>&1
   server_packaged_tree
-  pass server-install "a fresh packaged all-in-one install owns the server, database, local daemon, and janitor worker with no checkout in its process tree"
+  pass server-install "a fresh packaged all-in-one install owns the server, database, local daemon, and background worker with no checkout in its process tree"
 
   CURRENT_SCENARIO=environment
   prepare_server_release

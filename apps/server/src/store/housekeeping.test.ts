@@ -142,7 +142,7 @@ it('commits connect scans with enrollment and reconnect, including when no devic
     id: asMachineId('hook-machine'),
     name: 'Machine',
     hostname: 'machine',
-    tokenHash: '',
+    tokenHash: 'a'.repeat(64),
     ownerUserId: null,
     podiumManaged: false,
     assignment: { server: false, agentExecution: true },

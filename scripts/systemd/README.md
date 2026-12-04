@@ -14,7 +14,7 @@ systemctl --user status podium | grep -iE 'active|watchdog'
 
 Topology: **one** user unit, `podium.service`. It runs the thin parent
 (`podium parent --takeover`), which spawns the server and daemon as OS
-children and hosts the janitor as a server worker. Type=notify + WatchdogSec
+children. The server supervises its background worker child. Type=notify + WatchdogSec
 covers a wedged parent; Restart=always is the crash-and-boot net. Interactive
 CPU/IO tiers stay on this unit; batch work still runs in transient scopes.
 

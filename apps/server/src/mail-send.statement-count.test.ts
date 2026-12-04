@@ -211,7 +211,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   it(
     'expiry scheduling adds one statement per send at 5 and 200 rows',
     async () => {
-      const measure = async (enabled: boolean) =>
+      const measure = async (enabled: boolean, steward = false) =>
         await measureAtSizes(
           pin(
             'mail expiry producer cost',
@@ -228,7 +228,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
                 for (const [row] of spy.mock.calls)
                   producers[row.kind] = (producers[row.kind] ?? 0) + 1
                 console.info(
-                  `HOUSEKEEPING-PRODUCERS ${JSON.stringify({ size: f.others.length, expiry: enabled, producers })}`,
+                  `HOUSEKEEPING-PRODUCERS ${JSON.stringify({ size: f.others.length, expiry: enabled, steward, producers })}`,
                 )
                 return result
               } finally {
@@ -238,6 +238,11 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
             async (size) => {
               const f = await fixture(size, false)
               if (!enabled) f.store.messages.setExpiryScheduled(async () => {})
+              if (steward) {
+                const settings = await f.store.settings.getSettings()
+                settings.steward.enabled = true
+                await f.store.settings.setSettings(settings)
+              }
               return f
             },
           ),
@@ -260,8 +265,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       )
       expect(withExpiry.small.statements).toBeLessThanOrEqual(base + 2)
       expect(withExpiry.large.statements).toBeLessThanOrEqual(base + 2)
+      const withSteward = await measure(true, true)
+      expect(withSteward.small.statements).toBe(withSteward.large.statements)
+      console.info(
+        `HOUSEKEEPING-STEWARD-COST ${JSON.stringify({ total: [withSteward.small.statements, withSteward.large.statements] })}`,
+      )
     },
-    fixtureTimeout * 2,
+    fixtureTimeout * 3,
   )
   // POD-7843: a send's saved session changes re-check held issue mail through the
   // independent local refresh. These operation pins stop that refresh; the held-mail
