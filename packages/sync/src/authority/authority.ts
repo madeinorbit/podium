@@ -111,7 +111,6 @@ import type {
   AuthorityPort,
   CaptureDetail,
   ChangeSubscriber,
-  CommittedListener,
   CommittedPage,
   PostCommitFollowUpPort,
   ProvenancePort,
@@ -282,8 +281,6 @@ function stampProvenance(
 
 export class Authority implements AuthorityPort {
   private readonly subscribers = new Set<ScopedSubscription>()
-  /** POD-7288 — the log tails' fast path: this process's committed batches. */
-  private readonly committedListeners = new Set<CommittedListener>()
 
   constructor(private readonly deps: AuthorityDeps) {}
 
@@ -485,14 +482,6 @@ export class Authority implements AuthorityPort {
     }
   }
 
-  /** See {@link AuthorityPort.onCommitted}. */
-  onCommitted(listener: CommittedListener): () => void {
-    this.committedListeners.add(listener)
-    return () => {
-      this.committedListeners.delete(listener)
-    }
-  }
-
   /**
    * See {@link AuthorityPort.committedAfter}. One statement: the range read
    * with no upper bound but the page. No floor read: the rows a statement
@@ -519,10 +508,9 @@ export class Authority implements AuthorityPort {
     principals: readonly Principal[],
     changes: readonly SequencedChange[],
     throughSeq: number,
-    prepared?: PreparedBatch,
   ): Promise<readonly ScopedDelivery[]> {
     if (principals.length === 0) return []
-    const batch = prepared ?? (await prepareBatch(this.scopingDeps(), changes))
+    const batch = await prepareBatch(this.scopingDeps(), changes)
     const deliveries: ScopedDelivery[] = []
     for (const principal of principals) {
       deliveries.push(await this.scope(principal, changes, throughSeq, batch))
@@ -1052,16 +1040,6 @@ export class Authority implements AuthorityPort {
       // Before any delivery: a device told of the move that reconnects at once
       // must find it recorded.
       await this.recordAccessMoves(changes, prepared)
-      // POD-7288: the log tails' fast path, awaited so that a pass that settles
-      // has handed its batch on. A tail delivers it only if it continues the
-      // tail's position; a throw is the tail's, not this commit's.
-      for (const listener of this.committedListeners) {
-        try {
-          await listener({ changes, throughSeq, prepared })
-        } catch (err) {
-          log.error('committed-batch listener threw', { throughSeq, err })
-        }
-      }
       for (const subscription of this.subscribers) {
         try {
           subscription.deliver(

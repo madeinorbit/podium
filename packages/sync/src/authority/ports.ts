@@ -31,7 +31,7 @@ import type {
   SequencedChange,
   StoredChangeRow,
 } from './change-lifecycle'
-import type { PreparedBatch, ScopedBootstrap, ScopedDelivery } from './scoping'
+import type { ScopedBootstrap, ScopedDelivery } from './scoping'
 
 /**
  * The durable change log, as the Authority needs it.
@@ -344,22 +344,6 @@ export interface AccessMoveLogPort {
 export type ChangeSubscriber = (delivery: ScopedDelivery) => void
 
 /**
- * POD-7288 — a batch THIS process committed, handed to a log tail without being
- * read back: the rows as appended, the head of their range, and the
- * principal-independent half of their scoping, already prepared by the commit's
- * delivery pass. The tail takes it only when it continues its own position
- * without a gap; otherwise it reads the log.
- */
-export interface CommittedBatch {
-  readonly changes: readonly SequencedChange[]
-  readonly throughSeq: number
-  readonly prepared: PreparedBatch
-}
-
-/** Called once per committed batch, in append order, after the access moves are recorded. */
-export type CommittedListener = (batch: CommittedBatch) => void | Promise<void>
-
-/**
  * POD-7288 — one read of the log after a position: the rows that follow it, in
  * seq order, at most a page. `firstSeq` and `throughSeq` are the seqs of the
  * first and last row READ, including rows of a kind this build does not know
@@ -478,14 +462,6 @@ export interface AuthorityPort {
   subscribe(principal: Principal, subscriber: ChangeSubscriber): () => void
 
   /**
-   * POD-7288 — every batch this process commits, unscoped, once it is durable
-   * and its access moves are recorded, in append order. For a log tail's fast
-   * path only: a write by another process never arrives here. Returns an
-   * unsubscribe.
-   */
-  onCommitted(listener: CommittedListener): () => void
-
-  /**
    * POD-7288 — ONE statement: the log rows after `from`, at most `limit`. The
    * reader is told nothing about other principals; it scopes with
    * {@link scopeEach}.
@@ -494,8 +470,7 @@ export interface AuthorityPort {
 
   /**
    * POD-7288 — one batch evaluated for MANY principals: the batch is prepared
-   * once (or `prepared` is used, when the batch's commit already prepared it)
-   * and each principal's slice is scoped from it in memory, by the same
+   * once and each principal's slice is scoped from it in memory, by the same
    * evaluation site as every other delivery. Positional: one delivery per
    * principal.
    */
@@ -503,7 +478,6 @@ export interface AuthorityPort {
     principals: readonly Principal[],
     changes: readonly SequencedChange[],
     throughSeq: number,
-    prepared?: PreparedBatch,
   ): Promise<readonly ScopedDelivery[]>
 }
 

@@ -1078,6 +1078,10 @@ export async function startServer(
     // which is also the auth the agents on that machine actually run under.
     modelProbe: async (machineId) => await registry.modules.rpc.modelProbe(machineId),
   })
+  // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
+  // A Sync process only reads it, and no socket of this process admits saved data any more, so
+  // a first `/feed` on a fresh database would otherwise wait for a first HTTP read to mint it.
+  if (runs.api && !recoveryOnly && !rehearsal) await registry.syncDelta.serving.identity()
   // THE IDENTITY OF THIS SERVER (POD-6746): one workspace-bound core, built on
   // this store or handed in through the seam. Everything below that signs
   // someone in or asks who a request is goes through it.

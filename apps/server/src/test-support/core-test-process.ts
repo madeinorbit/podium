@@ -192,21 +192,6 @@ messagesService.onSessionEligibilityChanged = async (sessionId, changed) => {
   eligibilityChecked.push(sessionId)
   await onSessionEligibilityChanged(sessionId, changed)
 }
-// Count the serving edge's subscriptions to the workspace's log wake-up (POD-7288): the log
-// tail is its only subscriber. The test's own watch below subscribes past this count.
-const subscribe = wakeUps.subscribe.bind(wakeUps)
-let tailSubscriptions = 0
-wakeUps.subscribe = (workspaceId, listener) => {
-  const unsubscribe = subscribe(workspaceId, listener)
-  if (workspaceId !== store.workspaceId) return unsubscribe
-  tailSubscriptions++
-  let active = true
-  return () => {
-    if (active) tailSubscriptions--
-    active = false
-    unsubscribe()
-  }
-}
 
 // The event loop's longest block while a test watches it (POD-7767's cost table).
 let loopWatch: { timer: ReturnType<typeof setInterval>; maxMs: number } | undefined
@@ -263,21 +248,6 @@ process.on('message', (command: CoreTestCommand) => {
       count: dropped,
     } satisfies CoreTestReply)
     dropped = 0
-  }
-  if (command.type === 'feedTail') {
-    // The serving edge behind the port: the log tail is its own (POD-7288).
-    const serving = server.registry.feedServing
-    const tail = serving.logTail()
-    process.send?.({
-      type: 'feedTailState',
-      id: command.id,
-      state: {
-        following: serving.followsLog(),
-        reads: tail.reads,
-        position: tail.position() ?? null,
-        wakeUpSubscriptions: tailSubscriptions,
-      },
-    } satisfies CoreTestReply)
   }
   if (command.type === 'machineCommand') {
     const run = async (): Promise<unknown> => {

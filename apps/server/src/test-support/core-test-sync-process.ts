@@ -2,8 +2,8 @@
  * Bun child of the Core test cluster that runs the SYNC PROCESS (POD-7766): `PODIUM_SERVER_ROLES`
  * is `sync`. It starts through the production hand-over (`startServerProcess`), hosted on loopback
  * behind the fixture's trusted proxy hop as every other Core, and answers the cluster's commands a
- * Sync process can: dropping wake-up signals, the statements it executed, and a write attempted
- * through its own store connection.
+ * Sync process can: dropping wake-up signals, the statements it executed, a write attempted
+ * through its own store connection, and its log tail (`feedTail`).
  */
 import { addSink, createConsoleSink } from '@podium/logger'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -41,7 +41,37 @@ wakeUps.receive = (workspaceId, signal) => {
   else receive(workspaceId, signal)
 }
 
+// Count the log tail's subscriptions to the workspace's log wake-up (POD-7288): the tail is
+// its only subscriber in a Sync process.
+const subscribe = wakeUps.subscribe.bind(wakeUps)
+let tailSubscriptions = 0
+wakeUps.subscribe = (workspaceId, listener) => {
+  const unsubscribe = subscribe(workspaceId, listener)
+  if (workspaceId !== SELF_HOSTED_WORKSPACE_ID) return unsubscribe
+  tailSubscriptions++
+  let active = true
+  return () => {
+    if (active) tailSubscriptions--
+    active = false
+    unsubscribe()
+  }
+}
+
 process.on('message', (command: CoreTestCommand) => {
+  if (command.type === 'feedTail') {
+    const tail = handle.status().tails[SELF_HOSTED_WORKSPACE_ID]
+    process.send?.({
+      type: 'feedTailState',
+      id: command.id,
+      state: {
+        following: tail?.following ?? false,
+        reads: tail?.reads ?? 0,
+        position: tail?.position ?? null,
+        wakeUpSubscriptions: tailSubscriptions,
+      },
+    } satisfies CoreTestReply)
+    return
+  }
   if (command.type === 'setWakeUpsDropped') {
     dropWakeUps = command.dropped
     process.send?.({

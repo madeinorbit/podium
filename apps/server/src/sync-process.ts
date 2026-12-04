@@ -158,7 +158,9 @@ export interface SyncProcessStatus {
   /** What this process started, by name: never a relay, registry, job runner or router. */
   readonly started: readonly string[]
   /** Each composed workspace's log tail: where it stands (null when not following) and its reads. */
-  readonly tails: Readonly<Record<string, { position: number | null; reads: number }>>
+  readonly tails: Readonly<
+    Record<string, { position: number | null; reads: number; following: boolean }>
+  >
   readonly version: string
 }
 
@@ -335,10 +337,9 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       position,
       accessAnswer: 'durable-rows',
       subscriptions: new SubscriptionRegistry(),
-      diagnostics: () => [],
       // A delivery that moved someone's access is held until their member row is read again:
       // a member removed by that commit gets no frame of it, nor of a later one.
-      onVisibilityChanged: async () => {
+      beforeAccessMove: async () => {
         if (workspace) await readAccessNow(workspace)
       },
     })
@@ -732,7 +733,14 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
     tails: Object.fromEntries(
       [...settledWorkspaces.values()].map((workspace) => {
         const tail = workspace.feed.logTail()
-        return [workspace.id, { position: tail.position() ?? null, reads: tail.reads }]
+        return [
+          workspace.id,
+          {
+            position: tail.position() ?? null,
+            reads: tail.reads,
+            following: workspace.feed.followsLog(),
+          },
+        ]
       }),
     ),
     version: captureServerBuildVersion(),

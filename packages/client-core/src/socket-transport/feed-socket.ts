@@ -630,7 +630,8 @@ export class FeedSocket {
     if (!msg) return
     switch (msg.type) {
       case 'welcome':
-        this.opts.sink.kindTokens(msg.kindTokens)
+        // The Sync process's welcome always carries them; only `/client`'s has none.
+        if (msg.kindTokens !== undefined) this.opts.sink.kindTokens(msg.kindTokens)
         this.setWelcomed(true)
         this.opts.onLink?.('welcomed')
         return

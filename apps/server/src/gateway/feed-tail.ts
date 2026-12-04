@@ -9,11 +9,11 @@
  * ONE TAIL PER WORKSPACE PER PROCESS, AND ONLY WHILE IT HAS A SOCKET HERE. The serving edge
  * of a workspace ({@link FeedServing}) calls {@link FeedTail.attach} for every socket it
  * admits (the first starts the tail) and {@link FeedTail.unfollow} when its last one leaves.
- * Following subscribes to the workspace's wake-up (`WorkspaceWakeUps.subscribe`) and to this
- * process's own commits; unfollowing drops both and forgets the position. A process with no
- * socket for a workspace reads nothing of its log, whoever writes it. Nothing here owns a
- * workspace: a process that restarts costs its devices a reconnect and a catch-up by cursor,
- * nothing else.
+ * Following subscribes to the workspace's wake-up (`WorkspaceWakeUps.subscribe`); unfollowing
+ * drops it and forgets the position. A process with no socket for a workspace reads nothing
+ * of its log, whoever writes it. Nothing here owns a workspace: a process that restarts costs
+ * its devices a reconnect and a catch-up by cursor, nothing else. Only a Sync process holds a
+ * tail, and a Sync process writes nothing (POD-7769).
  *
  * THE POSITION is the last sequence this tail handed on. The tail starts at the position of
  * the socket that made it start ({@link FeedTail.attach}): the head the admission read for
@@ -25,22 +25,18 @@
  * (`feed-serving.ts`, `serveResume`). Never the other way round: a socket framed below the
  * tail's position would be certified a range the tail had handed on before it arrived.
  *
- * TWO WAYS A BATCH REACHES THE POSITION, ONE ORDER.
+ * ONE WAY A BATCH REACHES THE POSITION: THE READ. On a wake-up (the writer's signal, or the
+ * store's poll when a signal was lost), ONE statement reads the log rows after the position
+ * (at most a page; a full page reads again), the batch is prepared once and scoped for every
+ * principal with a socket here, in memory, by the Authority's one evaluation site
+ * (`scopeEach`). Not one read per socket, and not one per principal. The wake-up signal and
+ * its poll are the only ways a commit reaches a socket: no process both writes and holds
+ * sockets, so there is no commit of this process's own to hand over (POD-7769).
  *
- * - The read: on a wake-up, ONE statement reads the log rows after the position (at most a
- *   page; a full page reads again), the batch is prepared once and scoped for every
- *   principal with a socket here, in memory, by the Authority's one evaluation site
- *   (`scopeEach`). Not one read per socket, and not one per principal.
- * - The fast path: a batch this process committed is handed over by its delivery pass
- *   (`Authority.onCommitted`), with its preparation, and is taken without reading it back,
- *   but ONLY when its first seq is the position plus one. Otherwise it is dropped and the
- *   tail reads, which returns the same rows, since the batch is committed.
- *
- * WHY NOTHING IS DELIVERED TWICE OR OUT OF ORDER. Every batch, from either way, is taken
- * inside one pass, and one pass runs at a time (`kick`). A pass takes a batch only when its
- * first seq is the position plus one, hands it on, and moves the position to its last seq
- * before it takes the next. A read asks for the rows after the position and is checked the
- * same way; a handed batch at or below the position is dropped. So the seqs handed on are
+ * WHY NOTHING IS DELIVERED TWICE OR OUT OF ORDER. Every batch is taken inside one pass, and
+ * one pass runs at a time (`kick`). A read asks for the rows after the position, and its
+ * batch is taken only when its first seq is the position plus one; it is handed on and the
+ * position moves to its last seq before the next read. So the seqs handed on are
  * strictly increasing and consecutive: each seq at most once, in order, and a seq is never
  * skipped silently. A hole (the log pruned rows the tail had not read, or a corrupt row) is
  * handed on as a rescope through the rows read, so every socket re-bootstraps instead of
@@ -69,13 +65,7 @@
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { type Principal, principalRoutingId } from '@podium/protocol'
-import type {
-  AuthorityPort,
-  CommittedBatch,
-  PreparedBatch,
-  ScopedDelivery,
-  SequencedChange,
-} from '@podium/sync'
+import type { AuthorityPort, ScopedDelivery, SequencedChange } from '@podium/sync'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
 
 const log = createLogger('server:feed-tail')
@@ -93,7 +83,7 @@ export interface FeedTailDeps {
   readonly workspaceId: WorkspaceId
   /** "Tell me when the workspace has new log rows": the store's wake-up hub. */
   readonly wakeUps: Pick<WorkspaceWakeUps, 'subscribe'>
-  readonly authority: Pick<AuthorityPort, 'committedAfter' | 'scopeEach' | 'onCommitted'>
+  readonly authority: Pick<AuthorityPort, 'committedAfter' | 'scopeEach'>
   /** The principals with a socket of this workspace on this process, now. */
   principals(): readonly Principal[]
   /** One principal's slice of one batch. Called in seq order. */
@@ -110,8 +100,6 @@ interface Following {
   position: number
   /** A wake-up arrived: the next pass reads the log. */
   wanted: boolean
-  /** Batches this process committed, oldest first, not yet taken or dropped. */
-  readonly handed: CommittedBatch[]
   /** The pass running now, which loops while {@link again} is set. */
   active: Promise<void> | undefined
   again: boolean
@@ -148,38 +136,27 @@ export class FeedTail {
   }
 
   private start(from: number): Following {
-    const unsubscribes: Array<() => void> = []
+    let unsubscribe: (() => void) | undefined
     const following: Following = {
       position: from,
       // The first pass reads after `from`: a commit between the admission's read and the
       // subscription below signalled nobody here.
       wanted: true,
-      handed: [],
       active: undefined,
       again: false,
       retry: undefined,
       stop: () => {
-        for (const unsubscribe of unsubscribes) unsubscribe()
+        unsubscribe?.()
         if (following.retry !== undefined) clearTimeout(following.retry)
         following.retry = undefined
-        following.handed.length = 0
       },
     }
     this.following = following
-    unsubscribes.push(
-      this.deps.authority.onCommitted(async (batch) => {
-        if (this.following !== following) return
-        following.handed.push(batch)
-        await this.kick(following)
-      }),
-    )
-    unsubscribes.push(
-      this.deps.wakeUps.subscribe(this.deps.workspaceId, () => {
-        if (this.following !== following) return
-        following.wanted = true
-        void this.kick(following)
-      }),
-    )
+    unsubscribe = this.deps.wakeUps.subscribe(this.deps.workspaceId, () => {
+      if (this.following !== following) return
+      following.wanted = true
+      void this.kick(following)
+    })
     void this.kick(following)
     return following
   }
@@ -225,19 +202,6 @@ export class FeedTail {
     try {
       while (this.following === following) {
         const position = following.position
-        const handed = following.handed.shift()
-        if (handed !== undefined) {
-          const first = handed.changes[0]?.seq
-          if (handed.throughSeq <= position) continue
-          if (first === position + 1) {
-            await this.hand(following, handed.changes, handed.throughSeq, handed.prepared)
-          } else {
-            // Rows between the position and this batch are not here yet: read them, which
-            // returns this batch's rows too.
-            following.wanted = true
-          }
-          continue
-        }
         if (!following.wanted) return
         following.wanted = false
         if (!(await this.read(following, position))) return
@@ -300,7 +264,6 @@ export class FeedTail {
     following: Following,
     changes: readonly SequencedChange[],
     throughSeq: number,
-    prepared?: PreparedBatch,
   ): Promise<void> {
     const principals: Principal[] = []
     const deliveries: ScopedDelivery[] = []
@@ -311,7 +274,7 @@ export class FeedTail {
         .filter((principal) => !scoped.has(principalRoutingId(principal)))
       if (missing.length === 0) break
       for (const principal of missing) scoped.add(principalRoutingId(principal))
-      const slices = await this.deps.authority.scopeEach(missing, changes, throughSeq, prepared)
+      const slices = await this.deps.authority.scopeEach(missing, changes, throughSeq)
       if (this.following !== following) return
       principals.push(...missing)
       deliveries.push(...slices)

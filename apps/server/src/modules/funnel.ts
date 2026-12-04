@@ -1,23 +1,9 @@
-import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { AuthorityPort, FeedScopingGrade } from '@podium/sync'
-import { holdOperation } from '../store/executor/operation-scope'
-
-const log = createLogger('server:funnel')
 
 export interface WriteFunnelDeps {
   /** The workspace whose writes this funnel commits. */
   workspaceId: WorkspaceId
-  /**
-   * THE SERVING EDGE (POD-1203) — the one tail entity truth leaves through.
-   *
-   * POD-7288: the funnel no longer hands it deliveries. Every live delivery comes from the
-   * serving edge's log tail (`gateway/feed-tail.ts`), which follows the database for the
-   * workspace whichever process wrote, so a write of this process and a write of another
-   * reach a device by the same route, in one order. What is left here is the flush barrier
-   * callers wait on.
-   */
-  serving: FeedServingPort
   /**
    * THE AUTHORITY (POD-305) — the sync kernel's write seam and the SINGLE writer
    * of the durable `changes` table.
@@ -27,14 +13,6 @@ export interface WriteFunnelDeps {
    * their own ordered queue.
    */
   authority: AuthorityPort
-}
-
-/** What the funnel needs of the serving edge. Narrow so a test can drive it. */
-export interface FeedServingPort {
-  /** Publish what the serving edge holds for its sockets now. */
-  flushPending(): void | Promise<void>
-  /** Resolves once the log tail has handed on what it was given or woken for. */
-  logTail?(): { settled(): Promise<void> }
 }
 
 export class WriteFunnel {
@@ -74,25 +52,5 @@ export class WriteFunnel {
    *  passthrough, so there is one source and no copy. */
   visibilityGrade(): FeedScopingGrade {
     return this.deps.authority.visibilityGrade()
-  }
-
-  /**
-   * Publish NOW what the serving edge holds: the barrier callers (the session
-   * broadcast's full flush, tests, dispose) wait on. It waits for the pass the
-   * log tail is running first. Not for the Authority's queued delivery passes:
-   * a bus listener runs inside one, and waiting for it from there would wait for
-   * itself. Keeps the originating operation alive until it resolves.
-   */
-  flushDeltas(): Promise<void> {
-    const completion = (async () => {
-      try {
-        await this.deps.serving.logTail?.().settled()
-        await this.deps.serving.flushPending()
-      } catch (err) {
-        log.warn('feed publication failed', { err })
-      }
-    })()
-    holdOperation(completion)
-    return completion
   }
 }

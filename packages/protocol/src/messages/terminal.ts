@@ -301,7 +301,11 @@ export const WelcomeMessage = z.object({
   clientId: z.string(),
   /** Capabilities negotiated for this connection. Absent from older servers. */
   caps: z.array(z.string()).optional(),
-  kindTokens: SyncKindTokens,
+  /**
+   * Per-kind shape tokens, on the `/feed` welcome only (POD-6772): `/client` carries no saved
+   * data since wire 6 (POD-7769), so its welcome has none.
+   */
+  kindTokens: SyncKindTokens.optional(),
   /**
    * The account this connection is signed in as, sent with `topics.v1` so the
    * client can hold its own `account.events:<user>` topic (ADR 7 Amendment 2

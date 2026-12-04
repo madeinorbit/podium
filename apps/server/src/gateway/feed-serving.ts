@@ -1,7 +1,7 @@
 /** Live WebSocket feed admission and publication. Snapshots and catch-up are HTTP reads. */
 
 import { createLogger } from '@podium/logger'
-import type { ChangeProvenanceFields, ConversationDiagnosticWire, WorkspaceId } from '@podium/model'
+import type { ChangeProvenanceFields, WorkspaceId } from '@podium/model'
 import {
   asSubscriberId,
   type FeedChange,
@@ -14,7 +14,6 @@ import {
   principalRoutingId,
   principalRoutingKeyFromId,
   type RoutingKey,
-  type SubscriberId,
   type SubscriptionRegistry,
   type UpgradeRequired,
 } from '@podium/protocol'
@@ -30,7 +29,7 @@ import type {
 import { extendBatch, FeedPublisher } from '@podium/sync'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
-import { createFrameFlusher, runAtRoot, withReadScope } from '../publication-scope'
+import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
@@ -78,28 +77,16 @@ export interface FeedPeer extends EdgePeer {
   terminate?(): void
 }
 
-/** One-shot subscription to the owning store scheduler's idle transition. */
-export type OnPublicationIdle = (listener: () => void) => () => void
-
 /**
- * Reuse the bounded store flusher for one pending publication. Defer idle one
- * turn so sequential boot continuations can join the same batch. Without the
- * optional store hook, retain the existing microtask behavior.
+ * Run one pending publication on the next microtask, so the deliveries a log-tail pass hands
+ * on in one turn leave together. A writing process could wait for its store to go idle; no
+ * process that serves sockets writes (POD-7769).
  */
-export function scheduleFeedFlush(
-  flush: () => void | Promise<void>,
-  onIdle?: OnPublicationIdle,
-): () => void {
+export function scheduleFeedFlush(flush: () => void | Promise<void>): () => void {
   let cancelled = false
-  let stop: (() => void) | undefined
-  const cancel = () => {
+  queueMicrotask(() => {
     if (cancelled) return
     cancelled = true
-    stop?.()
-  }
-  const run = () => {
-    if (cancelled) return
-    cancel()
     try {
       void Promise.resolve(runAtRoot(flush)).catch((err) => {
         log.warn('coalesced feed publication failed', { err })
@@ -107,36 +94,13 @@ export function scheduleFeedFlush(
     } catch (err) {
       log.warn('coalesced feed publication failed', { err })
     }
-  }
-  if (!onIdle) {
-    queueMicrotask(run)
-    return cancel
-  }
-  const flusher = createFrameFlusher<undefined>({
-    scheduler: {
-      onIdle(listener) {
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const unsubscribe = onIdle(() => {
-          if (timer !== undefined) return
-          timer = setTimeout(listener, 0)
-          timer.unref?.()
-        })
-        return () => {
-          if (timer !== undefined) clearTimeout(timer)
-          unsubscribe()
-        }
-      },
-    },
-    flush: run,
-    maxDelayMs: 50,
   })
-  stop = () => flusher.stop()
-  flusher.publish(undefined)
-  return cancel
+  return () => {
+    cancelled = true
+  }
 }
 
 export interface FeedServingDeps {
-  readonly onPublicationIdle?: OnPublicationIdle
   /** The workspace this feed serves: its perf partitions are keyed by it. */
   readonly workspaceId: WorkspaceId
   /** The kernel role. Both reads come from it, which is the whole point. */
@@ -174,9 +138,14 @@ export interface FeedServingDeps {
   /** The gateway's ONE routing table, shared with room presence. */
   readonly subscriptions: SubscriptionRegistry
 
-  diagnostics(): ConversationDiagnosticWire[]
-  /** Rights moved: revalidate ephemeral rooms held by these same subscribers. */
-  onVisibilityChanged?(subscriberIds: readonly SubscriberId[]): void | Promise<void>
+  /**
+   * A delivery moves someone's access (a rescope, or a batch with a visibility edge for the
+   * principal). Awaited before its frame leaves: the Sync process reads its sockets' member
+   * rows again here, so a member the commit removed gets no frame of it. Rooms and topics
+   * are not this process's: the writer's member signal reaches the process that holds them
+   * (POD-7769).
+   */
+  beforeAccessMove?(): void | Promise<void>
 }
 
 export class FeedServing {
@@ -678,10 +647,7 @@ export class FeedServing {
     pending.deliveries.push(delivery)
     this.pendingByPrincipal.set(key, pending)
     if (this.cancelScheduledFlush) return
-    this.cancelScheduledFlush = scheduleFeedFlush(
-      () => this.flushPending(),
-      this.deps.onPublicationIdle,
-    )
+    this.cancelScheduledFlush = scheduleFeedFlush(() => this.flushPending())
   }
 
   /**
@@ -839,11 +805,10 @@ export class FeedServing {
     const subscribers = this.deps.subscriptions.subscribers(key)
     const targets = subscribers.map((sub) => String(sub.subscriberId))
     // THE ACCESS MOVE IS ONE FACT (POD-6947): a rescope, or a batch whose
-    // range names this principal in a visibility edge, granted or taken. Rooms
-    // and topics are re-checked here; the frame carries it to the client, which
-    // asks again for what it was refused.
+    // range names this principal in a visibility edge, granted or taken. The
+    // frame carries it to the client, which asks again for what it was refused.
     if (delivery.kind === 'rescope' || delivery.access === true) {
-      await this.deps.onVisibilityChanged?.(subscribers.map((sub) => sub.subscriberId))
+      await this.deps.beforeAccessMove?.()
     }
     await this.publisher.publishTo(targets, principal, delivery)
     const tFramed = performance.now()

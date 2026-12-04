@@ -412,7 +412,6 @@ export class StoreDatabase {
   }
   /** See {@link SessionStore.hostMachine}; one per process, so one per database. */
   readonly hostMachine: HostMachine
-  private readonly publicationIdleSubscriptions = new Set<() => void>()
   /** Each workspace's store, made once: a workspace's repositories hold its caches. */
   private readonly workspaces = new Map<WorkspaceId, Promise<SessionStore>>()
   private closing: Promise<void> | undefined
@@ -1174,17 +1173,6 @@ export class StoreDatabase {
     this.executor.effect(step, label)
   }
 
-  /** Subscribe to publication idle; release explicitly or when this database closes. */
-  onPublicationIdle(listener: () => void): () => void {
-    const stop = this.executor.scheduler.onIdle(listener)
-    const unsubscribe = () => {
-      if (!this.publicationIdleSubscriptions.delete(unsubscribe)) return
-      stop()
-    }
-    this.publicationIdleSubscriptions.add(unsubscribe)
-    return unsubscribe
-  }
-
   private plannerStatisticsTimer: ReturnType<typeof setInterval> | undefined
 
   /**
@@ -1225,7 +1213,6 @@ export class StoreDatabase {
     // Abort the detached verifier first, then await its child inside close so a
     // scan cannot outlive the database (rule 67). This is persist ordering, not
     // exclusive-lane membership — the proof never held exclusive.
-    for (const unsubscribe of this.publicationIdleSubscriptions) unsubscribe()
     // Grouped event appends still waiting for their transaction are written,
     // not dropped with the connection (POD-6233), in every workspace.
     const opened = await Promise.allSettled(this.workspaces.values())
@@ -1847,10 +1834,6 @@ export class SessionStore {
 
   effect(step: () => void | Promise<void>, label: string): void {
     this.database.effect(step, label)
-  }
-
-  onPublicationIdle(listener: () => void): () => void {
-    return this.database.onPublicationIdle(listener)
   }
 
   async refreshPlannerStatistics(when: 'open' | 'periodic'): Promise<void> {

@@ -103,7 +103,6 @@ import { ClientRegistry } from './gateway/client-registry'
 import { DaemonLinks } from './gateway/daemon-link-kind'
 import { DaemonMux } from './gateway/daemon-mux'
 import { FeedPosition } from './gateway/feed-position'
-import { FeedServing } from './gateway/feed-serving'
 import { MemberAccessFollower } from './gateway/member-access-follower'
 import { MobileClientVersions } from './gateway/mobile-client-versions'
 import { PresenceRouting } from './gateway/presence-routing'
@@ -346,7 +345,6 @@ import { JANITOR_STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from
 import { SessionStore } from './store'
 import type { EffectRow, EffectsRepository } from './store/effects'
 import { afterCommit, applyAfterCommit, spanOpen } from './store/executor/executor'
-import { readKindTokens } from './sync/kind-tokens'
 import type { SyncDeltaPorts } from './sync/route-support'
 import {
   autoContinueSender,
@@ -840,8 +838,6 @@ export class SessionRegistry {
   private readonly quotaBackfill: QuotaBackfill
   /** Durable change-log owner, retained so shutdown cancels maintenance slices. */
   readonly syncDelta: SyncDeltaPorts
-  /** The `/client` socket's saved-data half (POD-7766: part D moves it out of this process). */
-  readonly feedServing: FeedServing
   private readonly ledger: Ledger
   /** The write contexts over {@link ledger} (ADR 12 D9): the only source of a
    *  write scope in the process. */
@@ -1501,16 +1497,8 @@ export class SessionRegistry {
       await asSystemWrite(async () => await compareMachineRecords(write, writer))
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
     // THE write funnel (modules/funnel): authorize → repo write → change append →
-    // broadcast. Bridges this process's ledger appends onto the bus; devices get
-    // every change from the serving edge's log tail (POD-7288).
-    // THE SERVING EDGE (POD-1203). One feed, framed per connection by the kernel's
-    // publisher, translated per negotiated wire version at the boundary. Feed
-    // identity is PERSISTED (`readFeedIdentity`/`writeFeedIdentity`), because ADR
-    // 2 D1 makes a re-minted epoch across a restart indistinguishable from a
-    // restored backup to every replica holding a cursor.
-    const conversationDiagnostics: {
-      current: readonly import('@podium/model').ConversationDiagnosticWire[]
-    } = { current: [] }
+    // broadcast. Bridges this process's ledger appends onto the bus. Saved data reaches a
+    // client app only from a Sync process, which follows the log (POD-7769).
     const subscriptions = new SubscriptionRegistry()
     // THE KERNEL'S OWN SEAM (POD-1196), not a hand-written bridge.
     //
@@ -1683,30 +1671,13 @@ export class SessionRegistry {
       retention: { minAvailableSeq: async () => await this.store.sync.minAvailableSeq() },
       accessMoves: this.store.sync,
     })
-    const feedServing = new FeedServing({
-      onPublicationIdle: (listener) => this.store.onPublicationIdle(listener),
-      workspaceId: this.store.workspaceId,
-      authority: ledger.authority,
-      // Live deliveries follow the log on this signal, whichever process wrote (POD-7288).
-      wakeUps: this.store.database.wakeUps,
-      position: feedPosition,
-      subscriptions,
-      // Rooms and topics are re-checked on the same trigger as the feed (D24).
-      onVisibilityChanged: async (subscriberIds) => {
-        await presence.revalidateSubscribers(subscriberIds)
-        await topics.revalidateSubscribers(subscriberIds)
-      },
-      diagnostics: () => [...conversationDiagnostics.current],
-    })
     this.syncDelta = { authority: ledger.authority, serving: feedPosition }
-    this.feedServing = feedServing
 
     const funnel = new WriteFunnel({
       workspaceId: this.store.workspaceId,
       // THE SAME Authority the Ledger facade wraps, not a second one (POD-305):
       // two over one store would each keep their own ordered broadcast queue.
       authority: ledger.authority,
-      serving: feedServing,
     })
     const installedIssueProjection = async (issueId: string) =>
       (await ledger.authority.installedValues('issueProjection', [issueId])).get(issueId) as
@@ -1734,12 +1705,6 @@ export class SessionRegistry {
         // discovery/meta commits name their records at the write; the feed
         // serves them (POD-1203 deleted the snapshot tail).
         ledger: writes.system('conversations.discovery'),
-        // Scan diagnostics are not feed content and the v1 wire carried them
-        // inside `conversationsChanged`; the edge re-serves them to the wire
-        // versions that still need them (POD-1203).
-        onDiagnosticsChanged: (diagnostics) => {
-          conversationDiagnostics.current = diagnostics
-        },
         // ONE correlator, handed over as itself (POD-318). It was constructed
         // above precisely so every consumer can take it directly instead of
         // wrapping a not-yet-built service in a closure.
@@ -1875,7 +1840,7 @@ export class SessionRegistry {
       sourceInstanceId: options.instanceId,
       hostMachine: this.store.hostMachine,
       sourceFeedIdentity: async () => {
-        const identity = await feedServing.identity()
+        const identity = await feedPosition.identity()
         return { feedId: identity.feedId, feedEpoch: identity.epoch }
       },
       sourceApplicationVersion: options.targetVersion?.() ?? 'dev',
@@ -5954,12 +5919,10 @@ export class SessionRegistry {
       registry: clientRegistry,
       workspaceId: this.store.workspaceId,
       ports: { sessions: sessionsSvc },
-      feed: feedServing,
       presence,
       topics,
       serverBuild: () => serverBuildVersion(),
       serverFeatures: () => serverFeatureFacts(),
-      syncKindTokens: () => readKindTokens(this.store.sync, effectExecutors.kinds()),
       now: () => this.now(),
       // This task is independent of session replay and feed admission
       // (POD-3509). Approvals reach a client on the feed (POD-6674).

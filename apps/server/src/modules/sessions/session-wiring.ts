@@ -276,7 +276,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return { remaining: result.remaining }
     },
     flushVolatileCaptures: () => bag.repository.flushVolatileSessionCaptures(),
-    flushDeltas: () => bag.funnel.flushDeltas(),
   })
   bag.browserOpen = new BrowserOpenGateway({
     now: () => bag.now(),

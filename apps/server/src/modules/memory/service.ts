@@ -49,7 +49,6 @@ export interface MemoryServiceDeps {
   store: SessionStore
   now(): number
   ledger: MemoryLedger
-  onDiagnosticsChanged(diagnostics: readonly ConversationDiagnosticWire[]): void
   /** The ONE daemon-RPC correlator (POD-318) — the broker's exported port,
    *  passed straight through to the lake's ranged reads. */
   daemonRequest: DaemonRequestPort
@@ -61,7 +60,6 @@ export interface MemoryServiceDeps {
  */
 export class MemoryService {
   private latestDiagnostics: ConversationDiagnosticWire[] = []
-  private lastDiagnosticsBroadcast = JSON.stringify([])
   private readonly visibility: MemoryVisibilityPolicy
   private readonly searcher: MemorySearchService
   private readonly lake: TranscriptLake
@@ -121,7 +119,6 @@ export class MemoryService {
   ): Promise<void> {
     await this.indexConversations(conversations, machineId, removed)
     this.latestDiagnostics = diagnostics
-    this.broadcastDiagnostics()
   }
 
   private async indexConversations(
@@ -208,13 +205,6 @@ export class MemoryService {
       },
     })
     await this.triggerLakeSweep(machineId)
-  }
-
-  private broadcastDiagnostics(): void {
-    const key = JSON.stringify(this.latestDiagnostics)
-    if (key === this.lastDiagnosticsBroadcast) return
-    this.lastDiagnosticsBroadcast = key
-    this.deps.onDiagnosticsChanged(this.latestDiagnostics)
   }
 
   async searchConversations(

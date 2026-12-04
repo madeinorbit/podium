@@ -40,22 +40,20 @@ import type { MobileClientVersions } from './mobile-client-versions'
  * FAN-OUT: THE ONE PLACE THIS IS NOT THE DAEMON MIRROR
  * ---------------------------------------------------------------------------
  * The daemon plane is 1:1. This one is 1:many, and WHO RECEIVES WHAT is decided
- * by the shared subscription registry. Durable feed delivery and lossy room
- * delivery share its routing keys; the plane ports own their differing policy.
+ * by the shared subscription registry. Rooms and topics share its routing keys; the plane
+ * ports own their differing policy. Saved data never leaves on this socket: a client app
+ * gets it on `/feed`, from a Sync process (POD-7769).
  */
 
 import { createLogger } from '@podium/logger'
 import type { SessionId, UserId, UserRole, WorkspaceId } from '@podium/model'
 import {
-  CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TOPICS_V1,
   type ClientMessage,
-  type FeedCursorField,
   type PresenceRoomClientMessage,
   type ServerFeatureFacts,
-  type SyncKindTokens,
   type TopicClientMessage,
 } from '@podium/protocol'
 import type { MemberAccessChange } from '../hot-path-ports'
@@ -67,10 +65,8 @@ import {
 } from './client-frame-routing'
 import type { ClientFeaturePorts } from './client-ports'
 import type { ClientPrincipal } from './client-principal'
-import { feedPrincipalOf, userClientPrincipal } from './client-principal'
+import { userClientPrincipal } from './client-principal'
 import type { ClientConn, ClientRegistry } from './client-registry'
-import { traceFeedPeer } from './feed-peer-trace'
-import type { FeedServing } from './feed-serving'
 import type { PresenceRouting } from './presence-routing'
 import type { TopicRouting } from './topic-routing'
 
@@ -185,15 +181,6 @@ export interface ClientMuxDeps {
   readonly registry: ClientRegistry
   /** The workspace whose gateway this is: every connection it admits is that workspace's. */
   readonly workspaceId: WorkspaceId
-  /**
-   * THE SERVING EDGE (POD-1203) — where entity truth leaves this server.
-   *
-   * A gateway object and not a feature port: it owns the connection's WIRE
-   * VERSION, which is a transport fact, and it is the mux that knows when a
-   * connection appears, announces itself, and goes away. Entity frames leave through
-   * the gateway registry`s single per-connection sink.
-   */
-  readonly feed: FeedServing
   readonly presence: PresenceRouting
   readonly topics: TopicRouting
   /** Non-session bootstrap assembled after every contributing feature exists. */
@@ -211,7 +198,6 @@ export interface ClientMuxDeps {
   /** What this build and its config say about its feature flags, sent in every
    *  `welcome` beside the build (POD-6677). */
   readonly serverFeatures?: () => ServerFeatureFacts
-  readonly syncKindTokens: () => Promise<SyncKindTokens>
   /** The clock `pong` reports, for the client's skew reading. */
   readonly now?: () => number
 }
@@ -220,8 +206,6 @@ export interface ClientMuxDeps {
 const wireFacts = (facts: ServerFeatureFacts) => ({ ...facts, flags: [...facts.flags] })
 
 export class ClientMux {
-  private readonly attachedAtByPeer = new Map<string, number>()
-
   constructor(private readonly deps: ClientMuxDeps) {}
 
   get ports(): ClientFeaturePorts {
@@ -251,9 +235,8 @@ export class ClientMux {
    * reply delivers its server-issued id and shape tokens together.
    *
    * Registration is synchronous, before either bootstrap starts.
-   * The session hook, non-session bootstrap and feed admission start in that
-   * order, but complete independently. Feed owns entity bootstrap/publication;
-   * its completion is not a barrier for drafts, machines, approvals or hosts.
+   * The session hook and the non-session bootstrap start in that order, but
+   * complete independently.
    */
   attachClient(peer: ClientPeer): string {
     const transport = transportOf(peer)
@@ -282,9 +265,9 @@ export class ClientMux {
         }),
       viewports: new Map(),
       attached: new Set(),
-      // Capabilities are negotiated by hello before feed admission.
+      // Capabilities are negotiated by hello.
       caps: new Set(),
-      // Wire 1 until `hello` says otherwise — see `renegotiate`.
+      // Wire 1 until `hello` says otherwise — see `negotiate`.
       wireVersion: 1,
       transcriptSubs: new Set(),
       // Fail-safe toward notifying: a client counts as NOT watching until it
@@ -301,27 +284,18 @@ export class ClientMux {
       viewModes: {},
     }
     this.deps.registry.add(conn)
-    this.attachedAtByPeer.set(id, performance.now())
     this.deps.admitted?.(conn)
-    traceFeedPeer({
-      event: 'attach',
-      peerId: id,
-      wireVersion: conn.wireVersion,
-    })
     // Deliberately NOT awaited (rule 51 case 2 / rule 57): wireClientSocket
     // needs the id in this turn to install message/close handlers. These are
     // independent streams, not a global bootstrap-complete barrier: SocketHub
-    // stores machines, approvals and hosts separately from feed entities and
-    // dispatches drafts by session id. Their frames may arrive after feed data.
-    // Each task owns its rejection; failure must not prevent feed admission.
+    // stores hosts separately from saved data and dispatches drafts by session
+    // id. Each task owns its rejection.
     void this.deps.ports.sessions.onClientAttached(conn.principal, conn).catch((error: unknown) => {
       log.error('client session bootstrap failed', { clientId: id, error })
     })
     void this.deps.bootstrap(conn).catch((error: unknown) => {
       log.error('client non-session bootstrap failed', { clientId: id, error })
     })
-    // Feed admission waits for a capability-bearing hello. Even an unscoped
-    // authority must not push a world before the capability has been checked.
     return id
   }
 
@@ -338,7 +312,7 @@ export class ClientMux {
    */
   detachClient(
     id: string,
-    cause: 'socket-close' | 'reclaim' | 'access-revoked' = 'socket-close',
+    _cause: 'socket-close' | 'reclaim' | 'access-revoked' = 'socket-close',
   ): void {
     const conn = this.deps.registry.get(id)
     if (!conn) return
@@ -349,15 +323,6 @@ export class ClientMux {
     this.deps.topics.disconnect(conn)
     this.deps.presence.disconnect(conn)
     this.deps.registry.delete(id)
-    const attachedAt = this.attachedAtByPeer.get(id)
-    this.attachedAtByPeer.delete(id)
-    traceFeedPeer({
-      event: 'detach',
-      peerId: id,
-      cause,
-      ageMs: attachedAt === undefined ? null : performance.now() - attachedAt,
-    })
-    this.deps.feed.detach(id)
     this.enqueueSessionWork(
       conn,
       () => this.deps.ports.sessions.onClientDetached(conn.principal, conn),
@@ -416,7 +381,6 @@ export class ClientMux {
     if (msg.type === 'hello' && !msg.caps?.includes(CAP_SYNC_HTTP_V1)) {
       // The attach URL already returned 426 to ordinary old clients. Refuse a
       // peer that advertised the cap there but omits it from the actual hello.
-      this.deps.feed.detach(conn.id)
       conn.entityServingRefused = true
       conn.terminate?.()
       return Promise.resolve()
@@ -431,34 +395,22 @@ export class ClientMux {
       msg: ClientMessage,
     ) => void | Promise<void>
     const completion = dispatch(this, conn, msg)
-    if (msg.type === 'hello') {
-      const attachedAt = this.attachedAtByPeer.get(id)
-      traceFeedPeer({
-        event: 'hello',
-        peerId: id,
-        ...(msg.clientId ? { claimedPeerId: msg.clientId } : {}),
-        wireVersion: conn.wireVersion,
-        acceptsDelta: conn.caps.has(CAP_METADATA_DELTA),
-        ageMs: attachedAt === undefined ? 0 : performance.now() - attachedAt,
-      })
-    }
     if (msg.type === 'hello' && msg.clientId && msg.clientId !== conn.id) {
       this.reclaim(msg.clientId, conn)
     }
     // NEGOTIATION, AFTER THE PORT AND ONLY FOR `hello`. The port is what applies
     // `hello.caps` to the connection, so reading them before it ran would
-    // renegotiate against the previous state. This is the ONLY frame the gateway
-    // acts on for itself beyond the routing table, and it acts on the two
-    // transport facts `hello` carries: the wire version and the delta capability.
+    // negotiate against the previous state. This is the ONLY frame the gateway
+    // acts on for itself beyond the routing table. A `feedCursor` in it is not
+    // read: saved data is the `/feed` socket's (POD-7769).
     if (msg.type === 'hello') {
-      this.renegotiate(
-        conn,
-        { min: msg.wireVersionMin ?? msg.wireVersion ?? 1, max: msg.wireVersion ?? 1 },
-        msg.feedCursor,
-      )
+      this.negotiate(conn, {
+        min: msg.wireVersionMin ?? msg.wireVersion ?? 1,
+        max: msg.wireVersion ?? 1,
+      })
       if (conn.entityServingRefused) return Promise.resolve(completion)
-      const welcome = {
-        type: 'welcome' as const,
+      this.deps.registry.deliver(conn, {
+        type: 'welcome',
         wireVersion: conn.wireVersion,
         clientId: conn.id,
         caps: [
@@ -471,32 +423,18 @@ export class ClientMux {
         ...(this.deps.serverFeatures
           ? { serverFeatures: wireFacts(this.deps.serverFeatures()) }
           : {}),
-      }
-      const delivered = this.deps.syncKindTokens().then((kindTokens) => {
-        if (this.deps.registry.get(conn.id) === conn && !conn.entityServingRefused)
-          this.deps.registry.deliver(conn, { ...welcome, kindTokens })
       })
-      return Promise.all([completion, delivered]).then(() => undefined)
     }
     return Promise.resolve(completion)
   }
 
   /**
-   * Move a connection to the wire version its `hello` announced, or refuse it.
+   * Move a connection to the wire version its `hello` announced, or end it.
    *
-   * REFUSAL IS SILENCE ON THE ENTITY PLANE, deliberately. There is no `426`
-   * ServerMessage to send — the browser's own guard already polls `/version` and
-   * hard-reloads a bundle outside the window (`apps/web/.../version-guard.ts`),
-   * which is the working half of the backstop. What this must not do is serve a
-   * peer frames it cannot parse, so a refused peer is left registered (its
-   * control-plane traffic still works) and receives no entity frames at all
-   * until it reloads into a supported build.
+   * The upgrade already answered 426 to an offer outside the window in its URL; this
+   * catches a `hello` that announces another version than the URL did.
    */
-  private renegotiate(
-    conn: ClientConn,
-    announced: WireVersionOffer | undefined,
-    feedCursor: FeedCursorField | undefined,
-  ): void {
+  private negotiate(conn: ClientConn, announced: WireVersionOffer | undefined): void {
     // ABSENT MEANS 1. A pre-cutover client cannot send a field it was never built
     // with, so the absence is the advertisement.
     const version = negotiateVersion(announced ?? 1, {
@@ -504,38 +442,11 @@ export class ClientMux {
       min: MIN_CLIENT_WIRE_VERSION,
     })
     if (!version.ok) {
-      this.deps.feed.detach(conn.id)
       conn.entityServingRefused = true
       conn.terminate?.()
       return
     }
     conn.wireVersion = version.agreed
-    // FORWARDED, NEVER INTERPRETED (POD-2061). Whether a position can be resumed
-    // from is a question about the change log's retention and the feed's
-    // identity, and both live in `FeedServing`; a gateway that pre-screened it
-    // here would be a second answer to a question with one. What this layer does
-    // is what it does for every other `hello` field — hand it to the port that
-    // owns it. An absent cursor is a client that wants a world, which is exactly
-    // the pre-POD-2061 behaviour of every client.
-    const refusal = this.deps.feed.renegotiate(
-      this.peerOf(conn),
-      feedPrincipalOf(conn.principal),
-      conn.principal,
-      feedCursor,
-    )
-    if (refusal === null) return
-    // DROPPED FROM THE SERVING SET, not merely un-resolvable. Until `hello` a
-    // socket is admitted at wire 1 — the only honest reading of silence — so a
-    // beyond-window peer has already been served a v1 world and holds a framing
-    // position. Leaving it there would keep the publisher certifying ranges for a
-    // connection nothing can translate for, and the first adapter that DID cover
-    // its version would start mid-stream.
-    this.deps.feed.detach(conn.id)
-    conn.entityServingRefused = true
-    log.warn('client is outside the supported wire window — not serving the feed', {
-      client: conn.id,
-      refusal,
-    })
   }
   private reclaim(priorId: string, next: ClientConn): void {
     const prior = this.deps.registry.get(priorId)
@@ -548,36 +459,7 @@ export class ClientMux {
       return
     }
     this.deps.ports.sessions.onClientReclaim(prior, next)
-    const priorAttachedAt = this.attachedAtByPeer.get(prior.id)
-    traceFeedPeer({
-      event: 'reclaim',
-      peerId: next.id,
-      priorPeerId: prior.id,
-      priorAgeMs: priorAttachedAt === undefined ? null : performance.now() - priorAttachedAt,
-    })
     this.detachClient(prior.id, 'reclaim')
-  }
-
-  /**
-   * The connection, as the serving edge sees it: an id, a version, whether it
-   * takes deltas, and a sink.
-   *
-   * Built fresh per call rather than stored, because every field is read off the
-   * connection — a cached peer is a second copy of a connection's negotiated
-   * state, and the two would drift at exactly the moment one of them changed.
-   */
-  private peerOf(conn: ClientConn) {
-    return {
-      id: conn.id,
-      ...(conn.terminate ? { terminate: conn.terminate } : {}),
-      wireVersion: conn.wireVersion,
-      acceptsDelta: conn.caps.has(CAP_METADATA_DELTA),
-      syncHttp: conn.caps.has(CAP_SYNC_HTTP_V1),
-      send: (msg: Parameters<ClientRegistry['deliver']>[1]) =>
-        this.deps.registry.deliver(conn, msg),
-      sendSequence: (source: Parameters<ClientRegistry['deliverSequence']>[1]) =>
-        this.deps.registry.deliverSequence(conn, source),
-    }
   }
 
   /**
@@ -586,7 +468,7 @@ export class ClientMux {
    * open outlives it by a heartbeat.
    *
    * - `revoked` (disabled, removed, signed out everywhere): every connection of
-   *   theirs is closed and detached now. Detaching leaves the feed, so no frame
+   *   theirs is closed and detached now, so no frame
    *   queued for it reaches the socket; the reconnect is refused at the upgrade,
    *   because the member's credentials went in the same commit.
    * - `rescoped` (role change): the connections stay and carry the new role from

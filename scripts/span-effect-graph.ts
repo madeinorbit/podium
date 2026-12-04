@@ -418,8 +418,8 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/sync/src/authority/authority.ts',
-    line: 160,
-    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it. Then 158: POD-7288 imports the committed-batch listener types and the row parser above it. Then 160: POD-7842 imports the reactions port and appended-row type.)',
+    line: 159,
+    why: 'the property that HOLDS the transact port; the port itself is named by its own entry in packages/sync/src/authority/ports.ts. (Was 131; POD-7552 imports the access-move port above it. Then 150: POD-7585 adds the replay bound, the flush wait and their docs above it. Then 155: POD-7593 imports the retention predicate above it. Then 158: POD-7288 imports the committed-batch listener types and the row parser above it. Then 160: POD-7842 imports the reactions port and appended-row type. Then 159: POD-7769 drops the committed-batch listener import.)',
   },
   {
     file: 'packages/sync/src/ledger.ts',
