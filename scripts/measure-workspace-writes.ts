@@ -215,6 +215,7 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
         repos,
         superagent,
         capability: {
+          workspaceId: store.workspaceId,
           role: 'admin',
           scope: { kind: 'owned', userId: owner },
           actorUser: owner,
