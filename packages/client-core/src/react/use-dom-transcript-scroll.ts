@@ -54,6 +54,8 @@ const HISTORY_EDGE = 120
 // Every move of the transcript's scroll offset, and every change of follow
 // intent behind it, is recorded at `trace`. Scroll events fire per frame, so
 // the records are built only when someone raised the level (isLevelRequested).
+// Records made during a React commit pass no scroller: reading its geometry
+// there would force a layout the controller otherwise defers to the browser.
 const log = createLogger('client-core:transcript-scroll')
 
 function scrollGeometry(scroller: HTMLElement | null | undefined): Record<string, number> {
@@ -129,6 +131,12 @@ export function useDomTranscriptScroll(
       traceScroll(event, sessionRef.current, scrollerRef.current, fields),
     [scrollerRef],
   )
+  /** For a React commit: no geometry read. */
+  const traceInCommit = useCallback(
+    (event: string, fields?: Record<string, unknown>) =>
+      traceScroll(event, sessionRef.current, null, fields),
+    [],
+  )
   const [content, setContent] = useState<HTMLDivElement | null>(null)
   const [atBottom, setAtBottom] = useState(true)
   const followChangeRef = useRef(onFollowChange)
@@ -165,18 +173,14 @@ export function useDomTranscriptScroll(
     [],
   )
 
-  const setFollowing = useCallback(
-    (next: boolean, reason: string) => {
-      if (following.current === next) return
-      traceScroll(next ? 'follow on' : 'follow off', sessionRef.current, scrollerRef.current, {
-        reason,
-      })
-      following.current = next
-      setAtBottom(next)
-      followChangeRef.current?.(next)
-    },
-    [scrollerRef],
-  )
+  const setFollowing = useCallback((next: boolean, reason: string) => {
+    if (following.current === next) return
+    // Also called from commits; the write that follows carries the geometry.
+    traceScroll(next ? 'follow on' : 'follow off', sessionRef.current, null, { reason })
+    following.current = next
+    setAtBottom(next)
+    followChangeRef.current?.(next)
+  }, [])
 
   const captureReadingAnchor = useCallback(
     (unappliedOffset = 0) => {
@@ -368,7 +372,7 @@ export function useDomTranscriptScroll(
   const previousRenderStart = useRef(renderStart)
   useLayoutEffect(() => {
     if (previousRenderStart.current === renderStart) return
-    trace('render window moved', {
+    traceInCommit('render window moved', {
       from: previousRenderStart.current,
       to: renderStart,
       following: following.current,
@@ -379,14 +383,14 @@ export function useDomTranscriptScroll(
     // in that commit; waiting for the next resize can paint the empty old tile.
     // Ordinary streaming reflows still use the shared ResizeObserver below.
     reconcileLayout()
-  }, [renderStart, reconcileLayout, trace])
+  }, [renderStart, reconcileLayout, traceInCommit])
 
   // A different conversation starts at its own tail, or where it was left if
   // its panel was evicted. Hiding/showing a retained panel leaves the reader's
   // intent and anchor intact.
   useLayoutEffect(() => {
     const saved = savedPositions.get(sessionId)
-    trace(saved ? 'open at remembered position' : 'open at tail', {
+    traceInCommit(saved ? 'open at remembered position' : 'open at tail', {
       anchorKey: saved?.key,
       anchorOffset: saved?.offset,
     })
@@ -396,7 +400,7 @@ export function useDomTranscriptScroll(
     writtenTop.current = null
     rowHeights.current = new WeakMap()
     setFollowing(!saved, saved ? 'remembered position' : 'session opened')
-  }, [sessionId, setFollowing, trace])
+  }, [sessionId, setFollowing, traceInCommit])
 
   // Remember where a hidden or unmounted reader left off. The anchor is current
   // from its last scroll or reconcile; geometry is unreadable once hidden.
@@ -406,7 +410,9 @@ export function useDomTranscriptScroll(
     // scroll is the reader's again (native Find, focus moves, autoscroll).
     let frame = 0
     if (hidden.current) {
-      trace('revealed, ignoring browser scroll for two frames', { following: following.current })
+      traceInCommit('revealed, ignoring browser scroll for two frames', {
+        following: following.current,
+      })
       restoring.current = true
       frame = requestAnimationFrame(() => {
         frame = requestAnimationFrame(() => {
@@ -424,7 +430,7 @@ export function useDomTranscriptScroll(
       traceScroll(
         following.current || !anchor ? 'hidden, remembering tail' : 'hidden, remembering position',
         sessionId,
-        scrollerRef.current,
+        null,
         { following: following.current, anchorKey: anchor?.key, anchorOffset: anchor?.offset },
       )
       if (following.current || !anchor) savedPositions.delete(sessionId)
@@ -435,7 +441,7 @@ export function useDomTranscriptScroll(
           offset: anchor.offset,
         })
     }
-  }, [active, sessionId, scrollerRef, trace])
+  }, [active, sessionId, scrollerRef, traceInCommit])
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: row/session changes must reobserve the mounted DOM even when its refs stay the same.
   useLayoutEffect(() => {
