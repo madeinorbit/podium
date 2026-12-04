@@ -1961,6 +1961,7 @@
         "src/modules/message-feed/feed.ts",
         "src/modules/message-feed/records.test.ts",
         "src/modules/message-feed/records.ts",
+        "src/modules/messages/attention-effect-once.test.ts",
         "src/modules/messages/authz.test.ts",
         "src/modules/messages/brakes.ts",
         "src/modules/messages/characterization-support.ts",

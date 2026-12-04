@@ -25,11 +25,7 @@ import {
   type StatementPin,
 } from '../../test-support/statement-count'
 import type { IssueService } from '../issues/service'
-import {
-  ATTENTION_CLAIM_TTL_MS,
-  type MessageDeliveryDeps,
-  MessageDeliveryService,
-} from './service'
+import { ATTENTION_CLAIM_TTL_MS, type MessageDeliveryDeps, MessageDeliveryService } from './service'
 
 const MESSAGE = EFFECT_ONCE_ATTENTION_MESSAGE
 const REASON = 'wake did not happen (unreachable); message stays queued'
@@ -46,11 +42,7 @@ interface AttentionInside {
 }
 const inside = (svc: MessageDeliveryService) => svc as unknown as AttentionInside
 
-async function open(
-  path?: string,
-  fault = new TransactionFault(),
-  now: () => string = () => NOW,
-) {
+async function open(path?: string, fault = new TransactionFault(), now: () => string = () => NOW) {
   const store = await openTestStore(path)
   const notifiedInSpans: boolean[] = []
   const notify = vi.fn(async (_notice: { messageId: string; reason: string; body: string }) => {
@@ -229,7 +221,11 @@ describe('message attention is claimed with its alarm', () => {
         expect(await h.arbiter.isClaimed(FACT_KEY, REASON)).toBe(true)
         expect(await attentionEvents(h.store)).toBe(1)
         expect(h.notify).not.toHaveBeenCalled()
-        await h.store.events.appendEvent({ ts: NOW, kind: 'test.after-attention', subject: MESSAGE.id })
+        await h.store.events.appendEvent({
+          ts: NOW,
+          kind: 'test.after-attention',
+          subject: MESSAGE.id,
+        })
         if (rollback) throw failed
       })
       if (rollback) await expect(write).rejects.toBe(failed)
@@ -237,7 +233,10 @@ describe('message attention is claimed with its alarm', () => {
       expect(await h.arbiter.isClaimed(FACT_KEY, REASON)).toBe(!rollback)
       expect(await attentionEvents(h.store)).toBe(rollback ? 0 : 1)
       expect(
-        await h.store.events.listEventsSince(0, { kinds: ['test.after-attention'], subject: MESSAGE.id }),
+        await h.store.events.listEventsSince(0, {
+          kinds: ['test.after-attention'],
+          subject: MESSAGE.id,
+        }),
       ).toHaveLength(rollback ? 0 : 1)
       if (rollback) expect(h.notify).not.toHaveBeenCalled()
       await h.trigger()
