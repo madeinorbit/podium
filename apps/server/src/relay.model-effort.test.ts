@@ -1,4 +1,4 @@
-import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import { SessionRegistry } from './relay'
@@ -9,7 +9,8 @@ import { started } from './test-support/session-run'
 /**
  * The relay seam: a per-session model/effort override must ride the `spawn` control
  * message to the daemon (which maps it to the CLI flags — see agent-bridge launch).
- * 'auto' is the sentinel for "no flag", and cursor never gets an effort flag.
+ * 'auto' is the sentinel for "no flag". Cursor has no effort flag of its own: its effort rides
+ * the spawn message and the daemon folds it into the model variant it names (POD-7399).
  */
 async function captureSpawn(over: {
   agentKind: 'claude-code' | 'codex' | 'grok' | 'opencode' | 'cursor' | 'shell'
@@ -59,9 +60,17 @@ describe('relay threads per-session model + effort onto the spawn message', () =
     expect(spawn).not.toHaveProperty('effort')
   })
 
-  it('cursor carries a model but never an effort flag', async () => {
+  // Since POD-7399 cursor's effort reaches the daemon like any other harness's, which turns
+  // model + effort into one model variant (`cursorSelectedModel`); it used to be dropped here.
+  it('cursor carries its model and effort; the daemon folds the effort into the model variant', async () => {
     const spawn = await captureSpawn({ agentKind: 'cursor', model: 'gpt-5.2', effort: 'high' })
-    expect(spawn?.model).toBe('gpt-5.2')
+    expect(spawn).toMatchObject({ agentKind: 'cursor', model: 'gpt-5.2', effort: 'high' })
+  })
+
+  it('a shell carries neither a model nor an effort', async () => {
+    const spawn = await captureSpawn({ agentKind: 'shell', model: 'opus', effort: 'high' })
+    expect(spawn).toBeDefined()
+    expect(spawn).not.toHaveProperty('model')
     expect(spawn).not.toHaveProperty('effort')
   })
 })
