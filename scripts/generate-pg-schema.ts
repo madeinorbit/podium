@@ -43,6 +43,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Column, getTableColumns, is, SQL } from 'drizzle-orm'
 import { getTableConfig, SQLiteDialect, SQLiteTable } from 'drizzle-orm/sqlite-core'
+import ts from 'typescript'
 import {
   type TextColumnClass,
   textColumnClass,
@@ -78,14 +79,16 @@ export const TARGETS: readonly Target[] = [
 /** The identity package's SQLite tables: the server schema re-exports them, and so does its twin. */
 export const isIdentityTable = (sqlName: string): boolean => sqlName.startsWith('identity_')
 
-/** The SQLite tables of a module that get a generated twin, by export name, in export order. */
+/** The SQLite tables of a module that get a generated twin, sorted by export name. */
 export function generatedTables(
   module: Readonly<Record<string, unknown>>,
 ): [string, SQLiteTable][] {
-  return Object.entries(module).filter(
-    (entry): entry is [string, SQLiteTable] =>
-      is(entry[1], SQLiteTable) && !isIdentityTable(getTableConfig(entry[1]).name),
-  )
+  return Object.entries(module)
+    .filter(
+      (entry): entry is [string, SQLiteTable] =>
+        is(entry[1], SQLiteTable) && !isIdentityTable(getTableConfig(entry[1]).name),
+    )
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
 }
 
 const dialect = new SQLiteDialect()
@@ -498,12 +501,48 @@ export function generate(target: Target): string {
   )
 }
 
-/** One table's generated source, from a whole generated file. */
-export function tableBlock(source: string, exportName: string): string | undefined {
-  const start = source.indexOf(`export const ${exportName} = pgTable(`)
-  if (start < 0) return undefined
-  const next = source.indexOf('\nexport const ', start + 1)
-  return source.slice(start, next < 0 ? undefined : next + 1).trimEnd()
+interface TableBlock {
+  readonly source: string
+  readonly syntax: string
+}
+
+/** Syntax and token contents, preserving literals but excluding comments and layout. */
+function syntaxOf(node: ts.Node, file: ts.SourceFile): unknown {
+  const children = node
+    .getChildren(file)
+    .filter(
+      (child) =>
+        !ts.isJSDoc(child) &&
+        child.kind !== ts.SyntaxKind.CommaToken &&
+        child.kind !== ts.SyntaxKind.SemicolonToken,
+    )
+    .map((child) => syntaxOf(child, file))
+  return [node.kind, ts.isToken(node) ? node.getText(file) : children]
+}
+
+/** Table declarations by export name, with formatting and comments removed from the comparison. */
+export function tableBlocks(source: string): ReadonlyMap<string, TableBlock> {
+  const file = ts.createSourceFile('schema.ts', source, ts.ScriptTarget.Latest, true)
+  const blocks = new Map<string, TableBlock>()
+  for (const statement of file.statements) {
+    if (!ts.isVariableStatement(statement)) continue
+    for (const declaration of statement.declarationList.declarations) {
+      const call = declaration.initializer
+      if (
+        ts.isIdentifier(declaration.name) &&
+        call &&
+        ts.isCallExpression(call) &&
+        ts.isIdentifier(call.expression) &&
+        call.expression.text === 'pgTable'
+      ) {
+        blocks.set(declaration.name.text, {
+          source: `export const ${declaration.getText(file)}`,
+          syntax: JSON.stringify(syntaxOf(declaration, file)),
+        })
+      }
+    }
+  }
+  return blocks
 }
 
 function formatted(path: string): void {
@@ -527,22 +566,22 @@ function main(argv: readonly string[]): number {
     }
     return 0
   }
-  // --check: generate into a scratch copy, format it the same way, compare table blocks.
+  // --check: compare each declaration, independent of order and hand-written comments.
   let differing = 0
   for (const target of TARGETS) {
     const scratch = join(ROOT, `${target.output}.check.ts`)
     writeFileSync(scratch, generate(target))
     try {
       formatted(`${target.output}.check.ts`)
-      const fresh = readFileSync(scratch, 'utf8')
-      const committed = readFileSync(join(ROOT, target.output), 'utf8')
+      const fresh = tableBlocks(readFileSync(scratch, 'utf8'))
+      const committed = tableBlocks(readFileSync(join(ROOT, target.output), 'utf8'))
       for (const [key, table] of generatedTables(target.module)) {
         const sqlName = getTableConfig(table).name
         if (only.length > 0 && !only.includes(sqlName) && !only.includes(key)) continue
-        const wanted = tableBlock(fresh, key)
-        const have = tableBlock(committed, key)
-        if (only.length > 0) console.log(wanted)
-        if (wanted !== have) {
+        const wanted = fresh.get(key)
+        const have = committed.get(key)
+        if (only.length > 0) console.log(wanted?.source)
+        if (!wanted || !have || wanted.syntax !== have.syntax) {
           differing += 1
           console.log(
             `${target.output}: ${key} (${sqlName}) differs from what the generator writes`,

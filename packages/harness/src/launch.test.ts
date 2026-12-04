@@ -32,6 +32,24 @@ const ctx = (kind: AgentKind, home?: string) => {
   return { harnessContext, posture }
 }
 
+/** Check the bound installation and personal-home ownership before comparing argv. */
+function boundLaunch(spec: LaunchSpec, kind: Exclude<AgentKind, 'shell'>) {
+  if (!('terms' in spec)) throw new Error('a harness launch always carries terms')
+  const { installation, homeEditScope, ...launch } = spec
+  expect(installation).toEqual({
+    kind,
+    executable: exe(kind),
+    version: VERSIONS[kind] ?? '',
+    generation: 0,
+    provenance: 'external',
+  })
+  // Only Claude and Codex edit the personal home under this fixture's default posture.
+  expect(homeEditScope).toEqual(
+    kind === 'claude-code' || kind === 'codex' ? { harness: kind, personal: true } : undefined,
+  )
+  return launch
+}
+
 /**
  * A launch as the argv suites below pin it: its terms are the identity (every
  * posture section is `unchangedPosture` until its harness's task), so the
@@ -67,8 +85,7 @@ const CODEX_POSTURE_ARGS = [
 
 /** A Codex terminal launch with its terms checked, shaped like {@link plain}. */
 function codexPlain(spec: LaunchSpec): Record<string, unknown> {
-  if (!('terms' in spec)) throw new Error('a Codex launch always carries terms')
-  const { env, files, terms, ...rest } = spec
+  const { env, files, terms, ...rest } = boundLaunch(spec, 'codex')
   expect(terms).toEqual({
     homeEdits: [
       {
@@ -103,8 +120,7 @@ const CLAUDE_POSTURE_ARGS = [
 
 /** A Claude terminal launch with its terms checked, shaped like {@link plain}. */
 function claudePlain(spec: LaunchSpec): Record<string, unknown> {
-  if (!('terms' in spec)) throw new Error('a Claude launch always carries terms')
-  const { env, files, terms, ...rest } = spec
+  const { env, files, terms, ...rest } = boundLaunch(spec, 'claude-code')
   expect(terms).toEqual({
     homeEdits: [
       {
@@ -137,8 +153,7 @@ const OPENCODE_POSTURE_PERMISSION = {
 /** An OpenCode terminal launch with its terms and inline config checked,
  *  shaped like {@link plain}. */
 function opencodePlain(spec: LaunchSpec): Record<string, unknown> {
-  if (!('terms' in spec)) throw new Error('an OpenCode launch always carries terms')
-  const { env, files, terms, ...rest } = spec
+  const { env, files, terms, ...rest } = boundLaunch(spec, 'opencode')
   expect(terms).toEqual({ homeEdits: [], requestedMode: 'auto', unmet: [] })
   const { OPENCODE_CONFIG_CONTENT: config, ...otherEnv } = env
   expect(JSON.parse(config ?? '{}')).toEqual({ permission: OPENCODE_POSTURE_PERMISSION })
@@ -158,8 +173,7 @@ const GROK_POSTURE_ARGS = ['--trust', '--permission-mode', 'auto', '--allow', 'B
 
 /** A Grok terminal launch with its terms checked, shaped like {@link plain}. */
 function grokPlain(spec: LaunchSpec): Record<string, unknown> {
-  if (!('terms' in spec)) throw new Error('a Grok launch always carries terms')
-  const { env, files, terms, ...rest } = spec
+  const { env, files, terms, ...rest } = boundLaunch(spec, 'grok')
   expect(terms).toEqual({ homeEdits: [], requestedMode: 'auto', unmet: [] })
   expect(env).toEqual({})
   expect(files).toEqual([])
@@ -172,8 +186,7 @@ function grokPlain(spec: LaunchSpec): Record<string, unknown> {
  * (POD-6858 §4.8). Moved to posture: the terms used to be empty.
  */
 function cursorPlain(spec: LaunchSpec): Record<string, unknown> {
-  if (!('terms' in spec)) throw new Error('a Cursor launch always carries terms')
-  const { env, files, terms, ...rest } = spec
+  const { env, files, terms, ...rest } = boundLaunch(spec, 'cursor')
   expect(terms.homeEdits).toEqual([])
   expect(terms.requestedMode).toBeNull()
   expect(terms.unmet.map((entry) => entry.requirement)).toEqual([
