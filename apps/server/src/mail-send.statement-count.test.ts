@@ -67,9 +67,12 @@ async function settle(reg: SessionRegistry): Promise<void> {
  * feed's window of recent ones, which a new message then evicts from at both
  * sizes); with `issueMail`, also `size` to the issue.
  */
-async function fixture(size: number, issueMail = true): Promise<Fixture> {
+async function fixture(size: number, issueMail = true, backgroundWork = true): Promise<Fixture> {
   const store = await openTestStore(':memory:')
-  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  const reg = await SessionRegistry.create(store, undefined, {
+    instanceId: 'default',
+    backgroundWork,
+  })
   const replies = new Map<string, (reply: RelayResult) => void>()
   await attachHostDaemon(
     reg,
@@ -471,6 +474,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       pin(
         'tRPC messages.send to an issue',
         async (f) => await f.call.messages.send({ to: f.issueId, body: 'counted' }),
+        // Keep the periodic effect recovery sweep outside this pure send's count window.
+        (size) => fixture(size, true, false),
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 20.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
