@@ -61,6 +61,30 @@
  * executions are planned for the tables as they now are. A transaction of a few writes
  * never sends it; one that writes n rows sends it about log2(n / threshold) times.
  *
+ * A QUIET TRANSACTION IS CUT [POD-7899]. Every BEGIN the driver sends is followed, in the same
+ * pipeline, by `SET LOCAL idle_in_transaction_session_timeout` at the write budget
+ * ({@link PgDriverOptions.writeBudgetMs}, default 60 s). A process that stops inside a
+ * transaction (frozen by a debugger or SIGSTOP, a VM pause, swap, a hung await between two
+ * statements) would otherwise hold its locks, the workspace's `sync_feed` row among them,
+ * until it resumed, and every other process's write to that workspace would wait on it.
+ * Postgres now ends that session once it has been quiet for the budget, and its locks go
+ * with it. SET LOCAL, not a startup parameter or a session SET: it costs no round trip, it
+ * ends with the transaction, and it works through a transaction-mode pooler, which refuses
+ * unknown startup parameters and hands a session SET to other clients. The budget bounds
+ * the GAP between statements, not the transaction's length (driver.ts, `DriverLimits`): a
+ * long migration or backfill that keeps issuing statements is never cut. Migrations run on
+ * a connection of their own (`migrations/pg/index.ts`) and set nothing; the sync worker's
+ * read session sets its own budget after this one (`sync-worker/pg-read-session.ts`).
+ *
+ * When Postgres ends the session it closes the socket while no query is in flight, and
+ * postgres.js reports that to no one: a pooled connection that closes is reconnected for
+ * the next lease that asks, and a reserved handle would then send the resumed body's next
+ * statement on that NEW session, outside the transaction and its lock, where it would
+ * autocommit. So the session watches its connection from its BEGIN (postgres.js's own
+ * `onclose` hook, the one its `begin` uses), and once the connection has closed it refuses
+ * every further statement with {@link PgConnectionLostError} and never hands the
+ * connection back to the pool.
+ *
  * ONE POSTGRES DIFFERENCE THE DRIVER DOES NOT HIDE. A failed statement aborts the
  * whole Postgres transaction (later statements fail with `25P02` until it ends),
  * where SQLite carries on. A body that catches a statement's failure and continues
@@ -126,9 +150,11 @@ export interface PgDriverOptions {
   /** Seconds a new connection may take to connect. Default 10. */
   readonly connectTimeoutSeconds?: number
   /**
-   * The gap an open transaction may leave between statements: the role's
-   * `idle_in_transaction_session_timeout`, which the platform sets and the driver
-   * declares (driver.ts, {@link DriverLimits}). Default 60 s.
+   * The gap an open transaction may leave between statements before Postgres ends its
+   * session: the `idle_in_transaction_session_timeout` the driver sets on every transaction
+   * it opens (POD-7899), and declares (driver.ts, {@link DriverLimits}). Default 60 s,
+   * over 1,000 times the longest gap measured between two statements under load (49 ms,
+   * POD-7899).
    */
   readonly writeBudgetMs?: number
   /** Bounded retry of a busy acquisition. */
@@ -194,6 +220,8 @@ const WORKSPACE_LOCK =
   'SELECT 1 / (SELECT count(*)::int FROM locked) AS locked'
 /** What {@link WORKSPACE_LOCK} raises when the workspace has no feed row. */
 const NO_FEED_ROW = '22012'
+/** `idle_in_transaction_session_timeout` takes an int of milliseconds. */
+const MAX_TIMEOUT_MS = 2_147_483_647
 
 /** No pooled connection became free within the acquisition timeout. */
 export class PgPoolTimeoutError extends Error {
@@ -226,6 +254,25 @@ export class PgTransactionAbortedError extends Error {
         'transaction; catch it inside a nested transaction (a savepoint) to carry on.',
     )
     this.name = 'PgTransactionAbortedError'
+  }
+}
+
+/**
+ * The session's connection closed inside its transaction: Postgres ended the session (an
+ * idle-in-transaction timeout cut a transaction quiet for longer than the write budget, an
+ * administrator terminated it, or the server restarted) or the network dropped it.
+ * Postgres rolled the transaction back; nothing of it was kept, and the session sends
+ * nothing more.
+ */
+export class PgConnectionLostError extends Error {
+  constructor(cause: unknown) {
+    super(
+      'the Postgres connection closed inside a transaction, so Postgres rolled the ' +
+        'transaction back. A transaction quiet for longer than the write budget is ended ' +
+        'by the server (idle_in_transaction_session_timeout, POD-7899).',
+      { cause },
+    )
+    this.name = 'PgConnectionLostError'
   }
 }
 
@@ -264,10 +311,22 @@ const LOCK_NOT_AVAILABLE = '55P03'
 type Reserved = postgres.ReservedSql<Record<string, never>>
 type Rows = postgres.RowList<postgres.Row[]>
 
+/**
+ * The part of a postgres.js connection the driver touches: `onclose`, which postgres.js
+ * calls once, synchronously, when the connection closes, before it can reconnect it for
+ * another lease. Reached through a query's `onexecute` option, as postgres.js's own
+ * `begin` does; neither is in its type declarations.
+ */
+interface WatchedConnection {
+  onclose: ((error: unknown) => void) | null
+}
+
 /** One pipelined step: a statement and its parameters. */
 interface Step {
   readonly sql: string
   readonly params?: readonly unknown[]
+  /** Called with the connection when the step is sent (postgres.js `onexecute`). */
+  readonly onexecute?: (connection: WatchedConnection) => boolean
 }
 
 /**
@@ -285,9 +344,13 @@ async function sendPipeline(
   const startedAt = performance.now()
   const queries = steps.map((step, index) => {
     const query = connection
-      .unsafe(step.sql, [...(step.params ?? [])] as postgres.ParameterOrJSON<never>[], {
-        prepare: true,
-      })
+      .unsafe(
+        step.sql,
+        [...(step.params ?? [])] as postgres.ParameterOrJSON<never>[],
+        (step.onexecute === undefined
+          ? { prepare: true }
+          : { prepare: true, onexecute: step.onexecute }) as postgres.UnsafeQueryOptions,
+      )
       .execute()
     const failed = (error: unknown): never => {
       throw translatePgError(error)
@@ -353,6 +416,8 @@ const OPEN: TransactionState = Object.freeze({ kind: 'open' })
 
 interface SessionConfig {
   readonly lockTimeoutMs: number
+  /** `idle_in_transaction_session_timeout` of every transaction, ms (POD-7899). */
+  readonly idleInTransactionMs: number
   readonly baseline: PlainRoundTripBaseline
   readonly replanRowsWritten: number | null
 }
@@ -372,6 +437,25 @@ function createSession(
   let state: TransactionState = NONE
   let nextBatchBoundary = 1
   const setLockTimeout = `SET LOCAL lock_timeout = '${config.lockTimeoutMs}ms'`
+  const setIdleTimeout = `SET LOCAL idle_in_transaction_session_timeout = '${config.idleInTransactionMs}ms'`
+  /** Set once the connection closed while this session held it (see the module comment). */
+  let lost: PgConnectionLostError | undefined
+  let watched: WatchedConnection | undefined
+  const onConnectionClose = (error: unknown): void => {
+    lost ??= new PgConnectionLostError(error)
+  }
+  /** Sent with every BEGIN: from here on a close of the connection fences the session. */
+  const watch = (watching: WatchedConnection): boolean => {
+    watched = watching
+    watching.onclose = onConnectionClose
+    // postgres.js reads the result as "the connection may take more of the pipeline".
+    return true
+  }
+  /** A BEGIN, watching the connection, and the transaction's idle timeout. */
+  const beginSteps = (begin: string): Step[] => [
+    { sql: begin, onexecute: watch },
+    { sql: setIdleTimeout },
+  ]
   const timing = new WorkspaceWriteTiming(config.baseline)
   // The open transaction's rows written, and the count at which it next re-plans.
   let written = 0
@@ -400,6 +484,7 @@ function createSession(
 
   const live = (): void => {
     if (closed) throw new Error('driver session is closed')
+    if (lost !== undefined) throw lost
   }
   /** Only the write lane's session writes; a reader's write would autocommit outside the lane. */
   const assertMayWrite = (statements: readonly Statement[]): void => {
@@ -412,7 +497,7 @@ function createSession(
     if (state.kind !== 'pending') return []
     const begin = state.begin
     state = OPEN
-    return [{ sql: begin }]
+    return beginSteps(begin)
   }
   /** The workspace lock's steps, for a write in `context`; none for a global write. */
   const lockSteps = (context: StoreContext | undefined): Step[] =>
@@ -464,7 +549,7 @@ function createSession(
       if (result?.status === 'rejected') throw result.reason
       return [statementResult(statement, settledRows(result))]
     }
-    const head: Step[] = [{ sql: writes ? BEGIN_WRITE : BEGIN_READ }, ...lockSteps(context)]
+    const head: Step[] = [...beginSteps(writes ? BEGIN_WRITE : BEGIN_READ), ...lockSteps(context)]
     if (locked) timing.begin(context.workspaceId)
     const results = await pipeline(
       connection,
@@ -556,7 +641,7 @@ function createSession(
         state = { kind: 'pending', begin: BEGIN_WRITE }
         return
       }
-      const steps: Step[] = [{ sql: BEGIN_WRITE }, ...lockSteps(context)]
+      const steps: Step[] = [...beginSteps(BEGIN_WRITE), ...lockSteps(context)]
       timing.begin(context.workspaceId)
       const results = await pipeline(connection, steps, 0, steps.length - 1)
       const failure = lockFailure(results, steps.length - 1, context)
@@ -587,10 +672,16 @@ function createSession(
     },
 
     async rollback() {
-      live()
+      if (closed) throw new Error('driver session is closed')
       growthEnds()
       if (state.kind !== 'open') {
         state = NONE
+        return
+      }
+      if (lost !== undefined) {
+        // Postgres rolled the transaction back when it ended the session.
+        state = NONE
+        timing.end('failed')
         return
       }
       state = NONE
@@ -624,6 +715,13 @@ function createSession(
     async close() {
       if (closed) return
       closed = true
+      if (lost !== undefined) {
+        // postgres.js has already taken the closed connection back, and may have
+        // reconnected it for another lease: releasing it here would free that lease's.
+        if (state.kind === 'open') timing.end('failed')
+        state = NONE
+        return
+      }
       // The scheduler always ends the transaction first; a connection must never go
       // back to the pool inside one, so a session closed with one open rolls it back.
       if (state.kind === 'open') {
@@ -631,6 +729,7 @@ function createSession(
         timing.end('rolled-back')
       }
       state = NONE
+      if (watched?.onclose === onConnectionClose) watched.onclose = null
       connection.release()
     },
   }
@@ -676,7 +775,14 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
   // Before the pool exists, so a refused split leaves nothing to end.
   const lanes = pgLanes(poolSize, options)
   const acquireTimeoutMs = options.acquireTimeoutMs ?? DEFAULT_ACQUIRE_TIMEOUT_MS
+  const writeBudgetMs = options.writeBudgetMs ?? DEFAULT_WRITE_BUDGET_MS
+  if (!Number.isInteger(writeBudgetMs) || writeBudgetMs < 1 || writeBudgetMs > MAX_TIMEOUT_MS) {
+    throw new Error(
+      `pg driver: writeBudgetMs must be a whole number of milliseconds from 1 to ${MAX_TIMEOUT_MS}, got ${options.writeBudgetMs}`,
+    )
+  }
   const config: SessionConfig = {
+    idleInTransactionMs: writeBudgetMs,
     lockTimeoutMs: Math.max(1, Math.floor(options.lockTimeoutMs ?? DEFAULT_LOCK_TIMEOUT_MS)),
     baseline: new PlainRoundTripBaseline(),
     replanRowsWritten: replanThreshold(options.replanRowsWritten),
@@ -696,7 +802,7 @@ export function createPgStoreDriver(options: PgDriverOptions): PgStoreDriver {
     onnotice: () => undefined,
   })
   const limits: DriverLimits = {
-    writeBudgetMs: options.writeBudgetMs ?? DEFAULT_WRITE_BUDGET_MS,
+    writeBudgetMs,
     busyRetry: options.busyRetry ?? PG_BUSY_RETRY,
   }
   let closed = false

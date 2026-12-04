@@ -169,7 +169,8 @@ export type StatementProbe = (observation: StatementObservation) => void
  *    BEGIN goes out with the body's first statement. A body that runs nothing costs
  *    nothing, its COMMIT included.
  *  - `begin('write')` in a workspace is one round trip: BEGIN, `SET LOCAL
- *    lock_timeout` and the workspace lock, pipelined.
+ *    lock_timeout`, `SET LOCAL idle_in_transaction_session_timeout` and the workspace
+ *    lock, pipelined (every BEGIN carries the idle timeout, POD-7899).
  *  - every statement and every batch is one round trip, inside a transaction (a
  *    batch with its savepoint) or at the root (wrapped `BEGIN … COMMIT` when it needs
  *    it); a failed batch inside a transaction one more, to roll its savepoint back.

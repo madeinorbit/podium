@@ -9,7 +9,9 @@
  * kept itself would only restate its own design.
  */
 
+import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { createServer, type Server, type Socket, connect as tcpConnect } from 'node:net'
+import { fileURLToPath } from 'node:url'
 import { asWorkspaceId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { sql } from 'drizzle-orm'
@@ -185,6 +187,14 @@ describe('Postgres store driver, without a database', () => {
     )
   })
 
+  it('refuses a write budget Postgres cannot take as an idle-in-transaction timeout', () => {
+    for (const writeBudgetMs of [0, 1.5, Number.POSITIVE_INFINITY, 2 ** 31]) {
+      expect(() => createPgStoreDriver({ url: nowhere, writeBudgetMs })).toThrow(
+        /writeBudgetMs must be a whole number of milliseconds/,
+      )
+    }
+  })
+
   it('classifies as busy only what it marked busy while acquiring', async () => {
     const driver = createPgStoreDriver({ url: nowhere })
     expect(driver.classify(new PgPoolTimeoutError(5))).toBe('fatal')
@@ -280,7 +290,7 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
         marks.push(proxy.roundTrips() - before)
       }, WS_A)
       const total = proxy.roundTrips() - before
-      // BEGIN + SET LOCAL lock_timeout + the lock, as one round trip.
+      // BEGIN, the two SET LOCALs and the lock, as one round trip.
       expect(marks).toEqual([1, 2, 3])
       // ...and the COMMIT.
       expect(total).toBe(4)
@@ -755,6 +765,105 @@ describe.runIf(testStoreEngine() === 'pg')('Postgres store driver', () => {
       expect(refused).toMatchObject({ code: 'ECONNREFUSED' })
       expect(driver.classify(refused)).toBe('busy')
     })
+  })
+
+  describe('a quiet transaction is cut (POD-7899)', () => {
+    it("sets the write budget as every transaction's idle-in-transaction timeout", async () => {
+      const store = openStore({ writeBudgetMs: 1_500 })
+      const setting = "SELECT current_setting('idle_in_transaction_session_timeout') AS t"
+      const write = await store.transact(async (tx) => await tx.drizzle.all(setting), WS_A)
+      const globalWrite = await store.transact(async (tx) => {
+        await tx.drizzle.run('INSERT INTO notes (id, body) VALUES ($1, $2)', 'g', 'g')
+        return await tx.drizzle.all(setting)
+      })
+      const read = await store.read(async (tx) => await tx.drizzle.all(setting))
+      expect([write, globalWrite, read]).toEqual([
+        [{ t: '1500ms' }],
+        [{ t: '1500ms' }],
+        [{ t: '1500ms' }],
+      ])
+      // SET LOCAL: it ends with the transaction, and the pooled connection keeps the
+      // server's own setting for whatever runs on it next.
+      expect(await store.drizzle.all(setting)).not.toEqual([{ t: '1500ms' }])
+    })
+
+    it("ends a frozen process's transaction; the other process writes on, and the frozen one sends nothing on the reconnected connection", async () => {
+      const budgetMs = 1_000
+      const fixture = fileURLToPath(
+        new URL('../../test-support/pg-frozen-writer.ts', import.meta.url),
+      )
+      const bun = process.versions.bun === undefined ? 'bun' : process.execPath
+      const child: ChildProcessWithoutNullStreams = spawn(
+        bun,
+        ['--conditions=@podium/source', fixture],
+        {
+          env: {
+            ...process.env,
+            PG_FROZEN_WRITER_URL: url,
+            PG_FROZEN_WRITER_BUDGET_MS: String(budgetMs),
+          },
+        },
+      )
+      const lines: Record<string, unknown>[] = []
+      let output = ''
+      let stderr = ''
+      child.stdout.on('data', (chunk) => {
+        output += String(chunk)
+        let at = output.indexOf('\n')
+        while (at !== -1) {
+          lines.push(JSON.parse(output.slice(0, at)) as Record<string, unknown>)
+          output = output.slice(at + 1)
+          at = output.indexOf('\n')
+        }
+      })
+      child.stderr.on('data', (chunk) => {
+        stderr += String(chunk)
+      })
+      const exited = new Promise<number | null>((resolve) => child.once('exit', resolve))
+      try {
+        expect(await eventually(() => lines.length > 0, 20_000), stderr).toBe(true)
+        const holding = lines[0]?.holding as number
+        expect(holding).toBeGreaterThan(0)
+        child.kill('SIGSTOP')
+
+        // The frozen process holds ws_a's feed row; this write waits on it until Postgres
+        // ends the frozen session, a budget after its last statement.
+        const started = performance.now()
+        await openStore().transact(async (tx) => {
+          await tx.drizzle.run('INSERT INTO notes (id, body) VALUES ($1, $2)', 'live', 'l')
+        }, WS_A)
+        const waitedMs = performance.now() - started
+        expect(waitedMs).toBeLessThan(budgetMs + 3_000)
+        const [gone] = await admin.unsafe<{ n: number }>(
+          'SELECT count(*)::int AS n FROM pg_stat_activity WHERE pid = $1',
+          [holding],
+        )
+        expect(gone?.n).toBe(0)
+
+        child.kill('SIGCONT')
+        child.stdin.write('resume\n')
+        expect(await eventually(() => lines.length > 1, 20_000), stderr).toBe(true)
+        expect(await exited).toBe(0)
+        expect(lines[1]).toEqual({
+          outcome: {
+            transaction: 'failed',
+            error: 'PgConnectionLostError',
+            code: 'CONNECTION_CLOSED',
+          },
+          // The lease that queued behind it got the reconnected connection and reads.
+          queuedRead: [{ one: 1 }],
+        })
+        // Neither of the frozen transaction's rows: not the one Postgres rolled back, nor
+        // the one the resumed body would have sent on the reconnected connection.
+        expect(await bodies()).toEqual(['live'])
+      } finally {
+        if (child.exitCode === null && child.signalCode === null) {
+          child.kill('SIGCONT')
+          child.kill('SIGKILL')
+          await exited
+        }
+      }
+    }, 30_000)
   })
 
   describe('atomic batches and aborted transactions', () => {
