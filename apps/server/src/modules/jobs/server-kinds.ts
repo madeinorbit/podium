@@ -17,4 +17,5 @@ export async function loadServerJobKinds(): Promise<void> {
 
   // Telegram retention (POD-7904).
   await import('../messaging/telegram-retention-job')
+  await import('../quota-history/prune-job')
 }

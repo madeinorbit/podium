@@ -32,9 +32,16 @@ import {
   type QuotaWindowHistoryWire,
   type QuotaWindowInstance,
   type UserId,
+  type WorkspaceId,
 } from '@podium/model'
-import { asc, desc, eq, gte, lt, sql } from 'drizzle-orm'
+import { asc, desc, eq, gte, inArray, lt, sql } from 'drizzle-orm'
 import type { quotaWindows } from '../migrations/schema'
+import { scheduleJob } from '../modules/jobs/schedule'
+import {
+  QUOTA_HISTORY_PRUNE_JOB,
+  QUOTA_HISTORY_RETENTION_MS,
+} from '../modules/quota-history/prune-job-refs'
+import type { StoreDatabase } from '../store'
 import { dialectPrepared } from './executor/dialect-prepared'
 import type {
   StoreTables,
@@ -286,9 +293,37 @@ const pruneWindows = prepared((db, t) =>
     .where(
       inWorkspace(
         t.quotaWindows,
-        lt(t.quotaWindows.resetsAtMs, param(t.quotaWindows.resetsAtMs, 'cutoffMs')),
+        inArray(
+          sql`(${t.quotaWindows.accountKey}, ${t.quotaWindows.windowKey}, ${t.quotaWindows.resetsAtBucket})`,
+          db
+            .select({
+              accountKey: t.quotaWindows.accountKey,
+              windowKey: t.quotaWindows.windowKey,
+              bucket: t.quotaWindows.resetsAtBucket,
+            })
+            .from(t.quotaWindows)
+            .where(
+              inWorkspace(
+                t.quotaWindows,
+                lt(t.quotaWindows.resetsAtMs, param(t.quotaWindows.resetsAtMs, 'cutoffMs')),
+              ),
+            )
+            .orderBy(asc(t.quotaWindows.resetsAtMs))
+            .limit(sql.placeholder('limit')),
+        ),
       ),
     )
+    .returning({ accountKey: t.quotaWindows.accountKey })
+    .prepare(),
+)
+
+const oldestReset = prepared((db, t) =>
+  db
+    .select({ resetsAtMs: t.quotaWindows.resetsAtMs })
+    .from(t.quotaWindows)
+    .where(inWorkspace(t.quotaWindows))
+    .orderBy(asc(t.quotaWindows.resetsAtMs))
+    .limit(1)
     .prepare(),
 )
 
@@ -353,7 +388,14 @@ export class QuotaHistoryRepository {
   protected readonly createOrJoinTransaction: TransactionRunner
 
   /** One workspace's queries (POD-6959 design 2.4): every statement binds its workspace. */
-  constructor(queries: WorkspaceQueries) {
+  constructor(
+    queries: WorkspaceQueries,
+    /** Full stores schedule retention; isolated repository slices omit the install queue. */
+    private readonly jobScope?: {
+      readonly database: StoreDatabase
+      readonly workspaceId: WorkspaceId
+    },
+  ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
   }
@@ -411,6 +453,13 @@ export class QuotaHistoryRepository {
         }
       }
       await this.insert(openInstance(sample, samplingIntervalMs), ownerUserId)
+      if (this.jobScope) {
+        await scheduleJob(this.jobScope.database, QUOTA_HISTORY_PRUNE_JOB, {
+          workspaceId: this.jobScope.workspaceId,
+          payload: undefined,
+          due: { at: sample.resetsAtMs + QUOTA_HISTORY_RETENTION_MS },
+        })
+      }
       return { openedWindow: true }
     })
   }
@@ -477,15 +526,14 @@ export class QuotaHistoryRepository {
     return row ? parseTrail(row.trailJson) : []
   }
 
-  /**
-   * Drop windows that reset before `cutoffMs`.
-   *
-   * Pruned inline by the writer. A single indexed DELETE on this small table
-   * needs no separately scheduled background job.
-   */
-  async prune(cutoffMs: number): Promise<number> {
-    const res = await pruneWindows(this.db).run({ cutoffMs })
-    return Number(res.changes)
+  /** Drop at most `limit` windows before the cutoff, oldest first. */
+  async prune(cutoffMs: number, limit: number): Promise<number> {
+    return (await pruneWindows(this.db).all({ cutoffMs, limit })).length
+  }
+
+  /** The next retained window's reset time, read through idx_quota_windows_resets. */
+  async oldestReset(): Promise<number | undefined> {
+    return (await oldestReset(this.db).get())?.resetsAtMs
   }
 
   async countAll(): Promise<number> {

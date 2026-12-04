@@ -74,6 +74,7 @@ export type CoreMachineCommandOp =
 export type CoreJobOp =
   | { op: 'recurringTimer'; input: CoreRecurringTimerOp }
   | { op: 'attentionPush'; input: CoreAttentionPushOp }
+  | { op: 'quotaHistory'; action: 'record' | 'count'; resetsAtMs?: number }
   | {
       op: 'housekeeping'
       action:
@@ -1321,6 +1322,13 @@ export async function startCoreTestCluster(
     },
     async recurringTimer(index: number, input: CoreRecurringTimerOp): Promise<boolean> {
       return (await coreAt(index).job({ op: 'recurringTimer', input })) as boolean
+    },
+    /** Save or count quota history through a real Core's workspace store. */
+    async quotaHistory(
+      index: number,
+      op: Omit<Extract<CoreJobOp, { op: 'quotaHistory' }>, 'op'>,
+    ): Promise<number> {
+      return (await coreAt(index).job({ op: 'quotaHistory', ...op })) as number
     },
     async scheduleTestJob(
       index: number,

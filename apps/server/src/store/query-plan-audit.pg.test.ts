@@ -1969,6 +1969,27 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     }
   })
 
+  it('bounds quota retention through the reset index and deletes selected window keys without a table scan', async () => {
+    const entries = audited.filter((entry) =>
+      /store\/quota-history\.ts:(pruneWindows|oldestReset)$/.test(entry.key),
+    )
+    expect(entries).toHaveLength(2)
+    for (const entry of entries) {
+      // The generic seed has only 50 quota rows. Prove the index plan independently of that
+      // small-table costing, as the audit does for every structural index plan.
+      const plan = await explainForced(admin, entry.sql)
+      expect(indexesInPlan(plan), entry.key).toContain('idx_quota_windows_resets')
+      expect(
+        nodesOf(plan).filter((node) => node['Node Type'] === 'Seq Scan'),
+        entry.key,
+      ).toEqual([])
+      expect(
+        nodesOf(plan).filter((node) => node['Node Type'] === 'Sort'),
+        entry.key,
+      ).toEqual([])
+    }
+  })
+
   it('reads every asking collection shape through idx_sessions_asking', () => {
     const asking = audited.filter(
       (entry) =>

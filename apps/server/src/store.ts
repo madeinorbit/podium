@@ -1567,7 +1567,7 @@ export class SessionStore {
     this.notices = new NoticesRepository(this.queries)
     this.concertmaster = new ConcertmasterRepository(this.queries)
     this.personMemory = new PersonMemoryRepository(this.queries)
-    this.quotaHistory = new QuotaHistoryRepository(this.queries)
+    this.quotaHistory = new QuotaHistoryRepository(this.queries, { database, workspaceId })
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
     this.messages.setExpiryScheduled(async (message) => {

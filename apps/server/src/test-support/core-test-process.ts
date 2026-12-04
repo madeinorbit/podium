@@ -66,6 +66,7 @@ import {
   MAIL_MOVE_SESSION,
   seedMailMove,
 } from './mail-move'
+import { quotaSample } from './quota-history'
 import { coreSessionFollowUp } from './session-follow-ups'
 import { cookieOf } from './test-identity'
 
@@ -751,6 +752,13 @@ process.on('message', (command: CoreTestCommand) => {
     if (command.op === 'attentionPush') {
       if (!attentionPush) throw new Error('attention push observation is not enabled')
       return await attentionPush(command.input)
+    }
+    if (command.op === 'quotaHistory') {
+      if (command.action === 'record') {
+        const reset = command.resetsAtMs ?? Date.now()
+        await store.quotaHistory.record(quotaSample(reset, { windowKey: String(reset) }), 900_000)
+      }
+      return await store.quotaHistory.countAll()
     }
     if (command.op === 'housekeeping') {
       if (command.action === 'seed-events')

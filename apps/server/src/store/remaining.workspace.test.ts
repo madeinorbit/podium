@@ -173,7 +173,7 @@ describe('quota windows (store/quota-history.ts)', () => {
 
   it.each(TAGS)('prune in %s drops only its own windows', async (tag) => {
     await leavesOtherUnchanged(tag, async (store) => {
-      expect(await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER)).toBe(3)
+      expect(await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER, 500)).toBe(3)
     })
     expect(await stores[tag].quotaHistory.countAll()).toBe(0)
     expect(await stores[other(tag)].quotaHistory.countAll()).toBe(3)

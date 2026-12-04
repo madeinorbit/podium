@@ -34,8 +34,7 @@ export const QUOTA_SAMPLE_INTERVAL_MS = 15 * 60 * 1000
 /** Let the fleet connect before the first fan-out; an empty poll writes nothing. */
 export const QUOTA_SAMPLE_BOOT_DELAY_MS = 30 * 1000
 
-/** Windows that reset longer ago than this are dropped. */
-export const QUOTA_HISTORY_RETENTION_MS = 90 * 24 * 60 * 60 * 1000
+export { QUOTA_HISTORY_RETENTION_MS } from './prune-job-refs'
 
 /** Default lookback for the ledger read — the full retained range. */
 export const QUOTA_HISTORY_DEFAULT_DAYS = 90
@@ -106,8 +105,6 @@ export interface QuotaSamplerOptions {
   ownerOf?: QuotaOwnerOf
   intervalMs?: number
   bootDelayMs?: number
-  retentionMs?: number
-  now?: () => number
 }
 
 export class QuotaSampler {
@@ -117,9 +114,7 @@ export class QuotaSampler {
   private disposed = false
 
   private readonly intervalMs: number
-  private readonly retentionMs: number
   private readonly bootDelayMs: number
-  private readonly now: () => number
   private readonly ownerOf: QuotaOwnerOf
 
   constructor(
@@ -130,8 +125,6 @@ export class QuotaSampler {
     this.intervalMs = options.intervalMs ?? QUOTA_SAMPLE_INTERVAL_MS
     this.ownerOf = options.ownerOf ?? NO_OWNER
     this.bootDelayMs = options.bootDelayMs ?? QUOTA_SAMPLE_BOOT_DELAY_MS
-    this.retentionMs = options.retentionMs ?? QUOTA_HISTORY_RETENTION_MS
-    this.now = options.now ?? Date.now
   }
 
   start(): void {
@@ -187,16 +180,6 @@ export class QuotaSampler {
     }
     if (this.disposed) return undefined
     await recordQuotaSamples(this.history, machines, this.intervalMs, this.ownerOf)
-    await this.pruneExpired()
     return machines
-  }
-
-  private async pruneExpired(): Promise<void> {
-    try {
-      const deleted = await this.history.prune(this.now() - this.retentionMs)
-      if (deleted > 0) log.debug('pruned quota windows', { deleted })
-    } catch (err) {
-      log.debug('quota prune failed', { err })
-    }
   }
 }

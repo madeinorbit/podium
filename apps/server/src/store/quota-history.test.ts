@@ -209,7 +209,7 @@ describe('retention', () => {
       sample({ resetsAtMs: Date.parse('2026-08-25T01:00:00Z') }),
       SAMPLING,
     )
-    expect(await store.quotaHistory.prune(Date.parse('2026-08-01T00:00:00Z'))).toBe(1)
+    expect(await store.quotaHistory.prune(Date.parse('2026-08-01T00:00:00Z'), 500)).toBe(1)
     expect(await store.quotaHistory.countAll()).toBe(1)
   })
 })

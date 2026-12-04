@@ -1028,6 +1028,19 @@ describe('POD-6148 — every repository query is served by an index', () => {
     ])
   })
 
+  it('bounds quota retention through the reset index and deletes selected window keys without a table scan', () => {
+    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+    const entries = auditDefinitions(keyed).audited.filter((entry) =>
+      /store\/quota-history\.ts:(pruneWindows|oldestReset)$/.test(entry.key),
+    )
+    expect(entries).toHaveLength(2)
+    for (const entry of entries) {
+      const plan = entry.plan.join(' | ')
+      expect(plan, entry.key).toContain('idx_quota_windows_resets')
+      expect(plan, entry.key).not.toMatch(/SCAN quota_windows\b|USE TEMP B-TREE/)
+    }
+  })
+
   it('joins offered conversation files once with composite-key segment seeks (POD-7433)', () => {
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const { audited } = auditDefinitions(keyed)

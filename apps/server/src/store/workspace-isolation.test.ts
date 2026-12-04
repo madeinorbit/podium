@@ -808,7 +808,7 @@ const remainingGroup: Group = {
         count: await store.quotaHistory.countAll(),
       }),
       write: async ({ store }) => {
-        await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER)
+        await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER, 500)
       },
     },
     notices: {
