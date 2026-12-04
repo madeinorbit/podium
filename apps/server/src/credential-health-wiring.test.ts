@@ -1,11 +1,12 @@
 /**
  * CREDENTIAL HEALTH, WIRED (credential management §7, §8; epic Task 13).
  *
- * The health service's session port is bound by the composition root to the
- * session lifecycle and the interaction aggregate. A session on a removed
- * credential gets one ask naming it, also when the flag is raised inside the
- * remove command's plain-command scope, on a real server with the two-member
- * fixture's sessions. The notice port is bound to the inbox (POD-6881): an
+ * The health service's ports are bound by the composition root. A session's
+ * credential stop is saved inside the remove or unshare command's plain-command
+ * scope as the server's own write (POD-7880: the row's `stopping` is synced
+ * data), on a real server with the two-member fixture's sessions; its flag is
+ * raised where the machine takes it (`spawn-credential.test.ts`). The notice
+ * port is bound to the inbox (POD-6881): an
  * attention notice is raised once and resolved by renewal, and a share notice
  * raised inside the share command reaches the grantee.
  *
@@ -36,15 +37,22 @@ const CREDENTIAL = {
 }
 
 describe('the bound session port inside a credential command', () => {
-  it('flags a session on a removed credential: one ask on the session, naming it', async () => {
+  it('saves the stop of a session on a removed credential inside the remove command', async () => {
     const health = f.handle.registry.modules.credentialHealth
-    await withPlainCommand('credentials.remove', async () => {
-      await health.sessions.flagWithdrawn(f.sessions.alice, CREDENTIAL, 'revoked', 'now')
-    })
-    const open = await f.handle.registry.sessionStore.interactions.listOpen(f.sessions.alice)
-    const flags = open.filter((row) => JSON.stringify(row).includes('Work key'))
-    expect(flags).toHaveLength(1)
-    expect(JSON.stringify(flags[0])).toContain('was removed')
+    const outcome = await withPlainCommand(
+      'credentials.remove',
+      async () =>
+        await health.durableStops?.credentialWithdrawn(
+          f.sessions.alice,
+          CREDENTIAL.id,
+          'revoked',
+          'now',
+        ),
+    )
+    expect(outcome).toBe('saved')
+    expect(
+      await f.handle.registry.sessionStore.sessions.stoppingOf(f.sessions.alice),
+    ).toMatchObject({ when: 'now', for: { credential: CREDENTIAL.id, refusal: 'revoked' } })
   })
 
   it('raises a credential-attention notice in the owner inbox once, and renewal resolves it', async () => {

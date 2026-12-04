@@ -282,7 +282,8 @@
         "durableLabel": "durableLabel",
         "stop": {
           "for": {
-            "credential": "stop.for.credential"
+            "credential": "stop.for.credential",
+            "refusal": "stop.for.refusal"
           },
           "afterTurn": {
             "by": "stop.afterTurn.by"
@@ -292,7 +293,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"credential\":\"stop.for.credential\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"stop\":{\"for\":{\"credential\":\"stop.for.credential\",\"refusal\":\"stop.for.refusal\"},\"afterTurn\":{\"by\":\"stop.afterTurn.by\"}}}"
     },
     {
       "schema": "SessionParkCommandResult",

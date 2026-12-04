@@ -15,7 +15,7 @@
  * | what it holds | each session of the workspace whose row has an open access stop (`sessions.stopping_json`), with that stop |
  * | key | session id, in one workspace's store (one instance per workspace store) |
  * | limit | the sessions with an open stop: a few while a member or credential change is in flight, at most the workspace's running sessions; {@link ACCESS_STOP_HOLDS_WARN} logs past it, nothing is dropped (a dropped hold would let input through) |
- * | filled | at start, one read through `idx_sessions_stopping` (`SessionsRepository.sessionsStopping`) |
+ * | filled | at start, one read through `idx_sessions_stopping` (`SessionsRepository.sessionsStopping`); a process that saved a stop rereads that session at once (`reread`, the same read the refresh makes) |
  * | what removes an entry | a committed write of the row's `stopping_json`: saving, replacing, cancelling or ending the stop (`setStopping`, only in those transactions), and the row's deletion. Every such write is a `session` log row; the local refresh listener re-reads the named rows (`stoppingOfMany`) and sets or removes each key, after the commit |
  * | `all: true` | read again from the start |
  * | tests | `access-stop-holds.test.ts`; `store/workspace-caches.test.ts` (per workspace) |
@@ -86,6 +86,19 @@ export class AccessStopHolds {
   /** The open stop this process knows for the session. */
   stoppingOf(sessionId: SessionId): SessionStopping | undefined {
     return this.held.get(sessionId)
+  }
+
+  /** Whether the session has an open stop, whatever it is for. */
+  isStopping(sessionId: SessionId): boolean {
+    return this.held.has(sessionId)
+  }
+
+  /**
+   * Read these sessions' stops now, as their local refresh will: a stop this process just saved
+   * holds the input from here on, with no wait for the refresh pass (`CredentialHealth`).
+   */
+  async reread(sessionIds: readonly SessionId[]): Promise<void> {
+    await this.refresh({ kind: 'session', ids: sessionIds })
   }
 
   private async refresh(change: LocalRefreshChange): Promise<void> {

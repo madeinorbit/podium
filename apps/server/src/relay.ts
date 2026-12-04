@@ -158,11 +158,7 @@ import { NativeLoginService } from './modules/credentials/native-login'
 import { PLACEMENT_REMOVAL_NUDGE, Placements } from './modules/credentials/placements'
 import { judgeSessionAccess } from './modules/credentials/session-judgment'
 import { HomeSignInService } from './modules/credentials/sign-in'
-import {
-  ownerLeftFlagText,
-  unflagWithdrawn,
-  withdrawnFlagText,
-} from './modules/credentials/stop-flags'
+import { ownerLeftFlagText, withdrawnFlagText } from './modules/credentials/stop-flags'
 import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
@@ -3104,7 +3100,7 @@ export class SessionRegistry {
           }),
       )
     }
-    // The saved stops of an access change (POD-7880): a removal's, here; a member's, on a worker.
+    // The saved stops of an access change (POD-7880): a credential's, here; a member's, on a worker.
     const durableStops = new DurableStops({ store: this.store, now: () => this.now() })
     // Every process holds the input of a session with an open access stop, whoever saved it.
     this.accessStopHolds = new AccessStopHolds({
@@ -3170,30 +3166,6 @@ export class SessionRegistry {
         // server's (`asSystemWrite`, below).
         restartWithResume: async (sessionId) =>
           await credentialRestarts.read().restartWithResume(sessionId),
-        // The process ends and the row parks; the worktree stays as it is (a
-        // dirty tree must not refuse this stop, nor a clean one be freed). A stop
-        // that did not happen throws, so the session's input stays held and the
-        // stop is tried again at its next turn boundary (POD-7591).
-        stop: async (sessionId) => {
-          // A headless session runs a process per turn and its row lives as long
-          // as its thread: the turn in flight is cut, and the next one is judged
-          // and refused with the reason (POD-7594, F5).
-          // The interrupt is not awaited: its turn's own end reports the outcome,
-          // and a judgement of many sessions does not wait on each daemon.
-          if ((await sessionsSvc.readSessionFactsById(sessionId))?.headless) {
-            void sessionsSvc.headless.headlessInterrupt(sessionId)
-            return
-          }
-          const stopped = await asSystemWrite(
-            async () =>
-              await issueSessionLifecycle.stopSession({
-                sessionId,
-                keepWorktree: true,
-                notifyOwner: true,
-              }),
-          )
-          if (!stopped.ok) throw new Error(stopped.reason ?? 'the session did not stop')
-        },
         // Judged as a launch is, from the durable row: no secret is read
         // (POD-7591). The credential is the one a revival reads, a headless
         // session's or an old account's included (POD-7594, F5); the driver is
@@ -3201,13 +3173,6 @@ export class SessionRegistry {
         accessOf: async (sessionId) => {
           const row = await this.store.sessions.getSession(sessionId)
           return row ? await judgeSessionAccess(this.store, row) : { ok: true }
-        },
-        flagWithdrawn: async (sessionId, credential, refusal, stops) => {
-          await raiseStopFlag(sessionId, withdrawnFlagText(credential.label, refusal, stops))
-        },
-        // A re-enable lifted the stop (POD-7594, review F4): the flag that announced it goes.
-        unflagWithdrawn: async (sessionId) => {
-          await unflagWithdrawn(this.store, sessionId, this.now())
         },
         // A hold that ended without a stop: what it kept queued goes out now,
         // not at the next sweep.
@@ -3231,12 +3196,24 @@ export class SessionRegistry {
         await raiseStopFlag(stop.sessionId, ownerLeftFlagText(state, stop.mode))
         return
       }
-      const credential = await this.store.credentials.get(stop.for.credential)
+      // The refusal came with the stop: it was judged once, where the stop was saved. A read
+      // that fails still flags the session, under a plain name (POD-7591 review N-a).
+      let credential: { label: string; status: string } | null | undefined
+      try {
+        credential = await this.store.credentials.get(stop.for.credential)
+      } catch (err) {
+        log.warn('could not read a withdrawn credential for its label', {
+          err,
+          sessionId: stop.sessionId,
+        })
+      }
       const label = credential?.label ?? 'its credential'
-      if (!credential || credential.status === 'revoked') {
-        await raiseStopFlag(stop.sessionId, withdrawnFlagText(label, 'revoked', stop.mode))
+      const refusal = stop.for.refusal ?? (credential?.status === 'revoked' ? 'revoked' : undefined)
+      if (refusal) {
+        await raiseStopFlag(stop.sessionId, withdrawnFlagText(label, refusal, stop.mode))
         return
       }
+      // A stop saved with no refusal: judged once here.
       const row = await this.store.sessions.getSession(stop.sessionId)
       const access = row ? await judgeSessionAccess(this.store, row) : { ok: true as const }
       if (access.ok) return

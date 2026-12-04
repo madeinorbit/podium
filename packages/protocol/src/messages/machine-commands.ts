@@ -94,7 +94,8 @@ export const SessionParkCommandBody = z.object({
   /**
    * AN ACCESS STOP (POD-7880): the person the session runs for left, or its credential was
    * withdrawn. The row still runs: the server parks it when the command ends. `for` names what
-   * the stop is for; only the server reads it. With `afterTurn` the daemon lets the turn that
+   * the stop is for, and for a credential the refusal that withdrew it (the flag's wording);
+   * only the server reads it. With `afterTurn` the daemon lets the turn that
    * runs when the command starts end first, but no later than `afterTurn.by` (an ISO time);
    * without it the turn is cut. A daemon from before this part parks at once.
    */
@@ -102,7 +103,10 @@ export const SessionParkCommandBody = z.object({
     .object({
       for: z.union([
         z.object({ member: z.string().min(1).max(256) }),
-        z.object({ credential: z.string().min(1).max(256) }),
+        z.object({
+          credential: z.string().min(1).max(256),
+          refusal: z.string().min(1).max(64).optional(),
+        }),
       ]),
       afterTurn: z.object({ by: z.string().min(1).max(64) }).optional(),
     })

@@ -146,10 +146,7 @@ async function world() {
         await start(id)
         return { ok: true }
       },
-      stop: async () => {},
-      flagWithdrawn: async () => {},
       accessOf: async () => ({ ok: true }),
-      unflagWithdrawn: async () => {},
       inputReleased: () => {},
     },
   })

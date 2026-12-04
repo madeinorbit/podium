@@ -34,8 +34,10 @@
 import { randomUUID } from 'node:crypto'
 import { createLogger, describeError } from '@podium/logger'
 import {
+  type AccessRefusal,
   asSessionId,
   type CredentialId,
+  isAccessRefusal,
   type MachineId,
   type SessionId,
   type UserId,
@@ -57,8 +59,13 @@ import { SESSION_PARK_KIND, sessionPartition } from './park-command'
 
 const log = createLogger('server:access-stop')
 
-/** What a stop is for: the person who left, or the credential that was taken away. */
-export type AccessStopFor = { readonly member: UserId } | { readonly credential: CredentialId }
+/**
+ * What a stop is for: the person who left, or the credential that was taken away, with the
+ * refusal that took it (absent: judged again when the stop is handed over).
+ */
+export type AccessStopFor =
+  | { readonly member: UserId }
+  | { readonly credential: CredentialId; readonly refusal?: AccessRefusal }
 
 /** `now`: the turn is cut. `at-turn-end`: the turn running when it starts may end first. */
 export type AccessStopMode = 'now' | 'at-turn-end'
@@ -113,7 +120,10 @@ function stopOfBody(commandId: string, body: unknown): OpenAccessStop | undefine
     for:
       'member' in stop.for
         ? { member: stop.for.member as UserId }
-        : { credential: stop.for.credential as CredentialId },
+        : {
+            credential: stop.for.credential as CredentialId,
+            ...(isAccessRefusal(stop.for.refusal) ? { refusal: stop.for.refusal } : {}),
+          },
     mode: stop.afterTurn ? 'at-turn-end' : 'now',
   }
 }
@@ -183,7 +193,12 @@ export async function orderAccessStop(
       durableLabel: target.durableLabel,
       stop: {
         for:
-          'member' in stop.for ? { member: stop.for.member } : { credential: stop.for.credential },
+          'member' in stop.for
+            ? { member: stop.for.member }
+            : {
+                credential: stop.for.credential,
+                ...(stop.for.refusal ? { refusal: stop.for.refusal } : {}),
+              },
         ...(stop.mode === 'at-turn-end'
           ? { afterTurn: { by: new Date(stop.by ?? now).toISOString() } }
           : {}),

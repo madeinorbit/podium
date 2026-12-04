@@ -177,7 +177,7 @@ describe('a member who left', () => {
     await store.credentials.setStatus(bobsKey, 'revoked')
     await stops.memberLeft(BOB, 'removed')
     expect(await open(carolsOnBobs)).toEqual([
-      expect.objectContaining({ for: { credential: bobsKey }, mode: 'now' }),
+      expect.objectContaining({ for: { credential: bobsKey, refusal: 'revoked' }, mode: 'now' }),
     ])
   })
 })
@@ -206,8 +206,58 @@ describe('a credential removed', () => {
     })
     await stops.credentialRemoved(key)
     expect(await open(bobs)).toEqual([
-      expect.objectContaining({ for: { credential: key }, mode: 'now' }),
+      expect.objectContaining({ for: { credential: key, refusal: 'revoked' }, mode: 'now' }),
     ])
+    expect(await open(parked)).toEqual([])
+  })
+})
+
+describe('a credential withdrawn from one session', () => {
+  it('saves its stop now, or at the end of the turn by the ceiling, and the row shows it', async () => {
+    const key = await credential(CAROL, 'Withdrawn')
+    const cut = await session('ses_bob_grant_taken', BOB, { credentialId: key })
+    const waits = await session('ses_bob_machine_withdrawn', BOB, { credentialId: key })
+    expect(await stops.credentialWithdrawn(cut, key, 'not-yours', 'now')).toBe('saved')
+    expect(await stops.credentialWithdrawn(waits, key, 'machine-not-allowed', 'at-turn-end')).toBe(
+      'saved',
+    )
+    expect(await open(cut)).toEqual([
+      expect.objectContaining({ for: { credential: key, refusal: 'not-yours' }, mode: 'now' }),
+    ])
+    expect((await bodyOf(waits)).stop).toEqual({
+      for: { credential: key, refusal: 'machine-not-allowed' },
+      afterTurn: { by: new Date(NOW + TURN_STOP_CEILING_MS).toISOString() },
+    })
+    expect(await store.sessions.stoppingOf(waits)).toMatchObject({
+      when: 'at-turn-end',
+      for: { credential: key, refusal: 'machine-not-allowed' },
+    })
+  })
+
+  it('one stop per session: a second adds nothing, a stop now takes the place of a waiting one', async () => {
+    const key = await credential(CAROL, 'Twice')
+    const live = await session('ses_bob_twice', BOB, { credentialId: key })
+    expect(await stops.credentialWithdrawn(live, key, 'machine-not-allowed', 'at-turn-end')).toBe(
+      'saved',
+    )
+    expect(await stops.credentialWithdrawn(live, key, 'machine-not-allowed', 'at-turn-end')).toBe(
+      'already',
+    )
+    const [waiting] = await open(live)
+    expect(await stops.credentialWithdrawn(live, key, 'not-yours', 'now')).toBe('saved')
+    expect(await stops.credentialWithdrawn(live, key, 'machine-not-allowed', 'at-turn-end')).toBe(
+      'already',
+    )
+    const [now] = await open(live)
+    expect(now).toMatchObject({ mode: 'now' })
+    expect(now!.commandId).not.toBe(waiting!.commandId)
+    expect((await store.sessions.stoppingOf(live))?.commandId).toBe(now!.commandId)
+  })
+
+  it('a session that does not run gets none', async () => {
+    const key = await credential(CAROL, 'Parked')
+    const parked = await session('ses_bob_parked', BOB, { credentialId: key, status: 'exited' })
+    expect(await stops.credentialWithdrawn(parked, key, 'revoked', 'now')).toBe('not-running')
     expect(await open(parked)).toEqual([])
   })
 })

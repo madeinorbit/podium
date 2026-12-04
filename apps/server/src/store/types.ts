@@ -4,6 +4,7 @@
  */
 
 import type {
+  AccessRefusal,
   AccountId,
   AgentRuntimeState,
   Attribution,
@@ -906,5 +907,7 @@ export interface SessionStopping {
   readonly commandId: string
   readonly when: 'now' | 'at-turn-end'
   readonly by?: string
-  readonly for: { readonly member: UserId } | { readonly credential: CredentialId }
+  readonly for:
+    | { readonly member: UserId }
+    | { readonly credential: CredentialId; readonly refusal?: AccessRefusal }
 }

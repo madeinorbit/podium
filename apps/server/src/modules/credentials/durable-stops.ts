@@ -1,10 +1,10 @@
 /**
  * THE SAVED STOPS OF AN ACCESS CHANGE (POD-7880; before, POD-7594's in-process stops).
  *
- * A member removed or disabled, or a credential removed, stops sessions. Every stop here is a
- * saved machine command (`sessions/access-stop-command.ts`): this class reads only the store and
- * writes only commands and flags, so a background worker with no machine link runs it, and the
- * machine takes the stop when it connects, from whichever process holds its link.
+ * A member removed or disabled, or a credential removed or withdrawn, stops sessions. Every stop
+ * here is a saved machine command (`sessions/access-stop-command.ts`): this class reads only the
+ * store and writes only commands and flags, so a background worker with no machine link runs it,
+ * and the machine takes the stop when it connects, from whichever process holds its link.
  *
  * - REMOVED: every running session the member owns stops now, its turn cut, whatever it runs on
  *   (security review F1 of POD-7594: such a process keeps the machine's login, the worktree and
@@ -30,18 +30,20 @@
  */
 import { createLogger } from '@podium/logger'
 import type { CredentialId, MachineId, SessionId, UserId } from '@podium/model'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import type { SessionRow } from '../../store/types'
 import {
   type AccessStopFor,
   type AccessStopMode,
   cancelAccessStops,
+  type OrderedAccessStop,
   openAccessStopsOn,
   orderAccessStop,
 } from '../sessions/access-stop-command'
 import { credentialNamedBy } from '../sessions/launch-config'
-import { STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
-import { type DurableStopPort, TURN_STOP_CEILING_MS } from './health'
+import { type AccessRefusal, STOPS_AT_ONCE, WITHDRAWS_ACCESS } from './access'
+import { type DurableStopOutcome, type DurableStopPort, TURN_STOP_CEILING_MS } from './health'
 import { judgeSessionAccess } from './session-judgment'
 import { unflagOwnerLeft, unflagWithdrawn } from './stop-flags'
 
@@ -74,8 +76,24 @@ export class DurableStops implements DurableStopPort {
     const rows = await this.store.sessions.getSessions(ids)
     for (const row of rows.values()) {
       if (!isRunning(row)) continue
-      await this.stop(row, { credential: credentialId }, 'now')
+      await this.stop(row, { credential: credentialId, refusal: 'revoked' }, 'now')
     }
+  }
+
+  /**
+   * One running session may no longer use this credential (a grant taken back, a machine
+   * withdrawn, a refresh refused: `CredentialHealth`): its stop, now or at its turn's end.
+   */
+  async credentialWithdrawn(
+    sessionId: SessionId,
+    credentialId: CredentialId,
+    refusal: AccessRefusal,
+    mode: AccessStopMode,
+  ): Promise<DurableStopOutcome> {
+    const row = await this.store.sessions.getSession(sessionId)
+    if (!row || !isRunning(row)) return 'not-running'
+    const ordered = await this.stop(row, { credential: credentialId, refusal }, mode)
+    return ordered.saved ? 'saved' : ordered.reason
   }
 
   /** The member was removed or disabled, and the change committed. */
@@ -147,7 +165,7 @@ export class DurableStops implements DurableStopPort {
       if (access.ok || !WITHDRAWS_ACCESS.has(access.refusal)) return
       await this.stop(
         row,
-        { credential: access.credentialId },
+        { credential: access.credentialId, refusal: access.refusal },
         STOPS_AT_ONCE.has(access.refusal) ? 'now' : 'at-turn-end',
       )
     } catch (err) {
@@ -191,19 +209,28 @@ export class DurableStops implements DurableStopPort {
     }
   }
 
-  private async stop(row: SessionRow, why: AccessStopFor, mode: AccessStopMode): Promise<void> {
+  private async stop(
+    row: SessionRow,
+    why: AccessStopFor,
+    mode: AccessStopMode,
+  ): Promise<OrderedAccessStop> {
     const now = this.now()
     try {
-      await orderAccessStop(
-        this.store,
-        {
-          sessionId: row.id,
-          machineId: row.machineId,
-          durableLabel: row.durableLabel,
-          ...(row.headless ? { headless: true } : {}),
-        },
-        { for: why, mode, by: now + this.ceilingMs },
-        { now },
+      // The server's own write, also when a plain command set it off (`credentials.remove`,
+      // `credentials.unshare`): the row's `stopping` is synced data.
+      return await asSystemWrite(
+        async () =>
+          await orderAccessStop(
+            this.store,
+            {
+              sessionId: row.id,
+              machineId: row.machineId,
+              durableLabel: row.durableLabel,
+              ...(row.headless ? { headless: true } : {}),
+            },
+            { for: why, mode, by: now + this.ceilingMs },
+            { now },
+          ),
       )
     } catch (err) {
       log.warn('could not save the stop of a session', { err, sessionId: row.id })
