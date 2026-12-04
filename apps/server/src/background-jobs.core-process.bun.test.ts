@@ -1317,8 +1317,14 @@ test.each([
     await cluster.start(2)
     await finished()
     await expectCount(3)
-    expect((await cluster.jobDiagnostics(0)).runners).toEqual([])
-    expect((await cluster.jobDiagnostics(1)).runners).toEqual([])
+    // Machine edges may run temporary daemon-link jobs, but attention belongs to the worker.
+    for (const index of [0, 1]) {
+      const { runners } = await cluster.jobDiagnostics(index)
+      expect(runners.every((runner) => runner.lane === 'machine-link')).toBe(true)
+      expect(runners.flatMap((runner) => Object.keys(runner.kinds))).not.toContain(
+        ATTENTION_PUSH.kind,
+      )
+    }
     await device.close()
   } finally {
     await cluster.close()
