@@ -13,7 +13,7 @@
  */
 
 import type { MachineId, UserId } from '@podium/model'
-import { and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, sql } from 'drizzle-orm'
 import type { machineCommandHeads, machineCommands } from '../migrations/schema'
 import type { StoreTables, WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import { inWorkspace, param, prepared, WORKSPACE } from './executor/sync-drizzle'
@@ -219,10 +219,24 @@ const writeHeads = prepared((db, t) =>
     .prepare(),
 )
 
-const waitingCount = prepared((db, t) =>
+/**
+ * How many commands wait for a machine, and how many of those are in one partition: the two
+ * backlogs a creation is checked against (POD-7907), in one statement over the machine's waiting
+ * rows, read through `idx_machine_commands_machine_state` (workspace, machine, state) on both
+ * engines: at most the machine's cap of rows, never the command history. Bare column names in
+ * the select list, because on SQLite the FROM is an INDEXED BY clause; named, because Postgres
+ * would name both expressions after their function (POD-7103).
+ */
+const waitingCounts = prepared((db, t) =>
   db
-    .select({ n: count() })
-    .from(mc(t))
+    .select({
+      machine: sql<number>`count(*)`.mapWith(Number).as('machine'),
+      partition:
+        sql<number>`coalesce(sum(case when partition_key = ${param(mc(t).partitionKey, 'partition')} then 1 else 0 end), 0)`
+          .mapWith(Number)
+          .as('partition'),
+    })
+    .from(throughIndex(db, mc(t), 'idx_machine_commands_machine_state'))
     .where(inWorkspace(mc(t), machineIs(t), eq(mc(t).state, 'waiting')))
     .prepare(),
 )
@@ -495,6 +509,23 @@ const partitionKindIs = (t: StoreTables) =>
     eq(mc(t).kind, param(mc(t).kind, 'kind')),
   )
 
+/**
+ * The commands of a kind in a partition that have not ended (POD-7907: a session's parks): a few
+ * rows, read through the partition's key instead of every open command of the machine.
+ */
+const openAllOfKindInPartition = prepared((db, t) =>
+  db
+    .select({
+      id: mc(t).id,
+      machineId: mc(t).machineId,
+      bodyJson: mc(t).bodyJson,
+      cancelRequested: mc(t).cancelRequested,
+    })
+    .from(mc(t))
+    .where(inWorkspace(mc(t), partitionKindIs(t), open(t)))
+    .prepare(),
+)
+
 /** The newest command of a kind in a partition, whatever its state. */
 const newestOfKindInPartition = prepared((db, t) =>
   db
@@ -568,9 +599,13 @@ export class MachineCommandsRepository {
     })
   }
 
-  async waitingCount(machineId: MachineId): Promise<number> {
-    const row = await waitingCount(this.db).get({ machineId })
-    return row?.n ?? 0
+  /** The machine's waiting commands, and those of them in `partition`. */
+  async waitingCounts(
+    machineId: MachineId,
+    partition: string,
+  ): Promise<{ machine: number; partition: number }> {
+    const row = await waitingCounts(this.db).get({ machineId, partition })
+    return { machine: row?.machine ?? 0, partition: row?.partition ?? 0 }
   }
 
   async waitingAbove(
@@ -699,6 +734,17 @@ export class MachineCommandsRepository {
   ): Promise<MachineCommandRow | undefined> {
     const [row] = await openOfKindInPartition(this.db).all({ partition, kind })
     return row ? toRow(row) : undefined
+  }
+
+  /** The commands of `kind` in `partition` that have not ended, with their body (POD-7907). */
+  async openAllOfKindInPartition(
+    partition: string,
+    kind: string,
+  ): Promise<{ id: string; machineId: string; bodyJson: string; cancelRequested: boolean }[]> {
+    return (await openAllOfKindInPartition(this.db).all({ partition, kind })).map((row) => ({
+      ...row,
+      cancelRequested: Boolean(row.cancelRequested),
+    }))
   }
 
   /** The newest command of `kind` in `partition`, whatever its state (POD-7680). */

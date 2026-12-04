@@ -31,6 +31,10 @@ defineCommandKind({
   schema: SessionInterruptCommandBody,
   // A member who lost the machine between the press and the hand-over stops nothing.
   recheck: true,
+  // A stop is never refused for a full backlog (POD-7907): a headless session's access stop
+  // (POD-7880) is this command, and every one expires unsent after
+  // SESSION_INTERRUPT_START_WITHIN_MS, which bounds how many wait.
+  neverRefusedForBacklog: true,
 })
 
 /** The command that carries the stop of an effect record: one per record. */

@@ -7,12 +7,17 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { asMachineId, firstAdminMemberId, type MachineId, type UserId } from '@podium/model'
-import type { ControlMessage, MachineCommandMessage } from '@podium/protocol/daemon'
+import type {
+  ControlMessage,
+  MachineCommandKind,
+  MachineCommandMessage,
+} from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import type { SessionStore } from '../../store'
 import { runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
 import {
@@ -20,6 +25,7 @@ import {
   createMachineCommand,
   getMachineCommand,
   MACHINE_COMMAND_BACKLOG_MAX,
+  MACHINE_COMMAND_PARTITION_BACKLOG_MAX,
   MACHINE_COMMAND_RETENTION_MS,
   MachineCommandRefusedError,
 } from './commands'
@@ -249,20 +255,137 @@ describe('creating a machine command', () => {
     expect((await create('effect:next')).command.seq).toBe(1)
   })
 
-  it('refuses a body over 64 KB, an unknown machine and a full backlog', async () => {
+  it('refuses a body over 64 KB and an unknown machine', async () => {
     await expect(
       create('big', M1, { body: { n: 1, pad: 'x'.repeat(70_000) } }),
     ).rejects.toMatchObject({ refusal: 'body-too-large' })
     await expect(create('nowhere', asMachineId('machine-unknown'))).rejects.toMatchObject({
       refusal: 'machine-unknown',
     })
-    for (let i = 0; i < MACHINE_COMMAND_BACKLOG_MAX; i++) await create(`c${i}`)
-    const refused = await create('one-too-many').catch((error: unknown) => error)
+  })
+})
+
+describe('the backlog (POD-7907)', () => {
+  const limits = { machine: 6, partition: 2 }
+  /** The statements of one creation, the backlog check included. */
+  const CREATE_STATEMENTS = 6
+  const createIn = (
+    id: string,
+    partition: string,
+    machineId: MachineId = M1,
+    kind: MachineCommandKind = 'test.probe',
+  ) =>
+    createMachineCommand(
+      h.store,
+      { id, machineId, kind, partition, body: { n: 1 } },
+      { kinds: h.kinds, now: h.clock, backlog: limits },
+    )
+
+  it('allows about eight waiting commands for each session of a 588-session machine', () => {
+    expect(MACHINE_COMMAND_BACKLOG_MAX).toBeGreaterThanOrEqual(8 * 588)
+    expect(MACHINE_COMMAND_PARTITION_BACKLOG_MAX).toBe(16)
+  })
+
+  it('refuses a full partition without touching the backlog of the machine’s other partitions', async () => {
+    await createIn('a1', 'session:a')
+    await createIn('a2', 'session:a')
+    const refused = await createIn('a3', 'session:a').catch((error: unknown) => error)
+    expect(refused).toBeInstanceOf(MachineCommandRefusedError)
+    expect(refused).toMatchObject({ refusal: 'partition-backlog-full' })
+    expect((await createIn('b1', 'session:b')).created).toBe(true)
+    // The same partition on another machine is that machine's.
+    expect((await createIn('a1-elsewhere', 'session:a', M2)).created).toBe(true)
+  })
+
+  it('refuses a full machine across partitions; another machine’s backlog is its own', async () => {
+    for (let i = 0; i < limits.machine; i++) await createIn(`c${i}`, `session:s${i}`)
+    const refused = await createIn('one-too-many', 'session:fresh').catch((error: unknown) => error)
     expect(refused).toBeInstanceOf(MachineCommandRefusedError)
     expect(refused).toMatchObject({ refusal: 'machine-backlog-full' })
-    // Another machine's backlog is its own.
-    expect((await create('elsewhere', M2)).created).toBe(true)
-    // No more than 64 go beyond the daemon's mark.
+    expect((await createIn('elsewhere', 'session:fresh', M2)).created).toBe(true)
+  })
+
+  it('counts only waiting commands: one handed over and received frees its place', async () => {
+    await createIn('a1', 'session:a')
+    await createIn('a2', 'session:a')
+    h.links.add(M1)
+    await mark(M1, 0)
+    await flush()
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['a1', 'a2'])
+    await mark(M1, 2)
+    expect((await createIn('a3', 'session:a')).created).toBe(true)
+  })
+
+  it('never refuses a kind declared neverRefusedForBacklog, which still counts as waiting', async () => {
+    // The harness's own registry: a stand-in for a stop kind, with the test's body.
+    h.kinds.define({
+      kind: 'session.park',
+      schema: z.object({ n: z.number() }),
+      neverRefusedForBacklog: true,
+    })
+    await createIn('a1', 'session:a')
+    await createIn('a2', 'session:a')
+    expect((await createIn('stop-a', 'session:a', M1, 'session.park')).created).toBe(true)
+    for (let i = 0; i < limits.machine; i++) {
+      await createIn(`stop-${i}`, `session:s${i}`, M1, 'session.park')
+    }
+    await expect(createIn('probe', 'session:fresh')).rejects.toMatchObject({
+      refusal: 'machine-backlog-full',
+    })
+  })
+
+  // POD-7907: the backlog check is one statement, as the single count before it was, so a
+  // create and a wake run the same number of statements as before (+0); it does not grow with
+  // the machine's waiting commands, and a stop kind, which is not checked, runs one fewer.
+  it('creating a command runs a fixed number of statements at 5 and 200 waiting', async () => {
+    h.kinds.define({
+      kind: 'session.park',
+      schema: z.object({ n: z.number() }),
+      neverRefusedForBacklog: true,
+    })
+    // The real caps (5000 a machine, 16 a partition): 200 waiting fit.
+    const createReal = (id: string, partition: string, kind: MachineCommandKind = 'test.probe') =>
+      createMachineCommand(
+        h.store,
+        { id, machineId: M1, kind, partition, body: { n: 1 } },
+        { kinds: h.kinds, now: h.clock },
+      )
+    await expectConstantStatements(
+      {
+        name: 'create a machine command over a backlog',
+        setup: async (size) => {
+          for (let i = 0; i < size; i++) await createReal(`b${size}-${i}`, `session:b${size}-${i}`)
+          return { size }
+        },
+        target: () => h.store,
+        run: async ({ size }) => await createReal(`new-${size}`, `session:b${size}-0`),
+        check: (result) => expect(result).toMatchObject({ created: true }),
+      },
+      CREATE_STATEMENTS,
+    )
+    const capped = await countStatements(h.store, () => createReal('capped', 'session:c'))
+    const exempt = await countStatements(h.store, () =>
+      createReal('exempt', 'session:e', 'session.park'),
+    )
+    expect(capped.statements).toBe(CREATE_STATEMENTS)
+    expect(exempt.statements).toBe(CREATE_STATEMENTS - 1)
+  })
+
+  it('hands over no more than 64 beyond the daemon’s mark', async () => {
+    for (let i = 0; i < 70; i++) {
+      await createMachineCommand(
+        h.store,
+        {
+          id: `w${i}`,
+          machineId: M1,
+          kind: 'test.probe',
+          partition: `session:w${i}`,
+          body: { n: 1 },
+        },
+        { kinds: h.kinds, now: h.clock },
+      )
+    }
+    h.links.add(M1)
     await mark(M1, 0)
     expect(commandsSent(M1)).toHaveLength(64)
     expect(commandsSent(M1).map((c) => c.seq)).toEqual(Array.from({ length: 64 }, (_, i) => i + 1))

@@ -206,6 +206,45 @@ describe('the holds of open access stops', () => {
   })
 })
 
+describe('one open access stop per session, whatever the backlog (POD-7907)', () => {
+  // An access stop is a session.park, which a full backlog never refuses: its number is bounded
+  // by the session's state. A loop of stops leaves one open command; an upgrade to now cancels
+  // the waiting one and saves the new one in the same transaction.
+  const openStopsOf = async (sessionId: SessionId) =>
+    await store.machineCommands.openAllOfKindInPartition(`session:${sessionId}`, 'session.park')
+
+  it('a loop of stops at the turn end, then now, holds one open command', async () => {
+    const live = await session('ses_loop_stops')
+    for (let i = 0; i < 25; i++) await stop(live, { member: BOB })
+    const [waiting, ...more] = await openStopsOf(live)
+    expect(more).toEqual([])
+    await stop(live, { member: BOB }, 'now')
+    const [now, ...after] = await openStopsOf(live)
+    expect(after).toEqual([])
+    expect(now!.id).not.toBe(waiting!.id)
+    expect((await store.machineCommands.get(waiting!.id))?.state).toBe('cancelled')
+    for (let i = 0; i < 25; i++) {
+      await stop(live, { member: BOB }, i % 2 === 0 ? 'now' : 'at-turn-end')
+      await stop(live, { credential: KEY }, 'now')
+    }
+    expect((await openStopsOf(live)).map((command) => command.id)).toEqual([now!.id])
+  })
+
+  it('the upgrade cancels and saves in one transaction: a failed save keeps the waiting stop', async () => {
+    const live = await session('ses_loop_atomic')
+    await stop(live, { member: BOB })
+    const [waiting] = await openStopsOf(live)
+    await expect(
+      store.transact(async () => {
+        await stop(live, { member: BOB }, 'now')
+        throw new Error('the write failed after the upgrade')
+      }),
+    ).rejects.toThrow('the write failed after the upgrade')
+    expect((await openStopsOf(live)).map((command) => command.id)).toEqual([waiting!.id])
+    expect((await store.machineCommands.get(waiting!.id))?.state).toBe('waiting')
+  })
+})
+
 describe("the row's stopping is the open command's exact view", () => {
   const stoppingOf = (sessionId: SessionId) => store.sessions.stoppingOf(sessionId)
 

@@ -10,6 +10,7 @@ export {
   createMachineCommand,
   getMachineCommand,
   MACHINE_COMMAND_BACKLOG_MAX,
+  MACHINE_COMMAND_PARTITION_BACKLOG_MAX,
   MACHINE_COMMAND_RETENTION_MS,
   type MachineCommandRefusal,
   MachineCommandRefusedError,

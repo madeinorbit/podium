@@ -42,6 +42,16 @@ export interface ServerCommandKind<Body = unknown> {
    */
   readonly recheck?: boolean
   /**
+   * Never refused for a full backlog (POD-7907): for a kind that stops work, whose refusal would
+   * lose a decision already stored, and whose number of waiting commands is bounded otherwise.
+   * Such a command still counts toward both backlogs. A `session.park` is ordered once per stop
+   * of a running row, and every start that made the row run was a capped `session.run`; a
+   * refused park left the process running, and the next connect revived the parked row. A
+   * `session.interrupt` expires unsent seconds after it is created. Kinds that start work stay
+   * capped.
+   */
+  readonly neverRefusedForBacklog?: boolean
+  /**
    * Optional work at hand-over, such as building the body from current data. Returns the body
    * to send. A {@link PrepareRefusal} ends the command `failed` with its own reason; any other
    * throw ends it `failed` with `prepare-failed`.

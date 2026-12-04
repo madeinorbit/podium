@@ -18,8 +18,24 @@ import { nudgeMachine } from '../machine-nudges'
 import { type MachineCommandKinds, type MachineCommandView, machineCommandKinds } from './kinds'
 import { scheduleCommandExpiry, scheduleCommandPurge } from './sweep-jobs'
 
-/** How many commands may wait for one machine; the next creation is refused. */
-export const MACHINE_COMMAND_BACKLOG_MAX = 500
+/**
+ * How many commands may wait for one machine; the next creation is refused (POD-7907). Every
+ * session has commands of its own (its first start, its wakes, its parks), so the backlog of a
+ * machine that is offline grows with its sessions: one mass action over 588 sessions (the
+ * operator's machine, POD-6764) is 588 commands. The cap is a safety net for that order of
+ * magnitude, about eight commands for each of those sessions; what stops a runaway is
+ * {@link MACHINE_COMMAND_PARTITION_BACKLOG_MAX}.
+ */
+export const MACHINE_COMMAND_BACKLOG_MAX = 5000
+
+/**
+ * How many commands may wait in one partition (one session, one work folder); the next creation
+ * is refused (POD-7907). A session needs at most a few at once: an open `session.run` and a
+ * restart behind it (the others join them), the park of each stop, a stop of a turn that expires
+ * within seconds. A loop that creates commands for one session is stopped here, without filling
+ * the backlog the machine's other sessions need.
+ */
+export const MACHINE_COMMAND_PARTITION_BACKLOG_MAX = 16
 
 /** The nudge topic that tells the process holding a machine's socket about its commands. */
 export const MACHINE_COMMANDS_NUDGE = 'machine-commands'
@@ -29,6 +45,7 @@ export { MACHINE_COMMAND_RETENTION_MS } from './sweep-jobs'
 /** Why a command was not created. */
 export type MachineCommandRefusal =
   | 'machine-backlog-full'
+  | 'partition-backlog-full'
   | 'machine-unknown'
   | 'unknown-kind'
   | 'invalid-body'
@@ -42,6 +59,17 @@ export class MachineCommandRefusedError extends Error {
     super(message)
     this.name = 'MachineCommandRefusedError'
   }
+}
+
+/** The two backlog caps a creation is checked against. */
+export interface BacklogLimits {
+  readonly machine: number
+  readonly partition: number
+}
+
+const BACKLOG_LIMITS: BacklogLimits = {
+  machine: MACHINE_COMMAND_BACKLOG_MAX,
+  partition: MACHINE_COMMAND_PARTITION_BACKLOG_MAX,
 }
 
 export interface CreateMachineCommandInput {
@@ -126,7 +154,12 @@ export async function announceEnded(
 export async function createMachineCommand(
   store: SessionStore,
   input: CreateMachineCommandInput,
-  opts: { readonly kinds?: MachineCommandKinds; readonly now?: number } = {},
+  opts: {
+    readonly kinds?: MachineCommandKinds
+    readonly now?: number
+    /** For tests: smaller caps than {@link BACKLOG_LIMITS}. */
+    readonly backlog?: BacklogLimits
+  } = {},
 ): Promise<CreatedMachineCommand> {
   const kinds = opts.kinds ?? machineCommandKinds
   return await store.transact(async () => {
@@ -161,13 +194,21 @@ export async function createMachineCommand(
         `machine ${input.machineId} is not in this workspace`,
       )
     }
-    if (
-      (await store.machineCommands.waitingCount(input.machineId)) >= MACHINE_COMMAND_BACKLOG_MAX
-    ) {
-      throw new MachineCommandRefusedError(
-        'machine-backlog-full',
-        `${MACHINE_COMMAND_BACKLOG_MAX} commands already wait for machine ${input.machineId}`,
-      )
+    if (!kind.neverRefusedForBacklog) {
+      const limits = opts.backlog ?? BACKLOG_LIMITS
+      const waiting = await store.machineCommands.waitingCounts(input.machineId, input.partition)
+      if (waiting.machine >= limits.machine) {
+        throw new MachineCommandRefusedError(
+          'machine-backlog-full',
+          `${limits.machine} commands already wait for machine ${input.machineId}`,
+        )
+      }
+      if (waiting.partition >= limits.partition) {
+        throw new MachineCommandRefusedError(
+          'partition-backlog-full',
+          `${limits.partition} commands already wait in ${input.partition} on machine ${input.machineId}`,
+        )
+      }
     }
     const now = opts.now ?? Date.now()
     const seq = await store.machineCommands.nextSeq(input.machineId, now)

@@ -20,16 +20,19 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { captureLogs } from '../../test-support/capture-logs'
-import { attachHostDaemon } from '../../test-support/host-daemon'
+import { assignHostMachine, attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { runStarted } from '../../test-support/session-run'
+import { WORKTREE_FREE_KIND } from '../issues/worktree-free-command'
 import {
   cancelMachineCommand,
   getMachineCommand,
   type MachineCommandView,
+  machineCommandKinds,
 } from '../machine-commands'
 import { onParkEnded, orderPark } from './park-command'
+import { SESSION_RUN_KIND } from './run-command'
 
 const registries: SessionRegistry[] = []
 const directories: string[] = []
@@ -172,6 +175,57 @@ describe('a park is one stored machine command', () => {
     } finally {
       logs.restore()
     }
+  })
+})
+
+describe('the backlog never refuses a stop (POD-7907)', () => {
+  it('session.park and session.interrupt are never refused; session.run and worktree.free are', () => {
+    // A stop refused for a full backlog would leave the process running: a park is stored with
+    // the row's own park, and an access stop (POD-7880) is a park or, headless, an interrupt.
+    expect(machineCommandKinds.get('session.park')?.neverRefusedForBacklog).toBe(true)
+    expect(machineCommandKinds.get('session.interrupt')?.neverRefusedForBacklog).toBe(true)
+    expect(machineCommandKinds.get(SESSION_RUN_KIND)?.neverRefusedForBacklog).toBeFalsy()
+    expect(machineCommandKinds.get(WORKTREE_FREE_KIND)?.neverRefusedForBacklog).toBeFalsy()
+    expect(machineCommandKinds.get(SESSION_RUN_KIND)).toBeDefined()
+    expect(machineCommandKinds.get(WORKTREE_FREE_KIND)).toBeDefined()
+  })
+  it('a session holds at most one open park: a loop of parks joins the open one', async () => {
+    // A park is never refused for a full backlog, so its number is bounded by the session's
+    // state instead: a second park while one is open stores nothing (orderPark).
+    const f = await server()
+    // A park is a command for the session's machine, which must be known.
+    await assignHostMachine(f.store)
+    const target = {
+      sessionId: 'ses_park_loop' as SessionId,
+      machineId: f.machine,
+      durableLabel: 'podium-ses_park_loop',
+    }
+    const first = await orderPark(f.store, target)
+    expect(first).toMatchObject({ kind: 'session.park', state: 'waiting' })
+    for (let i = 0; i < 50; i++) {
+      expect((await orderPark(f.store, target))?.id).toBe(first?.id)
+    }
+    expect(await openParkCommands(f.store, target.sessionId)).toEqual([first?.id])
+    const waiting = await f.store.machineCommands.waitingCounts(
+      f.machine,
+      `session:${target.sessionId}`,
+    )
+    expect(waiting.partition).toBe(1)
+  })
+
+  it('a cancelled park is not joined: the next park is stored', async () => {
+    const f = await server()
+    await assignHostMachine(f.store)
+    const target = {
+      sessionId: 'ses_park_after_cancel' as SessionId,
+      machineId: f.machine,
+      durableLabel: 'podium-ses_park_after_cancel',
+    }
+    const first = await orderPark(f.store, target)
+    await cancelMachineCommand(f.store, first!.id)
+    const second = await orderPark(f.store, target)
+    expect(second?.id).not.toBe(first?.id)
+    expect(await openParkCommands(f.store, target.sessionId)).toEqual([second?.id])
   })
 })
 

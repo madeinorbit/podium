@@ -56,7 +56,7 @@ import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionFacts } from './facts'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionObserverIdentity } from './observer-identity'
-import { ensurePark, orderPark, type ParkTarget } from './park-command'
+import { orderPark, type ParkTarget } from './park-command'
 import type { SessionRepository } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
@@ -210,7 +210,7 @@ export class SessionTeardown {
     const session = this.ports.sessions.get(sessionId)
     if (!session?.archived) return
     if (session.status !== 'hibernated' && session.status !== 'exited') return
-    await ensurePark(this.ports.store, parkTarget(session))
+    await orderPark(this.ports.store, parkTarget(session))
   }
 
   /**

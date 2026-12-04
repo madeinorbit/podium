@@ -30,6 +30,7 @@ import {
   cancelMachineCommand,
   createMachineCommand,
   defineCommandKind,
+  getMachineCommand,
   MachineCommandRefusedError,
   type MachineCommandView,
   onCommandEnded,
@@ -55,10 +56,14 @@ export function registerParkHandOver(store: SessionStore, handOver: ParkHandOver
 }
 
 // A park is the server's own decision about its row: no member's access is checked again at the
-// hand-over, and the body is complete when it is stored. An access stop's flag follows it.
+// hand-over, and the body is complete when it is stored. An access stop's flag follows it. A
+// stop is never refused for a full backlog (POD-7907): the row is parked in the same write, and a
+// park without its command would leave the process running and be revived by the machine's next
+// connect; an access stop (POD-7880) would leave only an in-process input hold.
 defineCommandKind({
   kind: SESSION_PARK_KIND,
   schema: SessionParkCommandBody,
+  neverRefusedForBacklog: true,
   prepare: async (command, store) => {
     const handOver = handOvers.get(store)
     if (handOver && (command.body as { stop?: unknown } | null)?.stop !== undefined) {
@@ -91,15 +96,21 @@ export interface ParkTarget {
 }
 
 /**
- * Store the park command of a session, in the caller's transaction or in one of its own. A
- * machine that refuses commands (unknown or revoked, or its backlog full) gets none: the refusal
- * is logged and the row's park stands, because there is no process this server could end there.
+ * Store the park command of a session, in the caller's transaction or in one of its own. ONE
+ * OPEN PARK PER SESSION (POD-7907): a park is never refused for a full backlog, so its number is
+ * bounded here instead: while the session has a park that has not ended and whose cancel was not
+ * asked for, a second park joins it and stores nothing. An access stop (POD-7880) is not a park
+ * of the row and keeps its own one-per-session rule (`access-stop-command.ts`). A machine that
+ * refuses commands (unknown or revoked) gets none: the refusal is logged and the row's park
+ * stands, because there is no process this server could end there.
  */
 export async function orderPark(
   store: SessionStore,
   target: ParkTarget,
   opts: { readonly now?: number } = {},
 ): Promise<MachineCommandView | undefined> {
+  const joined = (await openParks(store, target)).find((command) => !command.cancelRequested)
+  if (joined) return await getMachineCommand(store, joined.id)
   const body: SessionParkCommandBody = {
     sessionId: target.sessionId,
     durableLabel: target.durableLabel,
@@ -141,20 +152,19 @@ export function isAccessStopBody(bodyJson: string): boolean {
   }
 }
 
-/** The ids of the session's park commands that have not ended, on its machine (no access stop). */
+/**
+ * The session's park commands that have not ended, on its machine (no access stop): one read of
+ * the session's partition.
+ */
 async function openParks(store: SessionStore, target: Omit<ParkTarget, 'durableLabel'>) {
-  const partition = sessionPartition(target.sessionId)
-  return (await store.machineCommands.openOfKind(target.machineId, SESSION_PARK_KIND))
-    .filter((command) => command.partition === partition && !isAccessStopBody(command.bodyJson))
-    .map((command) => command.id)
-}
-
-/** Store a park command for the session unless one has not ended yet. */
-export async function ensurePark(store: SessionStore, target: ParkTarget): Promise<void> {
-  await store.transact(async () => {
-    if ((await openParks(store, target)).length > 0) return
-    await orderPark(store, target)
-  })
+  return (
+    await store.machineCommands.openAllOfKindInPartition(
+      sessionPartition(target.sessionId),
+      SESSION_PARK_KIND,
+    )
+  ).filter(
+    (command) => command.machineId === target.machineId && !isAccessStopBody(command.bodyJson),
+  )
 }
 
 /**
@@ -166,7 +176,7 @@ export async function cancelOpenParks(
   store: SessionStore,
   target: Omit<ParkTarget, 'durableLabel'>,
 ): Promise<void> {
-  for (const id of await openParks(store, target)) await cancelMachineCommand(store, id)
+  for (const { id } of await openParks(store, target)) await cancelMachineCommand(store, id)
 }
 
 /**

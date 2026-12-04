@@ -791,7 +791,14 @@ const remainingGroup: Group = {
       read: async ({ store }) => ({
         command: await store.machineCommands.get(remaining.COMMAND_ID),
         waiting: await store.machineCommands.waitingAbove(remaining.COMMAND_MACHINE, 0, 10),
-        count: await store.machineCommands.waitingCount(remaining.COMMAND_MACHINE),
+        count: await store.machineCommands.waitingCounts(
+          remaining.COMMAND_MACHINE,
+          'session:sess-target',
+        ),
+        inPartition: await store.machineCommands.openAllOfKindInPartition(
+          'session:sess-target',
+          'session.park',
+        ),
       }),
       write: async ({ store }) => {
         await store.machineCommands.requestCancel(remaining.COMMAND_ID, remaining.SEEN + 1)

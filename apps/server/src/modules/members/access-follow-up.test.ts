@@ -351,7 +351,9 @@ describe('statement counts', () => {
   it('a disable', async () => {
     await expectConstantStatements(
       pin('member disable follow-up', () => memberFacts(store).disable(MEMBER)),
-      15,
+      // POD-7907: an access stop is never refused for a full backlog, so its creation no longer
+      // counts the machine's waiting commands: 15 -> 14.
+      14,
     )
   })
 
@@ -369,7 +371,8 @@ describe('statement counts', () => {
   it('a removal', async () => {
     await expectConstantStatements(
       pin('member removal follow-up', () => memberFacts(store).removeMember(MEMBER, MEMBER)),
-      26,
+      // POD-7907: the access stop skips the backlog count: 26 -> 25.
+      25,
     )
   })
 })

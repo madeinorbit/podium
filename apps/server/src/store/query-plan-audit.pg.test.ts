@@ -231,7 +231,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   ],
   [
     'apps/server/src/store/sessions.ts:sessionsStopping',
-    "Walks the partial index idx_sessions_stopping, which holds only the sessions with an open access stop (POD-7880): a few while a member is removed or a credential withdrawn, none otherwise. The access-stop hold cache fills from it once per workspace; it never walks session history.",
+    'Walks the partial index idx_sessions_stopping, which holds only the sessions with an open access stop (POD-7880): a few while a member is removed or a credential withdrawn, none otherwise. The access-stop hold cache fills from it once per workspace; it never walks session history.',
   ],
   [
     'apps/server/src/store/effects.ts:publishCopied',
@@ -737,6 +737,21 @@ const WS_LITERAL = `'${SELF_HOSTED_WORKSPACE_ID}'`
 
 /** Keyed `file:name [shape]`. Each is proven by the INDEXED BY test below. */
 const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
+  [
+    'apps/server/src/store/machine-commands.ts:waitingCounts [undefined]',
+    {
+      // Ended commands are the history; the waiting ones, a few of each machine.
+      reshape: [
+        `UPDATE machine_commands SET state = 'succeeded', ended_at = created_at WHERE right(id, 2) <> '00'`,
+        `UPDATE machine_commands SET state = 'waiting', ended_at = NULL WHERE right(id, 2) = '00'`,
+      ],
+      analyze: ['machine_commands'],
+      // The partition, the workspace, the machine and the 'waiting' state.
+      values: [`'session:s1'`, WS_LITERAL, `'machine-1'`, `'waiting'`],
+      reason:
+        "The two backlogs a creation is checked against (POD-7907): one machine's waiting commands and those in one partition, counted in one statement. On the seed no row is 'waiting' and the generic plan takes idx_machine_commands_state_ended, whose (workspace, state) key reads the waiting commands of every machine. For the 'waiting' state itself, where ended commands are the history, Postgres reads the (workspace, machine, state) range of idx_machine_commands_machine_state, as SQLite is told to: at most the machine's cap of rows.",
+    },
+  ],
   ...(
     [
       'apps/server/src/store/sessions.ts:seatFactsOfIssueIds [1]',

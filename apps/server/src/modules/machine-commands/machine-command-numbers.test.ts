@@ -116,7 +116,9 @@ async function registerMachines(
 const create = (store: SessionStore, id: string, machineId: MachineId) =>
   createMachineCommand(
     store,
-    { id, machineId, kind: 'test.probe', partition: 'session:s1', body: { n: 1 } },
+    // A partition per command: the numbers are the machine's, and one partition holds at most
+    // 16 waiting commands (POD-7907).
+    { id, machineId, kind: 'test.probe', partition: `session:${id}`, body: { n: 1 } },
     { kinds },
   )
 
