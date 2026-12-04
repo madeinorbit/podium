@@ -6222,7 +6222,8 @@ export class SessionRegistry {
         headless,
         approvals,
         agentRelay: {
-          run: (machineId, msg, bound) => void agentRelayGate.run(machineId, msg, bound),
+          // The frame's operation owns every awaited phase of its relay and policy memo.
+          run: (machineId, msg, bound) => agentRelayGate.run(machineId, msg, bound),
         },
         // FLEET DAEMON LOG CAPTURE (POD-3156). The machine comes from the mux's
         // authenticated principal, never from the frame — which carries no

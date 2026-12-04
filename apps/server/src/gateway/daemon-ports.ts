@@ -196,7 +196,7 @@ export interface AgentRelayDaemonPort {
     machineId: MachineId,
     msg: DaemonFrame<'agentRelayRequest'>,
     boundWorkspace?: WorkspaceId,
-  ): void
+  ): void | Promise<void>
 }
 
 /**

@@ -493,7 +493,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
-    await expectConstantStatements(relayToSession, relaySessionStatements)
+    const counts = await expectConstantStatements(relayToSession, relaySessionStatements)
+    for (const tally of [counts.small, counts.large])
+      expect(
+        [...tally.byQuery]
+          .filter(([key]) => /from "workspace_meta"/.test(key))
+          .reduce((n, [, count]) => n + count, 0),
+      ).toBe(1)
   })
 
   it('relay pin is armed', async () => {
