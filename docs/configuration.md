@@ -318,7 +318,7 @@ A hosted deployment runs a pool of processes per role over one Postgres.
 | Role | What the process runs |
 |---|---|
 | `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. |
-| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts, views, and until the saved-data move is finished also saved data), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, and the in-process daemon link an all-in-one daemon uses. |
+| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, and the in-process daemon link an all-in-one daemon uses. |
 | `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work: the janitor thread and its maintenance channel, the registry's sweeps (delivery, queued input, credential expiry, files), the effect runner and its sweep, shipping retries, the quota sampler and backfill, the parent-branch watch, the identity sweep and membership catch-up, the Telegram bridge, update-target resolution and refresh, the transcript lake conversion and the recovery-snapshot catalogue. |
 | `room` | Reserved for the live room (POD-7313). Not in this build: naming it fails the boot. |
@@ -376,8 +376,12 @@ A `machine` process that finds none warns at start, and its agents start without
 server's tools. A hosted server adds the session's workspace to the URL.
 
 Every process logs the socket paths it serves once at start (`serving sockets`). A
-process with no role list also says there that `/client` serves saved data (until
-the client apps move to `/feed`).
+process with no role list also says there that `/feed` is relayed to its Sync child.
+
+Saved data reaches a client app on `/feed` only, from a Sync process; no process that writes
+serves it (POD-7769). A write in any process (a command, a background job, a machine report)
+reaches client apps through the database: the Sync process follows the log, woken by the
+workspace's wake-up signal and a poll.
 
 ### What a hosted deployment changes for the Sync process (POD-7766)
 

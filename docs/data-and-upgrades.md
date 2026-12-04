@@ -124,6 +124,29 @@ a recovery snapshot beside it immediately before requesting the restart; the dat
 schema and data are only changed by the *new version starting up*, which is where
 migrations come in.
 
+## Client apps older than the server
+
+A client app and the server speak a numbered wire. `/version` reports the server's window
+(`wireVersion`, `minSupportedVersion`); a client app outside it is refused, not served data it
+cannot read. Each socket upgrade (`/client`, `/feed`) names the app's wire, and the server
+answers one outside its window with HTTP 426, whose body names the window it speaks
+(`Upgrade Required: this server speaks wire 6 to 6`). A saved-data download over HTTP
+(`/sync/bootstrap`, `/sync/delta`) names the server's wire in its first record, and an app on
+another wire refuses it.
+
+Wire 6 (POD-7769) raised the floor to 6: saved data reaches a client app on `/feed` only, a
+connection of its own to the Sync process. A wire-5 app cannot be served, so:
+
+- **The web app** updates with the server. The server serves the new bundle; an open tab whose
+  socket is refused checks `/version` and reloads onto it.
+- **The desktop app** carries its own web bundle. It shows "Update Podium to continue" until
+  the desktop app is updated.
+- **The phone app** shows "This app and server are running different builds. Update Podium on
+  this device to continue." and stays refused until it is updated from its store.
+
+A client app newer than its server says so instead ("Your server is running an older version
+of Podium than this app"): update the server.
+
 ## Schema migrations on startup
 
 When `podium-server` starts, it opens `podium.db` and runs a **versioned, forward-only

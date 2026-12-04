@@ -2651,9 +2651,7 @@ export async function startServer(
     log.info('serving sockets', {
       roles: [...roles].sort().join(','),
       paths: ws ? ['/client', '/daemon', '/machine'] : [],
-      ...(syncChildPlacement === 'off'
-        ? {}
-        : { sync: '/feed is relayed to the Sync child; /client also serves saved data' }),
+      ...(syncChildPlacement === 'off' ? {} : { sync: '/feed is relayed to the Sync child' }),
     })
     revokeConnectedDeviceSignIn = (sessionId) => ws?.revokeClientCredential(sessionId)
     // A member-access signal reruns the heartbeat's check of that member's sockets here.
