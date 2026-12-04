@@ -5,7 +5,6 @@ import { type HousekeepingName, scheduleHousekeeping } from './schedule'
 
 const deadlines = [
   ['automation', ['automation-fires']],
-  ['machine', ['connect-scans']],
   ['issueProjection', ['issue-auto-archive', 'worktree-gc']],
   ['issueUserState', ['issue-auto-archive']],
   ['session', ['session-auto-archive', 'queued-messages-expiry']],

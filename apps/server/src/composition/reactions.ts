@@ -475,6 +475,33 @@ export const REACTIONS = [
     scopeInvariant: 'Writes are system-attributed and remain in the target fact/session scope.',
   },
   {
+    id: 'housekeeping.connect-producer',
+    description:
+      'A live machine connection schedules its shallow scan even when no device record changed.',
+    trigger: 'machine.connected',
+    durability: 'durable',
+    replay: {
+      mode: 'startup-reconcile',
+      sourceOfTruth: 'machine last-seen receipt; the live machine reconnects after restart',
+      reauthorizeAtApply: true,
+    },
+    idempotency: {
+      key: 'workspace + machine + last-seen boundary',
+      duplicatePolicy: 'deduplicate',
+    },
+    ordering:
+      'The daemon link is attached before the connection event; the job rechecks connectivity.',
+    retry: 'An offline machine keeps its job due later; restarting reconnects the live link.',
+    failureOwner: 'housekeeping connect-scans (POD-7303)',
+    observability: {
+      registry: true,
+      events: ['machine.connected'],
+      metrics: ['housekeeping.connect-scans job runs'],
+    },
+    principal: system(),
+    scopeInvariant: 'The listener and its job use only the workspace whose machine link connected.',
+  },
+  {
     id: 'housekeeping.expiry-producer',
     description:
       'Coalesce every inserted expiring message, including mail without a device record, into its workspace expiry job.',

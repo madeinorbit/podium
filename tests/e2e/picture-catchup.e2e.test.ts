@@ -49,7 +49,6 @@ import { durableSessionLabel } from '@podium/runtime/instance'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import WebSocket from 'ws'
 import { startDaemon } from '../../apps/daemon/src/daemon'
-import { noJanitorWorkerForTests } from '../../apps/server/src/janitor-host'
 import { startServer } from '../../apps/server/src/server'
 import { loginTestClient } from '../../apps/server/src/test-support/client-auth'
 import { assignHostMachine } from '../../apps/server/src/test-support/host-daemon'
@@ -258,7 +257,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
   let cookie: string
 
   async function bootServer(): Promise<void> {
-    srv = await startServer({ janitorWorkerForTests: noJanitorWorkerForTests, port })
+    srv = await startServer({ skipSyncWorkerForTests: true, port })
     // Owned by the first admin (whom the viewers log in as), then enrolled
     // with the daemon's token and allowed to run sessions.
     await assignHostMachine(srv.registry.sessionStore)

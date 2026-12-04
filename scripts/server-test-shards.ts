@@ -1061,7 +1061,11 @@ export function writeArtifacts(root: string): void {
   const enginesPath = join(root, SERVER_PACKAGE, 'test-store-engines.json')
   if (existsSync(join(root, MANIFEST_PATH)) && existsSync(enginesPath)) {
     const engines = JSON.parse(readFileSync(enginesPath, 'utf8'))
-    const beyondStoreShard = preservePostgresCoverage(readManifest(root).shards, shards, engines)
+    const beyondStoreShard = Object.fromEntries(
+      Object.entries(preservePostgresCoverage(readManifest(root).shards, shards, engines)).filter(
+        ([file]) => existsSync(join(root, file)),
+      ),
+    )
     writeFileSync(enginesPath, `${JSON.stringify({ ...engines, beyondStoreShard }, null, 2)}\n`)
   }
   writeFileSync(join(root, MANIFEST_PATH), renderManifest(shards))

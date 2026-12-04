@@ -15,7 +15,6 @@ import { connectHost, hostSocketPath, resolveHostBin } from '@podium/process/dur
 import { TerminalScreen } from '@podium/process/screen'
 import { decodeBinaryEnvelope, PtyOutputBinaryMetadata } from '@podium/protocol'
 import { startDaemon } from '../../apps/daemon/src/daemon'
-import { noJanitorWorkerForTests } from '../../apps/server/src/janitor-host'
 import type { PictureCache } from '../../apps/server/src/modules/sessions/picture-cache'
 import { startServer } from '../../apps/server/src/server'
 import { loginTestClient } from '../../apps/server/src/test-support/client-auth'
@@ -90,7 +89,7 @@ test.skipIf(process.env.PODIUM_E2E_REAL_AGENTS !== '1')(
       return value
     }
     async function bootServer() {
-      server = await startServer({ port, janitorWorkerForTests: noJanitorWorkerForTests })
+      server = await startServer({ port, skipSyncWorkerForTests: true })
       await assignHostMachine(server.registry.sessionStore)
       await server.registry.modules.machines.ensureHostMachine('picture-browser', token, {
         server: true,

@@ -89,6 +89,11 @@ test('hosted worker expires a message with no worker call to the serving process
   })
   try {
     const daemon = await cluster.enrollDaemon(0)
+    await until(async () =>
+      (await cluster.jobDiagnostics(0)).runners.some(
+        (r) => (r.kinds['housekeeping.connect-scans']?.runs ?? 0) > 0,
+      ),
+    )
     await cluster.scheduleTestJob(0, {
       key: 'chat-session',
       payload: { session: { sessionId: 'expiry-session', machineId: daemon.machineId } },
