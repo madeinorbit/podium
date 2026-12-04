@@ -292,6 +292,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   message_spawn_budgets: bounded(
     "One row per issue that started agents by message today: taking a unit deletes that issue's earlier days.",
   ),
+  member_window_presence: bounded(
+    'One row per member with a window open on some edge: its window leases are pruned on each update.',
+  ),
 
   // ---- shipping ---------------------------------------------------------------------
   ship_orders: unbounded('Every ship order: the landing history of each task.'),
