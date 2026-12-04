@@ -192,6 +192,7 @@ function admissionProcess() {
     ],
     { stdio: ['pipe', 'pipe', 'pipe'] },
   )
+  child.stdin.on('error', () => {})
   let stderr = ''
   child.stderr.on('data', (data) => {
     stderr += String(data)
@@ -221,8 +222,13 @@ function admissionProcess() {
 }
 
 // External URLs (including CI's service) intentionally skip the host's reservation
-// protocol and pruning. Exercise those semantics only on the shared local container.
-describe.skipIf(testStoreEngine() !== 'pg' || process.env.PODIUM_TEST_PG_URL !== localUrl)(
+// protocol and pruning. These probes also need headroom beside the outer lane:
+// run them locally with at most two workers, so one three-worker child can fit.
+describe.skipIf(
+  testStoreEngine() !== 'pg' ||
+  process.env.PODIUM_TEST_PG_URL !== localUrl ||
+  Number(process.env.PODIUM_TEST_WORKERS ?? 2) > 2,
+)(
   'shared Postgres volume admission',
   () => {
     const runs: PgTestRun[] = []

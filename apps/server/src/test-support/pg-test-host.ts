@@ -526,8 +526,9 @@ async function sweepStale(adminUrl: string, currentTemplate: string): Promise<Ru
       (row) =>
         processIsAlive(row.pid) ||
         [...busy].some((name) => name?.startsWith(pgRunPrefix(row.runId))) ||
-        databases.some(({ datname }) =>
-          datname.startsWith(pgRunPrefix(row.runId)) && databaseWorkerIsAlive(datname),
+        databases.some(
+          ({ datname }) =>
+            datname.startsWith(pgRunPrefix(row.runId)) && databaseWorkerIsAlive(datname),
         ),
     )
     let swept = 0
