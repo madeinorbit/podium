@@ -416,9 +416,7 @@ describe('podium logs export-crash', () => {
     })
 
     it('refuses a missing output path before another flag', () => {
-      expect(() => parseExportCrashArgs(['--out', '--limit', '2'])).toThrow(
-        /--out needs a value/,
-      )
+      expect(() => parseExportCrashArgs(['--out', '--limit', '2'])).toThrow(/--out needs a value/)
     })
   })
 
@@ -597,6 +595,7 @@ describe('restart', () => {
     await restartCommand({
       config: { mode: 'server', persistence: 'systemd' },
       instanceId: 'blue',
+      parentInstalled: async () => true,
       restart: (names) => {
         units.push(names)
       },
@@ -636,6 +635,7 @@ describe('restart', () => {
     await expect(
       restartCommand({
         config: { mode: 'server', persistence: 'systemd' },
+        parentInstalled: async () => true,
         restart: (names) => {
           units.push(names)
         },
@@ -644,5 +644,75 @@ describe('restart', () => {
       }),
     ).rejects.toThrow('server did not answer')
     expect(units.at(-1)).toEqual(['podium-tunnel.service'])
+  })
+
+  /**
+   * THE BROWSER SETUP ONLY RECORDS `persistence` (POD-7924). Nothing had installed
+   * the unit it names, so `systemctl --user restart` of a missing unit was the whole
+   * plan. The first restart after a browser setup installs the service instead.
+   */
+  it('installs the service a browser setup recorded but never installed', async () => {
+    const calls: string[] = []
+    const saved: unknown[] = []
+    await restartCommand({
+      config: { mode: 'all-in-one', persistence: 'systemd', port: 23456 },
+      parentInstalled: async () => false,
+      restart: (names) => {
+        calls.push(`restart ${names.join(' ')}`)
+      },
+      install: async (mode, port) => {
+        calls.push(`install ${mode} ${port}`)
+        return { effectivePersistence: 'systemd', message: 'Installed + started.' }
+      },
+      saveConfig: (config) => {
+        saved.push(config.persistence)
+      },
+      wait: async () => true,
+      tunnelExists: async () => false,
+      out: (line) => calls.push(`out ${line}`),
+    })
+    expect(calls).toEqual([
+      'install all-in-one 23456',
+      'out Installed + started.',
+      'out Podium restarted.',
+    ])
+    expect(saved).toEqual(['systemd'])
+  })
+
+  it('records the detached fallback when systemd cannot be installed', async () => {
+    const saved: unknown[] = []
+    await restartCommand({
+      config: { mode: 'all-in-one', persistence: 'systemd' },
+      parentInstalled: async () => false,
+      install: async () => ({ effectivePersistence: 'detached', message: 'Started detached.' }),
+      saveConfig: (config) => {
+        saved.push(config.persistence)
+      },
+      wait: async () => true,
+      tunnelExists: async () => false,
+      out: () => {},
+    })
+    expect(saved).toEqual(['detached'])
+  })
+
+  it('stops the temporary setup process before starting the managed install', async () => {
+    const calls: string[] = []
+    await restartCommand({
+      config: { mode: 'all-in-one', persistence: 'systemd' },
+      predecessorPid: 4242,
+      stopPredecessor: async (pid) => {
+        calls.push(`stop ${pid}`)
+      },
+      parentInstalled: async () => false,
+      install: async () => {
+        calls.push('install')
+        return { effectivePersistence: 'systemd', message: 'ok' }
+      },
+      saveConfig: () => {},
+      wait: async () => true,
+      tunnelExists: async () => false,
+      out: () => {},
+    })
+    expect(calls).toEqual(['stop 4242', 'install'])
   })
 })
