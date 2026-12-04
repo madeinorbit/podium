@@ -32,7 +32,7 @@ import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './relay'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { attachTestClient } from './test-support/client-transport'
-import { attachHostDaemon } from './test-support/host-daemon'
+import { attachHostDaemon, routeUnderFakeTimers } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRaw } from './test-support/seed-rows'
@@ -194,7 +194,7 @@ async function deliverRows(
 ): Promise<void> {
   const observerGeneration = currentGeneration(daemon, sessionId)
   const cursor = (seq: number) => ({ segmentId: `delivery-${sessionId}`, components: { seq } })
-  await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+  await routeUnderFakeTimers(reg, {
     type: 'runtimeEvent',
     deliveryId: `bootstrap-${sessionId}-${observerGeneration}`,
     sessionId: asSessionId(sessionId),
@@ -212,7 +212,7 @@ async function deliverRows(
     },
   })
   for (const [index, rowId] of rowIds.entries()) {
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+    await routeUnderFakeTimers(reg, {
       type: 'runtimeEvent',
       deliveryId: `delivery-${rowId}`,
       sessionId: asSessionId(sessionId),

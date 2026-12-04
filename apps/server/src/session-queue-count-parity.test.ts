@@ -17,7 +17,7 @@ import { asMachineId, asSessionId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
-import { attachHostDaemon } from './test-support/host-daemon'
+import { attachHostDaemon, routeUnderFakeTimers } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { runStarted } from './test-support/session-run'
 
@@ -78,7 +78,7 @@ async function deliverRows(
     .at(-1)
   const observerGeneration = spawn!.observationGeneration!
   const cursor = (seq: number) => ({ segmentId: `delivery-${sessionId}`, components: { seq } })
-  await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+  await routeUnderFakeTimers(reg, {
     type: 'runtimeEvent',
     deliveryId: `bootstrap-${sessionId}-${observerGeneration}`,
     sessionId,
@@ -96,7 +96,7 @@ async function deliverRows(
     },
   })
   for (const [index, rowId] of rowIds.entries()) {
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
+    await routeUnderFakeTimers(reg, {
       type: 'runtimeEvent',
       deliveryId: `delivery-${rowId}`,
       sessionId,

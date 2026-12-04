@@ -33,6 +33,7 @@ import {
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
 } from '@podium/protocol/daemon'
+import { vi } from 'vitest'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { ControlSend, DaemonControlPeer } from '../gateway/daemon-ports'
 import type { SessionRegistry } from '../relay'
@@ -221,4 +222,25 @@ export async function answerHeldAsSurvivors(
     sessions: [],
     otherDurableLabels: labels,
   })
+}
+
+/**
+ * ROUTE A FRAME FROM THE HOST'S DAEMON UNDER FAKE TIMERS. The runtime gateway gives the event loop
+ * a turn with a zero-delay timer once a slice of runtime events has run 32 items or 8 ms of real
+ * time (94f2c9fc09), and a fake timer fires only when the test moves the clock: a frame awaited
+ * without that waits for good. This awaits the frame while running the timers that are due.
+ */
+export async function routeUnderFakeTimers(
+  registry: SessionRegistry,
+  frame: Parameters<SessionRegistry['gateway']['routeDaemonFrame']>[1],
+): Promise<void> {
+  let done = false
+  const routed = registry.gateway
+    .routeDaemonFrame(registry.sessionStore.hostMachine!.id, frame)
+    .finally(() => {
+      done = true
+    })
+  // With real timers the yield runs by itself.
+  while (!done && vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(0)
+  await routed
 }
