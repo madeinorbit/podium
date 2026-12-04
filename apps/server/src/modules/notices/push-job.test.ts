@@ -6,16 +6,18 @@ import {
   type UserId,
 } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { recordWritingStores } from '../../ledger-composition'
+import { composeLedger, recordWritingStores } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { probeStatements, type StatementProbeHolder } from '../../store/executor/statement-probe'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
-import { countStatements } from '../../test-support/statement-count'
+import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { effectPublication } from '../effects/published-input'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { JobRunner } from '../jobs/runner'
+import { createReactionRegistry } from '../reactions/define'
+import { serverReactions } from '../reactions/server-reactions'
 import { type EmitNoticeInput, NOTICE_BODY_MAX, NoticeService } from './emit'
 import { runNoticePush } from './push-job'
 import { noticePushReaction } from './reactions'
@@ -125,6 +127,49 @@ afterEach(async () => {
 })
 
 describe('durable inbox notice pushes', () => {
+  it('pins one scheduling statement per notice insert beside 5 and 200 other inbox rows', async () => {
+    const options = { now: Date.now, effectExecutors: effectPublication([]) }
+    const quiet = createReactionRegistry({ jobKinds: createJobKinds() })
+    await expectConstantStatements(
+      {
+        name: 'one notice insert saves its reaction in one additional statement',
+        setup: async (size) => {
+          for (let i = 0; i < size; i++)
+            await service.emitNotice(mention({ dedupeKey: `pin-history-${size}-${i}` }))
+          composeLedger(store, { ...options, reactions: quiet })
+          const baseline = await countStatements(
+            store,
+            async () => await service.emitNotice(mention({ dedupeKey: `pin-baseline-${size}` })),
+          )
+          composeLedger(store, { ...options, reactions: serverReactions })
+          const measured = new NoticeService({
+            notices: store.notices,
+            now: () => at,
+            mintId: () => `ntc_measured_${size}`,
+          })
+          return { baseline, measured }
+        },
+        target: () => store,
+        count: async ({ baseline }, run) => {
+          const actual = await countStatements(store, run)
+          expect(actual.statements).toBe(baseline.statements + 1)
+          return { ...actual, statements: actual.statements - baseline.statements }
+        },
+        run: async ({ measured }, size) =>
+          await measured.emitNotice(mention({ dedupeKey: `pin-measured-${size}` })),
+        check: async (_result, _fixture, size) => {
+          const id = `ntc_measured_${size}`
+          expect(await store.notices.openByIds([id])).toMatchObject([{ id }])
+          expect(
+            await store.database.jobs.get(store.workspaceId, kind, noticeRowId(owner, id)),
+          ).toMatchObject({ lane: 'worker', revision: 1 })
+          expect(ntfy).not.toHaveBeenCalled()
+        },
+      },
+      1,
+    )
+  })
+
   it('queues once with the row, sends nothing inline, and never requeues a read or duplicate', async () => {
     await store.transact(async () => {
       await service.emitNotice(mention())

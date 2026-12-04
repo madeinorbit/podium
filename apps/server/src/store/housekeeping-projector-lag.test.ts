@@ -15,6 +15,7 @@ import {
 } from '../modules/housekeeping/projector-lag-job'
 import { seedHousekeepingJobs } from '../modules/housekeeping/schedule'
 import { createJobKinds } from '../modules/jobs/kinds'
+import { MACHINE_LINK_ALLOWLIST } from '../modules/jobs/machine-link-allowlist'
 import { NoticeService } from '../modules/notices/emit'
 import { noticePushReaction } from '../modules/notices/reactions'
 import type { SessionStore } from '../store'
@@ -95,6 +96,15 @@ async function fixture() {
 }
 
 describe('the projector-lag housekeeping job (POD-7765)', () => {
+  it('registers on the worker without a machine-link flag or allowlist exception', () => {
+    const kinds = createJobKinds()
+    defineHousekeepingJobs(kinds)
+    expect(kinds.get(PROJECTOR_LAG_JOB.kind)).toMatchObject({ lane: 'worker' })
+    expect(kinds.get(PROJECTOR_LAG_JOB.kind)?.needsMachineLink).toBeUndefined()
+    expect(MACHINE_LINK_ALLOWLIST.has(PROJECTOR_LAG_JOB.kind)).toBe(false)
+    expect([...MACHINE_LINK_ALLOWLIST.values()]).not.toContain('POD-7939')
+  })
+
   it('persists two samples across runners, opens once per admin, and resolves a recovery', async () => {
     const f = await fixture()
     expect((await f.run())?.error).toBeUndefined()
