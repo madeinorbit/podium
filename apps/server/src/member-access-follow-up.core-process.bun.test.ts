@@ -127,10 +127,40 @@ test.each(
       throw new Error(`member session creation failed: ${String(creationError)}`, { cause: error })
     })
     const sessionId = created.sessionId
-    await link.waitFor(
-      (frame): frame is Extract<ControlMessage, { type: 'spawn' }> =>
-        frame.type === 'spawn' && frame.sessionId === sessionId,
+    // Complete the daemon's first start before the access change can ask it to park.
+    const run = await link.waitFor(
+      (frame): frame is MachineCommandMessage =>
+        frame.type === 'machineCommand' &&
+        frame.kind === 'session.run' &&
+        (frame.body as { sessionId?: string }).sessionId === sessionId,
     )
+    link.send({
+      type: 'machineCommandsReceived',
+      databaseId: 'core-test-daemon-db',
+      epoch: run.epoch,
+      mark: run.seq,
+    })
+    expect(
+      (
+        await reports.send([
+          { kind: 'machineCommandStarted', body: { epoch: run.epoch, id: run.id } },
+        ])
+      ).refused,
+    ).toEqual([])
+    const requestId = `material-${sessionId}`
+    link.send({
+      type: 'sessionStartMaterialRequest',
+      requestId,
+      commandId: run.id,
+      sessionId,
+      cwd: '/proj',
+    })
+    expect(
+      await link.waitFor(
+        (frame): frame is Extract<ControlMessage, { type: 'sessionStartMaterial' }> =>
+          frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
+      ),
+    ).toMatchObject({ ok: true })
     link.send({
       type: 'bind',
       sessionId,
@@ -139,6 +169,16 @@ test.each(
       agentKind: 'shell',
       geometry: { cols: 80, rows: 24 },
     } as DaemonMessage)
+    expect(
+      (
+        await reports.send([
+          {
+            kind: 'machineCommandResult',
+            body: { epoch: run.epoch, id: run.id, state: 'succeeded', result: { cwd: '/proj' } },
+          },
+        ])
+      ).refused,
+    ).toEqual([])
     await until('member session live', async () => {
       const row = (await cluster.sessionRow(1, { op: 'read', sessionId })) as { status: string }
       return row.status === 'live' ? true : undefined
