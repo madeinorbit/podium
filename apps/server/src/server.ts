@@ -650,6 +650,12 @@ export async function startServer(
     mode?: ServerMode
     /** False when this server has no fleet machine of its own. Default: the local install. */
     hostMachine?: false
+    /**
+     * The launcher's hand-off for `setup.activate` when no parent supervises this
+     * process (POD-7924): the `podium` an operator started after an install without
+     * a terminal. Used only when there is no coordinator restart.
+     */
+    handOffActivation?: () => Promise<'handed-off' | 'unavailable'>
     role?: Partial<ServerRoleConfig>
     /**
      * THE PARTS THIS PROCESS RUNS (POD-7332; POD-6954 design 4.1): any of
@@ -2322,6 +2328,9 @@ export async function startServer(
           ...(desktopSupervised ? { desktopSupervised: true } : {}),
           ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
           ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
+          ...(opts.handOffActivation && !requestCoordinatorRestart
+            ? { handOffActivation: opts.handOffActivation }
+            : {}),
           serverInstallKind: developmentRuntime.runningFromSource ? 'source' : 'installed',
           serverPlacement,
           // POD-2766: `setup.activate` — the restart an operator can reach while

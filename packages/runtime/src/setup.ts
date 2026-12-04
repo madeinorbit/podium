@@ -748,12 +748,19 @@ export function applyMode(input: {
   if (input.mode === 'client' && !serverUrl) {
     throw new Error('client mode needs a server URL')
   }
+  const prev = loadConfig()
   const cfg: PodiumConfig = withServerIdentity(
     withUiUrl(
       {
-        ...loadConfig(),
+        ...prev,
         mode: input.mode,
         ...(serverUrl ? { serverUrl } : {}),
+        // The browser's "Skip for now" lands here on a fresh box (POD-7924), and it is as
+        // much a first answer as `applySetup`'s: without it the next start ran unmanaged
+        // and `podium restart` installed no service. Same first-run-only rule, host modes only.
+        ...(input.mode !== 'client' && prev.mode === undefined && prev.persistence === undefined
+          ? unansweredPersistence()
+          : {}),
       },
       input.uiUrl,
     ),

@@ -179,6 +179,12 @@ export interface InstanceDeps {
    */
   readonly requestCoordinatorRestart?: (() => void | Promise<void>) | undefined
   /**
+   * `activate`'s fallback when there is no coordinator restart (POD-7924): a
+   * parentless launcher hands the activation to a detached `podium restart`.
+   * Answers `unavailable` when this install is not one that command can manage.
+   */
+  readonly handOffActivation?: (() => Promise<'handed-off' | 'unavailable'>) | undefined
+  /**
    * The stored "mirror transcripts to this server" toggle (PDM-26), or
    * `undefined` when nobody has set it. It is the BOTTOM layer under
    * `PODIUM_TRANSCRIPT_LAKE` and `config.transcriptLake`, so `info()` can report
@@ -535,11 +541,20 @@ export class InstanceService {
     const [uiUrl, identity] = serverUrl
       ? await Promise.all([fetchRemoteAppUrl(serverUrl), fetchServerIdentity(serverUrl)])
       : [undefined, undefined]
+    let cfg: ReturnType<typeof applyMode>
     try {
-      return applyMode({ ...input, uiUrl, identity })
+      cfg = applyMode({ ...input, uiUrl, identity })
     } catch (e) {
       throw new TRPCError({ code: 'BAD_REQUEST', message: (e as Error).message })
     }
+    // A HOST MODE CHOSEN HERE IS A FINISHED SETUP OF THIS MACHINE (POD-7924). The
+    // browser's "Skip for now" ends here, not in `complete`, and only `complete`
+    // enrolled the host: the same-machine daemon then had no credential at all.
+    // Same enrollment `complete` does, without a password.
+    if (input.mode !== 'client' && this.deps.completeHostSetup && this.deps.callerUserId) {
+      await this.deps.completeHostSetup(this.deps.callerUserId, input.mode !== 'server')
+    }
+    return cfg
   }
 
   async setChannel(channel: FleetUpdateChannel) {
@@ -598,19 +613,26 @@ export class InstanceService {
     }
     await this.requireAdmin()
     const restart = this.deps.requestCoordinatorRestart
-    if (!restart) {
-      throw new TRPCError({
+    const cannotRestart = () =>
+      new TRPCError({
         code: 'PRECONDITION_FAILED',
         message:
-          'This Podium installation cannot restart itself. Restart it on the server to activate ' +
-          'the saved setup.',
+          'This Podium installation cannot restart itself. Run `podium restart` on the server ' +
+          'to activate the saved setup.',
       })
+    if (restart) {
+      // AWAITED. The installed shape's restart asks its supervisor over the private
+      // line and reports machine-cannot-restart by REJECTING (POD-3763). Left
+      // un-awaited, that refusal becomes an unhandled rejection and this call
+      // answers "restarting" to an operator whose server is not going anywhere.
+      await restart()
+    } else {
+      // NO PARENT, BUT A LAUNCHER (POD-7924): the `podium` an operator started after
+      // an install without a terminal. It hands the activation to `podium restart`,
+      // which replaces this process with the install the saved setup describes.
+      const handOff = this.deps.handOffActivation
+      if (!handOff || (await handOff()) !== 'handed-off') throw cannotRestart()
     }
-    // AWAITED. The installed shape's restart asks its supervisor over the private
-    // line and reports machine-cannot-restart by REJECTING (POD-3763). Left
-    // un-awaited, that refusal becomes an unhandled rejection and this call
-    // answers "restarting" to an operator whose server is not going anywhere.
-    await restart()
     // What the caller should now expect, and the identity being left behind — both
     // already public on /readiness, so this returns no new fact.
     return {
