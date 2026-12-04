@@ -54,7 +54,7 @@ import {
 import { applyServerLogLevel } from '../logging/level-command'
 import { clientRecoveryId } from '../logging/recovery'
 import { type EchoLatencyStats, EchoLatencyTracker } from './echo-latency'
-import type { FeedSkewDrop } from './feed-socket'
+import type { FeedServerFrame, FeedSkewDrop } from './feed-socket'
 import {
   clientLogOrigin,
   closeEventCause,
@@ -255,7 +255,22 @@ const PING_QUEUE_CAP = 8
 // can't replay an unbounded burst of stale typing into the agent on return.
 const INPUT_QUEUE_CAP = 1_000
 
-/** The four frames the feed socket carries (POD-7768), by their leading `type`. */
+/** The four frame types the feed socket carries (POD-7768). */
+type SavedDataType = FeedServerFrame['type']
+const SAVED_DATA_TYPES: ReadonlySet<string> = new Set<SavedDataType>([
+  'feedDelta',
+  'feedRescope',
+  'feedResyncRequired',
+  'feedResume',
+])
+/** What this socket dispatches: every server frame but the saved-data ones. */
+type RequestSocketMessage = Exclude<ServerMessageLenient, { type: SavedDataType }>
+function isSavedDataFrame(
+  msg: ServerMessageLenient,
+): msg is Extract<ServerMessageLenient, { type: SavedDataType }> {
+  return SAVED_DATA_TYPES.has(msg.type)
+}
+/** The same four, by their leading `type`, to drop them before parsing. */
 const SAVED_DATA_FRAME =
   /^\s*\{\s*"type"\s*:\s*"(?:feedDelta|feedRescope|feedResyncRequired|feedResume)"/
 
@@ -1610,6 +1625,9 @@ export class SocketHub {
         this.recordSkew({ quarantined: result.dropped })
       }
       if (!msg) return
+      // Saved data is the feed socket's (POD-7768): one that slipped past
+      // `SAVED_DATA_FRAME` (other spacing) is dropped here, parsed but unapplied.
+      if (isSavedDataFrame(msg)) return
       this.dispatchServerMessage(msg, { dropped: result.dropped })
     } catch (err) {
       // A REFUSED frame — the envelope, not a row. On the bootstrap path this is
@@ -1667,7 +1685,7 @@ export class SocketHub {
    * the hand-written if-ladder this replaces could silently ignore one.
    */
   private readonly dispatchServerMessage = createDispatcher<
-    ServerMessageLenient,
+    RequestSocketMessage,
     { dropped: number }
   >({
     pong: (msg) => {
@@ -1709,13 +1727,6 @@ export class SocketHub {
       }
       this.connections.get(msg.sessionId)?._outcome(msg.outcome)
     },
-    // Saved data arrives on the feed socket (POD-7768). These four never get
-    // here (`SAVED_DATA_FRAME` drops them unparsed); the arms exist because the
-    // table is total over the protocol.
-    feedDelta: () => {},
-    feedRescope: () => {},
-    feedResyncRequired: () => {},
-    feedResume: () => {},
     presenceRoomState: (msg) => {
       this.emit('presenceRoomState', msg)
     },

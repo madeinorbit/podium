@@ -76,7 +76,9 @@ describe('transport ownership boundary', () => {
 
   it('the request socket holds no sink and sends no feed position (POD-7768)', () => {
     expect(hub.executable).not.toMatch(/helloFields|FeedSinkPort|\.frame\(msg\)/)
-    expect(hub.executable).toMatch(/feedDelta: \(\) => \{\}/)
+    // No dispatch arm for saved data: the table's type excludes the four.
+    expect(hub.executable).not.toMatch(/feedDelta:|feedRescope:|feedResyncRequired:|feedResume:/)
+    expect(hub.executable).toMatch(/if \(isSavedDataFrame\(msg\)\) return/)
   })
 
   it('has no terminal-client protocol implementation residue', () => {
