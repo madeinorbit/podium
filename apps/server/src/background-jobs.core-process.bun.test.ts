@@ -1010,6 +1010,9 @@ test("an offline machine's Stop fails 'unreachable' when the worker's sweep expi
     // commits); being no worker-only process, it runs no background job. 1 is worker-only: the
     // jobs, so the sweep, and with them the command's ended handler.
     roles: { 0: 'api,machine,worker', 1: 'worker' },
+    // The legacy Stop executor uses a resident session: only process 0 runs it. Process 1
+    // still runs the expiry job and its command-ended handler, which is this case's boundary.
+    env: { 1: { PODIUM_CORE_TEST_EFFECTS: 'observe' } },
     jobPollMs: 500,
   })
   try {
