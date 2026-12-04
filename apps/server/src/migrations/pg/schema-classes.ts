@@ -51,6 +51,17 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id member_id',
     json: 'leases_json',
   },
+  telegram_poll_state: { text: 'workspace_id bot_id' },
+  telegram_inbox: {
+    text: 'workspace_id bot_id chat_id',
+    timestamp: 'received_at handled_at',
+    json: 'update_json',
+  },
+  telegram_setups: {
+    text: 'workspace_id setup_id bot_id user_id code',
+    timestamp: 'created_at expires_at',
+  },
+  telegram_replies: { text: 'workspace_id bot_id method state', json: 'body_json' },
   account_machine_sends: {
     timestamp: 'sent_at',
     text: 'account_id machine_id workspace_id',

@@ -1,5 +1,6 @@
-import { createLogger } from '@podium/logger'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import type { TelegramConfig } from '../../notify'
+import type { TelegramReply } from '../../store/telegram-poll'
 import {
   escapeChunkCounterSuffix,
   formatTelegramMarkdown,
@@ -8,13 +9,10 @@ import {
 } from './telegram-markdown'
 import type { ChannelAdapter, ConversationRef, InboundChatMessage, SendOptions } from './types'
 
-const log = createLogger('server:messaging')
-
 /** Telegram caps sendMessage at 4096 UTF-16 code units; split below it so the
  *  " (n/m)" counter never overflows a chunk. JS string.length IS UTF-16 code
  *  units, so plain length math is the correct measure here. */
 const SPLIT_THRESHOLD = 4000
-const POLL_TIMEOUT_S = 50
 
 export interface TelegramUpdateMessage {
   updateId: number
@@ -49,7 +47,7 @@ export function parseTelegramUpdates(result: unknown): {
     if (!raw || typeof raw !== 'object') continue
     const update = raw as { update_id?: unknown; message?: unknown; callback_query?: unknown }
     if (typeof update.update_id !== 'number') continue
-    lastUpdateId = update.update_id
+    lastUpdateId = Math.max(lastUpdateId ?? 0, update.update_id)
     const cb = update.callback_query as
       | {
           id?: unknown
@@ -153,133 +151,70 @@ type TelegramApiBody = {
   parameters?: unknown
 }
 
+const dispatchReplies = new AsyncLocalStorage<{ replies: TelegramReply[]; active: boolean }>()
+
+/** A dispatch builds its outbox outside a write transaction. No reply leaves before commit. */
+export async function collectTelegramReplies(work: () => Promise<void>): Promise<TelegramReply[]> {
+  const replies: TelegramReply[] = []
+  const scope = { replies, active: true }
+  try {
+    await dispatchReplies.run(scope, work)
+  } finally {
+    scope.active = false
+  }
+  return replies
+}
+
+export async function callTelegram(
+  botToken: string,
+  method: string,
+  body?: unknown,
+  signal?: AbortSignal,
+): Promise<TelegramApiBody> {
+  const res = await fetch(`https://api.telegram.org/bot${botToken.trim()}/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body ?? {}),
+    ...(signal ? { signal } : {}),
+  })
+  const parsed = (await res.json().catch(() => ({}))) as TelegramApiBody
+  if (res.ok && parsed.ok === true) return parsed
+  const description =
+    typeof parsed.description === 'string' ? parsed.description : `HTTP ${res.status}`
+  const err = new Error(description) as Error & { status?: number; retryAfter?: number }
+  err.status = res.status
+  const params = parsed.parameters as { retry_after?: unknown } | undefined
+  if (typeof params?.retry_after === 'number') err.retryAfter = params.retry_after
+  throw err
+}
+
 /**
- * Telegram transport: long-polls getUpdates on the notification
- * bot and accepts messages ONLY from the configured private chat — the chat id
- * is the authorization boundary. Outbound replies convert superagent markdown
+ * Telegram outbound transport. Inbound authorization belongs to MessagingService.
+ * Outbound replies convert superagent markdown
  * to MarkdownV2 (Hermes pattern: try MDV2, strip+resend plain on parse error),
  * chunked to the platform cap, with one inline retry on flood control.
  */
 export class TelegramChannel implements ChannelAdapter {
   readonly channel = 'telegram'
-  private stopped = true
-  private offset: number | undefined
-  private loop: Promise<void> | undefined
-  private abort: AbortController | undefined
+  constructor(private readonly config: TelegramConfig) {}
 
-  constructor(
-    private readonly config: TelegramConfig,
-    /** While true the poll loop idles — the settings telegram-setup flow owns
-     *  getUpdates for its pairing window (concurrent polls 409). */
-    private readonly paused: () => boolean = () => false,
-    /** Live fail-closed chat binding predicate; absent preserves the legacy configured chat. */
-    private readonly acceptChat?: (chatId: string) => boolean | Promise<boolean>,
-  ) {}
-
-  private api(method: string): string {
-    return `https://api.telegram.org/bot${this.config.botToken.trim()}/${method}`
-  }
-  private async accepts(chatId: string): Promise<boolean> {
-    return await (this.acceptChat?.(chatId) ?? chatId === this.config.chatId.trim())
-  }
+  /** Receiving belongs only to telegram.poll, never to an adapter on a serving process. */
+  start(_onMessage: (msg: InboundChatMessage) => void): void {}
+  stop(): void {}
 
   private async call(
     method: string,
     body?: unknown,
     signal?: AbortSignal,
   ): Promise<TelegramApiBody> {
-    const res = await fetch(this.api(method), {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body ?? {}),
-      ...(signal ? { signal } : {}),
-    })
-    const parsed = (await res.json().catch(() => ({}))) as TelegramApiBody
-    if (res.ok && parsed.ok === true) return parsed
-    const description =
-      typeof parsed.description === 'string' ? parsed.description : `HTTP ${res.status}`
-    const err = new Error(description) as Error & { status?: number; retryAfter?: number }
-    err.status = res.status
-    const params = parsed.parameters as { retry_after?: unknown } | undefined
-    if (typeof params?.retry_after === 'number') err.retryAfter = params.retry_after
-    throw err
-  }
-
-  async start(onMessage: (msg: InboundChatMessage) => void): Promise<void> {
-    if (!this.stopped) return
-    this.stopped = false
-    this.abort = new AbortController()
-    this.loop = this.pollLoop(onMessage).catch((err) => {
-      log.warn('telegram poll loop died', { err })
-    })
-  }
-
-  stop(): void {
-    this.stopped = true
-    this.abort?.abort()
-  }
-
-  private async pollLoop(onMessage: (msg: InboundChatMessage) => void): Promise<void> {
-    // Skip the backlog on start: replaying getUpdates history would re-answer
-    // old messages (including the setup pairing code) after every redeploy.
-    try {
-      const head = await this.call('getUpdates', { offset: -1, timeout: 0 }, this.abort?.signal)
-      const { lastUpdateId } = parseTelegramUpdates(head.result)
-      if (lastUpdateId !== undefined) this.offset = lastUpdateId + 1
-    } catch (err) {
-      if (this.stopped) return
-      log.warn('telegram initial offset fetch failed', { err })
+    const scope = dispatchReplies.getStore()
+    const replies = scope?.active ? scope.replies : undefined
+    if (replies && (method === 'sendMessage' || method === 'answerCallbackQuery')) {
+      replies.push({ method, body: body ?? {} })
+      return { ok: true }
     }
-    while (!this.stopped) {
-      if (this.paused()) {
-        await sleep(3000)
-        continue
-      }
-      try {
-        const body = await this.call(
-          'getUpdates',
-          {
-            timeout: POLL_TIMEOUT_S,
-            allowed_updates: ['message', 'callback_query'],
-            ...(this.offset !== undefined ? { offset: this.offset } : {}),
-          },
-          this.abort?.signal,
-        )
-        const { messages, callbacks, lastUpdateId } = parseTelegramUpdates(body.result)
-        if (lastUpdateId !== undefined) this.offset = lastUpdateId + 1
-        for (const msg of messages) {
-          if (!await this.accepts(msg.chatId)) continue
-          onMessage({
-            source: {
-              channel: this.channel,
-              chatId: msg.chatId,
-              ...(msg.threadRef ? { threadRef: msg.threadRef } : {}),
-            },
-            text: msg.text,
-            ...(msg.senderLabel ? { senderLabel: msg.senderLabel } : {}),
-          })
-        }
-        for (const cb of callbacks) {
-          if (!await this.accepts(cb.chatId)) continue
-          onMessage({
-            source: {
-              channel: this.channel,
-              chatId: cb.chatId,
-              ...(cb.threadRef ? { threadRef: cb.threadRef } : {}),
-            },
-            text: '',
-            callback: { id: cb.callbackQueryId, data: cb.data },
-            ...(cb.senderLabel ? { senderLabel: cb.senderLabel } : {}),
-          })
-        }
-      } catch (err) {
-        if (this.stopped) return
-        const status = (err as { status?: number }).status
-        // 409 = another getUpdates consumer (the settings setup flow) — back
-        // off long enough for its short polls to win the race.
-        await sleep(status === 409 ? 15_000 : 5000)
-      }
-    }
+    if (replies && method === 'sendChatAction') return { ok: true }
+    return await callTelegram(this.config.botToken, method, body, signal)
   }
 
   async send(target: ConversationRef, text: string, opts?: SendOptions): Promise<void> {

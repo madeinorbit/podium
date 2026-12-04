@@ -7,5 +7,6 @@
  * refuses a flagged kind without one (or with a different task). An empty map is the goal.
  */
 export const MACHINE_LINK_ALLOWLIST: ReadonlyMap<string, string> = new Map<string, string>([
+  ['telegram.dispatch', 'POD-7296'],
   ['reaction.messages.recheck-after-move', 'POD-7344'],
 ])

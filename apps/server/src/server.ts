@@ -1250,12 +1250,11 @@ export async function startServer(
   // Messaging-app bridge: two-way Telegram chat with the
   // superagent, riding the notification bot config. configure() is a no-op
   // until a bot token + chat id are set; the local refresh re-arms it live.
-  // The Telegram bridge polls and sends in the background: the worker's
-  // (POD-7332). A process without the role builds none, so no settings change
-  // arms it; the factory keeps the construction below as it was.
+  // The worker alone polls Telegram. The existing dispatch service temporarily needs
+  // local machine links; its per-chat job reaches it here (POD-7296).
   const newMessaging = (
     deps: ConstructorParameters<typeof MessagingService>[0],
-  ): MessagingService | undefined => (runs.worker ? new MessagingService(deps) : undefined)
+  ): MessagingService | undefined => (runs.machine ? new MessagingService(deps) : undefined)
   const messaging = newMessaging({
     bus: registry.modules.bus,
     localRefresh: localRefreshOf(store),
@@ -1291,7 +1290,6 @@ export async function startServer(
       readTranscript: async (input) =>
         await registry.modules.rpc.readTranscript(input, { kind: 'system', id: 'answer-delivery' }),
     },
-    telegramSetupPending: () => registry.modules.settings.hasPendingTelegramSetup(),
     // The binding table, read live per message: an inbound chat resolves to the
     // user that bound it, or to nobody and is refused (ADR 3 Amendment 1 D22).
     telegramBindings: store.telegramBindings,
@@ -1300,9 +1298,10 @@ export async function startServer(
     directSessions: directSessionPort(registry.modules, store),
     sessionAttachments: store.messagingSessionAttachments,
   })
+  registry.modules.messaging = messaging
   if (messaging && !recoveryOnly && !rehearsal) {
     await messaging.configure()
-    started.add('worker.messaging')
+    started.add('machine.messaging')
   }
   const cloud = createCloudRuntimeProviderFromEnv()
   const devArtifactToken = readOrCreateDevArtifactToken()
@@ -2816,7 +2815,7 @@ export async function startServer(
     // the worker role: the kinds flagged `needsMachineLink` on this loop when it holds daemon
     // links, and lane `worker` inline in a worker-only process or in ONE supervised child.
     jobsStarting = (async () => {
-      if (rehearsal || recoveryOnly || !runs.worker || jobsClosing) return
+      if (rehearsal || recoveryOnly || (!runs.worker && !runs.machine) || jobsClosing) return
       const { jobKinds, JobRunner, jobPollMsFromEnvironment, loadServerJobKinds } = await import(
         './modules/jobs'
       )
@@ -2848,6 +2847,7 @@ export async function startServer(
         runner.start()
         started.add('worker.machineLinkJobs')
       }
+      if (!runs.worker) return
       const workerOnly = !runs.api && !runs.machine
       const placement =
         opts.backgroundWorker ??

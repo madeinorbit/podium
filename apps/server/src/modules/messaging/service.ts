@@ -121,8 +121,6 @@ export interface MessagingDeps {
   topicRecap?: TopicRecapPort
   /** Clock for inactivity gating (tests inject a fixed/advanceable now). */
   now?: () => number
-  /** True while the settings telegram-setup pairing window owns getUpdates. */
-  telegramSetupPending?: () => boolean
   /**
    * THE BINDING TABLE — the ONLY thing an inbound chat id may be resolved
    * against (ADR 3 Amendment 1 D22.1), and REQUIRED.
@@ -221,8 +219,6 @@ export class MessagingService implements TelegramNoticePort {
   private readonly topicThreadByRef = new Map<string, ThreadId>()
   /** Issue id → forum-topic threadRef for reopen. */
   private readonly topicRefByIssue = new Map<string, string>()
-  /** Resolved at boot/settings production for synchronous adapter admission. */
-  private configuredBindings: readonly TelegramChatBinding[] = []
   /** The unique configured outbound route per user, consumed by the sync
    * session-state handler without yielding across that event boundary. */
   private readonly configuredChatIdByUser = new Map<UserId, string>()
@@ -361,7 +357,6 @@ export class MessagingService implements TelegramNoticePort {
     // Publish the resolved snapshot only after every read succeeds. Adapter
     // admission is an early synchronous filter; onInbound re-reads bindings at
     // the async producer boundary before it performs any effect.
-    this.configuredBindings = bindings
     this.configuredChatIdByUser.clear()
     const chatsByUser = new Map<UserId, string[]>()
     for (const binding of bindings) {
@@ -390,19 +385,14 @@ export class MessagingService implements TelegramNoticePort {
     if (!key) return
     const create =
       this.deps.createTelegram ??
-      ((config: { botToken: string; chatId: string }) =>
-        new TelegramChannel(
-          config,
-          this.deps.telegramSetupPending ?? (() => false),
-          (candidate) => resolveTelegramPrincipal(this.configuredBindings, candidate).ok,
-        ))
+      ((config: { botToken: string; chatId: string }) => new TelegramChannel(config))
     this.adapter = create({ botToken, chatId })
     this.adapter.start(async (msg) => await this.onInbound(msg))
     const register = this.deps.registerTelegramCommands ?? registerTelegramCommands
     void register(botToken).catch((err) => {
       log.warn('command menu registration failed', { err })
     })
-    log.info('telegram bridge polling for bound user routes', { chatIds })
+    log.info('telegram bridge configured for bound user routes', { chatIds })
   }
 
   stop(): void {
@@ -566,7 +556,7 @@ export class MessagingService implements TelegramNoticePort {
     return resolution.ok ? resolution.userId : undefined
   }
 
-  private async onInbound(msg: InboundChatMessage): Promise<void> {
+  async onInbound(msg: InboundChatMessage): Promise<void> {
     // THE GATE, BEFORE ANY EFFECT. Every inbound path below this line — slash
     // commands, callbacks, plain turns — acts on the instance, so the check
     // belongs at the one place all three pass through rather than on each.
@@ -746,7 +736,7 @@ export class MessagingService implements TelegramNoticePort {
     this.dispatching.add(key)
     const turnOwner = turnTypingOwner(key)
     this.acquireTyping(turnOwner, next.source)
-    void this.deps.superagent
+    await this.deps.superagent
       .sendTurn({
         ownerUserId: next.ownerUserId,
         threadId: asThreadId(threadId),

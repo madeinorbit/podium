@@ -77,6 +77,16 @@ const identity = <const G extends IdGeneration>(idgen: G, reason: string, hard?:
   ({ class: 'identity', origin: 'schema', idgen, reason, ...(hard ? { hard } : {}) }) as const
 
 export const TABLE_MANIFEST = {
+  telegram_poll_state: workspace(
+    'singleton',
+    'the workspace bot poll cursor; private server state',
+  ),
+  telegram_inbox: workspace('natural', 'durable incoming bot updates and dispatch receipts'),
+  telegram_setups: workspace('random', 'member claim codes read through the shared Telegram inbox'),
+  telegram_replies: workspace(
+    'natural',
+    'post-commit Telegram replies and their delivery receipts',
+  ),
   // ---- server schema: migrations/schema.ts ----
   account_machine_sends: workspace(
     'natural',

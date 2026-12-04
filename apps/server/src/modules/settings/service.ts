@@ -23,6 +23,7 @@ import type { TelegramConfig } from '../../notify'
 import type { SessionStore } from '../../store'
 import { afterCommit, spanOpen } from '../../store/executor/executor'
 import type { SettingsAuditOutcome } from '../../store/settings-audit'
+import { type TelegramPollRepository, telegramBotId } from '../../store/telegram-poll'
 import type { EventBus } from '../bus'
 import { recordSettingsCommand, type SettingsAuditPort } from './audit'
 import { secretPresence } from './secret-fingerprint'
@@ -39,9 +40,7 @@ interface TelegramSetupUpdate {
 
 export interface TelegramSetupClient {
   getMe(botToken: string): Promise<{ username: string }>
-  getUpdates(botToken: string): Promise<TelegramSetupUpdate[]>
   sendMessage(config: TelegramConfig, text: string): Promise<void>
-  acknowledgeUpdates?(botToken: string, offset: number): Promise<void>
 }
 
 /**
@@ -53,10 +52,6 @@ export interface TelegramSetupClient {
  * mechanism (ADR 3 Amendment 1 D22, POD-1080): identity is captured on the
  * authenticated transport at mint time and carried opaquely to redemption.
  */
-interface PendingTelegramSetup {
-  mint: TelegramClaimCode
-  botUsername: string
-}
 
 /** The write half of the binding table, as the narrowest port the ceremony
  *  needs. A port rather than the repository so this module does not depend on
@@ -152,20 +147,12 @@ const DEFAULT_TELEGRAM_SETUP_CLIENT: TelegramSetupClient = {
     }
     return { username: result.username }
   },
-  async getUpdates(botToken) {
-    const allowedUpdates = encodeURIComponent(JSON.stringify(['message', 'channel_post']))
-    const body = await telegramJson(botToken, `getUpdates?allowed_updates=${allowedUpdates}`)
-    return parseTelegramSetupUpdates(body.result)
-  },
   async sendMessage(config, text) {
     await telegramJson(config.botToken, 'sendMessage', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chat_id: config.chatId.trim(), text }),
     })
-  },
-  async acknowledgeUpdates(botToken, offset) {
-    await telegramJson(botToken, `getUpdates?offset=${offset}`)
   },
 }
 
@@ -234,6 +221,10 @@ export interface SettingsServiceOptions {
    */
   preferenceWriter?: PreferenceWriter
   telegramSetup?: TelegramSetupClient
+  telegramPoll?: Pick<
+    TelegramPollRepository,
+    'mint' | 'setup' | 'removeSetup' | 'removeUserSetups' | 'setupUpdates'
+  >
   generateTelegramSetupCode?: () => string
   now?: () => number
   /** Live model-list probe for a named machine (grok/cursor/opencode `models`).
@@ -313,7 +304,7 @@ export class SettingsPatchRefused extends Error {
  * their subscribers, not here.
  */
 export class SettingsService {
-  private readonly telegramSetups = new Map<string, PendingTelegramSetup>()
+  private readonly telegramPoll: SettingsServiceOptions['telegramPoll']
   private readonly telegramSetup: TelegramSetupClient
   private readonly telegramBindings: TelegramBindingWriter
   private readonly generateTelegramSetupCode: () => string
@@ -333,6 +324,7 @@ export class SettingsService {
     options: SettingsServiceOptions,
   ) {
     this.telegramBindings = options.telegramBindings
+    this.telegramPoll = options.telegramPoll
     this.audit = options.audit
     this.preferenceWriter = options.preferenceWriter
     this.telegramSetup = options.telegramSetup ?? DEFAULT_TELEGRAM_SETUP_CLIENT
@@ -684,14 +676,10 @@ export class SettingsService {
   async disconnectTelegram(actor: UserId): Promise<void> {
     if (!this.preferenceWriter)
       throw new Error('Telegram disconnect requires the preference writer')
-    const { previous, next } = await this.writeTelegramRoute(
-      actor,
-      '',
-      async () => await this.telegramBindings.removeForUser(actor),
-    )
-    for (const [id, setup] of this.telegramSetups) {
-      if (setup.mint.userId === actor) this.telegramSetups.delete(id)
-    }
+    const { previous, next } = await this.writeTelegramRoute(actor, '', async () => {
+      await this.telegramBindings.removeForUser(actor)
+      await this.telegramPoll?.removeUserSetups(actor)
+    })
     await this.emitSettingsChanged(previous, next, actor)
   }
 
@@ -730,16 +718,6 @@ export class SettingsService {
     return await this.modelCatalog.get(machineId)
   }
 
-  /** True while a pairing window is open — the messaging bridge pauses its
-   *  getUpdates long-poll so the setup flow's polls don't 409. */
-  hasPendingTelegramSetup(): boolean {
-    const now = this.nowIso()
-    for (const setup of this.telegramSetups.values()) {
-      if (telegramClaimCodeIsLive(setup.mint, now)) return true
-    }
-    return false
-  }
-
   /** The clock as the model's predicates take it. One conversion, here, so no
    *  call site re-derives "is this mint still live" from raw milliseconds. */
   private nowIso(): string {
@@ -774,7 +752,8 @@ export class SettingsService {
       createdAt,
       expiresAt,
     }
-    this.telegramSetups.set(setupId, { mint, botUsername: username })
+    if (!this.telegramPoll) throw new Error('Telegram setup requires the durable poll inbox')
+    await this.telegramPoll.mint(setupId, telegramBotId(botToken), mint)
     return {
       setupId,
       code,
@@ -788,7 +767,7 @@ export class SettingsService {
    * REDEEM A PRESENTED CODE AND BIND THE CHAT — half two (D22.1,
    * `settings.telegramSetupPoll`).
    *
-   * The binding's user comes from `setup.mint`, through
+   * The binding's user comes from `setup`, through
    * `redeemTelegramClaimCode`, which HAS NO USER PARAMETER. Nothing in this
    * method can supply one: not the matched update, not the caller, not an
    * ambient default. That is what makes "who does this chat speak as" a property
@@ -799,11 +778,11 @@ export class SettingsService {
    * whether someone else's ceremony is open.
    */
   async pollTelegramSetup(setupId: string, actor: UserId): Promise<TelegramSetupPollResult> {
-    const setup = this.telegramSetups.get(setupId)
-    if (!setup || setup.mint.userId !== actor) return { status: 'expired' }
+    const setup = await this.telegramPoll?.setup(setupId)
+    if (!setup || setup.userId !== actor) return { status: 'expired' }
     const now = this.nowIso()
-    if (!telegramClaimCodeIsLive(setup.mint, now)) {
-      this.telegramSetups.delete(setupId)
+    if (!telegramClaimCodeIsLive(setup, now)) {
+      await this.telegramPoll?.removeSetup(setupId)
       return { status: 'expired' }
     }
 
@@ -814,36 +793,35 @@ export class SettingsService {
         message: 'Telegram bot token is required before setup',
       })
 
-    const updates = await this.telegramSetup.getUpdates(botToken)
-    // Disconnect can cancel a ceremony while the external request is in flight.
-    if (this.telegramSetups.get(setupId) !== setup) return { status: 'expired' }
-    const match = updates.find((update) => telegramTextHasCode(update.text, setup.mint.code))
-    if (!match) return { status: 'pending', expiresAt: setup.mint.expiresAt }
+    if (setup.botId !== telegramBotId(botToken)) return { status: 'expired' }
+    const updates = parseTelegramSetupUpdates(
+      await this.telegramPoll!.setupUpdates(setup.botId, setup),
+    )
+    const match = updates.find((update) => telegramTextHasCode(update.text, setup.code))
+    if (!match) return { status: 'pending', expiresAt: setup.expiresAt }
 
     const chatId = String(match.chatId)
-    const binding = redeemTelegramClaimCode(setup.mint, chatId, now)
+    const binding = redeemTelegramClaimCode(setup, chatId, now)
     if (!binding) {
       // The mint was live a few lines ago, so this is the chat id failing the
       // model's own shape check. Consume the mint and refuse: a ceremony that
       // matched a code but could not produce a binding must not leave a live
       // code behind, and must not report success.
-      this.telegramSetups.delete(setupId)
+      await this.telegramPoll?.removeSetup(setupId)
       return { status: 'expired' }
     }
     // The inbound binding and outgoing routing preference both belong to the
     // user captured by the mint. The observed chat id never comes from the caller.
-    const { previous, next } = await this.writeTelegramRoute(
-      setup.mint.userId,
-      chatId,
-      async () => await this.telegramBindings.upsert(binding),
-    )
-    this.telegramSetups.delete(setupId)
-    await this.emitSettingsChanged(previous, next, setup.mint.userId)
+    const { previous, next } = await this.writeTelegramRoute(setup.userId, chatId, async () => {
+      if (!(await this.telegramPoll!.removeSetup(setupId)))
+        throw new TRPCError({ code: 'CONFLICT', message: 'Telegram setup was already consumed' })
+      await this.telegramBindings.upsert(binding)
+    })
+    await this.emitSettingsChanged(previous, next, setup.userId)
     await this.telegramSetup.sendMessage(
       { botToken, chatId },
       'Telegram notifications are connected to Podium.',
     )
-    await this.telegramSetup.acknowledgeUpdates?.(botToken, match.updateId + 1)
     return {
       status: 'connected',
       chatId,

@@ -18,6 +18,10 @@ export type CoreMemoryRefreshOp =
   | { op: 'holdRetryable'; sessionId: string }
   | { op: 'telegramRoute'; memberId: string; chatId: string }
   | { op: 'secret'; token: string; rollback?: boolean }
+  | { op: 'telegramState' }
+  | { op: 'telegramNext'; botId: string; chatId: string }
+  | { op: 'telegramSetupStart'; userId: string }
+  | { op: 'telegramSetupPoll'; setupId: string; userId: string }
   | { op: 'seal'; value: string }
   | { op: 'revoke'; machineId: string }
   | { op: 'linkKind'; machineId: string }
@@ -141,6 +145,13 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
       messaging.stop()
     },
     async run(op: CoreMemoryRefreshOp): Promise<unknown> {
+      if (op.op === 'telegramState') return (await store.telegramPoll.state()) ?? null
+      if (op.op === 'telegramNext')
+        return (await store.telegramPoll.next(op.botId, op.chatId)) ?? null
+      if (op.op === 'telegramSetupStart')
+        return await registry.modules.settings.startTelegramSetup(asUserId(op.userId))
+      if (op.op === 'telegramSetupPoll')
+        return await registry.modules.settings.pollTelegramSetup(op.setupId, asUserId(op.userId))
       if (op.op === 'diagnostics') {
         state.gitSessions = [
           ...new Set([

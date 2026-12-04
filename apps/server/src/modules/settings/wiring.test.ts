@@ -59,13 +59,13 @@ async function harness(role: UserRole | undefined) {
     pairing: new PairingManager(),
     telegramSetup: {
       getMe: async () => ({ username: 'workspace_bot' }),
-      getUpdates: async () => [
-        { updateId: 1, chatId: '444', chatType: 'private', text: '/start member-code' },
-      ],
       sendMessage: async () => {},
     },
     generateTelegramSetupCode: () => 'member-code',
   })
+  vi.spyOn(store.telegramPoll, 'setupUpdates').mockResolvedValue([
+    { update_id: 1, message: { chat: { id: '444', type: 'private' }, text: '/start member-code' } },
+  ])
   await registry.modules.machines.ensureHostMachine('machine-under-test')
 
   // Override only after boot has loaded the real migration account. The command

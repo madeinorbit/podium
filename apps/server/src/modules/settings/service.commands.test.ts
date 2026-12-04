@@ -447,7 +447,27 @@ describe('the binding names the MINTER, never whoever redeems', () => {
     const secretStore = makeSecrets()
     await secretStore.set('notifications.telegramBotToken', 'bot:tok', '2026-07-30T12:00:00.000Z')
     const bound: TelegramChatBinding[] = []
+    const setups = new Map<
+      string,
+      { botId: string; userId: UserId; code: string; createdAt: string; expiresAt: string }
+    >()
     const service = new SettingsService(st, secretStore, new EventBus(), {
+      telegramPoll: {
+        mint: async (id, botId, mint) => {
+          setups.set(id, { botId, ...mint })
+        },
+        setup: async (id) => setups.get(id),
+        removeSetup: async (id) => setups.delete(id),
+        removeUserSetups: async (user) => {
+          for (const [id, row] of setups) if (row.userId === user) setups.delete(id)
+        },
+        setupUpdates: async () => [
+          {
+            update_id: 1,
+            message: { chat: { id: 555, type: 'private' }, text: '/start PODIUM-CODE' },
+          },
+        ],
+      },
       telegramBindings: { upsert: async (b) => void bound.push(b), removeForUser: async () => {} },
       // REQUIRED (POD-421): an absent trail is indistinguishable from a working
       // one at every call site, so it is a compile error rather than a default.
@@ -455,9 +475,6 @@ describe('the binding names the MINTER, never whoever redeems', () => {
       generateTelegramSetupCode: () => 'PODIUM-CODE',
       telegramSetup: {
         getMe: async () => ({ username: 'bot' }),
-        getUpdates: async () => [
-          { updateId: 1, chatId: 555, chatType: 'private', text: '/start PODIUM-CODE' },
-        ],
         sendMessage: async () => {},
       },
       fingerprintKey: () => FINGERPRINT_KEY,

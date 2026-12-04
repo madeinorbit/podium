@@ -78,6 +78,9 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261204055641_telegram-poll-inbox':
+    'adds private Telegram cursors, inbox, claim codes and reply receipts, and seeds poll jobs ' +
+    'from existing workspace secrets; no synced record reads these tables',
   '20261117054120_session-launch-posture':
     'adds nullable observed_mode and launch_posture_json columns without a backfill; ' +
     'existing sessions still project neither optional value, and no stored record value changes',

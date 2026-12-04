@@ -1090,6 +1090,31 @@ const othersGroup: Group = {
     })
     await store.settings.recordSetupEnrollment('request', `${tag}-receipt`)
     await store.secrets.set('notifications.telegramBotToken', `${tag}-key`, AT)
+    const pollState = await store.telegramPoll.state()
+    await store.telegramPoll.acceptBatch(
+      'same-bot',
+      pollState!.botId,
+      0,
+      3,
+      [1, 2].map((updateId) => ({
+        botId: 'same-bot',
+        updateId,
+        chatId: '42',
+        update: { text: tag },
+        receivedAt: AT,
+      })),
+    )
+    await store.telegramPoll.handled(
+      { botId: 'same-bot', updateId: 1, chatId: '42' },
+      [{ method: 'sendMessage', body: { text: tag } }],
+      AT,
+    )
+    await store.telegramPoll.mint('same-setup', 'same-bot', {
+      userId: ALICE,
+      code: `${tag}-code`,
+      createdAt: AT,
+      expiresAt: LATER,
+    })
     await store.sync.appendChanges(
       [{ entity: 'session', entityId: S1, op: 'upsert', payload: JSON.stringify({ tag }) }],
       1000,
@@ -1139,6 +1164,22 @@ const othersGroup: Group = {
           normalizeSettings({ gitWorkflow: { defaultParentBranch: `${tag}-next` } }),
         )
         await store.settings.completeDataMigration('example-v1')
+      },
+    },
+    telegramPoll: {
+      read: async ({ store }) => ({
+        state: await store.telegramPoll.state(),
+        next: await store.telegramPoll.next('same-bot', '42'),
+        replies: await store.telegramPoll.replies('same-bot', '42', 20),
+        setup: await store.telegramPoll.setup('same-setup'),
+      }),
+      write: async ({ store }) => {
+        await store.telegramPoll.handled(
+          { botId: 'same-bot', updateId: 2, chatId: '42' },
+          [],
+          LATER,
+        )
+        await store.telegramPoll.removeSetup('same-setup')
       },
     },
     secrets: {

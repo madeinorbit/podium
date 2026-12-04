@@ -1,4 +1,5 @@
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
+import './core-test-telegram-api'
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'

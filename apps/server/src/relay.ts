@@ -665,6 +665,8 @@ export interface RegistryModules {
    * then.
    */
   superagent?: SuperagentService
+  /** Existing Telegram bridge, used only by the temporary machine-link dispatch job. */
+  messaging?: import('./modules/messaging/service').MessagingService
   notify: NotifyService
   /** Each person's notice inbox (POD-6881, credential management spec §13). */
   notices: NoticeService
@@ -1489,6 +1491,7 @@ export class SessionRegistry {
     this.writes = writes
     const settings = new SettingsService(this.store.settings, this.store.secrets, this.bus, {
       telegramBindings: this.store.telegramBindings,
+      telegramPoll: this.store.telegramPoll,
       // The chat routing value is observed from Telegram, not supplied by the
       // caller. Its server-owned projection also follows an online disconnect.
       // Read per call: the write contexts are built after this service.

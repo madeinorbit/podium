@@ -168,6 +168,7 @@ import { SignInCarryOverRepository } from './store/sign-in-carry-over'
 import { SuperagentRepository } from './store/superagent'
 import { TableWrites } from './store/table-writes'
 import { TelegramBindingsRepository } from './store/telegram-bindings'
+import { TelegramPollRepository } from './store/telegram-poll'
 import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
 import { UserReadPositionRepository } from './store/user-read-position'
@@ -1327,6 +1328,7 @@ export class SessionStore {
    *  thing an inbound Telegram message may be resolved against. An unbound chat
    *  gets no principal and is refused; it never falls back to an operator. */
   readonly telegramBindings: TelegramBindingsRepository
+  readonly telegramPoll: TelegramPollRepository
   readonly events: EventsRepository
   /** Cross-producer notification deduplication. */
   readonly notificationFacts: NotificationFactsRepository
@@ -1428,8 +1430,13 @@ export class SessionStore {
     // per handle, so the handle is made once here, never per call.
     this.queries = legacyWorkspaceQueries(database.queries, workspaceId)
     this.context = workspaceContext(workspaceId)
-    this.secrets = new ServerSecretsRepository(this.queries, () =>
-      database.wakeUps.publishNotificationConfig(workspaceId),
+    this.telegramPoll = new TelegramPollRepository(this.queries, database.jobs, () =>
+      database.wakeUps.publishJob(workspaceId),
+    )
+    this.secrets = new ServerSecretsRepository(
+      this.queries,
+      () => database.wakeUps.publishNotificationConfig(workspaceId),
+      async (token) => await this.telegramPoll.configured(token),
     )
 
     // Compose the per-aggregate repositories. The three cross-aggregate edges are

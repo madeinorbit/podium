@@ -3698,6 +3698,82 @@ export const machineSettingState = sqliteTable(
 )
 
 /** Telegram forum-topic ↔ issue/superagent-thread bindings. */
+export const telegramPollState = sqliteTable(
+  'telegram_poll_state',
+  {
+    ...workspaceColumn(),
+    botId: text('bot_id').notNull(),
+    nextOffset: integer('next_offset').notNull().default(0),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId], name: 'telegram_poll_state_pk' })],
+)
+
+/** Durable receipts: accepting an update and advancing the poll cursor are one write. */
+export const telegramInbox = sqliteTable(
+  'telegram_inbox',
+  {
+    ...workspaceColumn(),
+    botId: text('bot_id').notNull(),
+    updateId: integer('update_id').notNull(),
+    chatId: text('chat_id').notNull(),
+    updateJson: text('update_json').notNull(),
+    receivedAt: text('received_at').notNull(),
+    handledAt: text('handled_at'),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.botId, table.updateId],
+      name: 'telegram_inbox_pk',
+    }),
+    index('idx_telegram_inbox_chat').on(
+      table.workspaceId,
+      table.botId,
+      table.chatId,
+      table.handledAt,
+      table.updateId,
+    ),
+    index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
+  ],
+)
+
+/** Claim codes are shared by every settings process; the user is stamped at mint time. */
+export const telegramSetups = sqliteTable(
+  'telegram_setups',
+  {
+    ...workspaceColumn(),
+    setupId: text('setup_id').notNull(),
+    botId: text('bot_id').notNull(),
+    userId: text('user_id').$type<UserId>().notNull(),
+    code: text().notNull(),
+    createdAt: text('created_at').notNull(),
+    expiresAt: text('expires_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.setupId], name: 'telegram_setups_pk' }),
+    index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
+  ],
+)
+
+/** Replies leave only after their dispatch commits; sending is never retried ambiguously. */
+export const telegramReplies = sqliteTable(
+  'telegram_replies',
+  {
+    ...workspaceColumn(),
+    botId: text('bot_id').notNull(),
+    updateId: integer('update_id').notNull(),
+    ordinal: integer().notNull(),
+    method: text().notNull(),
+    bodyJson: text('body_json').notNull(),
+    state: text().notNull().default('pending'),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
+      name: 'telegram_replies_pk',
+    }),
+  ],
+)
+
 export const messagingIssueTopics = sqliteTable(
   'messaging_issue_topics',
   {

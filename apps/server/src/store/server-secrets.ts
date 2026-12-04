@@ -248,6 +248,8 @@ export class ServerSecretsRepository {
   constructor(
     queries: WorkspaceQueries,
     private readonly notificationConfigChanged?: () => void,
+    /** Telegram's token and poll row change in the same transaction (POD-7296). */
+    private readonly telegramConfigured?: (token: string | undefined) => Promise<void>,
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -448,7 +450,10 @@ export class ServerSecretsRepository {
   async clearSealed(): Promise<void> {
     for (const key of VAULT_SEALED_SECRET_KEYS) {
       const row = await secretValue(this.db).get({ key })
-      if (row?.value.startsWith(ENVELOPE_PREFIX)) await deleteSecret(this.db).run({ key })
+      if (row?.value.startsWith(ENVELOPE_PREFIX)) {
+        if (key === 'notifications.telegramBotToken') await this.clear(key)
+        else await deleteSecret(this.db).run({ key })
+      }
     }
   }
 
@@ -472,15 +477,24 @@ export class ServerSecretsRepository {
       await this.clear(key)
       return
     }
-    await upsertSecret(this.db).run({ key, value: await this.storedForm(key, value), updatedAt })
-    if (key === 'notifications.telegramBotToken')
-      afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
+    const stored = await this.storedForm(key, value)
+    if (key === 'notifications.telegramBotToken') {
+      await this.createOrJoinTransaction(async () => {
+        await upsertSecret(this.db).run({ key, value: stored, updatedAt })
+        await this.telegramConfigured?.(value)
+        afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
+      })
+    } else await upsertSecret(this.db).run({ key, value: stored, updatedAt })
   }
 
   async clear(key: ServerSecretKey): Promise<void> {
-    await deleteSecret(this.db).run({ key })
-    if (key === 'notifications.telegramBotToken')
-      afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
+    if (key === 'notifications.telegramBotToken') {
+      await this.createOrJoinTransaction(async () => {
+        await deleteSecret(this.db).run({ key })
+        await this.telegramConfigured?.(undefined)
+        afterCommit(() => this.notificationConfigChanged?.(), 'settings:notification-config')
+      })
+    } else await deleteSecret(this.db).run({ key })
   }
 
   /** When this key's secret was last replaced, or `undefined` when absent. */

@@ -173,7 +173,7 @@ describe('server process roles', () => {
       'machine.sockets',
       'worker.janitor',
       'worker.identitySweep',
-      'worker.messaging',
+      'machine.messaging',
       'worker.snapshotCatalogue',
       'worker.updateTargetRefresh',
       'worker.tempFileSweep',
@@ -219,6 +219,7 @@ describe('server process roles', () => {
     expect((await fetch(url('/trpc/auth.status'))).status).toBe(404)
     expect(server.started()).toContain('listener')
     expect(server.started()).toContain('machine.sockets')
+    expect(server.started()).toContain('machine.messaging')
     expectOnlyRoles(server, ['machine'])
     expect(janitorStarts).toBe(0)
     // The in-process daemon link is a daemon link: the machine role's.
@@ -244,7 +245,6 @@ describe('server process roles', () => {
     for (const part of [
       'worker.janitor',
       'worker.identitySweep',
-      'worker.messaging',
       'worker.updateTargetRefresh',
       'worker.tempFileSweep',
       // POD-7291: a worker-only process runs lane `worker` of the background jobs itself.
