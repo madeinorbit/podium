@@ -1221,6 +1221,11 @@ export class SessionRegistry {
     // (single-flight's other half, P6), and the operations module is composed
     // further down, after everything it announces changes to.
     let operations: OperationsModule | undefined
+    // The inbox pushes through notify, which needs sessions and machines. Install notices
+    // run after composition; bind the inbox once it is built below.
+    const machineNotices = new LifecyclePort<Pick<NoticeService, 'emitNotice' | 'resolveNotices'>>(
+      'machine install notices',
+    )
     const machines = new MachinesService({
       // POD-7688: a revoked machine's commands end in the revoking transaction.
       onMachineRevoked: async (machineId) => await this.machineCommands.onMachineDeleted(machineId),
@@ -1281,8 +1286,10 @@ export class SessionRegistry {
           if (!record) return undefined
           return { name: record.name, custodian: await this.store.machines.custodian(machineId) }
         },
-        emit: async (notice) => await asSystemWrite(async () => await notices.emitNotice(notice)),
-        resolve: async (key) => await asSystemWrite(async () => await notices.resolveNotices(key)),
+        emit: async (notice) =>
+          await asSystemWrite(async () => await machineNotices.read().emitNotice(notice)),
+        resolve: async (key) =>
+          await asSystemWrite(async () => await machineNotices.read().resolveNotices(key)),
         now: () => this.now(),
       },
     })
@@ -2645,6 +2652,7 @@ export class SessionRegistry {
       push: async (user, message) => await notify.notifyExternal(message, user),
       now: () => new Date(this.now()).toISOString(),
     })
+    machineNotices.install(notices)
     // releases its held locks and leaves every wait queue (the queue advances
     // with a grant-notification mail). Best-effort — the lazy expiry sweep is
     // the backstop if this listener ever misses a death.
