@@ -401,11 +401,13 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     // POD-7597 (bd9965a2a4): an in-process session read no longer asks first
     // whether the instance has an active admin: 21 -> 20.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 20 -> 19.
-    await expectConstantStatements(approval, 19)
+    // POD-7852 (079b059752): the fallback notice is saved in a transaction and reads its
+    // stored row back before deferring delivery: 19 -> 20.
+    await expectConstantStatements(approval, 20)
   })
 
   it('approvalExecResult pin is armed', async () => {
-    await expectArmed(approval, 21, plantPerSession)
+    await expectArmed(approval, 20, plantPerSession)
   })
 
   it('sessionKillResult that confirms the kill', async () => {
