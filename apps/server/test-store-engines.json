@@ -242,6 +242,7 @@
     "apps/server/src/modules/memory/search.predicates.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/memory/transcript-index-ids.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/message-feed/feed.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/messages/attention-effect-once.test.ts": "The message attention claim and event (POD-7912) commit together; repeat, restart, rollback, expiry and statement counts must hold on both engines.",
     "apps/server/src/modules/messages/message-context.test.ts": "Message context is stored once by a conditional write on the messages row (POD-7777); the restart and two-process cases must hold on both engines.",
     "apps/server/src/modules/messages/message-hop.test.ts": "The saved turn hop and chain brake must survive service restarts with atomic status moves and fixed statement counts on both engines.",
     "apps/server/src/modules/messages/pending-count-parity.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

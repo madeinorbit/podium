@@ -115,9 +115,10 @@ async function attentionCase(): Promise<EffectOnceCase<Instance>> {
   return {
     open: async (fault) => await open(path, fault),
     trigger: async (instance) => await instance.trigger(),
-    count: async ({ store, arbiter }) => {
+    count: async ({ store, arbiter, notify }) => {
       const count = await attentionEvents(store)
       expect(await arbiter.isClaimed(FACT_KEY, REASON)).toBe(count > 0)
+      if (count === 0) expect(notify).not.toHaveBeenCalled()
       return count
     },
     close: async (instance) => {
