@@ -1445,10 +1445,12 @@ describe('global thread priming, clear, and per-turn user focus (#225)', () => {
       error: 'claude turn failed: error_during_execution',
       harnessSessionId: 'h1',
     })
-    await h.settle()
-
-    const thread = await h.registry.sessionStore.superagent.getSuperagentThread('global')
-    expect(thread?.harnessSessionId).toBe('h1')
+    // The failed turn binds the harness session after its own writes, not within one tick.
+    await vi.waitFor(async () =>
+      expect(
+        (await h.registry.sessionStore.superagent.getSuperagentThread('global'))?.harnessSessionId,
+      ).toBe('h1'),
+    )
     // The headless session carries the resume ref, so its transcript binds...
     const meta = (await h.registry.modules.sessions.listSessions(undefined, 'rpc')).find(
       (s) => s.sessionId === podiumSessionId,
