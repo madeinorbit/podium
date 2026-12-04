@@ -525,9 +525,9 @@ describe('a held kind', () => {
       },
     })
     await scheduleJob(database, kind, { payload: undefined })
-    const renew = vi.spyOn(database.jobs, 'renew').mockImplementation(async () => {
+    const renew = vi.spyOn(database.jobs, 'renewMany').mockImplementation(async () => {
       if (failure === 'fails') throw new Error('connection unavailable')
-      return await new Promise<number>(() => {})
+      return await new Promise<Set<string>>(() => {})
     })
     const runner = new JobRunner({ database, kinds, lane: 'worker' })
     const at = performance.now()
@@ -598,11 +598,11 @@ describe('a held kind', () => {
       expect(await b.runNow('test.held')).toBeUndefined()
     }
     // A's renewals stop (its loop or its connection stalls) for longer than the hold.
-    const renew = database.jobs.renew.bind(database.jobs)
+    const renew = database.jobs.renewMany.bind(database.jobs)
     let stalled = true
-    vi.spyOn(database.jobs, 'renew').mockImplementation(async (hold, ms) => {
+    vi.spyOn(database.jobs, 'renewMany').mockImplementation(async (holder, holds, ms) => {
       while (stalled) await sleep(20)
-      return await renew(hold, ms)
+      return await renew(holder, holds, ms)
     })
     const stoppedAt = performance.now()
     const bTook = (async () => {
@@ -633,6 +633,218 @@ describe('a held kind', () => {
     expect(await database.jobs.get('', 'test.held', '')).toMatchObject({ holder: 'b', attempt: 2 })
     await a.close(0)
     await b.close(0)
+  })
+})
+
+describe('held runs have their own pool (POD-7905)', () => {
+  /** A held kind whose runs wait for their signal, as a long poll does. */
+  const defineHeldPoll = (kind: string, holdMs = 60_000) =>
+    kinds.define({
+      kind,
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      held: true,
+      holdMs,
+      run: async (ctx) => {
+        await new Promise<void>((resolve) =>
+          ctx.signal.addEventListener('abort', () => resolve(), { once: true }),
+        )
+        return 'done'
+      },
+    })
+  const scheduleHeld = async (kind: string, keys: readonly string[], dueAt = 1) => {
+    await database.jobs.scheduleMany(
+      keys.map((key) => ({ workspace: '', kind, key, lane: 'worker', dueAt, payloadJson: null })),
+    )
+  }
+  const keys = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix}${i}`)
+  /** Scan until `n` held runs are running (a scan claims at most its bound). */
+  const fillHeld = async (runner: JobRunner, n: number) => {
+    for (let i = 0; i < 20 && runner.diagnostics().runningHeld < n; i++) await runner.pollOnce()
+    expect(runner.diagnostics().runningHeld).toBe(n)
+  }
+
+  it('ten held polls take none of the four slots: an ordinary job runs on the next scan', async () => {
+    defineHeldPoll('test.poll')
+    let ran = false
+    const ordinary = kinds.define({
+      kind: 'test.ordinary',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => {
+        ran = true
+        return 'done'
+      },
+    })
+    await scheduleHeld('test.poll', keys('bot-', 10))
+    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+    await fillHeld(runner, 10)
+    expect(runner.diagnostics().running).toBe(10)
+    await scheduleJob(database, ordinary, { payload: undefined })
+    await runner.pollOnce()
+    for (let i = 0; i < 100 && !ran; i++) await sleep(10)
+    expect(ran).toBe(true)
+    expect(runner.diagnostics().runningHeld).toBe(10)
+    await runner.close(500)
+  })
+
+  it('with the held pool full, the scan skips held kinds: due polls hide no ordinary row', async () => {
+    defineHeldPoll('test.poll')
+    let ran = false
+    kinds.define({
+      kind: 'test.ordinary',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async () => {
+        ran = true
+        return 'done'
+      },
+    })
+    // Five due polls ahead of the ordinary row in due order, a pool of two and a bound of two:
+    // without the skip every scan would read only polls it cannot take.
+    await scheduleHeld('test.poll', keys('bot-', 5), 1)
+    await database.jobs.schedule({
+      workspace: '',
+      kind: 'test.ordinary',
+      key: '',
+      lane: 'worker',
+      dueAt: 1_000,
+      payloadJson: null,
+    })
+    const runner = new JobRunner({
+      database,
+      kinds,
+      lane: 'worker',
+      pollMs: 60_000,
+      scanLimit: 2,
+      heldConcurrency: 2,
+    })
+    await runner.pollOnce()
+    expect(runner.diagnostics().runningHeld).toBe(2)
+    expect(ran).toBe(false)
+    const due = vi.spyOn(database.jobs, 'due')
+    await runner.pollOnce()
+    expect(due).toHaveBeenLastCalledWith('worker', 2, undefined, ['test.poll'])
+    for (let i = 0; i < 100 && !ran; i++) await sleep(10)
+    expect(ran).toBe(true)
+    expect(runner.diagnostics().runningHeld).toBe(2)
+    await runner.close(500)
+  })
+
+  it('a full ordinary pool does not stop held runs from starting', async () => {
+    defineHeldPoll('test.poll')
+    kinds.define({
+      kind: 'test.stuck',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: () => new Promise(() => {}),
+    })
+    await database.jobs.scheduleMany(
+      keys('s-', 6).map((key) => ({
+        workspace: '',
+        kind: 'test.stuck',
+        key,
+        lane: 'worker' as const,
+        dueAt: 1,
+        payloadJson: null,
+      })),
+    )
+    await scheduleHeld('test.poll', keys('bot-', 3), 1_000)
+    const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+    await runner.pollOnce()
+    await runner.pollOnce()
+    expect(runner.diagnostics().running - runner.diagnostics().runningHeld).toBe(4)
+    expect(runner.diagnostics().runningHeld).toBe(3)
+    await runner.close(200)
+  })
+
+  it('renews 1 and 100 held runs in ONE statement per tick', async () => {
+    defineHeldPoll('test.poll')
+    await expectConstantStatements(
+      {
+        name: 'a renewal tick',
+        sizes: [1, 100],
+        async setup(size) {
+          const kind = `test.poll`
+          await scheduleHeld(kind, keys(`s${size}-`, size))
+          const runner = new JobRunner({ database, kinds, lane: 'worker', pollMs: 60_000 })
+          await fillHeld(runner, size)
+          return runner
+        },
+        target: () => store,
+        run: async (runner) => await runner.renewOnce(),
+        check: async (_result, runner) => {
+          expect(runner.diagnostics().renewals).toBe(1)
+          expect(runner.diagnostics().runningHeld).toBeGreaterThan(0)
+          await runner.close(500)
+        },
+      },
+      1,
+    )
+  })
+
+  it('a held run whose row was taken over (another attempt) aborts within one tick; the others keep their holds', async () => {
+    const holdMs = 600
+    defineHeldPoll('test.poll', holdMs)
+    await scheduleHeld('test.poll', ['kept', 'taken'])
+    const results: string[] = []
+    const runner = new JobRunner({
+      database,
+      kinds,
+      lane: 'worker',
+      holder: 'a',
+      pollMs: 60_000,
+      onRun: (r) => results.push(`${r.key}:${r.outcome}`),
+    })
+    await fillHeld(runner, 2)
+    const before = await database.jobs.get('', 'test.poll', 'taken')
+    expect(before).toMatchObject({ holder: 'a', attempt: 1 })
+    // The row is handed back and claimed again under the same holder name: only the attempt
+    // tells the old run from the new hold.
+    expect(
+      await database.jobs.release({
+        workspaceId: '',
+        kind: 'test.poll',
+        key: 'taken',
+        holder: 'a',
+        attempt: 1,
+      }),
+    ).toBe(true)
+    const again = await database.jobs.claim({
+      workspace: '',
+      kind: 'test.poll',
+      key: 'taken',
+      lane: 'worker',
+      holder: 'a',
+      holdMs: 60_000,
+    })
+    expect(again?.attempt).toBe(2)
+    const takenAt = performance.now()
+    while (!results.includes('taken:lost') && performance.now() - takenAt < 2_000) await sleep(10)
+    // One tick is a third of the hold.
+    expect(performance.now() - takenAt).toBeLessThan(holdMs / 3 + 250)
+    expect(results).toEqual(['taken:lost'])
+    expect(runner.diagnostics().runningHeld).toBe(1)
+    expect(await database.jobs.get('', 'test.poll', 'taken')).toMatchObject({
+      holder: 'a',
+      attempt: 2,
+      holdUntil: again?.holdUntil,
+    })
+    // The kept run is still renewed: two hold lengths later it is still this runner's.
+    await sleep(holdMs * 2)
+    expect(await database.jobs.get('', 'test.poll', 'kept')).toMatchObject({
+      holder: 'a',
+      attempt: 1,
+    })
+    expect(runner.diagnostics().runningHeld).toBe(1)
+    await runner.close(500)
+  })
+
+  it('reads its held cap from the environment', async () => {
+    const { jobHeldConcurrencyFromEnvironment } = await import('../modules/jobs/runner')
+    expect(jobHeldConcurrencyFromEnvironment({})).toBeUndefined()
+    expect(jobHeldConcurrencyFromEnvironment({ PODIUM_JOB_HELD_CONCURRENCY: '32' })).toBe(32)
+    expect(() => jobHeldConcurrencyFromEnvironment({ PODIUM_JOB_HELD_CONCURRENCY: '0' })).toThrow()
   })
 })
 

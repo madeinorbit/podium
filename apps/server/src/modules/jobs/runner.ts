@@ -321,6 +321,11 @@ export class JobRunner {
     await this.scanAndRun()
   }
 
+  /** One renewal tick now, awaited: what the tick does (tests count its statements). */
+  async renewOnce(): Promise<void> {
+    await this.renewHeld()
+  }
+
   /** Resolves once every run started so far has settled. */
   async settled(): Promise<void> {
     while (this.active.size > 0) await Promise.all([...this.active].map((run) => run.settled))
