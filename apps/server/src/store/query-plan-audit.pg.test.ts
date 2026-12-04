@@ -210,17 +210,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "The messages to a recipient with no id (the operator's), oldest first: read in order from the partial index idx_messages_recipient_no_id, which holds only rows with no recipient id, so its range on the kind is that recipient's messages. Before it, Postgres sorted every such message for each page (POD-6992).",
   ],
 
-  // The janitor's reads (POD-6993), as the SQLite audit lists them: each runs once per
-  // janitor tick, in the janitor's worker on a read session of its own.
-  ['apps/server/src/store/janitor-reads.ts:maxEventIdOf', MIN_MAX_SEEK],
-  [
-    'apps/server/src/store/janitor-reads.ts:worktreeGcFirst',
-    'Sorts the finished issues still holding a checkout: bounded by the checkouts on disk. SQLite finds them through idx_issues_worktree; on the seed half the issues have a worktree, so Postgres scans instead, which then costs less.',
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:worktreeGcAfter',
-    'Sorts the finished issues still holding a checkout: bounded by the checkouts on disk. SQLite finds them through idx_issues_worktree; on the seed half the issues have a worktree, so Postgres scans instead, which then costs less.',
-  ],
   [
     'apps/server/src/store/sessions.ts:sessionById',
     'One session by its key: the sort orders one row.',
@@ -485,19 +474,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
         'The first page of a history collection (POD-7085): the whole collection in its order, because the page carries the total the viewer may see. Fetched on demand when a history view opens, never in the first download; later pages seek below their position.',
       ] as const,
   ),
-  // The janitor's archive sweeps (POD-6993), as the SQLite audit lists them.
-  [
-    'apps/server/src/store/janitor-reads.ts:sessionArchiveOf',
-    "Sweeps session_user_state for owners' reads of stopped sessions, sorted by read time (the janitor's raw read since POD-1210); needs a read_at index to be a seek.",
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:issueArchiveFirst',
-    "Reads the top-level issues and their assignee's read state, sorted by read time (the janitor's raw read since POD-1210); needs a read_at index to be a seek.",
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:issueArchiveAfter',
-    "Reads the top-level issues and their assignee's read state, sorted by read time (the janitor's raw read since POD-1210); needs a read_at index to be a seek.",
-  ],
   // Postgres only.
   [
     'apps/server/src/store/transcript-costs.ts:costedSessions',
@@ -791,12 +767,7 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
         "The tombstone purge's batch: effects deleted before a bound, at most a batch. The generic plan takes the bound as a third of the table; for a real one Postgres reads idx_effects_tombstones, as SQLite is told to.",
     },
   ],
-  ...(
-    [
-      'apps/server/src/store/events.ts:eventsAboveId [undefined]',
-      'apps/server/src/store/janitor-reads.ts:eventsAboveGuessOf [undefined]',
-    ] as const
-  ).map(
+  ...(['apps/server/src/store/events.ts:eventsAboveId [undefined]'] as const).map(
     (key) =>
       [
         key,
@@ -882,14 +853,6 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
       analyze: ['ship_train_manifests'],
       reason:
         'The leaders of the open trains. Released trains are the history and open ones a few; on that shape Postgres reads the partial index of open trains, as SQLite is told to. On the seed half the trains are open.',
-    },
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:changeFeedOf [undefined]',
-    {
-      values: [WS_LITERAL, '10', WS_LITERAL],
-      reason:
-        "The janitor's read of the feed with the retention prune's age threshold (as newestAgedSeq): the generic plan takes a third of the log as aged and walks the primary key down from the head; for a real threshold Postgres plans the changes_event_time range.",
     },
   ],
 
@@ -978,18 +941,6 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
         "The owner's person-configured credentials are a small table. On the analyzed fixture Postgres scans and sorts them by created_at/id before joining their placements. The proof reads that same order through idx_credentials_owner and each credential's placements through its workspace-scoped primary key; no work-history table is scanned or sorted.",
     },
   ],
-  ...(['implicitExpiryFirst', 'implicitExpiryAfter'] as const).map(
-    (name) =>
-      [
-        `apps/server/src/store/janitor-reads.ts:${name}`,
-        {
-          off: ['enable_sort', 'enable_incremental_sort'],
-          reads: 'idx_messages_delivery_order',
-          reason:
-            "The implicit-expiry page sorts the analyzed seed's broad expiry range; the pending-message order index serves the same page without sorting when that cost choice is barred.",
-        },
-      ] as const,
-  ),
   ...(
     [
       'automationRun.recent',
@@ -1084,22 +1035,6 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
       off: NESTED_LOOP_ONLY,
       reason:
         'One kind of event after a cursor, a page: the generic plan cannot know the cursor and sorts the range it takes for a third of the log; with no sort allowed it reads the primary key in order from the cursor.',
-    },
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:firstRuntimeEventAboveOf',
-    {
-      off: NESTED_LOOP_ONLY,
-      reason:
-        "The oldest runtime event after a projector's cursor (POD-7765), the drain's shape cut to one row: the generic plan cannot know the cursor and sorts; with no sort allowed it reads the primary key in order from the cursor.",
-    },
-  ],
-  [
-    'apps/server/src/store/janitor-reads.ts:runtimeEventsAboveCappedOf',
-    {
-      off: NESTED_LOOP_ONLY,
-      reason:
-        "Runtime events after a projector's cursor, cut at the cap and counted (POD-7765): the drain's shape again; with no sort allowed it reads the primary key in order from the cursor and stops at the cap.",
     },
   ],
 ])
@@ -2012,8 +1947,6 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     const keys = [
       'apps/server/src/store/effects.ts:effectsInStatus',
       'apps/server/src/store/effects.ts:expireDueEffects',
-      'apps/server/src/store/janitor-reads.ts:explicitExpiryFirst',
-      'apps/server/src/store/janitor-reads.ts:explicitExpiryAfter',
       'apps/server/src/store/messages.ts:messagesAddressedTo',
     ]
     const entries = audited.filter((entry) => keys.includes(entry.key))

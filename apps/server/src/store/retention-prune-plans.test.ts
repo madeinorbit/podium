@@ -3,7 +3,7 @@
  *
  * `pruneCommandsBatch` sorted the whole maintenance ledger for every batch (`SCAN
  * maintenance_commands | USE TEMP B-TREE FOR ORDER BY`: 216k rows, 627 ms a call,
- * on every janitor tick). The receipt prune deleted every receipt past the
+ * on every housekeeping run). The receipt prune deleted every receipt past the
  * horizon in one statement at boot. Each now reads its batch off the front of
  * an index, which the plan of the statement the store really runs shows.
  */
@@ -105,7 +105,7 @@ describe('the mutation receipt prune (POD-7035)', () => {
   it('no longer runs on the boot path', async () => {
     const { store: s } = await open()
     // A receipt far past any horizon survives a boot of the session registry:
-    // the janitor prunes it, in batches, while the server runs.
+    // the background worker prunes it, in batches, while the server runs.
     await s.sync.recordAppliedMutation(asMutationId('ancient'), 'p', '"x"', 1)
     const { SessionRegistry } = await import('../relay')
     const registry = await SessionRegistry.create(s, undefined, { instanceId: 'default' })

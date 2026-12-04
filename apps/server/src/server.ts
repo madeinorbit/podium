@@ -2564,8 +2564,7 @@ export async function startServer(
   const requestedPort = opts.port ?? 0
   /**
    * THE HTTP PATHS THIS PROCESS ANSWERS (POD-7332): `/health` on every
-   * listener, background jobs with the `worker` role, and
-   * the rest of the HTTP app with the `api` role. Socket upgrades are the
+   * listener, and the rest of the HTTP app with the `api` role. Socket upgrades are the
    * `machine` role's and are answered before this; a socket path that reaches
    * here (no such role, or `/feed`, the Sync process's: POD-7766) is 404. The path
    * is the one Hono routes on, so an encoded spelling cannot reach a route the
@@ -2673,7 +2672,7 @@ export async function startServer(
     let acceptingRequests = true
     let server: Pick<NativeServer<never>, 'port' | 'stop'>
     const listenStarted = performance.now()
-    // A process with neither `api` nor `machine` serves nobody from outside. Its
+    // A process with neither `api` nor `machine` serves nobody from outside.
     // A worker-only test process exposes only its loopback health listener
     // on loopback alone, on a port of its own: no public port is opened.
     const servesNetwork = runs.api || runs.machine

@@ -68,7 +68,7 @@ describe('table retention (POD-7035)', () => {
     expect(bare).toEqual([])
   })
 
-  it('names the janitor job that bounds each table the audit found growing', () => {
+  it('names the housekeeping job that bounds each table the audit found growing', () => {
     // The two tables the audit found growing with no job behind them: a
     // regression to `unbounded` or a bare bound would hide the next one.
     expect(TABLE_RETENTION.applied_mutations).toMatchObject({

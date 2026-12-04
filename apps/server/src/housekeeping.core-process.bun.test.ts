@@ -20,7 +20,7 @@ async function until(check: () => Promise<boolean>, ms = 30_000) {
 }
 
 async function openDevice(route: CoreTestRoute) {
-  const socket = new WebSocket(route.clientSocketUrl, { headers: route.clientHeaders })
+  const socket = new WebSocket(route.feedSocketUrl, { headers: route.clientHeaders })
   const frames: ServerMessage[] = []
   socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
   await once(socket, 'open')
@@ -91,9 +91,11 @@ test('hosted worker expires a message with no worker call to the serving process
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 2,
     roles: { 0: 'api,machine,worker', 1: 'worker' },
+    syncChild: { 0: true },
     jobPollMs: 200,
   })
   try {
+    await until(async () => (await cluster.syncChild(0)).component.ready)
     const daemon = await cluster.enrollDaemon(0)
     await until(async () =>
       (await cluster.jobDiagnostics(0)).runners.some(

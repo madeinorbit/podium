@@ -247,12 +247,25 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         )
       const without = await measure(false)
       const withExpiry = await measure(true)
-      expect(withExpiry.small.statements - without.small.statements).toBe(1)
-      expect(withExpiry.large.statements - without.large.statements).toBe(1)
-      expect(withExpiry.small.statements).toBe(withExpiry.large.statements)
       console.info(
         `HOUSEKEEPING-MAIL-COST ${JSON.stringify({ without: [without.small.statements, without.large.statements], with: [withExpiry.small.statements, withExpiry.large.statements] })}`,
       )
+      if (withExpiry.large.statements - without.large.statements !== 1) {
+        const keys = new Set([...without.large.byQuery.keys(), ...withExpiry.large.byQuery.keys()])
+        console.info(
+          'HOUSEKEEPING-COST-DIFFERENCE',
+          [...keys]
+            .map((query) => ({
+              query,
+              without: without.large.byQuery.get(query) ?? 0,
+              with: withExpiry.large.byQuery.get(query) ?? 0,
+            }))
+            .filter((counts) => counts.with !== counts.without),
+        )
+      }
+      expect(withExpiry.small.statements - without.small.statements).toBe(1)
+      expect(withExpiry.large.statements - without.large.statements).toBe(1)
+      expect(withExpiry.small.statements).toBe(withExpiry.large.statements)
       const withSteward = await measure(true, true)
       expect(withSteward.small.statements).toBe(withSteward.large.statements)
       console.info(
@@ -323,12 +336,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-6920: derived change capture (no build before the write; one drain after it): tRPC messages.send to a session 118 -> 92.
     const counts = await expectConstantStatements(trpcToSession, trpcSessionStatements)
     for (const tally of [counts.small, counts.large]) {
-      // POD-7894: the Concertmaster flag is read by its durable reaction, outside the send.
+      // The housekeeping policy is read once per operation. The Concertmaster
+      // flag is read by its durable reaction, outside the send (POD-7894).
       expect(
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
-      ).toBe(0)
+      ).toBe(1)
       // A shell send never starts native-login propagation.
       expect([...tally.byQuery.keys()].some((key) => /from "native_login_opt_ins"/.test(key))).toBe(
         false,

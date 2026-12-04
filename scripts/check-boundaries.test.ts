@@ -2032,11 +2032,6 @@ describe('harness-vendor-boundary (POD-4467)', () => {
         refused: "export const HARNESS_KIND = 'cursor'",
       },
       {
-        file: 'apps/server/src/store/janitor-reads.ts',
-        source: "const stewardCursorOf = prepared((db, t) => eq(t.stewardState.key, 'cursor'))",
-        refused: "const stewardCursorOf = prepared((db, t) => eq(t.sessions.agentKind, 'cursor'))",
-      },
-      {
         file: 'packages/sync/src/adapters/sqlite/sync-repository.ts',
         source: "const changesAfter = prepared((db, t) => param(t.changes.seq, 'cursor'))",
         refused: "const changesAfter = prepared((db, t) => param(t.sessions.agentKind, 'cursor'))",

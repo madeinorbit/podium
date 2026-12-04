@@ -1,10 +1,13 @@
 import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
-import type { InteractionEvent } from '@podium/protocol'
+import { EVENT_PRUNE_BATCH_ROWS, type InteractionEvent } from '@podium/protocol'
 import type { ControlMessage, RuntimeEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it, vi } from 'vitest'
-import { EventLogRetention } from '../modules/events/retention'
+import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
+import { housekeepingJob, scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { InteractionService } from '../modules/interactions/service'
+import { createJobKinds } from '../modules/jobs/kinds'
+import { JobRunner } from '../modules/jobs/runner'
 import { SYSTEM_INBOX_PRINCIPAL } from '../modules/sessions/inbox'
 import type { ParkedRuntimeEvent } from '../modules/sessions/projection-failure'
 import {
@@ -2080,6 +2083,9 @@ describe('a record its board projection refuses (POD-7763)', () => {
     ['the aggregate places the clashing ask in its own row', 'places'],
   ] as const)('passes the clashing event and lets retention drain in bounded slices: %s', async (_name, aggregate) => {
     const store = await openTestStore(':memory:')
+    const kinds = createJobKinds()
+    defineHousekeepingJobs(kinds)
+    const runner = new JobRunner({ database: store.database, kinds, lane: 'worker' })
     try {
       const interactions = new InteractionService({
         store: store.interactions,
@@ -2101,7 +2107,7 @@ describe('a record its board projection refuses (POD-7763)', () => {
       // long tail of runtime rows behind it that retention could not take.
       const ROWS = 1_500
       const CAP = 100
-      const BATCH = 50
+      const BATCH = EVENT_PRUNE_BATCH_ROWS
       const ids: number[] = []
       for (let seq = 1; seq <= ROWS; seq++)
         ids.push(
@@ -2114,23 +2120,32 @@ describe('a record its board projection refuses (POD-7763)', () => {
       await store.events.saveRuntimeEventProjectionCursor('runtime.board.v1', stuckAt, at)
 
       const slices: number[] = []
-      const retention = new EventLogRetention(
-        {
-          planEventPrune: async (opts) =>
-            await store.events.planEventPrune({ ...opts, maxRows: CAP }),
-          pruneEventBatch: async (plan, batchSize) => {
-            const deleted = await store.events.pruneEventBatch(plan, batchSize)
-            slices.push(deleted)
-            return deleted
-          },
-        },
-        { batchSize: BATCH },
+      const planPrune = store.events.planEventPrune.bind(store.events)
+      vi.spyOn(store.events, 'planEventPrune').mockImplementation(
+        async (opts) => await planPrune({ ...opts, maxRows: CAP }),
       )
+      const pruneBatch = store.events.pruneEventBatch.bind(store.events)
+      vi.spyOn(store.events, 'pruneEventBatch').mockImplementation(async (plan, batchSize) => {
+        const deleted = await pruneBatch(plan, batchSize)
+        slices.push(deleted)
+        return deleted
+      })
+      const prune = async () => {
+        await scheduleHousekeeping(store.database, store.workspaceId, 'event-log-prune')
+        for (;;) {
+          const result = await runner.runNow(
+            housekeepingJob('event-log-prune').kind,
+            store.workspaceId,
+          )
+          expect(result?.error).toBeUndefined()
+          if (result?.outcome !== 'again') return
+        }
+      }
       const remaining = async () =>
         (await store.events.listEventsSince(0, { limit: ROWS * 2 })).map((each) => each.id)
 
       // THE STALL: retention takes only the runtime rows the cursor has passed.
-      await retention.pruneNow()
+      await prune()
       const runtimeLeft = new Set(await remaining())
       expect(ids.filter((id) => runtimeLeft.has(id))).toEqual(ids.filter((id) => id > stuckAt))
 
@@ -2169,11 +2184,12 @@ describe('a record its board projection refuses (POD-7763)', () => {
 
       // THE DRAIN: down to the cap, never more than a batch per unit.
       slices.length = 0
-      await retention.pruneNow()
+      await prune()
       expect(await remaining()).toHaveLength(CAP)
       expect(slices.length).toBeGreaterThan(1)
       expect(Math.max(...slices)).toBeLessThanOrEqual(BATCH)
     } finally {
+      await runner.close(0)
       await store.close()
     }
   })
