@@ -39,7 +39,10 @@ export const SPAWN_BUDGET_PER_DAY = 10
  * signature here cannot drift from the repository it stands for.
  */
 export interface DeliveryBrakeDeps {
-  messages: Pick<MessagesRepository, 'getWakeCooldown' | 'getWakeCooldowns' | 'claimWakeCooldown' | 'takeSpawnBudget'>
+  messages: Pick<
+    MessagesRepository,
+    'getWakeCooldown' | 'getWakeCooldowns' | 'claimWakeCooldown' | 'takeSpawnBudget'
+  >
   now(): string
   /** A cooldown expired: these targets were waiting on it and may be retried
    *  now. Called from a timer, so it must not throw. */

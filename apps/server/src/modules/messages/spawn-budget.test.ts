@@ -216,7 +216,10 @@ describe('the spawn budget and message claim are durable', () => {
       const key = `superagent|${SPAWN_ISSUE}`
       await h.seed(message)
       expect(await h.store.messages.claimWakeCooldown(key, SPAWN_AT, '2026-12-03')).toBe(true)
-      expect(await h.trigger(message)).toMatchObject({ reason: 'wake cooldown', disposition: 'held' })
+      expect(await h.trigger(message)).toMatchObject({
+        reason: 'wake cooldown',
+        disposition: 'held',
+      })
       expect(await h.arbiter.isClaimed(FACT_KEY, 'spawn')).toBe(false)
       expect(await spawnedSessionCount(h.store)).toBe(0)
       expect(await budgetRows(h.store)).toEqual([
