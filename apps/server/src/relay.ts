@@ -3591,6 +3591,7 @@ export class SessionRegistry {
       messages: this.store.messages,
       notificationFacts: this.store.notificationFacts,
       events: this.store.events,
+      transact: this.store.transact.bind(this.store),
       issues,
       sessions: sessionsSvc,
       isAgentDriven: (sessionId) => sessionsSvc.receiptSender.onContract(sessionId),

@@ -6,11 +6,13 @@
  * own scenario beside these.
  */
 
-import { asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import { asSessionId, asThreadId, asUserId, type MachineId, type SessionId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
+import type { MessageRow } from '../store/types'
+import { seedMessage } from './seed-message'
 
 /** One guard's scenario: each step runs inside a Core process, on that process's registry. */
 export interface EffectOnceScenario {
@@ -25,6 +27,43 @@ export interface EffectOnceScenario {
 /** A session with one queued row a person sent, for the inbox's settlement. */
 export const EFFECT_ONCE_SESSION: SessionId = asSessionId('effect-once-session')
 export const EFFECT_ONCE_ROW = 'effect-once-row'
+
+/** A waiting message whose failed wake raises the attention alarm. */
+export const EFFECT_ONCE_ATTENTION_MESSAGE: MessageRow = {
+  id: 'effect-once-attention',
+  threadId: asThreadId('effect-once-attention'),
+  inReplyTo: null,
+  fromKind: 'system',
+  fromName: 'effect-once-test',
+  fromSession: null,
+  fromIssue: null,
+  toKind: 'session',
+  toId: EFFECT_ONCE_SESSION,
+  kind: 'message',
+  urgency: 'next-turn',
+  lifecycle: 'wait',
+  body: 'Waiting for a wake',
+  expiresAt: null,
+  createdAt: '2026-12-04T00:00:00.000Z',
+  deliveryStatus: 'dispatched',
+  deliveredAt: null,
+  deliveredTo: EFFECT_ONCE_SESSION,
+  ackedBy: null,
+  hop: 0,
+  clampedFrom: null,
+  remindedAt: null,
+}
+
+/** The saved alarms, rather than a process's notifications. */
+export async function attentionEvents(store: SessionStore): Promise<number> {
+  return (
+    await store.events.listEventsSince(0, {
+      kinds: ['message.needs_attention'],
+      subject: EFFECT_ONCE_ATTENTION_MESSAGE.id,
+      limit: 100,
+    })
+  ).length
+}
 
 /** The event rows of a failed or unconfirmed input: the effect the inbox's marks guard. */
 export const PROMPT_FAILURE_KINDS = ['session.input_unconfirmed', 'session.initial_prompt_failed']
@@ -90,6 +129,20 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
 
 export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>> = {
   ...MESSAGE_HOP_SCENARIOS,
+  'messages.needs-attention': {
+    seed: async (registry, { machineId }) => {
+      const store = registry.sessionStore
+      await seedQueuedFailure(store, machineId)
+      const composition = composedLedgerOf(store)
+      if (!composition) throw new Error('the attention fixture needs the writing composition')
+      await composition.writes.system('boot.reconcile').commit({
+        write: async () => await seedMessage(store.messages, EFFECT_ONCE_ATTENTION_MESSAGE),
+      })
+    },
+    trigger: async (registry) =>
+      await registry.modules.messages.onWakeUnavailable(EFFECT_ONCE_SESSION, 'unreachable'),
+    count: async (registry) => await attentionEvents(registry.sessionStore),
+  },
   /**
    * SETTLED ONCE (POD-7911, design POD-7834 D4): the daemon reports the row failed (never typed)
    * to two processes at once. One claims the row and writes the owner's notice; the other finds

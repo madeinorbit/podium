@@ -270,6 +270,7 @@ async function harness(sessions: SessionMeta[] = [], opts?: HarnessOpts) {
     messages: store.messages,
     notificationFacts: store.notificationFacts,
     events: store.events,
+    transact: store.transact.bind(store),
     issues: fakeIssues(
       issueGetLists,
       opts?.archivedIds,

@@ -87,6 +87,7 @@ function serverOn(
     messages: store.messages,
     notificationFacts: store.notificationFacts,
     events: store.events,
+    transact: store.transact.bind(store),
     issues: noIssues,
     sessions: {
       readSessionFactsByIssue: async (worktreePath, issueId) =>

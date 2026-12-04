@@ -371,6 +371,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
     messages: store.messages,
     notificationFacts: store.notificationFacts,
     events: store.events,
+    transact: store.transact.bind(store),
     issues,
     sessions: {
       readSessionFactsByIssue: async (worktreePath, issueId) =>

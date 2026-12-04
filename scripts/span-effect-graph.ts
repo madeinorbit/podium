@@ -298,6 +298,13 @@ export const SPAN_OPENERS: readonly OpenerSpec[] = [
     label: 'SessionInboxDeps.transact',
   },
   {
+    // The attention claim and event (POD-7912) commit together through SessionStore.transact.
+    file: 'apps/server/src/modules/messages/service.ts',
+    symbol: 'transact',
+    body: 'arg0',
+    label: 'MessageDeliveryDeps.transact',
+  },
+  {
     // The sync adapter's port over the store's transaction [POD-3338 for the
     // port, POD-3416 for what it carries]. It IS an opener: the server fills it
     // with the nesting-safe runtime helper over the executor's connection, so a

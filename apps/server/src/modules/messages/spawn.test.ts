@@ -179,6 +179,7 @@ describe('wake → spawn → first prompt (service integration)', () => {
       messages: store.messages,
       notificationFacts: store.notificationFacts,
       events: store.events,
+      transact: store.transact.bind(store),
       issues: fakeIssues(),
       sessions: {
         readSessionFactsByIssue: async (worktreePath, issueId) =>

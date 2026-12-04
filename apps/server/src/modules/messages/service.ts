@@ -118,6 +118,7 @@ import { cursorOf, DELIVERY_TARGET_PAGE_LIMIT, type DeliveryTarget } from './tar
 
 /** Chain depth past which lifecycle clamps to wait (brake 3). */
 export const HOP_LIMIT = 5
+export const ATTENTION_CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /**
  * The id of the podium message a user transcript entry IS, or null
  * (transcript-echo confirmation, [POD-834]). The server-rendered frame opens
@@ -290,6 +291,8 @@ export interface MessageDeliveryDeps {
   messages: MessagesRepository
   notificationFacts: NotificationFactsRepository
   events: EventsRepository
+  /** The store's transaction: opens one or joins the caller's span as a savepoint. */
+  transact<T>(write: () => Promise<T>): Promise<T>
   issues: IssueService
   sessions: {
     /** The NARROW reads delivery actually needs [POD-1653]. The full list is
@@ -681,9 +684,6 @@ function notInConversationWords(cause: NotInConversationCause): FailureWords {
 }
 
 export class MessageDeliveryService {
-  /** needs-attention already emitted per `${messageId}|${reason}` — the sweep
-   *  re-attempts every 60s and must not spam the event log / notify path. */
-  private readonly attentionEmitted = new Set<string>()
   /** The send in progress per sender-supplied message id (POD-4763). A sender
    *  that gave up waiting repeats its attempt while the first may still be
    *  running; the repeat waits for it and then answers from the stored row. */
@@ -3770,15 +3770,26 @@ export class MessageDeliveryService {
     }
   }
 
-  /** Needs-attention surfacing: durable event + existing notify path (both
-   *  best-effort — the row itself stays queued, nothing is dropped). */
+  /** Claim and alarm commit together; only the winner notifies after the commit. */
   private async needsAttention(message: MessageRow, reason: string): Promise<void> {
-    // Once per (message, reason): the sweep retries every 60s and must not
-    // re-emit the same alarm each pass (event-log + notify spam).
-    const dedupe = `${message.id}|${reason}`
-    if (this.attentionEmitted.has(dedupe)) return
-    this.attentionEmitted.add(dedupe)
-    await this.emitTransition(message, 'message.needs_attention')
+    const won = await this.deps.transact(async () => {
+      const claimed = await this.notificationArbiter.claim(
+        `message.attention:${message.id}`,
+        reason.slice(0, 200),
+        {
+          source: 'message.needs_attention',
+          ttlMs: ATTENTION_CLAIM_TTL_MS,
+          ...(message.toKind === 'issue' && message.toId
+            ? { issueId: asIssueId(message.toId) }
+            : {}),
+        },
+      )
+      if (!claimed) return false
+      // Unlike the other transitions, a failed alarm must roll its claim back.
+      await this.appendTransition(message, 'message.needs_attention')
+      return true
+    })
+    if (!won) return
     // The audit row is saved with its cause above. The operator notification
     // is an external effect and must wait for the commit (pushes: POD-7342).
     const notice = { messageId: message.id, reason, body: message.body }
@@ -3796,33 +3807,42 @@ export class MessageDeliveryService {
     extra?: Record<string, unknown>,
   ): Promise<void> {
     try {
-      await this.deps.events.appendEvent({
-        ts: this.deps.now(),
-        kind,
-        subject: message.id,
-        payload: {
-          messageId: message.id,
-          threadId: message.threadId,
-          fromKind: message.fromKind,
-          ...(message.fromName ? { fromName: message.fromName } : {}),
-          ...(message.fromIssue ? { fromIssue: message.fromIssue } : {}),
-          ...(message.fromSession ? { fromSession: message.fromSession } : {}),
-          toKind: message.toKind,
-          ...(message.toId ? { toId: message.toId } : {}),
-          kind: message.kind,
-          urgency: message.urgency,
-          lifecycle: message.lifecycle,
-          deliveryStatus: message.deliveryStatus,
-          ...(message.hop ? { hop: message.hop } : {}),
-          ...(message.clampedFrom ? { clampedFrom: message.clampedFrom } : {}),
-          ...(message.deliveredTo ? { deliveredTo: message.deliveredTo } : {}),
-          ...extra,
-        },
-      })
+      await this.appendTransition(message, kind, extra)
     } catch (error) {
       // Audit failures must be visible without interrupting message delivery.
       log.warn('message transition recording failed', { err: error, messageId: message.id, kind })
     }
+  }
+
+  /** The saved transition; callers choose whether an error must abort their transaction. */
+  private async appendTransition(
+    message: MessageRow,
+    kind: string,
+    extra?: Record<string, unknown>,
+  ): Promise<void> {
+    await this.deps.events.appendEvent({
+      ts: this.deps.now(),
+      kind,
+      subject: message.id,
+      payload: {
+        messageId: message.id,
+        threadId: message.threadId,
+        fromKind: message.fromKind,
+        ...(message.fromName ? { fromName: message.fromName } : {}),
+        ...(message.fromIssue ? { fromIssue: message.fromIssue } : {}),
+        ...(message.fromSession ? { fromSession: message.fromSession } : {}),
+        toKind: message.toKind,
+        ...(message.toId ? { toId: message.toId } : {}),
+        kind: message.kind,
+        urgency: message.urgency,
+        lifecycle: message.lifecycle,
+        deliveryStatus: message.deliveryStatus,
+        ...(message.hop ? { hop: message.hop } : {}),
+        ...(message.clampedFrom ? { clampedFrom: message.clampedFrom } : {}),
+        ...(message.deliveredTo ? { deliveredTo: message.deliveredTo } : {}),
+        ...extra,
+      },
+    })
   }
 }
 
