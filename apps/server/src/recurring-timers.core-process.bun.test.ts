@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { S3Fake } from '@podium/blob-store/s3-fake'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 
 const kinds = [
@@ -12,11 +13,26 @@ const kinds = [
 ]
 for (const engine of ['sqlite', 'pg'] as const)
   test(`converted timers run once across two worker processes on ${engine}`, async () => {
+    const bucket = engine === 'pg' ? new S3Fake() : undefined
+    const sharedStorage = bucket
+      ? {
+          PODIUM_FILE_STORAGE_BACKEND: 's3',
+          PODIUM_FILE_STORAGE_ENDPOINT: bucket.start(),
+          PODIUM_FILE_STORAGE_BUCKET: bucket.bucket,
+          PODIUM_FILE_STORAGE_REGION: 'test-region',
+          PODIUM_FILE_STORAGE_ACCESS_KEY_ID: 'test-key',
+          PODIUM_FILE_STORAGE_SECRET_ACCESS_KEY: 'test-secret',
+        }
+      : {}
     const cluster = await startCoreTestCluster(engine, {
       postgresProcesses: 3,
       sqliteProcesses: 3,
       roles: { 0: 'api', 1: 'worker', 2: 'worker' },
       jobPollMs: 200,
+      env: { 0: sharedStorage, 1: sharedStorage, 2: sharedStorage },
+    }).catch(async (error) => {
+      await bucket?.stop()
+      throw error
     })
     try {
       const snapshots = () => Promise.all([0, 1, 2].map((n) => cluster.jobDiagnostics(n)))
@@ -37,7 +53,7 @@ for (const engine of ['sqlite', 'pg'] as const)
       await delay(300)
       const after = await snapshots()
       for (const kind of kinds)
-        expect(await cluster.recurringTimer(0, { action: 'state', kind })).toBe(true)
+        expect(await cluster.recurringTimer(0, { action: 'state', kind }), kind).toBe(true)
       for (const kind of kinds) {
         expect(count(after, kind) - count(before, kind)).toBe(1)
         for (const process of after)
@@ -46,6 +62,7 @@ for (const engine of ['sqlite', 'pg'] as const)
       }
     } finally {
       await cluster.close()
+      await bucket?.stop()
     }
   }, 180_000)
 

@@ -1,3 +1,5 @@
+import { sweepIdentityExpiry } from '@podium/identity'
+import { probeStatements } from './executor/statement-probe'
 /**
  * EVERY REPOSITORY QUERY IS SERVED BY AN INDEX [POD-6148, server data design §3 rule 3].
  *
@@ -205,6 +207,10 @@ const MIN_MAX_SEEK =
   'reads the one entry at that end of the workspace (measured on a million rows: 4 µs a call, ' +
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/pending-uploads.ts:oldestUpload',
+    'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix is not a walk of its backlog; it returns one entry whatever the upload count.',
+  ],
   [
     'apps/server/src/store/sessions.ts:anySession',
     'One-row existence probe for setup: LIMIT 1 stops at the first stored session of the workspace, including tombstones. Reads at most one row regardless of history.',
@@ -934,6 +940,38 @@ const describeEntry = (entry: AuditedStatement): string =>
   `${entry.key} [${String(entry.shape ?? '')}]\n  ${entry.findings.map((f) => f.detail).join(' ; ')}\n  plan: ${entry.plan.join(' | ')}\n  sql: ${entry.statement.sql.slice(0, 600)}`
 
 describe('POD-6148 — every repository query is served by an index', () => {
+  it('plans identity cleanup from its actual SQL through the expiry indexes', async () => {
+    const statements: string[] = []
+    const detach = probeStatements(store, (statement) => {
+      if (/identity_(invitation|one_time_code)/i.test(statement.sql)) statements.push(statement.sql)
+    })
+    try {
+      await sweepIdentityExpiry(store.identityDatabase(), {
+        workspaceId: store.workspaceId,
+        now: new Date(0),
+        limit: 100,
+      })
+      await sweepIdentityExpiry(store.database.identityCodesDatabase(), {
+        now: new Date(0),
+        limit: 100,
+      })
+    } finally {
+      detach()
+    }
+    expect(statements).toHaveLength(4)
+    for (const sql of statements) {
+      const plan = database
+        .prepare(`EXPLAIN QUERY PLAN ${sql}`)
+        .all(...Array((sql.match(/\?/g) ?? []).length).fill(1)) as { detail: string }[]
+      expect(plan.map((row) => row.detail).join(' ')).toMatch(
+        /identity_(invitation_workspace|one_time_code)_expires_idx/,
+      )
+      expect(
+        plan.some((row) => /SCAN identity_(invitation|one_time_code)\b/.test(row.detail)),
+      ).toBe(false)
+    }
+  })
+
   it('reaches and builds every query definition in the repositories', () => {
     const { sites, keyed, unregisteredSites, unmapped } = keyedDefinitions(
       trackedSources(SOURCE),

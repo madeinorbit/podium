@@ -1,3 +1,6 @@
+import { sweepIdentityExpiry } from '@podium/identity'
+import { openTestStore } from '../test-support/open-test-store'
+import { probeStatements } from './executor/statement-probe'
 /**
  * EVERY POSTGRES QUERY IS SERVED BY AN INDEX [POD-6992, POD-6958 design 2.11].
  *
@@ -188,6 +191,10 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/pending-uploads.ts:oldestUpload',
+    'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix returns one entry whatever the upload backlog.',
+  ],
   [
     'apps/server/src/store/jobs.ts:parkedByKind',
     'Walks the partial index idx_jobs_parked, which holds the parked job rows only: a diagnostics read of the jobs that stopped at their retry limit, never the live queue (POD-7291).',
@@ -1727,6 +1734,35 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
 
   // A reading aid, off by default: PODIUM_PLAN_AUDIT_SHOW=<key fragment>,… prints the
   // generic and forced plans of the matching statements.
+  it('plans identity cleanup from its actual Postgres SQL through expiry indexes', async () => {
+    const identityStore = await openTestStore(':memory:')
+    const statements: string[] = []
+    const detach = probeStatements(identityStore, (statement) => {
+      if (/identity_(invitation|one_time_code)/i.test(statement.sql)) statements.push(statement.sql)
+    })
+    try {
+      await sweepIdentityExpiry(identityStore.identityDatabase(), {
+        workspaceId: identityStore.workspaceId,
+        now: new Date(0),
+        limit: 100,
+      })
+      await sweepIdentityExpiry(identityStore.database.identityCodesDatabase(), {
+        now: new Date(0),
+        limit: 100,
+      })
+    } finally {
+      detach()
+      await identityStore.close()
+    }
+    expect(statements).toHaveLength(4)
+    for (const sql of statements) {
+      const plan = await explainForced(admin, sql)
+      const serialized = JSON.stringify(plan)
+      expect(serialized).toMatch(/identity_(invitation_workspace|one_time_code)_expires_idx/)
+      expect(serialized).not.toContain('"Node Type":"Seq Scan"')
+    }
+  })
+
   it('shows the plans asked for', async () => {
     const wanted = (process.env.PODIUM_PLAN_AUDIT_SHOW ?? '').split(',').filter(Boolean)
     const tree = (node: PlanNode, depth = 0): string[] => [

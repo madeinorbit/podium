@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
 import { asIssueId, asUserId } from '@podium/model'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { buildIdentity } from '../../../../packages/identity/src/core'
 import {
   saveCode,
@@ -15,6 +15,7 @@ import { defineIdentityExpiryJobs } from '../identity/expiry-job'
 import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from '../identity/expiry-refs'
 import { identitySeamDeps } from '../identity/server-identity'
 import { recordWritingStores } from '../ledger-composition'
+import { PLANNER_STATISTICS_INTERVAL_MS } from '../migrations/store-lifecycle'
 import { CREDENTIAL_EXPIRY, EXPIRY_NOTICE_MS } from '../modules/credentials/expiry'
 import { defineCredentialExpiry } from '../modules/credentials/expiry-job'
 import { defineFileCleanupJobs } from '../modules/files/cleanup-jobs'
@@ -37,6 +38,7 @@ import {
   runJobTwice,
 } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { testStoreEngine } from '../test-support/pg-test-database'
 import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { probeStatements } from './executor/statement-probe'
@@ -564,3 +566,20 @@ for (const ref of refs)
       await runner.close(0)
     }
   })
+
+it('Postgres starts no planner statistics timer and periodic refresh issues no statement', async () => {
+  if (testStoreEngine() !== 'pg') return
+  const intervals = vi.spyOn(globalThis, 'setInterval')
+  try {
+    const f = await fixture()
+    expect(
+      intervals.mock.calls.filter((call) => call[1] === PLANNER_STATISTICS_INTERVAL_MS),
+    ).toHaveLength(0)
+    expect(
+      (await countStatements(f.store, () => f.store.refreshPlannerStatistics('periodic')))
+        .statements,
+    ).toBe(0)
+  } finally {
+    intervals.mockRestore()
+  }
+})

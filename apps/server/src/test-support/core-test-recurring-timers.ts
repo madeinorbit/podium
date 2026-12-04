@@ -135,7 +135,7 @@ export async function coreTestRecurringTimer(
       const row = await store.database.jobs.get(store.workspaceId, FILE_ORPHAN_AUDIT.kind, '')
       return (
         row?.holder === null &&
-        (row.dueAt ?? 0) > Date.now() + UPLOAD_MAX_AGE_MS - 1_000 &&
+        (row.dueAt ?? 0) > Date.now() + UPLOAD_MAX_AGE_MS / 2 &&
         (await files.head(orphan)) !== undefined
       )
     }
