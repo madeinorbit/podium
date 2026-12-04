@@ -882,6 +882,12 @@ test.each([
 /** A real daemon report enters whichever serving process owns the machine socket. */
 async function attentionSession(cluster: Cluster, via: number) {
   const daemon = await cluster.enrollDaemon(via)
+  const sessionId = `attention-${randomUUID()}`
+  // This task observes a running agent. Starting a new process is a separate boundary.
+  await cluster.sessionRow(via, {
+    op: 'seed',
+    row: { sessionId, machineId: daemon.machineId, status: 'live' },
+  })
   const socket = await cluster.connectDaemon(via, daemon, [
     CAP_MACHINE_COMMANDS_V1,
     CAP_SESSION_AGENT_STATE_V1,
@@ -889,119 +895,63 @@ async function attentionSession(cluster: Cluster, via: number) {
     CAP_MACHINE_REPORTS_V1,
   ])
   const frames: ControlMessage[] = []
+  const send = (msg: DaemonMessage) => socket.send(JSON.stringify(msg))
+  const inventory = () =>
+    send({
+      type: 'inventoryReport',
+      machineId: daemon.machineId,
+      inventory: fixtureInventory(),
+    } as DaemonMessage)
+  const bind = {
+    cmd: 'claude',
+    cwd: '/core-test',
+    agentKind: 'claude-code' as const,
+    geometry: { cols: 80, rows: 24 },
+  }
   socket.on('message', (raw, binary) => {
-    if (!binary) frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    if (binary) return
+    const frame = JSON.parse(raw.toString()) as ControlMessage
+    frames.push(frame)
+    if (frame.type === 'inventoryRequest') inventory()
+    if (frame.type === 'machineSessionsHeldRequest')
+      send({
+        type: 'machineSessionsHeld',
+        requestId: frame.requestId,
+        sessions: [{ sessionId, durableLabel: `podium-${sessionId}`, state: 'running', bind }],
+        otherDurableLabels: [],
+      } as DaemonMessage)
   })
-  const link = {
-    send: (msg: DaemonMessage) => socket.send(JSON.stringify(msg)),
+  const reports = daemonReportHistory('core-test-daemon-db')
+  await reports.attach({
+    send,
     waitFor: async <T extends ControlMessage>(matches: (frame: ControlMessage) => frame is T) =>
       await until('the daemon control frame', () => frames.find(matches)),
-  }
-  const databaseId = 'core-test-daemon-db'
-  const reports = daemonReportHistory(databaseId)
-  await reports.attach(link)
-  link.send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 })
-  link.send({
-    type: 'inventoryReport',
-    machineId: daemon.machineId,
-    inventory: fixtureInventory(),
-  } as DaemonMessage)
-  const held = await link.waitFor(
-    (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
-      frame.type === 'machineSessionsHeldRequest',
-  )
-  link.send({
-    type: 'machineSessionsHeld',
-    requestId: held.requestId,
-    sessions: [],
-    otherDurableLabels: [],
   })
-  const { sessionId } = await until('the attention session is created', async () => {
-    try {
-      return (await cluster.session(via, {
-        op: 'create',
-        machineId: daemon.machineId,
-        agentKind: 'codex',
-      })) as { sessionId: string }
-    } catch {
-      return undefined
-    }
-  })
-  const command = await link.waitFor(
-    (frame): frame is MachineCommandMessage =>
-      frame.type === 'machineCommand' &&
-      frame.kind === 'session.run' &&
-      (frame.body as { sessionId?: string }).sessionId === sessionId,
-  )
-  link.send({
-    type: 'machineCommandsReceived',
-    databaseId,
-    epoch: command.epoch,
-    mark: command.seq,
-  })
-  const requestId = `material-${randomUUID()}`
-  link.send({
-    type: 'sessionStartMaterialRequest',
-    requestId,
-    commandId: command.id,
-    sessionId,
-    cwd: '/proj',
-  } as DaemonMessage)
-  expect(
-    await link.waitFor(
-      (frame): frame is Extract<ControlMessage, { type: 'sessionStartMaterial' }> =>
-        frame.type === 'sessionStartMaterial' && frame.requestId === requestId,
-    ),
-  ).toMatchObject({ ok: true })
-  link.send({
-    type: 'bind',
-    sessionId,
-    cmd: 'codex',
-    cwd: '/proj',
-    agentKind: 'codex',
-    geometry: { cols: 80, rows: 24 },
-  } as DaemonMessage)
-  expect(
-    (
-      await reports.send([
-        {
-          kind: 'machineCommandResult',
-          body: {
-            epoch: command.epoch,
-            id: command.id,
-            state: 'succeeded',
-            result: { cwd: '/proj' },
-          },
-        },
-      ])
-    ).refused,
-  ).toEqual([])
-  await until(
-    'the attention session is live',
-    async () =>
-      ((await cluster.session(via, { op: 'read', sessionId })) as { status?: string }).status ===
-      'live',
-  )
+  inventory()
+  send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
+  send({ type: 'bind', sessionId, ...bind } as DaemonMessage)
   let tick = 0
-  return {
-    sessionId,
-    async state(phase: 'working' | 'needs_user' | 'errored') {
+  const state = async (phase: 'working' | 'needs_user' | 'errored') => {
+    const value = {
+      phase,
+      since: new Date(Date.parse('2026-12-01T10:00:00.000Z') + tick++ * 1000).toISOString(),
+      nativeSubagentCount: 0,
+    }
+    await until('the reported agent state is stored', async () => {
       const answer = await reports.send([
-        {
-          kind: 'sessionAgentState',
-          body: {
-            sessionId,
-            state: {
-              phase,
-              since: new Date(Date.parse('2026-12-01T10:00:00.000Z') + tick++ * 1000).toISOString(),
-              nativeSubagentCount: 0,
-            },
-          },
-        },
+        { kind: 'sessionAgentState', body: { sessionId, state: value } },
       ])
       expect(answer.refused).toEqual([])
-    },
+      const row = (await cluster.sessionRow(via, { op: 'read', sessionId })) as {
+        agentState?: { phase?: string }
+      }
+      if (row.agentState?.phase === phase) return true
+      await delay(25)
+      return false
+    })
   }
+  await state('working')
+  return { sessionId, state }
 }
 
 test.each([
