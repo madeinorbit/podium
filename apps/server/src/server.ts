@@ -104,6 +104,7 @@ import { bootStage } from './boot-timing'
 import { captureServerBuildVersion, serverBuildSourceDigest } from './build-version'
 import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
+import { LifecyclePort } from './composition/lifecycle-port'
 import { controlSocketHandler } from './control-socket'
 import {
   edgeWorkspaceBinding,
@@ -830,13 +831,8 @@ export async function startServer(
   // Where an agent reaches the `/mcp` route when the deployment names it (POD-7901); a malformed
   // value fails the boot here.
   const mcpUrlConfigured = configuredMcpUrl(process.env)
-  // Asked at each start, so the listener's port and a changed public URL are read once known.
-  const ownMcpUrl = (): string | undefined =>
-    serverMcpUrl({
-      configured: mcpUrlConfigured,
-      apiPort: runs.api && boundPort > 0 ? boundPort : undefined,
-      publicUrl: claimedPublicUrl(),
-    })
+  // Asked at each start, once the listener's port and public URL reader are composed below.
+  const ownMcpUrl = new LifecyclePort<{ url(): string | undefined }>('server MCP URL')
   const updateScope = resolveUpdateScope(config, process.env)
   const fleetOnly = updateScope === 'fleet-only'
   ensureInstanceStateIdentity({ instanceId })
@@ -1025,7 +1021,7 @@ export async function startServer(
     targetVersion: () => appVersion,
     // THE `/mcp` URL OF EVERY PROCESS (POD-7901): a start resolved in a process that does not
     // serve the API mounts the route too.
-    serverMcpUrl: () => ownMcpUrl(),
+    serverMcpUrl: () => ownMcpUrl.read().url(),
     // Absent under `transcriptLake: 'off'` (PDM-26), which is the no-op shape
     // TranscriptLake already supports — the mirror and the indexer are simply
     // never constructed. Spread rather than `undefined` so its absence keeps
@@ -1655,6 +1651,14 @@ export async function startServer(
   // the locate proof signs over (POD-5921) — one reader, so the two never differ.
   const claimedPublicUrl = (): string | undefined =>
     serverMoveDataPlaneDeferred ? undefined : resolvePublicUrl(loadConfig(), process.env)
+  ownMcpUrl.install({
+    url: () =>
+      serverMcpUrl({
+        configured: mcpUrlConfigured,
+        apiPort: runs.api && boundPort > 0 ? boundPort : undefined,
+        publicUrl: claimedPublicUrl(),
+      }),
+  })
   const tunnelHealth = new TunnelHealthStore()
   const readTunnelHealth = () => tunnelHealth.read(claimedPublicUrl())
   const connectPublisher = new ConnectPublisher({
@@ -2799,7 +2803,7 @@ export async function startServer(
     boundPort = server.port
     // A process that resolves starts and knows no `/mcp` URL starts every agent without the
     // server's tools: said once, with the setting that fixes it.
-    if (runs.machine && !ownMcpUrl()) {
+    if (runs.machine && !ownMcpUrl.read().url()) {
       log.warn(
         `no /mcp URL for session tool mounts: agents started here get no Podium tools; set ${MCP_URL_ENV} or the public URL`,
       )
