@@ -69,7 +69,7 @@ type Notifier = SavedMarkNotifier | InMemoryNotifier
 async function notifierCase(
   make: (store: SessionStore, fault: TransactionFault) => Notifier,
 ): Promise<EffectOnceCase<Notifier>> {
-  const store = await openTestStore()
+  const store = await openTestStore(':memory:')
   stores.push(store)
   return {
     open: async (fault) => make(store, fault),

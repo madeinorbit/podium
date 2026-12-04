@@ -193,7 +193,7 @@ describe('a message write inside the inbox transaction', () => {
             remindedAt: null,
           }),
       })
-      const changes = async () => (await store.sync.changesSince(0)).length
+      const changes = async () => await composition.ledger.cursor()
       const before = await changes()
       const deps = inside(registry.modules.sessions.inbox).deps
       const rolledBack = new Error('rolled back')

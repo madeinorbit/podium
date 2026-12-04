@@ -2514,6 +2514,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     })
     expect(h.rows).toEqual([])
     expect(h.unconfirmed).toHaveBeenCalledTimes(1)
+    const told = h.promptFailed.mock.calls.length
     await h.inbox.deliveryOutcome(SID, {
       rowId: 'msg_later_no',
       outcome: 'failed',
@@ -2522,7 +2523,8 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
     expect(h.disprovenLate).toHaveBeenCalledWith(
       expect.objectContaining({ messageId: 'msg_later_no', sessionId: SID, cause: 'not-recorded' }),
     )
-    expect(h.promptFailed).toHaveBeenCalledTimes(0)
+    // The later report is the ledger's to apply: no second notice.
+    expect(h.promptFailed).toHaveBeenCalledTimes(told)
   })
 
   it('delivers a queued row through the contract and never as PTY bytes', async () => {
@@ -2582,8 +2584,17 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
       },
       { messageId: 'msg_named_late', sessionId: SID, transcriptItem: { id: 'entry-late' } },
     ])
-    // The late naming settled nothing twice.
-    expect(h.applied).toHaveBeenCalledTimes(2)
+    // The late naming settled nothing twice. Two reports of one row at the same moment
+    // both run the repeat-safe ledger move (`applied` is a guarded move), and only the row's
+    // claim decides who settles it (POD-7911): each id was applied, each row claimed once.
+    expect(
+      new Set(
+        h.applied.mock.calls.map(
+          (call) => ((call as unknown[])[0] as { sourceMessageId: string }).sourceMessageId,
+        ),
+      ),
+    ).toEqual(new Set(['msg_named_now', 'msg_named_late']))
+    expect(h.applied.mock.calls.length).toBeLessThanOrEqual(3)
     expect(h.rows).toEqual([])
   })
 

@@ -564,7 +564,7 @@ describe('the saved marks: one guarded write each, in its own workspace', () => 
     expect(await m.takeSpawnBudget(BUDGET_KEY, '2026-11-19', 3)).toBe(1)
     const own = await rowsOf(a, 'a')
     expect(
-      own.message_spawn_budgets.map((row) => {
+      (own.message_spawn_budgets ?? []).map((row) => {
         const { issue_key, day: at, count } = row as Record<string, unknown>
         return [issue_key, at, Number(count)]
       }),
