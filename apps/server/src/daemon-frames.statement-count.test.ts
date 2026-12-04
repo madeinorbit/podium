@@ -690,12 +690,14 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // change and the exit), and the drop's settings notice reads the session's machine: 27 -> 30.
     // POD-7757: the exit event reads neither the checkpoint copy nor the terminal candidate: 30 -> 28.
     // POD-7843: the mail re-check after a session change is a local refresh now, outside the counted operation: 28 -> 26.
-    const counts = await expectConstantStatements(exit, 26)
+    // POD-7894 (97e45d75d8): lock release, interaction expiry and activity closure are durable
+    // reactions now; recording their job replaces the inline follow-ups: 26 -> 22.
+    const counts = await expectConstantStatements(exit, 22)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 26, (f) => {
+    await expectArmed(exit, 22, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
