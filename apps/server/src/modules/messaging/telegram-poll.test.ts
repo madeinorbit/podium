@@ -137,11 +137,15 @@ describe('Telegram durable polling', () => {
         const body = JSON.parse(init.body as string) as { offset: number }
         offsets.push(body.offset)
         if (body.offset === 0) return Response.json({ ok: true, result: [raw(1)] })
-        return await new Promise<Response>((_resolve, reject) =>
+        return await new Promise<Response>((_resolve, reject) => {
+          if (init.signal!.aborted) {
+            reject(new Error('aborted'))
+            return
+          }
           init.signal!.addEventListener('abort', () => reject(new Error('aborted')), {
             once: true,
-          }),
-        )
+          })
+        })
       }),
     )
     const schedule = store.database.jobs.scheduleMany.bind(store.database.jobs)
