@@ -212,27 +212,20 @@ const plantPerSession = (f: Fixture): (() => void) => {
 const fixtureTimeout = testStoreEngine() === 'pg' ? 90_000 : 60_000
 describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () => {
   it(
-    'expiry scheduling adds one statement per send at 5 and 200 rows',
+    'covered housekeeping adds zero statements per send at 5 and 200 rows',
     async () => {
-      const measure = async (enabled: boolean, steward = false) =>
-        await measureAtSizes(
+      for (const steward of [false, true]) {
+        const counts = await measureAtSizes(
           pin(
-            'mail expiry producer cost',
+            'covered housekeeping producer cost',
             async (f) => {
               const spy = vi.spyOn(f.store.database.jobs, 'schedule')
               try {
                 const result = await f.call.messages.send({
-                  to: f.target,
-                  body: 'counted expiry',
-                  lifecycle: 'wait',
+                  to: f.target, body: 'counted expiry', lifecycle: 'wait',
                 })
                 await settle(f.reg)
-                const producers: Record<string, number> = {}
-                for (const [row] of spy.mock.calls)
-                  producers[row.kind] = (producers[row.kind] ?? 0) + 1
-                console.info(
-                  `HOUSEKEEPING-PRODUCERS ${JSON.stringify({ size: f.others.length, expiry: enabled, steward, producers })}`,
-                )
+                expect(spy.mock.calls.filter(([row]) => row.kind.startsWith('housekeeping.'))).toEqual([])
                 return result
               } finally {
                 spy.mockRestore()
@@ -240,7 +233,6 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
             },
             async (size) => {
               const f = await fixture(size, false)
-              if (!enabled) f.store.messages.setExpiryScheduled(async () => {})
               const settings = await f.store.settings.getSettings()
               settings.steward.enabled = steward
               await f.store.settings.setSettings(settings)
@@ -248,42 +240,15 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
             },
           ),
         )
-      const without = await measure(false)
-      const withExpiry = await measure(true)
-      console.info(
-        `HOUSEKEEPING-MAIL-COST ${JSON.stringify({ without: [without.small.statements, without.large.statements], with: [withExpiry.small.statements, withExpiry.large.statements] })}`,
-      )
-      if (withExpiry.large.statements - without.large.statements !== 1) {
-        const keys = new Set([...without.large.byQuery.keys(), ...withExpiry.large.byQuery.keys()])
-        console.info(
-          'HOUSEKEEPING-COST-DIFFERENCE',
-          [...keys]
-            .map((query) => ({
-              query,
-              without: without.large.byQuery.get(query) ?? 0,
-              with: withExpiry.large.byQuery.get(query) ?? 0,
-            }))
-            .filter((counts) => counts.with !== counts.without),
-        )
+        // POD-7955: the inserts check the saved job key; covered expiry, queue and
+        // steward reasons issue no housekeeping statements, with either policy.
+        for (const tally of [counts.small, counts.large]) {
+          expect(tally.statements).toBe(90)
+          expect([...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key))).toEqual([])
+        }
       }
-      expect(withExpiry.small.statements - without.small.statements).toBe(1)
-      expect(withExpiry.large.statements - without.large.statements).toBe(1)
-      expect(withExpiry.small.statements).toBe(withExpiry.large.statements)
-      const withSteward = await measure(true, true)
-      expect(withSteward.small.statements).toBe(withSteward.large.statements)
-      console.info(
-        `HOUSEKEEPING-STEWARD-COST ${JSON.stringify({ total: [withSteward.small.statements, withSteward.large.statements] })}`,
-      )
-      // Fresh 9febc2269c baseline: 90 at 5/200 on both engines (4021c3750a was 88;
-      // dispatch and typed hand-off now each upsert the durable message-hop row).
-      // One policy read + one expiry upsert + one queue upsert = 93 with steward off.
-      // With the default-enabled steward, four event transactions each upsert:
-      // 97. Operation-wide suppression could lose work if a worker finishes the
-      // first job between commits, so only transaction-local reuse is allowed.
-      for (const tally of [withExpiry.small, withExpiry.large]) expect(tally.statements).toBe(93)
-      for (const tally of [withSteward.small, withSteward.large]) expect(tally.statements).toBe(97)
     },
-    fixtureTimeout * 3,
+    fixtureTimeout * 2,
   )
   // POD-7843: a send's saved session changes re-check held issue mail through the
   // independent local refresh. These operation pins stop that refresh; the held-mail
@@ -300,10 +265,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7757: typing queued mail no longer deletes the server's terminal-proof candidate: -1 on both engines.
   // POD-7843: saved-session mail re-checks and their extra PG publications move to the local refresh; both engines now run 86.
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
-  // Housekeeping: the default-enabled steward schedules its four event transactions;
-  // expiry and queue retention each add their own reason. Measured on both engines.
-  // The disabled cost is pinned above against the fresh 90-statement baseline on both engines.
-  const trpcSessionStatements = 97
+  // POD-7955: covered housekeeping removes its policy read and six upserts: 97 -> 90.
+  const trpcSessionStatements = 90
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -340,13 +303,13 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-6920: derived change capture (no build before the write; one drain after it): tRPC messages.send to a session 118 -> 92.
     const counts = await expectConstantStatements(trpcToSession, trpcSessionStatements)
     for (const tally of [counts.small, counts.large]) {
-      // The housekeeping policy is read once per operation. The Concertmaster
+      // Housekeeping policy is read only by its job (POD-7955). The Concertmaster
       // flag is read by its durable reaction, outside the send (POD-7894).
       expect(
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
-      ).toBe(1)
+      ).toBe(0)
       // A shell send never starts native-login propagation.
       expect([...tally.byQuery.keys()].some((key) => /from "native_login_opt_ins"/.test(key))).toBe(
         false,
@@ -371,8 +334,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the saved-session mail re-check leaves the counted operation.
       // POD-7894: three reaction job upserts replace the Concertmaster flag read: 128 -> 130.
-      // POD-7913 adds two hop-row upserts; housekeeping adds its policy read and six upserts.
-      139,
+      // POD-7913 adds two hop-row upserts; POD-7955 removes seven housekeeping calls.
+      132,
     )
   })
 
@@ -408,7 +371,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
       // POD-7843: the held-issue mail re-check runs in the independent local refresh.
       // POD-7894: three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
-      // Same send as the unheld case: the two hop writes and seven housekeeping statements.
+      // POD-7955: same covered housekeeping as the unheld case: 97 -> 90.
       trpcSessionStatements,
     )
   })
@@ -479,8 +442,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       ),
       // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 20.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
-      // One policy read, one message-expiry upsert and one steward upsert.
-      22,
+      // POD-7955: covered housekeeping removes the policy read and two upserts: 22 -> 19.
+      19,
     )
   })
 
@@ -497,13 +460,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7757: delivery no longer deletes a terminal-proof candidate: -1 on both engines.
   // POD-7843: saved-session mail re-checks run in the independent local refresh.
   // POD-7894: the former Concertmaster watcher no longer reads its flag for agent mail: 78 -> 77.
-  // Fresh 9febc2269c base 80 + message-expiry + queue-retention + four steward
-  // upserts + one policy read - five duplicate reads = 82. The frame now keeps
-  // its operation alive, reusing three account reads, one session read and one
-  // issue read. Each of four committed appends requires a steward upsert;
-  // transaction-local reuse cannot fold them. Fewer send transactions remain
-  // POD-6951 deferred #37.
-  const relaySessionStatements = 82
+  // POD-7955: removes seven housekeeping statements while retaining the five
+  // operation-wide reused reads in the relay: 82 -> 75.
+  const relaySessionStatements = 75
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -513,7 +472,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         [...tally.byQuery]
           .filter(([key]) => /from "workspace_meta"/.test(key))
           .reduce((n, [, count]) => n + count, 0),
-      ).toBe(1)
+      ).toBe(0)
   })
 
   it('relay pin is armed', async () => {
@@ -528,8 +487,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7678: no 12-second activity tick runs any more, so Postgres has a constant pin too.
     // POD-7757 removes the terminal-proof delete; POD-7843 moves saved-session rechecks and their PG publication reads to local refresh: SQLite 116 -> 114, PG 118 -> 114.
     // POD-7894: the removed Concertmaster flag read costs one fewer round trip: 114 -> 113.
-    // Fresh base 116 + seven housekeeping calls - five reused reads = 118.
-    await expectConstantRoundTrips(relayToSession, 118)
+    // POD-7955: remove seven housekeeping calls: 118 -> 111.
+    await expectConstantRoundTrips(relayToSession, 111)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -541,8 +500,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-6920: derived change capture (no build before the write; one drain after it): 28 -> 33.
       // POD-7558: the sender's human is checked for membership (one users read): 33 -> 34.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 34 -> 33.
-      // Fresh base 34 + expiry/steward/steward upserts + policy - eight reused reads.
-      30,
+      // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 30 -> 26.
+      26,
     )
   })
 
@@ -557,8 +516,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // owner, the owner's member row) instead of through the session view, which also
       // read the issue and the session's queued-message count: 31 -> 29.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 29 -> 28.
-      // Fresh base 29 + expiry/steward/steward upserts + policy - six reused reads.
-      27,
+      // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 27 -> 23.
+      23,
     )
   })
 })

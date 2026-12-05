@@ -283,12 +283,11 @@ function parkedQueuePin(): StatementPin<Instance> {
   }
 }
 
-// Integrated housekeeping adds the queue-expiry upsert, plus the event append's
-// steward-settings read and steward-poll upsert (queueDeadlineScheduled/eventAppended).
-// The queued input retry job's upsert joins the insert's transaction (POD-7916): one more.
+// POD-7955: covered queue/steward deadlines and job-only policy restore the
+// whole-operation budgets after retaining the retry upsert (POD-7916): 40/41 -> 37/38.
 const PARKED_QUEUE_STATEMENTS = {
-  sqlite: 40,
-  pg: 41,
+  sqlite: 37,
+  pg: 38,
   reason: 'The session upsert re-reads its row on Postgres, where SQLite write hints are disabled.',
 }
 
@@ -335,9 +334,8 @@ function heldQueuePin(): StatementPin<Instance> {
   }
 }
 
-// queueDeadlineScheduled saves queued-messages-expiry beside the queue insert, and the
-// queued input retry job's upsert joins the same transaction (POD-7916).
-const HELD_QUEUE_STATEMENTS = 24
+// POD-7955: covered queue retention needs no upsert; retain the retry upsert (POD-7916): 24 -> 23.
+const HELD_QUEUE_STATEMENTS = 23
 
 it('pins statements held by the queueing transaction', async () => {
   await expectConstantStatements(heldQueuePin(), HELD_QUEUE_STATEMENTS)
