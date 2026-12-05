@@ -349,9 +349,20 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   let closing = false
   /** The current link reached `connected` and its loss has not been reported. */
   let linkEstablished = false
+  /** Sessions whose transcript may have lost a delta (`onTranscriptGaps`), named at the next link. */
+  const transcriptGaps = new Set<string>()
+  /**
+   * Sessions with a transcript delta written to the current socket. A frame the socket took is
+   * not one the server read: a write just before the peer went away is lost with it, and the
+   * link has no heartbeat to bound how long before its close that can be. So a lost link owes
+   * each of these a re-seed too, not only the deltas dropped while it was down.
+   */
+  const transcriptsOnLink = new Set<string>()
   const linkLost = (): void => {
     if (!linkEstablished) return
     linkEstablished = false
+    for (const sessionId of transcriptsOnLink) transcriptGaps.add(sessionId)
+    transcriptsOnLink.clear()
     try {
       deps.onLinkLost?.()
     } catch (err) {
@@ -402,8 +413,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     string,
     Extract<DaemonMessage, { type: 'machineDiagnostic' }>
   >()
-  /** Sessions whose transcript lost a delta while no link was up (`onTranscriptGaps`). */
-  const transcriptGaps = new Set<string>()
   let resolveStart!: () => void
   let rejectStart!: (error: Error) => void
   const ready = new Promise<void>((resolve, reject) => {
@@ -1671,6 +1680,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         }
         return
       }
+      // The in-process link delivers or says it did not; only a socket can swallow a frame.
+      if (msg.type === 'transcriptDelta' && !localAttachment) transcriptsOnLink.add(msg.sessionId)
       if (msg.type === 'runtimeEvent' && isRetainedRuntimeEvent && msg.deliveryId) {
         sendRuntimeEvent({ ...msg, deliveryId: msg.deliveryId })
         scheduleRuntimeEventRetry()

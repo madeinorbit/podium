@@ -1241,8 +1241,8 @@ it('reports each established link lost once, before the reconnect, and never a f
   expect(onLinkLost).toHaveBeenCalledTimes(2)
 })
 
-it('names each session whose transcript lost a delta in an outage once the link is back (POD-7956)', async () => {
-  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
+it('names each session whose transcript may have lost a delta in an outage once the link is back (POD-7956)', async () => {
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket(), new FakeSocket()]
   const harness = timerHarness()
   const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
   const delta = (sessionId: string): DaemonMessage =>
@@ -1252,11 +1252,12 @@ it('names each session whose transcript lost a delta in an outage once the link 
   sockets[0]?.emit('open')
   sockets[0]?.message(ok)
   await started
-  // Sent over a live link: nothing is owed.
-  state.send(delta('sent'))
+  // Written to a socket that then goes away: the server may never have read it.
+  state.send(delta('written'))
 
   sockets[0]?.emit('close')
   expect(state.state).toBe('backoff')
+  // Dropped while no link is up.
   state.send(delta('cut-a'))
   state.send(delta('cut-b'))
   state.send(delta('cut-a'))
@@ -1273,7 +1274,15 @@ it('names each session whose transcript lost a delta in an outage once the link 
   sockets[2]?.message(ok)
   expect(state.state).toBe('connected')
   expect(onTranscriptGaps).toHaveBeenCalledTimes(1)
-  expect(onTranscriptGaps).toHaveBeenCalledWith(['cut-a', 'cut-b'])
+  expect(onTranscriptGaps).toHaveBeenCalledWith(['written', 'cut-a', 'cut-b'])
+
+  // A link that carried no delta owes nothing when it drops.
+  sockets[2]?.emit('close')
+  harness.runNext(500)
+  sockets[3]?.emit('open')
+  sockets[3]?.message(ok)
+  expect(state.state).toBe('connected')
+  expect(onTranscriptGaps).toHaveBeenCalledTimes(1)
   await state.close()
 })
 
