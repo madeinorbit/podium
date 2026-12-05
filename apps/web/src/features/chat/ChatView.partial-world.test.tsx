@@ -96,7 +96,6 @@ vi.mock('@/app/store', () => {
     httpOrigin: 'http://x',
     getUserFocus: () => ({ view: 'chat' }),
     issues: [],
-    superagentThreads: [],
   })
   return {
     useStore,

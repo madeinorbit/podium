@@ -699,7 +699,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       this.booted = true
       if (this.networkEnabled) {
         this.readPosition.drainLegacy()
-        // Nothing is fetched at boot: superagent threads (POD-6675), machines
+
         // and repositories (POD-6644) are synced records the replica holds.
       }
     }

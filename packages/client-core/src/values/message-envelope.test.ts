@@ -197,12 +197,12 @@ describe('parseEnvelopeBatch: inbox pointers (POD-2143)', () => {
   it('maps each id to its sender in a coalesced multi-sender pointer', () => {
     const text = renderMailPointer(3, [
       { from: 'issue:POD-1', ids: ['msg_a', 'msg_b'] },
-      { from: 'superagent', ids: ['msg_c'] },
+      { from: 'background', ids: ['msg_c'] },
     ])
     expect(parseEnvelopeBatch(text)?.envelopes.map((e) => [e.id, e.from, e.pointer])).toEqual([
       ['msg_a', 'issue:POD-1', 'by-id'],
       ['msg_b', 'issue:POD-1', 'by-id'],
-      ['msg_c', 'superagent', 'by-id'],
+      ['msg_c', 'background', 'by-id'],
     ])
   })
 
@@ -236,20 +236,20 @@ describe('parseEnvelopeBatch: inbox pointers (POD-2143)', () => {
     const upper = 'MSG_0A1B2C3D-0000-4000-8000-00000000000A'
     const text = renderMailPointer(2, [
       { from: 'issue:POD-1', ids: [upper] },
-      { from: 'superagent', ids: ['msg_0a1b2c3d-0000-4000-8000-00000000000b'] },
+      { from: 'background', ids: ['msg_0a1b2c3d-0000-4000-8000-00000000000b'] },
     ])
     expect(parseEnvelopeBatch(text)?.envelopes.map((e) => [e.id, e.from, e.pointer])).toEqual([
       [upper, 'issue:POD-1', 'by-id'],
-      ['msg_0a1b2c3d-0000-4000-8000-00000000000b', 'superagent', 'by-id'],
+      ['msg_0a1b2c3d-0000-4000-8000-00000000000b', 'background', 'by-id'],
     ])
   })
 
   it('reads a legacy pointer without ids, one entry per sender', () => {
-    const batch = parseEnvelopeBatch(legacyPointer(2, 'issue:#212, superagent'))
+    const batch = parseEnvelopeBatch(legacyPointer(2, 'issue:#212, background'))
     expect(batch).toEqual({
       envelopes: [
         { ...pointer, id: 'pointer:0', from: 'issue:#212', pointer: 'legacy' },
-        { ...pointer, id: 'pointer:1', from: 'superagent', pointer: 'legacy' },
+        { ...pointer, id: 'pointer:1', from: 'background', pointer: 'legacy' },
       ],
       operatorText: '',
     })
@@ -287,7 +287,7 @@ describe('envelopePrincipalLabel', () => {
     expect(envelopePrincipalLabel('issue:#212')).toBe('task #212 · agent')
     expect(envelopePrincipalLabel('issue:POD-13')).toBe('task POD-13 · agent')
     expect(envelopePrincipalLabel('session:s1')).toBe('session s1 · agent')
-    expect(envelopePrincipalLabel('superagent')).toBe('superagent')
+    expect(envelopePrincipalLabel('background')).toBe('background')
     expect(envelopePrincipalLabel('system')).toBe('system')
     expect(envelopePrincipalLabel('operator')).toBe('operator')
   })
@@ -316,7 +316,7 @@ describe('envelopePrincipal', () => {
       ref: null,
       post: '',
     })
-    expect(envelopePrincipal('superagent')).toEqual({ pre: 'superagent', ref: null, post: '' })
+    expect(envelopePrincipal('background')).toEqual({ pre: 'background', ref: null, post: '' })
   })
 })
 

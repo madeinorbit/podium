@@ -65,7 +65,6 @@ import { PhoneInstallCurrentHarness } from './InstallCurrentHarness'
 import { BootstrapCrossfade, TranscriptSkeleton } from './LaunchPlaceholders'
 import { lifecycleBarStyles, MobileLifecycleTransition } from './MobileLifecycleTransition'
 import { PendingInteractionBand } from './PendingInteractionBand'
-import { PressableScale } from './PressableScale'
 import { PullToRefreshBoundary } from './PullToRefreshBoundary'
 import { type LocalPendingTurn, pendingTurnOf } from './pending-delivery'
 import { SessionActionCard } from './SessionActionCard'
@@ -550,8 +549,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const transcriptTopInset = topInset + (offlineMachineName ? offlineBannerHeight : 0)
   const transcriptLayout = useRef(false)
   const [askHeight, setAskHeight] = useState(0)
-  /** Bumped by a send so the feed lands on the new bubble, the same request
-   *  the Superagent thread makes; the list owns how it gets there. */
+
   const [pinRequest, setPinRequest] = useState(0)
   // What actually floats over the feed's bottom edge right now: the band, the
   // ask card and the composer at its CURRENT (grown) height. Only the Newest

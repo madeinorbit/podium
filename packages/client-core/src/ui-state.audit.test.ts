@@ -13,8 +13,8 @@ import { describe, expect, it } from 'vitest'
 import {
   CLIENT_DEVICE_LOCAL_UI_KEYS,
   createRoutedUiState,
+  FLIGHT_DECK_COLUMN_MODE_KEY,
   KNOWN_NON_UI_ROUTES,
-  SUPERAGENT_MODE_KEY,
   UI_STATE_KEYS,
   uiStateRoute,
 } from './ui-state'
@@ -305,7 +305,7 @@ describe('UI persistence ownership lint', () => {
 const LEGACY_UI_STATE_VOCABULARY: readonly string[] = [
   ...Object.values(UI_STATE_KEYS),
   ...Object.keys(LAYOUT_KEY_FROM_LEGACY),
-  SUPERAGENT_MODE_KEY,
+  FLIGHT_DECK_COLUMN_MODE_KEY,
   ...DEVICE_LOCAL_UI_KEYS,
   ...CLIENT_DEVICE_LOCAL_UI_KEYS,
 ]

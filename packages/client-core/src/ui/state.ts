@@ -22,7 +22,7 @@ export * from '../navigation-provider'
  * to wait for it to arrive.
  */
 
-import type { IssueId, SessionId, ThreadId } from '@podium/model'
+import type { IssueId, SessionId } from '@podium/model'
 import { asIssueId } from '@podium/model'
 import type { MainView, WorkspaceUiSnapshot } from '../ui-state'
 import {
@@ -48,24 +48,9 @@ export interface ScreenState {
   view: MainView
   settingsTab: string | null
   openIssueId: IssueId | null
-  
-  
-  /**
-   * THE SESSION "ASK SUPERAGENT (BTW)" ATTACHED, awaiting the next turn
-   * (POD-1069).
-   *
-   * The action used to point {@link superThreadId} at a `btw_<sessionId>` thread.
-   * Nothing has rendered a non-global thread since POD-782, so it aimed the dock
-   * at a thread with no session and the pane went blank — and stayed blank,
-   * because nothing ever aimed it back. The dock binds the one global chat now;
-   * what the operator picked rides HERE instead, is spent on the next turn, and
-   * is deliberately NOT persisted: an attachment is about a conversation
-   * happening right now, and a reload is the operator putting it down.
-   */
-  
+
   dockTab: DockTab
-  /** The signed-in user's superagent threads, published by the store (POD-330,
-   *  audit item zero). The view no longer keeps its own copy. */
+
   paletteOpen: boolean
   selectedWorktree: string | null
   selectedIssueId: IssueId | null
@@ -466,9 +451,7 @@ export function workspaceMembership(
             else if (issue?.worktreePath) worktrees.push(issue.worktreePath)
           }
         }
-        return (
-          loading || worktrees.some((wt) => isMachinePathWithinRoot(wt, session.cwd))
-        )
+        return loading || worktrees.some((wt) => isMachinePathWithinRoot(wt, session.cwd))
       }
     }
   }
@@ -553,7 +536,7 @@ export function workspaceUiSnapshot(st: ScreenState): WorkspaceUiSnapshot {
     paneA: st.paneA,
     paneB: st.paneB,
     split: st.split,
-    
+
     panelMode: st.panelMode,
     dockShells: st.dockShells,
     recentFiles: st.recentFiles,

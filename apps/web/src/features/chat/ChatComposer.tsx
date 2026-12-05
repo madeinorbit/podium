@@ -1,19 +1,9 @@
-import { issueAgentKind, issueDefaultAgentKind } from '@podium/client-core/agent-models'
 import type { SessionView } from '@podium/client-core/session-values'
 import type { TranscriptFreshness } from '@podium/client-core/transcript'
 import { principalShortName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
 import type { useVoiceInput } from '@podium/terminal-client-react'
-import {
-  ArrowUp,
-  CloudOff,
-  Command,
-  MessageSquareText,
-  Paperclip,
-  RefreshCw,
-  Square,
-  X,
-} from 'lucide-react'
+import { ArrowUp, CloudOff, Command, Paperclip, RefreshCw, Square, X } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { JSX, ReactNode, RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -23,7 +13,6 @@ import { Textarea } from '@/components/ui/textarea'
 import { AtMentionMenu } from '@/lib/at-mention/AtMentionMenu'
 import { useAtMenu, useAtTrigger } from '@/lib/at-mention/useAtMention'
 import { useFileMentions } from '@/lib/at-mention/useFileMentions'
-import { AllConnectorsModelPicker, EffortPicker } from '@/lib/ModelEffortPicker'
 import {
   healTokens,
   type TokenRange,
@@ -45,15 +34,6 @@ import { useChatMentions } from './use-chat-context'
 import { chordKeys, useComposerChord } from './use-composer-chord'
 import { VoiceButton } from './VoiceButton'
 
-/**
- * The shared auto-grow, as a renderless child instead of a call in the body.
- *
- * `compact` is fixed for the lifetime of a mounted composer, so rendering the
- * hook conditionally is stable — and it is what keeps the two height
- * implementations from ever both running. The alternative (one hook taking an
- * `enabled` flag) would put the main chat's height back on the Superagent's
- * code path, which is the one thing this split exists to prevent.
- */
 function PromptAutoGrow({
   taRef,
   value,
@@ -79,71 +59,6 @@ function SyncComposerDraft({
   return null
 }
 
-/**
- * THE COMPOSER (POD-405) — one auto-growing box with the attach / voice / send
- * actions inside it, Claude-iOS style, plus the four notice lines that belong to
- * the act of sending (offer bar, queue depth, turn error, offline copy).
- *
- * ---------------------------------------------------------------------------
- * THE DRAFT GOES THROUGH THE ACTIONS SEAM, AND THIS COMPONENT HOLDS NO MERGE
- * ---------------------------------------------------------------------------
- *
- * `draft` in, `onChange` out — one action call (`setSessionDraft`, POD-402) per
- * keystroke, and no reconciliation of any kind in here. That is deliberate and
- * it is the one thing in this refactor that a future phase depends on:
- *
- *   The composer draft is PERSONAL-class shared-surface state (doc §3.1.1). It
- *   is NOT in the per-user state family (§3.3 lists that family — readAt,
- *   snooze, pins, tab order, preferences — and deliberately excludes the draft
- *   body). Its reserved future conflict class is `op-stream` (§4): a per-document
- *   ordered op stream sequenced by the Authority, NOT built now.
- *
- * So there is no whole-body merge, no three-way reconcile and no "last write
- * wins" arbitration anywhere in this file. When the op-stream class lands, the
- * action behind `onChange` changes and this component does not.
- *
- * See `CHAT_DRAFT_CLASSIFICATION` in the chat slice for the full record.
- *
- * ---------------------------------------------------------------------------
- * @ REFERENCES ISSUES AND FILES (POD-412)
- * ---------------------------------------------------------------------------
- *
- * The picker is `@/lib/at-mention` — the same hook and the same menu the
- * superagent composer mounts, extracted from it rather than copied. What differs
- * per composer is only the SOURCES, and this one has two:
- *
- *   issues — from the replica the client already holds, matched on ref and on
- *            title, inserting the bare `POD-412` the transcript already
- *            linkifies into a chip and an agent already knows how to resolve.
- *   files  — the session's own checkout, ranked on the server (`files.search`)
- *            so the path list never reaches the browser.
- *
- * The picker takes no keys the composer needs: `mention.onKeyDown` reports
- * whether it consumed one, and the send/newline/IME handling below is reached
- * unchanged whenever it did not.
- *
- * ---------------------------------------------------------------------------
- * `compact` IS THE SUPERAGENT, AND IT WEARS THE SHARED PROMPT BOX (POD-516)
- * ---------------------------------------------------------------------------
- *
- * One mount site passes `compact`: `SuperagentView` → `ChatView` → here. Every
- * other `<ChatView>` in the app (the terminal pane's chat mode, mobile) leaves
- * it false. So `compact` is not a size knob, it is *which product surface this
- * is* — and the Superagent's prompt box has one design, whether the thread is
- * empty or a hundred turns deep.
- *
- * The empty-thread box lives in `SuperagentView`; this is the same box after
- * the first turn. They are ONE implementation: `.prompt-dock` / `.prompt-well` /
- * `.prompt-input` in styles.css, and `usePromptAutoGrow` for the height. What
- * `compact` selects here is nothing but that class set — the structure, the
- * keyboard contract, the @-menu and the send path are shared with the main
- * chat, unchanged.
- *
- * The main chat composer keeps its own ground, its own radius and its own
- * measurement, and every difference between the two paths is one `compact ? :`
- * away from being read. There is no shared "mode" flag inside a single effect
- * or class string: a change to one path cannot reach the other.
- */
 export const ChatComposer = observer(function ChatComposer({
   taRef,
   draft,
@@ -204,24 +119,20 @@ export const ChatComposer = observer(function ChatComposer({
   /** Why the last stop did not take effect (POD-1214). Shown as its own notice:
    *  a turn that is still running after you pressed stop must say so. */
   interruptError?: string | null
-  /** The session whose Stop is shown from its record (POD-6397): Interrupting…,
-   *  then Kill if the turn runs on. Absent for a superagent thread. */
+
   stop?: SessionModel | undefined
   offer: SessionView['offer'] | null
   onOfferAction: (prompt: string, offerAt: string) => Promise<void>
   /** "None of these" — clears the offer without sending a turn. */
   onOfferDismiss: (offerAt: string) => Promise<void>
   session: SessionModel | undefined
-  /** The session whose launch terms the composer reports (POD-6858): one
-   *  notice per requirement its agent cannot meet. Absent for a superagent
-   *  thread. */
+
   posture?: Pick<SessionView, 'agentKind' | 'launchPosture'> | undefined
   turnError: string | null
   /** Whether the visible transcript is being checked, rendered, or remains saved-only. */
   transcriptFreshness: TranscriptFreshness
   offlineAsOf: number | null
-  /** "Ask superagent (BTW)" (POD-1069): the session the NEXT turn will carry a
-   *  transcript digest of. Null on every composer but the superagent's. */
+
   /** Re-focus on a session switch — the mobile AgentPanel reuses one instance. */
   autoFocusKey: string
   /** First Flights anchor name for the field (POD-2198). */
@@ -229,10 +140,7 @@ export const ChatComposer = observer(function ChatComposer({
   /** False while the initial transcript read is outstanding, so focus is not
    *  grabbed mid-load. */
   transcriptSettled: boolean
-  /** The thread's harness/model/effort (POD-782). Present only for a superagent
-   *  thread. `agentKind` is the current connector (frozen, or just picked);
-   *  undefined means Auto — follow Settings — and the model menu still lists
-   *  every connected agent. */
+
   /** A task session's model · effort chip (POD-6264): a menu where the driver
    *  can switch models mid-conversation, a readout with its reason elsewhere.
    *  The wide box gives it a foot row inside the well, beside the cluster, so
@@ -564,8 +472,7 @@ export const ChatComposer = observer(function ChatComposer({
         // the feed's books, which rides up by the same pixels instead.
         'offer-lift-seat',
         compact
-          ? // The Superagent's box: inset from all four edges with the thread
-            // dissolving into the ground above it, instead of a full-bleed bar
+          ? // dissolving into the ground above it, instead of a full-bleed bar
             // welded on by a top seam. `.prompt-dock` carries its own bottom
             // safe-area maths, so nothing is restated here.
             'prompt-dock font-mono'
@@ -928,30 +835,3 @@ export const ChatComposer = observer(function ChatComposer({
     </div>
   )
 })
-
-/**
- * THE PROMPT BOX'S BACKEND RAIL (POD-782) — which model this thread thinks with,
- * stated where you are about to use it.
- *
- * It sits UNDER the well, not inside it. POD-178 removed a second row from
- * inside the box because an empty line below the caret reads as unreachable
- * text; this row is outside that boundary, is never empty, and is never a text
- * target — so it does not reintroduce that problem. It is also the shape the
- * native CLIs use, which is the shape this box has been imitating since POD-159.
- *
- * QUIET BY DEFAULT. Both pills read `auto` until someone chooses otherwise, and
- * `auto` is not a placeholder — it is the real, correct answer: "whatever
- * Settings → Agents → Superagent says". A person who never touches this row is not
- * missing a decision, and the row's ink says so by staying at Dim.
- *
- * The model menu lists every connector Podium can run, not just the Settings
- * default. Picking a model from another CLI switches the thread's harness on
- * the next send (#199). Auto returns both connector and model to Settings.
- *
- * The choice is PER THREAD and persists: it rides the next turn's mutation and
- * the server writes it onto the thread, so it survives a reload and holds for
- * every later turn until changed. That is why there is no Save — the send IS
- * the save, and a picker that needed confirming would make choosing a model a
- * two-step act in the one place it should be a one-step one.
- */
-

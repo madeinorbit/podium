@@ -49,8 +49,6 @@ const snapshot = () => {
               'pendingInteractions',
               'messageRecords',
               'outboxDeadLetters',
-              'superagentThreads',
-              'attachedSessionId',
               'transcriptReveal',
               'chatSendsFor',
             ].includes(String(key))
@@ -130,7 +128,6 @@ import { useChatConversationPorts } from './test-support/conversation-ports'
 import { useModelSend } from './test-support/model-send'
 import {
   useChatArtifactIssue,
-  useChatContextWindow,
   useChatDraft,
   useChatInteractions,
   useChatIssueSeq,
@@ -141,8 +138,6 @@ import {
   useChatRepositoryKey,
   useChatSession,
   useChatSessionExitKind,
-  useChatThread,
-  useChatThreads,
   useChatUploadSrc,
 } from './use-chat-context'
 
@@ -538,11 +533,9 @@ it('detects a planted wrong value for every new comparison section', async () =>
   const state = corpus.state()
   for (const wrong of [
     { ...state, drafts: {} },
-    { ...state, attachedSessionId: null },
     { ...state, pendingInteractions: [] },
     { ...state, messageRecords: [] },
     { ...state, chatSendsFor: () => [] },
-    { ...state, superagentThreads: [] },
     { ...state, repos: [] },
     { ...state, machines: [] },
     { ...state, replica: { ...state.replica, exitKind: () => 'removed' } },
@@ -576,10 +569,8 @@ function Inputs() {
   const exit = useChatSessionExitKind(id)
   const draft = useChatDraft(id),
     asks = useChatInteractions(id),
-    window = useChatContextWindow(),
     seq = useChatIssueSeq()
-  const threads = useChatThreads(),
-    refs = useChatReferenceMachines(),
+  const refs = useChatReferenceMachines(),
     repos = useChatRepositoryKey()
   const artifact = useChatArtifactIssue(f.fixture!.sessions[0]!),
     ports = useChatConversationPorts(id)
@@ -592,9 +583,7 @@ function Inputs() {
         mentions,
         draft,
         question: asks.question?.id,
-        attached: window.attachedSessionId,
         seq: seq('chat-issue'),
-        threads,
         refs: refs.length,
         repos,
         artifact: artifact?.id,
@@ -639,17 +628,12 @@ it('keeps hooks stable through null-pool attachment and restores saved controlle
       setPanelMode: vi.fn(),
       setSessionDraft: (id, text) => f.fixture!.state().setSessionDraft(id, text),
       getUserFocus: () => ({}) as never,
-      attachedSessionId: null,
-      clearAttachedSession: vi.fn(),
       getIssueSeq: () => null,
       headless: false,
-      superThread: undefined,
       compact: false,
       composer: { sendable: true, canResume: false },
-      ownThreadIds: undefined,
       blocks,
       session: undefined,
-      headlessTurn: { sendTurn: vi.fn(), interrupt: vi.fn() } as never,
       canInterrupt: false,
       latestOperatorPrompt: null,
       pinToBottom: vi.fn(),
@@ -818,17 +802,12 @@ it('types 60 characters with zero renders outside the composer and zero outbox o
     setSessionDraft: (id: import('@podium/model').SessionId, text: string) =>
       corpus.state().setSessionDraft(id, text),
     getUserFocus: () => ({}) as never,
-    attachedSessionId: null,
-    clearAttachedSession: vi.fn(),
     getIssueSeq: () => null,
     headless: false,
-    superThread: undefined,
     compact: false,
     composer: { sendable: true, canResume: false },
-    ownThreadIds: undefined,
     blocks,
     session: undefined,
-    headlessTurn: { sendTurn: vi.fn(), interrupt: vi.fn() } as never,
     canInterrupt: false,
     latestOperatorPrompt: null,
     pinToBottom: vi.fn(),
@@ -919,27 +898,6 @@ it('types 60 characters with zero renders outside the composer and zero outbox o
   expect(corpus.source.counts.outboxReads).toBe(work.outboxReads)
   expect(corpus.source.counts.orderLists).toBe(work.orderLists)
   expect(corpus.source.counts.orderIds).toBe(work.orderIds)
-})
-
-it('requests no thread for ordinary chat and only the selected backend row for a superthread', async () => {
-  const rows = vi.spyOn(f.pool!, 'row')
-  const hook = renderHook(({ id }: { id: string | undefined }) => useChatThread(id), {
-    initialProps: { id: undefined as string | undefined },
-  })
-  expect(hook.result.current).toBeUndefined()
-  expect(
-    rows.mock.calls.some(
-      ([kind]) => String(kind) === 'superThread' || String(kind) === 'superThreadCatalog',
-    ),
-  ).toBe(false)
-  await act(async () => hook.rerender({ id: 'own-thread' }))
-  await waitFor(() => expect(hook.result.current).toMatchObject({ id: 'own-thread' }))
-  expect(rows.mock.calls.some(([kind]) => String(kind) === 'superThreadCatalog')).toBe(false)
-  expect(
-    rows.mock.calls
-      .filter(([kind]) => String(kind) === 'superThread')
-      .every(([, id]) => id === 'own-thread'),
-  ).toBe(true)
 })
 
 it('keeps mention catalog demand off until the picker is visible', async () => {

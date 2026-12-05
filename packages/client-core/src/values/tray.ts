@@ -1,9 +1,9 @@
-import { isFinished } from '@podium/model/browser'
-import type { SessionView } from '../session-values'
-import { issueAsked } from './compose/issues'
 import type { SessionId, SessionOffer } from '@podium/model'
-import type { IssueNavigationModel } from './compose/issues'
+import { isFinished } from '@podium/model/browser'
 import { attentionGroup } from '../focus'
+import type { SessionView } from '../session-values'
+import type { IssueNavigationModel } from './compose/issues'
+import { issueAsked } from './compose/issues'
 
 /**
  * The Tray's whole contract (.design/specs/engraved-column.md §2.3-v3 + §5):
@@ -75,14 +75,20 @@ export function deriveTrayItems(
     // here so the tray is action-complete. This replaced the old hardcoded
     // review cards: review-ready work announces itself through an offer.
     // Same session filter as everywhere else: shells can't offer, headless
-    // (superagent-embedded) threads keep theirs in the super chat.
+
     // Whether ANY eligible session carries an offer — dismissed ones count:
     // an optimistically-hidden offer means the user just acted on it, and the
     // review backstop below must not pop in for that beat.
     let hasOffer = false
     for (const sessionId of issue.memberSessionIds ?? []) {
       const session = sessionById.get(sessionId)
-      if (!session || session.archived || session.headless === true || session.agentKind === 'shell') continue
+      if (
+        !session ||
+        session.archived ||
+        session.headless === true ||
+        session.agentKind === 'shell'
+      )
+        continue
       const offer = session.offer
       if (!offer) continue
       hasOffer = true
@@ -103,12 +109,6 @@ export function deriveTrayItems(
   return items.sort((a, b) => b.since.localeCompare(a.since))
 }
 
-/**
- * The empty state's "N agents working" counter (§2.4, global): live agent
- * sessions across ALL live issues, machine-wide. Shells and headless
- * (superagent-embedded) sessions are not "agents working on this task" any
- * more than they are on the board.
- */
 export function workingSessionCount(
   issues: IssueNavigationModel[],
   sessions: readonly SessionView[],
@@ -120,7 +120,13 @@ export function workingSessionCount(
   for (const issue of issues.filter(live)) {
     for (const sessionId of issue.memberSessionIds ?? []) {
       const session = sessionById.get(sessionId)
-      if (!session || session.archived || session.headless === true || session.agentKind === 'shell') continue
+      if (
+        !session ||
+        session.archived ||
+        session.headless === true ||
+        session.agentKind === 'shell'
+      )
+        continue
       if (attentionGroup(session) === 'working') seen.add(session.sessionId)
     }
   }

@@ -1,8 +1,4 @@
-import {
-  chatSourcePorts,
-  replicaSourcePorts,
-  superagentSourcePorts,
-} from '@podium/client-graph/source-ports'
+import { chatSourcePorts, replicaSourcePorts } from '@podium/client-graph/source-ports'
 import { referenceState } from '../../../tests/worklist/diagnostics/reference-state'
 import { headerEntities } from './header-entities'
 import { omitGone } from './lookup'
@@ -35,7 +31,6 @@ import { createRuntimeWorklistPool } from './runtime-pool'
 import { SessionPaneSource } from './session-pane-source'
 import { SettingsSource } from './settings-source'
 import { ShellSource } from './shell-source'
-import { createSuperagentSource } from './superagent'
 
 type Runtime = Awaited<ReturnType<typeof startScenarioEngine>>['engine']
 const cleanups: (() => void)[] = []
@@ -81,13 +76,9 @@ async function fixture(scale: 1 | 4) {
   const settings = new SettingsSource({ ui: rt.ui, ...replicaSourcePorts(rt) })
   settings.read('settingsWindow', 'window')
   stops.push(() => settings.dispose())
-  const superagent = await createSuperagentSource(superagentSourcePorts(rt))
-  superagent.read('superagentLocal', 'local')
-  stops.push(() => superagent.dispose())
   const chat = new ChatContextSource(chatSourcePorts(rt), pool)
   const session = ctx.targets.phaseSessionId
   chat.read('chatDraft', session)
-  chat.read('chatWindow', 'window')
   stops.push(() => chat.dispose())
   const inbox = new MobileInboxSource(replicaSourcePorts(rt), pool)
   inbox.read('mobileInboxState', 'state')

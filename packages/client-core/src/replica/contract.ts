@@ -34,7 +34,6 @@ import type {
   ShipOrderProjection,
   SlimIssueProjection,
   SubscriptionWire,
-  
   TabOrderWire,
   UserPreferencesWire,
   WorkflowBindingWire,
@@ -144,8 +143,7 @@ export interface ReplicaRows {
   tabOrders: TabOrderWire
   userPreferences: UserPreferencesWire
   userReadPositions: ReadPositionWire
-  /** My superagent threads (POD-6675), keyed `superagentThreadRowId`. */
-  
+
   /** POD-6676: agent profiles, workflows (definitions, revisions, bindings,
    *  runs) and automation trigger subscriptions, the records each screen
    *  fetched until then. */
@@ -209,7 +207,7 @@ export interface ReplicaHydrateResult {
   tabOrders: TabOrderWire[]
   userPreferences: UserPreferencesWire[]
   userReadPositions: ReadPositionWire[]
-  
+
   agentProfiles: AgentProfileWire[]
   workflows: WorkflowWire[]
   workflowRevisions: WorkflowRevisionWire[]
@@ -405,7 +403,6 @@ export const LEGACY_UI_KEYS = [
   'podium.paneA',
   'podium.paneB',
   'podium.split',
-  'podium.superOpen',
   PANEL_MODE_LEGACY,
   'podium.homeMode',
   'podium.issues.display',

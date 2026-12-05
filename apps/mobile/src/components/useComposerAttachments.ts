@@ -137,7 +137,6 @@ export function useComposerAttachments(
   const resolverRef = useRef<(() => Promise<SessionId>) | null>(null)
   const resolverBindingRef = useRef<SessionId | undefined>(sessionId)
   if (!resolverRef.current || resolverBindingRef.current !== sessionId) {
-    // A Superagent clear kills its old headless session. Binding identity is
     // therefore the resolver generation: promise/cache sharing is correct only
     // until the screen publishes a cleared or replacement binding.
     resolverBindingRef.current = sessionId

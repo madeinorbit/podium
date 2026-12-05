@@ -1,26 +1,11 @@
 // Frozen legacy owner for the before/after fixture proof; never imported by product code.
+
+import { useRequestClient } from '@podium/client-core/react'
 import type { MachineId } from '@podium/model'
 import { useEffect, useRef, useState } from 'react'
-import { useRequestClient } from '@podium/client-core/react'
 import type { AtOption } from '../../lib/at-mention/at-mention'
 import { fileMentions } from '../../lib/at-mention/mention-sources'
 
-/**
- * FILE ROWS FOR THE @-MENU (POD-412), scoped to one checkout.
- *
- * Debounced and race-guarded in the shape `useConversationSearch` established:
- * a sequence number drops a slow answer for a query nobody is typing any more,
- * so a fast keystroke can never be overwritten by a stale one.
- *
- * The RANKING is not here. `files.search` reads the checkout's tracked paths
- * through the daemon and returns only the rows the menu shows — the whole point
- * being that a 4,000-file repository is 180 KB of paths that has no business in
- * a browser on every keystroke.
- *
- * Files need a root, and a session that has none (an unattached shell, a
- * superagent thread that is not in a checkout) gets no file rows rather than a
- * guess at which repository it meant.
- */
 export function useFileMentions({
   query,
   root,

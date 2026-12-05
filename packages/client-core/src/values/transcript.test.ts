@@ -164,7 +164,7 @@ describe('mergeTranscriptFrame', () => {
   // POD-341: a delta is not always newer. The server replays its WHOLE per-session
   // transcript cache to a (re)subscribing client whose `since` cursor it can't find
   // — routine after a file roll or a socket drop — so a frame can carry items that
-  // belong ABOVE the held tail. Appending those rendered the superagent's answer
+
   // above the prompt that produced it.
   it('inserts an item that is OLDER than the held tail at its cursor position', () => {
     const prev = [it_('answer', cursor('f1', 900))]

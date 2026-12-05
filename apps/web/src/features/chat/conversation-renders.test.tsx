@@ -121,7 +121,6 @@ function fixture() {
         onScroll={() => {}}
         onPointerUp={() => {}}
         compact={false}
-        superagent={false}
         phase="ready"
         markdownHtml={presentation.markdownHtml}
         search={presentation.search}

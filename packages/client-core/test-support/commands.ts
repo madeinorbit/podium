@@ -79,7 +79,7 @@ export function fixtureCommands<TApi extends PodiumClientApi>(rt: FixtureCommand
     chatSendsFor: chat.chatSendsFor,
     discardChat: chat.discardChat,
     renameSession: modules.sessions.rename,
-    setSuperagentBackend: modules.threads.setBackend,
+
     archiveSession: modules.sessions.archive,
     dismissOffer: modules.issues.dismissOffer,
     setWorkState: modules.sessions.setWorkState,

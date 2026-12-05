@@ -82,6 +82,7 @@ import { SyncLoader } from './SyncLoader'
 import { useShellActions, useShellChrome } from './shell-data'
 import {
   CLOSE_RIGHT_PANEL,
+  FLIGHT_DECK_COLUMN_MODE_KEY,
   isOverlayView,
   nextBaseView,
   OPEN_RIGHT_PANEL_EVENT,
@@ -90,7 +91,6 @@ import {
   readFlightDeckCollapsed,
   readRightPanel,
   rightPanelAllowed,
-  FLIGHT_DECK_MODE_KEY,
 } from './shell-state'
 import { startSignInEndedWatch } from './sign-in-ended'
 import { describeWireSkew, reportSkew } from './skew-notice'
@@ -516,8 +516,7 @@ function SetupRecoveryReporter(): JSX.Element {
 const writeRightPanel = (panel: RightPanelTab | null): string => panel ?? ''
 
 function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX.Element {
-  const { setSelectedIssueId, setPaletteOpen, setView, uiState, trpc } =
-    useShellActions()
+  const { setSelectedIssueId, setPaletteOpen, setView, uiState, trpc } = useShellActions()
   const {
     paletteOpen,
     view,
@@ -706,7 +705,10 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // not have this problem (they are in the local cache at mount), which is why
   // the column's WIDTH persisted while its mode did not. Goes through the one
   // shared subscribe hook every replicated key now uses.
-  const flightDeckCollapsed = usePersistedUiValue(FLIGHT_DECK_MODE_KEY, readFlightDeckCollapsed)
+  const flightDeckCollapsed = usePersistedUiValue(
+    FLIGHT_DECK_COLUMN_MODE_KEY,
+    readFlightDeckCollapsed,
+  )
   const flightDeckSize = FLIGHT_DECK_SIZING
   const reduceMotion = useReducedMotion()
   const flightDeckShellRef = useRef<HTMLDivElement>(null)
@@ -717,7 +719,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // SUBSCRIBED, not seeded — same reason as `flightDeckCollapsed` above: this
   // key is per-user REPLICATED, so a `useState` initializer reads it before the
   // replica has the row and never runs again. That is why opening the
-  // Superagent, reloading, and finding the dock closed was reproducible
+
   // (POD-540 handoff patch 1e).
   const [rightPanel, saveRightPanel] = usePersistedUiState<RightPanelTab | null>(
     RIGHT_PANEL_KEY,
@@ -751,7 +753,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   }, [visibleRightPanel])
 
   const setFlightDeckCollapsed = (collapsed: boolean): void => {
-    uiState.set(FLIGHT_DECK_MODE_KEY, collapsed ? 'folded' : 'open')
+    uiState.set(FLIGHT_DECK_COLUMN_MODE_KEY, collapsed ? 'folded' : 'open')
   }
   const persistedFlightDeckWidth = (): number =>
     readFlightDeckWidth((key) => uiState.get(key) ?? null)

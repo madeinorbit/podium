@@ -90,7 +90,6 @@ import type {
   PinWire,
   ReadPositionWire,
   SubscriptionWire,
-  
   TabOrderWire,
   WorkflowBindingWire,
   WorkflowRevisionWire,
@@ -114,7 +113,7 @@ import {
 import { DeadlineClock, deadlineClock } from './clock'
 import { type IssueStub, PoolCollections } from './collections'
 import { debugName } from './debug-name'
-import { headerIds, reseed } from './enumerate'
+import { reseed } from './enumerate'
 import { headerEntities } from './header-entities'
 import { type HeaderEntity, isHeaderEntity } from './header-schema'
 import { referenceViewIfPresent } from './issue-reference'
@@ -306,7 +305,7 @@ export interface PoolRows {
   userReadPosition: Readonly<ReadPositionWire> & { readonly id: string } & Readonly<
       Record<string, unknown>
     >
-  /** POD-6675: one of my superagent threads, its feed id stamped as `id`. */
+
   /** POD-6881: one of my open notices, its feed id stamped as `id`. */
   inboxNotice: Readonly<NoticeWire> & { readonly id: string } & Readonly<Record<string, unknown>>
   /** POD-7211: one entry of a Concertmaster's conversation, its feed id stamped as `id`. */
@@ -315,7 +314,7 @@ export interface PoolRows {
     >
   /** POD-7745: one fact of my person memory, its feed id stamped as `id`. */
   memoryFact: Readonly<MemoryFactWire> & { readonly id: string } & Readonly<Record<string, unknown>>
-  
+
   /** POD-6676: profiles, workflows and trigger subscriptions, each keyed by its
    *  feed id (a binding's and a subscription's stamped as `id`). */
   agentProfile: Readonly<AgentProfileWire> & Readonly<Record<string, unknown>>

@@ -47,7 +47,6 @@ import {
   type RepoProjection,
   type SessionMeta,
   type SessionUserStateWire,
-  type SuperagentThreadWire,
 } from '@podium/model'
 import { render, waitFor } from '@testing-library/react'
 import { runInAction } from 'mobx'
@@ -89,8 +88,7 @@ export interface MobileStoreFixture {
   issueDeps?: IssueDepProjection[]
   /** Synced chat message records (POD-4764), as the feed would carry them. */
   messageRecords?: MessageRecordWire[]
-  /** My synced superagent thread records (POD-6675), as the feed would carry them. */
-  superagentThreads?: SuperagentThreadWire[]
+
   /** My open notices (POD-6881), as the feed would carry them. */
   inboxNotices?: NoticeWire[]
   repos?: GitRepositoryWire[]
@@ -224,8 +222,6 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
     if (fixture.repoProjections) replica.applySnapshot('repos', fixture.repoProjections)
     if (fixture.issueDeps) replica.applySnapshot('issueDeps', fixture.issueDeps)
     replica.applySnapshot('messageRecords', fixture.messageRecords ?? [])
-    if (fixture.superagentThreads)
-      replica.applySnapshot('superagentThreads', fixture.superagentThreads)
     if (fixture.inboxNotices) replica.applySnapshot('inboxNotices', fixture.inboxNotices)
     seedMachineRecords(seededReplica, fixture)
     // This fixture supplies a complete offline bootstrap, including known

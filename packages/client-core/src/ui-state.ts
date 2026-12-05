@@ -122,14 +122,6 @@ export interface UiStateRoute {
   readonly reason: string
 }
 
-/**
- * Total routing table for the workspace state owned by this module.
- *
- * Current selection and screen geometry are device-local. Superagent openness
- * and the per-session tab presentation are personal layout, so they travel with
- * the user. Dock-shell attachment stays local: it is a live attachment to a
- * machine/session that another device may not be able to use.
- */
 /** Client-only exact keys outside the model's shared local/replicated vocabulary.
  * Each is deliberately local: transient chrome, device capability/preferences,
  * screen geometry, or a cursor describing what this screen displayed. */
@@ -145,12 +137,7 @@ export const CLIENT_DEVICE_LOCAL_UI_KEYS = [
   'podium.terminal.appearance',
   /** Desktop shell spacing — a preference for this screen/device. */
   'podium.shell.density',
-  /* `podium:tray:open`, `podium:tray:height` and `podium:superagent:chat` lived
-     here until POD-516. They were the web Tray's section state and the
-     tray/chat split; the Superagent pane is one surface now, with no sections
-     to collapse and no split to remember. Stale rows on old devices are inert —
-     nothing reads these keys. */
-  'podium:superagent:width',
+
   /** Flight Deck overview density and its separately resized overview width. */
   'podium.flightDeck.display',
   'podium:flightDeck:expandedWidth',
@@ -237,6 +224,8 @@ export const NEW_WORK_EFFORT_KEY = 'podium.newWork.effort'
 export const NEW_WORK_MACHINE_KEY = 'podium.newWork.machine'
 export const NEW_WORK_REPO_KEY = 'podium.newWork.repo'
 export const FLIGHT_DECK_MODE_KEY = 'podium.flightDeck.mode'
+/** Replicated open/folded state of the Flight Deck column. */
+export const FLIGHT_DECK_COLUMN_MODE_KEY = 'podium.flightDeck.columnMode'
 export const FLIGHT_DECK_FOLDS_KEY = 'podium.flightDeck.folds'
 export const FLIGHT_DECK_BRIEF_CUTOFF_KEY = 'podium.flightDeck.briefCutoff'
 export const FLIGHT_DECK_WATERFALL_ROW_ZOOM_KEY = 'podium.flightDeck.waterfallRowZoom'
@@ -647,7 +636,6 @@ export type SettingsPage = (typeof SETTINGS_PAGE_IDS)[number]
 
 const LEGACY_SETTINGS_PAGES: Readonly<Record<string, SettingsPage>> = {
   sessions: 'agents',
-  superagent: 'agents',
   workllm: 'agents',
   security: 'account',
   devices: 'account',

@@ -1,5 +1,4 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import type { ScreenState } from '@podium/client-core/ui'
 import type { ActiveWorktree } from '@podium/client-core/values'
 import { companion, keyedComputed, lazy } from '@podium/mobx-helpers'
 import type { MachineFacts } from '@podium/model/browser'
@@ -83,7 +82,6 @@ export class ShellChrome {
       if (missionRoot === LOADING) return LOADING
       return {
         view: state.view,
-        superOpen: state.superOpen,
         paletteOpen: state.paletteOpen,
         selectedIssueId: state.selectedIssueId,
         repoCount: headerView(this.pool).repositoryCount(),

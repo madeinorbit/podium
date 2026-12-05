@@ -65,7 +65,6 @@ import {
   envelopePrincipal,
   liveAssistantRow,
   type MobileTranscriptRow,
-  machineContextLabel,
   matchMobileTranscript,
   messageContextOf,
   parseAskQuestions,
@@ -762,13 +761,10 @@ function EnvelopeGroup({
   )
 }
 
-/** A context block the server put in front of a message (POD-7777), or a
- * pre-POD-7777 superagent block, in every conversation. Keep the transcript
- * quiet by default, while preserving the block's text behind a disclosure. */
 function MachineContextDisclosure({ item }: { item: TranscriptItem }) {
   const [open, setOpen] = useState(false)
   const block = messageContextOf(item)
-  const label = block?.label ?? machineContextLabel(item.text)
+  const label = block?.label ?? 'message context'
   return (
     <View>
       <PressableScale
@@ -1662,7 +1658,7 @@ export const TranscriptList = observer(function TranscriptList({
   onSearchChange,
   onRefPress,
   assetContext,
-  // Every conversation folds context blocks (POD-7777), the superagent's or not.
+
   collapseContext = true,
   pendingTurns,
   pendingAsk,

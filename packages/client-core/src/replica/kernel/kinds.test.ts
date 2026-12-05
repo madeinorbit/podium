@@ -19,7 +19,6 @@ import {
   readPositionRowId,
   sessionUserStateRowId,
   subscriptionRowIdOf,
-  superagentThreadRowId,
   tabOrderRowId,
   userPreferencesRowId,
   workflowBindingRowId,
@@ -58,7 +57,6 @@ const HAND_WRITTEN_TABLE: Readonly<Record<string, ReplicaKind>> = {
   tabOrder: 'tabOrders',
   userPreferences: 'userPreferences',
   userReadPosition: 'userReadPositions',
-  superagentThread: 'superagentThreads',
   agentProfile: 'agentProfiles',
   workflow: 'workflows',
   workflowRevision: 'workflowRevisions',
@@ -84,7 +82,6 @@ function handWrittenRowKey<K extends ReplicaKind>(kind: K, row: ReplicaRows[K]):
   if (kind === 'machineAccess') return machineAccessRowId(f('userId'), f('machineId'))
   if (kind === 'checkouts') return checkoutRowId(f('machineId'), f('path'))
   if (kind === 'userReadPositions') return readPositionRowId(f('userId'), f('streamId'))
-  if (kind === 'superagentThreads') return superagentThreadRowId(f('ownerUserId'), f('threadId'))
   if (kind === 'workflowBindings') return workflowBindingRowId(f('targetKind'), f('targetId'))
   if (kind === 'subscriptions') return subscriptionRowIdOf(row as never)
   if (kind === 'instancePreferences') return INSTANCE_PREFERENCES_ROW_ID

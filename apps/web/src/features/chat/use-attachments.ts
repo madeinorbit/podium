@@ -8,35 +8,6 @@ import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { type SetStateAction, useCallback, useEffect, useRef, useState } from 'react'
 import { hasFileItems } from './transfer-items'
 
-/**
- * FILE PASTE, DROP AND ATTACH (POD-405, extracted from ChatView).
- *
- * One part owning every destination a file can take. Picked from the file
- * dialog, dropped on the composer or pasted from the clipboard, read as base64,
- * and uploaded. For an agent session, and for the home composer's task that
- * does not exist yet, the server holds the file and answers a ref with no path
- * (POD-2148); the send (or the task's create) claims it into the issue and the
- * server puts it on the agent's machine when the message is delivered. The
- * superagent's upload is staged at once and its path rides the text; a shell's
- * lands in its workspace, whose path prefixes the prose. The composer renders
- * the strip; this owns the state machine behind each chip (`uploading` →
- * `ready` | `failed`).
- *
- * IMAGES WERE NEVER THE POINT, only the first case (POD-1203). Everything below
- * the mime check was already format-blind — the harness reads an attachment by
- * absolute path, and a path to a PDF is as readable as a path to a screenshot —
- * so the filter that kept documents out was the one thing standing between the
- * composer and "attach a spec, then ask about it". It is gone; a chip carries a
- * thumbnail when the browser can preview it and a name when it cannot.
- *
- * A session upload carries `{ sessionId, filename, mimeType, dataBase64 }` —
- * no actor, no owner, no origin. The uploaded file inherits its session's owner
- * and grants like every other child of a session (doc §3.1.2, inheritance on
- * create); the client does not get to say whose it is. `machineId` rides along
- * only for the home composer, whose session does not exist yet; see the command
- * contract for why a known session ignores it.
- */
-
 export interface Attachment extends ComposerAttachment {
   /** An object URL when the browser can render this file inline, otherwise ''
    *  — a document chip shows its name and nothing else. */

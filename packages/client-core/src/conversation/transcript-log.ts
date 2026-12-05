@@ -273,8 +273,7 @@ export class TranscriptLog {
       // A message context block is the server's (POD-7777): the prompt is the
       // person's message after it (the same rule as `isOperatorPrompt`).
       const split = messageContextOf(item)
-      const folded =
-        split !== null && (this.options.collapseMachineContext === true || !split.legacy)
+      const folded = split !== null
       const machineSeed = folded && split !== null && !split.body.trim()
       if (!machineSeed) {
         const operatorText =

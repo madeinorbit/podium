@@ -86,7 +86,6 @@ export function createMobilePool(dev: boolean): MobilePool {
           settings: true,
         }),
         async attach(runtime, pool) {
-          // Settings, superagent, notices, inbox and session context draw no
           // part of the first screen: they attach after reveal (POD-2666).
           if (!(await afterFirstRoute(runtime))) return
           startupTiming.mark('pool.shell.deferred-start')

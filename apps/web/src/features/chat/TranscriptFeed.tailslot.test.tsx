@@ -61,7 +61,6 @@ function render(
         onScroll={() => {}}
         onPointerUp={() => {}}
         compact={false}
-        superagent={false}
         phase="ready"
         rows={rowsFor(items)}
         blocks={blocks}

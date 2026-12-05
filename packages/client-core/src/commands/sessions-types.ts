@@ -126,9 +126,7 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
     action: IssueWorkAction,
     opts?: { force?: boolean },
   ) => Promise<string>
-  /** "Ask superagent (BTW)": open the dock and attach this session's transcript
-   *  to the next turn (POD-1069). See {@link attachedSessionId}. */
-  
+
   /** Take an ended effect record off the feed (`effects.dismiss`). */
   dismissEffect: (id: string) => Promise<void>
   rename: (sessionId: SessionId, name: string) => Promise<void>

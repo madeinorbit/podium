@@ -12,7 +12,6 @@ import {
   isInteractiveTool,
   isInterviewQuestion,
   isOperatorQuestion,
-  machineContextLabel,
   messageContextOf,
   type ParsedEnvelope,
   parseAskQuestions,
@@ -212,7 +211,7 @@ export function shapeMobileChatRow(
   // A message context block (POD-7777) folds into one quiet row in every
   // conversation, and the person's message after it is the ordinary row.
   const context = messageContextOf(item)
-  if (context && (options.collapseContext || !context.legacy)) {
+  if (context) {
     const hasBody = context.body.trim() !== ''
     append({
       key: hasBody ? `${transcriptItemKey(item)}:context` : transcriptItemKey(item),
@@ -435,10 +434,4 @@ export function appendedTranscriptArrivals(
 }
 
 // Re-exported for the presentational rows, keeping transcript parsing in one module.
-export {
-  envelopePrincipal,
-  isChosenOption,
-  machineContextLabel,
-  messageContextOf,
-  parseAskQuestions,
-}
+export { envelopePrincipal, isChosenOption, messageContextOf, parseAskQuestions }

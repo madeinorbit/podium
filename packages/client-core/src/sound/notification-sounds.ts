@@ -52,7 +52,6 @@ export const CUE_SOUNDS: Record<NotificationCue, SoundName> = {
  *  when this value *changes to* a non-null one — so a question refined while
  *  already blocked, or a re-broadcast of the same state, stays silent. */
 export function audibleCondition(s: NotificationSession): NotificationCue | null {
-  // Shells have no harness; headless superagent children would ding in swarms.
   if (s.agentKind === 'shell' || s.headless === true || s.archived) return null
   const state = s.agentState
   if (!state) return null

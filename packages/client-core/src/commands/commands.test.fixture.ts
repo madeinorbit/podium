@@ -118,7 +118,6 @@ export function harness(
     autoContinueDialog: new AutoContinueDialogModel(),
     userId: ME,
     api: {
-      superagent: { startBtw: { mutate: vi.fn(async () => ({})) } },
       sessions: {
         kill: { mutate: vi.fn(async () => ({})) },
         dismissOffer: { mutate: dismissOffer },

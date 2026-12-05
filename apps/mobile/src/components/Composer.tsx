@@ -90,45 +90,6 @@ export function composerVoiceStatus(
   return voice.error?.message ?? ''
 }
 
-/**
- * Chat composer — one floating rounded surface inset from the screen edges
- * [POD-502], stacked field-over-controls [POD-1659].
- *
- * It used to be a full-width slab welded to the bottom edge, holding an
- * outlined field with a terminal `>` glyph and a fixed 45px editable area. It
- * is now a frosted capsule in the same material as the floating tab bar: it
- * measures its own content and snaps from one line through six before scrolling
- * inside itself.
- *
- * THE CONTROLS SIT ON THEIR OWN ROW UNDER THE FIELD. They used to flank it —
- * attach and mic to its left, send to its right — which spent three 44pt
- * targets of the one line the prose had. On a 390pt phone that left the field
- * roughly half the capsule, and a placeholder of ordinary length ("Message the
- * agent to resume it…") did not fit in it: POD-1666 stopped it wrapping the
- * composer to two lines, but it stops fitting either way, and what the operator
- * reads is "Message the agent to re…". Stacking is the other half of that fix
- * — the field is 1.78× wider here, the placeholder fits whole, and a grown
- * prompt spends FEWER lines than it did flanked despite the extra row.
- *
- * It is also the arrangement every reference composer on a phone converges on,
- * which is the shape this was asked for.
- *
- * The row reads outside-in from each end (board Chat, POD-2380): the
- * leading slot carries what the message will run on (the session's model ·
- * effort chip, or the Superagent rail), and attach, dictation and send sit
- * together at the trailing edge because they are how you finish. Nothing
- * travels when the field grows — the row hangs off the bottom of the capsule
- * and the text expands upward away from it.
- *
- * Two deliberate quietings. THE FIELD IS SANS, not the old mono: a prompt is
- * prose, it renders as sans the moment it lands in the transcript, and every
- * other field in the app is already sans — the mono was a terminal costume on
- * a touch text view. And NOTHING IN THE RESTING COMPOSER IS COLOURED: focus
- * lifts the hairline by one tier rather than flipping it to the accent, and the
- * send control earns its fill only once there is something to send. Bisque in
- * this app means "waiting on you"; a permanently accented composer spends the
- * one signal on furniture.
- */
 export function Composer({
   placeholder,
   onSend,
@@ -178,19 +139,7 @@ export function Composer({
    * paperclip on a surface with nowhere to put a file is worse than none.
    */
   attachments?: ComposerAttachmentsApi
-  /**
-   * Rides at the LEADING end of the control row, after the attach control —
-   * the Superagent model/effort rail.
-   *
-   * It used to hang under the capsule as a third band, on the reasoning that
-   * anything inside the well would steal tap targets from the text. That held
-   * while the field shared its line with the controls; it does not now that
-   * the field owns a full-width row of its own [POD-1659]. Below the capsule
-   * it left the control row's whole leading half empty and stacked a third
-   * band under a two-row box. Whatever lands here has to SHRINK — the row's
-   * trailing pair is two fixed 44pt targets, and the leading slot gets what
-   * is left.
-   */
+
   leading?: ReactNode
   /** Give session info the full width above controls at accessibility text sizes. */
   stackLeadingAtLargeText?: boolean

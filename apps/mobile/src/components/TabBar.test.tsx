@@ -40,7 +40,6 @@ const state = {
   routes: [
     { key: 'work-1', name: 'work' },
     { key: 'issues-1', name: 'issues' },
-    { key: 'superagent-1', name: 'superagent' },
     { key: 'pulse-1', name: 'pulse' },
   ],
 }
@@ -62,7 +61,7 @@ describe('TabBar capsule', () => {
     // floating labels — and every tab sits inside it.
     const capsule = getByRole('tablist')
     expect(capsule.dataset.testid).toBe('tab-bar-blur')
-    expect(getAllByRole('tab')).toHaveLength(4)
+    expect(getAllByRole('tab')).toHaveLength(3)
     for (const tab of getAllByRole('tab')) {
       expect(capsule.contains(tab)).toBe(true)
     }

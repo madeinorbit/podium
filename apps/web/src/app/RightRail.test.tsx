@@ -27,7 +27,7 @@ afterEach(() => {
 })
 
 describe('RightRail', () => {
-  it('switches one panel at a time and exposes Superagent in the rail', () => {
+  it('switches one panel at a time', () => {
     const onPanelChange = vi.fn()
     render(<RightRail rightPanel={null} onPanelChange={onPanelChange} />)
 
@@ -35,11 +35,11 @@ describe('RightRail', () => {
 
     expect(onPanelChange).toHaveBeenLastCalledWith('files')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Superagent' }))
-    expect(onPanelChange).toHaveBeenLastCalledWith('superagent')
+    fireEvent.click(screen.getByRole('button', { name: 'Shell' }))
+    expect(onPanelChange).toHaveBeenLastCalledWith('shell')
   })
 
-  it('does not attach task attention to the Superagent cell', () => {
+  it('keeps task attention off utility panels', () => {
     render(<RightRail rightPanel={null} onPanelChange={vi.fn()} />)
     expect(screen.queryByRole('img', { name: /waiting on you/ })).toBeNull()
   })

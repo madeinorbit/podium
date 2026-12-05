@@ -17,7 +17,6 @@ import {
   ChevronRight,
   Clock,
   FilePen,
-  FileText,
   Layers2,
   MessageCircleQuestion,
   MoreHorizontal,
@@ -228,18 +227,6 @@ function MessageActions({
   )
 }
 
-/**
- * WHEN (POD-701). A right-aligned mono clock at the end of a row's own label.
- * It used to render only in the narrow superagent dock (`compact`), so the chat
- * a reader actually lives in never said when anything happened — the one
- * question a transcript is most often re-opened to answer. It is now on every
- * labelled row at both widths.
- *
- * A real `<time>` with the ISO instant, and the full local date-and-seconds in
- * the tooltip: the visible figure is deliberately only hours and minutes, and a
- * reader who needs more should not have to leave the row to get it. Absent or
- * unparseable ts → nothing, never a fabricated time.
- */
 /**
  * How a quote from this message names its origin to the agent (POD-2057). The
  * prompt is written by the operator, so "my" is theirs and "your" is the agent's.
@@ -477,11 +464,9 @@ const ChatBlockRow = observer(function ChatBlockRow({
   askLivePending: boolean
   answerInteractionId?: string
   onAnswerAsk: (answer: import('./AskUserQuestionCard').AskUserQuestionAnswer) => Promise<void>
-  /** Fold the superagent's pre-POD-7777 [BTW/CONCIERGE CONTEXT/UPDATE] user
-   *  blocks too. A message context block (POD-7777) folds in every view. */
+
   collapseContext?: boolean
-  /** Superagent-column treatment: shared Flat Field messages at narrow-column
-   * dimensions, with mono clocks, context labels, and an amber `→ next:` row. */
+
   compact?: boolean
   /** Issue seq the LATEST turn was answered with (compact only) — renders the
    *  `· POD-x context` suffix on that answer's SUPER AGENT label. */
@@ -512,7 +497,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
   const attachmentText = messageAttachmentText(item, message)
   const attachments = message?.attachments ?? []
   // Delivered-message envelope (#237): an inter-agent /
-  // superagent / system message reaches the harness as a server-rendered frame
+
   // in a "user" turn — render it as a distinct framed block, never a "You"
   // bubble. Operator messages arrive unwrapped and fall through to the
   // ordinary user rendering (unwrapped = the human).
@@ -581,12 +566,12 @@ const ChatBlockRow = observer(function ChatBlockRow({
 
   // The concierge/btw seed & re-entry deltas are delivered as user text so the
   // agent sees them, but they're machine-authored context — collapse instead of
-  // showing a giant "You" bubble (ported from the old SuperagentView renderer).
+
   if (item.role === 'system' && !item.systemKind && !displayText) return null
   // A block with no message after it is the whole row (a context-only turn, a
-  // legacy superagent block); one with a message is split by ChatBlockView.
+
   const contextOnly = messageContextOf(item)
-  if (contextOnly && (collapseContext || !contextOnly.legacy) && !contextOnly.body.trim())
+  if (contextOnly && !contextOnly.body.trim())
     return (
       <MachineContextRow
         item={item}
@@ -895,10 +880,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
               <span className="transcript-role transcript-role--system">System</span>
             </div>
           )}
-          {/* NO ANSWER EYEBROW IN THE STAGE (POD-2076). The answer stands out by
-              ink alone — narration above it is muted and smaller. The narrow
-              superagent dock keeps its voice label and context ref: there the
-              answer shares a column with the thread's own chrome. */}
+          {}
           {isAnswer && compact && (
             <div className="transcript-answer-label">
               Super agent
@@ -933,19 +915,13 @@ const ChatBlockRow = observer(function ChatBlockRow({
 
 type ChatBlockViewProps = Parameters<typeof ChatBlockRow>[0]
 
-/**
- * One transcript row. A user item that opens with a message context block
- * (POD-7777, the server's text in front of the person's message) renders as
- * the block folded into one quiet row, then the person's message as the
- * ordinary row: in EVERY conversation, not only the superagent's.
- */
 export const ChatBlockView = observer(function ChatBlockView(
   props: ChatBlockViewProps,
 ): JSX.Element | null {
   const { block, collapseContext = false } = props
   const split = useMemo(() => {
     const found = messageContextOf(block.item)
-    return found && (collapseContext || !found.legacy) && found.body.trim() ? found : null
+    return found && found.body.trim() ? found : null
   }, [block.item, collapseContext])
   const bodyBlock = useMemo(
     () => (split ? { ...block, item: { ...block.item, text: split.body } } : null),

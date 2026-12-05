@@ -45,7 +45,6 @@ import {
   resolveUserPreferences,
   sessionUserStateRowId,
   subscriptionRowId,
-  
   tabOrderRowId,
   userPreferencesRowId,
   type WorkflowBindingTarget,
@@ -149,7 +148,6 @@ export type RepaintKind =
   | 'tabOrder'
   | 'userPreferences'
   | 'userReadPosition'
-  | 'superagentThread'
   | 'instancePreferences'
 
 /** What the pool's transaction log reaches through the feed (POD-5431). */
@@ -207,8 +205,7 @@ const SLICE_KINDS: ReadonlySet<ReplicaKind> = new Set([
   'tabOrders',
   'userPreferences',
   'userReadPositions',
-  // POD-6675: my superagent threads.
-  'superagentThreads',
+
   // POD-6676: profiles, workflows and trigger subscriptions.
   'agentProfiles',
   'workflows',
@@ -240,7 +237,6 @@ const OVERLAID: readonly OverlayTarget[] = [
   'userPreferences',
   // A human gate's decision, painted on its effect record (POD-6674).
   'effects',
-  'superagentThreads',
   // A trigger subscription's toggle or removal (POD-6676).
   'subscriptions',
   'instancePreferences',
@@ -321,8 +317,7 @@ const PER_USER_KINDS = {
   tabOrder: { replica: 'tabOrders', target: 'tabOrders' },
   userPreferences: { replica: 'userPreferences', target: 'userPreferences' },
   userReadPosition: { replica: 'userReadPositions', target: 'userReadPositions' },
-  // POD-6675: a superagent thread, keyed `superagentThreadRowId`.
-  
+
   // POD-6881: an open notice, keyed `noticeRowId`; written by the server only,
   // so nothing is overlaid on it.
   inboxNotice: { replica: 'inboxNotices', target: undefined },
@@ -375,11 +370,6 @@ function idOf(row: AnyRow): string | null {
 /** A per-user record's feed id, from its key fields (POD-6673). */
 function perUserIdOf(kind: string, row: AnyRow): string | undefined {
   if (kind === 'instancePreferences') return INSTANCE_PREFERENCES_ROW_ID
-  if (kind === 'superagentThread') {
-    return typeof row.ownerUserId === 'string' && typeof row.threadId === 'string'
-      ? superagentThreadRowId(asUserId(row.ownerUserId), row.threadId)
-      : undefined
-  }
   if (kind === 'inboxNotice') {
     return typeof row.recipientUserId === 'string' && typeof row.noticeId === 'string'
       ? noticeRowId(asUserId(row.recipientUserId), row.noticeId)
@@ -615,7 +605,7 @@ export function createRowSource(
       userPreferences: pooled.byRow('userPreferences'),
       userReadPositions: pooled.byRow('userReadPositions'),
       effects: pooled.byRow('effects'),
-      
+
       subscriptions: pooled.byRow('subscriptions'),
       instancePreferences: pooled.byRow('instancePreferences'),
       machines: pooled.byRow('machines'),
@@ -1592,7 +1582,6 @@ export function createRowSource(
       case 'userLayouts':
       case 'tabOrders':
       case 'userPreferences':
-      case 'superagentThreads':
       case 'instancePreferences':
         return authority(entity, id)
       case 'effects':

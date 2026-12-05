@@ -1,26 +1,10 @@
-import type { Trpc } from '@/app/trpc'
 import { useRequestClient } from '@podium/client-core/react'
 import type { MachineId } from '@podium/model'
 import { useEffect, useMemo } from 'react'
-import type { AtOption } from './at-mention'
+import type { Trpc } from '@/app/trpc'
 import { FileMentionView } from '../search-views'
+import type { AtOption } from './at-mention'
 
-/**
- * FILE ROWS FOR THE @-MENU (POD-412), scoped to one checkout.
- *
- * Debounced and race-guarded in the shape `useConversationSearch` established:
- * a sequence number drops a slow answer for a query nobody is typing any more,
- * so a fast keystroke can never be overwritten by a stale one.
- *
- * The RANKING is not here. `files.search` reads the checkout's tracked paths
- * through the daemon and returns only the rows the menu shows — the whole point
- * being that a 4,000-file repository is 180 KB of paths that has no business in
- * a browser on every keystroke.
- *
- * Files need a root, and a session that has none (an unattached shell, a
- * superagent thread that is not in a checkout) gets no file rows rather than a
- * guess at which repository it meant.
- */
 export function useFileMentions({
   query,
   root,

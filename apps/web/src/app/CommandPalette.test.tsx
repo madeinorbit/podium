@@ -54,7 +54,6 @@ const fixture = vi.hoisted(() => ({
     clearSnooze: vi.fn(),
     hibernateSession: vi.fn(),
     resurrectSession: vi.fn(),
-    startBtw: vi.fn(),
     selectedWorktree: null,
     spawnDraftAgent: vi.fn(),
     paletteOpen: true,

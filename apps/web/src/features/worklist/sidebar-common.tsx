@@ -50,24 +50,6 @@ export const COLLAPSE_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)'
 export const COLUMN_FOLD_MS = 240
 export const COLUMN_FOLD_EASE = 'cubic-bezier(0.4, 0.4, 0.15, 1)'
 
-/**
- * A fixed-width column with a drag-to-resize edge (`handleSide`, default right —
- * a right-docked column resizes from its LEFT edge). The handle lives on a
- * non-scrolling wrapper (the content inside may scroll, so an absolute child of
- * it would only cover the first viewport-height of content). Width persists via
- * the ui-state collection under `storageKey`. This is THE resize mechanism for
- * shell columns — the sidebar, the superagent column, and the right dock all
- * render through it.
- *
- * Pass `collapsed` to make it a DRAWER. The column then keeps its full width
- * internally and animates only the space it TAKES: the root's width runs
- * between 0 and `width`, so the neighbour it shares the row with (the workspace)
- * is pushed aside over the same 280ms instead of jumping. The content is held at
- * its full width inside a clip box pinned to the column's fixed edge — the edge
- * the handle is NOT on — so it slides out from under the chrome beyond that edge
- * rather than reflowing from nothing. Nothing inside the panel relayouts during
- * the animation; only the row does.
- */
 export function ResizableColumn({
   storageKey,
   min,

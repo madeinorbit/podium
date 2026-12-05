@@ -1,8 +1,5 @@
 import type { SessionId } from '@podium/model'
 
-/** Resolve an upload target only when accepted bytes need one. Concurrent first
- * attachments share the same creation promise, so one empty Superagent thread
- * cannot mint two headless sessions. */
 export function createAttachmentSessionResolver(
   readCurrent: () => SessionId | undefined,
   ensure?: () => Promise<SessionId>,

@@ -41,13 +41,7 @@ import type { MobxPool } from '@podium/client-graph'
 import { createChatContextReader } from '@podium/client-graph/chat-context'
 import { settingsRepositoryId } from '@podium/client-graph/settings-schema'
 import { settingsView } from '@podium/client-graph/settings-views'
-import {
-  isExcluded,
-  isFinished,
-  isMessageRecordAttention,
-  type SuperagentThreadWire,
-  superagentThreadRowId,
-} from '@podium/model'
+import { isExcluded, isFinished, isMessageRecordAttention } from '@podium/model'
 import { sessionWorkingFact } from '@podium/model/browser'
 import { computed, observable, reaction, runInAction } from 'mobx'
 import {
@@ -83,8 +77,7 @@ type Inputs = Partial<Store> & {
   /** The gesture context the suite declares for its selection (R-GROUP 5):
    * true when the row was folded when clicked, false/undefined otherwise. */
   selectedIssueWasFolded?: boolean | null
-  /** My synced superagent thread records (POD-6675), as the replica holds them. */
-  superagentThreads?: readonly SuperagentThreadWire[]
+
   /** Test inputs in the listing shape (POD-6644): the fake pool serves them as
    *  its machine and repository rows. */
   machines?: import('@podium/model/browser').MachineFacts[]
@@ -113,11 +106,9 @@ const selectInputs = (state: Store): Inputs => ({
   machines: (state as Inputs).machines,
   repos: (state as Inputs).repos,
   drafts: state.drafts,
-  attachedSessionId: state.attachedSessionId,
   messageRecords: state.messageRecords,
   pendingInteractions: state.pendingInteractions,
-  superagentThreads: (state as Inputs).superagentThreads,
-  superThreadId: state.superThreadId,
+
   paneA: state.paneA,
   dockShells: state.dockShells,
   panelMode: state.panelMode,
@@ -492,7 +483,6 @@ function useFixturePool(): MobxPool {
     // through the shared fixture signal so their observers see later receipts.
     const messages = () => signal.get().state.messageRecords ?? []
     const interactions = () => current().pendingInteractions ?? []
-    const threads = () => current().superagentThreads ?? []
     const repos = () => current().repos ?? []
     // The eviction gate's memory (the real SidebarIndex `seenSelected`): a
     // selected id only counts as evicted once it was seen resident. A cold
@@ -634,10 +624,6 @@ function useFixturePool(): MobxPool {
             return { text: current().drafts?.[id] ?? '' }
           case 'chatHeld':
             return { sends: current().chatSendsFor?.(id as never) ?? [] }
-          case 'chatWindow':
-            return {
-              attachedSessionId: current().attachedSessionId ?? null,
-            }
           case 'chatRecordOrder':
             return { ids: messages().map((row) => row.id) }
           case 'chatIssueOrder':
@@ -677,26 +663,6 @@ function useFixturePool(): MobxPool {
             }
           case 'noticeRecoveryCatalog':
             return { deadLetters: [] }
-          case 'superagentLocal':
-            return {
-              superThreadId: current().superThreadId,
-              paneA: current().paneA,
-              selectedWorktree: current().selectedWorktree,
-              booting: false,
-            }
-          case 'superagentQuestionOrder':
-            return { ids: interactions().map((row) => row.id) }
-          case 'superagentEvent':
-            return current().issueEvents?.find((row) => row.id === id)
-          case 'superagentEventTail':
-            return {
-              ids: [...(current().issueEvents ?? [])]
-                .sort((a, b) => a.eventId - b.eventId)
-                .slice(-40)
-                .map((row) => row.id),
-            }
-          case 'superagentReadPosition':
-            return current().readPosition?.get('issueEvents') ?? { lastEventId: 0, seenAt: null }
           default:
             throw new Error(`Undeclared component fixture row: ${entity}`)
         }
@@ -931,12 +897,7 @@ function useFixturePool(): MobxPool {
           return records().tables.userPreferences
         },
         // My thread records, each with its feed id stamped as `id` (POD-6675).
-        superagentThread: {
-          values: (): IterableIterator<unknown> =>
-            threads()
-              .map((row) => ({ ...row, id: superagentThreadRowId(row.ownerUserId, row.threadId) }))
-              [Symbol.iterator](),
-        },
+
         session: {
           has: (id: string) => sessions().some((row) => row.sessionId === id),
           keys: (): IterableIterator<string> =>

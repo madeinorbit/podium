@@ -18,9 +18,9 @@ import type { UseAttachmentsResult } from './use-attachments'
 // ---------------------------------------------------------------------------
 // THE COMPOSER'S TWO SKINS (POD-516).
 //
-// `compact` is the Superagent — one mount site, `SuperagentView` → `ChatView`
+
 // → `ChatComposer` — and under it the box wears the shared prompt primitive so
-// that the in-thread composer and the empty-thread one in `SuperagentView` are
+
 // the same object. Everything else in the app renders the main chat composer,
 // which must come out of this change untouched.
 //
@@ -317,12 +317,12 @@ it('sizes the compact fallback after adopting an external draft and after cleari
   expect(ta.style.height).toBe('24px')
 })
 
-describe('ChatComposer, compact (the Superagent box)', () => {
+describe('ChatComposer, compact', () => {
   it('renders no meta strip under the box', async () => {
     await mount({ compact: true })
     // The human asked for "auto delegate on and the other info under it" gone:
     // it stated a mode the box does not have and two shortcuts that are not
-    // the Superagent's.
+
     expect(container.textContent).not.toContain('auto-delegate')
     expect(container.textContent).not.toContain('shift+tab')
     expect(container.textContent).not.toContain('? for shortcuts')

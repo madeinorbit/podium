@@ -99,10 +99,10 @@ describe('responsive sidebars', () => {
         useResponsiveSidebars({ rightPanel, setRightPanel }),
       { initialProps: { rightPanel: null } as { rightPanel: RightPanelTab | null } },
     )
-    rerender({ rightPanel: 'superagent' })
+    rerender({ rightPanel: 'files' })
     expect(result.current.rightPanel).toBeNull()
     resize(1920)
-    expect(result.current.rightPanel).toBe('superagent')
+    expect(result.current.rightPanel).toBe('files')
     expect(setRightPanel).not.toHaveBeenCalled()
   })
 

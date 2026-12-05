@@ -86,7 +86,7 @@ describe('ask-anything moment', () => {
     expect(engine.current).toBeNull()
   })
 
-  it('stays quiet in the superagent chat, which is not a task', () => {
+  it('stays quiet outside task chat', () => {
     const { engine, phase, settle } = fixture({ taskChat: false })
     phase.set('idle')
     settle()

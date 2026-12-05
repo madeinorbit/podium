@@ -17,7 +17,7 @@ describe('Handoff transcript context', () => {
     const pair = pairLatestPromptAndAnswer(
       asSessionId('s1'),
       [
-        item('machine', { role: 'user', text: '<superagent-context>seed</superagent-context>' }),
+        item('machine', { role: 'user', text: '<context>seed</context>' }),
         item('old-prompt', { role: 'user', text: 'old' }),
         item('old-answer', { answer: true }),
         item('interrupt', { role: 'user', event: 'interrupt', text: 'stop' }),

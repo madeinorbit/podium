@@ -4,15 +4,6 @@ import type { SessionView, SessionViewInput } from '../session-values'
 import type { IssueNavigationModel } from './compose/issues'
 import { deriveTrayItems as deriveTrayItemsCore, offerKey, workingSessionCount } from './tray'
 
-/**
- * This suite used to live in `apps/web/src/features/superagent/derive-tray.test.ts`,
- * next to the web Tray UI. POD-516 removed that UI; the derivation it covers
- * did not move — it is still the source of apps/mobile's Tray screen — so the
- * test came here instead of dying with the component (conformance spec §7).
- *
- * The web `makeIssue` fixture stayed behind with the web app, so the shape is
- * built locally: only the fields this derivation actually reads are real.
- */
 const makeIssue = (
   over: Partial<UnbrandIds<IssueNavigationModel>> & { sessions?: SessionView[] } = {},
 ): IssueNavigationModel & { sessions?: SessionView[] } =>

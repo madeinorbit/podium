@@ -13,21 +13,6 @@ export function formatWorkDuration(ms: number): string {
   return `${seconds}s`
 }
 
-/**
- * WHEN A ROW HAPPENED (POD-701).
- *
- * The transcript carried timestamps on every item and rendered them on exactly
- * one surface — the narrow superagent dock — so the chat a reader actually
- * lives in never said when anything happened. These are the three answers the
- * feed needs, kept here (pure, DOM-free) rather than inline in the renderers so
- * the clock on a row and the day mark above it can never disagree about which
- * instant a row belongs to.
- *
- * Everything is LOCAL time. A transcript is read on the machine the reader is
- * sitting at, and "14:32" means the clock on their wall; an agent running on a
- * VPS in another zone is still reported in the reader's own.
- */
-
 /** The instant a row belongs to: its item's `ts`, or the first item's in a run
  *  of folded tool calls. Undefined when the row carries no parseable time —
  *  older transcripts predate the field, and a wrong time is worse than none. */

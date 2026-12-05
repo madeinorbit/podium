@@ -9,7 +9,6 @@ const TAB_TITLES: Record<string, string> = {
   issues: 'Tasks',
   pulse: 'Pulse',
   settings: 'Settings',
-  superagent: 'Super',
 }
 
 /**

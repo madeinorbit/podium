@@ -77,7 +77,7 @@ export const RoleCredentialSelect = observer(function RoleCredentialSelect({
   backend,
   onChange,
 }: {
-  roleName: 'background' | 'superagent'
+  roleName: 'background'
   views: readonly CredentialView[]
   backend: RoleBackend
   onChange: (backend: RoleBackend) => void

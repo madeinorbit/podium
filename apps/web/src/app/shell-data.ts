@@ -94,9 +94,6 @@ export function useShellWindow() {
     get selectedWorktree() {
       return ui.selectedWorktree
     },
-    get superOpen() {
-      return ui.superOpen
-    },
     get paletteOpen() {
       return owner.palette.open
     },
@@ -173,7 +170,6 @@ export function useShellMachines() {
 const EMPTY_CHROME = {
   view: 'workspace' as ScreenState['view'],
   reposLoaded: false,
-  superOpen: false,
   paletteOpen: false,
   repoCount: 0,
   worktreeCount: 0,
@@ -194,6 +190,5 @@ export function useShellChrome() {
     view: ui.view,
     selectedIssueId: ui.selectedIssueId,
     paletteOpen: owner.palette.open,
-    superOpen: ui.superOpen,
   }
 }

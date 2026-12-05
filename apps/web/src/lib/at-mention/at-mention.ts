@@ -1,42 +1,10 @@
 /**
- * THE @-MENTION MECHANISM (POD-412) — trigger detection and token insertion, as
- * pure functions over `(value, caret)`.
- *
- * This is the half of the picker that has nothing to do with React, the DOM or
- * what a mention MEANS. `useAtMention` drives it, `AtMentionMenu` draws the
- * result, and each composer supplies its own options — so a change to "what does
- * typing `@` do" happens once, here, instead of once per composer.
- *
- * Lifted from the superagent composer's inline menu, which shipped first and
- * proved the shape. Two things changed on the way out:
- *
- *   - the caret. The original re-focused the textarea after inserting, which
- *     drops the caret at the END of the draft; mentioning a file in the middle
- *     of a sentence then sent you back to hunt for your place. Insertion now
- *     reports where the caret belongs and the hook puts it there.
- *   - dismissal. Escape used to clear the query, and the very next keystroke —
- *     still inside the same `@word` — re-opened the menu, so the menu could not
- *     actually be dismissed. The trigger now carries the `@`'s position, which
- *     is what lets a dismissal stick to one mention rather than to one query.
- */
-
-/**
  * What a mention can refer to. A closed union rather than a free string: the
  * menu maps every kind to an icon, so adding one is a compile error at the place
  * that has to draw it instead of a row with a blank leading column.
  */
 export type AtMentionKind = 'issue' | 'file' | 'repo' | 'worktree' | 'conversation' | 'member'
 
-/**
- * One offered mention.
- *
- * `insert` is deliberately per-option and not derived from the kind: each kind
- * inserts the vocabulary that already means something downstream — a bare
- * `POD-412` (which the transcript renders as a ref chip and an agent resolves
- * with the issue CLI), a backticked path (which renders as a file chip), or the
- * superagent's own `@label(ref)` token. The picker is the input side of a
- * vocabulary that already exists on the output side; it does not invent one.
- */
 export interface AtOption {
   readonly kind: AtMentionKind
   /** Stable list key — unique across the whole option list. */

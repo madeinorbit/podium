@@ -6,7 +6,6 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { ChatBlockView } from './ChatBlockView'
 
-// The superagent-column compact treatment (engraved-column.md §2.5, POD-164):
 // role labels carry mono clocks, the latest answer carries the issue-context
 // suffix, and a trailing "→ next:" line splits out of the markdown body.
 

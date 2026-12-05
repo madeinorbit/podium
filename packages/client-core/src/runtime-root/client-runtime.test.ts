@@ -1,4 +1,4 @@
-import { observable, observe, reaction, runInAction } from 'mobx'
+import { observable, observe, runInAction } from 'mobx'
 import { fixtureNavigation } from '../../test-support/navigation'
 import type { SessionView } from '../session-values'
 
@@ -194,7 +194,7 @@ function makeApi(): any {
     settings: {
       get: {
         query: async () => ({
-          sidebar: { repoSort: 'lastUsed', repoOrder: [], },
+          sidebar: { repoSort: 'lastUsed', repoOrder: [] },
         }),
       },
       set: { mutate: async (s: unknown) => s },
@@ -768,17 +768,6 @@ describe('engine lifecycle', () => {
     engine.start()
     await settle()
     expect(api.discovery.refreshRepos.mutate).not.toHaveBeenCalled()
-    engine.stop()
-  })
-
-  it('asks nothing for superagent threads at boot: they are synced records (POD-6675)', async () => {
-    const api = makeApi()
-    const { engine, fatals } = makeEngine({ api })
-    engine.start()
-    await settle()
-    expect(fatals).toEqual([])
-    expect((api as { superagent?: unknown }).superagent).toBeUndefined()
-    expect('superThreads' in engine.ui).toBe(false)
     engine.stop()
   })
 

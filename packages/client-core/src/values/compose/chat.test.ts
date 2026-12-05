@@ -1,6 +1,5 @@
 import {
   asSessionId,
-  asThreadId,
   MESSAGE_CONTEXT_CLOSE,
   MESSAGE_CONTEXT_OPEN,
   type TranscriptItem,
@@ -19,7 +18,6 @@ import {
   transcriptAttribution,
   transcriptPhase,
   transcriptSearchState,
-  UNKNOWN_THREAD_REFUSAL,
   visibleOffer,
 } from './chat'
 
@@ -124,66 +122,13 @@ describe('a chat renders a partial world', () => {
   })
 })
 
-describe('superagent threads are per-user and private', () => {
+describe('session send routes', () => {
   const composer = { sendable: true, canResume: false }
 
-  it('routes the principal’s own thread to its turn mutation', () => {
+  it('routes a native session by id and resumes a parked session', () => {
     expect(
       chatSendRoute({
         sessionId: asSessionId('s1'),
-        headless: true,
-        superThread: { threadId: asThreadId('t1'), kind: 'global' },
-        composer,
-        ownThreadIds: new Set(['t1']),
-      }),
-    ).toEqual({ kind: 'superagent-turn', threadId: asThreadId('t1') })
-  })
-
-  it('refuses a FOREIGN thread and a NONEXISTENT one identically', () => {
-    const foreign = chatSendRoute({
-      sessionId: asSessionId('s1'),
-      headless: true,
-      superThread: { threadId: asThreadId('someone-elses'), kind: 'global' },
-      composer,
-      ownThreadIds: new Set(['mine']),
-    })
-    const nonexistent = chatSendRoute({
-      sessionId: asSessionId('s1'),
-      headless: true,
-      superThread: { threadId: asThreadId('never-existed'), kind: 'global' },
-      composer,
-      ownThreadIds: new Set(['mine']),
-    })
-    expect(foreign).toEqual({ kind: 'refused', reason: UNKNOWN_THREAD_REFUSAL })
-    expect(foreign).toEqual(nonexistent)
-  })
-
-  it('falls back to the server as the only gate when no roster is held', () => {
-    expect(
-      chatSendRoute({
-        sessionId: asSessionId('s1'),
-        headless: true,
-        superThread: { threadId: asThreadId('t1'), kind: 'global' },
-        composer,
-      }),
-    ).toEqual({ kind: 'superagent-turn', threadId: asThreadId('t1') })
-  })
-
-  it('routes a concierge thread by repo path, and a native session by id', () => {
-    expect(
-      chatSendRoute({
-        sessionId: asSessionId('s1'),
-        headless: true,
-        superThread: { threadId: asThreadId('t1'), kind: 'concierge', repoPath: '/repo' },
-        composer,
-        ownThreadIds: new Set(['t1']),
-      }),
-    ).toEqual({ kind: 'concierge', repoPath: '/repo' })
-    expect(
-      chatSendRoute({
-        sessionId: asSessionId('s1'),
-        headless: false,
-        superThread: undefined,
         composer,
       }),
     ).toEqual({
@@ -193,8 +138,6 @@ describe('superagent threads are per-user and private', () => {
     expect(
       chatSendRoute({
         sessionId: asSessionId('s1'),
-        headless: false,
-        superThread: undefined,
         composer: { sendable: false, canResume: true },
       }),
     ).toEqual({ kind: 'resume', sessionId: asSessionId('s1') })
@@ -239,9 +182,6 @@ describe('operator prompts and the sticky continuation', () => {
     expect(isOperatorPrompt(item({ role: 'user', text: 'x', event: 'interrupt' }), opts)).toBe(
       false,
     )
-    const ctx = item({ role: 'user', text: '[BTW CONTEXT] seed' })
-    expect(isOperatorPrompt(ctx, opts)).toBe(true)
-    expect(isOperatorPrompt(ctx, { collapseMachineContext: true })).toBe(false)
   })
 
   it('reads the message after a context block as the prompt, in every conversation (POD-7777)', () => {
@@ -268,19 +208,13 @@ describe('operator prompts and the sticky continuation', () => {
     expect(seen).toEqual(['hello'])
   })
 
-  it('splits a context block from the message, and keeps the old superagent blocks whole', () => {
+  it('splits a context block from the message', () => {
     expect(
       messageContextOf({
         role: 'user',
         text: `${MESSAGE_CONTEXT_OPEN}\nctx\n${MESSAGE_CONTEXT_CLOSE}\n\nhello`,
       }),
-    ).toEqual({ context: 'ctx', body: 'hello', legacy: false, label: 'message context' })
-    expect(messageContextOf({ role: 'user', text: '[BTW CONTEXT] seed' })).toEqual({
-      context: '[BTW CONTEXT] seed',
-      body: '',
-      legacy: true,
-      label: 'session context',
-    })
+    ).toEqual({ context: 'ctx', body: 'hello', label: 'message context' })
     expect(
       messageContextOf({
         role: 'assistant',

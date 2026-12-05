@@ -86,14 +86,3 @@ it('shows the body as the message and the block as one folded row, in an ordinar
   fireEvent.click(fold[0]!)
   expect(view.container.textContent).toContain('the user is looking at POD-12')
 })
-
-it('still folds an old [BTW CONTEXT] block whole', () => {
-  render(
-    <TranscriptList
-      {...props}
-      items={[{ id: 'u1', role: 'user', text: '[BTW CONTEXT] seed of an older superagent turn' }]}
-    />,
-  )
-  expect(screen.queryAllByTestId('operator-message')).toHaveLength(0)
-  expect(screen.getAllByLabelText('session context')).toHaveLength(1)
-})

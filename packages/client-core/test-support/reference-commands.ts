@@ -60,7 +60,7 @@ export interface ReferenceCommandAccess<TApi extends PodiumClientApi = PodiumCli
   decideApproval: Commands<TApi>['automations']['decideApproval']
   setSubscriptionEnabled: Commands<TApi>['automations']['setSubscriptionEnabled']
   removeSubscription: Commands<TApi>['automations']['removeSubscription']
-  setSuperagentBackend: Commands<TApi>['threads']['setBackend']
+
   sendChat: ChatCommands['sendChat']
   chatSendsFor: ChatCommands['chatSendsFor']
   discardChat: ChatCommands['discardChat']
@@ -129,7 +129,7 @@ export function referenceCommandAccess<TApi extends PodiumClientApi>(
     decideApproval: commands.automations.decideApproval,
     setSubscriptionEnabled: commands.automations.setSubscriptionEnabled,
     removeSubscription: commands.automations.removeSubscription,
-    setSuperagentBackend: commands.threads.setBackend,
+
     ...root.chatSends,
     records: commands.records,
     trpc: root.api,

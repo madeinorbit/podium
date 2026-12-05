@@ -4,14 +4,6 @@ import { formatAppError } from './AppErrorPage'
 
 const log = createLogger('web:card-boundary')
 
-/**
- * A narrow error boundary for a single repeated item (a session / issue /
- * superagent card). A render throw from one malformed item degrades THAT card to a
- * compact inline notice instead of bubbling to the app-level ErrorBoundary and
- * blanking the whole UI with "Podium could not start". The failure is logged, never
- * silent. `resetKey` (typically the item's id) clears the error when the item
- * changes, so a transient bad value recovers on the next update.
- */
 export class CardBoundary extends Component<
   { children: ReactNode; resetKey?: string; label?: string },
   { failed: boolean }

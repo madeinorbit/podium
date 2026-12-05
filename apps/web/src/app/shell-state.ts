@@ -1,8 +1,8 @@
 import type { MainView } from '@podium/client-core/router'
 
 export {
+  FLIGHT_DECK_COLUMN_MODE_KEY,
   RIGHT_PANEL_KEY,
-  FLIGHT_DECK_MODE_KEY,
 } from '@podium/client-core/ui-state'
 
 export type RightPanelTab =
@@ -61,14 +61,6 @@ export const REVEAL_IN_DECK_EVENT = 'podium:reveal-in-deck'
  *  closing the operator's panel. */
 export const CLOSE_RIGHT_PANEL = 'close'
 
-/**
- * The Flight Deck occupies the column the Superagent used to own, so it keeps
- * that column's persisted mode key and its two-state semantics (#65): a
- * collapse folds the column in place, it never fully disappears. Reusing the
- * key also carries a user's existing open/folded preference across the move
- * instead of resetting it — and the key is already classified as replicated
- * layout, which a new spelling would not be (`uiStateRoute` is default-closed).
- */
 export function readFlightDeckCollapsed(value: string | null): boolean {
   // New installs start with the deck folded so activation and the first task get
   // the full stage. Existing explicit preferences still win, including the

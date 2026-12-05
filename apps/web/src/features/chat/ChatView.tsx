@@ -290,8 +290,7 @@ const ConversationChatView = observer(function ConversationChatView({
   /** False when this panel is mounted but hidden (keep-mounted deck). On
    *  becoming active (true) the view snaps to the bottom if still pinned. */
   active?: boolean
-  /** Narrow-dock mode (the superagent side panel): hides the reading rail (map)
-   *  and find. */
+
   compact?: boolean
   /** Query-backed headless state for clients that mounted after turn-start. */
   initialTurnRunning?: boolean

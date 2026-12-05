@@ -2988,12 +2988,12 @@ button.sync-item:focus-visible,
   flex: none;
 }
 
-.folded-superagent-control:hover,
+.folded-flight-deck-control:hover,
 .right-rail-cell:hover {
   background: var(--accent);
   color: var(--text-strong);
 }
-.folded-superagent-control {
+.folded-flight-deck-control {
   display: flex;
   min-width: 24px;
   height: 24px;
@@ -3015,7 +3015,7 @@ button.sync-item:focus-visible,
    coordinator cards (`--card`) read as raised on it (POD-2027 design). The
    folded bar shares the surface, so folding keeps the material (POD-725). */
 .engraved-column,
-.folded-superagent {
+.folded-flight-deck {
   --deck-surface: color-mix(in srgb, var(--card) 50%, var(--background));
 }
 .engraved-column {
@@ -3044,7 +3044,7 @@ button.sync-item:focus-visible,
    folded bar sits on the deck's own surface. Since the calm redesign (POD-2075,
    design 4a) it is a handle rather than an instrument — the open control and the
    mission's done/total under it — so it wears the surface flat. */
-.folded-superagent {
+.folded-flight-deck {
   position: relative;
   display: flex;
   /* Fills the shell, so the surface stretches with an edge drag (POD-2169). */
@@ -3056,7 +3056,7 @@ button.sync-item:focus-visible,
   padding-top: 14px;
   background: var(--deck-surface);
 }
-.folded-superagent .folded-superagent-control {
+.folded-flight-deck .folded-flight-deck-control {
   width: 26px;
   min-width: 26px;
   height: 26px;
@@ -3065,7 +3065,7 @@ button.sync-item:focus-visible,
 }
 /* The mission's done/total: data, so mono, and faint — it is read on demand,
    and the control above it is what the eye should find first. */
-.folded-superagent-count {
+.folded-flight-deck-count {
   padding: 2px 4px;
   border: 0;
   border-radius: 4px;
@@ -3078,7 +3078,7 @@ button.sync-item:focus-visible,
   cursor: pointer;
   transition: color 150ms ease;
 }
-.folded-superagent-count:hover {
+.folded-flight-deck-count:hover {
   color: var(--text-strong);
 }
 .native-agents-pane {
@@ -3230,7 +3230,7 @@ html[data-setup-only="true"] [data-testid="update-panel"] {
   border: 0;
   border-radius: var(--radius);
   background: transparent;
-  /* Neutral chrome ink: these cells are Superagent / Git / Files / Shell /
+  /* Neutral chrome ink: these cells are Git / Files / Shell /
      Messages, none of which belong to the selected issue. */
   color: var(--text-dim);
 }
@@ -4062,7 +4062,7 @@ html[data-density="compact"] .brief-shelf {
   font-size: 0.72em;
   color: var(--text-dim, var(--muted-foreground));
 }
-/* The superagent dock's answer eyebrow. The stage transcript dropped it
+/* The dock's answer eyebrow. The stage transcript dropped it
    (POD-2076); the narrow dock keeps it. */
 .transcript-answer-label {
   display: flex;
@@ -7124,7 +7124,7 @@ button.pane-branch:hover {
 
 /* FOLDED AGENT OFFER (POD-984). The resting offer is a decision row, not a
    card: one hairline, one headline, and one yellow recommendation. It is an
-   inline-size container because the native dock and Superagent column can be
+   inline-size container because the native dock and chat column can be
    narrow inside a wide desktop viewport; their own width, not the window's,
    decides when the primary action takes a second row. */
 .offer-fold-root {
@@ -7572,7 +7572,7 @@ button.pane-branch:hover {
    `offer-lift.ts`, so opening a fold costs the React tree nothing.
 
    Outside a lifting host (`[data-offer-lift]` absent — the issue dock, the
-   Superagent column) every one of these rules resolves to zero and the fold
+   chat column) every one of these rules resolves to zero and the fold
    falls back to the in-flow reveal above. */
 :root {
   /* Ease-out: the pane leaves fast and settles under the header. */
@@ -10384,10 +10384,10 @@ html[data-podium-platform="linux"]
   }
 }
 
-/* ── Superagent chat ───────────────────────────────────────────────────────
+/* ── Compact chat ───────────────────────────────────────────────────────
    The narrow column keeps the shared Flat Field language: an engraved user
    turn, flat agent prose, and the answer keyline. Only the dimensions and
-   super-agent metadata are column-specific. */
+   compact metadata are column-specific. */
 
 .chat-compact .transcript-row {
   padding-top: 8px;
@@ -10463,7 +10463,7 @@ html[data-podium-platform="linux"]
 }
 
 /* ── The prompt well (POD-516) ───────────────────────────────────────────────
-   The Superagent composer. "A modern floating prompt box" in this system's
+   The compact composer. "A modern floating prompt box" in this system's
    language is NOT a card on a drop shadow — The Carved Rule reserves shadows
    for what will disappear, and a rounded outline card floating on a dark ground
    is the AI-chat look PRODUCT.md lists as an anti-reference. So the box borrows

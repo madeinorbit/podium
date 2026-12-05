@@ -59,15 +59,6 @@ export function checkChatContext(
       issueMentions(mentions.issues, query, 5),
       mentions.pending > 0,
     )
-  const window = omitGone(pool.row('chatWindow', 'window'))
-  compare(
-    'window',
-    {
-      attachedSessionId: state.attachedSessionId ?? null,
-    },
-    window,
-    loading(window),
-  )
   for (const id of ids) {
     const asks = chatInteractions(pool, id),
       records = chatRecords(pool, id)

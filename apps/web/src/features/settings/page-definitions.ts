@@ -65,7 +65,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     icon: Bot,
     description:
       'What new sessions start with. Any task, session or message can still pick something else — Auto there means “use this”.',
-    keywords: 'new sessions defaults coding model effort harness account superagent background llm',
+    keywords: 'new sessions defaults coding model effort harness account background llm',
     rows: [
       section(
         'sessions',
@@ -468,7 +468,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       row(
         'workflow',
         'Linear',
-        'Lets you and the superagent find Linear issues to link to tasks.',
+        'Find Linear issues to link to tasks.',
         'integration api key secret',
       ),
     ],

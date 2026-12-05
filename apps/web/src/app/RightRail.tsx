@@ -7,22 +7,6 @@ import { RIGHT_PANELS } from './RightDock'
 import { useShellShipping } from './shell-data'
 import { type RightPanelTab, rightPanelAllowed } from './shell-state'
 
-/**
- * The 44px right rail (handoff §2.5): one cell per dock panel — Task,
- * Superagent, Git, Files, Shell, Messages, Shipping.
- *
- * The Superagent cell used to carry a numbered badge: the PORTFOLIO attention
- * count, every task anywhere waiting on a decision. Sitting on the superagent
- * glyph, the number read as a fact about the superagent — the one thing it
- * never was — so the rail now names panels and reports on nothing. The count
- * itself is unchanged and still readable where it belongs to something: the
- * Flight Deck's "Needs you" filter, on `issueIsActionable`, the predicate that
- * badge summed.
- *
- * The rail uses neutral chrome (POD-516 item 9). It hosts Superagent, Git,
- * Files, Shell and Messages alongside the task cell, so a tint pulled from the
- * selected issue asserted a relationship most of these cells do not have.
- */
 export const RightRail = observer(function RightRail({
   rightPanel,
   onPanelChange,

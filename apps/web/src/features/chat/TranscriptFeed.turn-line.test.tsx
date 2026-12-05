@@ -62,7 +62,6 @@ function render(items: TranscriptItem[], extra: Partial<TranscriptFeedProps> = {
     onScroll: noop,
     onPointerUp: noop,
     compact: false,
-    superagent: false,
     phase: 'ready',
     markdownHtml: new Map(),
     search: {

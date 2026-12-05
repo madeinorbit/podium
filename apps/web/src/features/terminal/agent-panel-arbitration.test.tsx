@@ -132,7 +132,6 @@ const stableStoreFns = {
   chatSendsFor: () => [],
   sendChat: vi.fn(async () => ({ state: 'sent' as const })),
   discardChat: vi.fn(async () => {}),
-  startBtw: vi.fn(async () => {}),
   setSessionDraft: vi.fn(),
   hibernateSession: vi.fn(async () => {}),
   openFile: vi.fn(),

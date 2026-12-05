@@ -12,12 +12,6 @@ import {
 import type { SocketHub } from '../socket-transport/socket-hub'
 
 /** The failure shape the old request read served; frozen with this fixture. */
-interface SuperagentTurnFailure {
-  inputId: string
-  userText: string | null
-  error: string
-  at: string
-}
 
 import { type TranscriptConnection, transcriptActivitySignal } from '../transcript/contracts'
 import { type ConversationContext, nativeSessionCanInterrupt } from './contracts'
@@ -68,12 +62,11 @@ export interface ConversationOptions {
   scheduler?: ConversationFrameSchedulerOptions
   headless?: boolean
   initialTurnRunning?: boolean
-  latestTurnFailure?: () => Promise<SuperagentTurnFailure | null>
+
   /** Platform presentation workers consume the same atomic transcript change. */
   onTranscriptChange?: (change: TranscriptChange) => void
 }
 
-/** One session or superagent thread, shared across screens for one principal. */
 export class Conversation {
   readonly sessionId: SessionId
   readonly transcript: TranscriptLog
@@ -83,7 +76,7 @@ export class Conversation {
   headless: HeadlessOverlay | null = null
   turnRunning: boolean
   turnError: string | null = null
-  restoredFailure: SuperagentTurnFailure | null = null
+
   private readonly frames: ConversationFrameScheduler
   private readonly stops: (() => void)[] = []
   private started = false
@@ -92,9 +85,6 @@ export class Conversation {
   private seenPreview: { turnEpoch: number; seq: number } | null = null
   private previewDoneEpoch = -Infinity
   private previewTimer: ReturnType<typeof setTimeout> | undefined
-  private activityVersion = 0
-  private restoringFailure = false
-  private failureRestored = false
 
   constructor(private readonly options: ConversationOptions) {
     this.sessionId = options.sessionId
@@ -107,11 +97,11 @@ export class Conversation {
         headless: observableRef,
         turnRunning: observable,
         turnError: observable,
-        restoredFailure: observableRef,
+
         draft: computed,
         status: computed,
         context: computed,
-        visibleFailure: computed,
+
         applyPreview: action,
         applyHeadless: action,
         clearPreview: action,
@@ -167,14 +157,6 @@ export class Conversation {
         : nativeSessionCanInterrupt(session?.status),
       latestOperatorPrompt: this.transcript.latestOperatorPrompt,
     }
-  }
-
-  get visibleFailure(): SuperagentTurnFailure | null {
-    if (!this.options.headless || this.turnRunning || !this.restoredFailure) return null
-    const failureAt = Date.parse(this.restoredFailure.at)
-    return Number.isFinite(failureAt) && (this.transcript.latestRecordedAt ?? -Infinity) > failureAt
-      ? null
-      : this.restoredFailure
   }
 
   start(): Promise<void> {
@@ -254,35 +236,7 @@ export class Conversation {
       )
     }
     this.startPromise = this.transcript.start()
-    void this.restoreFailure()
     return this.startPromise
-  }
-
-  async restoreFailure(): Promise<void> {
-    if (
-      !this.options.headless ||
-      !this.options.latestTurnFailure ||
-      this.activityVersion > 0 ||
-      this.restoringFailure ||
-      this.failureRestored
-    )
-      return
-    this.restoringFailure = true
-    const version = this.activityVersion
-    try {
-      await this.startPromise
-      if (this.disposed || version !== this.activityVersion || this.turnRunning) return
-      const failure = await this.options.latestTurnFailure()
-      this.failureRestored = true
-      if (!this.disposed && version === this.activityVersion)
-        runInAction(() => {
-          this.restoredFailure = failure ? freezePlain(failure) : null
-        })
-    } catch {
-      /* A failed read leaves the live conversation usable. */
-    } finally {
-      this.restoringFailure = false
-    }
   }
 
   clear(): void {
@@ -304,8 +258,6 @@ export class Conversation {
     if (!this.disposed) this.turnError = message
   }
   clearTurnFailure(): void {
-    this.activityVersion++
-    this.restoredFailure = null
     this.turnError = null
   }
 

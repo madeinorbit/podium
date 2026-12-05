@@ -4,12 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { MOBILE_HOME, MOBILE_TABS } from './navigation'
 
 describe('mobile navigation', () => {
-  it('opens on Work and exposes exactly four non-Tray tabs', () => {
+  it('opens on Work and exposes three primary tabs', () => {
     expect(MOBILE_HOME).toBe('/work')
     expect(MOBILE_TABS).toEqual([
       { name: 'work', title: 'Work' },
       { name: 'issues', title: 'Tasks' },
-      { name: 'superagent', title: 'Super' },
       { name: 'pulse', title: 'Pulse' },
     ])
     expect(MOBILE_TABS.map((tab) => String(tab.name))).not.toContain('index')
@@ -22,7 +21,7 @@ describe('mobile navigation', () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
       .sort()
-    expect(routes).toEqual(['issues', 'pulse', 'settings', 'superagent', 'work'])
+    expect(routes).toEqual(['issues', 'pulse', 'settings', 'work'])
     for (const route of routes) {
       expect(existsSync(resolve(tabsRoot, route, 'index.tsx'))).toBe(true)
       expect(existsSync(resolve(tabsRoot, route, '_layout.tsx'))).toBe(true)

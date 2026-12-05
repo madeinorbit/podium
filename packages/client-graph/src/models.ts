@@ -30,7 +30,6 @@ import type {
   PinKind,
   PinWire,
   ReadPositionWire,
-  
   TabOrderWire,
 } from '@podium/model'
 import { isBuiltinHarnessKind } from '@podium/model'
@@ -2287,14 +2286,6 @@ export class UserReadPositionModel extends EntityModel {
 export interface UserReadPositionModel extends Readonly<ReadPositionWire> {}
 
 /**
- * ONE OF MY SUPERAGENT THREADS (POD-6675): a synced per-user record. Screens
- * read the thread list, its running turn and its last failure here, never a
- * request; a thread made or renamed on my other device arrives on its own.
- */
-
-
-
-/**
  * ONE OF MY OPEN NOTICES (POD-6881, spec §13): a synced per-user record. The
  * tray and the phone's inbox read it here; a notice resolved on the server
  * leaves the pool on its own.
@@ -2519,7 +2510,7 @@ export type ModelOf = {
   tabOrder: TabOrderModel
   userPreferences: UserPreferencesModel
   userReadPosition: UserReadPositionModel
-  
+
   inboxNotice: InboxNoticeModel
   concertmasterEntry: ConcertmasterEntryModel
   memoryFact: MemoryFactModel
@@ -2555,7 +2546,7 @@ export const MODEL_CLASSES: Readonly<Partial<Record<EntityName, ModelClass>>> = 
   tabOrder: TabOrderModel,
   userPreferences: UserPreferencesModel,
   userReadPosition: UserReadPositionModel,
-  
+
   inboxNotice: InboxNoticeModel,
   concertmasterEntry: ConcertmasterEntryModel,
   memoryFact: MemoryFactModel,

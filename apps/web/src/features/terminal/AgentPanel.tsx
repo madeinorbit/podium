@@ -52,7 +52,6 @@ import {
   Mic,
   Moon,
   Music2,
-  Sparkles,
   Square,
   SquareTerminal,
   Terminal as TerminalIcon,
@@ -68,7 +67,6 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
-  DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { ChatView } from '@/features/chat/ChatView'
@@ -755,9 +753,7 @@ export const AgentPanel = observer(function AgentPanel({
               {session.machineName}
             </Badge>
           )}
-          {/* Right cluster [POD-121]: model token · mode segment · the triage pair
-            (snooze, archive) · overflow. Transient utilities (take control, copy
-            resume, ask superagent, hibernate) live in the overflow menu. */}
+          {}
           <span className="ml-auto inline-flex flex-none items-center gap-2">
             {/* Who else is on this session [POD-1535] — ADR 7's rooms, surfaced.
               Renders in every session state (a watcher may be reading an
@@ -927,12 +923,12 @@ export const AgentPanel = observer(function AgentPanel({
                               }
                             })
                             .catch((error: unknown) =>
-                            toast.error(
-                              error instanceof Error
-                                ? error.message
-                                : 'Could not change this session',
-                            ),
-                          )
+                              toast.error(
+                                error instanceof Error
+                                  ? error.message
+                                  : 'Could not change this session',
+                              ),
+                            )
                         }}
                       >
                         <Music2 size={13} aria-hidden="true" />

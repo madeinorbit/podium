@@ -226,11 +226,6 @@ export function ModelPicker({
   )
 }
 
-/**
- * Superagent prompt-box model menu: every connector's models in one list.
- * `auto` means "whatever Settings → Agents → Superagent says". A concrete pick names
- * both the harness and the model so the next turn can switch connectors.
- */
 export function AllConnectorsModelPicker({
   agentKind,
   value,
@@ -257,7 +252,7 @@ export function AllConnectorsModelPicker({
           label={allConnectorModelLabel(agentKind, value, live, served)}
           help={
             !value || value === AUTO
-              ? 'Auto uses the agent and model in Settings → Agents → Superagent. Choose a model here to change the agent and model for your next message.'
+              ? 'Auto uses the selected agent’s default model. Choose a model here for your next message.'
               : `${allConnectorModelLabel(agentKind, value, live, served)} generates the replies. Choose a model here to change the agent and model for your next message.`
           }
           aria-label="Model"

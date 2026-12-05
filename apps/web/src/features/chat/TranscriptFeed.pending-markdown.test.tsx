@@ -42,7 +42,6 @@ function render(bubbles: PendingItem[], items: TranscriptItem[] = []): void {
         onScroll={() => {}}
         onPointerUp={() => {}}
         compact={false}
-        superagent={false}
         phase="ready"
         rows={rows}
         blocks={blocks}

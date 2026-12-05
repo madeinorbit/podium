@@ -1,7 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
-import type { SuperagentBackend } from '../lib/superagent-backend'
 
 const native = vi.hoisted(() => ({
   host: {} as Record<string, unknown>,
@@ -103,7 +102,6 @@ vi.mock('@expo/ui/swift-ui', async () => {
   }
 })
 const { NativePicker } = await import('./action-sheet-native.ios')
-const { SuperagentBackendRail } = await import('./SuperagentBackendRail')
 
 afterEach(() => {
   cleanup()
@@ -166,63 +164,6 @@ it.each([
   expect(select).toHaveBeenNthCalledWith(2, 'done')
   expect(select).toHaveBeenCalledTimes(2)
   expect(screen.getByRole('dialog', { name: 'Close task' })).toBeTruthy()
-})
-
-it('preserves accepted model and effort checkmarks in the real composer rail after reopening', () => {
-  const changeModel = vi.fn()
-  const changeEffort = vi.fn()
-  function Composer() {
-    const [backend, setBackend] = useState<SuperagentBackend>({
-      agentKind: undefined,
-      model: 'auto',
-      effort: 'auto',
-    })
-    return (
-      <>
-        <textarea aria-label="Draft" defaultValue="Keep this draft" />
-        <SuperagentBackendRail
-          backend={backend}
-          modelCatalog={{
-            'claude-code': [{ value: 'opus', label: 'Opus', efforts: ['low', 'high'] }],
-          }}
-          onModelChange={(model, agentKind) => {
-            changeModel(model, agentKind)
-            setBackend((current) => ({ ...current, model, agentKind }))
-          }}
-          onEffortChange={(effort) => {
-            changeEffort(effort)
-            setBackend((current) => ({ ...current, effort }))
-          }}
-        />
-      </>
-    )
-  }
-  render(<Composer />)
-  const draft = screen.getByRole('textbox')
-  draft.focus()
-  const model = screen.getByRole('button', { name: 'Model' })
-  fireEvent.click(model)
-  fireEvent.click(screen.getByRole('menuitemradio', { name: /Opus$/ }))
-  expect(changeModel).toHaveBeenCalledExactlyOnceWith('opus', 'claude-code')
-  fireEvent.click(model)
-  fireEvent.click(model)
-  expect(screen.getByRole('menuitemradio', { name: /Opus$/ }).getAttribute('aria-checked')).toBe(
-    'true',
-  )
-
-  const effort = screen.getByRole('button', { name: 'Effort' })
-  fireEvent.click(effort)
-  fireEvent.click(screen.getByRole('menuitemradio', { name: 'High' }))
-  expect(changeEffort).toHaveBeenCalledExactlyOnceWith('high')
-  fireEvent.click(effort)
-  fireEvent.click(effort)
-  const high = screen.getByRole('menuitemradio', { name: 'High' })
-  expect(high.getAttribute('aria-checked')).toBe('true')
-  fireEvent.click(high)
-  expect(changeEffort).toHaveBeenCalledOnce()
-  expect(screen.getByRole('textbox')).toBe(draft)
-  expect(document.activeElement).toBe(draft)
-  expect(native.dismissKeyboard).not.toHaveBeenCalled()
 })
 
 it.each([

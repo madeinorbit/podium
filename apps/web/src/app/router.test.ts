@@ -236,7 +236,6 @@ describe('createRouter', () => {
 describe('legacy settings links', () => {
   const aliases = {
     sessions: 'agents',
-    superagent: 'agents',
     workllm: 'agents',
     security: 'account',
     devices: 'account',

@@ -57,7 +57,7 @@ const PER_USER_POOL_KIND = {
   tabOrders: 'tabOrder',
   userPreferences: 'userPreferences',
   userReadPositions: 'userReadPosition',
-  
+
   // POD-6677: the one instance settings record.
   instancePreferences: 'instancePreferences',
 } as const satisfies Record<PerUserRecordTarget, string>
@@ -100,7 +100,6 @@ const TARGETS: readonly OverlayTarget[] = [
   'userReadPositions',
   // A human gate's decision on an effect record (POD-6674).
   'effects',
-  'superagentThreads',
   // A trigger subscription's toggle or removal (POD-6676).
   'subscriptions',
   'instancePreferences',
@@ -239,7 +238,6 @@ function poolRowOfAddress(kind: string, id: string): string | undefined {
     case 'tabOrders':
     case 'userPreferences':
     case 'userReadPositions':
-    case 'superagentThreads':
     case 'instancePreferences':
       return `${PER_USER_POOL_KIND[kind]}:${id}`
     case 'effects':
@@ -299,7 +297,7 @@ export function createPoolTransactions(ports: PoolTransactionsPorts): PoolTransa
     userPreferences: new Map(),
     userReadPositions: new Map(),
     effects: new Map(),
-    
+
     subscriptions: new Map(),
     instancePreferences: new Map(),
     machines: new Map(),

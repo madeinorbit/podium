@@ -147,8 +147,6 @@ export function compareRecency(a: SessionView, b: SessionView, now: number = Dat
  * shells under their worktree.
  */
 export function withoutShells(sessions: readonly SessionView[]): SessionView[] {
-  // Headless superagent sessions are equally out of place on the board — they
-  // render only inside the superagent panel's embedded chat.
   return sessions.filter((s) => s.agentKind !== 'shell' && s.headless !== true)
 }
 

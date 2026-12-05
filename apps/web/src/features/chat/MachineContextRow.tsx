@@ -2,9 +2,6 @@ import type { TranscriptItem } from '@podium/model/browser'
 import type { JSX } from 'react'
 import { useState } from 'react'
 
-/** A collapsed context block the server put in front of a message (POD-7777),
- *  or a pre-POD-7777 superagent block: a quiet disclosure row that expands to
- *  the block's text. In every conversation. */
 export function MachineContextRow({
   item,
   text,

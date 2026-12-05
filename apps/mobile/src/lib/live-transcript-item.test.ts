@@ -1,6 +1,6 @@
 import type { TranscriptItem } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { liveTranscriptItem } from './superagent-transcript'
+import { liveTranscriptItem } from './live-transcript-item'
 
 const item = (
   partial: Partial<TranscriptItem> & Pick<TranscriptItem, 'id' | 'role' | 'text'>,

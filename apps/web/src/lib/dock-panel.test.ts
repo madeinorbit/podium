@@ -45,13 +45,12 @@ function issue(over: Partial<UnbrandIds<PanelIssue>> = {}): PanelIssue {
 }
 
 describe('readStoredDockTab', () => {
-  it('accepts the four tabs and falls back to superagent', () => {
+  it('accepts the three tabs and falls back to the task', () => {
     expect(readStoredDockTab('files')).toBe('files')
     expect(readStoredDockTab('git')).toBe('git')
     expect(readStoredDockTab('issue')).toBe('issue')
-    expect(readStoredDockTab('superagent')).toBe('superagent')
-    expect(readStoredDockTab(null)).toBe('superagent')
-    expect(readStoredDockTab('junk')).toBe('superagent')
+    expect(readStoredDockTab(null)).toBe('issue')
+    expect(readStoredDockTab('junk')).toBe('issue')
   })
 })
 

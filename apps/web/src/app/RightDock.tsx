@@ -9,7 +9,6 @@ import {
   type LucideIcon,
   Mail,
   Music2,
-  Sparkles,
   SquareTerminal,
   X,
 } from 'lucide-react'
@@ -65,7 +64,6 @@ const MessageLedgerView = lazy(() =>
   })),
 )
 
-
 /** A routing field still loading shows as absent, exactly as the panel's empty state. */
 function shown<T>(value: Loaded<T> | undefined): T | undefined {
   return value === LOADING ? undefined : value
@@ -106,7 +104,6 @@ const ConcertmasterPanel = observer(function ConcertmasterPanel({
   )
 })
 
-/** The right-panel surfaces, including the docked Superagent chat home. */
 export type { RightPanelTab } from './shell-state'
 
 export const RIGHT_PANELS: { id: RightPanelTab; label: string; icon: LucideIcon }[] = [
@@ -128,8 +125,6 @@ export const RIGHT_PANELS: { id: RightPanelTab; label: string; icon: LucideIcon 
   { id: 'shipping', label: 'Shipping', icon: PerspectiveRoad },
 ]
 
-/** The right dock panel: Files / Git / Issue / Superagent for the active worktree. Opened
- *  from the thin icon rail on the shell's right edge; one panel at a time. */
 export const RightDock = observer(function RightDock({
   tab,
   onClose,
@@ -232,11 +227,7 @@ export const RightDock = observer(function RightDock({
               // Not keyed on the worktree: the panel follows its own pointer, not
               // the workspace. `cwd` only tells it where to serve the artifacts
               // of a task with no checkout of its own.
-              <RightDockIssuePanel
-                kind="panel"
-                cwd={active.cwd}
-                machineId={active.machineId}
-              />
+              <RightDockIssuePanel kind="panel" cwd={active.cwd} machineId={active.machineId} />
             ) : (
               <RightDockIssuePanel kind="panel" cwd="" />
             ))}

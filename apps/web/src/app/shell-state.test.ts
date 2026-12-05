@@ -9,7 +9,6 @@ import {
 
 describe('desktop shell persistence readers', () => {
   it('accepts only a known right-dock panel', () => {
-    expect(readRightPanel('superagent')).toBe('superagent')
     expect(readRightPanel('git')).toBe('git')
     expect(readRightPanel('merge-queue')).toBeNull()
     expect(readRightPanel('shipping')).toBe('shipping')
@@ -20,7 +19,6 @@ describe('desktop shell persistence readers', () => {
     expect(readRightPanel('unknown')).toBeNull()
   })
 
-  // The Flight Deck inherited the Superagent column's slot AND its persisted
   // mode key, so a user's saved 'folded' still folds and the pre-#65 'closed'
   // spelling still resolves to folded rather than removing the column.
   it('folds the Flight Deck by default and respects explicit preferences', () => {

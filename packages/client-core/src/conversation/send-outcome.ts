@@ -1,11 +1,4 @@
 /**
- * The send-outcome check, in a module of its own with no decorated classes:
- * the kernel outbox (`runtime-root/outbox/wiring.ts`) needs it, and node lanes
- * that load the outbox without the decorator transform (the superagent threads
- * e2e) must not reach the conversation's MobX models through it.
- */
-
-/**
  * Authority send replies that resolve HTTP 200 with `{ ok: false, … }`.
  *
  * The substrate deliberately returns a result rather than throwing for

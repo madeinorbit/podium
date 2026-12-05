@@ -20,7 +20,6 @@ export const poolBackedScreens: readonly PoolScreen[] = [
   chatContextPoolScreen,
   commandLaunchScreen,
   noticePoolScreen,
-  superagentPoolScreen,
   missionPanePoolScreen,
   workflowPoolScreen,
   shellPoolScreen,

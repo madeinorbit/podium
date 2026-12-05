@@ -132,10 +132,6 @@ const toEntry = (page: TranscriptStorePage): TranscriptCacheEntry | undefined =>
         hasOlder: page.hasOlder,
       }
 
-/**
- * A {@link TranscriptCache} over this user's {@link TranscriptStore}: the one
- * write path every chat uses, the normal chat and the superagent alike.
- */
 export function createStoreTranscriptCache(
   store: TranscriptStore,
   options: StoreTranscriptCacheOptions = {},
@@ -257,11 +253,6 @@ export function createStoreTranscriptCache(
   }
 }
 
-/**
- * The same cache for a conversation whose transcript session changes under a
- * fixed conversation id (the phone's superagent thread): every call goes to the
- * session `resolve` names at that moment, and nothing is stored without one.
- */
 export function transcriptCacheFor(
   cache: TranscriptCache,
   resolve: () => SessionId | undefined,

@@ -1,6 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
 
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { shortPath, standbyCopy, TranscriptStandby } from './TranscriptStandby'
 
@@ -56,12 +56,6 @@ describe('the ghost harness mark', () => {
 
   it('gives a stopped session none — there is no question to sit behind', () => {
     render(<TranscriptStandby session={session({ status: 'exited' })} cwd="/w" />)
-    expect(ghost()).toBeNull()
-  })
-
-  it('gives the orchestrator none — it is not a harness', () => {
-    render(<TranscriptStandby session={undefined} cwd="/w" superagent />)
-    expect(screen.getByText('What do you want to work on?')).toBeTruthy()
     expect(ghost()).toBeNull()
   })
 })

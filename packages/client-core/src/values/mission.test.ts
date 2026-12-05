@@ -1250,7 +1250,10 @@ describe('buildFlightDeckRows', () => {
       ['mid-turn', { agentState: workingState }],
       ['still starting up', { status: 'starting' as const }],
       // A live session whose model answers reconnecting (ADR 12 D1); rows never carry it.
-      ['reconnecting', { status: 'live' as const, reconnecting: true } as Partial<SessionViewInput>],
+      [
+        'reconnecting',
+        { status: 'live' as const, reconnecting: true } as Partial<SessionViewInput>,
+      ],
     ])('in Working keeps an open task whose agent is %s', (_label, over) => {
       const idle = [issue('root'), issue('c', { parentId: 'root', seq: 1, stage: 'planning' })]
       const staffed = [sess('s-c', { issueId: 'c', ...over })]
@@ -1302,12 +1305,13 @@ describe('missionProgress', () => {
     expect(missionProgress([root], [computing], 'root')).toMatchObject({
       working: 1,
       waiting: 0,
-      todo: 0 })
-    expect(missionProgress([root], [{ ...computing, archived: true }], 'root'))
-      .toMatchObject({
+      todo: 0,
+    })
+    expect(missionProgress([root], [{ ...computing, archived: true }], 'root')).toMatchObject({
       working: 0,
       waiting: 1,
-      todo: 0 })
+      todo: 0,
+    })
   })
 
   // The fourth element is the mission's SESSIONS, and it is optional because
@@ -1316,11 +1320,7 @@ describe('missionProgress', () => {
   // `stall` rather than `run` (POD-1314) — that is the arithmetic, not an
   // oversight, and the split itself is exercised in its own block below.
   const cases: Array<[string, IssueNavigationModel[], MissionProgress, SessionView[]?]> = [
-    [
-      'no mission at all',
-      [],
-      { total: 0, done: 0, working: 0, waiting: 0, todo: 0 },
-    ],
+    ['no mission at all', [], { total: 0, done: 0, working: 0, waiting: 0, todo: 0 }],
     [
       'a lone root, which IS the single unit because it contains nothing',
       [issue('root')],
@@ -1488,9 +1488,11 @@ describe('missionProgress', () => {
 
     it('does not call a started task with a retired agent underway', () => {
       const gone = [sess('s-root', { issueId: 'root', status: 'exited' })]
-      expect(missionProgress([root], gone, 'root')).toMatchObject({ total: 1,
+      expect(missionProgress([root], gone, 'root')).toMatchObject({
+        total: 1,
         working: 0,
-        waiting: 1 })
+        waiting: 1,
+      })
       // An archived session is gone the same way, and a task nobody ever
       // started on is stalled without ever having had one to lose.
       const archived = [sess('s-root', { issueId: 'root', archived: true })]
@@ -1500,9 +1502,11 @@ describe('missionProgress', () => {
 
     it('calls it working only while an agent computes', () => {
       const crew = [sess('s-root', { issueId: 'root', agentState: workingState })]
-      expect(missionProgress([root], crew, 'root')).toMatchObject({ total: 1,
+      expect(missionProgress([root], crew, 'root')).toMatchObject({
+        total: 1,
         working: 1,
-        waiting: 0 })
+        waiting: 0,
+      })
       // Hibernated sessions have started but are not computing.
       const parked = [sess('s-root', { issueId: 'root', status: 'hibernated' })]
       expect(missionProgress([root], parked, 'root')).toMatchObject({ working: 0, waiting: 1 })
@@ -1516,33 +1520,53 @@ describe('missionProgress', () => {
         issue('a1', { parentId: 'a', stage: 'in_progress' }),
       ]
       const crew = [sess('s-a1', { issueId: 'a1', agentState: workingState })]
-      expect(missionProgress(issues, crew, 'root')).toMatchObject({ total: 1,
+      expect(missionProgress(issues, crew, 'root')).toMatchObject({
+        total: 1,
         working: 1,
-        waiting: 0 })
+        waiting: 0,
+      })
       // Take the one agent out and the whole chain stalls together.
-      expect(missionProgress(issues, [], 'root')).toMatchObject({ total: 1,
+      expect(missionProgress(issues, [], 'root')).toMatchObject({
+        total: 1,
         working: 0,
-        waiting: 1 })
+        waiting: 1,
+      })
     })
 
     it('keeps backlog started after its session is rehomed', () => {
-      const issues = [issue('root'), issue('history', { parentId: 'root', stage: 'backlog' }), issue('elsewhere')]
-      const original = sess('worker', { issueId: 'history', refIssueId: 'history', agentState: workingState })
-      expect(missionProgress(issues, [original], 'root')).toMatchObject({ total: 1,
+      const issues = [
+        issue('root'),
+        issue('history', { parentId: 'root', stage: 'backlog' }),
+        issue('elsewhere'),
+      ]
+      const original = sess('worker', {
+        issueId: 'history',
+        refIssueId: 'history',
+        agentState: workingState,
+      })
+      expect(missionProgress(issues, [original], 'root')).toMatchObject({
+        total: 1,
         working: 1,
-        todo: 0 })
-      expect(missionProgress(issues, [{ ...original, issueId: asIssueId('elsewhere') }], 'root'))
-        .toMatchObject({ total: 1, working: 0, waiting: 1, todo: 0 })
+        todo: 0,
+      })
+      expect(
+        missionProgress(issues, [{ ...original, issueId: asIssueId('elsewhere') }], 'root'),
+      ).toMatchObject({ total: 1, working: 0, waiting: 1, todo: 0 })
     })
 
     it('looks through phases and never replaces abandoned leaves with their parent', () => {
-      const issues = [issue('root'), issue('phase', { parentId: 'root', type: 'phase' }),
+      const issues = [
+        issue('root'),
+        issue('phase', { parentId: 'root', type: 'phase' }),
         issue('parent', { parentId: 'phase' }),
         issue('cancelled', { parentId: 'parent', stage: 'done', closedReason: 'cancelled' }),
         issue('proposal', { parentId: 'root', stage: 'proposed' }),
-        issue('unaccepted', { parentId: 'proposal' })]
+        issue('unaccepted', { parentId: 'proposal' }),
+      ]
       expect(missionProgress(issues, [], 'root')).toMatchObject({ total: 0, done: 0, waiting: 0 })
-      expect(missionProgress([issue('root', { type: 'phase' })], [], 'root')).toMatchObject({ total: 0 })
+      expect(missionProgress([issue('root', { type: 'phase' })], [], 'root')).toMatchObject({
+        total: 0,
+      })
     })
 
     it("never stalls shipping, whose work is the service's and not a session's", () => {
@@ -3356,7 +3380,7 @@ describe('state words against the deck they replace', () => {
 
 // ---------------------------------------------------------------------------
 // portfolioActionableCount — the portfolio-wide attention total. No chrome
-// renders it since the Superagent rail badge came off; it is the shared
+
 // definition the explorer's Needs tab count is checked against.
 // ---------------------------------------------------------------------------
 

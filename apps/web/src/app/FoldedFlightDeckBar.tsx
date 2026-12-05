@@ -122,7 +122,7 @@ function FoldedBar({
   }
   return (
     <aside
-      className="folded-superagent"
+      className="folded-flight-deck"
       data-flight-deck-mode="folded"
       aria-label="Folded Flight Deck"
       data-tip-anchor={FLIGHT_DECK_ANCHOR}
@@ -131,7 +131,7 @@ function FoldedBar({
       <button
         data-pressable
         type="button"
-        className="folded-superagent-control"
+        className="folded-flight-deck-control"
         aria-label="Open flight deck"
         title="Open flight deck"
         onClick={onExpand}
@@ -143,7 +143,7 @@ function FoldedBar({
           data-pressable
           type="button"
           data-testid="flight-deck-gauge"
-          className="folded-superagent-count"
+          className="folded-flight-deck-count"
           aria-label={`Open flight deck · ${sentence}`}
           title={sentence}
           onClick={onExpand}

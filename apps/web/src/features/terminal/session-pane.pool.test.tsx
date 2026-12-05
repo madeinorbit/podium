@@ -243,7 +243,6 @@ beforeEach(() => {
       sessions: { configure: { mutate: f.configure }, transcriptRead: { query: f.transcriptRead } },
       shells: { forWorktree: { mutate: f.resolveShell } },
     },
-    startBtw: vi.fn(),
     setSessionDraft: vi.fn(),
     dismissOffer: vi.fn(),
     sendChat: vi.fn(),

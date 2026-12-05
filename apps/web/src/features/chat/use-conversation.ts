@@ -24,7 +24,7 @@ import { here, omitGone } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
 import { lazy } from '@podium/mobx-helpers'
-import { asMutationId, asSessionId, HarnessAgent, type SessionId } from '@podium/model/browser'
+import { asMutationId, type SessionId } from '@podium/model/browser'
 import { actionBound, compareShallow, observable, reaction } from 'mobx'
 import { useCallback, useEffect, useRef } from 'react'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
@@ -108,9 +108,7 @@ export class WebConversation extends ConversationService {
     return !!reader && !!held && reader.records(this.sessionId).pending === 0
   }
   @lazy override get canInterrupt(): boolean {
-    return this.session?.headless === true
-      ? false
-      : nativeSessionCanInterrupt(this.session?.status)
+    return this.session?.headless === true ? false : nativeSessionCanInterrupt(this.session?.status)
   }
   @lazy override get latestOperatorPrompt(): string | null {
     const prompt = this.lastSubmittedPrompt ?? this.transcript.latestOperatorPrompt
@@ -352,9 +350,7 @@ export function useConversation(
   if (gate.current.runtime !== runtime || gate.current.sessionId !== sessionId)
     gate.current = { runtime, sessionId, ready: false }
   if (ready) gate.current.ready = true
-  const cacheId = options.superThread
-    ? asSessionId(`${sessionId}:thread:${options.superThread.threadId}`)
-    : sessionId
+  const cacheId = sessionId
   const conversation =
     useOwnedConversation<WebConversation>(
       cacheId,

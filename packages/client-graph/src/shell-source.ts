@@ -15,7 +15,7 @@ export class ShellSource implements PoolSource<ShellEntity> {
     {},
     {
       ...Object.fromEntries(
-        ['view', 'paneA', 'selectedIssueId', 'selectedWorktree', 'superOpen'].map((key) => [
+        ['view', 'paneA', 'selectedIssueId', 'selectedWorktree'].map((key) => [
           key,
           { enumerable: true, get: () => Reflect.get(this.runtime.ui, key) },
         ]),

@@ -192,11 +192,6 @@ export function fixtureRoot<T extends object>(owner: T): T & ClientRuntime {
         return read(access(), 'removeSubscription')
       },
     },
-    threads: {
-      get setBackend() {
-        return read(access(), 'setSuperagentBackend')
-      },
-    },
     get records() {
       return read(access(), 'records')
     },

@@ -163,9 +163,6 @@ export function useMissionOpening(selectedId: string): {
   return { screen, resolved: missionOpeningResolved(screen, rootId, booting) }
 }
 
-/** One page of a session transcript, newest-first, as both transcript readers
- *  (session chat, superagent) ask for it. A shared call shape rather than a
- *  derivation — the paging arguments must not drift between the two. */
 export function readTranscriptPage(
   trpc: MobileTrpc,
   sessionId: SessionId,

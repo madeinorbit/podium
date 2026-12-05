@@ -58,17 +58,6 @@ interface Band {
   text: string
 }
 
-/**
- * One row's band: its kind (which colour) and the text the flyout shows.
- *
- * `isPrompt` is the feed's OWN "the human typed this" predicate, injected rather
- * than re-derived (POD-1218). Every delivered message reaches the harness as a
- * `role: 'user'` turn — agent mail, superagent traffic, a headless thread's
- * machine-context seed, an interrupt — and testing the role alone spent the map's
- * one hue, its widest band and its highest rung on all of it. On a session with
- * any traffic the bands the reader is hunting for were a minority of the bands
- * that looked like them. Machine traffic is machine traffic: it reads as Work.
- */
 function rowBand(row: ChatRow, isPrompt: (row: ChatRow) => boolean): Band {
   if (row.kind === 'tools') return { kind: 'work', text: row.title }
   const { item } = row.block

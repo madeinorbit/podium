@@ -195,29 +195,7 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
       )
       return id
     },
-    /**
-     * "ASK SUPERAGENT (BTW)" — OPEN THE ONE CHAT, WITH THIS SESSION ATTACHED
-     * (POD-1069).
-     *
-     * It used to aim `superThreadId` at `btw_<sessionId>` and mint that thread
-     * server-side. The dock has bound the global thread alone since POD-782, so
-     * what the operator got was a pane rendering a thread with no headless
-     * session: no composer, no way back, and no reset until a reload — from all
-     * three entry points (tab overflow, session context menu, command palette).
-     *
-     * The thread was never the point; the session's transcript was. So the pane
-     * stays on the one chat and the session is ATTACHED to whatever the operator
-     * types next — the server digests it into that turn's preamble with the same
-     * `buildBtwSeed` block the btw thread was seeded with. No thread to switch
-     * to, and therefore no thread to be stranded on.
-     *
-     * `dockTab` IS PART OF THE ACT. Opening the dock is not the same as showing
-     * the superagent: the right dock also holds Files, Git and Issue, so an
-     * operator sitting on any of those got the dock they already had, with the
-     * attachment staged behind a pane that never mentions it — the same "nothing
-     * happened" this issue is about, one surface further in.
-     */
-    
+
     dismissEffect: async (id) => await rt.write('effectDismiss', { id }),
     // The session's labels are plain fields of its record (POD-6406): one edit
     // each, last writer wins per field; an archive marks the work done in the
@@ -258,7 +236,7 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
     archive: reportCommandFailure(commands.archive, shared.reportFailure),
     startIssueSession: reportCommandFailure(commands.startIssueSession, shared.reportFailure),
     issueAction: reportCommandFailure(commands.issueAction, shared.reportFailure),
-    
+
     dismissEffect: reportCommandFailure(commands.dismissEffect, shared.reportFailure),
     rename: reportCommandFailure(commands.rename, shared.reportFailure),
     markRead: reportCommandFailure(commands.markRead, shared.reportFailure),

@@ -30,7 +30,6 @@ vi.mock('@podium/client-core/react', async () => {
         clearSnooze: vi.fn(),
         hibernateSession: vi.fn(),
         resurrectSession: vi.fn(),
-        startBtw: vi.fn(),
         markSessionRead: vi.fn(),
         markSessionUnread: vi.fn(),
         handoffSession,

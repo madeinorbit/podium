@@ -24,8 +24,8 @@ import {
 import { randomUUID } from '@podium/client-core/id'
 import {
   FIRST_TASK_ACTIVATION_DRAFT_KEY,
+  FLIGHT_DECK_COLUMN_MODE_KEY,
   LAST_LAUNCH_PICK_KEY,
-  SUPERAGENT_MODE_KEY,
 } from '@podium/client-core/ui-state'
 import {
   activationAgentReadiness,
@@ -796,7 +796,7 @@ export function ColdStartComposer({
     if (launchBlocked) return
     rememberLaunchPick(uiState, { machineId: selectedMachine!.id, harness: agent }, draft)
     // The new task gets the room, as it did when New task folded the deck.
-    uiState.set(SUPERAGENT_MODE_KEY, 'folded')
+    uiState.set(FLIGHT_DECK_COLUMN_MODE_KEY, 'folded')
     if (draft.pendingIssueId || hasPrompt) void start()
     else startWithoutPrompt()
     onLaunched?.()

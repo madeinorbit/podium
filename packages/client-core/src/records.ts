@@ -37,7 +37,6 @@ import type {
   SESSION_RECORD,
   SESSION_USER_STATE_RECORD,
   SUBSCRIPTION_RECORD,
-  
   SyncedKindDeclaration,
   TAB_ORDER_RECORD,
   USER_LAYOUT_RECORD,
@@ -127,8 +126,7 @@ interface RecordKindTable {
   readonly userPreferences: typeof USER_PREFERENCES_RECORD
   // How far I have read one event stream: a queued edit, merged to the max.
   readonly userReadPosition: typeof USER_READ_POSITION_RECORD
-  // My superagent threads (POD-6675): title, archive, model and effort.
-  
+
   // Agent profiles, trigger subscriptions and workflow bindings (POD-6676).
   readonly agentProfile: typeof AGENT_PROFILE_RECORD
   readonly subscription: typeof SUBSCRIPTION_RECORD
@@ -160,7 +158,7 @@ export function recordKinds(): RecordKindTable {
     userPreferences: d.USER_PREFERENCES_RECORD,
     userReadPosition: d.USER_READ_POSITION_RECORD,
     effect: d.EFFECT_RECORD,
-    
+
     agentProfile: d.AGENT_PROFILE_RECORD,
     subscription: d.SUBSCRIPTION_RECORD,
     workflowBinding: d.WORKFLOW_BINDING_RECORD,
@@ -322,8 +320,7 @@ export const RECORD_HOMES: {
   tabOrder: { target: 'tabOrders', row: (id) => id },
   userPreferences: { target: 'userPreferences', row: (id) => id },
   userReadPosition: { target: 'userReadPositions', row: (id) => id },
-  // POD-6675: a superagent thread, keyed by its feed id.
-  
+
   // POD-6676: a subscription's toggle and removal paint on its pool row, keyed
   // by its feed id. A profile and a binding are answered now (`submitNow`), so
   // nothing queues or paints for them.

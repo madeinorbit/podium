@@ -48,8 +48,7 @@ export const AskAnythingTip = observer(function AskAnythingTip({
   session: Pick<SessionModel, 'agentPhase'> | undefined
   /** The chat is the one on screen. A turn that ends out of sight fires nothing. */
   viewing: boolean
-  /** A task's agent chat. The superagent's thread is not one: the moment
-   *  belongs to a task the person has open. */
+
   taskChat: boolean
   /** Called at click time; it reads the draft then. */
   onExample: (text: string) => void

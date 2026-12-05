@@ -389,29 +389,6 @@ export function MobileClientProvider({ children }: { children: ReactNode }) {
   return <LiveProvider>{children}</LiveProvider>
 }
 
-/**
- * `?demo=1` — the design/screenshot surface, over a REAL store (POD-332).
- *
- * It used to be a second hand-written value object implementing the same 55
- * fields with fixtures and no-ops, which meant the demo surface and the product
- * surface could diverge silently: a screen ported to a slice would render from
- * the slice in production and from the fixture object in demo, and only one of
- * them was ever looked at.
- *
- * Now the fixtures are ROWS in the kernel's own vocabulary. A kernel-backed
- * facade (`createDemoReplica` — the same `createKernelReplica` the product
- * assembly hands the pool) is seeded with them and the ordinary
- * `StoreProvider` runs over it, so every screen exercises the same
- * pool readers and the same store actions it does in the
- * product. What is stubbed is only the network: a tRPC surface that answers the
- * handful of reads the fixture flows make and resolves mutations without
- * changing the world.
- *
- * The boot enrichments (repos, pins, tab orders, superagent threads) fail
- * harmlessly against that stub — the engine already runs every one of them
- * detached and swallowed, because a cold offline boot must keep serving the
- * replica instead of a connection error.
- */
 function DemoProvider({ children }: { children: ReactNode }) {
   const { error, report: reportError } = useShellErrorChannel()
   const config = useMemo(readServerConfig, [])
@@ -498,7 +475,6 @@ const DEMO_SHELL: MobileShell = {
 function demoTrpc(): MobileTrpc {
   const noop = async () => {}
   return {
-    
     repos: { list: { query: async () => ['/home/dev/src/podium'] } },
     sessions: {
       transcriptRead: {

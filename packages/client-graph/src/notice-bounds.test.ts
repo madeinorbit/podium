@@ -22,7 +22,6 @@ import {
   noticeRecovery,
 } from './notice-views'
 import { MobxPool } from './pool'
-import { superagentQuestion } from './superagent'
 import { LOADING } from './worklist/rollup'
 
 const stamp = '2026-10-05T12:00:00Z'
@@ -177,7 +176,6 @@ it('bounds conversation open, addressed edits and closed readers at 1x/4x, with 
       question: undefined,
       pending: 0,
     }
-    let picked: ReturnType<typeof superagentQuestion> | undefined
     const live = fixture(scale)
     try {
       const read = vi.spyOn(live.pool, 'row')
@@ -187,7 +185,6 @@ it('bounds conversation open, addressed edits and closed readers at 1x/4x, with 
             () => {
               records = chatRecords(live.pool, 'selected')
               interactions = chatInteractions(live.pool, 'selected')
-              picked = superagentQuestion(live.pool, 'selected' as never)
             },
             { name: 'consumer:conversation' },
           )
@@ -197,7 +194,6 @@ it('bounds conversation open, addressed edits and closed readers at 1x/4x, with 
       )
       expect(records.records.map((row) => row.id)).toEqual(['z-message', 'a-message'])
       expect(interactions).toMatchObject({ blocked: true, question: { id: 'z-ask' }, pending: 0 })
-      expect(picked).toMatchObject({ question: { id: 'z-ask' }, loading: false })
       expect(
         read.mock.calls
           .filter(

@@ -109,7 +109,7 @@ export const WorkflowSection = observer(function WorkflowSection({
 })
 
 function LinearRow({ linear }: { linear: LinearSecret | undefined }) {
-  const description = 'Lets you and the superagent find Linear issues to link to tasks.'
+  const description = 'Find Linear issues to link to tasks.'
   if (linear?.state.status !== 'available')
     return (
       <Row

@@ -1,5 +1,5 @@
 import { SERVER_UNAVAILABLE_MESSAGE } from '@podium/client-core/replica-assembly/server-calls'
-import { asThreadId } from '@podium/model'
+import { asSessionId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { makeMobileTrpc } from './trpc'
 
@@ -10,7 +10,7 @@ describe('mobile shared server-call recovery', () => {
       .fn()
       .mockRejectedValueOnce(new TypeError('connection interrupted'))
       .mockResolvedValueOnce(new Response('{}'))
-      .mockResolvedValueOnce(new Response('[{"result":{"data":[]}}]'))
+      .mockResolvedValueOnce(new Response('[{"result":{"data":{"items":[],"hasMore":false}}}]'))
     vi.stubGlobal('fetch', fetch)
     const client = makeMobileTrpc(
       'https://relay.test',
@@ -20,8 +20,12 @@ describe('mobile shared server-call recovery', () => {
       { recoveryDelaysMs: [0] },
     )
     await expect(
-      client.superagent.history.query({ threadId: asThreadId('global') }),
-    ).resolves.toEqual([])
+      client.sessions.transcriptRead.query({
+        sessionId: asSessionId('s1'),
+        direction: 'before',
+        limit: 20,
+      }),
+    ).resolves.toEqual({ items: [], hasMore: false })
     expect(fetch).toHaveBeenCalledTimes(3)
     expect(fetch.mock.calls[1]?.[0]).toBe('https://relay.test/readiness')
     for (const [, init] of fetch.mock.calls) {
@@ -36,7 +40,7 @@ describe('mobile shared server-call recovery', () => {
       recoveryDelaysMs: [0],
     })
     await expect(
-      client.superagent.interruptTurn.mutate({ threadId: asThreadId('global') }),
+      client.sessions.interrupt.mutate({ sessionId: asSessionId('s1') }),
     ).rejects.toMatchObject({ message: SERVER_UNAVAILABLE_MESSAGE })
     expect(fetch).toHaveBeenCalledOnce()
   })
@@ -61,7 +65,11 @@ describe('mobile shared server-call recovery', () => {
       recoveryDelaysMs: [0],
     })
     await expect(
-      client.superagent.history.query({ threadId: asThreadId('global') }),
+      client.sessions.transcriptRead.query({
+        sessionId: asSessionId('s1'),
+        direction: 'before',
+        limit: 20,
+      }),
     ).rejects.toMatchObject({
       message: 'Sign in required',
     })

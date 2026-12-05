@@ -31,7 +31,6 @@ import {
   LayoutPanelLeft,
   Mail,
   MailOpen,
-  MessageSquareText,
   Moon,
   PanelRightClose,
   Play,
@@ -693,7 +692,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
 
     // ── Actions: the right dock ───────────────────────────────────────────
     // Every panel has a cell in the right rail and, until now, exactly one of
-    // them ("the superagent panel") had a palette route. The rail's own list is
+
     // the source, so a new panel arrives here for free.
     const panelAllowed = (panel: RightPanelTab): boolean =>
       rightPanelAllowed(panel, {

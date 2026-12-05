@@ -1,28 +1,10 @@
-/**
- * Delivered-message envelope detection (#237): a message
- * from another agent / the superagent / the system reaches the harness as a
- * server-rendered frame — `[podium message …] … [end podium message …]` — so
- * it lands in the transcript as a "user" turn (a server job's short frame —
- * auto-continue, an automation's prompt — has the same head line without its
- * reply part). The web transcript must render it DISTINCT from something the
- * human typed; conversely an operator message
- * is delivered unwrapped and renders exactly as a user turn (unwrapped = the
- * human — this parser simply never matches it).
- *
- * Spoof-resistance mirrors the server invariant: only the server writes
- * frames, so a fake `[podium message …]` INSIDE a body sits inside the real
- * frame — we anchor on the FIRST head line and the LAST matching end line, so
- * quoted frames stay quoted inside the rendered body.
- */
-
 import { type MailPointerSender, parseMailPointer } from '@podium/commands/mail-pointer-nudge'
 import { LEGACY_TURN_CLOSE_RULE, TURN_CLOSE_RULE } from '@podium/commands/mail-turn-close-rule'
 
 export interface ParsedEnvelope {
   /** The message id (`msg_…`) — links the transcript block to the ledger. */
   id: string
-  /** Sender label as the server rendered it (`issue:POD-13`, legacy
-   *  `issue:#212`, `session:s1`, `superagent`, `system`, …). */
+
   from: string
   to: string
   /** The body between the frames, with trailing server boilerplate (rule

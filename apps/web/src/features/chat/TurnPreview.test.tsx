@@ -235,7 +235,6 @@ function renderFeed(items: TranscriptItem[], turnPreview: TurnPreview | null): v
         onScroll={() => {}}
         onPointerUp={() => {}}
         compact={false}
-        superagent={false}
         phase="ready"
         rows={rows}
         blocks={blocks}

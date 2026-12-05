@@ -1,66 +1,14 @@
-/**
- * THE CHAT SLICE (POD-405, completing POD-330's per-feature split).
- *
- * Every view-model question the chat surface used to answer inside ChatView with
- * a `useMemo` or a `useEffect` is answered here instead, as a pure function over
- * data. The component that remains renders; it does not derive.
- *
- * ---------------------------------------------------------------------------
- * WHY THIS SLICE IS NOT A `SliceDefinition`
- * ---------------------------------------------------------------------------
- *
- * `slices/publish.ts` memoizes on SNAPSHOT IDENTITY, which is exactly right for a
- * derivation whose whole input is the replica snapshot. The chat surface's
- * dominant input is not: a transcript window is READ over tRPC and tailed over a
- * per-session subscription, and it is held by whoever mounted the view. So this
- * module takes the same shape `slices/workflows.ts` took for the same reason —
- * pure functions over their inputs, published through a source hook per platform
- * rather than through the entity publisher. The derivations survive either
- * answer; only what feeds them would change if transcripts became replicated.
- *
- * Platform-neutral: no React, no DOM, no storage. The web binds it in
- * `apps/web/src/features/chat/use-chat-surface.ts`; mobile can bind the same
- * functions unchanged.
- *
- * ---------------------------------------------------------------------------
- * WHAT MULTI-USER ADDS HERE (docs/multi-user-readiness.md)
- * ---------------------------------------------------------------------------
- *
- * 1. §3.1.6 S1/S2 — SUPERAGENT THREADS ARE PER-USER AND PRIVATE. The embedded
- *    headless chat may only address threads the signed-in principal holds. That
- *    is enforced at the ROUTE (see {@link chatSendRoute}), before a mutation is
- *    composed, and a foreign id is refused with the same answer as an id that
- *    never existed — §3.1.5's consistent-error rule, so the send path cannot
- *    become an existence oracle.
- *
- * 2. §3.1.3 A3 — ATTRIBUTION IS A PAIR, READ AND NEVER ASSERTED. Actor (which
- *    agent) and on-behalf-of (which human) are published apart, from
- *    server-stamped fields only; {@link transcriptAttribution} synthesises
- *    neither half and says so explicitly when a half is not carried yet.
- *
- * 3. §3.1 / POD-1077 — THE TRANSCRIPT RENDERS A PARTIAL WORLD. The session
- *    behind an open chat can be EVICTED without being deleted, and
- *    {@link chatSessionReference} keeps the four causes apart so the view can
- *    neither spin forever on an invisible referent nor announce a deletion that
- *    did not happen.
- *
- * 4. §3.3 / §4 — THE COMPOSER DRAFT IS PERSONAL-CLASS SHARED-SURFACE STATE.
- *    Nothing here reads or writes it. See {@link CHAT_DRAFT_CLASSIFICATION} for
- *    the classification and the reason this slice deliberately has no draft
- *    field at all.
- */
 import {
   agentErrorRecoveryInstruction,
   formatAgentError,
   type SessionId,
   splitMessageContext,
-  type ThreadId,
   type TranscriptItem,
 } from '@podium/model'
 import { sessionById } from '../../session-index'
 import type { SessionView } from '../../session-values'
 import { isCodexAsyncQuestion, isInterviewQuestion, isPendingAskQuestion } from '../ask-question'
-import { type ChatBlock, type ChatRow, MACHINE_CONTEXT_RE, transcriptActivityFacts } from '../chat'
+import { type ChatBlock, type ChatRow, transcriptActivityFacts } from '../chat'
 import { type ReferentExit, type ReferentState, resolveReferent } from '../session-ownership'
 import {
   type ChatActivity,
@@ -322,7 +270,6 @@ export function isOperatorPrompt(item: TranscriptItem, opts: OperatorPromptOptio
     const operatorText = opts.operatorTextOf?.(split.body)
     return operatorText === undefined || operatorText !== ''
   }
-  if (opts.collapseMachineContext && MACHINE_CONTEXT_RE.test(item.text)) return false
   const operatorText = opts.operatorTextOf?.(item.text)
   return operatorText === undefined || operatorText !== ''
 }
@@ -610,21 +557,6 @@ export function composerState(input: {
   }
 }
 
-/** The superagent thread an embedded (headless) chat fronts. */
-
-
-/**
- * Where a composed send goes — decided ONCE, as data, before any mutation is
- * composed.
- *
- * `refused` is the multi-user arm and it is the reason this is a route rather
- * than an `if` inside the send handler. Per doc §3.1.6 S2 superagent threads are
- * per-user and private; per §3.1.5 acting on one you cannot see must fail
- * IDENTICALLY to acting on an id that never existed. Both cases produce the same
- * `refused` with the same reason string, so the client cannot be used to ask
- * "does this thread exist?". The Authority re-decides at apply either way — this
- * is UX gating, not authorization.
- */
 export type ChatSendRoute =
   | { readonly kind: 'session'; readonly sessionId: SessionId }
   | { readonly kind: 'resume'; readonly sessionId: SessionId }
@@ -632,7 +564,6 @@ export type ChatSendRoute =
 
 /** The one refusal string every unreachable-thread path uses. A second wording
  *  anywhere would re-open the oracle this exists to close. */
-
 
 export function chatSendRoute(input: {
   sessionId: SessionId
@@ -653,9 +584,6 @@ export function chatSendRoute(input: {
 // The offer bar and the working indicator.
 // ---------------------------------------------------------------------------
 
-/** The live offer for this session, unless a button click just consumed it
- *  (optimistic hide until the server's cleared meta arrives). Headless superagent
- *  threads never show one. */
 export function visibleOffer(input: {
   session: Pick<SessionView, 'offer'> | undefined
   headless: boolean

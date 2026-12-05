@@ -1,6 +1,7 @@
 // Frozen legacy owner for the before/after fixture proof; never imported by product code.
-import { useEffect, useRef, useState } from 'react'
+
 import { useRequestClient } from '@podium/client-core/react'
+import { useEffect, useRef, useState } from 'react'
 import type { Trpc } from '@/app/trpc'
 
 /**
@@ -10,11 +11,6 @@ import type { Trpc } from '@/app/trpc'
  */
 export type ConversationHit = Awaited<ReturnType<Trpc['conversations']['search']['query']>>[number]
 
-/**
- * Debounced, race-guarded conversation search shared by the search modal, the
- * new-panel resume picker, and the superagent @-menu. The seq ref drops a slow
- * response for a stale query so it can't overwrite the current results.
- */
 export function useConversationSearch(opts: {
   query: string
   projectPath?: string

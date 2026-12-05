@@ -6,7 +6,6 @@ import {
   composerState,
   isOperatorPromptRow,
   pendingAskFromState,
-  
   transcriptActivityFacts,
   transcriptAttributionTable,
   transcriptPhase,
@@ -34,7 +33,7 @@ export class ChatViewModel {
     return this.conversation.runtime.ui.getDevicePref(STICKY_PROMPTS_KEY) !== 'false'
   }
   @observable accessor ctxSeq: number | null = null
-  
+
   readonly reply: MailReply
   private release: (() => void) | undefined
   private releaseReveal: (() => void) | undefined
@@ -140,7 +139,7 @@ export class ChatViewModel {
   @lazy get interruptError() {
     return this.conversation.sends.interruptError
   }
-  
+
   @lazy get reference() {
     const row = omitGone(this.conversation.pool.row('sessionExit', this.conversation.sessionId))
     const exit = row && typeof row !== 'symbol' ? row.kind : undefined
@@ -156,16 +155,9 @@ export class ChatViewModel {
   @lazy get headless(): boolean {
     return this.session?.headless === true
   }
-  /**
-   * This chat is a Concertmaster's curated conversation (POD-7211): the feed
-   * shows what its agent sent, its person's messages and its asks, and never
-   * the transcript. The session's mark with the feature on, and never a
-   * superagent thread.
-   */
+
   @lazy get curated(): boolean {
-    return (
-      isConcertmasterSession(this.conversation.pool, this.session)
-    )
+    return isConcertmasterSession(this.conversation.pool, this.session)
   }
   @lazy get stickyEnabled(): boolean {
     return this.stickyPrompts && !this.compact
@@ -272,10 +264,7 @@ export class ChatViewModel {
       ? machine.name || this.session?.machineName || id || null
       : null
   }
-  
-  
-  
-  
+
   /**
    * The pick is the thread's own choice (POD-6675): a queued edit of its
    * record, its one writer, so it holds for later turns and on my other
@@ -283,7 +272,7 @@ export class ChatViewModel {
    * it even when the edit has not landed yet. A thread with no record yet (a
    * concierge intake before its first send) has nothing to edit.
    */
-  
+
   @actionBound captureContext(): void {
     if (!this.compact) return
     const id = this.conversation.runtime.ui.getUserFocus().issueId

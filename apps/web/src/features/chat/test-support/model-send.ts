@@ -1,7 +1,7 @@
 import { Conversation, ConversationCache, DraftStore } from '@podium/client-core/conversation'
 import { randomUUID } from '@podium/client-core/id'
 import type { UiStore } from '@podium/client-core/ui'
-import type { ChatBlock, ComposerState, SuperThreadRef } from '@podium/client-core/values'
+import type { ChatBlock, ComposerState } from '@podium/client-core/values'
 import { OPTIMISTIC_SEND_CEILING_MS } from '@podium/client-core/values'
 import { asMutationId, type SessionId, type SessionOffer } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
@@ -27,14 +27,10 @@ export interface ModelSendOptions {
   /** The chat shell reads drafts in its composer leaf instead of this subscription. */
   observeDraft?: boolean
   getUserFocus: UiStore['getUserFocus']
-  attachedSessionId: UiStore['attachedSessionId']
-  clearAttachedSession: UiStore['clearAttachedSession']
   getIssueSeq: (issueId: string) => number | null
   headless: boolean
-  superThread: SuperThreadRef | undefined
   compact: boolean
   composer: Pick<ComposerState, 'sendable' | 'canResume' | 'refusalReason'>
-  ownThreadIds: ReadonlySet<string> | undefined
   blocks: readonly ChatBlock[]
   session:
     | {
@@ -48,7 +44,6 @@ export interface ModelSendOptions {
         offer?: SessionOffer | null | undefined
       }
     | undefined
-  headlessTurn: { sendTurn: (...args: never[]) => Promise<boolean>; interrupt: () => Promise<void> }
   canInterrupt: boolean
   latestOperatorPrompt: string | null
   pinToBottom: () => void

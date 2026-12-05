@@ -11,7 +11,6 @@ export interface ShellRows {
     | 'paneA'
     | 'selectedIssueId'
     | 'selectedWorktree'
-    | 'superOpen'
     | 'paletteOpen'
     | 'autoContinuePromptSessionId'
   >
@@ -38,7 +37,6 @@ export const SHELL_SCHEMA = {
       'paneA',
       'selectedIssueId',
       'selectedWorktree',
-      'superOpen',
       'paletteOpen',
       'autoContinuePromptSessionId',
     ],

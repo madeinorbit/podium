@@ -201,7 +201,7 @@ describe('Minimap', () => {
 
   // MAIL IS NOT A PROMPT.
   //
-  // Delivered messages — agent mail, superagent traffic, machine context seeds —
+
   // reach the harness as `role: 'user'` turns, and the map painted every one of
   // them in the full-width issue hue reserved for something the human typed. On a
   // session with any traffic at all that is most of the "You" bands on the column,

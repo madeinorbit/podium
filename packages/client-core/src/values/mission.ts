@@ -1341,13 +1341,16 @@ function computeMissionRollup(
   }
   const leafIds = leafTasks(rootId, {
     task: (id) => byId.get(id),
-    children: (id) => (children.get(id) ?? []).filter((issue) => issue.stage !== 'proposed').map((issue) => issue.id),
+    children: (id) =>
+      (children.get(id) ?? [])
+        .filter((issue) => issue.stage !== 'proposed')
+        .map((issue) => issue.id),
   })
   const fromChildren = leafIds.some((id) => id !== rootId)
   const index = sessionIndex ?? missionSessionIndex(sessions)
-  const units = leafIds.map((id) => byId.get(id)!).filter((issue) =>
-    !isVacatedOrigin(issue, index.byIssue.get(issue.id) ?? NO_SESSIONS, byId),
-  )
+  const units = leafIds
+    .map((id) => byId.get(id)!)
+    .filter((issue) => !isVacatedOrigin(issue, index.byIssue.get(issue.id) ?? NO_SESSIONS, byId))
   const counts = tallyMissionBuckets(units, (issue) => {
     const own = index.byIssue.get(issue.id) ?? NO_SESSIONS
     const members = issue.memberSessionIds?.length
@@ -2413,14 +2416,6 @@ export function issueNote(
     : null
 }
 
-/**
- * How many tasks across the WHOLE portfolio are asking something of the
- * operator — the number on the Superagent rail badge.
- *
- * Deliberately not mission-scoped: the badge's promise ("N tasks across your
- * portfolio need a decision") is about the work you cannot see from here. Same
- * predicate as every deck count, so the two can never disagree.
- */
 export function portfolioActionableCount(
   issues: readonly IssueNavigationModel[],
   sessions: readonly SessionView[],

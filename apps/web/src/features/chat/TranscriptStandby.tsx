@@ -1,9 +1,8 @@
+import { modelLabel } from '@podium/client-core/agent-models'
 import type { SessionView } from '@podium/client-core/session-values'
 import { panelLabel } from '@podium/client-core/values'
 import { machinePathSegments, machinePathSeparator } from '@podium/model'
-
 import type { JSX } from 'react'
-import { modelLabel } from '@podium/client-core/agent-models'
 import { agentIconFor } from '@/lib/agent-tone'
 
 /**
@@ -57,21 +56,9 @@ interface StandbyCopy {
   asking: boolean
 }
 
-/**
- * What "empty" means for THIS session. Keyed on the facts that change the
- * answer — whether this is the orchestrator's own thread, whether the harness
- * writes a transcript at all, and whether the process is still running.
- *
- * `superagent` is checked FIRST and it is the only arm that carries a note on an
- * actionable state, which the rule above otherwise forbids. It earns the
- * exception because the note is not "where did the output go" — it is the one
- * thing about this box a person cannot discover by looking at it: that the chat
- * spans every task, and that `@` reaches repos, worktrees, tasks and past
- * conversations. That sentence used to live in a bespoke empty state inside
- * `SuperagentView`; POD-782 deleted that screen and the sentence moved here,
- * because this is where the product already says what an empty chat is.
- */
-export function standbyCopy(session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined): StandbyCopy {
+export function standbyCopy(
+  session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined,
+): StandbyCopy {
   if (session?.agentKind === 'shell')
     return {
       title: 'A shell keeps no transcript',
@@ -89,7 +76,10 @@ export function standbyCopy(session: Pick<SessionView, 'agentKind' | 'status' | 
 }
 
 /** Who is answering, and from where. Omitted rather than shown empty. */
-function coordinates(session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined, cwd: string): readonly string[] {
+function coordinates(
+  session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined,
+  cwd: string,
+): readonly string[] {
   const out: string[] = []
   if (session) {
     // A shell has no model — whatever a spawn-time selection left on the row is

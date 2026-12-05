@@ -1,7 +1,8 @@
-import { asMutationId, asSessionId, layoutRowId } from '@podium/model'
+import { asMutationId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { OutboxEntry } from '../outbox'
-import { harness, sessionId, ME } from './commands.test.fixture'
+import { harness, sessionId } from './commands.test.fixture'
+
 describe('engine action ownership boundary', () => {
   it('answers a question as a session.answer record created at once, never queued (POD-6415)', async () => {
     const h = harness()
@@ -39,60 +40,6 @@ describe('engine action ownership boundary', () => {
       /answer the question/,
     )
     expect(h.queued).toEqual([])
-  })
-})
-
-describe('ask superagent (BTW) attaches a session to the next turn (POD-1069)', () => {
-  it('opens the dock and attaches the session, WITHOUT moving the rendered thread', async () => {
-    // THE REGRESSION THIS PINS. The action used to point `superThreadId` at
-    // `btw_<sessionId>`. Nothing has rendered a non-global thread since
-    // POD-782, so the pane bound a thread with no headless session and went
-    // blank — no composer, no way back, and no reset short of a reload, from
-    // all three entry points. The dock must stay on the one chat.
-    const h = harness()
-
-    await h.actions.startBtw(asSessionId('sess-btw'))
-
-    expect(h.state().superThreadId).toBe('global')
-    expect(h.state().attachedSessionId).toBe('sess-btw')
-    expect(h.state().superOpen).toBe(true)
-    // Opening the dock is not the same as SHOWING the superagent — it also
-    // holds Files, Git and Issue. Staging an attachment behind one of those is
-    // the same "nothing happened" one surface further in.
-    expect(h.state().dockTab).toBe('superagent')
-  })
-
-  it('keeps the attachment local while opening the synced dock', async () => {
-    // The session rides the next `sendTurn` as `attachSessionId` and the server
-    // digests it into that turn's preamble, so an offline client can still line
-    // one up.
-    const h = harness()
-
-    await h.actions.startBtw(asSessionId('sess-btw'))
-
-    expect(h.queued).toEqual([
-      {
-        kind: 'recordEdit',
-        input: { kind: 'userLayout', id: layoutRowId(ME, 'superOpen'), patch: { value: '1' } },
-      },
-      {
-        kind: 'recordEdit',
-        input: {
-          kind: 'userLayout',
-          id: layoutRowId(ME, 'dockTab'),
-          patch: { value: 'superagent' },
-        },
-      },
-    ])
-  })
-
-  it("drops the attachment on clear, so the chip's × is not a lie", async () => {
-    const h = harness()
-    await h.actions.startBtw(asSessionId('sess-btw'))
-
-    h.actions.clearAttachedSession()
-
-    expect(h.state().attachedSessionId).toBeNull()
   })
 })
 
