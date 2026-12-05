@@ -244,6 +244,19 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, direct attach
     const ordinary = db
       .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'shipping') ORDER BY id")
       .all()
+    insert(db, 'changes', {
+      workspace_id: 'local',
+      seq: 5,
+      entity: 'userPreferences',
+      entity_id: user,
+      op: 'upsert',
+      event_time: 1,
+      payload: JSON.stringify({
+        userId: user,
+        'roles.superagent.credentialId': 'retired-credential',
+        'roles.background.model': 'kept-model',
+      }),
+    })
 
     const applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
     expect(applied.filter((name) => name.endsWith('_remove-superagent'))).toHaveLength(1)
@@ -287,7 +300,17 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, direct attach
       from_kind: 'agent',
       body: 'keep this message',
     })
-    expect(db.prepare('SELECT DISTINCT entity FROM changes').all()).toEqual([{ entity: 'repo' }])
+    expect(db.prepare('SELECT DISTINCT entity FROM changes ORDER BY entity').all()).toEqual([
+      { entity: 'repo' },
+      { entity: 'userPreferences' },
+    ])
+    const preferenceChange = db
+      .prepare("SELECT payload FROM changes WHERE entity = 'userPreferences'")
+      .get() as { payload: string }
+    expect(JSON.parse(preferenceChange.payload)).toEqual({
+      userId: user,
+      'roles.background.model': 'kept-model',
+    })
     expect(
       db
         .prepare(
@@ -317,9 +340,11 @@ it('ignores a deleted feature headless session in daemon inventory and refuses i
     await attachHostDaemon(reg, (frame) => {
       sent.push(frame)
     })
+    const hostMachine = store.hostMachine
+    if (!hostMachine) throw new Error('missing host machine')
     const request = sent.findLast((frame) => frame.type === 'machineSessionsHeldRequest')
     if (request?.type !== 'machineSessionsHeldRequest') throw new Error('missing held request')
-    await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+    await reg.gateway.routeDaemonFrame(hostMachine.id, {
       type: 'machineSessionsHeld',
       requestId: request.requestId,
       otherDurableLabels: [],
@@ -338,7 +363,7 @@ it('ignores a deleted feature headless session in daemon inventory and refuses i
       ],
     })
     await expect(
-      reportToServer(reg, store.hostMachine!.id, 'sessionAgentState', {
+      reportToServer(reg, hostMachine.id, 'sessionAgentState', {
         sessionId: RETIRED,
         state: { phase: 'working', since: AT, nativeSubagentCount: 0 },
       }),

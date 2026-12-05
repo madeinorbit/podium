@@ -85,7 +85,7 @@ UPDATE changes SET payload = json_set(payload, '$.fromKind', 'agent') WHERE enti
 --> statement-breakpoint
 UPDATE changes SET payload = json_set(payload, '$.answeredBy', 'agent') WHERE entity = 'pendingInteraction' AND json_valid(payload) AND json_extract(payload, '$.answeredBy') = 'superagent';
 --> statement-breakpoint
-UPDATE changes SET payload = json_remove(payload, '$.roles.superagent', '$."roles.superagent.harness"', '$."roles.superagent.model"', '$."roles.superagent.effort"', '$."roles.superagent.accountId"') WHERE entity IN ('userPreferences', 'instancePreferences') AND json_valid(payload);
+UPDATE changes SET payload = json_remove(payload, '$.roles.superagent', '$."roles.superagent.harness"', '$."roles.superagent.model"', '$."roles.superagent.effort"', '$."roles.superagent.accountId"', '$."roles.superagent.credentialId"', '$.superagentHarness', '$.superagentBackend', '$.superagentAgentKind') WHERE entity IN ('userPreferences', 'instancePreferences') AND json_valid(payload);
 --> statement-breakpoint
 UPDATE sync_feed SET epoch = 'epoch-' || lower(hex(randomblob(16)));
 --> statement-breakpoint
