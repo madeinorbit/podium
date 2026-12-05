@@ -143,7 +143,6 @@ import {
   openServerIdentity,
   type ServerIdentity,
 } from './identity/server-identity'
-import { IssueToolProvider } from './issue-mcp'
 import { registerLocateProofRoute } from './locate-proof-route'
 import { registerMcpRoute } from './mcp-route'
 import { memberLinks } from './member-links'
@@ -182,7 +181,6 @@ import {
   readNewestTargetPromotionMetadata,
   readPromotedTargetMetadata,
 } from './modules/server-transfer/target-status'
-import { SuperagentService } from './modules/superagent'
 import { DEVELOPMENT_SOURCE_ROOT, fleetHeadlessPlatforms } from './modules/updates/dev-bundle'
 import {
   isRemoteUpdateConsumer,
@@ -1266,10 +1264,6 @@ export async function startServer(
   const repos = new RepoRegistry(registry, store)
   // Automatic connect-scan orchestration RETIRED from the bus path [POD-925]:
   // Housekeeping schedules connect scans; deep scans stay interactive via API.
-  const superagent = await SuperagentService.create(registry.modules, repos, store)
-  // The registry owns disposal on failed listen and in test harnesses. Normal
-  // shutdown also settles its reaper before store.close starts scheduler drain.
-  registry.adoptSuperagent(superagent)
   // Messaging-app bridge: two-way Telegram chat with the
   // superagent, riding the notification bot config. configure() is a no-op
   // until a bot token + chat id are set; the local refresh re-arms it live.
@@ -2349,7 +2343,6 @@ export async function startServer(
   // One `podium` MCP surface composes the superagent's tools (first, so they win
   // name collisions) with the native issue-tracker tools.
   const mcpToken = randomUUID()
-  const issueTools = new IssueToolProvider()
   // Both specs AND calls dispatch through the superagent: its tool belt bridges the
   // issue tools, so the concierge confirmed-gate and thread provenance wrap issue_*
   // tools too — the exact same path the API tool loop takes (issue #67). Specs must
@@ -2362,24 +2355,17 @@ export async function startServer(
   registerMcpRoute(
     app,
     {
-      mcpToolSpecs: async (caller) =>
-        caller.threadId ? await superagent.mcpToolSpecs(caller.threadId) : [],
-      callMcpTool: async (name, args, caller) => {
-        if (!caller.threadId) {
-          throw new TRPCError({
-            code: 'FORBIDDEN',
-            message: 'no Podium tools are mounted for this session',
-          })
-        }
-        return await superagent.callMcpTool(name, args, caller.threadId)
+      mcpToolSpecs: async () => [],
+      callMcpTool: async () => {
+        throw new TRPCError({
+          code: 'FORBIDDEN',
+          message: 'no Podium tools are mounted for this session',
+        })
       },
     },
     mcpToken,
     {
       resolveSession: async (token) => await registry.modules.sessionToolTokens.sessionOf(token),
-      // LEGACY: part 3 of POD-7770's cut. The per-thread token each superagent turn's
-      // mcp-config carries (issue #67).
-      resolveThread: (token) => superagent.threadForMcpToken(token),
     },
   )
   app.use('/sync/*', cors())
@@ -2478,7 +2464,6 @@ export async function startServer(
             : opts.workspaceId
               ? { workspaceId: opts.workspaceId }
               : {}),
-          superagent,
           cloud,
           principal,
           capability: principal.capability,
@@ -2956,37 +2941,6 @@ export async function startServer(
     })
     // Startup stays off the listen path; ordered shutdown awaits this retained work.
     void syncWorkerStarting
-    // The in-process MCP issue surface is the trusted superagent orchestrator. It calls
-    // the issue command registry DIRECTLY (not the cookie-gated HTTP /trpc, which would
-    // 401 it) as the OPERATOR — router-equal authz, no router caller involved. This is
-    // also the seam for per-agent capabilities later: pass a constrained capability
-    // instead of OPERATOR.
-    issueTools.setClientResolver(async (threadId) => {
-      const ownerUserId = await superagent.threadOwner(threadId)
-      const account = ownerUserId ? await store.users.get(ownerUserId) : undefined
-      if (!ownerUserId || !account) {
-        throw new TRPCError({ code: 'FORBIDDEN', message: 'MCP thread owner is unavailable' })
-      }
-      return registry.issueCommands.asIssueTrpc(
-        userCommandPrincipal(store.workspaceId, ownerUserId, account.role).capability,
-      )
-    })
-    // Bridge the issue tools into the superagent's API tool loop (issue #64):
-    // concierge (and global) threads drive the tracker through the same
-    // in-process OPERATOR caller. Constraining this to an agent capability is
-    // future work (same seam as above). Must precede setMcpEndpoint so the
-    // allowed-tool name list below includes the bridged issue tools.
-    superagent.setIssueTools(issueTools)
-    // The harness agent runs on the same host (single-machine), so loopback
-    // reaches this MCP route. Now that the port is known, point it there. The
-    // route is the api's, so a process without it has no endpoint to name.
-    if (runs.api) {
-      await superagent.setMcpEndpoint(
-        selfCallUrl(`http://127.0.0.1:${server.port}/mcp`, capabilities.mode, loadedWorkspaceId),
-        mcpToken,
-        (await superagent.mcpToolSpecs()).map((s) => s.name),
-      )
-    }
     // Event-loop accounting and the server-side stall reporter (POD-600), both
     // gated on the resolved profile level. The warning goes out at ANY level:
     // it means the environment asked for something this build does not accept,
@@ -3557,7 +3511,6 @@ export async function startServer(
               // A timer pass keeps its original executor context: awaiting it
               // inside persistence cannot grant it shutdown admission. Stop and
               // join it BEFORE store.close marks the scheduler as draining.
-              await superagent.dispose()
               await identityFollowing?.stop()
               lakeConversionAbort.abort()
               tempSweepAbort.abort()

@@ -22,7 +22,6 @@ import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
-import { SuperagentService } from '../superagent'
 import { withSecret } from './vault'
 
 const OWNER = asUserId('user:no-secret-owner')
@@ -75,11 +74,7 @@ describe('acceptance 4: no secret leaves add or renew', () => {
       credentialProviderFetch: acceptingProviderFetch,
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const store = registry.sessionStore
     await memberFacts(store).create(
       {
@@ -94,7 +89,6 @@ describe('acceptance 4: no secret leaves add or renew', () => {
     const caller = appRouter.createCaller({
       registry,
       repos,
-      superagent,
       users: store.users,
       loginRequired: async () => true,
       capability: owner,

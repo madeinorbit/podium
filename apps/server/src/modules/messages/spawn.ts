@@ -57,8 +57,6 @@ function spawnedByRefForMessage(m: MessageRow): SpawnedByRef {
       return { kind: 'agent' }
     case 'operator':
       return { kind: 'user' }
-    case 'superagent':
-      return { kind: 'superagent' }
     case 'system':
       return { kind: 'system' }
   }

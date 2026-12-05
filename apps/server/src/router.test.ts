@@ -4,7 +4,6 @@ import { join } from 'node:path'
 import { asSessionId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -21,13 +20,12 @@ async function caller() {
   // The host reports `/p`: a draft issue is placed under a machine that reported its repo (2b803efb5).
   await attachHostDaemon(registry, () => {}, { repos: ['/p'] })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   return {
     registry,
     call: appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     }),
@@ -42,15 +40,10 @@ describe('appRouter', () => {
     })
     await attachHostDaemon(registry, () => {})
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const call = appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
@@ -74,15 +67,10 @@ describe('appRouter', () => {
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const call = appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })

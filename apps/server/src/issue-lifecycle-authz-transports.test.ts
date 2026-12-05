@@ -113,7 +113,7 @@ describe('lifecycle primitives across all four command transports (#413)', () =>
       const caller = appRouter.createCaller({
         registry,
         repos: {} as never,
-        superagent: {} as never,
+        
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,

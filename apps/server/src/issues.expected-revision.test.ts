@@ -29,7 +29,7 @@ function callerFor(registry: SessionRegistry) {
   return appRouter.createCaller({
     registry,
     repos: {} as never,
-    superagent: {} as never,
+    
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
       parentSessionOf: () => undefined,
@@ -353,7 +353,7 @@ describe('the conflict reaches a real client over HTTP (ADR 3 D13.3)', () => {
           ({
             registry,
             repos: {} as never,
-            superagent: {} as never,
+            
             capability: OPERATOR,
             principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
               parentSessionOf: () => undefined,

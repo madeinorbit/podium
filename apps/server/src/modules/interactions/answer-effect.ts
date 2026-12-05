@@ -134,10 +134,6 @@ export interface SessionAnswerEffectDeps {
   modules(): RegistryModules
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
-  /** A superagent thread, for the reach of the session bound to it. */
-  superagentThread(
-    id: ThreadId,
-  ): Promise<{ podiumSessionId?: SessionId | null; ownerUserId?: UserId | null } | undefined>
   deliverMenuText: DeliverMenuText
 }
 
@@ -159,41 +155,15 @@ const LOST_TRACK: EffectOutcome = {
 const issueCaller = (principal: CommandPrincipal): IssueCaller | undefined =>
   principal.kind === 'system' ? undefined : { capability: principal.capability, principal }
 
-/**
- * Whose reach an answer is gated on. A person's and an agent's own, except a
- * superagent: the session BOUND to a superagent thread acts with its owner's
- * reach (the tool belt reads sessions as the owner, `principalForTrustedUser`),
- * so its `answer_question` reaches what the owner may answer. A session the
- * superagent merely started carries the same `superagent:<thread>` tag but is
- * not the thread's binding, and keeps its own reach.
- */
-async function answerReach(
-  modules: RegistryModules,
-  deps: Pick<SessionAnswerEffectDeps, 'users' | 'superagentThread'>,
-  principal: CommandPrincipal,
-): Promise<CommandPrincipal> {
-  if (principal.kind !== 'agent') return principal
-  const ref = parseSpawnedBy(
-    (await modules.sessions.sessionById(principal.agentSessionId))?.spawnedBy,
-  )
-  if (ref?.kind !== 'superagent' || ref.threadId === undefined) return principal
-  const thread = await deps.superagentThread(ref.threadId)
-  if (thread?.podiumSessionId !== principal.agentSessionId) return principal
-  if (thread.ownerUserId !== principal.onBehalfOf) return principal
-  const owner = await deps.users.get(thread.ownerUserId)
-  if (!owner || owner.disabledAt) return principal
-  return userCommandPrincipal(principal.workspaceId, asUserId(owner.id), owner.role)
-}
-
 /** A session this principal may type at, by its full id (the plane's gate). */
 async function sessionAnswerTarget(
   modules: RegistryModules,
-  deps: Pick<SessionAnswerEffectDeps, 'users' | 'superagentThread'>,
+  deps: Pick<SessionAnswerEffectDeps, 'users'>,
   sessionId: string,
   writer: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
   if (writer.kind === 'system') return undefined
-  const principal = await answerReach(modules, deps, writer)
+  const principal = writer
   if (principal.kind === 'system') return undefined
   const plane = await sessionCommandCtx(modules, principal.capability, false, 'trpc')
   try {
@@ -207,7 +177,7 @@ async function sessionAnswerTarget(
 /** The record's target, decided for `principal`: the issue family for an issue, the plane otherwise. */
 async function answerTarget(
   modules: RegistryModules,
-  deps: Pick<SessionAnswerEffectDeps, 'users' | 'superagentThread'>,
+  deps: Pick<SessionAnswerEffectDeps, 'users'>,
   target: EffectTarget,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {

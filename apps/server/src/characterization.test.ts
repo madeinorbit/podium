@@ -265,7 +265,7 @@ describe('characterization: issue lifecycle equivalence across entry points (con
     appRouter.createCaller({
       registry: reg,
       repos: {} as never,
-      superagent: {} as never,
+      
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -695,7 +695,7 @@ describe('characterization: authz error codes + mailClaim/middleware parity (con
       const op = appRouter.createCaller({
         registry: reg,
         repos: {} as never,
-        superagent: {} as never,
+        
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -705,7 +705,7 @@ describe('characterization: authz error codes + mailClaim/middleware parity (con
         appRouter.createCaller({
           registry: reg,
           repos: {} as never,
-          superagent: {} as never,
+          
           capability,
           principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
             parentSessionOf: () => undefined,

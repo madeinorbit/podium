@@ -50,7 +50,6 @@ import { appRouter } from '../../router'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { renameMachine } from '../../test-support/machine-records'
 import { openTestStore } from '../../test-support/open-test-store'
-import { SuperagentService } from '../superagent'
 import { FLEET_TARGETS, type FleetAuthzDeps, fleetAuthzFailure, roleSatisfiesFloor } from './authz'
 import { MACHINE_SCAN_KIND } from './discovery-effects'
 
@@ -662,11 +661,7 @@ describe('the derived fleet router actually calls the gate', () => {
       diagnostics: [],
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     return {
       store,
       // Expose the service so tests can read database-backed effective ownership.
@@ -674,7 +669,6 @@ describe('the derived fleet router actually calls the gate', () => {
       call: appRouter.createCaller({
         registry,
         repos,
-        superagent,
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,

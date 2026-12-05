@@ -410,37 +410,6 @@ export class HeadlessService {
   }
 
   /**
-   * Why a superagent turn on this session may not run, or undefined when it
-   * may (POD-6740, decision POD-6739 (a)). A machine's own logins belong to the
-   * person who looks after it, so a member's superagent never runs on another
-   * person's login. The resolver decides, as for every launch
-   * (`credentialAccess`; credential management §9); only the words of the
-   * custodian refusal name the superagent role's fix. The superagent awaits
-   * this before dispatch, so a refusal ends the turn before anything is sent.
-   */
-  async superagentLoginRefusal(
-    sessionId: SessionId,
-    agent: AgentKind,
-  ): Promise<string | undefined> {
-    const session = this.deps.getSession(sessionId)
-    if (!session) return undefined
-    const access = await this.deps.credentialAccess({
-      agentKind: agent,
-      accountId: session.accountId ?? asAccountId(''),
-      ownerUserId: session.ownerUserId,
-      machineId: session.machineId,
-      sessionId,
-    })
-    if (access.ok) return undefined
-    if (access.refusal !== 'own-credential-required') return access.message
-    return (
-      "This is someone else's machine: its logins belong to the person who looks after it, " +
-      "and Podium never runs your superagent on another person's login. Connect your own " +
-      'account in Settings → Credentials and select it for the superagent role.'
-    )
-  }
-
-  /**
    * One turn of a headless harness session via the driver-contract WS relay.
    * Mid-turn progress (contract `partial` fragments) streams to `onEvent`
    * before the result resolves; the transcript history delivers the canonical

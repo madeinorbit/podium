@@ -21,7 +21,6 @@
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -62,7 +61,7 @@ async function fleet() {
     diagnostics: [],
   })
   const repos = new RepoRegistry(registry, store)
-  const superagent = await SuperagentService.create(registry.modules, repos, store)
+  
   return {
     registry,
     repos,
@@ -76,7 +75,6 @@ async function fleet() {
     call: appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,

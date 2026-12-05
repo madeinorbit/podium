@@ -123,7 +123,6 @@ export interface RecordReads {
     | 'interactions'
     | 'messages'
     | 'effects'
-    | 'superagent'
     | 'agentProfiles'
     | 'workflows'
     | 'checkouts'
@@ -717,7 +716,6 @@ export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   ROW_RECORDS.tabOrder.builder,
   userPreferences,
   sessionUserState,
-  ROW_RECORDS.superagentThread.builder,
   ROW_RECORDS.agentProfile.builder,
   workflow,
   ROW_RECORDS.workflowRevision.builder,

@@ -56,7 +56,6 @@ import { reactionScheduler } from './modules/reactions/schedule'
 import { serverReactions } from './modules/reactions/server-reactions'
 import { registerSessionInterruptSettler } from './modules/sessions/session-interrupt-settler'
 import { makeInstancePreferencesFeedCapture } from './modules/settings/instance-record'
-import { makeThreadFeedCapture } from './modules/superagent/thread-records'
 import { asSystemWrite, syncedWriteProvenance } from './plain-command-scope'
 import { composeReading, type LedgerCompositionOptions as ReadingOptions } from './read-composition'
 import type { SessionStore, StoreDatabase } from './store'
@@ -251,15 +250,6 @@ function installStoreWriteHooks(
   const messageFeed = new MessageFeedPublisher({ ledger: writes.system('feed.messages') })
   store.messages.setFeedCapture(messageFeed.capture)
   store.sessions.setMessageWindowWrite(messageFeed.writeSessions)
-  // ONE HOOK ON THE THREAD WRITE FUNNEL (POD-6675): every write to `superagent_threads`
-  // publishes the thread's record to its owner's devices inside its own transaction.
-  store.superagent.setThreadFeedCapture(
-    makeThreadFeedCapture(writes.system('feed.superagentThreads')),
-  )
-  store.users.setMemberCreated(
-    async (userId) =>
-      await asSystemWrite(async () => await store.superagent.seedMemberGlobalThread(userId)),
-  )
   // ONE HOOK ON THE NOTICE WRITE FUNNEL (POD-6881): every write to `notices` publishes the open
   // notice (or its removal) to its recipient's devices inside its own transaction.
   store.notices.setFeedCapture(makeNoticeFeedCapture(writes.system('feed.notices')))

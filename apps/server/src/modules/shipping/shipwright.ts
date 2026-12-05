@@ -28,7 +28,7 @@ import type { ShippingJobClassification, ShippingValidationProfile } from '@podi
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import { jsonSchema } from '../../llm-roles'
 import type { ModelCatalogSnapshot } from '../../model-catalog'
-import type { HeadlessService } from '../superagent/headless'
+import type { HeadlessService } from '../sessions/headless'
 import type { ShippingWriter } from './service'
 import { routeShipwright, shipwrightModelFamily } from './shipwright-router'
 

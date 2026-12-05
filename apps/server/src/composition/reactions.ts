@@ -314,31 +314,6 @@ export const REACTIONS = [
       'Route comes from the owner of the triggering session/subscriber; unknown or ambiguous chats fail closed.',
   },
   {
-    id: 'messaging.telegram-outbound',
-    description: 'Relay completed superagent turns to the owning user’s bound Telegram route.',
-    trigger: 'superagent.turnEnded',
-    durability: 'in-memory',
-    replay: {
-      mode: 'none',
-      reason: 'Completed turns are not replayed to external chat after restart.',
-    },
-    idempotency: {
-      key: 'owner user + thread id + completed turn id',
-      duplicatePolicy: 'deduplicate',
-    },
-    ordering: 'Per-user, per-conversation completion order.',
-    retry: 'Adapter-local bounded retry; final failure is owned by the messaging bridge.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['superagent.turnEnded'],
-      metrics: ['Telegram send failures'],
-    },
-    principal: delegated(),
-    scopeInvariant:
-      'Outbound route is resolved from the thread owner; inbound identity depends on POD-1080 and unknown chats fail closed.',
-  },
-  {
     id: 'messaging.ambient-typing',
     description: 'Maintain a transient refcounted typing lease while an owned session is working.',
     trigger: 'session.stateChanged',
@@ -358,24 +333,6 @@ export const REACTIONS = [
     },
     principal: delegated(),
     scopeInvariant: 'Lease key is per-conversation-per-user; no cross-user refcounting.',
-  },
-  {
-    id: 'messaging.topic-entry-recap',
-    description: 'Post a bounded recap when a user re-enters their bound issue topic.',
-    trigger: 'superagent.turnEnded',
-    durability: 'in-memory',
-    replay: { mode: 'none', reason: 'Topic-entry recaps are never replayed after restart.' },
-    idempotency: { key: 'owner user + chat binding + topic entry', duplicatePolicy: 'deduplicate' },
-    ordering: 'At-least-once in per-user topic-entry order.',
-    retry: 'Best-effort send; the bridge owns failures and suppresses duplicate re-entry spam.',
-    failureOwner: 'Telegram messaging bridge',
-    observability: {
-      registry: true,
-      events: ['superagent.turnEnded'],
-      metrics: ['Telegram recap failures'],
-    },
-    principal: delegated(),
-    scopeInvariant: 'Transcript source and destination must have the same owner user.',
   },
   {
     id: 'automations.scheduled-runs',

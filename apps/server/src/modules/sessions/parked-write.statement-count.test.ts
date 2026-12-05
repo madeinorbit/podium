@@ -46,7 +46,6 @@ import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
-import { SuperagentService } from '../superagent'
 
 interface Fixture {
   store: SessionStore
@@ -126,11 +125,10 @@ async function fixture(size: number): Promise<Fixture> {
   await attachHostDaemon(reg, () => {})
   await quietBackgroundWork(reg)
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+  
   const call = appRouter.createCaller({
     registry: reg,
     repos,
-    superagent,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })

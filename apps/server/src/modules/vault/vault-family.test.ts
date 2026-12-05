@@ -18,7 +18,6 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { sealCredentialSecret, withSecret } from '../credentials/vault'
-import { SuperagentService } from '../superagent'
 
 const MEMBER = asUserId('user:vault-family-member')
 const MEMBER_CAPABILITY: Capability = {
@@ -41,7 +40,7 @@ const AGENT_FOR_ADMIN: Capability = {
 async function harness(capability: Capability) {
   const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const users = registry.sessionStore.users
   await memberFacts(registry.sessionStore).create(
     {
@@ -56,7 +55,6 @@ async function harness(capability: Capability) {
   const caller = appRouter.createCaller({
     registry,
     repos,
-    superagent,
     users,
     loginRequired: async () => true,
     capability,

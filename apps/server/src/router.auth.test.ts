@@ -5,7 +5,6 @@ import type { Capability } from '@podium/model'
 import { asUserId, firstAdminMemberId } from '@podium/model'
 import { loadConfig } from '@podium/runtime/config'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -34,7 +33,7 @@ async function harness(
   })
   await attachHostDaemon(registry, () => {})
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const users = registry.sessionStore.users
   const loginRequired = (): Promise<boolean> => identity.workspace.signInRequired()
   const memberId = member
@@ -56,7 +55,6 @@ async function harness(
   const context = {
     registry,
     repos,
-    superagent,
     users,
     loginRequired,
     hostLocalRequest,

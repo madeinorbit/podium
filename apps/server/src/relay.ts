@@ -315,7 +315,6 @@ import {
   SettingsService,
   type TelegramSetupClient,
 } from './modules/settings/service'
-import { SuperagentDefaultSeeder } from './modules/settings/superagent-default'
 import { DockShellService, resolveSampledShellOwners } from './modules/shells/service'
 import {
   CompatibilityShippingPolicyResolver,
@@ -327,9 +326,8 @@ import {
   ShipwrightService,
   shipwrightApplyPatchThroughRelay,
 } from './modules/shipping/shipwright'
-import { deliverAnswerToSession } from './modules/superagent/answer-delivery'
-import type { HeadlessService } from './modules/superagent/headless'
-import type { SuperagentService } from './modules/superagent/service'
+import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
+import type { HeadlessService } from './modules/sessions/headless'
 import { SyncWriteEntry } from './modules/sync-write/entry'
 import { registerFamilyCommands } from './modules/sync-write/family-commands'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
@@ -567,12 +565,6 @@ export interface RegistryModules {
   /** The workspace these modules serve: their store's. A principal made from
    *  them names it (POD-7483). */
   readonly workspaceId: WorkspaceId
-  /** The superagent's own session writes (`superagent.tools`, POD-6601). */
-  superagentToolsWriter: Pick<LedgerWriter, 'commit'>
-  /** The superagent's turn runner, after a send commits (`superagent.turns`, POD-6606). */
-  superagentTurnsWriter: Pick<LedgerWriter, 'commit'>
-  /** The messaging bridge's superagent sends, with no command (`superagent.bridge`, POD-6606). */
-  superagentBridgeWriter: Pick<LedgerWriter, 'commit'>
   bus: EventBus
   funnel: WriteFunnel
   sessions: SessionLifecycle
@@ -656,13 +648,6 @@ export interface RegistryModules {
   /** Software update as an effect record, and the ports it runs with (POD-6358). */
   updateEffects?: UpdateEffects
   headless: HeadlessService
-  /**
-   * The superagent, LATE-BOUND (POD-6419): it is built after this registry
-   * (`server.ts`) over these modules, and {@link SuperagentService.create} sets
-   * it. Its writes on the sync write entry point read it per call; absent until
-   * then.
-   */
-  superagent?: SuperagentService
   /** Existing Telegram bridge, used only by the temporary machine-link dispatch job. */
   messaging?: import('./modules/messaging/service').MessagingService
   notify: NotifyService
@@ -884,8 +869,6 @@ export class SessionRegistry {
   /** Curated issue-event window, resolved during async registry hydration. */
   /** Open interaction set, resolved during async registry hydration. */
   /** People's chat messages on the feed, resolved during async registry hydration. */
-  /** Boot and inventory-triggered personal backend seeding. */
-  private readonly superagentDefaults: SuperagentDefaultSeeder
   /** Stops the delivery eligibility's local refresh (POD-7843). */
   private offEligibilityRefresh: (() => void) | undefined
   /** Stops the parking facts' local refresh after saved routing changes. */
@@ -913,9 +896,6 @@ export class SessionRegistry {
   private readonly store: SessionStore
   private readonly now: () => number
   private localDaemonPortableState: LocalPortableStateControl | undefined
-  /** The superagent service, once assembly has built it — see
-   *  {@link adoptSuperagent}. */
-  private adoptedSuperagent: SuperagentService | undefined
   private unsubscribeAccessChanges: (() => void) | undefined
   /** Disposer for the runtime's config-write seam bridged onto the bus (POD-3840). */
   private readonly configChangedBridge: () => void
@@ -963,10 +943,6 @@ export class SessionRegistry {
     // rewrite with sync_kind generations. Only the session passes still rebuild
     // log records; their source-write replacement belongs to POD-6789.
     await this.modules.machines.storeRecordChannel()
-    await this.superagentDefaults.seed()
-    // Only interrupted preparations need recovery; this uses the running
-    // index and captures changed thread rows in their own transaction.
-    await this.store.superagent.syncTurnRunningWithPendingTurns()
     // Historical evidence and copied approvals are repaired by the
     // sync-without-boot-reconcile migration, which bumps their kind generations.
     bootStage('feeds memory automations', stageStarted)
@@ -1165,7 +1141,6 @@ export class SessionRegistry {
      * at the service's call sites awaiting nothing.
      */
     let targetChanged: ((channel: UpdateChannel) => Promise<void>) | undefined
-    let seedSuperagentDefaults: (() => Promise<void>) | undefined
     // The condition topic is composed below the machines service (POD-6644).
     let machineConditionChanged: ((machineId: MachineId) => void) | undefined
     // WHAT KIND OF CONNECTION EACH DAEMON IS ON (credential management §8).
@@ -1260,7 +1235,6 @@ export class SessionRegistry {
           (await this.store.users.queuedBeforeAuthorityChange(owner, queuedAtMs))
         )
       },
-      onInventoryRecorded: async () => await seedSuperagentDefaults?.(),
       // Managed-install notices (managed installs §8) go through this workspace's
       // inbox service (POD-6881); a notice is the server's own write.
       installNotices: {
@@ -1474,37 +1448,13 @@ export class SessionRegistry {
       ...(options.modelProbe ? { modelProbe: options.modelProbe } : {}),
       now: this.now,
     })
-    /**
-     * THE SUPERAGENT'S BACKEND, PICKED FOR SOMEONE WHO HAS NOT PICKED (POD-1313).
-     *
-     * Wired here because it is the first point where both halves exist: the
-     * machines that report what is installed, and the settings service that owns
-     * the per-user write. It reads `listMachines()` with NO `use` resolver — the
-     * single-operator reading this build already takes everywhere else — so the
-     * seed sees exactly the machines the spawn path would consider.
-     */
-    const superagentDefaults = new SuperagentDefaultSeeder({
-      // An install that has never created an account row still has a person: this
-      // build authenticates one shared password as firstAdminMemberId(), and that
-      // is the very install this seed exists for. Falling back to it here rather
-      // than inside the seeder keeps the "who is this for" question at the
-      // composition root, where POD-315 will replace it with real principals.
-      users: async () => {
-        const rows = (await this.store.users.list()).map((row) => asUserId(row.id))
-        return rows.length > 0 ? rows : [await firstAdminMemberId(this.store)]
-      },
-      settingsFor: async (userId) => await settings.getSettingsFor(userId),
-      machines: async () => await machines.listMachines(),
-      updatePreferences: async (userId, values) => {
-        await settings.updatePreferences(userId, values)
-      },
-    })
-    // An inventory report is the ONLY moment new availability becomes known, and
-    // a daemon that connects minutes after boot is the ordinary case. The hook
-    // is awaited by recordInventory before it announces the metadata change, so
-    // every observer sees the seeded state and rename-only changes never re-run it.
-    seedSuperagentDefaults = async () => await superagentDefaults.seed()
-    this.superagentDefaults = superagentDefaults
+    const compareMachineRecords = makeMachineRecordCompare(
+      this.store,
+      writes.system('machines.records'),
+      this.machineRecordsDeps().reach,
+    )
+    this.store.grants.machineRecordWrites.compare = async (write, writer) =>
+      await asSystemWrite(async () => await compareMachineRecords(write, writer))
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
     // THE write funnel (modules/funnel): authorize → repo write → change append →
     // broadcast. Bridges this process's ledger appends onto the bus. Saved data reaches a
@@ -3200,29 +3150,6 @@ export class SessionRegistry {
           })
         }
       },
-    })
-    this.bus.on('superagent.turnEnded', async (event) => {
-      if (event.ok || event.harnessErrorKind !== 'provider-auth' || !event.harness) return
-      const session = await sessionsSvc.sessionById(asSessionId(event.podiumSessionId))
-      // A superagent turn on a credential the provider rejected (§7).
-      if (session?.credentialId) {
-        await credentialHealth.noteFailure({
-          credentialId: session.credentialId,
-          failure: 'rejected',
-          reason: event.error ?? 'The provider rejected this credential.',
-          ...(event.ownerUserId ? { actorUserId: event.ownerUserId } : {}),
-          sessionId: session.sessionId,
-        })
-      }
-      if (!session?.machineId) return
-      nativeLogin.markRequired(session.machineId, event.harness)
-      await loginPropagation.trigger({
-        targetMachineId: session.machineId,
-        agentKind: event.harness,
-        force: true,
-        refresh: true,
-        ...(event.ownerUserId ? { principalUserId: event.ownerUserId } : {}),
-      })
     })
     // SWITCHING A SESSION TO ANOTHER CREDENTIAL (§9, epic Task 11). The
     // switch's own session writes run inside the `sessions.switchCredential`
@@ -5499,9 +5426,6 @@ export class SessionRegistry {
     })
     this.modules = {
       workspaceId: this.store.workspaceId,
-      superagentToolsWriter: this.writes.system('superagent.tools'),
-      superagentTurnsWriter: this.writes.system('superagent.turns'),
-      superagentBridgeWriter: this.writes.system('superagent.bridge'),
       effects: {
         executors: effectExecutors,
         runner: this.effectsRunner,
@@ -5654,7 +5578,6 @@ export class SessionRegistry {
     registerSessionAnswerEffect({
       modules: () => this.modules,
       users: this.store.users,
-      superagentThread: async (id) => await this.store.superagent.getSuperagentThread(id),
       deliverMenuText: async ({ sessionId, answer, principal }) => {
         const r = await deliverAnswerToSession(
           {
@@ -5664,7 +5587,7 @@ export class SessionRegistry {
             writer: this.writes.system('messages.server'),
             rpc: {
               readTranscript: async (input) =>
-                await rpc.readTranscript(input, { kind: 'system', id: 'superagent-answer' }),
+                await rpc.readTranscript(input, { kind: 'system', id: 'answer-delivery' }),
             },
           },
           { sessionId, answer, principal },
@@ -6216,27 +6139,6 @@ export class SessionRegistry {
     )
   }
 
-  /**
-   * ADOPT THE SUPERAGENT FOR SHUTDOWN (POD-2772).
-   *
-   * It cannot be a field: it is built from `this.modules`, so it exists only
-   * after this registry does. Left unadopted it was disposed by NOBODY — its
-   * turn reaper is a `setInterval` that outlived every close path and woke into
-   * a closed database, and each e2e file ended with two or three
-   * `RangeError: Cannot use a closed database` from `reapStaleTurns`. Vitest
-   * counts those as unhandled errors and fails the FILE, so a lane whose every
-   * assertion passed still reported red.
-   *
-   * Adoption rather than a `dispose()` call at each construction site, because
-   * there are three of them — the shutdown persist list, the port-in-use
-   * `failListen` path, and the oracle test harness — and all three already call
-   * `dispose()` here. One of them getting a new line and the others not is
-   * exactly the shape this bug already had.
-   */
-  adoptSuperagent(service: SuperagentService): void {
-    this.adoptedSuperagent = service
-  }
-
   async dispose(): Promise<void> {
     this.stopping = true
     await Promise.allSettled(this.backgroundTasks)
@@ -6249,9 +6151,6 @@ export class SessionRegistry {
     // handle closed and logged their own failure, so a clean stop was
     // indistinguishable from a broken one (POD-1390).
     this.modules.memory.dispose()
-    // Same hazard, same window: the superagent's turn reaper is a periodic
-    // write against the store this shutdown is about to close (POD-2772).
-    await this.adoptedSuperagent?.dispose()
     // Effect runs write their outcome to the store this shutdown closes.
     await this.effectsRunner.stop()
     await this.machineCommands.close()

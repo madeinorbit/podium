@@ -179,7 +179,6 @@ import { SettingsRepository } from './store/settings'
 import { SettingsAuditRepository } from './store/settings-audit'
 import { ShippingRepository } from './store/shipping'
 import { SignInCarryOverRepository } from './store/sign-in-carry-over'
-import { SuperagentRepository } from './store/superagent'
 import { TableWrites } from './store/table-writes'
 import { TelegramBindingsRepository } from './store/telegram-bindings'
 import { TelegramPollRepository } from './store/telegram-poll'
@@ -1311,7 +1310,6 @@ export class SessionStore {
   /** The workspace's change log, feed and kind generations: bound to this workspace. */
   readonly sync: SyncRepository
   readonly identityUpgrade: IdentityUpgradeRepository
-  readonly superagent: SuperagentRepository
   readonly settings: SettingsRepository
   /** Sidebar/tab layout rows keyed `(user_id, key)` (POD-1350) — the shell chrome
    *  that follows a person across devices. Device-local route/selection/geometry
@@ -1507,7 +1505,6 @@ export class SessionStore {
     this.identityUpgrade = new IdentityUpgradeRepository(this.queries, {
       legacyStorage: database.legacyIdentityStorage,
     })
-    this.superagent = new SuperagentRepository(this.queries)
     this.settings = new SettingsRepository(this.queries)
     // A SECOND WRITER'S COMMITS (POD-7704): what this workspace's repositories remember of
     // rows forgets it when another connection committed to the file. See
@@ -1560,9 +1557,6 @@ export class SessionStore {
     // commit's application, and the publish only queues the signal for the next tick.
     this.users.onAccessChange((change) =>
       database.wakeUps.publishMemberAccess(workspaceId, change.memberId),
-    )
-    this.users.setMemberCreated(
-      async (userId) => await this.superagent.seedMemberGlobalThread(userId),
     )
     this.users.setMemberRemoved(async (userId) => {
       await this.personMemory.deleteOwner(userId)
@@ -1760,7 +1754,6 @@ export class SessionStore {
    * their synced records with generation changes.
    */
   async seed(): Promise<void> {
-    await this.superagent.seedGlobalThread()
   }
 
   /** Run-once historical migration; no receipt until the host is enrolled. */

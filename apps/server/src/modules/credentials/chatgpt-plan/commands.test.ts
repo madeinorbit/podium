@@ -25,7 +25,6 @@ import { appRouter } from '../../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../../self-hosted-workspace'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { permissiveFixturePrincipal } from '../../../test-support/capabilities'
-import { SuperagentService } from '../../superagent'
 import { FAKE_ACCOUNT, FAKE_CLIENT_ID, fakeOpenAi } from './fake-openai'
 
 const OWNER = asUserId('user:chatgpt-cmd-owner')
@@ -66,7 +65,7 @@ async function harness() {
     credentialProviderFetch: openai.fetch,
   })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const store = registry.sessionStore
   for (const id of [OWNER, STRANGER]) {
     await memberFacts(store).create(
@@ -84,7 +83,6 @@ async function harness() {
     appRouter.createCaller({
       registry,
       repos,
-      superagent,
       users: store.users,
       loginRequired: async () => true,
       capability,

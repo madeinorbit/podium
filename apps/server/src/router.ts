@@ -74,7 +74,6 @@ import {
   GIT_QUERIES,
   QUOTA_QUERIES,
   SEARCH_QUERIES,
-  SUPERAGENT_QUERIES,
   USAGE_QUERIES,
 } from './modules/misc-queries'
 import { modelFamilyProcedures } from './modules/models/trpc'
@@ -86,7 +85,6 @@ import { SESSION_QUERIES, SNOOZE_QUERIES } from './modules/sessions/queries'
 import { settingsAuthzDeps, settingsCommandsPermitted } from './modules/settings/authz'
 import { settingsFamilyProcedures } from './modules/settings/trpc'
 import { shellFamilyProcedures } from './modules/shells/trpc'
-import { superagentFamilyProcedures } from './modules/superagent/trpc'
 import { syncWriteProcedures } from './modules/sync-write/trpc'
 import { updateProcedures } from './modules/updates/trpc'
 import { vaultFamilyProcedures } from './modules/vault/trpc'
@@ -229,7 +227,6 @@ const sessionFamily = sessionFamilyProcedures()
  *  `sync.submit` since POD-6419, for the shipped clients that still call them.
  *  Built once here for the same reason as `sessionFamily`: the spread stays
  *  readable at the router while the CONTRACT TABLE decides the membership. */
-const superagentFamily = superagentFamilyProcedures()
 
 /** The four settings writes, built from their contracts at module load
  *  (POD-420). The CONTRACT TABLE decides membership,
@@ -342,10 +339,6 @@ export const appRouter = t.router({
    * POD-1075's rule — persistence decides between two names for one thing —
    * retires the alias rather than the entry.
    */
-  superagent: t.router({
-    ...queryProcedures('superagent', SUPERAGENT_QUERIES),
-    ...superagentFamily,
-  }),
   conversations: t.router(conversationFamilyProcedures()),
   search: t.router(queryProcedures('search', SEARCH_QUERIES)),
   settings: t.router({

@@ -35,7 +35,6 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { deliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
-import { SuperagentService } from '../superagent'
 import { WAKE_COOLDOWN_MS } from './brakes'
 import { type MailHarness, mailHarness } from './characterization-support'
 import { DELIVERY_RECHECK_MS } from './delivery-job-schedule'
@@ -384,11 +383,10 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
     geometry: { cols: 80, rows: 24 },
   } as never)
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+  
   const call = appRouter.createCaller({
     registry: reg,
     repos,
-    superagent,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   })

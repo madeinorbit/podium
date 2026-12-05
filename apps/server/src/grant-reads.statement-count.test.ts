@@ -36,7 +36,6 @@
 import { asUserId, firstAdminMemberId, type IssueId, type SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -121,11 +120,10 @@ async function fixture(size: number): Promise<Fixture> {
     })
   }
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+  
   const call = appRouter.createCaller({
     registry: reg,
     repos,
-    superagent,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })

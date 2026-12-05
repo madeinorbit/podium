@@ -5,7 +5,6 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { userCommandPrincipal } from './command-principal'
 import { MEMORY_EXISTENCE_POLICY, MemoryVisibilityPolicy } from './modules/memory/visibility'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -618,17 +617,12 @@ describe('search.query tRPC', () => {
     registries.push(registry)
     await attachHostDaemon(registry, () => {})
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     return {
       registry,
       trpc: appRouter.createCaller({
         registry,
         repos,
-        superagent,
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,

@@ -135,10 +135,6 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "workflow records (a run and its steps) from a workflow write no command's writer reaches: the run a spawn starts, inside whichever operation spawned the session, a command's included (POD-6676)",
     kind: 'mirror',
   },
-  'feed.superagentThreads': {
-    what: "superagent threads, from every write to the superagent_threads table (a command's, the turn runner's, a reset's, the boot back-fill's)",
-    kind: 'mirror',
-  },
   'feed.notices': {
     what: "each person's notices, from every write to the notices table (an emit, a resolve, a read mark, the cap on read event notices; POD-6881)",
     kind: 'mirror',
@@ -169,18 +165,6 @@ export const SYSTEM_WRITE_ORIGINS = {
   },
   'sessions.lifecycle': {
     what: 'the server acting on a session after a commit: the lifecycle controller, starts, teardown, revival, and the launch, interrupt, configure and handoff executors',
-    kind: 'server',
-  },
-  'superagent.turns': {
-    what: "the superagent's turn runner, after the send that queued a turn commits: the headless session a turn's preparation (re)creates (the queue pump, a harness switch) and the resume ref a turn's result binds",
-    kind: 'server',
-  },
-  'superagent.bridge': {
-    what: "the messaging bridge's superagent sends (a Telegram chat message becomes a turn), which no client command carries: the headless session the send creates",
-    kind: 'server',
-  },
-  'superagent.tools': {
-    what: "the superagent's own session writes: its tool calls on its human's sessions (a name, a snooze, a work state, a kill, a message it sends), made from its own turn, and the kill a reset makes after it commits",
     kind: 'server',
   },
   'messages.daemon': {

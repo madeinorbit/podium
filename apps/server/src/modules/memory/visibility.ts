@@ -20,7 +20,6 @@ export const INDEXED_MEMORY_DOCUMENT_CLASSES = [
   'issue',
   'conversation',
   'transcript',
-  'superagent-thread',
   'setting',
 ] as const
 export type MemoryDocumentClass = (typeof INDEXED_MEMORY_DOCUMENT_CLASSES)[number]
@@ -47,7 +46,6 @@ const MEMORY_DOCUMENT_MATRIX_ROW = {
   issue: ROW.issueCore,
   conversation: ROW.conversationRegistry,
   transcript: ROW.segments,
-  'superagent-thread': ROW.superagentState,
   setting: ROW.preferencesInstance,
 } as const satisfies Record<MemoryDocumentClass, (typeof ROW)[keyof typeof ROW]>
 
@@ -69,7 +67,6 @@ export type MemoryDocumentRef =
   | { class: 'session'; id: string }
   | { class: 'issue'; id: string }
   | { class: 'conversation' | 'transcript'; machineId: MachineId; nativeId: string }
-  | { class: 'superagent-thread'; id: string; ownerUserId: UserId }
   | { class: 'setting'; id: string }
 
 type VisibilityRequest = {
@@ -192,8 +189,6 @@ export class MemoryVisibilityPolicy {
         return 'machineId' in ref && 'nativeId' in ref
           ? await this.mayReadNativeConversation(userId, ref.machineId, ref.nativeId)
           : false
-      case 'superagent-thread':
-        return 'ownerUserId' in ref && ref.ownerUserId === userId
       case 'setting':
         return true
       default:

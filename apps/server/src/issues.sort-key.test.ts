@@ -17,7 +17,7 @@ const ctx = (registry: SessionRegistry) =>
   appRouter.createCaller({
     registry,
     repos: {} as never,
-    superagent: {} as never,
+    
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
       parentSessionOf: () => undefined,

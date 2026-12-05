@@ -230,7 +230,7 @@ describe('sessions.answerAskUserQuestion is a session.answer record', () => {
     const call = appRouter.createCaller({
       registry: o.reg,
       repos: {} as never,
-      superagent: {} as never,
+      
       capability: principal.capability,
       principal,
     })

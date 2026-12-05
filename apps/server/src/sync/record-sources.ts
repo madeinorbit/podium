@@ -923,7 +923,6 @@ export const RECORD_SOURCES: RecordSources = {
         await reads.store.sessions.sessionUserStateIdsOf({ sessionIds: firstKeys(changes) }),
     ),
   ],
-  superagentThread: ROW_RECORDS.superagentThread.sources,
   agentProfile: ROW_RECORDS.agentProfile.sources,
   workflow: [
     byId(workflows, workflows.id),

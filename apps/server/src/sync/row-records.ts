@@ -19,7 +19,6 @@ import {
   parsePinRowId,
   parseReadPositionRowId,
   parseSubscriptionRowId,
-  parseSuperagentThreadRowId,
   parseTabOrderRowId,
   parseWorkflowBindingRowId,
   type RecordKind,
@@ -44,7 +43,6 @@ import {
 } from '../modules/issues/projection'
 import { noticeWireOf } from '../modules/notices/records'
 import { memoryFactWireOf } from '../modules/person-memory/records'
-import { superagentThreadWireOf } from '../modules/superagent/thread-records'
 import { checkoutWireOf } from '../store/checkout-record'
 import { bindingFor } from '../store/executor/binding'
 import type { RecordReads } from './record-builders'
@@ -68,7 +66,6 @@ const {
   notices,
   pins,
   subscriptions,
-  superagentThreads,
   tabOrder,
   userLayout,
   userReadPosition,
@@ -331,30 +328,6 @@ export const ROW_RECORDS = {
       all: ({ store }) => store.sessions.allTabOrdersForBootReconcile(),
     },
     identity,
-  ),
-  superagentThread: rowRecord(
-    'superagentThread',
-    {
-      table: superagentThreads,
-      key: { ownerUserId: superagentThreads.ownerUserId, threadId: superagentThreads.id },
-      reads: {
-        allBut: [
-          superagentThreads.watermarkItemId,
-          superagentThreads.watermarkTs,
-          superagentThreads.harnessSessionId,
-          superagentThreads.terminalSessionId,
-        ],
-      },
-      derived: [`{row}.${superagentThreads.harnessSessionId.name} IS NOT NULL`],
-    },
-    {
-      byIds: ({ store }, ids) =>
-        store.superagent.superagentThreadsByIds(
-          parsed(ids, parseSuperagentThreadRowId).map((key) => key.threadId),
-        ),
-      all: ({ store }) => store.superagent.allThreadsForBootReconcile(),
-    },
-    superagentThreadWireOf,
   ),
   agentProfile: rowRecord(
     'agentProfile',

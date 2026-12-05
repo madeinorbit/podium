@@ -31,7 +31,6 @@ import type { ControlSend } from '../gateway/daemon-ports'
 import { migratePg } from '../migrations/pg/index'
 import * as pgSchema from '../migrations/pg/schema'
 import { syncServerTables } from '../migrations/sync-server-tables'
-import { SuperagentService } from '../modules/superagent'
 import { SessionRegistry } from '../relay'
 import { RepoRegistry } from '../repo-registry'
 import { appRouter } from '../router'
@@ -167,11 +166,10 @@ async function sqliteCorpus(): Promise<SessionStore> {
     )
     // Mail through the client's own door, to a session and to an issue.
     const repos = new RepoRegistry(reg, reg.sessionStore)
-    const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+    
     const call = appRouter.createCaller({
       registry: reg,
       repos,
-      superagent,
       // The operator as `test-support/capabilities.ts` mints it, for this store's admin.
       capability: {
         workspaceId: SELF_HOSTED_WORKSPACE_ID,

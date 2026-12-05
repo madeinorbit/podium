@@ -62,7 +62,6 @@ import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
 import { runningSessionRuns } from '../../test-support/session-run'
 import type { PortableStateFence } from '../server-transfer/portable-fence'
-import { SuperagentService } from '../superagent'
 
 // ---------------------------------------------------------------------------
 // Tags
@@ -340,15 +339,13 @@ export async function makeOracle(
   // The same app's `/feed` socket: saved data reaches `client` there (POD-7769).
   relayFeed(reg).attach((msg) => client.push(msg))
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+  
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that
   // stop the turn reaper too (POD-2772).
-  reg.adoptSuperagent(superagent)
   const principal = await reg.modules.sessions.principalFor(OPERATOR)
   const call = appRouter.createCaller({
     registry: reg,
     repos,
-    superagent,
     capability: OPERATOR,
     principal,
   })

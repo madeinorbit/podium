@@ -23,7 +23,6 @@ import type { ClientPrincipal } from '../../gateway/client-principal'
 import { type Capability, mayReachPrivate } from '../../issue-authz'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import type { SessionStore } from '../../store'
-import { SUPERAGENT_AGENT_IDENTITY } from '../messages/types'
 import { type InboxPrincipalReference, inboxPrincipalFromCommand } from './inbox'
 import type { SessionRecords } from './records'
 import type { Session } from './session'
@@ -113,26 +112,6 @@ export class SessionAuthz {
       ) {
         return refused
       }
-      /**
-       * THE SUPERAGENT IS NOT A DELEGATED SESSION (POD-2838).
-       *
-       * It is an in-process server job with no transport row, and it sends mail
-       * under a LITERAL agent identity — `SUPERAGENT_AGENT_IDENTITY`, never a
-       * session id. Resolving it through `capabilityForSession` is a category
-       * error: there is no session, so the empty capability comes back and
-       * `resolvePrincipal` reads it as a HUMAN capability and throws.
-       *
-       * So it is admitted here, where the `kind: 'system'` principal above is
-       * already admitted, because that is the category it is in. THIS GRANTS
-       * NOTHING NEW: superagent-attributed mail to an idle session is typed
-       * synchronously through `sendText`/`typeText`, which consults no drain
-       * gate at all — this boundary was never what stood between a forged
-       * attribution and the PTY, and `messages.send`'s own acceptance of
-       * caller-supplied attribution is where that question belongs. What
-       * changes is only that the queued path stops CRASHING where the
-       * synchronous path delivers.
-       */
-      if (input.principal.principalRef === SUPERAGENT_AGENT_IDENTITY) return { ok: true }
       /**
        * AND THE BOUNDARY RETURNS A VERDICT, WHATEVER HAPPENS (POD-2838).
        *

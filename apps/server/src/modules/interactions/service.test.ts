@@ -23,7 +23,7 @@ import { openMigratedTestDatabase } from '../../test-support/migrated-database'
 import { openTestStore } from '../../test-support/open-test-store'
 import { stageASeam } from '../../test-support/stage-a-seam'
 import type { InboxPrincipalReference } from '../sessions/inbox'
-import type { AnswerDeliveryResult } from '../superagent/answer-delivery'
+import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
 import { InteractionService } from './service'
 
 /** A literal rather than the exported `SYSTEM_INBOX_PRINCIPAL`: importing that

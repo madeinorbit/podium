@@ -45,7 +45,6 @@ import { appRouter } from '../../router'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
-import { SuperagentService } from '../superagent'
 import { REDACTED_MESSAGE } from './audit'
 import { SECRET_SURFACE_ABSENT } from './authz'
 
@@ -75,7 +74,7 @@ async function harness(role: UserRole | undefined) {
   const storedRoleOf = users.roleOf.bind(users)
   users.roleOf = async (id: UserId) => (id === firstAdminMemberId() ? role : storedRoleOf(id))
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const capability = {
     ...OPERATOR,
     role: role === 'member' ? ('worker' as const) : ('admin' as const),
@@ -85,7 +84,6 @@ async function harness(role: UserRole | undefined) {
     call: appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
         parentSessionOf: () => undefined,
@@ -96,7 +94,6 @@ async function harness(role: UserRole | undefined) {
       return appRouter.createCaller({
         registry,
         repos,
-        superagent,
         capability: principal.capability,
         principal,
       })

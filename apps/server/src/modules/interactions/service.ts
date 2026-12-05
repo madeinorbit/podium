@@ -59,7 +59,7 @@ import { TRPCError } from '@trpc/server'
 import { afterCommit } from '../../store/executor/executor'
 import type { InteractionRow, InteractionsRepository } from '../../store/interactions'
 import type { InboxPrincipalReference } from '../sessions/inbox'
-import type { AnswerDeliveryResult } from '../superagent/answer-delivery'
+import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
 import { defaultAnswerFor, resolveAnswerText } from './answers'
 import { driverInteractionId, sessionScopedInteractionId } from './identity'
 import { materializeFailure } from './materialize'
@@ -1065,7 +1065,7 @@ export class InteractionService {
         input.principal.kind === 'user'
           ? 'human'
           : input.principal.kind === 'agent'
-            ? 'superagent'
+            ? 'agent'
             : 'policy',
     })
   }

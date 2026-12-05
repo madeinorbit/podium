@@ -32,7 +32,6 @@ import { foreignPrincipalRefusal } from './modules/front-door'
 import type { IssueCaller } from './modules/issues/command-ctx'
 import { IssueRevisionConflict } from './modules/issues/conflict'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
-import type { SuperagentService } from './modules/superagent'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ServerPlacement } from './modules/updates/service'
 import type { RegistryModules, SessionRegistry } from './relay'
@@ -63,7 +62,6 @@ export interface Context {
   boundWorkspace?: WorkspaceId
   /** The workspace selector a joining machine sends (pre-auth join URLs); absent on plain self-hosted. */
   workspaceId?: string
-  superagent: SuperagentService
   cloud?: CloudRuntimeProvider
   /** What this caller may do with issues. The authenticated principal below is
    *  mandatory so no production or test transport can silently become the

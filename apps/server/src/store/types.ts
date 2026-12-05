@@ -24,7 +24,7 @@ import type {
   RepoId,
   SessionId,
   SessionMeta,
-  SuperagentTurnFailureWire,
+  
   ThreadId,
   TranscriptItemRef,
   UpdateChannel,
@@ -593,7 +593,7 @@ export interface IssueMessageRow {
 
 // ---- unified agent messaging (#237) ----
 
-export type MessageFromKind = 'operator' | 'superagent' | 'agent' | 'system'
+export type MessageFromKind = 'operator' | 'agent' | 'system'
 export type MessageToKind = 'issue' | 'session' | 'operator'
 export type MessageKind = 'message' | 'ack' | 'notification' | 'question'
 export type MessageUrgency = 'fyi' | 'next-turn' | 'interrupt'
@@ -768,110 +768,18 @@ export interface ToolCallRow {
 }
 
 /** One message of a superagent thread (the 'global' orchestrator, or a 'btw_<id>' thread). */
-export interface SuperagentMessageRow {
-  id: number
-  ownerUserId: UserId
-  role: 'user' | 'assistant' | 'tool' | 'system'
-  content: string
-  toolCalls?: ToolCallRow[]
-  toolCallId?: string
-  toolName?: string
-  createdAt: string
-}
+
 
 /** A superagent conversation: the always-there 'global' thread, a per-session 'btw'
  *  thread, or a per-repo 'concierge' intake thread. */
-export interface SuperagentThreadRow {
-  id: string
-  ownerUserId: UserId
-  kind: 'global' | 'btw' | 'concierge'
-  originSessionId?: SessionId
-  /** The repo this thread fronts (concierge threads only). */
-  repoPath?: string
-  title?: string
-  /** High-water mark into the origin session's transcript (btw threads), or the
-   *  issue event-log id already digested (concierge threads, stringified). */
-  watermarkItemId?: string
-  watermarkTs?: string
-  /** Harness last run on the thread. Settings is the default; a prompt-box
-   *  pick from another connector switches this (and starts a fresh session). */
-  agentKind?: string
-  /** The Podium headless session rendering this thread (concierge unification). */
-  podiumSessionId?: SessionId
-  /** The harness's own session id — the resume value for every later turn. */
-  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
-  harnessSessionId?: string
-  /** PTY session holding the "open in terminal" one-writer lock; sendTurn
-   *  rejects while this session is live (lazily checked, lazily cleared). */
-  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
-  terminalSessionId?: string
-  /** The thread's own model / effort (POD-782). Undefined = follow the
-   *  `superagent` settings role; a value OVERRIDES it, including the role's
-   *  fall-through to the `coding` backend. Unlike `agentKind` these are not
-   *  frozen — the operator may change them between turns on one conversation. */
-  model?: string
-  effort?: string
-  createdAt: string
-  updatedAt: string
-  archived: boolean
-  /** A turn is running (POD-6675): set at turn start, cleared at its end. */
-  turnRunning: boolean
-  /** The last turn failed (POD-6675); cleared when the next turn starts. */
-  lastTurnFailure: SuperagentTurnFailureWire | null
-}
+
 
 /** One accepted-but-not-yet-finished superagent turn. The JSON payload mirrors
  * the restart-stable portion of a headlessTurnRequest. */
-export interface PendingSuperagentTurnRow {
-  turnId: string
-  ownerUserId: UserId
-  threadId: ThreadId
-  podiumSessionId: SessionId
-  payload: {
-    agent: string
-    model?: string
-    effort?: string
-    cwd: string
-    prompt: string
-    contextPrompt?: string
-    systemPrompt?: string
-    mcpConfig?: string
-    /** The turn's launch terms (POD-6858). A row an older server persisted
-     *  has none, and a `permissionMode: 'auto'` this type no longer names. */
-    posture?: SessionPosture
-    resumeValue?: string
-    sessionUuid?: string
-    timeoutMs?: number
-  }
-  firstTurn: boolean
-  createdAt: string
-}
+
 
 /** Raw user input persisted synchronously before context/session preparation. */
-export interface QueuedSuperagentInputRow {
-  inputId: string
-  ownerUserId: UserId
-  threadId: ThreadId
-  text: string
-  /** Prompt-box connector pick. Undefined = follow thread/settings at prepare. */
-  agentKind?: string
-  /** "Ask superagent (BTW)" (POD-1069): one session digested onto THIS turn.
-   *  Deliberately outside `focus` — see the contract's field note. */
-  attachSessionId?: SessionId
-  /** This turn's own model and effort (POD-6675), never the thread's. `auto`
-   *  follows the settings role; undefined runs the thread's choice. */
-  model?: string
-  effort?: string
-  focus?: {
-    view?: string
-    worktreePath?: string
-    issueId?: IssueId
-    focusedSessionId?: SessionId
-    visibleSessionIds?: SessionId[]
-    filePath?: string
-  }
-  createdAt: string
-}
+
 
 /** The `sessions` lifecycle columns (POD-6356), decoded. */
 export interface SessionLifecycleRow {

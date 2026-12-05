@@ -106,8 +106,8 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
 
   // ---- queues and live sets ----------------------------------------------------
-  superagent_queued_inputs: bounded('A queue: a row is deleted when its input is consumed.'),
-  superagent_pending_turns: bounded('A queue: a row is deleted when its turn starts.'),
+  
+  
   upstream_outbox: bounded(
     'Archived at POD-309: nothing enqueues any more; the parked rows are kept for the operator to read (ADR 5 D8).',
   ),
@@ -249,10 +249,8 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   transcript_costs: unbounded(
     'One cost row per transcript segment: the usage history people read back.',
   ),
-  superagent_threads: unbounded("The superagent's conversation threads, which people read back."),
-  superagent_messages: unbounded(
-    "The superagent's messages, which people read back; deleted with their thread.",
-  ),
+  
+  
   delivery_receipts: unbounded(
     'One receipt per delivered message, which the delivery ledger reads back; grows with messages.',
   ),

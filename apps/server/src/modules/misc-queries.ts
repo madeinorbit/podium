@@ -284,16 +284,6 @@ export const FEATURE_QUERIES = {
 // The reads of families whose WRITES another issue already derived
 // ---------------------------------------------------------------------------
 
-/** POD-383 derived the seven superagent writes; this read stayed hand-written
- *  because a read writes nothing. The thread list and the last failure are
- *  synced records now (`superagentThread`, POD-6675): their reads are gone. */
-export const SUPERAGENT_QUERIES = {
-  history: q(
-    z.object({ threadId: ThreadIdField.default(asThreadId('global')) }),
-    async (s, input) => await s.superagent.history(asUserId(s.caller.userId), input.threadId),
-  ),
-} as const
-
 /** POD-735 derived the four automation writes; these two reads stayed
  *  hand-written for the same reason. */
 export const AUTOMATION_QUERIES = {

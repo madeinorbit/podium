@@ -3,7 +3,6 @@ import { hashPassword } from '@podium/runtime/auth-store'
 import { TRPCError } from '@trpc/server'
 import { describe, expect, it } from 'vitest'
 import { PairingManager } from './hub/pairing'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -39,13 +38,12 @@ async function machineCaller() {
     agentExecution: true,
   })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   return {
     registry,
     call: appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -151,15 +149,10 @@ describe('machines.pairingCode as a member', () => {
       pairing: new PairingManager(),
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     return appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: MEMBER_CAPABILITY,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, MEMBER_CAPABILITY, {
         parentSessionOf: () => undefined,
@@ -217,15 +210,10 @@ describe('sessions.create with machineId', () => {
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachDaemonWithInventory(registry, 'm2', () => {}, inventory)
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const call = appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -255,15 +243,10 @@ describe('sessions.create with machineId', () => {
       agentExecution: true,
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const call = appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,

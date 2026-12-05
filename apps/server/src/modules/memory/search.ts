@@ -18,7 +18,6 @@ const RECENCY_WINDOW_MS = 30 * 86_400_000
 const SETTINGS = [
   ['appearance', 'Appearance'],
   ['sessions', 'New sessions'],
-  ['superagent', 'Superagent'],
   ['workllm', 'Background LLM'],
   ['keys', 'API keys'],
   ['hibernation', 'Hibernation'],
@@ -237,34 +236,6 @@ export class MemorySearchService {
         // into the wire hit, rather than re-validated.
         ...(row.machineId ? { machineId: asMachineId(row.machineId) } : {}),
       })
-    }
-
-    // Superagent threads are conversations too, but owner-filtered before message reads.
-    if (reader.kind !== 'system') {
-      const owner = reader.kind === 'user' ? reader.id : reader.onBehalfOf
-      for (const thread of await this.store.superagent.listSuperagentThreads(owner)) {
-        if (
-          !await visibility.mayRead(reader, {
-            class: 'superagent-thread',
-            id: thread.id,
-            ownerUserId: thread.ownerUserId,
-          })
-        )
-          continue
-        const messages = await this.store.superagent.loadSuperagentMessages(thread.id)
-        const matching = messages.find((message) => message.content.toLowerCase().includes(lower))
-        const titleHit = (thread.title ?? '').toLowerCase().includes(lower)
-        if (!titleHit && !matching) continue
-        out.push({
-          kind: 'conversation',
-          id: `superagent:${thread.id}`,
-          title: thread.title ?? 'Superagent',
-          snippet: matching ? excerpt(matching.content, text) : undefined,
-          score: score('conversation', titleHit ? 1 : 0.7, thread.updatedAt, now),
-          ts: thread.updatedAt,
-          nativeId: thread.id,
-        })
-      }
     }
 
     const transcriptRows = await this.store.conversations.transcriptIndex.searchCandidates(text)

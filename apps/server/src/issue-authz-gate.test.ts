@@ -38,7 +38,7 @@ async function caller(rawCapability: Capability, shared?: SessionRegistry) {
   return appRouter.createCaller({
     registry,
     repos: {} as never,
-    superagent: {} as never,
+    
     capability,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
       parentSessionOf: () => undefined,

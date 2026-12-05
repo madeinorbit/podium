@@ -39,7 +39,6 @@ import { ReposRepository } from '../store/repos'
 import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
 import { ShippingRepository } from '../store/shipping'
-import { SuperagentRepository } from '../store/superagent'
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
 import { UserReadPositionRepository } from '../store/user-read-position'
@@ -80,7 +79,6 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
       interactions: new InteractionsRepository(q),
       messages: new MessagesRepository(q),
       effects: new EffectsRepository(q),
-      superagent: new SuperagentRepository(q),
       agentProfiles: new AgentProfilesRepository(q),
       workflows: new WorkflowsRepository(q),
       checkouts: new CheckoutsRepository(q),

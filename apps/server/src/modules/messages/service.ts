@@ -101,7 +101,6 @@ import { MessageMailbox } from './mailbox'
 import { MailRefusal } from './refusal'
 import { deliveredByAJob, INLINE_BODY_MAX, MessageRenderer, principalOfRow } from './render'
 import type { MessageSender, MessageSendInput, MessageSendResult, SendDisposition } from './types'
-import { SUPERAGENT_AGENT_IDENTITY } from './types'
 import { commitMessages, type MessageWriter } from './writer'
 
 const log = createLogger('server:messages')
@@ -2888,9 +2887,8 @@ export class MessageDeliveryService {
   private relationship(
     from: MessageSender,
     target: SessionMeta | undefined,
-  ): 'operator' | 'superagent' | 'parent' | 'peer' | 'system' {
+  ): 'operator' | 'parent' | 'peer' | 'system' {
     if (from.kind === 'operator') return 'operator'
-    if (from.kind === 'superagent') return 'superagent'
     if (from.kind === 'system') return 'system'
     // Parent → child: the sender spawned the target (spawnedBy provenance —
     // 'session:<id>' for session spawns, 'issue:<id>' for issue-agent spawns).
@@ -2909,7 +2907,6 @@ export class MessageDeliveryService {
   ): { maxUrgency: MessageUrgency; maxLifecycle: MessageLifecycle } {
     switch (this.relationship(from, target)) {
       case 'operator':
-      case 'superagent':
       case 'parent':
         return { maxUrgency: 'interrupt', maxLifecycle: 'wake' }
       case 'peer':
@@ -3783,14 +3780,6 @@ export class MessageDeliveryService {
           delegationRef: null,
         }
       }
-      case 'superagent':
-        return {
-          attribution: {
-            actor: actorAgent(asAgentIdentityId(SUPERAGENT_AGENT_IDENTITY)),
-            onBehalfOf: await human(),
-          },
-          delegationRef: SUPERAGENT_AGENT_IDENTITY,
-        }
       case 'agent': {
         const actorId = from.sessionId ?? ('unbound-agent' as SessionId)
         return {
@@ -3815,9 +3804,7 @@ export class MessageDeliveryService {
     const legacySender: MessageSender =
       message.fromKind === 'operator'
         ? { kind: 'operator' }
-        : message.fromKind === 'superagent'
-          ? { kind: 'superagent' }
-          : message.fromKind === 'system'
+        : message.fromKind === 'system'
             ? { kind: 'system', ...(message.fromName ? { name: message.fromName } : {}) }
             : {
                 kind: 'agent',
@@ -3842,8 +3829,6 @@ export class MessageDeliveryService {
     switch (from.kind) {
       case 'operator':
         return 'operator'
-      case 'superagent':
-        return 'superagent'
       case 'system':
         return from.name ?? 'system'
       case 'agent': {

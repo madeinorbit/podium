@@ -29,7 +29,6 @@ import { OFFER_SYNC_COMMANDS, registerOfferCommands } from '../sessions/offer-sy
 import { registerSessionFamilyCommands } from '../sessions/sync-write'
 import { registerSessionTitle, SESSION_TITLE_COMMAND } from '../sessions/title-sync-write'
 import { registerShellCommands, SHELL_SYNC_COMMANDS } from '../shells/sync-write'
-import { SUPERAGENT_SYNC_FAMILY } from '../superagent/sync-write'
 import { WORKFLOW_SYNC_FAMILY } from '../workflows/sync-write'
 import { registerSyncFamily, type SyncFamilyDeps } from './family'
 import type { SyncWriteRegistry } from './registry'
@@ -55,15 +54,6 @@ export const FAMILY_COMMAND_NAMES = [
   'workflows.adopt',
   // The machine and repository writes (POD-6417).
   ...FLEET_SYNC_COMMANDS,
-  // The superagent's thread writes (POD-6419).
-  'superagent.sendTurn',
-  'superagent.interruptTurn',
-  'superagent.openInTerminal',
-  'superagent.clear',
-  'superagent.restart',
-  'superagent.ensureSession',
-  'superagent.startBtw',
-  'superagent.concierge',
   // An agent's action offer, on its own session (POD-6419).
   ...OFFER_SYNC_COMMANDS,
   // An agent's name for its own session (POD-6601).
@@ -92,7 +82,6 @@ export function registerFamilyCommands(registry: SyncWriteRegistry, deps: Family
   registerSyncFamily(registry, AUTOMATION_SYNC_FAMILY, deps)
   registerSyncFamily(registry, WORKFLOW_SYNC_FAMILY, deps)
   registerSyncFamily(registry, CONVERSATION_SYNC_FAMILY, deps)
-  registerSyncFamily(registry, SUPERAGENT_SYNC_FAMILY, deps)
   registerSyncFamily(registry, MAIL_SYNC_FAMILY, deps)
   registerMailAwaitObserved(registry, deps)
   registerSessionFamilyCommands(registry, deps)

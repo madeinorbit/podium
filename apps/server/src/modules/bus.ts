@@ -24,7 +24,6 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
-import type { HarnessErrorKind } from './superagent/harness-error'
 
 const log = createLogger('server:bus')
 
@@ -191,23 +190,6 @@ export interface EventMap {
   /** The hub-reachability flag flipped (spec §2.3) — the conversation and issue
    *  mirrors rebroadcast their stale overlays on this. */
   'upstream.staleChanged': { stale: boolean }
-  /** A superagent turn finished (success or failure) — the messaging bridge
-   *  relays `output` to external chat channels. Fired for EVERY
-   *  turn on the thread regardless of who dispatched it (web UI or a bridge). */
-  'superagent.turnEnded': {
-    /** Owner of the personal superagent thread; outbound reactions route by it. */
-    ownerUserId?: UserId
-    threadId: ThreadId
-    podiumSessionId: SessionId
-    ok: boolean
-    /** Delivery could not be proven; this is not evidence of a failed send. */
-    deliveryStatus?: 'unknown'
-    output?: string
-    error?: string
-    /** Present when a failed turn was classified by the harness classifier. */
-    harness?: HarnessAgent
-    harnessErrorKind?: HarnessErrorKind
-  }
   /**
    * A client crash was stored (modules/logs/service.ts).
    *

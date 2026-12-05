@@ -14,7 +14,7 @@ import type { InboxPrincipalReference } from './modules/sessions/inbox'
 import {
   type AnswerDeliveryDeps,
   deliverAnswerToSession,
-} from './modules/superagent/answer-delivery'
+} from './modules/interactions/answer-delivery'
 import { messageTestWriter } from './test-support/message-writer'
 
 /**

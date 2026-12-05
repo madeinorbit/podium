@@ -17,7 +17,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { HandoffRefusalError } from './modules/sessions/handoff/refusal'
 import { handoffThroughEffect } from './modules/sessions/session-handoff-effect'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -1114,11 +1113,10 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   const callerFor = async (reg: SessionRegistry) => {
     const repos = new RepoRegistry(reg, reg.sessionStore)
-    const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore)
+    
     return appRouter.createCaller({
       registry: reg,
       repos,
-      superagent,
       capability: TEST_CAPABILITY,
       principal: TEST_PRINCIPAL,
     })

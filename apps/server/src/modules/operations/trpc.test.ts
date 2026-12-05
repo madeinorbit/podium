@@ -2,7 +2,6 @@ import { firstAdminMemberId } from '@podium/model'
 import { type Operation, parseOperation } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
-import { SuperagentService } from '../../modules/superagent'
 import { SessionRegistry } from '../../relay'
 import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
@@ -37,11 +36,10 @@ async function harness() {
   })
   registries.push(registry)
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const caller = appRouter.createCaller({
     registry,
     repos,
-    superagent,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   } as Parameters<typeof appRouter.createCaller>[0])

@@ -10,7 +10,6 @@ import { type ParentRequest, setParentControlLink } from '@podium/runtime/parent
 import { confirmSetupEnrollment, prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { desktopUpdaterEndpoint, InstanceService } from './modules/instance/service'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -86,7 +85,7 @@ async function makeHarness(
   opened.push(registry)
   if (store.hostMachine) registry.gateway.attachDaemon(store.hostMachine.id, () => {})
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const users = registry.sessionStore.users
   return {
     registry,
@@ -96,7 +95,6 @@ async function makeHarness(
     caller: appRouter.createCaller({
       registry,
       repos,
-      superagent,
       users,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -133,12 +131,11 @@ async function activationHarness(opts: {
   opened.push(registry)
   registry.gateway.attachDaemon(registry.sessionStore.hostMachine!.id, () => {})
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const users = registry.sessionStore.users
   return appRouter.createCaller({
     registry,
     repos,
-    superagent,
     users,
     capability: OPERATOR,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
@@ -294,16 +291,11 @@ describe('setup tRPC', () => {
     opened.push(registry)
     registry.gateway.attachDaemon(registry.sessionStore.hostMachine!.id, () => {})
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const publicUrlChanged = vi.fn()
     const api = appRouter.createCaller({
       registry,
       repos,
-      superagent,
       users: registry.sessionStore.users,
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {

@@ -333,8 +333,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (entity === 'pin' || entity === 'tabOrder' || entity === 'userPreferences') {
           return 'per-user-state'
         }
-        // A superagent thread (POD-6675): its owner's alone, as ADR 9 D8 S2 says.
-        if (entity === 'superagentThread') return 'per-user-state'
         // A member's own access to a machine (POD-6644): their row alone.
         if (entity === 'machineAccess') return 'per-user-state'
         // A notice (POD-6881, spec §13): private to its recipient.
@@ -578,13 +576,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
             if (ref.entity === 'pin') return parsePinRowId(ref.entityId).userId
             if (ref.entity === 'tabOrder') return parseTabOrderRowId(ref.entityId).userId
             return parseUserPreferencesRowId(ref.entityId).userId
-          } catch {
-            return null
-          }
-        }
-        if (ref.entity === 'superagentThread') {
-          try {
-            return parseSuperagentThreadRowId(ref.entityId).userId
           } catch {
             return null
           }

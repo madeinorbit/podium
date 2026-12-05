@@ -6,7 +6,6 @@ import type { MobileWebIdentity, UpdateTarget } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { SnapshotChildRunner } from './migrations/snapshot-verifier'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -115,7 +114,7 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
     await registry.gateway.attachDaemon(hostMachineId, hostUpdateReceiver)
   await registry.modules.machines.setUpdateChannel(hostMachineId, 'dev')
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const readServedWeb =
     typeof opts.servedWebDigest === 'function'
       ? opts.servedWebDigest
@@ -126,7 +125,6 @@ async function harness(requestCoordinatorRestart?: (() => void) | HarnessOptions
     serverPlacement: { kind: 'fleet', machineId: hostMachineId },
     registry,
     repos,
-    superagent,
     capability: opts.member
       ? userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(opts.member), 'member').capability
       : OPERATOR,

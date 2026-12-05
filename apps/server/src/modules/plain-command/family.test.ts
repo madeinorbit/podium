@@ -23,7 +23,6 @@ import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabil
 import { openTestStore } from '../../test-support/open-test-store'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { SECRET_SURFACE_ABSENT } from '../settings/authz'
-import { SuperagentService } from '../superagent'
 
 /** The census's non-synced commands (ADR 12 D8): no synced effect, online only. */
 const PLAIN_COMMANDS = [
@@ -97,12 +96,11 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
     memberCredentials: identity.credentials,
   })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const users = registry.sessionStore.users
   const caller = appRouter.createCaller({
     registry,
     repos,
-    superagent,
     users,
     loginRequired: async () => true,
     capability: opts.capability,

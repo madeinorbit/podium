@@ -17,7 +17,6 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { CONFIRMED_PER_SESSION } from './modules/message-feed/feed'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -121,13 +120,10 @@ async function fixture(
   for (let i = 0; i < size; i++) others.push(await start(`/other/w${i}`))
   const repos = new RepoRegistry(reg, reg.sessionStore)
   // This fixture sends no superagent turn; its recovery timer is outside the mail operation.
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore, {
-    reapIntervalMs: 0,
-  })
+  
   const call = appRouter.createCaller({
     registry: reg,
     repos,
-    superagent,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
   })
@@ -149,7 +145,6 @@ async function fixture(
     sender,
     target,
     others,
-    superagent,
     call,
     replies,
   }

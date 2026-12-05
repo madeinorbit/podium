@@ -242,7 +242,6 @@ export interface FamilyState {
    *  service like the others and two reads need it; it is NOT on
    *  `RegistryModules`, which is why it is named here rather than selected
    *  through the module seam. */
-  readonly superagent: Context['superagent']
 }
 
 // ---------------------------------------------------------------------------
@@ -504,7 +503,6 @@ export const familyState = (ctx: Context): FamilyState => ({
   feedPrincipal: syncFeedPrincipal(ctx.principal),
   privateAccess: privateResourceAccessFor(ctx),
   principal: ctx.principal,
-  superagent: ctx.superagent,
 })
 
 /**

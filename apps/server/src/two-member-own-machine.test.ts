@@ -22,7 +22,6 @@ import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
 import { createTRPCClient, httpLink } from '@trpc/client'
 import { TRPCError } from '@trpc/server'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { SuperagentService } from './modules/superagent'
 import { RepoRegistry } from './repo-registry'
 import { type AppRouter, appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -131,11 +130,7 @@ describe('an agent may not mint an enrollment code', () => {
   async function agentCaller(onBehalfOf: UserId, role: 'admin' | 'worker') {
     const registry = f.handle.registry
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const capability = {
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
       role,
@@ -146,7 +141,6 @@ describe('an agent may not mint an enrollment code', () => {
     return appRouter.createCaller({
       registry,
       repos,
-      superagent,
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
         parentSessionOf: () => undefined,

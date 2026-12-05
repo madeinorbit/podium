@@ -227,7 +227,7 @@ export interface IssueCommandDeps {
    *  `MessageDeliveryService.handOnOf`): `mailSend`'s old doors answer with it. */
   mailHandOnOf?(messageId: string): Promise<MailHandOn | undefined>
   /** Deliver a Tray answer to the asking agent session (issue #53): the shared
-   *  answer_question matching path (modules/superagent/answer-delivery) with
+   *  answer_question matching path (modules/interactions/answer-delivery) with
    *  text fallback for sessions without a live menu. Injected by the relay;
    *  optional so existing test deps literals stay valid. */
   answerSessionQuestion?(

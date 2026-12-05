@@ -31,7 +31,6 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
 import { openTestStore } from '../../test-support/open-test-store'
-import { SuperagentService } from '../superagent'
 import { mayUse } from './may-use'
 import { sealCredentialSecret, withSecret } from './vault'
 
@@ -76,7 +75,7 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
   })
   registries.push(registry)
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   const store = registry.sessionStore
   for (const id of [OWNER, MANAGER, USER, STRANGER, CAROL]) {
     await memberFacts(store).create(
@@ -117,7 +116,6 @@ async function harness(type: string = 'anthropic.api-key'): Promise<Harness> {
     appRouter.createCaller({
       registry,
       repos,
-      superagent,
       users: store.users,
       loginRequired: async () => true,
       capability,

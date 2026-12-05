@@ -30,7 +30,7 @@
 import type { SessionId } from '@podium/model'
 import {
   type InteractionAnswer,
-  type InteractionAnsweredBy,
+  InteractionAnsweredBy,
   type InteractionKind,
   type InteractionSource,
   InteractionStatus,
@@ -138,7 +138,7 @@ function toRow(r: InteractionSelect): InteractionRow {
     askedAt: r.askedAt,
     expiresAt: r.expiresAt,
     answeredAt: r.answeredAt,
-    answeredBy: r.answeredBy as InteractionAnsweredBy | null,
+    answeredBy: r.answeredBy === null ? null : InteractionAnsweredBy.parse(r.answeredBy),
     answer: parseJson(r.answerJson) as InteractionAnswer | null,
     deliveredVia: r.deliveredVia as NonNullable<PendingInteractionWire['deliveredVia']> | null,
     expiredAt: r.expiredAt,

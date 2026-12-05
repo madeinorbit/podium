@@ -22,7 +22,6 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
 import { FEED_WINDOW } from './modules/issue-events/feed'
-import { SuperagentService } from './modules/superagent'
 import { buildFocusBlock } from './modules/superagent/global'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
@@ -171,13 +170,10 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
   }
   const repos = new RepoRegistry(reg, reg.sessionStore)
   // Focus and route adapters need the service, but these operations run no superagent turn.
-  const superagent = await SuperagentService.create(reg.modules, repos, reg.sessionStore, {
-    reapIntervalMs: 0,
-  })
+  
   const call = appRouter.createCaller({
     registry: reg,
     repos,
-    superagent,
     capability: OPERATOR,
     principal: userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, owner, 'admin'),
   })
@@ -195,7 +191,6 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     owner,
     issueId: issueId!,
     others,
-    superagent,
     call,
     frames,
     followEffects,

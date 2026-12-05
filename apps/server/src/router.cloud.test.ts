@@ -20,7 +20,6 @@ import {
   CLOUD_REQUEST_FAILED,
   CLOUD_SESSION_READ_FAILED,
 } from './modules/cloud/service'
-import { SuperagentService } from './modules/superagent'
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -55,7 +54,7 @@ async function caller(
   })
   await attachHostDaemon(registry, onDaemon)
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  const superagent = await SuperagentService.create(registry.modules, repos, registry.sessionStore)
+  
   // The operator as the edge of this registry's workspace mints it (POD-7558):
   // its first admin, who owns the sessions a test starts without naming an owner.
   const admin = asUserId(
@@ -68,7 +67,6 @@ async function caller(
     // The edge binds every request to the registry's workspace (server.ts
     // createContext); `none` stands for a caller that is not a request.
     ...(options.bound === 'none' ? {} : { boundWorkspace: registry.sessionStore.workspaceId }),
-    superagent,
     cloud,
     capability: operator,
     principal: permissiveFixturePrincipal(registry.workspaceId, operator),
@@ -1032,11 +1030,7 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
     const cloud = captureCloudProvider()
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
 
     // Each person on a machine of their own: custody grants them `use` there.
     const sessionOf = new Map<UserId, SessionId>()
@@ -1070,7 +1064,6 @@ describe('cloud.moveSession acts on the caller’s own sessions only', () => {
         registry,
         repos,
         boundWorkspace: registry.sessionStore.workspaceId,
-        superagent,
         cloud: cloud.provider,
         capability,
         // The served resolver, over this store's member rows (POD-7558).
@@ -1298,11 +1291,7 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
     const cloud = captureCloudProvider()
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    const superagent = await SuperagentService.create(
-      registry.modules,
-      repos,
-      registry.sessionStore,
-    )
+    
     const sessionOf = new Map<UserId, SessionId>()
     for (const id of [ADMIN, ALICE]) {
       const machineId = asMachineId(`machine-${id}`)
@@ -1333,7 +1322,6 @@ describe('cloud.createAgent seeds from the caller’s own session only', () => {
         registry,
         repos,
         boundWorkspace: registry.sessionStore.workspaceId,
-        superagent,
         cloud: cloud.provider,
         capability,
         principal: await registry.modules.sessions.principalFor(capability),

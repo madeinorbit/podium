@@ -347,10 +347,10 @@ export const TABLE_MANIFEST = {
     'deliveries of workspace events; event_id is an integer surrogate',
   ),
   subscriptions: workspace('random', 'event subscriptions of workspace subscribers'),
-  superagent_messages: workspace('autoinc', "a member's assistant thread messages"),
-  superagent_pending_turns: workspace('random', "a member's assistant turns"),
-  superagent_queued_inputs: workspace('random', "a member's assistant input"),
-  superagent_threads: workspace('random', "a member's assistant threads"),
+  
+  
+  
+  
   tab_order: workspace('natural', "a member's tab order"),
   telegram_chat_bindings: workspace(
     'natural',
