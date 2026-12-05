@@ -57,7 +57,7 @@ test('sidebar New task configures and launches work through the composer', async
   await composer.getByLabel('What do you want to work on?').fill(title)
   const beforePrompt = await aside.getByTestId('unified-issue-row').count()
   const launch = page.waitForRequest((request) => {
-    if (!request.url().includes('/trpc/sync.submit')) return false
+    if (!request.url().includes('sync.submit')) return false
     return JSON.stringify(request.postDataJSON()).includes(title)
   })
   await composer.getByTestId('cold-start-launch').click()
@@ -115,12 +115,14 @@ test('fleets fold in the Flight Deck and unattached sessions stay out of the sid
     repoPath,
     title: parentTitle,
     startNow: true,
+    agentKind: 'claude-code',
   })
   await rpc<{ id: string }>(request, 'issues.create', {
     repoPath,
     title: childTitle,
     parentId: parent.id,
     startNow: true,
+    agentKind: 'claude-code',
   })
 
   await expect

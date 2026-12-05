@@ -814,6 +814,8 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
           revisitSessionMarkers(true)
           return
         case 'bootstrap-installed': {
+          // A cache conflict may instead install another tab's generation.
+          // Only our own just-published load can skip replacing the projections.
           const published = opened
           opened = undefined
           if (

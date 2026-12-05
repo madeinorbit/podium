@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -51,17 +51,16 @@ async function bindTranscript(sessionId: string, transcriptPath: string): Promis
   let baseUrl: string | undefined
   await expect
     .poll(async () => {
-      const files = await readdir(HOOKS_DIR).catch(() => [])
-      for (const file of files) {
-        const settings = await readFile(join(HOOKS_DIR, file), 'utf8').catch(() => null)
-        if (!settings) continue
-        baseUrl = settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
-        if (baseUrl) break
-      }
+      const settings = await readFile(
+        join(HOOKS_DIR, 'session-instructions', sessionId, `${sessionId}.json`),
+        'utf8',
+      ).catch(() => null)
+      baseUrl = settings?.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
       return baseUrl
     })
     .toMatch(/^http:\/\/127\.0\.0\.1:\d+\/hooks\//)
-  const hookUrl = baseUrl?.replace(/\/hooks\/[^/]+$/, `/hooks/${sessionId}`)
+  const hookUrl = baseUrl
+  expect(hookUrl).toContain(`/hooks/${sessionId}`)
   if (!hookUrl) throw new Error('hook endpoint unavailable')
   const res = await fetch(hookUrl, {
     method: 'POST',

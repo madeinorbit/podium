@@ -27,7 +27,7 @@ vi.mock('./ServerProfileGate', () => ({ useOptionalServerProfile: () => null }))
 import { useIssues, useSessions } from '../../test/roster-hooks'
 import { DEMO_ISSUES, DEMO_SESSIONS, demoEnabled } from './demoData'
 import { markFirstRoute } from './first-route'
-import { useConnected } from './hooks'
+import { useConnected, useMissionOpening } from './hooks'
 import { MobileClientProvider } from './MobileClientProvider'
 import { useMobilePoolProjection } from './mobile-pool'
 
@@ -53,6 +53,7 @@ afterEach(() => {
 
 function DemoProbe() {
   const rowCount = useMobilePoolProjection(readRowCount, 0)
+  const { screen: mission, resolved } = useMissionOpening('demo-issue-auth')
   const sessions = useSessions()
   const issues = useIssues()
   const connected = useConnected()
@@ -62,6 +63,7 @@ function DemoProbe() {
       <span data-testid="issues">{String(issues.length)}</span>
       <span data-testid="slice-rows">{String(rowCount)}</span>
       <span data-testid="connected">{String(connected)}</span>
+      <span data-testid="mission-ready">{String(resolved && mission?.ready === true)}</span>
     </div>
   )
 }
@@ -111,6 +113,11 @@ describe('demo fixtures under the real store', () => {
   it('paints the fixture rows through the pool', async () => {
     await mountDemo()
     expect(Number(screen.getByTestId('slice-rows').textContent)).toBeGreaterThan(0)
+  })
+
+  it('opens the seeded mission without waiting for a nonexistent collection loader', async () => {
+    await mountDemo()
+    await waitFor(() => expect(screen.getByTestId('mission-ready').textContent).toBe('true'))
   })
 
   it('reads as connected, because there is no server it is failing to reach', async () => {

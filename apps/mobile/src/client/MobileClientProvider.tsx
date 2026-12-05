@@ -82,6 +82,7 @@ import {
 } from '@podium/client-core/server-follow'
 import type { FeedSinkPort } from '@podium/client-core/socket-transport'
 import type { HttpSyncSourceDeps } from '@podium/client-core/sync-stream'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createLogger } from '@podium/logger'
 import { asUserId, type SessionId } from '@podium/model'
 import { CONNECT_DEFAULT_BASE_URL } from '@podium/protocol/server-locate'
@@ -456,6 +457,9 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
   const published = useRef(false)
   useEffect(() => {
     if (pool !== null && !published.current) {
+      // The demo supplies the whole fixture, including absent collections,
+      // just as the web demo does. No real loader will supply more rows.
+      fullDevice(pool)
       published.current = true
       publishDemoSlice(replica)
     }

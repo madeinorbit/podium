@@ -44,7 +44,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
     'data-width',
     '306',
   )
-  await page.getByRole('button', { name: 'Open flight deck' }).click()
+  await page.getByRole('button', { name: 'Open flight deck', exact: true }).click()
   await expect(page.locator('[data-flight-deck-shell="open"]')).toBeVisible()
 
   // Folding keeps the column in place.
@@ -53,7 +53,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
   await expect(folded).toBeVisible()
   expect(Math.round((await folded.boundingBox())?.width ?? 0)).toBe(44)
 
-  await page.getByRole('button', { name: 'Open flight deck' }).click()
+  await page.getByRole('button', { name: 'Open flight deck', exact: true }).click()
   await expect(page.locator('[data-flight-deck-shell="open"]')).toBeVisible()
 
   await page.getByRole('button', { name: 'Files', exact: true }).click()
@@ -125,7 +125,7 @@ test('all open workspace columns yield to a compact viewport before the right ra
   const geometry = await page.evaluate(() => {
     const selectors = [
       '[data-resizable-column="podium:sidebar:width"]',
-      '[data-resizable-column="podium.flightDeck.width"]',
+      '[data-resizable-column="podium:flightDeck:fullWidth"]',
       '.native-agents-pane',
       '[data-resizable-column="podium:rightdock:width"]',
       '[data-testid="right-rail"]',

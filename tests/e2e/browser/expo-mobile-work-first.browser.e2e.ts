@@ -12,11 +12,10 @@ const ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-500')
 
 test('Expo opens on Work and keeps decisions in their source context', async ({ page }) => {
   mkdirSync(ARTIFACTS, { recursive: true })
-  await page.goto('/mobile')
+  await page.goto('/mobile?demo=1')
 
   await expect(page).toHaveURL(/\/mobile\/work(?:\?|$)/, { timeout: 30_000 })
-  // Load the seeded surface directly: the root redirect only chooses a route.
-  await page.goto('/mobile/work?demo=1')
+  await expect(page).toHaveURL(/[?&]demo=1(?:&|$)/)
   await expect(page.getByRole('tab', { name: 'Work', exact: true })).toBeVisible()
   await expect(page.getByRole('tab', { name: 'Tasks', exact: true })).toBeVisible()
   await expect(
@@ -29,6 +28,11 @@ test('Expo opens on Work and keeps decisions in their source context', async ({ 
   await page
     .getByRole('button', { name: /^Task 87: OAuth refresh loop logs users out(?:,|$)/ })
     .click()
+  // Task taps now open their chat. The task-owned question remains on its
+  // details page, reached through the mission's real actions menu.
+  await expect(page).toHaveURL(/\/mobile\/mission\/demo-issue-auth(?:\?|$)/)
+  await page.getByRole('button', { name: 'Mission actions', exact: true }).click()
+  await page.getByRole('button', { name: 'Task Details', exact: true }).click()
   await expect(page.getByTestId('issue-question-card')).toContainText(
     'Should refresh tokens rotate on every use, or only on expiry?',
   )

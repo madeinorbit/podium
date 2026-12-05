@@ -57,12 +57,14 @@ test('revealing a hidden session re-fits its grid to the current viewport', asyn
   })
   if (await collapseDeck.isVisible().catch(() => false)) await collapseDeck.click()
 
+  // These are xterm renderer checks. A shell always supplies a real PTY and
+  // does not depend on an agent's login, installed version or selected driver.
   const pre = new Set(await tabIds(page))
-  await newSession(page, 'Codex') // A — active, fits the wide viewport
+  await newSession(page, 'Shell') // A — active, fits the wide viewport
   const a = await visibleSessionId(page)
   expect(a, 'A is the visible session after creation').not.toBeNull()
   if (!a) throw new Error('new session A was not visible')
-  await newSession(page, 'Codex') // B — now active; A is hidden (display:none)
+  await newSession(page, 'Shell') // B — now active; A is hidden (display:none)
   const mine = (await tabIds(page)).filter((id) => !pre.has(id))
   expect(mine.length, 'created exactly two sessions').toBe(2)
   expect(mine, 'new tabs include A').toContain(a)
@@ -110,7 +112,7 @@ test('same-viewport reveal repaints without swapping the WebGL canvas', async ({
   await openApp(page)
 
   const pre = new Set(await tabIds(page))
-  await newSession(page, 'Codex')
+  await newSession(page, 'Shell')
   const tagged = await page.evaluate(() => {
     const term = [...document.querySelectorAll('.term[data-role]')].find(
       (t) => (t as HTMLElement).clientWidth > 10 && (t as HTMLElement).offsetParent !== null,
@@ -125,7 +127,7 @@ test('same-viewport reveal repaints without swapping the WebGL canvas', async ({
   expect(tagged.hasCanvas, 'A has a WebGL canvas to tag').toBe(true)
   expect(tagged.sessionId, 'tagged canvas belongs to a session').not.toBeNull()
 
-  await newSession(page, 'Codex')
+  await newSession(page, 'Shell')
   const mine = (await tabIds(page)).filter((id) => !pre.has(id))
   expect(mine, 'new tabs include the tagged session').toContain(tagged.sessionId)
   const a = tagged.sessionId
