@@ -59,6 +59,7 @@ vi.mock('expo-router/stack', () => ({
   ),
 }))
 vi.mock('expo-router', () => ({
+  useLocalSearchParams: () => ({}),
   Redirect: ({ href }: { href: string }) => {
     native.redirects.push(href)
     return null
