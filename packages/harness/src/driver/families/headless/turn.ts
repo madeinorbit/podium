@@ -314,10 +314,13 @@ export function rearmHostedTurnDeadline(
     if (disposed) return
     marker = first?.marker
     run.stopReading()
-    if (!marker || marker.timeoutMs === null) {
+    if (!marker) {
       dispose()
       return
     }
+    // Keep the exit observation even without a deadline: once this child finishes, a different
+    // turn may replace its lingering host instead of being refused as a still-running turn.
+    if (marker.timeoutMs === null) return
     // LEGACY(remove-after: 2027-03): pre-budget markers get a fresh ten-minute adoption budget; removing this drops deadline recovery for those surviving turns.
     const due =
       marker.timeoutMs === undefined ? adoptedAt + 600_000 : marker.createdAt + marker.timeoutMs

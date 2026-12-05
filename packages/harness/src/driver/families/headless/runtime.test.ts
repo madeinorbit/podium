@@ -1587,6 +1587,7 @@ describe('an adopted headless child without another send', () => {
     ageMs?: number
     rawMarker?: string
     lease?: boolean
+    fakeTurns?: boolean
   }) {
     vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     vi.setSystemTime(1_000_000)
@@ -1615,7 +1616,11 @@ describe('an adopted headless child without another send', () => {
     const { host } = makeRuntime()
     host.engines = () => held.owner
     host.now = () => Date.now()
-    const runtime = createHeadlessRuntime(host, testSessions())
+    const runtime = createHeadlessRuntime(
+      host,
+      testSessions(),
+      options.fakeTurns ? makeRunners() : undefined,
+    )
     runtimes.push(runtime)
     const handle = await runtime.adopt({
       sessionId,
@@ -1668,6 +1673,18 @@ describe('an adopted headless child without another send', () => {
     expect(held.signals).toEqual([15])
     await vi.advanceTimersByTimeAsync(5_000)
     expect(held.alive()).toBe(false)
+  })
+
+  it('allows a new turn after an explicitly unbounded adopted child finishes', async () => {
+    const { handle, held, sessionId } = await adopt({ budget: null, fakeTurns: true })
+    held.finish()
+    await vi.advanceTimersByTimeAsync(0)
+    const receipt = await handle.send(
+      makeTurn(sessionId, { accountId: 'native:grok:fp-1', turnId: 'next-turn' }),
+      { origin: 'system', delivery: 'when-ready' },
+    )
+    expect(receipt).toMatchObject({ outcome: 'accepted' })
+    expect(held.signals).toEqual([])
   })
 
   it('hands a same-identity send the writer, replays its result and cancels the adoption guard', async () => {
