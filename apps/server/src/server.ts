@@ -736,7 +736,11 @@ export async function startServer(
       | 'inline'
       | 'off'
       | {
-          readonly command: () => import('@podium/runtime/child-supervisor').ChildCommand
+          /**
+           * How to start the child. Absent: the production command, as `child` starts it (a
+           * compiled root whose entry answers the child mode, `runBackgroundWorkerChildIfRequested`).
+           */
+          readonly command?: () => import('@podium/runtime/child-supervisor').ChildCommand
           /** No heartbeat for this long restarts the child (`ChildSupervisor`'s default). */
           readonly stallMs?: number
           /**
@@ -2881,7 +2885,7 @@ export async function startServer(
         await import('./background-worker')
       if (jobsClosing) return
       const command =
-        placement === 'child'
+        placement === 'child' || placement.command === undefined
           ? () =>
               backgroundWorkerCommand({
                 location: databaseLocation,

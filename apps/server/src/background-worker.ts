@@ -252,9 +252,14 @@ export function withServedEffectKinds(
 /**
  * The child's entry. Returns false when {@link BACKGROUND_WORKER_ENV} is not set, so the CLI
  * goes on; otherwise runs the worker until its parent stops it or goes away.
+ *
+ * A hosted root's entry passes the identity seam it hands its server (`startServer({ identity,
+ * backgroundWorker: { identity: 'in-worker' } })`), so this worker follows the separate identity
+ * database (POD-7954).
  */
 export async function runBackgroundWorkerChildIfRequested(
   env: NodeJS.ProcessEnv = process.env,
+  options: { readonly identity?: IdentitySeam } = {},
 ): Promise<boolean> {
   if (env[BACKGROUND_WORKER_ENV] !== '1') return false
   const { loadConfig } = await import('@podium/runtime/config')
@@ -301,6 +306,7 @@ export async function runBackgroundWorkerChildIfRequested(
     hostMachine: machine ? { id: asMachineId(machine) } : null,
     secondWriter: storeIsSecondWriter(location, env),
     effectKinds: effectKindsOf(env),
+    ...(options.identity ? { identity: options.identity } : {}),
   })
   if (stopping) {
     await worker.close()
