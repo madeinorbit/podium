@@ -32,6 +32,7 @@ import {
 } from '../../test-support/statement-count'
 import { storeSql } from '../../test-support/store-sql'
 import { IssueService } from '../issues/service'
+import { localRefreshOf } from '../local-refresh'
 import type { ShippingPolicyResolver } from './policy'
 import { CompatibilityShippingPolicyResolver } from './policy'
 import { shipLaneIdOf, shippingSchedule } from './queue'
@@ -4085,5 +4086,527 @@ describe('ship rows are written only inside their commit (ADR 12 D9)', () => {
       await service.cancel({} as never)
     }
     void typeOnly
+  })
+})
+
+/**
+ * PASSES WITHOUT A POLL (POD-7921). A started service runs a pass only when
+ * something happened that can make an order runnable: a saved order change
+ * (`onOrdersChanged`, the local refresh in a server), a run or an admission that
+ * ended here, a lease that ran out, and `reconcile`. These tests drive those
+ * triggers and nothing else; no test calls `tick`.
+ */
+describe('ShippingService passes without a poll (POD-7921)', () => {
+  type Deps = ConstructorParameters<typeof ShippingService>[0]
+  type Pass = { runTick(): Promise<void> }
+
+  async function until<T>(read: () => T | undefined | Promise<T | undefined>, withinMs = 5_000) {
+    const started = Date.now()
+    for (;;) {
+      const value = await read()
+      if (value !== undefined && value !== false) return value
+      if (Date.now() - started > withinMs) throw new Error(`timed out after ${withinMs} ms`)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
+  }
+
+  /** No pass runs and none is asked for. */
+  async function idle(service: ShippingService): Promise<void> {
+    const state = service as unknown as { ticking: boolean; passAgain: boolean }
+    await until(() => !state.ticking && !state.passAgain)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    await until(() => !state.ticking && !state.passAgain)
+  }
+
+  /** Count the passes of `service` (and how many ran at once), optionally holding the first. */
+  function countPasses(service: ShippingService, holdFirst?: Promise<void>) {
+    const counted = { passes: 0, running: 0, most: 0, startedAt: [] as number[] }
+    const pass = service as unknown as Pass
+    const runTick = pass.runTick.bind(service)
+    vi.spyOn(pass, 'runTick').mockImplementation(async () => {
+      counted.passes += 1
+      counted.startedAt.push(Date.now())
+      counted.running += 1
+      counted.most = Math.max(counted.most, counted.running)
+      try {
+        if (counted.passes === 1 && holdFirst) await holdFirst
+        await runTick()
+      } finally {
+        counted.running -= 1
+      }
+    })
+    return counted
+  }
+
+  /** A STARTED service over a harness's store: triggers on, its order changes told by hand
+   *  (`changed`) or by the store's own local refresh (`refresh: true`). */
+  async function started(
+    shippingJob: ShippingJob = provedShippingJob,
+    options: Parameters<typeof harness>[1] & {
+      refresh?: boolean
+      overrides?: (deps: Deps) => Partial<Deps>
+    } = {},
+  ) {
+    const fixture = await harness(shippingJob, { checkOrderPlane: false, ...options })
+    fixture.service.dispose()
+    const listeners = new Set<() => void>()
+    const links = { linked: (_machineId: string) => true }
+    const build = (extra: Partial<Deps> = {}) =>
+      new ShippingService({
+        ...fixture.deps,
+        background: true,
+        onOrdersChanged: options.refresh
+          ? (listener) =>
+              localRefreshOf(fixture.store).on(['shipOrder', 'shipLane'], () => listener())
+          : (listener) => {
+              listeners.add(listener)
+              return () => listeners.delete(listener)
+            },
+        machineLinks: { linked: (machineId) => links.linked(machineId), any: () => true },
+        ...options.overrides?.(fixture.deps),
+        ...extra,
+      })
+    const service = build()
+    const changed = () => {
+      for (const listener of [...listeners]) listener()
+    }
+    const review = async (title: string) => {
+      const issue = await fixture.issues.crud.create(fixture.issues.reports.store.serverWriter, {
+        repoPath: '/repo',
+        title,
+        startNow: false,
+      })
+      await fixture.issues.crud.update(fixture.issues.reports.store.serverWriter, issue.id, {
+        stage: 'review',
+      })
+      return issue
+    }
+    return { ...fixture, service, changed, links, review, build, admitter: fixture.service }
+  }
+
+  /** A step log: which operation of which order reached the machine, and when. */
+  function recordingJob(
+    answer: (
+      input: Parameters<ShippingJob>[0],
+      machineId: Parameters<ShippingJob>[1],
+    ) => Promise<ShippingJobResult> | ShippingJobResult = provedShippingJob,
+  ) {
+    const steps: {
+      at: number
+      orderId: string
+      operation: string
+      action: string
+      generation: number
+    }[] = []
+    const job: ShippingJob = async (input, machineId) => {
+      steps.push({
+        at: Date.now(),
+        orderId: input.orderId,
+        operation: input.operation,
+        action: input.action,
+        generation: input.generation,
+      })
+      return await answer(input, machineId)
+    }
+    return { steps, job }
+  }
+
+  const running = (
+    input: Parameters<ShippingJob>[0],
+    machineId: Parameters<ShippingJob>[1],
+  ): Promise<ShippingJobResult> =>
+    provedShippingJob(input, machineId).then((result) => {
+      const { finishedAt: _finished, ...rest } = result
+      return { ...rest, state: 'running' as const, classification: 'observed' as const }
+    })
+
+  it('7: a burst of 50 triggers during one pass runs exactly one more pass, never two at once', async () => {
+    const { service, changed } = await started()
+    let release!: () => void
+    const counted = countPasses(
+      service,
+      new Promise<void>((resolve) => {
+        release = resolve
+      }),
+    )
+    changed()
+    await until(() => counted.passes === 1)
+    for (let i = 0; i < 50; i++) changed()
+    release()
+    await idle(service)
+    expect(counted.passes).toBe(2)
+    expect(counted.most).toBe(1)
+    service.dispose()
+  })
+
+  it('7: triggers while an admission is in flight run exactly one pass, after it', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const { service, changed, review } = await started(provedShippingJob, {
+      overrides: (deps) => ({
+        issues: {
+          ...deps.issues,
+          get: async (id) => {
+            await gate
+            throw new Error(`refused ${id}`)
+          },
+        },
+      }),
+    })
+    const counted = countPasses(service)
+    const issue = await review('admission in flight')
+    const admission = service
+      .enqueue(laneWriter(service), { issueId: issue.id, ...approval })
+      .catch(() => undefined)
+    for (let i = 0; i < 50; i++) changed()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(counted.passes).toBe(0)
+    release()
+    await admission
+    await idle(service)
+    expect(counted.passes).toBe(1)
+    service.dispose()
+  })
+
+  it('3: an order admitted through this process starts within a second, with no poll', async () => {
+    const { steps, job } = recordingJob()
+    const { store, service, review } = await started(job)
+    const issue = await review('admitted here')
+    const admittedAt = Date.now()
+    const { order } = await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
+    const first = await until(() => steps.find((step) => step.orderId === order.id))
+    expect(first.operation).toBe('preflight')
+    expect(first.at - admittedAt).toBeLessThan(1_000)
+    await until(async () => (await store.shipping.getOrder(order.id))?.state === 'shipped')
+    await idle(service)
+    service.dispose()
+  })
+
+  it('3: the order behind a run that ended in this process starts within a second of its end', async () => {
+    let releaseFirst!: () => void
+    const firstHeld = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    let firstOrderId: string | undefined
+    const { steps, job } = recordingJob(async (input, machineId) => {
+      if (input.orderId === firstOrderId && input.operation === 'preflight') await firstHeld
+      return await provedShippingJob(input, machineId)
+    })
+    const { store, service, review } = await started(job)
+    const first = await service.enqueue(laneWriter(service), {
+      issueId: (await review('first in line')).id,
+      ...approval,
+    })
+    firstOrderId = first.order.id
+    await until(() => steps.find((step) => step.orderId === first.order.id))
+    const second = await service.enqueue(laneWriter(service), {
+      issueId: (await review('second in line')).id,
+      ...approval,
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    // One run at a time in this process: the second waits for the first.
+    expect(steps.some((step) => step.orderId === second.order.id)).toBe(false)
+    releaseFirst()
+    await until(async () => (await store.shipping.getOrder(first.order.id))?.state === 'shipped')
+    const lastOfFirst = steps.filter((step) => step.orderId === first.order.id).at(-1)!
+    const start = await until(() => steps.find((step) => step.orderId === second.order.id))
+    expect(start.operation).toBe('preflight')
+    expect(start.at - lastOfFirst.at).toBeLessThan(1_000)
+    await until(async () => (await store.shipping.getOrder(second.order.id))?.state === 'shipped')
+    await idle(service)
+    service.dispose()
+  })
+
+  it('3: a run that ended in another process asks this one for a pass within a second', async () => {
+    const { steps, job } = recordingJob()
+    const fixture = await started(job, { refresh: true })
+    // `here` holds no link to the order's machine; `there` (the other process) does.
+    const here = fixture.build({
+      machineLinks: { linked: () => false, any: () => true },
+    })
+    const there = fixture.service
+    const counted = countPasses(here)
+    // When the other process's run saved its end (the order shipped).
+    let endedAt: number | undefined
+    const complete = fixture.store.shipping.completeVerifiedTrain.bind(fixture.store.shipping)
+    vi.spyOn(fixture.store.shipping, 'completeVerifiedTrain').mockImplementation(
+      async (...args) => {
+        const result = await complete(...args)
+        endedAt = Date.now()
+        return result
+      },
+    )
+    const issue = await fixture.review('run elsewhere')
+    const { order } = await there.enqueue(laneWriter(there), { issueId: issue.id, ...approval })
+    await until(async () => (await fixture.store.shipping.getOrder(order.id))?.state === 'shipped')
+    expect(endedAt).toBeDefined()
+    const heard = await until(() => counted.startedAt.find((at) => at >= endedAt!), 2_000)
+    expect(heard - endedAt!).toBeLessThan(1_000)
+    // `here` never sent a step: every step went over the other process's link, once each.
+    const sent = steps
+      .filter((step) => step.orderId === order.id)
+      .map((step) => `${step.operation}:${step.action}:${step.generation}`)
+    expect(new Set(sent).size).toBe(sent.length)
+    await idle(here)
+    await idle(there)
+    here.dispose()
+    there.dispose()
+  })
+
+  it('3: an order whose hold is released starts within a second, told by the local refresh', async () => {
+    let held = false
+    const { steps, job } = recordingJob(async (input, machineId) => {
+      if (input.operation === 'commit-merge-group' && !held) {
+        held = true
+        return {
+          ...(await provedShippingJob(input, machineId)),
+          state: 'held',
+          classification: 'unsupported-destination-effect',
+          summary: 'executor stopped before mutation',
+        }
+      }
+      return await provedShippingJob(input, machineId)
+    })
+    const { store, service, review } = await started(job, { refresh: true })
+    const issue = await review('held then released')
+    const { order } = await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
+    await until(async () => (await store.shipping.getOrder(order.id))?.state === 'held')
+    await idle(service)
+    const before = steps.length
+    const releasedAt = Date.now()
+    await service.resolveHold(laneWriter(service), {
+      orderId: order.id,
+      action: 'retry',
+      expectedGeneration: 1,
+      principal: approval.principal,
+      requestedBy: approval.requestedBy,
+    })
+    const start = await until(() => steps.slice(before).find((step) => step.generation === 2))
+    expect(start.operation).toBe('preflight')
+    expect(start.at - releasedAt).toBeLessThan(1_000)
+    await until(async () => (await store.shipping.getOrder(order.id))?.state === 'shipped')
+    await idle(service)
+    service.dispose()
+  })
+
+  it('3: an order admitted before its machine connected starts within a second of the connection', async () => {
+    const { steps, job } = recordingJob()
+    const { store, service, review, links } = await started(job)
+    links.linked = () => false
+    const issue = await review('machine offline')
+    const { order } = await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
+    await idle(service)
+    expect(steps).toHaveLength(0)
+    links.linked = () => true
+    const connectedAt = Date.now()
+    // What `machine.connected` runs in the server.
+    void service.reconcile()
+    const start = await until(() => steps.find((step) => step.orderId === order.id))
+    expect(start.at - connectedAt).toBeLessThan(1_000)
+    await until(async () => (await store.shipping.getOrder(order.id))?.state === 'shipped')
+    await idle(service)
+    service.dispose()
+  })
+
+  it('5: an active order whose lease runs out without a heartbeat is picked up within a second of the expiry', async () => {
+    let answered = 0
+    const { steps, job } = recordingJob(async (input, machineId) => {
+      answered += 1
+      return answered === 1
+        ? await running(input, machineId)
+        : await provedShippingJob(input, machineId)
+    })
+    const { store, service, review } = await started(job)
+    const issue = await review('lease runs out')
+    // A driven clock that still moves with real time, so the store's own I/O and
+    // timers keep running (Postgres: after the pool connected, `setImmediate` real).
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'],
+      shouldAdvanceTime: true,
+    })
+    const { order } = await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
+    await until(() => steps.length > 0)
+    await idle(service)
+    expect(steps.map((step) => step.operation)).toEqual(['preflight'])
+    expect((await store.shipping.getOrder(order.id))?.state).toBe('preflight')
+    const lease = (
+      service as unknown as { leases: { get(id: string): { expiresAt: number } | undefined } }
+    ).leases.get(order.id)
+    expect(lease).toBeDefined()
+    // Nothing is saved between the step and the expiry, and no step is sent before it.
+    await vi.advanceTimersByTimeAsync(lease!.expiresAt - Date.now() - 100)
+    expect(steps).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(100)
+    await until(() => steps.length > 1, 2_000)
+    expect(Date.now() - lease!.expiresAt).toBeLessThan(1_000)
+    expect(steps[1]).toMatchObject({ orderId: order.id, operation: 'preflight', generation: 1 })
+    await until(async () => (await store.shipping.getOrder(order.id))?.state === 'shipped')
+    await idle(service)
+    vi.useRealTimers()
+    service.dispose()
+  })
+
+  it('9: the same order change told twice starts nothing twice', async () => {
+    const { steps, job } = recordingJob()
+    const { store, service, changed, review, admitter } = await started(job)
+    // Admitted through a service with no triggers, so only the told change starts it.
+    const issue = await review('told twice')
+    const { order } = await admitter.enqueue(laneWriter(admitter), {
+      issueId: issue.id,
+      ...approval,
+    })
+    changed()
+    changed()
+    await until(async () => (await store.shipping.getOrder(order.id))?.state === 'shipped')
+    await idle(service)
+    changed()
+    changed()
+    await idle(service)
+    // Each step reached the machine once: its start, then its acknowledgement.
+    const sent = steps.map((step) => `${step.operation}:${step.action}:${step.generation}`)
+    expect(new Set(sent).size).toBe(sent.length)
+    expect(await store.shipping.attemptsForOrder(order.id)).toHaveLength(1)
+    service.dispose()
+  })
+
+  it('8: a server stopped mid-run resumes the order at boot, and the order queued behind it starts when it ends', async () => {
+    let first = true
+    const { steps, job } = recordingJob(async (input, machineId) => {
+      if (first) {
+        first = false
+        return await running(input, machineId)
+      }
+      return await provedShippingJob(input, machineId)
+    })
+    const { store, service, review, admitter } = await started(job)
+    service.dispose()
+    const a = await admitter.enqueue(laneWriter(admitter), {
+      issueId: (await review('mid-run')).id,
+      ...approval,
+    })
+    await admitter.runOrder(a.order.id)
+    expect((await store.shipping.getOrder(a.order.id))?.state).toBe('preflight')
+    const b = await admitter.enqueue(laneWriter(admitter), {
+      issueId: (await review('queued behind')).id,
+      ...approval,
+    })
+    // The restart: a new service, started, recovering at boot.
+    const restarted = new ShippingService({
+      ...(service as unknown as { deps: Deps }).deps,
+      background: true,
+    })
+    await restarted.reconcile()
+    await until(async () => (await store.shipping.getOrder(b.order.id))?.state === 'shipped')
+    const ofA = steps.filter((step) => step.orderId === a.order.id)
+    const ofB = steps.filter((step) => step.orderId === b.order.id)
+    expect(ofA[1]).toMatchObject({ operation: 'preflight', generation: 1 })
+    expect(ofB[0]!.at).toBeGreaterThanOrEqual(ofA.at(-1)!.at)
+    expect(await store.shipping.attemptsForOrder(a.order.id)).toHaveLength(1)
+    await idle(restarted)
+    restarted.dispose()
+  })
+
+  it('2: a hundred idle workspaces issue no shipping statement in an idle minute', async () => {
+    // One started service per workspace, each listening to the order changes. Before this
+    // task each read its orders every two seconds: 3 000 passes a minute for a hundred.
+    const fixture = await started(provedShippingJob, { refresh: true })
+    const services = [fixture.service, ...Array.from({ length: 99 }, () => fixture.build())]
+    await idle(fixture.service)
+    useFakeTimersAfterConnect()
+    const { byQuery } = await countStatements(fixture.store, async () => {
+      for (let second = 0; second < 60; second++) await vi.advanceTimersByTimeAsync(1_000)
+    })
+    vi.useRealTimers()
+    expect([...byQuery.keys()].filter((key) => /ship_/.test(key))).toEqual([])
+    for (const service of services) service.dispose()
+  })
+
+  /**
+   * KNOWN DEFECT, documented and owned by POD-7829: two processes that BOTH hold
+   * a link to the order's machine (only while a link moves) both drive its one
+   * attempt. The one that did not claim it finds no lease of its own, resumes
+   * the unfinished attempt as a restart does (`claimAttempt` is not called for
+   * an unfinished attempt), and sends the same step again. A process WITHOUT the
+   * link never does (the cross-process test in
+   * `shipping-pass-triggers.core-process.bun.test.ts`).
+   */
+  it('6: two holders of one machine link both send its step (known defect, POD-7829)', async () => {
+    let releaseClaimer!: () => void
+    const claimerHeld = new Promise<void>((resolve) => {
+      releaseClaimer = resolve
+    })
+    let calls = 0
+    const { steps, job } = recordingJob(async (input, machineId) => {
+      calls += 1
+      // The claimer's step is still out when the other holder hears the change.
+      if (calls === 1) await claimerHeld
+      return await running(input, machineId)
+    })
+    const fixture = await started(job)
+    const claimer = fixture.service
+    const other = fixture.build()
+    const issue = await fixture.review('two link holders')
+    const { order } = await claimer.enqueue(laneWriter(claimer), {
+      issueId: issue.id,
+      ...approval,
+    })
+    await until(() => steps.length === 1)
+    // The other holder hears the saved claim (what its local refresh tells it).
+    fixture.changed()
+    await until(() => steps.length === 2)
+    releaseClaimer()
+    expect(steps.map((step) => `${step.operation}:${step.action}:${step.generation}`)).toEqual([
+      'preflight:start:1',
+      'preflight:start:1',
+    ])
+    expect(await fixture.store.shipping.attemptsForOrder(order.id)).toHaveLength(1)
+    await idle(claimer)
+    await idle(other)
+    claimer.dispose()
+    other.dispose()
+  })
+
+  it('1: a disposed service asks for nothing more', async () => {
+    const { service, changed } = await started()
+    const counted = countPasses(service)
+    service.dispose()
+    changed()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(counted.passes).toBe(0)
+  })
+})
+
+/**
+ * WHAT ONE PASS READS (POD-7921 acceptance 10), the same before and after the
+ * passes lost their interval: over an empty queue, and finding one queued order
+ * (its run stubbed, so only the pass is counted). Driven by `tick`, with no
+ * trigger, so the same test runs on the code before the change.
+ */
+describe('ShippingService pass statement counts (POD-7921)', () => {
+  it('one pass over an empty queue and one that finds a queued order', async () => {
+    const { store, issues, service } = await harness(provedShippingJob, { checkOrderPlane: false })
+    const empty = await countStatements(store, async () => await service.tick())
+    const issue = await issues.crud.create(issues.reports.store.serverWriter, {
+      repoPath: '/repo',
+      title: 'counted pass',
+      startNow: false,
+    })
+    await issues.crud.update(issues.reports.store.serverWriter, issue.id, { stage: 'review' })
+    await service.enqueue(laneWriter(service), { issueId: issue.id, ...approval })
+    const run = vi.spyOn(service, 'runOrder').mockResolvedValue()
+    const one = await countStatements(store, async () => await service.tick())
+    expect(run).toHaveBeenCalledTimes(1)
+    run.mockRestore()
+    process.stdout.write(
+      `POD-7921 pass statements (${process.env.PODIUM_TEST_STORE_ENGINE ?? 'sqlite'}): empty=${empty.statements} one-queued=${one.statements}\n`,
+    )
+    // Measured on the code before this task (f44e96c990) and after: the same, both engines.
+    expect({ empty: empty.statements, oneQueued: one.statements }).toEqual({
+      empty: 3,
+      oneQueued: 16,
+    })
+    service.dispose()
   })
 })
