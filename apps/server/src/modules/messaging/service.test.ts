@@ -196,11 +196,9 @@ describe('MessagingService session bridge', () => {
     )
   })
 
-  it.each([
-    [],
-    [binding('99')],
-    [binding(), binding('42', OTHER)],
-  ])('silently refuses unbound or ambiguous chats for every inbound path', async (bindings) => {
+  it.each(
+    [[], [binding('99')], [binding(), binding('42', OTHER)]].map((bindings) => ({ bindings })),
+  )('silently refuses unbound or ambiguous chats for every inbound path', async ({ bindings }) => {
     const h = await harness(bindings)
     await h.inbound('hello')
     await h.inbound('/help')

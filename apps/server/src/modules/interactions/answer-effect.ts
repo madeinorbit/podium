@@ -109,7 +109,6 @@ async function sessionAnswerTarget(
 ): Promise<SyncWriteTarget> {
   if (writer.kind === 'system') return undefined
   const principal = writer
-  if (principal.kind === 'system') return undefined
   const plane = await sessionCommandCtx(modules, principal.capability, false, 'trpc')
   try {
     const row = await plane.target(sessionId as SessionId, 'sessions.answerAskUserQuestion')

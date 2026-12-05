@@ -239,7 +239,7 @@ const sessionsGroup: Group = {
       }),
       write: async ({ store }) => {
         await store.layout.set(sessions.scope, sessions.ALICE, 'dockTab', 'shell', AT)
-        await store.layout.clear(sessions.scope, sessions.BOB, 'superOpen')
+        await store.layout.clear(sessions.scope, sessions.BOB, 'tips.firstSend')
       },
     },
     dockShells: {

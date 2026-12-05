@@ -681,7 +681,6 @@ export class StoreDatabase {
     // Person memory's recall is always on (POD-7745): its FTS5 index is small
     // (a person's facts), so it does not wait on the command-palette switch.
     await store.personMemory.ensureSearch()
-    await store.seed()
   }
 
   /**
@@ -760,7 +759,6 @@ export class StoreDatabase {
         // A reader (POD-7766) repairs and seeds nothing: the writers did, and it cannot.
         if (this.vaultBoot.readOnly !== true) await store.refuseAndRepair()
         await store.openVault(this.vaultBoot.vaultKeyPath, this.vaultBoot.queryOnly)
-        if (this.vaultBoot.readOnly !== true) await store.seed()
       } catch (error) {
         // A workspace nobody provisioned has no feed row, and a Postgres store refuses
         // its first transaction there (contract C4). Say that, not the statement it hit.
@@ -1685,8 +1683,6 @@ export class SessionStore {
     await this.refuseLegacyIdentities()
     await this.backfillLegacyWorktreeMachines(this.hostMachine?.id)
   }
-
-  async seed(): Promise<void> {}
 
   /** Run-once historical migration; no receipt until the host is enrolled. */
   // LEGACY(remove-after: 2027-05): Pin v0.1.0 worktrees to an enrolled host; removing this drops that boot repair.
