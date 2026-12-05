@@ -4948,6 +4948,15 @@ export class SessionRegistry {
       policy: shippingPolicy,
       repair: shipwright,
       background: false,
+      // A pass, never a poll (POD-7921): every saved change of an order, a hold or
+      // a stack edge, whichever process saved it, asks for one.
+      onOrdersChanged: (listener) =>
+        localRefreshOf(this.store).on(['shipOrder', 'shipLane'], () => listener()),
+      // A run sends its steps over THIS process's machine link (POD-7921).
+      machineLinks: {
+        linked: (machineId) => machines.hasDaemon(machineId),
+        any: () => machines.onlineMachineIds().length > 0,
+      },
       resourceAdmission: {
         acquire: async ({ order, attempt, issue, names, ttlSeconds }) => {
           const key = shippingLockKey(order.id, attempt.id, attempt.leaseGeneration)
@@ -5836,9 +5845,10 @@ export class SessionRegistry {
         void sessionsSvc.finalizeDeferredStopKill(msg.sessionId).catch(() => {})
       },
     })
-    // Shipping retries its durable work and recovers unfinished acknowledgements.
-    // Its remaining history scans are tracked by POD-6797.
-    if (!backgroundDisabled) {
+    // Shipping's passes run where its machine links are (POD-7921), so every process
+    // that is not only recovering registers its triggers; a process with no link asks
+    // for no pass. Its boot recovery (`reconcile` in `hydrate`) stays the worker's.
+    if (!bootOnly) {
       shipping.start()
     }
     // The durable queued-row pass runs in `hydrate`. Called here it

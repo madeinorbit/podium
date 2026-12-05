@@ -325,13 +325,15 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   },
   {
     file: 'modules/shipping/service.ts',
-    name: 'ShippingService.start:this.timer',
-    reason: 'owned by POD-7921: shipping scheduling and a shipping run’s resource lease.',
+    name: 'ShippingService.armLeaseDeadline:this.leaseDeadline',
+    reason:
+      'stays: one single-shot timer of the process that runs shipping (a lease deadline or a failed pass’s retry).',
   },
   {
     file: 'modules/shipping/service.ts',
     name: 'ShippingService.acquireResources:lease.timer',
-    reason: 'owned by POD-7921: shipping scheduling and a shipping run’s resource lease.',
+    reason:
+      'stays: heartbeat of the locks a shipping run in this process holds; dies with the run.',
   },
   {
     file: 'modules/credentials/chatgpt-plan/session-renewal.ts',

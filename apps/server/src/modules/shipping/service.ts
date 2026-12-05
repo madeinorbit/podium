@@ -68,7 +68,10 @@ import {
 } from './repair-contract'
 
 const LEASE_MS = 45_000
-const SCHEDULER_INTERVAL_MS = 2_000
+/** The first wait before a pass that failed is tried again; it doubles per failure. */
+const PASS_RETRY_MIN_MS = 2_000
+/** The longest wait between two tries of a pass that keeps failing. */
+const PASS_RETRY_MAX_MS = 60_000
 const log = createLogger('server:shipping')
 
 export interface ApprovedShipOrderInput {
@@ -297,7 +300,26 @@ export interface ShippingServiceDeps {
   beforeCompletionCommit?: (receipt: DeliveryReceipt) => void
   repair?: ShippingRepairPort
   beforeRepairAcknowledge?: (resultToken: string) => void
+  /** False: no pass is ever asked for by itself; the caller drives `tick` and
+   *  `reconcile`, or calls `start`. Absent: `start` runs at construction. */
   background?: boolean
+  /**
+   * SAVED ORDER CHANGES, WHOEVER SAVED THEM (POD-7921): the local refresh of the
+   * order records (`shipOrder`, `shipLane`), which every saved change of an order,
+   * a hold or a stack edge reaches, from any process. `start` registers one
+   * listener; it is told nothing but that something changed. Absent: no listener.
+   */
+  onOrdersChanged?(listener: () => void): () => void
+  /**
+   * THE MACHINES THIS PROCESS HOLDS A LINK TO (POD-7921). A run sends each step
+   * over this process's machine link, so a pass takes only orders whose machine
+   * is linked here, and asks for nothing when no machine is. Absent: every
+   * machine counts as linked, as in one process with its own daemon.
+   */
+  machineLinks?: {
+    linked(machineId: MachineId): boolean
+    any(): boolean
+  }
   /**
    * Where the LEASE PROJECTION waits for the outermost commit [POD-3366]. Both
    * claims install a lease on the statement after a `ledger.commit`, and that
@@ -427,9 +449,21 @@ export class ShippingService {
   private readonly inFlight = new Set<string>()
   private admissionTail: Promise<void> = Promise.resolve()
   private admissionsInFlight = 0
-  private timer: ReturnType<typeof setInterval> | undefined
   /** True while a scheduler pass is running — see {@link ShippingService.tick}. */
   private ticking = false
+  /** Set by `start`, cleared by `dispose`: whether passes are asked for at all. */
+  private triggersOn = false
+  private disposed = false
+  /** A pass was asked for while one ran (or was skipped): run exactly one more after it. */
+  private passAgain = false
+  private offOrdersChanged: (() => void) | undefined
+  /** The one single-shot timer of this service: a lease deadline or a failed pass's retry. */
+  private leaseDeadline: ReturnType<typeof setTimeout> | undefined
+  /** When the earliest lease the last pass watched runs out (ms since epoch). */
+  private leaseDeadlineAt: number | undefined
+  /** When a pass that failed is tried again, and how long the last wait was. */
+  private retryAt: number | undefined
+  private retryDelayMs = 0
 
   constructor(private readonly deps: ShippingServiceDeps) {
     this.leases = new LeaseProjection(deps.applyCommit)
@@ -437,12 +471,86 @@ export class ShippingService {
     if (deps.background !== false) this.start()
   }
 
+  /**
+   * NO POLL (POD-7921). A pass runs only when something happened that can make an
+   * order runnable: a saved order change from any process (`onOrdersChanged`), a
+   * run that ended here, an admission that ended here, a lease that ran out
+   * (`armLeaseDeadline`), a failed pass's retry, and `reconcile` at boot and on
+   * every machine connection. An idle workspace runs none and reads nothing.
+   */
   start(): void {
-    if (this.timer) return
-    this.timer = setInterval(() => {
-      void this.tick().catch((err) => log.warn('scheduler tick failed', { err }))
-    }, SCHEDULER_INTERVAL_MS)
-    this.timer.unref?.()
+    if (this.triggersOn || this.disposed) return
+    this.triggersOn = true
+    this.offOrdersChanged = this.deps.onOrdersChanged?.(() => this.requestPass('orders changed'))
+  }
+
+  /**
+   * Ask for a pass. One starts now unless one is running, or an admission is in
+   * flight; then exactly one more starts after it (`tick`'s finally, or the
+   * admission's end), however many asked. Passes never overlap.
+   */
+  private requestPass(reason: string): void {
+    if (!this.triggersOn) return
+    if (this.ticking) {
+      this.passAgain = true
+      return
+    }
+    // The admission's end asks again (`enqueue`).
+    if (this.admissionsInFlight > 0) return
+    // No machine is linked here: nothing here can run. A link asks by `reconcile`.
+    if (this.deps.machineLinks && !this.deps.machineLinks.any()) return
+    void this.tick().catch((err) => log.warn('shipping pass failed', { err, reason }))
+  }
+
+  /** Whether a run of `order` may start in this process: its machine is linked here. */
+  private linkedHere(order: ShipOrder): boolean {
+    // An order saved without a machine names none to check; its claim resolves one.
+    if (!this.deps.machineLinks || order.machineId === undefined) return true
+    return this.deps.machineLinks.linked(order.machineId)
+  }
+
+  /**
+   * THE ONE TIMER (POD-7921): it fires at the earlier of the lease deadline the
+   * last pass found and a failed pass's retry, and asks for a pass. Losing it is
+   * harmless: a restarted process runs `reconcile`.
+   */
+  private armLeaseDeadline(): void {
+    if (this.leaseDeadline !== undefined) clearTimeout(this.leaseDeadline)
+    this.leaseDeadline = undefined
+    if (!this.triggersOn) return
+    const at = Math.min(this.leaseDeadlineAt ?? Infinity, this.retryAt ?? Infinity)
+    if (at === Infinity) return
+    this.leaseDeadline = setTimeout(
+      () => {
+        this.leaseDeadline = undefined
+        this.requestPass('lease deadline')
+      },
+      Math.max(0, at - Date.now()) + 1,
+    )
+    this.leaseDeadline.unref?.()
+  }
+
+  /** A pass or a run failed: try again later, waiting twice as long each time. */
+  private retryLater(): void {
+    if (this.retryAt !== undefined && this.retryAt > Date.now()) return
+    this.retryDelayMs = Math.min(
+      this.retryDelayMs === 0 ? PASS_RETRY_MIN_MS : this.retryDelayMs * 2,
+      PASS_RETRY_MAX_MS,
+    )
+    this.retryAt = Date.now() + this.retryDelayMs
+    this.armLeaseDeadline()
+  }
+
+  /** The earliest unexpired lease of `orderIds` not running here, if any. */
+  private earliestLeaseExpiry(orderIds: Iterable<ShipOrderId>, now: number): number | undefined {
+    let earliest: number | undefined
+    for (const id of orderIds) {
+      if (this.inFlight.has(id)) continue
+      const lease = this.leases.get(id)
+      if (!lease || lease.expiresAt <= now) continue
+      if (earliest === undefined || lease.expiresAt < earliest) earliest = lease.expiresAt
+    }
+    return earliest
   }
 
   /** Resolve the intentionally tiny `issues.ship` command into the live approval
@@ -509,6 +617,9 @@ export class ShippingService {
     } finally {
       this.admissionsInFlight -= 1
       release()
+      // The order admitted here starts now, not after the local refresh's round
+      // trip; and a pass skipped for this admission runs.
+      if (this.admissionsInFlight === 0) this.requestPass('admission ended')
     }
   }
 
@@ -873,15 +984,29 @@ export class ShippingService {
     // read, the schedule build. Two ticks overlapping both build a schedule from
     // the same pre-admission snapshot and both pick the same head order; the
     // custody check in `runOrder` is then the only thing between them and a
-    // double admission. Skipped, not queued: the schedule is recomputed from
-    // durable order state every pass, so a dropped tick decides the same queue
-    // one interval later.
-    if (this.ticking) return
+    // double admission. A tick that lands on a running pass starts nothing; once
+    // the service is started it is not dropped either: exactly one more pass
+    // runs after the running one (POD-7921), because no 2-second interval comes
+    // to decide the queue again.
+    if (this.ticking) {
+      if (this.triggersOn) this.passAgain = true
+      return
+    }
     this.ticking = true
     try {
       await this.runTick()
+      this.retryAt = undefined
+      this.retryDelayMs = 0
+    } catch (error) {
+      this.retryLater()
+      throw error
     } finally {
       this.ticking = false
+      this.armLeaseDeadline()
+      if (this.passAgain && !this.disposed) {
+        this.passAgain = false
+        this.requestPass('asked during a pass')
+      }
     }
   }
 
@@ -890,6 +1015,13 @@ export class ShippingService {
     await this.recoverCoveredPrefixes()
     const now = Date.now()
     const orders = await this.ordersWithNativeStackEdges()
+    // The orders whose lease deadline this pass arms: the active ones it saw, and
+    // the one it runs (POD-7921).
+    const watched = new Set<ShipOrderId>(
+      orders
+        .filter((order) => !['queued', 'held', 'shipped', 'cancelled'].includes(order.state))
+        .map((order) => order.id),
+    )
     const schedule = shippingSchedule(orders, [], Date.parse(this.now()))
     const trains = [...schedule.trains].sort(
       (left, right) =>
@@ -900,7 +1032,9 @@ export class ShippingService {
     let next: ShipOrder | undefined
     let coveredPrefix: ShipOrder[] = []
     for (const train of trains) {
-      const available = train.orders.filter((order) => !this.inFlight.has(order.id))
+      const available = train.orders.filter(
+        (order) => !this.inFlight.has(order.id) && this.linkedHere(order),
+      )
       if (available.length === 0) continue
       const tail = available.at(-1)!
       if (
@@ -916,7 +1050,9 @@ export class ShippingService {
       break
     }
     next ??= schedule.entries.find(({ order, blockedBy }) => {
-      if (blockedBy.length > 0 || this.inFlight.has(order.id)) return false
+      if (blockedBy.length > 0 || this.inFlight.has(order.id) || !this.linkedHere(order)) {
+        return false
+      }
       if (order.state === 'queued') return true
       if (order.state === 'held' || order.state === 'shipped' || order.state === 'cancelled') {
         return false
@@ -924,7 +1060,12 @@ export class ShippingService {
       const lease = this.leases.get(order.id)
       return !lease || lease.expiresAt <= now
     })?.order
-    if (next) await this.runOrder(next.id, coveredPrefix)
+    if (next) {
+      watched.add(next.id)
+      for (const order of coveredPrefix) watched.add(order.id)
+      await this.runOrder(next.id, coveredPrefix)
+    }
+    this.leaseDeadlineAt = this.earliestLeaseExpiry(watched, Date.now())
   }
 
   /** Boot/reconnect reconciliation. Every active state is resumed from durable
@@ -953,8 +1094,15 @@ export class ShippingService {
     const custodyIds = [orderId, ...coveredPrefix.map((order) => order.id)]
     if (custodyIds.some((id) => this.inFlight.has(id))) return
     for (const id of custodyIds) this.inFlight.add(id)
+    // How the run ended decides what is asked for after it (POD-7921).
+    let ended: 'ran' | 'not-here' | 'threw' = 'ran'
     try {
       let order = await this.requiredOrder(orderId)
+      // Its steps go over this process's machine link: another process runs it.
+      if (!this.linkedHere(order)) {
+        ended = 'not-here'
+        return
+      }
       if (order.state === 'held' || order.state === 'shipped' || order.state === 'cancelled') return
       let attempt = await this.latestAttempt(order)
       if (
@@ -1410,8 +1558,16 @@ export class ShippingService {
           this.leases.delete(covered.order.id)
         }
       }
+    } catch (error) {
+      ended = 'threw'
+      throw error
     } finally {
       for (const id of custodyIds) this.inFlight.delete(id)
+      // The next order of the same destination is free now, and `inFlight` just
+      // changed, which no saved row says. A run that failed is tried again later,
+      // not at once, so a failing order cannot spin.
+      if (ended === 'ran') this.requestPass('run ended')
+      else if (ended === 'threw') this.retryLater()
     }
   }
 
@@ -1912,8 +2068,12 @@ export class ShippingService {
   }
 
   dispose(): void {
-    if (this.timer) clearInterval(this.timer)
-    this.timer = undefined
+    this.disposed = true
+    this.triggersOn = false
+    this.offOrdersChanged?.()
+    this.offOrdersChanged = undefined
+    if (this.leaseDeadline !== undefined) clearTimeout(this.leaseDeadline)
+    this.leaseDeadline = undefined
     for (const lease of this.activeResourceLeases) {
       lease.lost = true
       if (lease.timer) clearInterval(lease.timer)
