@@ -148,6 +148,9 @@ interface TestFrame {
 }
 
 const testTransactionScope = new AsyncLocalStorage<TestFrame>()
+// Match the real store's single-writer slot. Separate operations on this fixture's
+// one SQLite connection cannot overlap BEGINs; workspace handles share the same tail.
+const testTransactionTails = new WeakMap<FullTestDrizzle, Promise<unknown>>()
 
 /** The fixture's instance, bound to the sync tables as a store's is (POD-6977). */
 function buildTestDrizzle(db: SqlDatabase): FullTestDrizzle {
@@ -211,9 +214,15 @@ function testQueriesOn(rootDb: FullTestDrizzle, workspaceId: string): TestSyncQu
           testTransactionScope.run({ tx: inner, context: current.context }, fn),
         )
       }
-      return rootDb.transaction((tx) => testTransactionScope.run({ tx, context }, fn), {
-        behavior: 'immediate',
-      })
+      const previous = testTransactionTails.get(rootDb) ?? Promise.resolve()
+      const pending = previous.then(() =>
+        rootDb.transaction((tx) => testTransactionScope.run({ tx, context }, fn), {
+          behavior: 'immediate',
+        }),
+      )
+      // A refused write must not prevent the next queued operation from running.
+      testTransactionTails.set(rootDb, pending.catch(() => undefined))
+      return await pending
     },
   }
 }
