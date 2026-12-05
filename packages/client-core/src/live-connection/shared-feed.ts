@@ -23,8 +23,9 @@
  *   to the next waiting tab. The new leader posts down before it dials and up
  *   after its welcome, so every follower heals across the frames nobody relayed.
  *   A leader also resigns on `pagehide` and `freeze`. A follower that hears
- *   nothing for {@link LEADER_SILENT_MS} while it follows an up link marks it
- *   down and, when it is on screen, steals the lock.
+ *   nothing for {@link LEADER_SILENT_MS} while it follows an up link asks the
+ *   leader; with no answer in {@link LEADER_ASK_MS} it marks the link down and,
+ *   when it is on screen, steals the lock.
  *
  * The request socket (`/client`) stays one per tab: it carries that tab's
  * terminals, presence, topics and views. A platform without Web Locks or
@@ -47,8 +48,15 @@ const log = createLogger('client-core:shared-feed')
 
 /** How often a leader repeats its link when nothing else was posted. */
 export const LEADER_BEACON_MS = 5_000
-/** A follower that heard nothing from its leader this long marks the feed down. */
+/** A follower that heard nothing from its leader this long asks it whether it is there. */
 export const LEADER_SILENT_MS = 30_000
+/**
+ * How long a silent leader has to answer that ask before the follower marks the feed down
+ * and, on screen, takes the lock. A hidden leader's timers are throttled (Chrome: about once a
+ * minute), so its beacon goes quiet while the tab is fine; its channel handler is not
+ * throttled and answers at once. Only a frozen or dead page misses this.
+ */
+export const LEADER_ASK_MS = 5_000
 
 /** The part of the Web Locks API this uses (`navigator.locks`). */
 export interface FeedLockManager {
@@ -207,7 +215,12 @@ export class SharedFeedLink implements FeedLink {
   private retargetOrigin: string | undefined
   private beaconTimer: ReturnType<typeof setInterval> | undefined
   private silenceTimer: ReturnType<typeof setInterval> | undefined
+  private askTimer: ReturnType<typeof setTimeout> | undefined
   private lastHeardAt = 0
+  /** Messages heard from the followed leader: an ask is answered when this moves. */
+  private heard = 0
+  private heardAtAsk: number | undefined
+  private askedAt = 0
   private offLifecycle: (() => void) | undefined
   /** The leader's welcome kind tokens, posted with its link. */
   private leaderKindTokens: SyncKindTokens | undefined
@@ -495,6 +508,7 @@ export class SharedFeedLink implements FeedLink {
       }
     }
     this.lastHeardAt = Date.now()
+    this.heard += 1
     if (message.type === 'link') {
       if (message.health.status === 'up') this.follow(message.kindTokens)
       else if (this.following) {
@@ -539,18 +553,37 @@ export class SharedFeedLink implements FeedLink {
 
   private clearSilence(): void {
     if (this.silenceTimer !== undefined) clearInterval(this.silenceTimer)
+    if (this.askTimer !== undefined) clearTimeout(this.askTimer)
     this.silenceTimer = undefined
+    this.askTimer = undefined
+    this.heardAtAsk = undefined
   }
 
   private checkSilence(): void {
     if (!this.active || this.roleValue !== 'follower' || !this.following) return
-    const silentForMs = Date.now() - this.lastHeardAt
-    if (silentForMs < LEADER_SILENT_MS) return
-    log.warn('feed leader silent; marking the feed down', { silentForMs })
-    this.unfollow()
-    this.opts.reports.link('lost')
-    // A tab on screen takes the feed over; a hidden one waits its turn.
-    if (this.opts.share.isVisible?.() !== false) this.requestLock(true)
+    if (this.heardAtAsk !== undefined) {
+      if (this.heard > this.heardAtAsk) {
+        // Answered: a hidden leader whose timers are throttled, not a gone one.
+        this.heardAtAsk = undefined
+        return
+      }
+      if (Date.now() - this.askedAt < LEADER_ASK_MS) return
+      const silentForMs = Date.now() - this.lastHeardAt
+      log.warn('feed leader did not answer; marking the feed down', { silentForMs })
+      this.unfollow()
+      this.opts.reports.link('lost')
+      // A tab on screen takes the feed over; a hidden one waits its turn.
+      if (this.opts.share.isVisible?.() !== false) this.requestLock(true)
+      return
+    }
+    if (Date.now() - this.lastHeardAt < LEADER_SILENT_MS) return
+    this.heardAtAsk = this.heard
+    this.askedAt = Date.now()
+    this.post({ type: 'ask' })
+    this.askTimer = setTimeout(() => {
+      this.askTimer = undefined
+      this.checkSilence()
+    }, LEADER_ASK_MS)
   }
 
   private post(message: ShareMessage): void {

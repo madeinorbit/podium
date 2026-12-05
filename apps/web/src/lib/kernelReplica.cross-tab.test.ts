@@ -215,6 +215,73 @@ describe('kernel replica cross-tab feed share', () => {
     unsubscribe()
   })
 
+  it('never applies a relayed frame above the follower cursor while it heals', async () => {
+    const factory = new IDBFactory()
+    const databaseName = `kernel-cross-tab-heal-${Date.now()}`
+    // Each heal waits for the test to answer it, so relayed frames land mid-heal.
+    const heals: string[] = []
+    const gates = new Map<number, () => void>()
+    const opened = (from: number) =>
+      new Promise<void>((resolve) => {
+        gates.set(from, resolve)
+      })
+    const waiting = new Map<number, Promise<void>>([
+      [0, opened(0)],
+      [4, opened(4)],
+    ])
+    const answers: Record<number, [number, string[]]> = {
+      0: [3, ['heal-a', 'heal-b', 'heal-c']],
+      4: [6, ['heal-e', 'heal-f']],
+    }
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const request = new URL(url, 'http://localhost')
+        if (request.pathname !== '/sync/delta') return syncResponse(0, [])
+        const from = Number(request.searchParams.get('from'))
+        heals.push(`from ${from}`)
+        await waiting.get(from)
+        const [to, ids] = answers[from] ?? [from, []]
+        return deltaResponse(from, to, ids)
+      }),
+    )
+    const { socket } = await twoTabs(databaseName, factory)
+    if (first === undefined || second === undefined) throw new Error('tabs not open')
+    const observer = second.createReplicaFn(asClientPrincipal(asUserId('alice'), 'installation-a'))
+    const ids = () =>
+      observer
+        .rows('issueProjections')
+        .map((row) => (row as { id: string }).id)
+        .sort()
+    await vi.waitFor(() => {
+      expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
+    })
+
+    // Both tabs stand at 0. A frame from 2 is a gap: each heals from 0, and the
+    // frames after it arrive while that heal is open.
+    socket.recv(liveDelta(3, 'live-c'))
+    await vi.waitFor(() => expect(heals.filter((h) => h === 'from 0')).toHaveLength(2))
+    socket.recv(liveDelta(4, 'live-d'))
+    socket.recv(liveDelta(6, 'live-f'))
+    await settle()
+    expect(ids()).toEqual([])
+
+    // The heal reaches 3: the buffered frame from 3 applies, the one from 5 does
+    // not (its fromSeq is not the cursor), and a second heal reads from 4.
+    gates.get(0)?.()
+    await vi.waitFor(() => {
+      expect(ids()).toEqual(['heal-a', 'heal-b', 'heal-c', 'live-d'])
+      expect(heals).toContain('from 4')
+    })
+    expect(ids()).not.toContain('live-f')
+
+    gates.get(4)?.()
+    await vi.waitFor(() => {
+      expect(ids()).toEqual(['heal-a', 'heal-b', 'heal-c', 'heal-e', 'heal-f', 'live-d'])
+    })
+    await Promise.all([first.store.settled(), second.store.settled()])
+  })
+
   it('relays a rescope eviction into the follower replica', async () => {
     const factory = new IDBFactory()
     const databaseName = `kernel-cross-tab-rescope-${Date.now()}`
@@ -284,6 +351,62 @@ function issueRow(id: string, title: string) {
     owner: 'alice',
     visibility: 'personal',
     description: { value: '' },
+  })
+}
+
+function change(seq: number, id: string) {
+  return {
+    seq,
+    entity: 'issueProjection',
+    entityId: id,
+    op: 'upsert' as const,
+    value: issueRow(id, id),
+  }
+}
+
+/** One live frame ending at `seq` (from `seq - 1`), as the feed socket carries it. */
+function liveDelta(seq: number, id: string) {
+  return {
+    type: 'feedDelta' as const,
+    feedId: 'feed-1',
+    epoch: 'epoch-1',
+    fromSeq: seq - 1,
+    seq,
+    minAvailableSeq: 0,
+    changes: [change(seq, id)],
+  }
+}
+
+/** An HTTP heal from `fromSeq` to `seq`, one row per step. */
+function deltaResponse(fromSeq: number, seq: number, ids: string[]): Response {
+  const values = [
+    {
+      type: 'syncMeta',
+      kindTokens: {},
+      formatVersion: 1,
+      mode: 'delta',
+      transferId: 'heal',
+      feedId: 'feed-1',
+      epoch: 'epoch-1',
+      fromSeq,
+      seq,
+      minAvailableSeq: 0,
+      wireVersion: CLIENT_WIRE_VERSION,
+      wireSchemaDigest: wireSchemaDigest(),
+    },
+    ...ids.map((id, i) => ({
+      type: 'feedDelta',
+      feedId: 'feed-1',
+      epoch: 'epoch-1',
+      fromSeq: fromSeq + i,
+      seq: fromSeq + i + 1,
+      minAvailableSeq: 0,
+      changes: [change(fromSeq + i + 1, id)],
+    })),
+    { type: 'syncComplete', transferId: 'heal', seq, records: ids.length, rows: ids.length },
+  ]
+  return new Response(values.map((v) => `${JSON.stringify(v)}\n`).join(''), {
+    headers: { 'content-type': 'application/x-ndjson' },
   })
 }
 

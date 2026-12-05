@@ -18,10 +18,12 @@ import type { FeedBroadcastChannel } from './feed-relay'
 import {
   type FeedLockManager,
   type FeedSharePort,
+  LEADER_ASK_MS,
   LEADER_BEACON_MS,
   LEADER_SILENT_MS,
   type PageLifecycleSource,
   SharedFeedLink,
+  sharedFeedName,
 } from './shared-feed'
 
 const settle = async (): Promise<void> => {
@@ -44,6 +46,8 @@ interface LockEntry {
 
 /** Web Locks: per name, FIFO grants, abortable waits, steal. */
 class FakeLocks {
+  /** `request|grant|release <name> <tab>`, in order. */
+  readonly log: string[] = []
   private readonly names = new Map<string, { holder?: LockEntry; queue: LockEntry[] }>()
 
   holderOf(tab: number): boolean {
@@ -55,7 +59,20 @@ class FakeLocks {
       request: (name, options, callback) =>
         new Promise<void>((resolve, reject) => {
           const state = this.state(name)
-          const entry: LockEntry = { callback, resolve, reject, granted: false, tab }
+          this.log.push(`request ${name} ${tab}`)
+          const entry: LockEntry = {
+            callback,
+            resolve: () => {
+              this.log.push(`release ${name} ${tab}`)
+              resolve()
+            },
+            reject: (error) => {
+              if (entry.granted) this.log.push(`release ${name} ${tab}`)
+              reject(error)
+            },
+            granted: false,
+            tab,
+          }
           if (options.steal === true) {
             const held = state.holder
             state.holder = undefined
@@ -104,6 +121,7 @@ class FakeLocks {
 
   private grant(state: { holder?: LockEntry; queue: LockEntry[] }, entry: LockEntry): void {
     entry.granted = true
+    this.log.push(`grant ${entry.tab}`)
     state.holder = entry
     void Promise.resolve()
       .then(() => entry.callback({}))
@@ -494,12 +512,81 @@ describe('one feed socket per browser profile', () => {
     // The leader's page stops running (frozen) but keeps its lock.
     ;(leader.link as unknown as { post: () => void }).post = () => {}
     await vi.advanceTimersByTimeAsync(LEADER_SILENT_MS + LEADER_BEACON_MS)
+    // It was asked, and has a moment to answer.
+    expect(visible.link.connected).toBe(true)
+    await vi.advanceTimersByTimeAsync(LEADER_ASK_MS + 10)
 
     expect(hidden.link.connected).toBe(false)
     expect(hidden.link.role).toBe('follower')
     expect(visible.link.role).toBe('leader')
     expect(visible.sink.port.disconnected).toHaveBeenCalled()
     expect(visible.socket()).toBeDefined()
+  })
+
+  it('keeps a hidden leader whose timers are throttled: it answers the ask', async () => {
+    vi.useFakeTimers()
+    const b = browser()
+    const leader = b.tab({ visible: false })
+    const follower = b.tab()
+    leader.link.connect()
+    await vi.advanceTimersByTimeAsync(10)
+    follower.link.connect()
+    await vi.advanceTimersByTimeAsync(10)
+    leader.socket()?.up()
+    await vi.advanceTimersByTimeAsync(10)
+    expect(follower.link.connected).toBe(true)
+
+    // A hidden tab's timers stop for a minute at a time: no beacon, no heartbeat.
+    // Its channel handler still runs.
+    const throttled = leader.link as unknown as { beaconTimer?: ReturnType<typeof setInterval> }
+    clearInterval(throttled.beaconTimer)
+    // The feed socket itself stays healthy: the server keeps answering its pings.
+    const socket = leader.socket() as FakeSocket
+    const pongs = setInterval(() => socket.recv({ type: 'pong' }), 1_000)
+    await vi.advanceTimersByTimeAsync(3 * (LEADER_SILENT_MS + LEADER_ASK_MS))
+    clearInterval(pongs)
+
+    expect(follower.link.connected).toBe(true)
+    expect(follower.link.role).toBe('follower')
+    expect(leader.link.role).toBe('leader')
+    expect(b.sockets).toHaveLength(1)
+    expect(follower.sink.port.disconnected).not.toHaveBeenCalled()
+  })
+
+  it('releases the old principal before it leads the new one on a switch or sign-out', async () => {
+    const b = browser()
+    const alice = b.tab({ key: 'db:alice' })
+    const aliceToo = b.tab({ key: 'db:alice' })
+    alice.link.connect()
+    aliceToo.link.connect()
+    await settle()
+    alice.socket()?.up()
+    await settle()
+
+    // The tab switches workspace: its runtime disposes the old link, then builds the next.
+    alice.link.dispose()
+    const bob = b.tab({ key: 'db:bob' })
+    bob.link.connect()
+    await settle()
+
+    const log = b.locks.log
+    const released = log.indexOf(`release ${sharedFeedName('db:alice')} ${alice.id}`)
+    const requested = log.indexOf(`request ${sharedFeedName('db:bob')} ${bob.id}`)
+    expect(released).toBeGreaterThanOrEqual(0)
+    expect(released).toBeLessThan(requested)
+    expect(aliceToo.link.role).toBe('leader')
+    expect(bob.link.role).toBe('leader')
+
+    // Neither leader's frames reach the other principal.
+    aliceToo.socket()?.up()
+    bob.socket()?.up()
+    await settle()
+    aliceToo.socket()?.recv(delta(1))
+    bob.socket()?.recv(delta(9))
+    await settle()
+    expect(bob.sink.events).not.toContain('delta:1')
+    expect(aliceToo.sink.events).not.toContain('delta:9')
+    expect(alice.sink.events).not.toContain('delta:9')
   })
 
   it('resigns on pagehide and leads again on pageshow when the lock is free', async () => {
