@@ -1088,94 +1088,9 @@ export const conversations = sqliteTable(
   ],
 )
 
-export const superagentMessages = sqliteTable(
-  'superagent_messages',
-  {
-    id: integer().primaryKey({ autoIncrement: true }),
-    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
-    role: text().notNull(),
-    content: text().notNull(),
-    toolCalls: text('tool_calls'),
-    toolCallId: text('tool_call_id'),
-    toolName: text('tool_name'),
-    createdAt: text('created_at').notNull(),
-    threadId: text('thread_id').default('global').$type<ThreadId>().notNull(),
-    ...workspaceColumn(),
-  },
-  // A thread's messages, newest first (POD-6148).
-  (table) => [
-    unique('superagent_messages_workspace_id_id_unique').on(table.workspaceId, table.id),
-    index('idx_superagent_messages_thread').on(table.workspaceId, table.threadId, table.id),
-  ],
-)
 
-export const superagentThreads = sqliteTable(
-  'superagent_threads',
-  {
-    id: text().$type<ThreadId>().notNull(),
-    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
-    kind: text().notNull(),
-    originSessionId: text('origin_session_id').$type<SessionId>(),
-    title: text(),
-    watermarkItemId: text('watermark_item_id'),
-    watermarkTs: text('watermark_ts'),
-    createdAt: text('created_at').notNull(),
-    updatedAt: text('updated_at').notNull(),
-    archived: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
-    repoPath: text('repo_path'),
-    agentKind: text('agent_kind'),
-    podiumSessionId: text('podium_session_id').$type<SessionId>(),
-    /** UNBRANDED: a HARNESS-minted id, the carve-out `protocol/messages/headless.ts`
-     *  already records. Deliberately NOT a {@link SessionId}. */
-    harnessSessionId: text('harness_session_id'),
-    /** A PODIUM session id: `superagent/service.ts` resolves it through
-     *  `sessionById(...)`, so it is the sessions table's key and not a terminal
-     *  emulator's handle — unlike `harness_session_id` two lines up. */
-    terminalSessionId: text('terminal_session_id').$type<SessionId>(),
-    /**
-     * The thread's own model / effort (POD-782). NULLABLE and null is MEANINGFUL:
-     * null = "follow the `superagent` settings role", which is what every thread
-     * did before this column existed and what a thread keeps doing until the
-     * operator picks something in the prompt box. A value here is an explicit
-     * per-thread choice and OVERRIDES the role — including the role's silent
-     * fall-through to the `coding` backend, which is the drift this fixes.
-     *
-     * Not folded into `agent_kind`: the harness is FROZEN onto the thread at its
-     * first turn (changing it hands off to a fresh harness session, #199), while
-     * model and effort are free to change turn to turn on the same conversation.
-     */
-    model: text(),
-    effort: text(),
-    /**
-     * A turn is running on the thread (POD-6675): the synced `turnRunning`
-     * status, set when a turn starts and cleared when it ends. The pending-turn
-     * rows remain the durable truth of a dispatched turn; indexed startup
-     * recovery clears interrupted preparations through the write funnel.
-     */
-    turnRunning: integer('turn_running', { mode: 'boolean' }).default(sql`0`).notNull(),
-    /**
-     * The thread's last turn failed (POD-6675): the synced `lastTurnFailure`
-     * status, set when a turn fails and cleared when the next one starts. All
-     * three are null together when there is no failure; `user_text` alone may
-     * be null (the turn reached a harness, whose transcript holds the prompt).
-     */
-    lastTurnFailureAt: text('last_turn_failure_at'),
-    lastTurnFailureMessage: text('last_turn_failure_message'),
-    lastTurnFailureUserText: text('last_turn_failure_user_text'),
-    ...workspaceColumn(),
-  },
-  // A user's open threads, most recently updated first (POD-6148).
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.id], name: 'superagent_threads_pk' }),
-    index('idx_superagent_threads_owner').on(
-      table.workspaceId,
-      table.ownerUserId,
-      table.archived,
-      table.updatedAt,
-    ),
-    index('idx_superagent_threads_running').on(table.workspaceId, table.turnRunning),
-  ],
-)
+
+
 
 export const machines = sqliteTable(
   'machines',
@@ -3260,85 +3175,9 @@ export const lockWaiters = sqliteTable(
   ],
 )
 
-export const superagentQueuedInputs = sqliteTable(
-  'superagent_queued_inputs',
-  {
-    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
-    inputId: text('input_id').notNull(),
-    threadId: text('thread_id').$type<ThreadId>().notNull(),
-    text: text().notNull(),
-    focusJson: text('focus_json'),
-    /** Prompt-box connector pick for this queued turn. Null = follow the
-     *  thread/settings rule at prepare time. */
-    agentKind: text('agent_kind'),
-    /** "Ask superagent (BTW)" (POD-1069): ONE session whose transcript is
-     *  digested onto this turn's preamble. It is a column rather than a key
-     *  inside `focus_json` because it is a deliberate one-shot act, not part of
-     *  the recomputed on-screen report — and a queued turn must not lose it
-     *  across a restart, which an in-memory side map would. */
-    attachSessionId: text('attach_session_id').$type<SessionId>(),
-    /**
-     * The model and effort the send carried, for THIS turn only (POD-6675):
-     * never written to the thread, whose own choice is the owner's generic
-     * edit. Null = run the thread's choice. A column, as `attach_session_id`,
-     * so a queued turn keeps its pick across a restart.
-     */
-    model: text(),
-    effort: text(),
-    createdAt: text('created_at').notNull(),
-    actor: text('actor'),
-    onBehalfOf: text('on_behalf_of'),
-    ...workspaceColumn(),
-  },
-  /**
-   * ONE ROW PER THREAD IS GONE (POD-782), and it was the schema-level half of a
-   * product bug.
-   *
-   * `thread_id` used to be UNIQUE, so a thread could stage exactly one input —
-   * which is why `sendTurn` REFUSED a second message while a turn was running
-   * ("a turn is already running on this thread"). The superagent has the longest
-   * turns in the product and was the one surface where typing a second thought
-   * lost it, while the ordinary chat has queued sends all along.
-   *
-   * The queue is now genuinely a queue: many waiting inputs per thread, drained
-   * oldest-first by the service's pump, exactly one turn in flight at a time.
-   * The ordering key is `created_at` and the index below is what keeps taking
-   * the head cheap. One-writer-per-harness-session is unchanged — it was never
-   * this constraint that enforced it (`turnInFlight` + the pending-turn row do),
-   * which is precisely why removing it costs no safety.
-   */
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.inputId],
-      name: 'superagent_queued_inputs_pk',
-    }),
-    index('idx_superagent_queued_thread_order').on(
-      table.workspaceId,
-      table.threadId,
-      table.createdAt,
-    ),
-  ],
-)
 
-export const superagentPendingTurns = sqliteTable(
-  'superagent_pending_turns',
-  {
-    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
-    turnId: text('turn_id').notNull(),
-    threadId: text('thread_id').$type<ThreadId>().notNull(),
-    podiumSessionId: text('podium_session_id').$type<SessionId>().notNull(),
-    payloadJson: text('payload_json').notNull(),
-    firstTurn: integer('first_turn', { mode: 'boolean' }).default(sql`0`).notNull(),
-    createdAt: text('created_at').notNull(),
-    actor: text('actor'),
-    onBehalfOf: text('on_behalf_of'),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({ columns: [table.workspaceId, table.turnId], name: 'superagent_pending_turns_pk' }),
-    unique('superagent_pending_turns_thread_id_unique').on(table.workspaceId, table.threadId),
-  ],
-)
+
+
 
 export const messages = sqliteTable(
   'messages',

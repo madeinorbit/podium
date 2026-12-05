@@ -503,25 +503,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'created_at',
     text: 'id subscriber_kind subscriber_id event source_kind source_ref origin workspace_id',
   },
-  superagent_messages: {
-    timestamp: 'created_at',
-    json: 'tool_calls',
-    text: 'owner_user_id role content tool_call_id tool_name thread_id workspace_id',
-  },
-  superagent_pending_turns: {
-    timestamp: 'created_at',
-    json: 'payload_json',
-    text: 'owner_user_id turn_id thread_id podium_session_id actor on_behalf_of workspace_id',
-  },
-  superagent_queued_inputs: {
-    timestamp: 'created_at',
-    json: 'focus_json',
-    text: 'owner_user_id input_id thread_id text agent_kind attach_session_id model effort actor on_behalf_of workspace_id',
-  },
-  superagent_threads: {
-    timestamp: 'created_at updated_at last_turn_failure_at',
-    text: 'id owner_user_id kind origin_session_id title watermark_item_id watermark_ts repo_path agent_kind podium_session_id harness_session_id terminal_session_id model effort last_turn_failure_message last_turn_failure_user_text workspace_id',
-  },
+  
+  
+  
+  
   tab_order: {
     timestamp: 'updated_at',
     json: 'ids',
