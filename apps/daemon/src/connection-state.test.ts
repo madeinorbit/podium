@@ -1242,17 +1242,22 @@ it('reports each established link lost once, before the reconnect, and never a f
 })
 
 it('names each session whose transcript may have lost a delta in an outage once the link is back (POD-7956)', async () => {
-  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket(), new FakeSocket()]
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
   const harness = timerHarness()
   const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
   const delta = (sessionId: string): DaemonMessage =>
     ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
+  const fromServer = Buffer.from(JSON.stringify({ type: 'redraw', sessionId: 'any' })) as RawData
 
   const started = state.start()
   sockets[0]?.emit('open')
   sockets[0]?.message(ok)
   await started
-  // Written to a socket that then goes away: the server may never have read it.
+  // Written, then a frame from the server: the socket was alive after it, so it is not owed.
+  state.send(delta('proven'))
+  sockets[0]?.emit('message', fromServer)
+  // Written after the server's last frame, then the socket goes away: the server may never
+  // have read it.
   state.send(delta('written'))
 
   sockets[0]?.emit('close')
@@ -1275,14 +1280,40 @@ it('names each session whose transcript may have lost a delta in an outage once 
   expect(state.state).toBe('connected')
   expect(onTranscriptGaps).toHaveBeenCalledTimes(1)
   expect(onTranscriptGaps).toHaveBeenCalledWith(['written', 'cut-a', 'cut-b'])
+  await state.close()
+})
 
-  // A link that carried no delta owes nothing when it drops.
-  sockets[2]?.emit('close')
+it('owes no re-seed for a reconnect after a quiet period (POD-7956)', async () => {
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket(), new FakeSocket()]
+  const harness = timerHarness()
+  const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
+  const delta = (sessionId: string): DaemonMessage =>
+    ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
+
+  const started = state.start()
+  sockets[0]?.emit('open')
+  sockets[0]?.message(ok)
+  await started
+  // A busy period: every session wrote, and the server spoke after it. Then quiet.
+  for (const id of ['s1', 's2', 's3']) state.send(delta(id))
+  sockets[0]?.emit(
+    'message',
+    Buffer.from(JSON.stringify({ type: 'redraw', sessionId: 's1' })) as RawData,
+  )
+
+  sockets[0]?.emit('close')
   harness.runNext(500)
-  sockets[3]?.emit('open')
-  sockets[3]?.message(ok)
+  sockets[1]?.emit('open')
+  sockets[1]?.message(ok)
   expect(state.state).toBe('connected')
-  expect(onTranscriptGaps).toHaveBeenCalledTimes(1)
+
+  // A link that carried no delta at all owes nothing either.
+  sockets[1]?.emit('close')
+  harness.runNext(500)
+  sockets[2]?.emit('open')
+  sockets[2]?.message(ok)
+  expect(state.state).toBe('connected')
+  expect(onTranscriptGaps).not.toHaveBeenCalled()
   await state.close()
 })
 

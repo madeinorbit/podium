@@ -352,10 +352,14 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   /** Sessions whose transcript may have lost a delta (`onTranscriptGaps`), named at the next link. */
   const transcriptGaps = new Set<string>()
   /**
-   * Sessions with a transcript delta written to the current socket. A frame the socket took is
-   * not one the server read: a write just before the peer went away is lost with it, and the
-   * link has no heartbeat to bound how long before its close that can be. So a lost link owes
-   * each of these a re-seed too, not only the deltas dropped while it was down.
+   * Sessions with a transcript delta written to the current socket SINCE THE LAST FRAME FROM
+   * THE SERVER. A frame the socket took is not one the server read: a write just before the
+   * peer went away is lost with it. Nothing acknowledges transcript progress per session, so an
+   * inbound frame is the proof used instead: the server sent it on a live socket, and a delta
+   * written before it was then on its way to a reader. The set is cleared on every inbound
+   * frame; a lost link owes a re-seed only to what was written after the last one. What it
+   * cannot cover is a delta written less than one network latency before the server's last
+   * frame, on a server that died in exactly that span.
    */
   const transcriptsOnLink = new Set<string>()
   const linkLost = (): void => {
@@ -1388,6 +1392,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         terminal('blocked', 'handshake-protocol', 'reply-before-hello', active)
         return
       }
+      transcriptsOnLink.clear()
       receiveReply(dialer, raw, active, isBinary === true)
       if (state !== 'awaiting-ack') clearAcknowledgementDeadline(generation)
     })

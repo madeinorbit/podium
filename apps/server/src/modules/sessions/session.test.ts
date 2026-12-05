@@ -946,6 +946,33 @@ describe('Session transcript cache (recent-delta window)', () => {
     expect(reload.sent).toEqual([{ type: 'transcriptDelta', sessionId: asSessionId('s1'), items }])
   })
 
+  it('keeps each line once when a re-seed follows a delta that was not lost after all (POD-7956)', () => {
+    // After an outage the daemon re-seeds a session it cannot prove the server read: the whole
+    // history as a reset. When the delta did arrive, the re-seed repeats it, and must not double it.
+    const s = makeSession()
+    const live = makeClient('live')
+    s.terminal.subscribeTranscript(live)
+    const before = [item('u1', 'c1'), item('a1', 'c2')]
+    const written = [item('u2', 'c3'), item('a2', 'c4')]
+    s.terminal.applyDelta(before, { tail: 'c2' })
+    s.terminal.applyDelta(written, { tail: 'c4' })
+
+    const history = [...before, ...written, item('u3', 'c5')]
+    s.terminal.applyDelta(history, { reset: true, tail: 'c5' })
+    s.terminal.applyDelta(history, { reset: true, tail: 'c5' })
+
+    expect(s.terminal.transcriptItems()).toEqual(history)
+    const frames = live.sent.filter((message) => message.type === 'transcriptDelta')
+    // A client replaces its buffer on a reset frame, so it holds each line once too.
+    expect(frames.at(-1)).toEqual({
+      type: 'transcriptDelta',
+      sessionId: asSessionId('s1'),
+      items: history,
+      tail: 'c5',
+      reset: true,
+    })
+  })
+
   it('replaces a re-emitted cursor in the cache instead of recording it twice', () => {
     const s = makeSession()
     const partial = item('provider-v1', 'stable-cursor', 'Hel')
