@@ -699,7 +699,7 @@ const DECLARED = defineSchema({
       repoPath: {
         type: 'string',
         source: { schema: 'RepoProjection', arrivesOn: 'replica:repos' },
-        note: 'Joined through the projection repoId; absent repository facts have not loaded yet.',
+        note: 'Joined through the projection repoId; empty when the issue has no repoId or the repository facts have not loaded yet.',
       },
       repoName: {
         type: 'string',

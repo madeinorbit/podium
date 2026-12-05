@@ -811,7 +811,9 @@ export class MobxPool {
       (core === 'session' || core === 'issue') &&
       (core === 'session'
         ? 'machineId' in server || 'refRepoId' in server || 'handoffTargetMachineId' in server
-        : 'repoId' in server)
+        // An unset repoId is omitted on the wire. That issue still needs the
+        // derived repoPath's empty answer rather than a missing path field.
+        : 'repoId' in server || !('repoPath' in server))
     ) {
       let view = this.joinedRows.get(server)
       if (!view) {

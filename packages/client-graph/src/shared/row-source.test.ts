@@ -93,6 +93,33 @@ it('files a normalized issue without a repository through the live worklist reac
     expect(worklistGroups(handle.pool).layout.groups).toMatchObject([
       { key: '', rowIds: [issue.id] },
     ])
+
+    // The repo can arrive before its path. Subsequent companion updates must
+    // still reach the same issue and refile its group without a fresh row.
+    f.put('repos', 'repo', { id: 'repo', prefix: 'APP', name: 'Project' })
+    f.put('issueProjections', issue.id, { ...issue, repoId: 'repo' })
+    f.address({ kind: 'repos', id: 'repo' }, { kind: 'issueProjections', id: issue.id })
+    f.source.flush()
+    expect(handle.pool.issueObject(issue.id).repoPath).toBe('')
+    expect(worklistGroups(handle.pool).layout.groups).toMatchObject([
+      { key: 'repo', label: 'Project', rowIds: [issue.id] },
+    ])
+
+    f.put('repos', 'repo', { id: 'repo', prefix: 'APP', name: 'Project', repoPath: '/project' })
+    f.address({ kind: 'repos', id: 'repo' })
+    f.source.flush()
+    expect(handle.pool.issueObject(issue.id).repoPath).toBe('/project')
+
+    // Removing the optional join key on a background publication is the
+    // same valid shape as the first download, with no stale path retained.
+    f.put('issueProjections', issue.id, issue)
+    f.address({ kind: 'issueProjections', id: issue.id })
+    f.source.flush()
+    expect(handle.pool.issueObject(issue.id).repoPath).toBe('')
+    expect(worklistGroups(handle.pool).layout.groups).toMatchObject([
+      { key: '', rowIds: [issue.id] },
+    ])
+    expect(errors).toEqual([])
   } finally {
     handle.dispose()
     f.source.dispose()
