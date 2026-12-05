@@ -127,22 +127,6 @@ export const FeedChange = z.discriminatedUnion('entity', [
 ])
 export type FeedChange = z.infer<typeof FeedChange>
 
-/**
- * The entity kinds THIS BUILD'S union can actually parse, read off the arms
- * themselves.
- *
- * DERIVED, NEVER RESTATED — and POD-1610 is the receipt. The catch-all below
- * used to exclude `MetadataEntityKind.options`, a DIFFERENT list maintained in a
- * different file, on the assumption the two stay equal. They do not: v1's kind
- * enum carries `userLayout` and `userReadPosition`, which have no arm here. A row
- * of such a kind fails the strict union (no arm) AND the catch-all (the kind is
- * "known"), so the WHOLE FRAME fails to parse — a blank app, one console line.
- *
- * The same drift is what a stale bundle IS: a build whose arm list has fallen
- * behind the server's. Keyed off `FeedChange.options`, "a kind this build cannot
- * parse" is answered by the thing that does the parsing, so the answer cannot be
- * wrong — in this build or in a build three deploys behind.
- */
 export const FEED_ENTITY_KINDS: readonly string[] = FeedChange.options.map(
   (arm) => (arm.shape.entity as z.ZodLiteral<string>).value,
 )

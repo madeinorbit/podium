@@ -59,7 +59,7 @@ import { INSTANCE_PREFERENCES_ROW_ID, InstancePreferencesWire } from '../setting
 import { ShipLaneProjection, ShipOrderProjection } from '../shipping-projection'
 import { IssueUserStateWire, issueUserStateRowId } from '../user-state/issue-state'
 import { LayoutWire, layoutRowId } from '../user-state/layout-state'
-import { ReadPositionWire, readPositionRowId } from '../user-state/read-position-state'
+
 import { SessionUserStateWire, sessionUserStateRowId } from '../user-state/session-state'
 import {
   PinWire,
@@ -543,17 +543,6 @@ const userLayout = defineRecord({
   why: "One key of the user's shell layout.",
 })
 
-const userReadPosition = defineRecord({
-  builderShape: 'row',
-  kind: 'userReadPosition',
-  replicaKind: 'userReadPositions',
-  schema: ReadPositionWire,
-  rowKey: (row) => readPositionRowId(row.userId, row.streamId),
-  group: 'always',
-  collections: { all: ALL },
-  why: "The user's read position in one event stream.",
-})
-
 const issueEvent = defineRecord({
   builderShape: 'windowed',
   kind: 'issueEvent',
@@ -986,7 +975,6 @@ export const RECORDS = [
   automation,
   automationRun,
   userLayout,
-  userReadPosition,
   issueEvent,
   pendingInteraction,
   message,

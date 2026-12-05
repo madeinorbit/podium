@@ -50,9 +50,9 @@ describe('submitNow', () => {
   it('mints a fresh mutationId per call unless the caller names one', async () => {
     const t = transport(() => ({ outcome: 'applied', result: null, receipt, replayed: false }))
 
-    await submitNow(t.api, 'readPosition.advance', {})
-    await submitNow(t.api, 'readPosition.advance', {})
-    await submitNow(t.api, 'readPosition.advance', {}, { mutationId: 'mut_mine', confirmed: true })
+    await submitNow(t.api, 'layout.set', {})
+    await submitNow(t.api, 'layout.set', {})
+    await submitNow(t.api, 'layout.set', {}, { mutationId: 'mut_mine', confirmed: true })
 
     expect(t.sent[0]?.mutationId).not.toBe(t.sent[1]?.mutationId)
     expect(t.sent[2]).toMatchObject({ mutationId: 'mut_mine', confirmed: true })

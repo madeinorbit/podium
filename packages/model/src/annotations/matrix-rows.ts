@@ -70,7 +70,7 @@ export const ROW = {
   sidebarTabLayout: id('sidebar-tab-layout'),
   /** How far a person has read an event stream (POD-1380) — a POSITION in an
    *  ordered log, not the per-entity `readAt` markers above it. */
-  feedReadCursor: id('feed-read-cursor'),
+
   /** Which shell belongs to a person's worktree (POD-4436) — the server-owned
    *  dock-shell mapping, one row per (user, worktree). */
   dockShellMapping: id('dock-shell-mapping'),

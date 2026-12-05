@@ -1471,17 +1471,6 @@ describe('headless harness frames', () => {
   })
 })
 
-/**
- * POD-1608 — the v2 frames get the same per-element quarantine as v1.
- *
- * `parseServerMessageLenient` special-cased `metadataDelta` and nothing else, so
- * `feedBootstrap` / `feedDelta` fell through to the STRICT `ServerMessage`
- * schema. One row of a kind v2 has no arm for therefore threw, and the caller
- * dropped the entire frame — on a bootstrap, that is the client's whole world.
- * Measured in a browser against a live instance: a 21-row bootstrap carrying one
- * `userReadPosition` row was dropped, the kernel replica stayed empty, and the
- * task board rendered "No tasks." with zero console errors.
- */
 describe('parseServerMessageLenient (wire v2 feed frames)', () => {
   const repoRow = (seq: number) => ({
     seq,
@@ -1492,10 +1481,10 @@ describe('parseServerMessageLenient (wire v2 feed frames)', () => {
   })
   const unarmedRow = (seq: number) => ({
     seq,
-    entity: 'userReadPosition',
-    entityId: 'user:sole\nissueEvents',
+    entity: 'userLayout',
+    entityId: 'user:sole\ndockTab',
     op: 'upsert',
-    value: { userId: 'user:sole', streamId: 'issueEvents', lastEventId: 8 },
+    value: { userId: 'user:sole', key: 'dockTab', value: 'chat' },
   })
   const delta = (changes: unknown[]) =>
     JSON.stringify({

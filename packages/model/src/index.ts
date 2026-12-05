@@ -256,6 +256,6 @@ export * from './user-state/layout-state'
 export * from './user-state/preference-state'
 // The event-stream read cursor (POD-1380) — the key POD-403's routing table
 // could not classify, because it had no server row to be per-user in.
-export * from './user-state/read-position-state'
+
 export * from './user-state/session-state'
 export * from './user-state/synced-records'

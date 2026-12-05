@@ -59,15 +59,6 @@ export function isFeedEventKind(kind: string): kind is FeedEventKind {
   return FEED_EVENT_KIND_SET.has(kind)
 }
 
-/**
- * One issue event on the metadata feed.
- *
- * `id` is the CHANGE id (see {@link issueEventRowId}), so the collection keys on
- * the same string the Authority logs — the rule every other replicated kind
- * follows. `eventId` is the durable log id, and is what orders the feed and what
- * the per-user read cursor (`userReadPosition`) names: a composite string sorts
- * lexicographically, which is not the order the log was written in.
- */
 export const IssueEventWire = z.object({
   id: z.string().min(1),
   eventId: z.number().int().positive(),
@@ -88,11 +79,6 @@ export type IssueEventWire = z.infer<typeof IssueEventWire>
 
 const EVENT_ROW_SEP = '\n'
 
-/**
- * Change-log / feed id for one issue event. Escaped join, the same rule as
- * {@link readPositionRowId}: a subject containing the separator must not be able
- * to collide with another pair.
- */
 export function issueEventRowId(eventId: number, subject: string): string {
   const esc = (p: string) =>
     p.replaceAll('\\', '\\\\').replaceAll(EVENT_ROW_SEP, `\\${EVENT_ROW_SEP}`)

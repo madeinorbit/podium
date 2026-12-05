@@ -421,20 +421,6 @@ describe('the acceptance rule is the explicit lower bound', () => {
   })
 })
 
-/**
- * POD-1608 — THE GAP BETWEEN THE STRICT ARMS AND THE CATCH-ALL.
- *
- * The catch-all excluded `MetadataEntityKind.options` — v1's vocabulary — while
- * `FeedChange` carried arms for only nine of them. v1 grew `userLayout` and
- * `userReadPosition` (POD-1350/POD-1380) and v2 did not, so a row of either kind
- * was refused by the strict union AND excluded from the lenient one. Since a
- * frame parses as ONE object, that single row took the whole `feedBootstrap`
- * with it — every issue, every session — and the client rendered an empty board
- * with no error.
- *
- * These tests are at the schema, which is where it broke: the replica and the
- * board never lost a row they were given.
- */
 describe('every kind the wire can carry survives the v2 change union', () => {
   const unarmed = MetadataEntityKind.options.filter(
     (kind) => !FeedChange.options.some((arm) => kindOf(arm as unknown as Arm) === kind),
@@ -469,8 +455,8 @@ describe('every kind the wire can carry survives the v2 change union', () => {
       changes: [
         {
           seq: 5,
-          entity: 'userReadPosition',
-          entityId: 'user:sole\nissueEvents',
+          entity: 'userLayout',
+          entityId: 'user:sole\ndockTab',
           op: 'upsert',
           value: { userId: 'user:sole' },
         },

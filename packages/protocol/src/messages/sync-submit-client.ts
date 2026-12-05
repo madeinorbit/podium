@@ -1,21 +1,3 @@
-/**
- * SEND ONE COMMAND NOW, ON THE SYNC WRITE ENTRY POINT (ADR 12 D2 and D6, POD-6412).
- *
- * The `immediate` half of D6: a write the caller sends at once and waits on,
- * rather than queues in the outbox. The app's settings screen, the CLI and the
- * read-position tick all write this way. It goes through the same entry point as
- * a queued write, so it is checked, deduplicated and confirmed by a receipt the
- * same way; only the delivery differs.
- *
- * Here rather than in client-core because the CLI sends these too, and both
- * depend on this package. It needs nothing but the transport's `sync.submit`.
- *
- * A REFUSAL IS THROWN, shaped like the tRPC error the old per-command route
- * threw (`data.code`, the message), so a caller's existing error handling keeps
- * working when it moves off that route. The refusal itself rides along for a
- * caller that wants its kind.
- */
-
 import { asMutationId, mintDeviceId } from '@podium/model'
 import type { SyncSubmitInput, SyncSubmitRefusal } from './sync-submit'
 import { SyncSubmitReply } from './sync-submit'

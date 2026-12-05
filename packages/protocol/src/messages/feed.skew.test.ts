@@ -1,28 +1,3 @@
-/**
- * WHAT A BUNDLE OLDER THAN ITS SERVER DOES TO A FEED FRAME (POD-1610).
- *
- * The observed outage: a web dist built three days before the server it was
- * served against dropped EVERY `feedBootstrap` frame and rendered an empty
- * board, with one `console.warn` to show for it. Two independent mechanisms
- * produced that, and this file pins both — the first as a schema property that
- * is now impossible, the second as a degradation that is now partial and loud
- * instead of total and silent.
- *
- *  1. THE CATCH-ALL DISAGREED WITH THE UNION. `UnknownFeedChange` excluded
- *     `MetadataEntityKind.options` — a list from another file — so a kind on
- *     that list with no arm here failed the strict union AND the catch-all, and
- *     the whole frame threw. That is not only a stale-bundle story: at the time
- *     of writing, `userLayout` and `userReadPosition` are exactly such kinds on
- *     HEAD. `unknownArmShape` below reconstructs the old rule and shows it
- *     refusing a frame the new one accepts.
- *
- *  2. A KNOWN KIND WITH A CHANGED PAYLOAD. The stale bundle required
- *     `IssueProjection.blockedBy` where the server had moved to `blockedByNotes`, so
- *     every issue row failed its arm. No catch-all can save that one — the kind
- *     IS known — so the frame must survive by QUARANTINING the row, which is
- *     what `parseServerMessageLenient` now does for the feed family.
- */
-
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
 import { ScopedChangeOp } from '../planes/scoped-feed'
