@@ -10,18 +10,16 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
 
   const header = page.getByTestId('desktop-topbar')
   await expect(header).toBeVisible()
-  expect(Math.round((await header.boundingBox())?.height ?? 0)).toBe(44)
+  expect(Math.round((await header.boundingBox())?.height ?? 0)).toBe(48)
   await expect(page.locator('.desktop-shell > .desktop-shell-row')).toBeVisible()
   await expect(page.locator('.desktop-shell > :text("agents active")')).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Issues', exact: true }).click()
+  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
   await expect(page).toHaveURL(/\/issues/)
-  await header.getByRole('button', { name: /^Home/ }).click()
+  await header.getByRole('button', { name: 'Work', exact: true }).click()
   await expect(page).toHaveURL(/\/$|\/?\?/)
 
-  // Handoff v2 desktop header (#63): text nav + host chips only — the
-
-  for (const name of ['Specs', 'Automations']) {
+  for (const name of ['Workflows', 'Automations']) {
     await expect(header.getByRole('button', { name, exact: true })).toBeVisible()
   }
   await expect(header.getByRole('button', { name: 'Issue context' })).toHaveCount(0)
@@ -29,7 +27,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
 
   await expect(page.locator('[data-resizable-column="podium:sidebar:width"]')).toHaveAttribute(
     'data-width',
-    '262',
+    '306',
   )
 
   await page.getByTitle('Collapse Flight Deck').click()
@@ -43,14 +41,12 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
 
   await expect(page.locator('[data-resizable-column="podium:sidebar:width"]')).toHaveAttribute(
     'data-width',
-    '262',
+    '306',
   )
   await page.getByRole('button', { name: 'Open flight deck' }).click()
   await expect(page.locator('[data-flight-deck-shell="open"]')).toBeVisible()
 
-  // Collapsing folds the column IN PLACE — the folded bar has no close
-
-  // affordance is the engraved column's own control.
+  // Folding keeps the column in place.
   await page.getByTitle('Collapse Flight Deck').click()
   const folded = page.getByRole('complementary', { name: 'Folded Flight Deck' })
   await expect(folded).toBeVisible()
@@ -66,7 +62,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
   await expect(page.locator('[data-right-dock-panel="files"]')).toHaveCount(0)
 
   const dock = page.locator('[data-resizable-column="podium:rightdock:width"]')
-  await expect(dock).toHaveAttribute('data-width', '340')
+  await expect(dock).toHaveAttribute('data-width', '316')
   const resizeDock = page.getByRole('separator', { name: 'Resize right dock' })
   const dockHandle = await resizeDock.boundingBox()
   if (!dockHandle) throw new Error('dock resize handle not measurable')
@@ -74,7 +70,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
   await page.mouse.down()
   await page.mouse.move(dockHandle.x + dockHandle.width / 2 - 120, dockHandle.y + 200, { steps: 8 })
   await page.mouse.up()
-  await expect.poll(() => dock.getAttribute('data-width').then(Number)).toBeGreaterThan(340)
+  await expect.poll(() => dock.getAttribute('data-width').then(Number)).toBeGreaterThan(316)
   const resizedDockWidth = Number(await dock.getAttribute('data-width'))
 
   await page.reload()
@@ -86,28 +82,22 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
     'data-width',
     String(resizedDockWidth),
   )
-  expect(Math.round((await page.getByTestId('right-rail').boundingBox())?.width ?? 0)).toBe(44)
+  expect(Math.round((await page.getByTestId('right-rail').boundingBox())?.width ?? 0)).toBe(46)
 
-  // Designed right-side borders (#65): the rail and the open dock wear
-  // the same neutral hairline,
-  // and the rail's issue cell is the bordered ID-square language, not a bare
-  // text cell.
-  const railBorder = await page
-    .getByTestId('right-rail')
-    .evaluate((el) => getComputedStyle(el).borderLeftColor)
-  const dockBorder = await page
-    .locator('.right-dock-shell')
-    .evaluate((el) => getComputedStyle(el).borderLeftColor)
-  expect(dockBorder).toBe(railBorder)
-  expect(railBorder).not.toBe('rgba(0, 0, 0, 0)')
-  const issueCell = page
-    .getByTestId('right-rail')
-    .locator('[data-testid="issue-id-square"], [aria-label="Issue"]')
+  // The paper redesign separates these columns by tone and keeps them
+  // borderless. The Task rail control still opens its existing dock panel.
+  const rail = page.getByTestId('right-rail')
+  const dockShell = page.locator('.right-dock-shell')
+  expect(await rail.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('0px')
+  expect(await dockShell.evaluate((el) => getComputedStyle(el).borderLeftWidth)).toBe('0px')
+  expect(await rail.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(
+    await dockShell.evaluate((el) => getComputedStyle(el).backgroundColor),
+  )
+  const issueCell = rail.getByRole('button', { name: 'Task', exact: true })
   await expect(issueCell).toBeVisible()
-  const cellBorder = await issueCell.evaluate((el) => getComputedStyle(el).borderStyle)
-  expect(['solid', 'dashed']).toContain(cellBorder)
-  const cellWidth = await issueCell.evaluate((el) => getComputedStyle(el).borderLeftWidth)
-  expect(cellWidth).toBe('1px')
+  await issueCell.click()
+  await expect(issueCell).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.locator('[data-right-dock-panel="issue"]')).toBeVisible()
 })
 
 test('all open workspace columns yield to a compact viewport before the right rail', async ({
@@ -118,7 +108,7 @@ test('all open workspace columns yield to a compact viewport before the right ra
   // Exercise the most hostile saved layout: in a small laptop window, every
   // resizable column asks for its maximum width.
   // The saved widths remain preferences; flex layout must compress the remaining
-  // content columns so the fixed rail is still the final 44px on screen.
+  // content columns so the fixed rail is still the final 46px on screen.
   await page.setViewportSize({ width: 1100, height: 700 })
   await page.getByRole('separator', { name: 'Resize sidebar' }).press('End')
   await page.getByRole('separator', { name: 'Resize Flight Deck' }).press('End')
@@ -177,6 +167,6 @@ test('all open workspace columns yield to a compact viewport before the right ra
   }
 
   const railBox = geometry.boxes.at(-1)
-  expect(Math.round(railBox?.width ?? 0)).toBe(44)
+  expect(Math.round(railBox?.width ?? 0)).toBe(46)
   expect(Math.round(railBox?.right ?? 0)).toBe(geometry.clientWidth)
 })

@@ -1,16 +1,8 @@
 import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { expandFlightDeckIfFolded, openHome, RELAY } from './_harness'
 
-/**
- * Runtime verification of the unified sidebar — now THE sidebar (the classic
- * layout and its temporary switcher were removed) — against the REAL Live UI
- * on the harness relay: the `New <Agent> in <Repo>` split button with its
- * two-level agent→repo menu, the spawn-with-draft-issue flow producing a draft
- * row live from the broadcasts, and the widened New Issue dialog opened from
- * the sidebar `+`.
- *
- * Desktop-only: the <aside> Sidebar is not rendered by the mobile layout.
- */
+/** Task creation and width persistence on the current flat sidebar. Fleet
+ * hierarchy and disclosure belong to the Flight Deck beside the workspace. */
 test.skip(({ isMobile }) => isMobile, 'desktop test (the <aside> Sidebar is desktop-only)')
 test.setTimeout(120_000)
 
@@ -32,83 +24,38 @@ async function rpc<T>(
 }
 
 async function openShell(page: Page): Promise<void> {
-  await page.goto(`/?server=${RELAY}&e2e=1`)
-  await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
-    timeout: 60_000,
-  })
+  await openHome(page)
   await page.locator('aside').first().waitFor({ state: 'visible', timeout: 60_000 })
 }
 
-test('unified sidebar: split-button spawn creates a draft row, wider + dialog', async ({
-  page,
-}) => {
+test('sidebar New task configures and launches work through the composer', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 })
   await openShell(page)
   const aside = page.locator('aside').first()
-
-  // and since the shell relayout (#40) + sidebar redesign (#41) the app nav
-  // lives in the top bar, NOT the sidebar: the aside is the work list only.
-  await expect(aside.getByRole('button', { name: 'unified', exact: true })).toHaveCount(0)
-  await expect(aside.getByRole('button', { name: 'classic', exact: true })).toHaveCount(0)
-  await expect(aside.getByRole('button', { name: /Command center/ })).toHaveCount(0)
   await expect(aside.getByRole('button', { name: 'Issues', exact: true })).toHaveCount(0)
+  await expect(aside.getByRole('button', { name: 'Choose agent and repo' })).toHaveCount(0)
 
-  // ---- The button renders `New <Agent> in <Repo>` once repos load ----
-  const splitMain = aside.getByRole('button', { name: /^New .+ in .+/ })
-  await expect(splitMain).toBeVisible({ timeout: 20_000 })
-  await expect(splitMain).toBeEnabled({ timeout: 20_000 })
+  await aside.getByTestId('new-task-button').click()
+  const composer = page.getByTestId('cold-start-deck')
+  await expect(composer.getByLabel('What do you want to work on?')).toBeVisible()
+  await composer.getByRole('button', { name: 'Agent', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Claude/ }).click()
+  await expect(composer.getByRole('button', { name: 'Agent', exact: true })).toContainText('Claude')
+  await composer.getByRole('button', { name: /^Project:/ }).click()
+  await expect(page.getByRole('menuitem').first()).toBeVisible()
+  await page.getByRole('menuitem').first().click()
 
-  // ---- Two-level menu: agents at level 1, repos revealed on the submenu ----
-  await aside.getByRole('button', { name: 'Choose agent and repo' }).click()
-  const agentItem = page.getByRole('menuitem', { name: 'New Claude', exact: true })
-  await expect(agentItem).toBeVisible({ timeout: 10_000 })
-
-  // The menu is anchored to the WHOLE bordered button: it opens directly under
-  // it, left-aligned, at the button's width.
-  const buttonBox = await aside.getByTestId('new-agent-button').boundingBox()
-  const menuBox = await page.locator('[data-slot="dropdown-menu-content"]').first().boundingBox()
-  expect(buttonBox).not.toBeNull()
-  expect(menuBox).not.toBeNull()
-  if (buttonBox && menuBox) {
-    expect(Math.abs(menuBox.x - buttonBox.x)).toBeLessThan(2)
-    expect(menuBox.y).toBeGreaterThanOrEqual(buttonBox.y + buttonBox.height)
-    expect(menuBox.y).toBeLessThan(buttonBox.y + buttonBox.height + 12)
-    expect(Math.abs(menuBox.width - buttonBox.width)).toBeLessThan(3)
-  }
-
-  await agentItem.hover()
-  // The harness registers one repo; its name appears in the submenu.
-  const repoItems = page.getByRole('menuitem')
-  await expect.poll(async () => repoItems.count(), { timeout: 10_000 }).toBeGreaterThan(1)
-  await page.keyboard.press('Escape')
-
-  // ---- Main click spawns agent + draft issue; a draft row appears live ----
   const rowsBefore = await aside.getByTestId('unified-issue-row').count()
-  await splitMain.click()
-  await expect
-    .poll(async () => aside.getByTestId('unified-issue-row').count(), { timeout: 30_000 })
+  await composer.getByTestId('cold-start-launch').click()
+  await expect.poll(() => aside.getByTestId('unified-issue-row').count(), { timeout: 30_000 })
     .toBeGreaterThan(rowsBefore)
+  await expect(page.getByRole('button', { name: 'New panel', exact: true })).toBeVisible()
 
-  // Spawn a SECOND agent into the same repo's primary worktree: its worktree row
-  // now has 2 sessions → expandable, child rows with right-aligned smaller dots.
-  await splitMain.click()
-  await page.waitForTimeout(3_000)
-  if (process.env.SIDEBAR_SHOT) {
-    await aside.screenshot({ path: process.env.SIDEBAR_SHOT })
-  }
-
-  // ---- "New issue…" (inside the agent/repo menu) opens the widened dialog ----
-  await aside.getByRole('button', { name: 'Choose agent and repo' }).click()
-  await page.getByRole('menuitem', { name: /New issue/ }).click({ timeout: 10_000 })
-  const dialog = page.getByRole('dialog')
-  await expect(dialog.getByRole('heading', { name: 'New Issue' })).toBeVisible({
-    timeout: 10_000,
-  })
-  const box = await dialog.boundingBox()
-  expect(box, 'dialog has a bounding box').not.toBeNull()
-  // max-w-2xl = 672px; the old max-w-md was 448px. Assert we're clearly wider.
-  expect(box?.width ?? 0).toBeGreaterThan(600)
-  await page.keyboard.press('Escape')
+  await aside.getByTestId('new-task-button').click()
+  const title = `Browser task ${Date.now().toString(36)}`
+  await composer.getByLabel('What do you want to work on?').fill(title)
+  await composer.getByTestId('cold-start-launch').click()
+  await expect(aside.getByTestId('unified-issue-row').filter({ hasText: title })).toBeVisible({ timeout: 30_000 })
 })
 
 test('sidebar width is draggable via the right-edge handle and persists', async ({ page }) => {
@@ -140,7 +87,7 @@ test('sidebar width is draggable via the right-edge handle and persists', async 
   expect(Math.abs(reloaded - after)).toBeLessThan(3)
 })
 
-test('nested fleets fold cleanly and unattached main sessions never become sidebar rows', async ({
+test('fleets fold in the Flight Deck and unattached sessions stay out of the sidebar', async ({
   page,
   request,
 }) => {
@@ -203,50 +150,23 @@ test('nested fleets fold cleanly and unattached main sessions never become sideb
   const aside = page.locator('aside').first()
   const parentRow = aside.getByTestId('unified-issue-row').filter({ hasText: parentTitle }).first()
   await expect(parentRow).toBeVisible({ timeout: 30_000 })
-  const parentSurface = parentRow.locator(':scope > [data-phase]')
-  const parentFleet = parentSurface.getByTestId('issue-fleet-summary')
-  const tree = parentRow.getByTestId('started-by-children')
-  await expect(tree).toBeVisible()
-  await expect(tree.locator(':scope > [data-drag-key]')).toContainText(childTitle)
-  await expect(parentRow.getByTestId('agent-roster-band')).toBeVisible()
-  await expect(parentFleet).toHaveAttribute('aria-label', '2 agents')
-
-  const geometry = await parentRow.evaluate((row) => {
-    const surface = row.querySelector<HTMLElement>('[data-phase]')
-    const grip = row.querySelector<HTMLElement>('[data-testid="row-grip"]')
-    const square = row.querySelector<HTMLElement>('[data-testid="issue-id-square"]')
-    const guide = row.querySelector<HTMLElement>('.tree-guide')
-    const child = row.querySelector<HTMLElement>('[data-drag-key]')
-    if (!surface || !grip || !square || !guide || !child) return null
-    const rect = (el: HTMLElement) => {
-      const r = el.getBoundingClientRect()
-      return { x: r.x, y: r.y, width: r.width, height: r.height }
-    }
-    return {
-      surface: rect(surface),
-      grip: rect(grip),
-      square: rect(square),
-      guide: rect(guide),
-      child: rect(child),
-      treeGuide: getComputedStyle(guide).backgroundColor,
-    }
-  })
-  expect(geometry).not.toBeNull()
-  if (geometry) {
-    expect(geometry.grip.x + geometry.grip.width).toBeLessThanOrEqual(geometry.square.x)
-    expect(geometry.child.x).toBeGreaterThan(geometry.surface.x)
-    expect(geometry.guide.x).toBeLessThan(geometry.child.x)
-    expect(geometry.treeGuide).not.toBe('rgba(0, 0, 0, 0)')
-  }
-
-  await parentRow.getByRole('button', { name: `Collapse ${parentTitle}` }).click()
-  await expect(parentRow.getByTestId('agent-roster-band')).toHaveCount(0)
+  // The calm sidebar draws one flat mission row. The Flight Deck owns its
+  // task hierarchy, session roster and disclosures (POD-2074).
+  await expect(parentRow.getByTestId('issue-fleet-summary')).toHaveCount(0)
   await expect(parentRow.getByTestId('started-by-children')).toHaveCount(0)
-  await expect(parentFleet).toBeVisible()
-
-  await parentRow.getByRole('button', { name: `Expand ${parentTitle}` }).click()
-  await expect(parentRow.getByTestId('agent-roster-band')).toBeVisible()
-  await expect(parentRow.getByTestId('started-by-children')).toBeVisible()
+  await expect(aside.getByText(childTitle)).toHaveCount(0)
+  await parentRow.locator('button.flex-1').first().click()
+  await expandFlightDeckIfFolded(page)
+  const deck = page.getByTestId('flight-deck-scroller')
+  const branch = deck.locator(`[data-flight-issue="${parent.id}"]`)
+  await expect(branch).toBeVisible({ timeout: 30_000 })
+  const expand = branch.getByRole('button', { name: `Expand ${parentTitle}`, exact: true })
+  if (await expand.isVisible()) await expand.click()
+  await expect(deck.getByText(childTitle, { exact: true })).toBeVisible()
+  await branch.getByRole('button', { name: `Collapse ${parentTitle}`, exact: true }).click()
+  await expect(deck.getByText(childTitle, { exact: true })).toBeHidden()
+  await branch.getByRole('button', { name: `Expand ${parentTitle}`, exact: true }).click()
+  await expect(deck.getByText(childTitle, { exact: true })).toBeVisible()
 
   await expect(aside.getByText(`Abandoned session sentinel ${stamp}`)).toHaveCount(0)
   await expect(aside.getByTestId('unified-worktree-row')).toHaveCount(0)

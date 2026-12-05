@@ -24,10 +24,11 @@ async function records(): Promise<Change[]> {
   })
   const latest = new Map<string, Change>()
   for await (const chunk of source.collections([
-    { collection: 'userPreferences.all', args: {} },
-    { collection: 'instancePreferences.all', args: {} },
+    { collection: 'userPreferences.all', args: {}, part: 'main' },
+    { collection: 'instancePreferences.all', args: {}, part: 'main' },
   ])) {
     for (const change of chunk.changes) {
+      if (change.op !== 'upsert') continue
       latest.set(`${change.entity}\n${change.entityId}`, {
         entity: change.entity,
         id: change.entityId,

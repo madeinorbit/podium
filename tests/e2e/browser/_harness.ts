@@ -37,6 +37,7 @@ type TestWindow = Window & { __podium?: PodiumTestApi }
 
 /** Open the Live UI home pointed at the harness relay, with the e2e test API enabled. */
 export async function openHome(page: Page): Promise<void> {
+  await deferUpdateOffers(page)
   // Force the native terminal view: these specs drive the real PTY substrate
   // (the test API lives on the mounted xterm session), so pin the panel mode
   // through the same persistence channel a user would, rather than a production
@@ -112,86 +113,30 @@ export async function gotoWorkspace(page: Page): Promise<void> {
   const list = onDesktop ? sidebar : mobileShell
   if (!onDesktop) await page.locator('button[title="Tasks"]').click({ timeout: 15_000 })
 
-  // Work rows load with the repos/sessions feeds — give the top row a
-  // loaded-host window (15s) to appear (it exists whenever earlier specs or a pre-reload page
-  // already created sessions). Its main select button carries flex-1 (the
-  // sibling chevron button, when present, is the expand toggle).
-  const firstRow = list
-    .locator('[data-testid="unified-worktree-row"], [data-testid="unified-issue-row"]')
-    .first()
-  const rowVisible = await firstRow
-    .waitFor({ state: 'visible', timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false)
-  if (rowVisible) {
-    await firstRow.locator('button.flex-1').first().click()
-  } else {
-    // Empty state — start a task in the first repo and launch it as it stands.
-    // Since f22417ba3 the sidebar has no `New <Agent> in <Repo>` chip: a task
-    // opens the launch composer, and Launch with no prompt is the chip's old
-    // draft spawn (the default agent, which the harness runs as keyecho).
-    // Current builds open that composer on their own for an empty project
-    // ("Give <project> its first mission."), with no `Start first task` to click.
-    const startWork = page.getByRole('button', { name: 'Start work' })
-    if (!(await startWork.isVisible().catch(() => false))) {
-      await list
-        .getByRole('button', { name: 'Start first task' })
-        .first()
-        .click({ timeout: 15_000 })
+  // The composer may already be open for an empty project. Use its stable
+  // launch boundary; its accessible name changes for retries and empty prompts.
+  const launch = page.getByTestId('cold-start-launch').first()
+  if (!(await launch.isVisible())) {
+    const firstRow = list.getByTestId('unified-issue-row').first()
+    const rowVisible = await firstRow
+      .waitFor({ state: 'visible', timeout: 15_000 })
+      .then(() => true)
+      .catch(() => false)
+    if (rowVisible) {
+      await firstRow.locator('button.flex-1').first().click()
+    } else {
+      await list.getByTestId('new-task-button').click({ timeout: 15_000 })
     }
-    await startWork.click({ timeout: 30_000 })
   }
+  if (await launch.isVisible()) await launch.click({ timeout: 30_000 })
   // Confirm the workspace loaded by waiting for the "New panel" button.
   await newPanelBtn.waitFor({ state: 'visible', timeout: 15_000 })
 }
 
-/**
- * Enter the workspace, spawning the first mission through the ColdStartComposer
- * when the lane state is empty (POD-4733). Same destination as openApp, but the
- * empty-state Launch press matches the composer's `cold-start-launch` testid:
- * after `Start first task` the box is closed, so Launch is named
- * `Start a <Agent> session`, not `Start work` — the name gotoWorkspace clicks.
- * The sidebar stays visible at every desktop viewport width.
- */
+/** Open the workspace through the current task-first launch path. */
 export async function openWorkspace(page: Page): Promise<void> {
   await openHome(page)
-  // If the "New panel" button is already visible we're already in the workspace.
-  const newPanelBtn = page.locator('button[aria-label="New panel"]:visible').first()
-  if (await newPanelBtn.isVisible().catch(() => false)) {
-    return
-  }
-
-  // Desktop layout renders an <aside> sidebar. Mobile renders MobileApp without
-  // one; there the work list is the home view, so navigate to it first.
-  const sidebar = page.getByRole('complementary').first()
-  const mobileShell = page.locator('.mobile-shell')
-  await sidebar.or(mobileShell).first().waitFor({ state: 'visible', timeout: 60_000 })
-  const onDesktop = await sidebar.isVisible()
-  const list = onDesktop ? sidebar : mobileShell
-  if (!onDesktop) await page.locator('button[title="Tasks"]').click({ timeout: 15_000 })
-
-  // Work rows load with the repos/sessions feeds — give the top row a
-  // loaded-host window (15s) to appear (it exists whenever earlier specs or a
-  // pre-reload page already created sessions).
-  const firstRow = list
-    .locator('[data-testid="unified-worktree-row"], [data-testid="unified-issue-row"]')
-    .first()
-  const rowVisible = await firstRow
-    .waitFor({ state: 'visible', timeout: 15_000 })
-    .then(() => true)
-    .catch(() => false)
-  if (rowVisible) {
-    await firstRow.locator('button.flex-1').first().click()
-  } else {
-    // Empty state — start a task in the first repo and launch it as it stands.
-    // Since f22417ba3 a task opens the launch composer, and Launch with no
-    // prompt is the removed chip's own draft spawn (the default agent, which
-    // the harness runs as keyecho).
-    await list.getByRole('button', { name: 'Start first task' }).first().click({ timeout: 15_000 })
-    await page.getByTestId('cold-start-launch').first().click({ timeout: 30_000 })
-  }
-  // Confirm the workspace loaded by waiting for the "New panel" button.
-  await newPanelBtn.waitFor({ state: 'visible', timeout: 30_000 })
+  await gotoWorkspace(page)
 }
 
 /**

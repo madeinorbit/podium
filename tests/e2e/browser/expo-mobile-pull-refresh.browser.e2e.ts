@@ -11,7 +11,7 @@ test.setTimeout(120_000)
 const ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-504')
 
 async function realFingerPull(page: Page, screenshot?: string): Promise<void> {
-  const boundary = page.locator('[data-pull-to-refresh]').first()
+  const boundary = page.locator('[data-pull-to-refresh]:visible').first()
   await expect(boundary).toBeVisible({ timeout: 30_000 })
   await expect(boundary.getByRole('button', { name: 'Refresh list' })).toBeAttached()
 

@@ -1,12 +1,4 @@
-/**
- * #63 preview regressions on the desktop shell:
- *  1. the Podium wordmark must render at its handoff size (~15px tall in the
- *     44px top bar, proportional width) — not the SVG's fallback intrinsic box
- *     (Tailwind preflight `img { height: auto }` beats the HTML height attribute).
- *  2. the authenticated desktop document must not scroll vertically: shell and
- *     sidebar end exactly at the viewport, while the sidebar's own work list
- *     keeps its inner scrolling.
- */
+/** Current paper-shell geometry and document overflow regressions. */
 import { expect, test } from '@playwright/test'
 import { openApp } from './_harness'
 
@@ -21,7 +13,7 @@ const DESKTOP_SIZES = [
   { width: 1920, height: 1080 },
 ]
 
-test('top bar matches the handoff: 44px bar, ~15px proportional logo, exact controls', async ({
+test('top bar matches the handoff: 48px bar, 18px proportional logo, exact controls', async ({
   page,
 }) => {
   await openApp(page)
@@ -29,39 +21,37 @@ test('top bar matches the handoff: 44px bar, ~15px proportional logo, exact cont
   const header = page.getByTestId('desktop-topbar')
   await expect(header).toBeVisible()
   const headerBox = await header.boundingBox()
-  expect(Math.round(headerBox?.height ?? 0)).toBe(44)
+  expect(Math.round(headerBox?.height ?? 0)).toBe(48)
 
-  // The wordmark: computed CSS height ~15px (the preflight `img { height: auto }`
-  // must not win), width proportional to the SVG viewBox, box contained in the bar.
-  const logo = header.locator('img[alt="Podium"]')
+  // The theme-coloured mask keeps the SVG aspect ratio and fits the 48px bar.
+  const logo = header.getByRole('img', { name: 'Podium', exact: true })
   await expect(logo).toBeVisible()
   const logoMetrics = await logo.evaluate((el) => {
     const cs = getComputedStyle(el)
     const box = el.getBoundingClientRect()
     return { cssHeight: cs.height, w: box.width, h: box.height, top: box.top, bottom: box.bottom }
   })
-  expect(logoMetrics.h).toBeGreaterThan(13)
-  expect(logoMetrics.h).toBeLessThan(17)
+  expect(logoMetrics.h).toBeGreaterThan(17)
+  expect(logoMetrics.h).toBeLessThan(19)
   expect(logoMetrics.w / logoMetrics.h).toBeGreaterThan(LOGO_ASPECT - 0.1)
   expect(logoMetrics.w / logoMetrics.h).toBeLessThan(LOGO_ASPECT + 0.1)
-  // No overlay: fully inside the 44px bar.
+  // No overlay: fully inside the bar.
   expect(logoMetrics.top).toBeGreaterThanOrEqual(headerBox?.y ?? 0)
   expect(logoMetrics.bottom).toBeLessThanOrEqual((headerBox?.y ?? 0) + (headerBox?.height ?? 0))
 
-  // Exact intended controls (handoff v2 desktop anatomy, shell-layout.md §2.1):
-  // logo · text nav Home/Issues/Specs/Automations · right-aligned host chips.
+  // The current destinations follow the wordmark; host instruments stay on the right.
   const nav = header.getByRole('navigation', { name: 'Primary' })
   const navLabels = await nav
     .locator('button')
     .evaluateAll((els) => els.map((el) => (el.textContent ?? '').trim().replace(/\d+$/, '')))
-  expect(navLabels).toEqual(['Home', 'Issues', 'Workflows', 'Specs', 'Automations'])
+  expect(navLabels).toEqual(['Work', 'Tasks', 'Workflows', 'Automations'])
   // The mobile-header anatomy must NOT leak into the desktop bar.
   for (const name of ['Issue context', 'New agent']) {
     await expect(header.getByRole('button', { name, exact: true })).toHaveCount(0)
   }
   await expect(header.locator('.header-host-indicators')).toBeAttached()
 
-  // Handoff geometry: 0 14px padding, 10px gap, 11.5px nav type, logo leftmost.
+  // Paper-shell geometry: 14px insets, 18px zone gap and 12.5px navigation.
   const barMetrics = await header.evaluate((el) => {
     const cs = getComputedStyle(el)
     const navItem = el.querySelector('nav button')
@@ -74,8 +64,8 @@ test('top bar matches the handoff: 44px bar, ~15px proportional logo, exact cont
   })
   expect(barMetrics.paddingLeft).toBe('14px')
   expect(barMetrics.paddingRight).toBe('14px')
-  expect(barMetrics.gap).toBe('10px')
-  expect(barMetrics.navFontSize).toBe('11.5px')
+  expect(barMetrics.gap).toBe('18px')
+  expect(barMetrics.navFontSize).toBe('12.5px')
   const logoBox = await logo.boundingBox()
   const firstNavBox = await nav.locator('button').first().boundingBox()
   expect(firstNavBox?.x ?? 0).toBeGreaterThan((logoBox?.x ?? 0) + (logoBox?.width ?? 0))
