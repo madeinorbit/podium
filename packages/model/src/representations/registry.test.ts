@@ -196,7 +196,6 @@ describe('the live registry', () => {
     // §2.1 counted only `StatusWire` because of its one-role-per-symbol
     // predicate. Recorded in full so the retirement is not undercounted as one.
     expect(DELETED_AS_DRIFTED_DUPLICATES.map((d) => d.symbol)).toEqual([
-      'BtwSessionInfo',
       'StatusWire',
       'RecapWire',
       'ReadWire',

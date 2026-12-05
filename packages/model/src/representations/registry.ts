@@ -286,8 +286,7 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     matrixRow: ROW.sessionIdentity,
     visibility: 'personal',
   },
-  
-  
+
   {
     symbol: 'CloudAgentSourceSession',
     entity: 'session',
@@ -866,7 +865,7 @@ const ISSUE_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     matrixRow: ROW.issueCore,
     visibility: 'personal',
   },
-  
+
   {
     symbol: 'IssueInfo',
     entity: 'issue',
@@ -938,10 +937,10 @@ export const RETAINED_REPRESENTATIONS: readonly RetainedRepresentation[] = [
 ]
 
 /**
- * The two representations DELETED rather than documented, kept as a
+ * The representations DELETED rather than documented, kept as a
  * regression record.
  *
- * They are named here so that re-adding either reads as what it is. Both failed
+ * They are named here so that re-adding one reads as what it is. Each failed
  * the same question — `distinctSemantics` — and the convention's answer to that
  * is deletion.
  */
@@ -950,11 +949,6 @@ export const DELETED_AS_DRIFTED_DUPLICATES: readonly {
   readonly was: string
   readonly retiredBy: string
 }[] = [
-  {
-    symbol: 'BtwSessionInfo',
-    was: 'a strict subset of ConciergeSessionInfo, re-declared (inventory §2.1 #14)',
-    retiredBy: 'POD-366 — btw.ts now names ConciergeSessionInfo directly',
-  },
   {
     symbol: 'StatusWire',
     was: 'a key-for-key hand copy of SessionStatusResult whose own comment named its source (§2.1 #22)',

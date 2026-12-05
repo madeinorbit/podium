@@ -63,7 +63,7 @@
  * produces from this schema is byte-identical before and after, snapshot `ddl`
  * included, which is the check that was actually run rather than an assumption.
  *
- *  - **`mode: 'boolean'` on the fifteen 0/1 columns**, derived from the store's
+ *  - **`mode: 'boolean'` on the 0/1 columns**, derived from the store's
  *    own read and write idioms (`r.x === 1`, `Boolean(r.x)`, `x ? 1 : 0`) rather
  *    than from column names: `sessions.archived`/`.headless`,
  *    `machines.podium_managed`/`.supervised`,
@@ -504,8 +504,7 @@ export const sessions = sqliteTable(
       .where(
         sql`${table.refIssueId} IS NULL AND ${table.refDraft} IS NULL AND ${table.deletedAt} IS NULL AND ${table.issueId} IS NOT NULL`,
       ),
-    // Sessions by status (POD-6160): the running ones a boot restores, the
-    // not-exited ones the concierge digest reports.
+    // Sessions by status (POD-6160): the running ones a boot restores.
     index('idx_sessions_status').on(table.workspaceId, table.status),
     // The collection fetch (POD-7085): recent sessions by the activity time the
     // record carries (the exact one since POD-7678), and sessions with no issue

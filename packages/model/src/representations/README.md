@@ -26,9 +26,9 @@ Every retained representation is documented **in model**, with:
 is exactly the "one universal record" ADR 4 D1 rejects.
 
 > **A representation that cannot justify itself in that form is a drifted duplicate and must be
-> DELETED, not documented.** That is not a slogan here: `BtwSessionInfo` and `StatusWire` could not
-> answer `distinctSemantics`, so they are gone, and `DELETED_AS_DRIFTED_DUPLICATES` records them so
-> that re-adding either reads as what it is.
+> DELETED, not documented.** That is not a slogan here: `StatusWire` could not
+> answer `distinctSemantics`, so it is gone, and `DELETED_AS_DRIFTED_DUPLICATES` records them so
+> that re-adding one reads as what it is.
 
 ## The four ownership-and-visibility audit items, and where each is enforced
 
