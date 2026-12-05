@@ -11,7 +11,6 @@
 import { applySettingsPatch, readSettingsLeaf } from '@podium/commands'
 import {
   asAccountId,
-  type Capability,
   firstAdminMemberId,
   INSTANCE_PREFERENCES_ROW_ID,
   settingsLeafPaths,
@@ -21,7 +20,7 @@ import {
 import { DEFAULT_SETTINGS, PodiumSettings, resolveRole } from '@podium/runtime'
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { describe, expect, it } from 'vitest'
-import { resolvePrincipal } from '../../apps/server/src/command-principal'
+import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { PairingManager } from '../../apps/server/src/hub/pairing'
 import { SuperagentService } from '../../apps/server/src/modules/superagent'
 import { SessionRegistry } from '../../apps/server/src/relay'
@@ -90,12 +89,9 @@ async function withSettingsHttp(
 ): Promise<void> {
   const store = await openTestStore(':memory:')
   const user = await firstAdminMemberId(store)
-  const capability: Capability = {
-    role: 'admin',
-    scope: { kind: 'all' },
-    actorUser: user,
-    onBehalfOf: user,
-  }
+  // The HTTP fixture acts as this store's admin member, bound to its workspace
+  // with the same owned scope the authenticated transport gives a person.
+  const principal = userCommandPrincipal(store.workspaceId, user, 'admin')
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     pairing: new PairingManager(),
@@ -129,8 +125,8 @@ async function withSettingsHttp(
           registry,
           repos,
           superagent,
-          capability,
-          principal: resolvePrincipal(capability, { parentSessionOf: () => undefined }),
+          capability: principal.capability,
+          principal,
         }),
       })
     },
