@@ -94,13 +94,10 @@ function opts(
       vi.fn() as unknown as import('@podium/client-core/commands').Commands['sessions']['setSessionDraft'],
     initialDraft: '',
     getUserFocus: (() => ({})) as unknown as Store['getUserFocus'],
-    attachedSessionId: null as unknown as Store['attachedSessionId'],
-    clearAttachedSession: vi.fn() as unknown as Store['clearAttachedSession'],
     getIssueSeq: () => null,
     headless: false,
     compact: false,
     composer: { sendable: true, canResume: false },
-    ownThreadIds: undefined,
     blocks: [],
     session: {
       agentState: { phase, since },

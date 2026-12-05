@@ -70,8 +70,6 @@ it('uses the existing messages.reply endpoint and keeps the session draft throug
       },
     } as never,
     false,
-    undefined,
-    () => {},
   )
   expect(view.draft).toBe('An ordinary prompt with a quote token')
   view.reply.start(envelope())
@@ -88,4 +86,3 @@ it('uses the existing messages.reply endpoint and keeps the session draft throug
   expect(view.draft).toBe('An ordinary prompt with a quote token')
   expect(here(pool.model('messageRecord', 'ask'))?.answered).toBe(true)
 })
-

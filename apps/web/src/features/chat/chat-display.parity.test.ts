@@ -55,20 +55,17 @@ function fixture() {
     } as never,
   })
   pool.apply({ type: 'replace', rows: [session('Shown'), issue('Other')] })
-  const held = { sends: [] },
-    window = { attachedSessionId: null, transcriptReveal: null }
-  pool.sources.register(['chatHeld', 'chatContextReader', 'chatWindow', 'sessionExit'], {
+  const held = { sends: [] }
+  pool.sources.register(['chatHeld', 'chatContextReader', 'sessionExit'], {
     read: (kind: string) =>
       kind === 'chatHeld'
         ? held
-        : kind === 'chatWindow'
-          ? window
-          : kind === 'sessionExit'
-            ? { kind: undefined }
-            : {
-                records: () => ({ records: [], pending: 0 }),
-                interactions: () => ({ blocked: false, question: undefined, pending: 0 }),
-              },
+        : kind === 'sessionExit'
+          ? { kind: undefined }
+          : {
+              records: () => ({ records: [], pending: 0 }),
+              interactions: () => ({ blocked: false, question: undefined, pending: 0 }),
+            },
     dispose() {},
   } as never)
   const drafts = new DraftStore({
@@ -92,7 +89,7 @@ function fixture() {
     },
   }) as any
   const conversation = createWebConversation(runtime, pool, id, {})
-  const view = new ChatViewModel(conversation, false, undefined, () => {})
+  const view = new ChatViewModel(conversation, false)
   view.open()
   return {
     pool,
@@ -212,28 +209,13 @@ it('leaves conversation chrome asleep on unrelated issue edits and sends visible
   }
 })
 
-it('keeps backend choices and captured context on each view', () => {
-  const f = fixture(),
-    two = new ChatViewModel(f.conversation, false, undefined, () => {})
-  try {
-    f.view.setBackendModel('chosen', 'claude-code')
-    f.view.setBackendEffort('high')
-    expect(f.view.backend).toMatchObject({ model: 'chosen', effort: 'high' })
-    expect(two.backend).toMatchObject({ model: 'auto', effort: 'auto' })
-    expect('backendPick' in f.conversation).toBe(false)
-    expect('ctxSeq' in f.conversation).toBe(false)
-  } finally {
-    f.dispose()
-  }
-})
-
 it('reads sticky prompt preference from UiStore across view reopenings without a copied option', () => {
   const f = fixture()
   try {
     expect(f.view.stickyPrompts).toBe(true)
     f.conversation.runtime.ui.setDevicePref('podium.chat.stickyPrompts', 'false')
     expect(f.view.stickyPrompts).toBe(false)
-    const reopened = new ChatViewModel(f.conversation, false, undefined, () => {})
+    const reopened = new ChatViewModel(f.conversation, false)
     expect(reopened.stickyPrompts).toBe(false)
     f.conversation.runtime.ui.setDevicePref('podium.chat.stickyPrompts', null)
     expect(reopened.stickyPrompts).toBe(true)

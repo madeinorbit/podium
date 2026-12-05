@@ -101,7 +101,6 @@ async function mount(
     deliverable?: boolean
     autoFocusKey?: string
     fromRuntime?: boolean
-    backend?: ComponentProps<typeof ChatComposer>['backend']
     modelControl?: ComponentProps<typeof ChatComposer>['modelControl']
   } = { compact: true },
 ): Promise<{ ta: HTMLTextAreaElement }> {
@@ -135,9 +134,6 @@ async function mount(
           offlineAsOf={null}
           autoFocusKey={opts.autoFocusKey ?? 's1'}
           transcriptSettled
-          backend={opts.backend}
-          onBackendModelChange={() => {}}
-          onBackendEffortChange={() => {}}
           modelControl={opts.modelControl}
         />
       </PanelVisible>,
@@ -635,47 +631,6 @@ describe.each([
   })
 })
 
-describe('ChatComposer backend rail', () => {
-  it('lists every connector even before a harness is frozen', () => {
-    const taRef = createRef<HTMLTextAreaElement>()
-    act(() => {
-      root.render(
-        <ChatComposer
-          taRef={taRef}
-          draft=""
-          onDraftChange={() => {}}
-          deliverable
-          placeholder="Ask across all tasks…"
-          compact
-          isMobile={false}
-          onSend={() => {}}
-          voice={silentVoice}
-          attachments={noopAttachments}
-          turnRunning={false}
-          canInterrupt={false}
-          onInterrupt={() => {}}
-          offer={null}
-          onOfferAction={async () => {}}
-          onOfferDismiss={async () => {}}
-          session={undefined}
-          turnError={null}
-          transcriptFreshness={null}
-          offlineAsOf={null}
-          autoFocusKey="s1"
-          transcriptSettled
-          backend={{ agentKind: undefined, model: 'auto', effort: 'auto' }}
-          onBackendModelChange={() => {}}
-          onBackendEffortChange={() => {}}
-        />,
-      )
-    })
-    const rail = container.querySelector('[data-testid="composer-backend"]')
-    expect(rail).not.toBeNull()
-    const model = container.querySelector('[aria-label="Model"]') as HTMLButtonElement
-    expect(model.textContent).toContain('Auto')
-  })
-})
-
 describe('ChatComposer height across warm-panel visibility', () => {
   let contentHeight: number
 
@@ -857,18 +812,6 @@ it('hides the model chip while replying to mail', async () => {
   })
   await mount({ compact: false, reply, modelControl: <span data-testid="chip">chip</span> })
   expect(container.querySelector('[data-testid="chip"]')).toBeNull()
-})
-
-it('offers no Use option in the chat backend menu and preserves an inert stored effort', async () => {
-  await mount({ compact: true, backend: { agentKind: undefined, model: 'auto', effort: 'high' } })
-  const effort = screen.getByRole('button', { name: 'Effort' }) as HTMLButtonElement
-  expect(effort.disabled).toBe(true)
-  expect(effort.textContent).toContain('High')
-  fireEvent.click(screen.getByRole('button', { name: 'Model' }))
-  fireEvent.change(await screen.findByPlaceholderText('Filter…'), {
-    target: { value: 'my-custom-model' },
-  })
-  expect(screen.queryByRole('menuitem', { name: /Use / })).toBeNull()
 })
 
 it.each([

@@ -20,12 +20,8 @@ export default function TabsLayout() {
       <Tabs.Screen name={MOBILE_TABS[1].name} options={{ title: MOBILE_TABS[1].title }} />
       <Tabs.Screen
         name={MOBILE_TABS[2].name}
-        options={{ title: MOBILE_TABS[2].title, tabBarAccessibilityLabel: 'Super agent' }}
-      />
-      <Tabs.Screen
-        name={MOBILE_TABS[3].name}
         options={{
-          title: MOBILE_TABS[3].title,
+          title: MOBILE_TABS[2].title,
           tabBarAccessibilityLabel: 'Pulse, capacity and usage',
         }}
       />

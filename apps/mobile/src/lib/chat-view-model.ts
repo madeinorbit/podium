@@ -7,27 +7,21 @@ import type { CurrentMessageRecord } from '@podium/client-graph/message-models'
 
 import { lazy } from '@podium/mobx-helpers'
 import { isAgentComputing } from '@podium/model'
-import { actionBound, compareStructural, observable, observableRef } from 'mobx'
+import { actionBound, compareStructural, observable } from 'mobx'
 import { MobileTranscriptSearch } from './conversation-presentation'
-import type { MobileConversation } from './mobile-conversation'
-
 import { liveTranscriptItem } from './live-transcript-item'
+import type { MobileConversation } from './mobile-conversation'
 
 /** One phone reader. The warm service owns the stream, never the reader's choices. */
 export class MobileChatViewModel {
   readonly find: MobileTranscriptSearch
   @observable accessor following = true
   @observable accessor searching = false
-  
-  
-  
-  
+
   /** A reply to the agent that asked the operator a question (POD-2380): the
    *  web's shared flow, so a written reply goes to the asker over the existing
    *  `messages.reply`, never into the session prompt. */
   readonly reply: MailReply
-  /** `saveBackend`: the pick as the thread's own choice, a queued edit of its
-   *  record (POD-6675). The send still carries the pick for its own turn. */
   constructor(
     private readonly service: MobileConversation,
     private readonly pool: MobxPool,
@@ -152,7 +146,7 @@ export class MobileChatViewModel {
   @lazy get turnError() {
     return this.service.turnError
   }
-  
+
   @lazy get overlayLabel() {
     return this.service.headless?.label
   }

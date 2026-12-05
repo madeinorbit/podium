@@ -50,12 +50,10 @@ it('keeps each phone reader independent while sharing its session draft and stre
     await service.start()
     first.setFollowing(false)
     first.setSearching(true)
-    first.setBackendModel('picked', 'codex')
     first.find.setQuery('first reader')
     first.find.setCursor(2)
     expect(second.following).toBe(true)
     expect(second.searching).toBe(false)
-    expect(second.backendPick).toEqual({})
     expect(second.find.query).toBe('')
     expect(second.find.cursor).toBe(0)
     expect(first.activity).toEqual(phoneChatActivity(row as never, false, undefined, undefined))
@@ -149,7 +147,7 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
     sends: { createDeliveryId: () => 'send', deliver: async () => {} },
   })
   const replyApi = { show: vi.fn(async () => ({})), reply: vi.fn(async () => ({})) }
-  const view = new MobileChatViewModel(service, pool, undefined, replyApi)
+  const view = new MobileChatViewModel(service, pool, replyApi)
   const close = view.open()
   try {
     view.setDraft('prompt words')

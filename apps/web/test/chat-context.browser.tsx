@@ -20,7 +20,6 @@ import { ChatComposer } from '../src/features/chat/ChatComposer'
 import { OfferArtifactStrip } from '../src/features/chat/OfferArtifactStrip'
 import {
   useChatArtifactIssue,
-  useChatContextWindow,
   useChatDraft,
   useChatInteractions,
   useChatIssueSeq,
@@ -30,7 +29,6 @@ import {
   useChatRepositoryKey,
   useChatSession,
   useChatSessionExitKind,
-  useChatThreads,
 } from '../src/features/chat/use-chat-context'
 import { useConversation } from '../src/features/chat/use-conversation'
 import { checkChatContext } from './chat/chat-context-check'
@@ -123,10 +121,8 @@ const Surface = observer(function Surface() {
   const exit = useChatSessionExitKind(id)
   const draft = useChatDraft(id),
     asks = useChatInteractions(id),
-    window = useChatContextWindow(),
     seq = useChatIssueSeq()
-  const threads = useChatThreads(),
-    refs = useChatReferenceMachines(),
+  const refs = useChatReferenceMachines(),
     repos = useChatRepositoryKey()
   const artifact = useChatArtifactIssue({ sessionId: id, issueId: 'synthetic-0' as never })
   const actions = runtime.ui
@@ -153,9 +149,7 @@ const Surface = observer(function Surface() {
           mentions,
           question: asks.question?.id,
           blocked: asks.blocked,
-          attached: window.attachedSessionId,
           seq: seq('synthetic-0'),
-          threads: threads.length,
           refs: refs.length,
           repos,
           artifact: artifact?.id,

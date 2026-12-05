@@ -6411,101 +6411,6 @@
       "guard": "ColdStartComposer.order.test.tsx and CommandPalette.runtime.test.tsx prove frozen opening order, live visible labels and closed-view isolation; this entry makes no scan repair claim."
     },
     {
-      "file": "apps/web/src/features/superagent/ConciergeButton.tsx",
-      "holder": "ConciergeButton/focus",
-      "rule": "reader-summary",
-      "tokens": "08ad4153d533607cf437cc7fba4ab354f093b138a2f25c10bc0211acd0636c7c",
-      "gate": [],
-      "origin": [
-        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef"
-      ],
-      "fingerprint": "55ce06eeca09c0bb2a2ea13fbdfdc07baeb962219efaba10dfa7801da3400a1d",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of ConciergeButton/focus through the direct screen factory.",
-      "bound": "No per-interaction bound established for this existing collection origin.",
-      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt.",
-      "guard": "scripts/check-interaction-scans.ts"
-    },
-    {
-      "file": "apps/web/src/features/superagent/ConciergeButton.tsx",
-      "holder": "ConciergeButton/resolution",
-      "rule": "helper-consumer",
-      "tokens": "24612e0a36e7ccdf4fa332a05f7bedc1258523fffe4aeb043ce0d08e81eacc31",
-      "gate": [],
-      "origin": [
-        "0cd694394a0bf314ba32a749dccee1a7977e3edd1c11b0e120d9e90bce515bef"
-      ],
-      "fingerprint": "11ec88fac10136cb9814d9d7e8761e2d8eafab675c5c1ffb2e8cf2fdae7f4776",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of ConciergeButton/resolution through the direct screen factory.",
-      "bound": "No per-interaction bound established for this existing collection origin.",
-      "reason": "Removing the core getter exposes the existing collection origin and its downstream work to static analysis; this API migration does not repair collection debt.",
-      "guard": "scripts/check-interaction-scans.ts"
-    },
-    {
-      "file": "apps/web/src/features/superagent/concierge.ts",
-      "holder": "resolveConciergeRepo",
-      "rule": "loop:for-of",
-      "tokens": "7de8e999a07b74b509972ae8a491f27afcd7cb345b6111d59be0d2e23216b911",
-      "gate": [
-        "exit:then:f6a370141a9dce0a7423deb007c3edf998d04794cdfea567d2a112e5d0fcad75"
-      ],
-      "origin": [
-        "cef3d5065ed7e46ad52a3e3383d389df0bc5abb35a1a7af2e9fe1590fb19dcbf"
-      ],
-      "fingerprint": "511e89173a80eb025fb01225f9933daa1e37e9adc5f36339facc9c30cdfbd029",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of resolveConciergeRepo",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "loop:for-of carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/web/src/features/superagent/concierge.ts",
-      "holder": "resolveConciergeRepo/focused",
-      "rule": "consume:find",
-      "tokens": "055c99f539e81133e6a037d9508a4aa7793635d7130395fb3c939862efb0a931",
-      "gate": [
-        "exit:then:f6a370141a9dce0a7423deb007c3edf998d04794cdfea567d2a112e5d0fcad75",
-        "then:e718a4ea45fde7a6e8e3d539d1dbfb52cd60ce10faf486112ae9630030649000"
-      ],
-      "origin": [
-        "eb7c48d869fbcba3777e72dc71f3b109b08e70ebcab7c9b24d13526ae6cc6f57"
-      ],
-      "fingerprint": "5edc20d85ee266cc1f83e8340cf3b08db6c87d67ad1048e92a0b1842ec7ffaac",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of resolveConciergeRepo/focused",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "consume:find carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/web/src/features/superagent/concierge.ts",
-      "holder": "resolveConciergeRepo/views",
-      "rule": "helper-consumer",
-      "tokens": "b71ec6a0379b9e92f580d5f08f1f74b788e4b9b8198d3eb9fe2db87f58c012ce",
-      "gate": [],
-      "origin": [
-        "eb7c48d869fbcba3777e72dc71f3b109b08e70ebcab7c9b24d13526ae6cc6f57"
-      ],
-      "fingerprint": "e110d1cb74426f3d4fa4e013576a208222b014a0e2164a9e5dcf796aa47baca6",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of resolveConciergeRepo/views",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "apps/web/src/features/terminal/dock-shell-lifecycle.tsx",
       "holder": "staleDockShellIds",
       "rule": "consume:filter",
@@ -29425,93 +29330,6 @@
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "createSuperagentSource/Source/collect/next",
-      "rule": "collection:rows",
-      "tokens": "b8a5c6c8e69e401ab1a5179d7fda0642d499f3b3f5deca7bdac75534a9c2576e",
-      "gate": [
-        "exit:then:61d1268ddd41bbce5d1f4301b80494f5fc9ac1cede4bfb16eae862bdc15d8530",
-        "exit:then:6ac08b44509e1e748f4107840320dad7e172410385f6ba14ef67e04b8ded0c75",
-        "??:c09dcaee8108b30eb12670851c319e13a2d753c4465907e059d8b544fe06d9d7"
-      ],
-      "origin": [
-        "cca07ab0bba2b67e31074e953b996b05d4f3d09859c91122d8a6ad6a4fbd57f4"
-      ],
-      "fingerprint": "57d040aea4fd1cb96330aa59a07336a6bd8da6d7e3cba01e0ab143b34b628b1f",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of createSuperagentSource/Source/collect/next",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The 40-event tail (POD-5835) chooses its window from keyed issue-event membership (replica ids, parsed event ids) and reads only the window's rows; at most 40 entries are ever ordered and older history is never sorted. The membership scan itself still runs once per initial demand, replacement or full-window refill, so this stays a ratchet entry, not a fix.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "createSuperagentSource/Source/collect/next",
-      "rule": "consume:map",
-      "tokens": "4e78654c0f3da60363a7a60fe79c633d721d9c50ff07faecd15bfa8f347d5126",
-      "gate": [
-        "exit:then:61d1268ddd41bbce5d1f4301b80494f5fc9ac1cede4bfb16eae862bdc15d8530",
-        "exit:then:6ac08b44509e1e748f4107840320dad7e172410385f6ba14ef67e04b8ded0c75",
-        "??:c09dcaee8108b30eb12670851c319e13a2d753c4465907e059d8b544fe06d9d7"
-      ],
-      "origin": [
-        "cca07ab0bba2b67e31074e953b996b05d4f3d09859c91122d8a6ad6a4fbd57f4"
-      ],
-      "fingerprint": "0b5956277a4041c38fbf7a1b771bf504d0f06eda931379088c3bb3abe5011cb5",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of createSuperagentSource/Source/collect/next",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The 40-event tail (POD-5835) chooses its window from keyed issue-event membership (replica ids, parsed event ids) and reads only the window's rows; at most 40 entries are ever ordered and older history is never sorted. The membership scan itself still runs once per initial demand, replacement or full-window refill, so this stays a ratchet entry, not a fix.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "createSuperagentSource/Source/collect/next",
-      "rule": "dynamic-question",
-      "tokens": "c09dcaee8108b30eb12670851c319e13a2d753c4465907e059d8b544fe06d9d7",
-      "gate": [
-        "exit:then:61d1268ddd41bbce5d1f4301b80494f5fc9ac1cede4bfb16eae862bdc15d8530",
-        "exit:then:6ac08b44509e1e748f4107840320dad7e172410385f6ba14ef67e04b8ded0c75"
-      ],
-      "origin": [
-        "dabb838053394b1e44aa8ed08122ed217dede6ba08c75ef67278ebe81a81a047"
-      ],
-      "fingerprint": "771eee21b891acbc8d9651919ea6b2d7d17b53ba5af7bb3990edbe5444c1f159",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of createSuperagentSource/Source/collect/next",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The 40-event tail (POD-5835) chooses its window from keyed issue-event membership (replica ids, parsed event ids) and reads only the window's rows; at most 40 entries are ever ordered and older history is never sorted. The membership scan itself still runs once per initial demand, replacement or full-window refill, so this stays a ratchet entry, not a fix.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "createSuperagentSource/Source/collect/next",
-      "rule": "helper-consumer",
-      "tokens": "102d77d3da2e764e46bd38c250b0bcbf11562b00e7b66e60d952b87255642d99",
-      "gate": [
-        "exit:then:61d1268ddd41bbce5d1f4301b80494f5fc9ac1cede4bfb16eae862bdc15d8530",
-        "exit:then:6ac08b44509e1e748f4107840320dad7e172410385f6ba14ef67e04b8ded0c75"
-      ],
-      "origin": [
-        "cca07ab0bba2b67e31074e953b996b05d4f3d09859c91122d8a6ad6a4fbd57f4",
-        "dabb838053394b1e44aa8ed08122ed217dede6ba08c75ef67278ebe81a81a047"
-      ],
-      "fingerprint": "15ab83f5934db733c0905b0a124e2cf0d098189ab0e8c5c551f834766755cd9d",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of createSuperagentSource/Source/collect/next",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "The 40-event tail (POD-5835) chooses its window from keyed issue-event membership (replica ids, parsed event ids) and reads only the window's rows; at most 40 entries are ever ordered and older history is never sorted. The membership scan itself still runs once per initial demand, replacement or full-window refill, so this stays a ratchet entry, not a fix.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "packages/client-graph/src/worklist/issue.ts",
       "holder": "WorklistIssue/concertmasterSession",
       "rule": "loop:for-of",
@@ -34732,25 +34550,6 @@
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "superagentFocus",
-      "rule": "reader-summary",
-      "tokens": "1f3e73f362ce3ff0ef5ddf8ffc3e8e5265cbb8ea49142fac435c6b86d69fc718",
-      "gate": [],
-      "origin": [
-        "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
-        "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
-      ],
-      "fingerprint": "309c5973f82b0cfe14bf4d76b943ebc89eb23355da0f06bc8cfce18711864bb1",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of superagentFocus",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "Session and history catalogue taint from the header source, not a machine live field: moved from POD-5798 by POD-6644 (machine fields are records and LiveStore conditions now). The reader still needs a caller bound or an addressed replacement.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
       "file": "packages/mobx-helpers/src/keyed-computed.ts",
       "holder": "allowImperativeRead",
       "rule": "reader-summary",
@@ -34962,43 +34761,6 @@
       "bound": "Registered catalog for the visible opening; no fixed catalog cardinality cap is claimed.",
       "reason": "POD-2474 exposes the existing catalog return through memo callbacks and the cached path binding. These reader-summary boundaries inherit the same catalog taint; the underlying traversal remains REQUIRED REPAIR. Predecessor collection fingerprint: d86ce8a6701533556cc8921e8c9ee6e3d8e02100b6034f1c24d25b209f098f53.",
       "guard": "open-launcher-work.test.tsx retains the 12-row ceiling and exact 1x/4x row equality for metadata and session deltas. ColdStartComposer.activity.test.tsx checks desktop output parity and one activity query at both scales. These guards do not claim a bound or repair for full catalog traversal."
-    },
-    {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "myRows",
-      "rule": "loop:for-of",
-      "tokens": "202cebafb6c24c03b5e106c89407497c2b19539c06bc38374d100e577e96204e",
-      "gate": [],
-      "origin": [
-        "679f2b966bb5fb40a0f0b79f484e735cfe85591cfaac1d2f426f799cecdc75ca",
-        "8672c2aff8f775c306a897ec011e773aadb8b5e05618e7fe4dbce0f53828c239"
-      ],
-      "fingerprint": "664f40dac866f85904776bd140d9e53f13587ef3dfe9636004f4d398bce5e640",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6675",
-      "trigger": "A reader of my superagent threads (the superagent pane, the phone screen, the chat context).",
-      "bound": "The pool's superagentThread table holds only the principal's own records: one person's threads.",
-      "reason": "The feed delivers superagent thread records to their owner only (per-user-state), so the walk is over one person’s threads.",
-      "guard": "packages/client-graph/src/superagent.ts reads only the pool superagentThread table, which the per-user-state feed fills with the principal’s own records."
-    },
-    {
-      "file": "packages/client-graph/src/superagent.ts",
-      "holder": "myRows",
-      "rule": "enumerate:values",
-      "tokens": "38246c9d97b3058f4656c922680798e84d9215f5f52de532cdc886647de63cf4",
-      "gate": [],
-      "origin": [
-        "679f2b966bb5fb40a0f0b79f484e735cfe85591cfaac1d2f426f799cecdc75ca"
-      ],
-      "fingerprint": "9b48538969d40b83aba35c38ac40289af22bd59addc4ceaa755868a47b8e33b4",
-      "count": 1,
-      "classification": "bounded local work",
-      "owner": "POD-6675",
-      "trigger": "A reader of my superagent threads (the superagent pane, the phone screen, the chat context).",
-      "bound": "The pool's superagentThread table holds only the principal's own records: one person's threads.",
-      "reason": "The feed delivers superagent thread records to their owner only (per-user-state), so the walk is over one person’s threads.",
-      "guard": "packages/client-graph/src/superagent.ts reads only the pool superagentThread table, which the per-user-state feed fills with the principal’s own records."
     },
     {
       "file": "packages/client-graph/src/workflow-views.ts",
@@ -36211,26 +35973,6 @@
       "guard": "The tests that use the fixture"
     },
     {
-      "file": "apps/mobile/src/screens/SuperagentScreen.tsx",
-      "holder": "SuperagentScreen/SuperagentScreen",
-      "rule": "reader-summary",
-      "tokens": "c9253cdc36b373ed0b1d90ed29a934dd85abe77b523b6326b6b983f16c158637",
-      "gate": [],
-      "origin": [
-        "386198486e3254ac3cff12924be10e0e38698094f00686bec70aa0ff8aa10f22",
-        "5b590a4d85a68f7d34303dbc7c5502d07a12b86a744ae978397b7186d94bbd70",
-        "f916189f23c60cdc94e4c4d0d59c05245ef18d38d7c66d809aa41229eb15d818"
-      ],
-      "fingerprint": "a69443fbc94bd494fe6e147d7ab46f9bb88a87801827b185e782fbbcbd8b6321",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Superagent screen reads its existing pool superagent slice.",
-      "bound": "The existing superagentState reader still enumerates its thread catalogue; no new bound is claimed.",
-      "reason": "Moving backend and history reader options off the runtime binding changes this fingerprint; the existing superagent thread catalogue demand remains unproven. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: 33e3b0dec3ad1af3b2763a3faa27d4fd262bc35b65e4e3f197fbab0feb1a0ad9. Predecessor: 7bf1b836f04afac8025cce546ab8017e31e35d323d4a7894c84a62c984388288 (POD-6419: the superagent's writes go through sync.submit with the old route as fallback; collection demand is unchanged). POD-6682 moved the command or transport home; its collection strategy is unchanged.",
-      "guard": "Exact fingerprint and multiplicity only. This entry preserves existing catalogue debt and does not establish bounded work."
-    },
-    {
       "file": "apps/web/src/app/command-launch-data.ts",
       "holder": "useCommandPaletteData",
       "rule": "reader-summary",
@@ -36494,7 +36236,7 @@
       "owner": "POD-5530",
       "trigger": "Compute composer state immediately before one addressed delivery.",
       "bound": "Composer state is scalar, but the helper inherits the session/context taint previously held in the React send hook.",
-      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: 8cb8c08cce444f4545e166ce4bbb082edbe8026c494a5d7d9a8f6e083b0e15e2. POD-6093: superagent sends carry staged attachment paths in their text instead of refusing them; collection demand is unchanged. Predecessor: 54ee6cc52ad003b794c32c0a781ced6c08f06ea5f2be7bfa30da9a392ef2c585. POD-2109: composer placeholders are rewritten as sentences without em dashes; collection demand is unchanged. Predecessor: 4081e5af4b05943809b6caf1efc125e48f41d1046d331a9e21df08c0dc472c0e. POD-2151 changed only scalar helpers on this path (landing copy, composer placeholder); no collection read was added. Predecessor: 02ce3305fd8bde13cb4c4a3a75877ee50f8f6b7f0621b57569bc365d18937b78. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: baa2b8a8f92aaf0ab4bf9a276313fd000ad7e87b43d6224251a868f00afca022. Predecessor: 6f2d2d156e06950b24f23ec9f7577551c8c241a0aa09060df2ac4d3236d6d67c (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 50ec6b650a287e6ca7feb962d12c7e5a4094edf6afc7af909508775eba802808 (POD-6419: the superagent's writes go through sync.submit with the old route as fallback; collection demand is unchanged). Predecessor: e0120132707ad2a8e503d754f10bdbd51d38bf96a963146bb641a0dfb56421af (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged). POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-7393 checks the current resume failure before reporting wake activity. This adds scalar session reads only. Predecessor: 93386e07b38140d81f4d1114dd3f53ef8f3f28b5590d96c7483b2dcf5ba474bc. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578).",
+      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: 8cb8c08cce444f4545e166ce4bbb082edbe8026c494a5d7d9a8f6e083b0e15e2. Predecessor: 54ee6cc52ad003b794c32c0a781ced6c08f06ea5f2be7bfa30da9a392ef2c585. POD-2109: composer placeholders are rewritten as sentences without em dashes; collection demand is unchanged. Predecessor: 4081e5af4b05943809b6caf1efc125e48f41d1046d331a9e21df08c0dc472c0e. POD-2151 changed only scalar helpers on this path (landing copy, composer placeholder); no collection read was added. Predecessor: 02ce3305fd8bde13cb4c4a3a75877ee50f8f6b7f0621b57569bc365d18937b78. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: baa2b8a8f92aaf0ab4bf9a276313fd000ad7e87b43d6224251a868f00afca022. Predecessor: 6f2d2d156e06950b24f23ec9f7577551c8c241a0aa09060df2ac4d3236d6d67c (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 50ec6b650a287e6ca7feb962d12c7e5a4094edf6afc7af909508775eba802808. Predecessor: e0120132707ad2a8e503d754f10bdbd51d38bf96a963146bb641a0dfb56421af (POD-6646: a session's reconnecting is now derived from its machine's LiveStore condition, so the retired status left these session-status checks; collection demand is unchanged). POD-6682 moved the command or transport home; its collection strategy is unchanged. POD-7393 checks the current resume failure before reporting wake activity. This adds scalar session reads only. Predecessor: 93386e07b38140d81f4d1114dd3f53ef8f3f28b5590d96c7483b2dcf5ba474bc. Fingerprint refreshed when dev/mw and upstream main were merged (POD-7578).",
       "guard": "Exact fingerprint and multiplicity remain enforced. conversation-renders.test.tsx and conversation-sends.optimistic.test.ts cover migrated observation and delivery behavior, not a new collection bound."
     },
     {
@@ -36515,7 +36257,7 @@
       "owner": "POD-5872",
       "trigger": "Initialize or refresh one open conversation’s existing message-record port.",
       "bound": "The addressed noticeSession membership only; no new numeric cap on held notices or records is asserted.",
-      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. POD-6093: superagent sends carry staged attachment paths in their text instead of refusing them; collection demand is unchanged. Predecessor: 5a80f4115b2dbeb6ff8b12905e2a116be7defbfb9ca7b491a74d8368f6488b55. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 52b1428c198e0a4d9caae68a8dbe399b9648052a248cbadea6bee09fcbcb24ba. Predecessor: 49d2cc3aa158194d0844119f9c3deaf2a12a95b37a5e606f54bacbbd932f992b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 9a0b429be4417f397150e675cb56fa20e25197252b07b91e643794f402be3dba (POD-6419: the superagent's writes go through sync.submit with the old route as fallback; collection demand is unchanged). POD-6682 moved the command or transport home; its collection strategy is unchanged.",
+      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. Predecessor: 5a80f4115b2dbeb6ff8b12905e2a116be7defbfb9ca7b491a74d8368f6488b55. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 52b1428c198e0a4d9caae68a8dbe399b9648052a248cbadea6bee09fcbcb24ba. Predecessor: 49d2cc3aa158194d0844119f9c3deaf2a12a95b37a5e606f54bacbbd932f992b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 9a0b429be4417f397150e675cb56fa20e25197252b07b91e643794f402be3dba. POD-6682 moved the command or transport home; its collection strategy is unchanged.",
       "guard": "ChatView.test.tsx and conversation-service.parity.test.ts preserve delivery and record answers; exact fingerprint and multiplicity remain enforced. This entry does not claim a repaired collection bound."
     },
     {
@@ -36535,7 +36277,7 @@
       "owner": "POD-5872",
       "trigger": "Initialize or refresh one open conversation’s existing message-record port.",
       "bound": "The addressed noticeSession membership only; no new numeric cap on held notices or records is asserted.",
-      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. POD-6093: superagent sends carry staged attachment paths in their text instead of refusing them; collection demand is unchanged. Predecessor: 51c998ca196a9a6c243e1bbe5d981eabc11baa7e3cef40d3f3e29834b5c00df1. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: f7ccab7429b608e010b0a2ef8b453da51946e2cd458267fbbefbe008d438ad14. Predecessor: 64f36fb1c70946bf326a85986d85559cc948d79ae6412f624999b59fc8a6e077 (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 30b5b60f9286a3af0abde779479547903c4c5e87995141d67a630334172b3de8 (POD-6419: the superagent's writes go through sync.submit with the old route as fallback; collection demand is unchanged). POD-6682 moved the command or transport home; its collection strategy is unchanged.",
+      "reason": "The existing snapshot and row-version subscription moved from a manual computed to a lazy service field. Collection ownership and work are preserved; transcript refresh and subscription redesign belongs to POD-5800. Predecessor: 51c998ca196a9a6c243e1bbe5d981eabc11baa7e3cef40d3f3e29834b5c00df1. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: f7ccab7429b608e010b0a2ef8b453da51946e2cd458267fbbefbe008d438ad14. Predecessor: 64f36fb1c70946bf326a85986d85559cc948d79ae6412f624999b59fc8a6e077 (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 30b5b60f9286a3af0abde779479547903c4c5e87995141d67a630334172b3de8. POD-6682 moved the command or transport home; its collection strategy is unchanged.",
       "guard": "ChatView.test.tsx and conversation-service.parity.test.ts preserve delivery and record answers; exact fingerprint and multiplicity remain enforced. This entry does not claim a repaired collection bound."
     },
     {
@@ -36571,7 +36313,7 @@
       "owner": "POD-5530",
       "trigger": "Acquire a web conversation through the shared React lifecycle hook.",
       "bound": "One session identity is acquired; initialization may restore all held sends for that session and has no new collection cap.",
-      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: cec908acc386d397ab1e0e27148d4eef65403317848ae5fba7c5a9f407312c52. POD-6093: superagent sends carry staged attachment paths in their text instead of refusing them; collection demand is unchanged. Predecessor: a711a0ea1c6fc8be0a850e43345510cc896125b94d7642d558ebdc94c911b25b. POD-2257: Native first prompts adopt their existing server record; factory ownership and collection origins, gates and multiplicity are unchanged. Predecessor: 6bf0589d085f9a2ae626946d642e2188f1b14ffb9b705c712a8f7d5964f0bba9. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 86b228537a5884c5559cd0d342fd4b8097a36d03dc20f05c90c5cf97fefb4884. Predecessor: c3a1782fed8024a994b04bd279e3949551e21658cd906a4c34d4f367322b4e2b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 611695d441a274f4bbcb5c1cc7df3cc1ed5247bc67281068ec04ddf42e802bf4 (POD-6419: the superagent's writes go through sync.submit with the old route as fallback; collection demand is unchanged). POD-6682 moved the command or transport home; its collection strategy is unchanged.",
+      "reason": "The web Conversation migration moves ownership and preserves existing collection-taint debt; this record makes no claim that generic context construction or delivery is bounded. POD-5872: Record facts now come from shared models and the remaining machinery is a warm service read through a per-opening view model; existing collection demand is unchanged. Predecessor: cec908acc386d397ab1e0e27148d4eef65403317848ae5fba7c5a9f407312c52. Predecessor: a711a0ea1c6fc8be0a850e43345510cc896125b94d7642d558ebdc94c911b25b. POD-2257: Native first prompts adopt their existing server record; factory ownership and collection origins, gates and multiplicity are unchanged. Predecessor: 6bf0589d085f9a2ae626946d642e2188f1b14ffb9b705c712a8f7d5964f0bba9. POD-2304 retains the displayed turn boundary through an addressed callback; unrelated collection ownership and classifications are unchanged. Predecessor: 86b228537a5884c5559cd0d342fd4b8097a36d03dc20f05c90c5cf97fefb4884. Predecessor: c3a1782fed8024a994b04bd279e3949551e21658cd906a4c34d4f367322b4e2b (POD-6397: the conversation's Stop writes a turn-scoped effect record through the store; collection demand is unchanged). Predecessor: 611695d441a274f4bbcb5c1cc7df3cc1ed5247bc67281068ec04ddf42e802bf4. POD-6682 moved the command or transport home; its collection strategy is unchanged.",
       "guard": "Exact fingerprint and multiplicity remain enforced. conversation-renders.test.tsx and conversation-sends.optimistic.test.ts cover migrated observation and delivery behavior, not a new collection bound."
     },
     {
@@ -37098,64 +36840,6 @@
       "trigger": "Invocation of IssueContent/IssueContent/commands",
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
       "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. POD-7555: preserve pending body answers; record and collection scope are unchanged.",
-      "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
-    },
-    {
-      "file": "apps/mobile/src/screens/SuperagentScreen.tsx",
-      "holder": "SuperagentScreen/SuperagentScreen/answerSession",
-      "rule": "reader-summary",
-      "tokens": "ab207b862545953e8b46f2d9c36d74029e60f4082231a5c8dedd4b182308f594",
-      "gate": [],
-      "origin": [
-        "01aa9712019e07578a536ca1ed21369a643a4e7c785e8a5966e58ba57891cca8"
-      ],
-      "fingerprint": "ec45248444049937a79b229b8c885c61ab467fd882894a68d60d8b0b74478502",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-6707",
-      "trigger": "Invocation of SuperagentScreen/SuperagentScreen/answerSession",
-      "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement.",
-      "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
-    },
-    {
-      "file": "apps/mobile/src/screens/SuperagentScreen.tsx",
-      "holder": "SuperagentScreen/SuperagentScreen/attachments",
-      "rule": "reader-summary",
-      "tokens": "03208f70e63a63c1e63d2ff427e9dd6c1177c53209c1fdda53162546ef1b39ea",
-      "gate": [],
-      "origin": [
-        "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
-      ],
-      "fingerprint": "2759e08007e6ea551217364d260f6f03fbfc60ac722e31501b97261004eb8b08",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of SuperagentScreen/SuperagentScreen/attachments",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Predecessor: 2e90eaf50fb3f936f1f8d30fa5d5346b752d324de04f88220d4fff9009fd9a19. Predecessor: 203dba2c323f1404b69cf00aa7d511f923efcb4ae222b84405b4722aee392ed1.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/mobile/src/screens/SuperagentScreen.tsx",
-      "holder": "SuperagentScreen/SuperagentScreen/callback/sent",
-      "rule": "reader-summary",
-      "tokens": "524d89eee807f57f301d565480f37655f79fd47f520216aee2017d239cad6a10",
-      "gate": [
-        "exit:then:18a778ca9b35300c6cf3e5030c9264088cc13eb54cca674e4565bb2522acd908",
-        "exit:then:92f4cf1df0a9bc9925ea215204647c6f00812f63db8111f722cf11e14b853735",
-        "exit:then:623f7a7fd96712f8f5589a36ebb0c9deb801a0e9766b892a1acbdb3b5611be93"
-      ],
-      "origin": [
-        "01aa9712019e07578a536ca1ed21369a643a4e7c785e8a5966e58ba57891cca8"
-      ],
-      "fingerprint": "c930e4c6d2d7b24b70fd953da93c6f659153814c1ca6711efca73c32ceff9bea",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-6707",
-      "trigger": "Invocation of SuperagentScreen/SuperagentScreen/callback/sent",
-      "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. Predecessor: 2b350bc7479afa749d12aa99d143e6a618ee35dd4c1e2718f800a72b613f2916.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {

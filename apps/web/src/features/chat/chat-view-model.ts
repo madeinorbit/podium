@@ -265,14 +265,6 @@ export class ChatViewModel {
       : null
   }
 
-  /**
-   * The pick is the thread's own choice (POD-6675): a queued edit of its
-   * record, its one writer, so it holds for later turns and on my other
-   * devices. The send still carries the pick for its own turn, which runs with
-   * it even when the edit has not landed yet. A thread with no record yet (a
-   * concierge intake before its first send) has nothing to edit.
-   */
-
   @actionBound captureContext(): void {
     if (!this.compact) return
     const id = this.conversation.runtime.ui.getUserFocus().issueId

@@ -48,7 +48,6 @@ const keyedHandle = withKeyedInputs({
       'hub',
       'httpOrigin',
       'replica',
-      'attachedSessionId',
       'sessions',
       'machines',
     ] as const) {
@@ -68,7 +67,6 @@ const keyedHandle = withKeyedInputs({
       'dismissOffer',
       'setPanelMode',
       'getUserFocus',
-      'clearAttachedSession',
       'openFile',
       'interruptTurn',
       'answerSession',
