@@ -1,5 +1,6 @@
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
+import { insideReader, measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import { TranscriptSearchIndex } from './transcript-search-index'
 
 // These are the retained allocation owners from the native removal experiment.
@@ -69,6 +70,40 @@ describe('transcript search demand', () => {
       reopen()
     }
     expect(retained(index)).toEqual({ texts: 2, queries: 0, members: 0 })
+  })
+
+  it('reuses a watched query for imperative worker snapshots without rereading history', async () => {
+    for (const size of [512, 2048]) {
+      const index = new TranscriptSearchIndex(Number)
+      for (let at = 0; at < size; at++) index.set(String(at), `Settled message ${at}`)
+      index.set('0', 'needle first')
+      const stop = autorun(() => {
+        index.find('needle')
+      })
+      const snapshot = () =>
+        measureWork(async () => insideReader('worker.FindSnapshot', () => index.find(' NEEDLE ')))
+      try {
+        // A worker request reads outside the model's reaction while Find is open.
+        const warm = await snapshot()
+        expect(warm.value).toEqual(['0'])
+        expect(warm.work.elements).toBeLessThan(32)
+        expect(warm.work.visits).toBeLessThan(32)
+
+        index.set('1', 'needle streamed')
+        const next = await snapshot()
+        expect(next.value).toEqual(['0', '1'])
+        expect(next.work.elements).toBeLessThan(32)
+        expect(next.work.visits).toBeLessThan(32)
+      } finally {
+        stop()
+      }
+      // Once the owner leaves, no answer stays retained. This cold read also
+      // proves the work meter sees a history scan rather than silently missing it.
+      expect(retained(index).queries).toBe(0)
+      const cold = await snapshot()
+      expect(cold.value).toEqual(['0', '1'])
+      expect(cold.work.elements).toBeGreaterThanOrEqual(size)
+    }
   })
 
   it('agrees with normalized substring search for snapshots and watched edits', () => {
