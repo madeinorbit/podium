@@ -215,11 +215,6 @@ daemon's own words, verbatim — only became visible after that.
 
 ## 6. Also filed
 
-**POD-2096** — `SuperagentService.dispose()` clears its turn reaper, but
-`SessionRegistry.dispose()` never calls it, so the interval outlives
-`store.close()` and throws `RangeError: Cannot use a closed database` on server
-shutdown. Reproduced on every run of this lane; vitest reports it as an
-unhandled error and warns it "might cause false positive tests".
 
 > **This lane exits non-zero until POD-2096 lands, and "the lane passes" above
 > means its assertions pass.** vitest counts those unhandled errors and exits `1`

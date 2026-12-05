@@ -207,13 +207,6 @@ Found, for other tasks:
 
 ## Record payloads
 
-`sync/record-payloads.pg.test.ts` writes a SQLite store through the server's own paths
-(machines, issues with a parent and a dependency, sessions bound by their daemon, mail over
-tRPC to a session and to an issue), copies every row into Postgres, and streams every record
-kind from both with one clock: 35 records over 13 kinds (`machine`,
-`machineAccess`, `repo`, `issueProjection`, `issueDep`, `issueUserState`, `superagentThread`,
-`agentProfile`, `instancePreferences`, `checkout`, `issueEvent`, `message`, `session`) are equal
-byte for byte under `JSON.stringify(record.value)`, with the same ids. There are no differences.
 
 ## Limits
 

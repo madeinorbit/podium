@@ -208,11 +208,6 @@ this entirely — another reason to lead with them.
 
 ## Part 4.5 — Not every credential is role-scoped (from #214)
 
-`resolveRole()` binds **one account per role** (coding / superagent / background).
-That is right for LLM credentials — a role picks its backend. It is wrong for
-GitHub, which is not an LLM, is not role-scoped, and must be injected into
-*every* spawn (and into `runRepoOp`, which today shells out `gh` with no env at
-all — see `runRepoOp`, `apps/daemon/src/control/exec.ts:17`).
 
 So the Account model needs two classes:
 
@@ -300,11 +295,6 @@ is its natural superset, returning a `SpawnSpec` whose `credential` is a
 
 ### Capability matrix, not silent drop
 
-Codex has no `--append-system-prompt` (the adapter prepends to the prompt
-instead); grok has no `--settings`. Follow the existing `HARNESS_MCP_SUPPORT` /
-`AGENT_CAPABILITIES` pattern: each adapter declares what it can render, and
-unsupported fields surface as a **visible notice**, never a silent no-op. This
-is the same rule the superagent already follows when a harness can't mount MCP.
 
 ---
 

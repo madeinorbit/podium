@@ -139,7 +139,6 @@ the target file dirty, it COMPILES, and the file's md5 restored after revert.
 | `scripts/check-boundaries.ts` | exit 0 — 56 allowlisted, 0 new |
 | `scripts/rearch-audit.ts` | exit 0 — **25 items, 179 sites (baseline exact)**, unchanged before and after |
 | `scripts/check-no-nul-bytes.ts` | exit 0 — **after it caught a real defect of mine**, see below |
-| `audit:{issues,sessions,workflows,superagent,fleet,mail,automations,spec,settings,router-mutations,scoped-feed}` | exit 0, all eleven |
 | `bun run audit:settings --probe` | the parser and all 5 checks found their planted fixtures |
 | `migration:check` / `migration:manifest` | not run — **no migration, no schema change**. The secret still lives in the settings blob; POD-419 owns moving it |
 | settings browser e2e | 5/7 (from 0/7 — the harness could not start) |

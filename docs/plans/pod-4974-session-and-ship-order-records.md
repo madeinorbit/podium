@@ -111,14 +111,6 @@ never sees their own state.
 
 **Server code that reads the extras back off a wired session:**
 
-- the superagent session list (`apps/server/src/modules/superagent/tools.ts:151`, `snoozedUntil`);
-- `await-agent` (`apps/server/src/modules/messages/handlers/await-agent.ts:131`, `queuedMessageCount`);
-- issue start (`apps/server/src/modules/issues/service/workflow.ts:518`, `machineName`);
-- subagent status (`apps/server/src/modules/sessions/read-toolkit.ts:177-182`, `displayRef`).
-  Typed refs like `POD-13-A` resolve through `resolveSessionIdentifier`
-  (`packages/protocol/src/refs.ts:187`), which also needs `displayRef`;
-- the v1 wire adapter, which forwards the whole record (`apps/server/src/gateway/legacy-wire-v1-adapter.ts:277`).
-  It is retired with POD-4973's step 7a.
 
 Auto-archive, the janitor and mail eligibility read the source tables, not the record, so
 they are unaffected.
@@ -257,25 +249,6 @@ The sessions track (S1–S6) and the ship-order track (O1–O4) are independent 
 
 **S1: new homes, additive.** Server and client-core replica only; nothing is removed.
 
-- S1a. The `sessionUserState` kind `{sessionId, readAt, snoozedUntil}`:
-  - server publish to the **acting** user on mark read, mark unread, snooze set and
-    snooze clear;
-  - also on the activity clear, one row per user who had a snooze (`clearAllSnoozes`),
-    and on the unread re-arm (`rearmUnreadForAll`);
-  - included per principal in the `changesSince` snapshot (a new optional array);
-  - registered in the client replica (kinds, facade, contract, bootstrap), as POD-4967
-    does for issues.
-- S1b. The `machine` kind, published on rename, inventory change, enroll and revoke. It
-  sends one row, with no session fan-out.
-- S1c. Session rows gain `refRepoId`, `refSeq` and `handoffTargetMachineId`, all
-  optional. Two rare events change a ref's repo or number: the seq-collision heal
-  (`apps/server/src/store/issues.ts:748-780`) and the repo-id upgrade
-  (`assignRepoIdToIssuesUnder`, same file). Both mark the affected sessions dirty in the
-  same commit.
-- S1d. RPC `sessions.list` and the superagent list use the **caller's** principal. This
-  fixes defect 1 for those reads; S1a fixes it on the feed.
-- S1e. An update-channel change stops marking sessions dirty, since nothing on a session
-  depends on it.
 
 Done when:
 
@@ -323,10 +296,6 @@ reverted.
 
 **S4: server readers move to the source.**
 
-- The superagent `snoozedUntil` comes from the caller's per-user row.
-- Issue start's machine label comes from the machines service.
-- Subagent status and typed-ref resolution use one server helper that computes the ref
-  from the source rows, not from the record.
 
 Done when no server code reads these fields off a wired session, except the v1 adapter.
 

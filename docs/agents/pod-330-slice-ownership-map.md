@@ -267,9 +267,6 @@ it gets its own publisher and is deliberately not expressible as a `SliceDefinit
 
 ## 4d. Audit item zero — what a refresh KEY was hiding
 
-The superagent view kept a shadow mirror: its own `SuperThread` interface, its own `useState` copy
-of the list, its own tRPC fetch, and a `superRefreshKey` counter that actions bumped from the other
-side of the app to make it refetch. Four mechanisms where the store already had one of each.
 
 **The counter is the part worth naming.** A refresh key is a subscription written by hand, badly:
 it can say only *something, somewhere, changed*, so every bump refetches everything, and a bump
@@ -280,10 +277,6 @@ Per-user privacy (doc §3.1.6 S2) is structural rather than checked: the authori
 `listThreads` to the caller, and the slice exposes no lookup that takes a bare id and goes looking,
 so there is nothing here that could address another user's thread.
 
-Scope note, because the criterion's parenthetical is easy to misread: the rearch audit item
-literally named `superagent-shadow-types` counts declarations in `apps/mobile/src/client/trpc.ts`
-and carries `phase: 'POD-332'`. It is NOT this issue's to zero. What POD-330 owed — and deleted —
-is the WEB mirror the criterion describes in prose.
 
 ## 4c. LEDGER — what the phase shipped for cross-boundary edges (§3.1.2)
 
@@ -703,17 +696,6 @@ count it untruncated; send the body from a file, and read back what arrived.*
 
 ### 6.5 What remains after this commit
 
-- ~~The published worklist slice — POD-1502~~ — **DONE**, POD-331, at `0f760eef`.
-  `slices/worklist/published.ts` defines it, `SidebarUnified` / `CommandPalette` /
-  the collapsed rail all read it through `useSlice`, and the probe has its second
-  consumer. Measured 2 → 1 derivations per publish; see §6.4.
-- `superagent-shadow-types` → zero: see §6.6, it is POD-332's and it is not a
-  deletion.
-- Removing `UnifiedWorkRow.rank` (§6.3) — POD-1501. Note the six fixture sites in
-  `derive-unified.test.ts` construct it; they must be updated, and none asserts
-  on it.
-- ~~Moving `elevateCoordinatorSession` to F3~~ — **DONE**, POD-1503, in this
-  branch. See §6.1: the edge is deleted, not documented.
 
 ### 6.6 Two things POD-330 still owns — and an as-of that was missing
 
@@ -736,13 +718,6 @@ worth keeping rather than just its verdict:
   verbs are the seam, not the byte count** — and it needs a mutation pass in
   both lanes first.
 
-**The superagent shadow mirror — and the correction that matters more than the
-item.** An earlier version of this section named
-`apps/web/src/features/superagent/SuperagentView.tsx` lines 32, 115 and 169 as
-still carrying the mirror. That was true of the tree it was measured on
-(integration at `e33b21c4`) and is already false elsewhere: POD-330 deleted the
-interface, the `useState` copy, the cast and the `superRefreshKey` counter in
-`11cc7997`, which is pushed but NOT an ancestor of integration.
 
 Neither of us was wrong; the claim simply had no *as-of*.
 

@@ -17,7 +17,6 @@ The cross-issue key vocabulary lives in `packages/model/src/user-state/layout-st
 | `podium.paneA` | device-local | Primary pane selection is current navigation and URL state. |
 | `podium.paneB` | device-local | Secondary pane selection is screen geometry. |
 | `podium.split` | device-local | Split geometry is a property of this screen. |
-| `podium.superOpen.v2` | per-user replicated | Superagent-column openness is personal shell layout. |
 | `podium.panelMode` | per-user replicated | Per-session presentation is personal tab layout. |
 | `podium.panelModeDefault` | per-user replicated | The default presentation is a personal preference. |
 | `podium.dockShells` | device-local | A shell is a live attachment to this device, not portable layout. |

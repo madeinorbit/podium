@@ -203,7 +203,7 @@
   <p class="lede">One write path, one decision point, state-gated outcomes. Every mechanism — mail, nudges, steward notices, subscriptions, scheduled wakes — becomes a <b>producer into the same substrate</b>; the arbiter is the only thing allowed to poke an agent.</p>
   <div class="tablewrap"><table>
     <tr><th>Stage</th><th>What it does</th><th class="c">State</th></tr>
-    <tr><td><b>Producers</b> — agent / superagent / operator / system / schedule</td><td><code>send(from, to, kind, urgency, lifecycle, thread)</code>. Sender declared, server-stamped, relationship-clamped.</td><td class="c"><span class="chip ok">have</span></td></tr>
+    
     <tr><td><b>Substrate</b> — durable row + ledger</td><td>Envelope · <code>fyi|next-turn|interrupt</code> × <code>wait|wake</code> · thread / <code>in_reply_to</code> / ack · every transition an event.</td><td class="c"><span class="chip ok">have</span></td></tr>
     <tr><td><b>Arbiter</b> — the single gate on every poke</td><td><b>Edge-triggered</b> (fires on transitions, never standing state) · <b>deduped</b> (once per fact per target, across <i>all</i> producers) · <b>self-expiring</b> · <b>context-aware</b> (never re-announces what's already in context) · <b>clearable</b> (surfacing marks read).</td><td class="c"><span class="chip miss">the keystone</span></td></tr>
     <tr><td><b>Delivery</b> — resolve target state at delivery time</td><td>idle → inject · working → hold, <code>interrupt</code>=ESC · menu → hold, <code>interrupt</code>=ESC+wait-clear · parked → queue / wake-or-spawn · gone → dead-letter + one notice.</td><td class="c"><span class="chip warn">rebuilding</span></td></tr>
@@ -213,7 +213,7 @@
 
 <section>
   <h2><span class="sec">03</span>Frontend: MCP or CLI (both — over one engine)</h2>
-  <p class="lede">This is a <b>frontend/ergonomics choice, not an architecture choice</b> — and both already coexist today: the <b>superagent reaches Podium over MCP</b> (<code>mcp__podium__*</code>, wired in <code>mcp-route.ts</code>), while <b>spawned workers use the CLI</b> over <code>PODIUM_ISSUE_RELAY</code>. Same relay procs underneath. Your idea — MCP tools that <i>mirror each harness's own subagent/Task tool shape</i> — is extending the MCP frontend down to workers so cross-harness spawning feels identical to a native subagent.</p>
+  
   <div class="two">
     <div class="col"><h3>CLI <span class="chip ok">shipped, universal</span></h3><ul>
       <li><b>Works everywhere</b> — any harness can shell out; no per-harness integration.</li>
@@ -227,7 +227,7 @@
       <li><b>Cost:</b> per-harness MCP support varies (Claude strong; Codex takes raw JSON; grok/opencode/cursor uneven). A long <code>spawn+await</code> doesn't fit one synchronous MCP call — you still need poll/await tools.</li>
     </ul></div>
   </div>
-  <p class="verd"><b>Decided (your q4): CLI for now.</b> Keep the relay procs as the single source of truth and stay on the <b>universal CLI floor</b> — no MCP-mirror build this round. The MCP-mirror stays a documented <i>later</i> option (the rails exist — <code>mcp-route.ts</code>, per-agent <code>--mcp-config</code> — and MCP is already live for the superagent), to revisit once the messaging foundation lands. Either way it's one engine, never two. <span class="dim">Reconcile with POD-285's “CLI/relay only” note — that was scoped to one workflow's notify path, not a global MCP retirement.</span></p>
+  
 </section>
 
 <section>
@@ -242,7 +242,7 @@
     <tr><td><b>One-off scheduled wake</b> of own / another session</td><td><code>wake SESSION --at|--in … --prompt</code> on automations cron; delivers <i>through the substrate</i> as <code>next-turn+wake</code></td><td>n/a (it is the notification)</td><td class="c"><span class="chip build">building</span><span class="why">POD-652</span></td></tr>
     <tr><td><b>Courtesy note</b> (no action)</td><td><code>mail --urgency fyi</code>; no ack; never nags</td><td>—</td><td class="c"><span class="chip ok">solid</span></td></tr>
     <tr><td><b>Actionable request</b></td><td><code>--urgency next-turn</code>; ack expected; one settle fallback if unacked</td><td>ack, or one settle notice</td><td class="c"><span class="chip bad">noisy</span><span class="why">semantic reply ≠ ack still nags — §09-A</span></td></tr>
-    <tr><td><b>Urgent stop</b></td><td><code>--urgency interrupt</code> — op/superagent/parent only; ESC through, menu-safe</td><td>immediate</td><td class="c"><span class="chip bad">broken</span><span class="why">POD-495 race live; fix <code>d13873d</code> unmerged</span></td></tr>
+    
     <tr><td><b>Wake a parked collaborator</b></td><td><code>--lifecycle wake</code> → resume, first-turn; unresumable → budgeted spawn</td><td>—</td><td class="c"><span class="chip ok">solid</span></td></tr>
     <tr><td><b>Ask a session a question</b> (seance)</td><td><code>session ask ID --question</code> = <code>question+wake</code>; answer returns as the ack</td><td>answer or timeout snapshot</td><td class="c"><span class="chip ok">solid</span></td></tr>
     <tr><td><b>Escalate to the human</b></td><td><code>to: operator</code> → UI inbox; <code>needs_human</code> → breadcrumb + parent nudge</td><td>—</td><td class="c"><span class="chip warn">thin surfacing</span></td></tr>
@@ -309,7 +309,7 @@
   <h2><span class="sec">05</span>Delivery matrix — the contract</h2>
   <p class="lede">Resolved <b>at delivery time</b> by the server; senders never check state (TOCTOU-safe). This table is the whole behavioral contract.</p>
   <div class="tablewrap"><table>
-    <tr><th>Target state</th><th><code>fyi</code></th><th><code>next-turn</code></th><th><code>interrupt</code> <span class="dim">(op/superagent/parent)</span></th><th>if <code>wake</code></th></tr>
+    
     <tr><td><b>idle</b></td><td>inject now</td><td>inject now</td><td>inject now</td><td>—</td></tr>
     <tr><td><b>working</b></td><td>hold → boundary</td><td>hold → boundary</td><td>ESC, then type</td><td>—</td></tr>
     <tr><td><b>human typing</b> <span class="dim">(dirty / recent draft)</span></td><td colspan="3"><b>hold — every urgency, incl. interrupt</b> → deliver only once the draft clears; the input line is the human's, corrupting it is never acceptable &nbsp;<span class="chip miss">missing — observed live: a message appended to a half-typed line &amp; submitted it</span></td><td>—</td></tr>

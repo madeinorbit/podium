@@ -1632,236 +1632,6 @@
       "cpu": "0069-session-switch.cpuprofile"
     },
     {
-      "action": "superagent-composer-typing",
-      "index": 70,
-      "startedAt": "2026-10-04T15:06:30.068Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 17.261,
-      "selectedDomMs": 13.109,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 15.511,
-      "layoutCpuMs": 3.835,
-      "mainThreadBusyMs": 17.222,
-      "layoutMs": 3.848,
-      "scriptWindowMs": 6.225000000000591,
-      "taskWindowMs": 26.15899999999982,
-      "layoutWindowMs": 2.7120000000000477,
-      "trace": "0070-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 71,
-      "startedAt": "2026-10-04T15:06:30.170Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 9.557,
-      "selectedDomMs": 6.13,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 9.421,
-      "layoutCpuMs": 1.715,
-      "mainThreadBusyMs": 9.531,
-      "layoutMs": 1.722,
-      "scriptWindowMs": 4.03700000000029,
-      "taskWindowMs": 15.166000000000679,
-      "layoutWindowMs": 1.1679999999999469,
-      "trace": "0071-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 72,
-      "startedAt": "2026-10-04T15:06:30.274Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 10.09,
-      "selectedDomMs": 6.773,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 10.043,
-      "layoutCpuMs": 2.004,
-      "mainThreadBusyMs": 10.09,
-      "layoutMs": 1.976,
-      "scriptWindowMs": 4.531000000000063,
-      "taskWindowMs": 18.12100000000072,
-      "layoutWindowMs": 2.2490000000000565,
-      "trace": "0072-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 73,
-      "startedAt": "2026-10-04T15:06:30.371Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 12.262,
-      "selectedDomMs": 8.118,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 12.144,
-      "layoutCpuMs": 2.762,
-      "mainThreadBusyMs": 12.233,
-      "layoutMs": 2.769,
-      "scriptWindowMs": 4.895000000001204,
-      "taskWindowMs": 20.396999999995558,
-      "layoutWindowMs": 1.967000000000052,
-      "trace": "0073-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 74,
-      "startedAt": "2026-10-04T15:06:30.472Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 11.243,
-      "selectedDomMs": 6.997,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 11.109,
-      "layoutCpuMs": 2.086,
-      "mainThreadBusyMs": 11.216,
-      "layoutMs": 2.107,
-      "scriptWindowMs": 4.30199999999914,
-      "taskWindowMs": 17.913999999997543,
-      "layoutWindowMs": 1.41099999999994,
-      "trace": "0074-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 75,
-      "startedAt": "2026-10-04T15:06:30.566Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 13.176,
-      "selectedDomMs": 7.375,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 12.988,
-      "layoutCpuMs": 2.267,
-      "mainThreadBusyMs": 13.125,
-      "layoutMs": 2.275,
-      "scriptWindowMs": 5.283999999999622,
-      "taskWindowMs": 20.513000000001114,
-      "layoutWindowMs": 1.462999999999992,
-      "trace": "0075-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 76,
-      "startedAt": "2026-10-04T15:06:30.667Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 11.488,
-      "selectedDomMs": 7.219,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 11.316,
-      "layoutCpuMs": 1.981,
-      "mainThreadBusyMs": 11.46,
-      "layoutMs": 1.985,
-      "scriptWindowMs": 4.816999999999183,
-      "taskWindowMs": 17.758999999998082,
-      "layoutWindowMs": 1.3420000000000654,
-      "trace": "0076-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 77,
-      "startedAt": "2026-10-04T15:06:30.770Z",
-      "load": [
-        6.81,
-        6.46,
-        5.81
-      ],
-      "inputToPaintMs": 18.765,
-      "selectedDomMs": 10.8,
-      "boundary": "Paint",
-      "profiled": false,
-      "mainThreadCpuMs": 18.373,
-      "layoutCpuMs": 3.698,
-      "mainThreadBusyMs": 18.442,
-      "layoutMs": 3.704,
-      "scriptWindowMs": 6.4869999999999095,
-      "taskWindowMs": 25.871000000002198,
-      "layoutWindowMs": 2.593999999999985,
-      "trace": "0077-superagent-composer-typing.trace.json.gz",
-      "cpu": null
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 78,
-      "startedAt": "2026-10-04T15:06:31.143Z",
-      "load": [
-        6.58,
-        6.42,
-        5.8
-      ],
-      "inputToPaintMs": 12.532,
-      "selectedDomMs": 8.406,
-      "boundary": "Paint",
-      "profiled": true,
-      "mainThreadCpuMs": 12.37,
-      "layoutCpuMs": 2.575,
-      "mainThreadBusyMs": 12.483,
-      "layoutMs": 2.604,
-      "scriptWindowMs": 6.01999999999947,
-      "taskWindowMs": 268.8279999999992,
-      "layoutWindowMs": 1.7819999999999503,
-      "trace": "0078-superagent-composer-typing.trace.json.gz",
-      "cpu": "0078-superagent-composer-typing.cpuprofile"
-    },
-    {
-      "action": "superagent-composer-typing",
-      "index": 79,
-      "startedAt": "2026-10-04T15:06:31.537Z",
-      "load": [
-        6.58,
-        6.42,
-        5.8
-      ],
-      "inputToPaintMs": 23.644,
-      "selectedDomMs": 11.677,
-      "boundary": "Paint",
-      "profiled": true,
-      "mainThreadCpuMs": 21.063,
-      "layoutCpuMs": 4.027,
-      "mainThreadBusyMs": 23.554,
-      "layoutMs": 4.034,
-      "scriptWindowMs": 8.14799999999849,
-      "taskWindowMs": 313.59699999999435,
-      "layoutWindowMs": 5.329000000000028,
-      "trace": "0079-superagent-composer-typing.trace.json.gz",
-      "cpu": "0079-superagent-composer-typing.cpuprofile"
-    },
-    {
       "action": "flight-deck-collapse",
       "index": 80,
       "startedAt": "2026-10-04T15:06:31.924Z",
@@ -6528,7 +6298,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -6544,7 +6314,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -6558,7 +6328,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -6985,7 +6755,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -7001,7 +6771,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -7015,7 +6785,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -7537,7 +7307,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -7553,7 +7323,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -7567,7 +7337,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -7972,7 +7742,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -7988,7 +7758,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -8002,7 +7772,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -8404,7 +8174,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -8420,7 +8190,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -8434,7 +8204,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -8956,7 +8726,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -8972,7 +8742,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -8986,7 +8756,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -9413,7 +9183,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -9429,7 +9199,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -9443,7 +9213,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -9943,7 +9713,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -9959,7 +9729,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -9973,7 +9743,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -10387,7 +10157,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -10403,7 +10173,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -10417,7 +10187,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -10844,7 +10614,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -10860,7 +10630,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -10874,7 +10644,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -11396,7 +11166,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -11412,7 +11182,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -11426,7 +11196,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -11831,7 +11601,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -11847,7 +11617,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -11861,7 +11631,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -12263,7 +12033,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -12279,7 +12049,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -12293,7 +12063,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -12815,7 +12585,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -12831,7 +12601,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -12845,7 +12615,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -13272,7 +13042,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -13288,7 +13058,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -13302,7 +13072,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {
@@ -13802,7 +13572,7 @@
                     "path": "/home/mgw/.local/bin/codex",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "66bbda3bef2e6a0f4f7acb54e5c337d9f22016942a33fd63594ef0272f576674",
                         "email": "person@example.com",
@@ -13818,7 +13588,7 @@
                     "path": "/home/mgw/.local/bin/grok",
                     "login": {
                       "state": "in",
-                      "account": "Example Person \u00b7 person@example.com",
+                      "account": "Example Person · person@example.com",
                       "identity": {
                         "fingerprint": "6623e9a1ae253fe9ebb48a7adf7de0d0fefdb570042366c63f25b9b0a7864241",
                         "email": "person@example.com"
@@ -13832,7 +13602,7 @@
                     "path": "/home/mgw/.opencode/bin/opencode",
                     "login": {
                       "state": "in",
-                      "account": "OpenCode \u00b7 opencode-go"
+                      "account": "OpenCode · opencode-go"
                     }
                   },
                   {

@@ -493,25 +493,6 @@ counter exists for the worklist arm only.
 
 ### 15. `createPoolProjection` recomputes and deep-compares every mounted reader, hidden tabs included
 
-- **Severity:** scales badly (for readers that return lists)
-- **Where:**
-  - `runtime-pool.ts:84-113`
-  - `host/pool-host.ts:163-180`
-- **Evidence:** READ. `!compareStructural(state.snapshot.value, next)`, run inside the reaction on each
-  invalidation.
-- **What is wrong:**
-  - Each mounted projection re-runs its read synchronously at the end of every batch that touches its
-    inputs, then deep-compares the result. An `observer` would only schedule a render.
-  - Readers that build lists pay the build plus a full deep compare per hook instance. Mobile keeps
-    Inbox, Work, Sessions and Superagent mounted, so all of them pay on every change.
-  - The hook itself is well built: one reaction per hook, stable readers at all 83 web call sites, and
-    disposed at zero listeners.
-- **Best-practice shape:**
-  - Readers return identities owned by memoised per-row or per-band computeds, so the projection compare
-    is a reference check.
-  - Keep structural equality for small scalars.
-  - Pause projections on unfocused tabs.
-- **Owner:** none.
 
 ### 16. Mobile Work first paint waits on roll-up loads in every band
 

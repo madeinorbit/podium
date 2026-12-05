@@ -26,14 +26,6 @@ Base UI as an alternative to Radix), styled with **Tailwind v4**.
 - Keep the app continuously buildable: full migration on one branch, but built up in
   ordered, individually green commits, landed as one PR.
 
-**Non-goals**
-- No redesign of information architecture or app flows. This is a substrate swap, not a
-  product redesign.
-- No replacement of domain components (terminal, chat transcript, kanban, host-memory
-  viz, superagent `@`-autocomplete, mobile key bar) — they get restyled with Tailwind
-  classes but keep their logic.
-- No new features beyond the theme switcher.
-- No server/protocol changes.
 
 ## 3. Locked decisions
 
@@ -158,10 +150,6 @@ to `<html>` immediately on load. Mounted above `AppShell` in `main.tsx`.
 
 ## 8. Stays custom (restyled with Tailwind, logic untouched)
 
-xterm terminal mount (`AgentPanel`), chat transcript + `chat-md` markdown (`ChatView`),
-kanban / session-grid (dnd-kit) (`HomeView`), host-memory bar viz (`HostMemoryView`),
-superagent `@`-autocomplete (`SuperagentView`), and the **mobile key bar +
-visualViewport keyboard pinning** (`MobileApp`, `toolbar`).
 
 ## 9. Mobile risk mitigations (this is a heavy-mobile PWA)
 

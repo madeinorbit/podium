@@ -257,9 +257,6 @@ These are fixture/test assertions, not production work-order rows. When making h
 | `store/runtime-events.test.ts` | 49 |
 | `store/users-disable.test.ts` | 3 |
 | `store/users-remove.test.ts` | 1 |
-| `superagent-concierge.test.ts` | 5 |
-| `superagent-headless.test.ts` | 14 |
-| `superagent.test.ts` | 15 |
 | `terminal-hibernation-proof.test.ts` | 31 |
 | `test-support/open-test-store.ts` | 2 |
 | `transport-compression.integration.test.ts` | 1 |

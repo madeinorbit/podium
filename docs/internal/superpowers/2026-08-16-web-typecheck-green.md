@@ -12,8 +12,6 @@ committed by POD-2208-A in `050269f24`.
 agentKind?: AgentKind   // 'claude-code' | 'codex' | 'grok' | 'opencode' | 'cursor' | 'shell'
 ```
 
-while the server's contract (`packages/commands/src/superagent/contracts.ts`,
-`superagentSendTurnInput`) declared:
 
 ```ts
 agentKind: HarnessAgent.optional()   // the same five, MINUS 'shell'

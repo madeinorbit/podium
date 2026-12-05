@@ -179,7 +179,7 @@ the amendment recorded in the manifest, not an allowlist hack. No behavior chang
   Mark `source`, treat classifier-sourced as at-least-once (dedupe by fingerprint,
   best-effort).
 - Answering routes through the existing mechanisms (`answerAskUserQuestion` digit path,
-  `apps/server/src/modules/superagent/answer-delivery.ts`) — wrap, don't rewrite.
+  `apps/server/src/modules/interactions/answer-delivery.ts`) — wrap, don't rewrite.
 - Wire: durable-synced through the funnel so web/mobile/CLI see them; a minimal
   `podium interactions list|answer` CLI subcommand for headless answering.
 
@@ -219,18 +219,6 @@ resume) through the contract.
 
 ### W4 — Write-path receipt migration  *(spec §9 phase 2 — server half)*
 
-**Scope.** Migrate the server-side send callers to contract receipts, caller by caller,
-behind the same flag. The ~29 call sites cluster into: `modules/messages` (service, scheduler,
-handlers), `steward.ts`, `modules/superagent/tools.ts` + `service.ts` send paths,
-`modules/automations/service.ts`, `session-revival`/`lifecycle`/`inbox`. For each cluster:
-flip from ready-poll heuristics to receipt semantics, re-baseline its characterization tests,
-keep the legacy path compiling until the flag flips. `unverified` handling policy: mail/steward
-treat it as "delivered, unconfirmed" (surface in the ledger, no blind retry); chat surfaces it
-as today's optimistic bubble with reconcile-on-echo.
-
-**Acceptance.** With the flag on, the messages/steward/superagent characterization suites pass
-re-baselined; with the flag off, unchanged suites pass unmodified. No caller consults
-`agentState.phase` for delivery decisions anymore when flagged — receipts only.
 
 **LANDED (POD-2022).** The per-session fact is reported by the DAEMON on its `bind` frame
 (beside `draftSyncEngine`) and recorded per session — the server cannot compute it, since the
@@ -242,12 +230,6 @@ messages module's synchronous wire contract. `queue`/`steer` complete server-sid
 shared durable-FIFO port and are never forwarded, which is what keeps W3's precondition 2
 (no `authorizeAtDrain` provider on the daemon) satisfied by construction.
 
-Migrated: C1 `modules/messages` (`injectAndMark`, `deliverBatch`, plus `reconcileReceipt`
-emitting `message.receipt` and never resending); C2 steward's `sendTextWhenReady` seam → `queue`
-(NOT `when-ready`, which would have dropped the resurrect); C3 the superagent spawn tool's first
-message and `resume_and_send`; C4 automations (at its ports), the answer text fallback, and the
-`issue.mailSent` nudge. W3 review precondition 1 is closed in the driver's lease check (holder
-identity folded into the acting principal).
 
 Needed nothing: `send_to_agent` and the whole client chat path already ride the messages
 substrate (POD-729), so C1 IS the chat policy. Deliberately not done: collapsing the mail

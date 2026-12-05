@@ -87,16 +87,6 @@ or pressed feedback and rollback/error behavior.
 
 Work through these cohorts rather than changing isolated buttons:
 
-1. Shell chrome: top navigation, health/quota chips, sidebar collapse/rows,
-   resizers, folded-column controls, and right rail.
-2. Work management: issue cards/rows, inline issue fields and copy actions,
-   context menus, dock sections, tree expand/add controls, and task dialog chips.
-3. Human-in-the-loop: tray offer buttons, session links, ask-user cards, and
-   superagent composer controls.
-4. Editors and builders: Workflows (the clearest current gap), Specs,
-   Automations, Git, and file save/close/mode controls.
-5. Settings/setup: switches and selects need pointer feedback; inline autosave and
-   explicit saves should share the same pending/saved/error vocabulary.
 
 Representative examples observed at runtime:
 

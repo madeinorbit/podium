@@ -82,18 +82,3 @@ wire-golden corpus. Filed separately.
 
 ## How it was verified
 
-- `apps/server/src/modules/updates/operation.test.ts` — 100 tests, all green:
-  six new plan tests and two new runner tests.
-- `apps/server/src/router.updates.test.ts` — 39 tests, all green: an end-to-end
-  source machine granted its own commit with `requestDestBundle` never called,
-  its converging count, and the two refusal sentences.
-- `apps/cli/src/cli-channel.test.ts` — 5 tests, all green.
-- Every new gate proven able to fire: reverting `machineNeedsPack` to always-pack
-  reds two tests, reverting the runner gate to the target-only question reds
-  three, and reverting `grantable` reds one.
-- Scoped typecheck `@podium/server` + `@podium/cli` (11 workspace tasks,
-  `--concurrency=1`): 12/12 successful.
-- Shared lane A/B at the fork point `e241d5729`: the same 7 failures in the same
-  6 files on both sides (issues/sessions/superagent/oracle — none of them mine),
-  1949 passed on the branch against 1936 at base, the difference being the 13
-  tests added here.

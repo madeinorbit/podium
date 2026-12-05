@@ -90,10 +90,6 @@ on a binary item is not weaker evidence than 119 on a fan-out; both must reach 0
 Two items count **redundancy** rather than raw sites, because the thing that
 disappears is a duplicate, not the capability:
 
-- `send-turn-duplicate`: N procedures forwarding to `superagent.sendTurn` ⇒ N−1
-  counted. One of them is the real entry point and stays.
-- `state-dir-defs`: already 0 — a **regression guard** that keeps the second
-  definition from coming back.
 
 ## Counting rules
 
@@ -247,7 +243,6 @@ Eight Podium-owned table identities now carry their existing model brands:
 | `accounts.id` | `AccountId` |
 | `automations.id` | `AutomationId` |
 | `automation_runs.id` | `AutomationRunId` |
-| `superagent_threads.id` | `ThreadId` |
 
 `conversations.id` remains raw by design: it is the harness-native transcript
 id matching `ConversationSummaryWire.id`, not Podium's stable `ConversationId`.
@@ -270,22 +265,6 @@ shippable guard/helper work rather than overstating this flip.
 
 ### 2026-08-12 — POD-1938 extends `unbranded-db-columns` to table PKs: 0 → 9
 
-**A ratchet EXTENSION in a commit with no product change.** The entity-id
-detector's first three spellings read a field, declaration, or tenant name, but
-none could connect `id: text().primaryKey()` to the lowercase-plural drizzle
-declaration `sessions`. The fourth spelling singularises and capitalises the
-`sqliteTable` declaration, then reuses the existing representation judgement:
-`sessions` becomes Session and `automationRuns` becomes AutomationRun, while
-`issueComments` remains a deliberate no rather than being shortened to Issue.
-Qualified table names reuse the existing qualified-key rule, so
-`superagentThreads` resolves to Thread without adding an entity list.
-
-The extension exposes nine raw primary keys: the eight Podium identities owned
-by POD-1938 (`sessions`, `issues`, `machines`, `users`, `accounts`,
-`automations`, `automationRuns`, and `superagentThreads`) plus
-`conversations.id`, the harness-native transcript identity that must remain
-unbranded. The latter will spend the existing `UNBRANDED` ratchet rather than be
-laundered into the distinct Podium-stable `ConversationId` namespace.
 
 The planted fixture proves both halves of the mechanism:
 `id: text().primaryKey()` raises `unbranded-db-columns`, while
@@ -394,17 +373,6 @@ POD-1938 later gave the table primary keys inferred branded types, but its
 mutation check found Drizzle does not enforce brand equality in `references()`;
 POD-1958 owns that separate guard.
 
-**A GAP THIS DID NOT CLOSE, filed rather than swept.** Every foreign key is now
-branded and every table's own `id` primary key is still raw — `sessions.id`,
-`issues.id`, `machines.id`, `users.id`, `accounts.id`, `automations.id`,
-`superagent_threads.id` and more. The detector cannot see them: all three of its
-spellings read a NAME, and `id: text().primaryKey()` inside
-`export const sessions = sqliteTable(…)` has neither a `<brand>Id` key nor a
-declaration name the brand vocabulary matches (`sessions`, lowercase and plural,
-is not `Session`). Sweeping nine invisible sites inside a commit whose whole
-argument is measurement would have been the exact move this file exists to stop,
-so the detector needed a fourth spelling first, as its own extension. POD-1938
-adds that spelling above before changing any schema product code.
 
 ### 2026-08-12 — POD-1199 splits the drizzle-column form and adds `unbranded-db-columns` (+1 item, baseline 90)
 
@@ -521,21 +489,6 @@ comment scheduled for deletion by POD-362/POD-363 — both since closed — and
 `derive.ts`"), plus one blanket forward beside real code
 (`apps/web/src/lib/derive.ts`).
 
-**What was a unit correction (5 sites, code unchanged).** The old unit was
-"app-level all-re-export file; `packages/*/src/**/index.ts` excluded" — LOCATION
-as a proxy for the thing. Both halves were wrong at the margin, in opposite
-directions. It counted `apps/server/src/index.ts` — the `@podium/server` package
-entrypoint whose whole job is publishing `startServer` and the `AppRouter` type —
-as debt, and it would have MISSED a shim written at `packages/x/src/index.ts`,
-which is the most natural place to put one. Finding 16 settled the criterion in
-prose ("package index barrels are legitimate public API; the deletion criterion
-is NAMED COMPATIBILITY SHIMS"); this commit settles it in the detector, which now
-reads WHERE THE RE-EXPORTS POINT. A barrel over its own directory re-exports
-modules that live where the barrel lives: nothing moved, so no import path is
-being held stable and there is nothing to delete. Five files change classification
-without changing a byte: `apps/daemon/src/index.ts`, `apps/server/src/index.ts`,
-its `modules/{messaging,superagent}/index.ts` barrels, and
-`apps/web/src/lib/motion/index.ts`.
 
 So: **21 = 16 real shims + 5 misclassified barrels**, and the new unit reports the
 16, which are now gone.
@@ -628,10 +581,8 @@ one, which is what separates the two categories below — a net count alone cann
 | Item | Was → now | Verdict |
 | --- | --- | --- |
 | `router-triple-access` | 123 → 134 | **11 new, 6 relocated.** The 6 are existing procedures whose text changed around an unchanged `mods(ctx)` reach-through (`withMutation` gained `async`, `messages.send` destructures `disposition`, `syncChangesSince` takes `publicationAuthority`, `mintPairingCode`/`scanRepos` reflowed). The 11 are new procedures: `prepareSessionTarget`, `stopSession`, three `perf.*`, `rpc.browseDirs`, two `messageGate.dispatch`, three machine-scoped `rpc.repoOp` (`statusProbe`/`logPanel`/`diffFile`). **Recorded, not fixed in place** — the replacement seam is POD-314's, and hand-converting 11 sites ahead of it would invent that seam twice. |
-| `reexport-shims` | 19 → 24 | **5 new, 1 relocated.** Relocated: `apps/web/src/lib/motion/index.ts` grew 5 → 7 re-exports; same tombstone, different text. New: `apps/janitor/src/index.ts`, `apps/web/src/features/superagent/derive-tray.ts`, `.../terminal/ArrowSwipeKey.tsx`, `apps/web/src/lib/voice.ts`, `packages/terminal-client/src/prompt-extract.ts`. |
 | `publish-computed-fanout` | 12 → 13 | **1 new**: a third `funnel.publishComputed(spec.snapshot)` in `apps/server/src/modules/issues/service/core.ts`. Nothing was removed, so this is fan-out growth, not a move. |
 | `local-placeholders` | 12 → 13 | **1 new**: `machine: spawned.machine ?? row.machineId ?? '__local__'` in `apps/server/src/modules/issues/service/workflow.ts` — the machine picker's fallback. Resolving it to a real machine id is POD-318's job, not a drive-by here. |
-| `capability-tables` | 4 → 5 | **1 new**: `PROVIDER_LABEL: Record<HarnessAgent, string>` in `apps/server/src/modules/superagent/harness-error.ts` — a sixth hand-maintained per-harness table. |
 | `web-storage-keys` | 13 → 12 | **A win, but not a pure one.** Two keys went (`podium.rightPanel.last`, `podium.homeMode`), one arrived (`podium.chat.stickyPrompts`). Net −1 is recorded; the new key is inside the recorded number and POD-329 still owns it. |
 
 The 19 new sites are filed as POD-1102, `discovered-from` POD-861, mapped to the
@@ -643,13 +594,6 @@ phase issues that delete them (POD-314, POD-333, POD-308, POD-318, POD-325).
 | --- | --- | --- |
 | `router-triple-access` | 61 → 58 | **2 vanished, 1 relocated.** Three `mods(ctx).specs.<verb>(input)` reach-throughs left `router.ts` when `specs.create · save · remove` became derived. One came back as a single `mods(ctx).specs` in `apps/server/src/modules/specs/trpc.ts` — the derivation reaches the service once for all three — so the honest accounting is that **two** call sites are genuinely gone and one changed address. The detector scans `router.ts` only (POD-1180), so it reads the relocation as part of the win; it is written down here instead. |
 
-**Why the detector was not extended to the new home.** It would have to be
-extended to `modules/fleet/handlers.ts` and `modules/superagent/registry.ts` in
-the same breath — POD-384 moved seven sites into the first — and re-scoping a
-counter mid-phase raises the number, which the ratchet forbids and which would
-bury three real deletions under a definitional change. The detector's scope is
-POD-314's to widen at the cutover it owns; POD-1180 already records the blind
-spot. What this issue owes is the site-by-site account above, not a redefinition.
 
 **The whole-file instrument this issue did add** is a different measurement and
 does not overlap: `scripts/audit-router-mutations.ts` censuses every top-level

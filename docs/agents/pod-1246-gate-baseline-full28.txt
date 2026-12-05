@@ -9,7 +9,6 @@ PASS audit:declared-consumers
 FAIL audit:phase2-client
 PASS audit:issues
 PASS audit:sessions
-PASS audit:superagent
 PASS audit:workflows
 PASS audit:fleet
 PASS audit:mail

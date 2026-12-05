@@ -41,22 +41,6 @@ product code that starts sessions speaks one vendor's vocabulary.
 
 Four defects follow from this table:
 
-- **The same harness behaves differently by driver.** A Codex terminal session
-  can reach the daemon; a Codex app-server session without an MCP mount appears
-  not to be able to (`driver/families/codex/engine-host.ts:183`). OpenCode
-  approves everything in the terminal and asks in chat view. A Claude session in
-  chat view is told to run in auto mode; in the terminal it runs in whatever the
-  person's own settings choose, which since 2.1.283 is also auto unless they
-  changed it.
-- **Product code names vendor concepts.** `apps/server/src/modules/superagent/service.ts:1126`
-  passes `permissionMode: 'auto'`. `adapters/pi/index.ts:62` maps Claude's mode names
-  onto a Pi flag. `allowedTools` is a Claude rule list that the Codex adapter
-  documents ignoring.
-- **Nothing handles trust.** It is only detected, by reading the screen, and the
-  session then waits for a person to open the terminal (POD-4632, POD-4650, POD-109).
-- **Detection drifts.** The Codex detector (`adapters/codex/state.ts:36`) matches
-  "Do you trust the contents of this directory?" and "1. Yes, continue". Codex 0.167
-  draws "Trust this folder?" and "1. Trust and continue", so it no longer fires.
 
 ### What `dev/mw` already has
 
@@ -253,8 +237,6 @@ repository, and the message gives the agent its path. A harness that only reads
 inside its working folder would ask before opening it. The repository folder
 itself needs nothing here: it is the working folder, and R1 covers it.
 
-Product code never lists these. That removes the Claude-syntax `allowedTools`
-list in `apps/server/src/modules/superagent/tools.ts`.
 
 ### 4.5 What an adapter says
 

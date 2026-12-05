@@ -144,7 +144,6 @@ This is why the multi-instance lane is GREEN below and was RED for the prior ses
 | `entity-id-audit.test.ts` + `audit-durable-classes.test.ts` | exit 0 — 57 tests |
 | `representation-audit` / `change-row-audit` | exit 0 / exit 0 |
 | `check-boundaries` / `check-no-nul-bytes` | exit 0 / exit 0 |
-| `audit:{issues,sessions,superagent,workflows,fleet,mail}` | **6/6 exit 0** (each runs `--probe` first) |
 | Wire goldens (3 suites) | exit 0 — **182 tests** |
 
 **The deletion audit ratcheted DOWN again**: 186 sites at the prior verdict → **178** here,

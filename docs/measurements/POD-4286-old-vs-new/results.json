@@ -1651,47 +1651,6 @@
     {
       "newArm": "new-current",
       "surface": "web",
-      "scale": 1,
-      "action": "superagent-composer-typing",
-      "old": {
-        "n": 16,
-        "median": 12.433499999999999,
-        "p95": 20.188,
-        "max": 20.188,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 11.479,
-        "cpuP95": 18.45,
-        "cpuMax": 18.45,
-        "layoutCpuMedian": 2.122,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 19.89899999999878
-      },
-      "new": {
-        "n": 16,
-        "median": 11.9555,
-        "p95": 58.548,
-        "max": 58.548,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 10.556000000000001,
-        "cpuP95": 28.851,
-        "cpuMax": 28.851,
-        "layoutCpuMedian": 2.6715,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 17.848000000000752
-      },
-      "changePercent": -3.844452487232064,
-      "p95ChangePercent": 190.0138696255201,
-      "verdict": "similar median, worse tail"
-    },
-    {
-      "newArm": "new-current",
-      "surface": "web",
       "scale": 4,
       "action": "app-cold-start",
       "old": {
@@ -2682,47 +2641,6 @@
       },
       "changePercent": -82.29766914959781,
       "p95ChangePercent": -75.81073367316068,
-      "verdict": "faster"
-    },
-    {
-      "newArm": "new-current",
-      "surface": "web",
-      "scale": 4,
-      "action": "superagent-composer-typing",
-      "old": {
-        "n": 16,
-        "median": 29.811500000000002,
-        "p95": 41.741,
-        "max": 41.741,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 28.564,
-        "cpuP95": 37.603,
-        "cpuMax": 37.603,
-        "layoutCpuMedian": 4.855,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 44.20450000000642
-      },
-      "new": {
-        "n": 16,
-        "median": 21.3535,
-        "p95": 29.563,
-        "max": 29.563,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 19.595,
-        "cpuP95": 26.92,
-        "cpuMax": 26.92,
-        "layoutCpuMedian": 4.4835,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 33.46599999999711
-      },
-      "changePercent": -28.371601563155156,
-      "p95ChangePercent": -29.175151529671073,
       "verdict": "faster"
     },
     {
@@ -4371,47 +4289,6 @@
     {
       "newArm": "new",
       "surface": "web",
-      "scale": 1,
-      "action": "superagent-composer-typing",
-      "old": {
-        "n": 16,
-        "median": 13.623999999999999,
-        "p95": 29.838,
-        "max": 29.838,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 12.8565,
-        "cpuP95": 22.655,
-        "cpuMax": 22.655,
-        "layoutCpuMedian": 2.535,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 21.395499999997014
-      },
-      "new": {
-        "n": 16,
-        "median": 14.437999999999999,
-        "p95": 19.313,
-        "max": 19.313,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 14.082,
-        "cpuP95": 17.632,
-        "cpuMax": 17.632,
-        "layoutCpuMedian": 3.4705,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 20.806500000002615
-      },
-      "changePercent": 5.974750440399301,
-      "p95ChangePercent": -35.27381191768886,
-      "verdict": "similar median, better tail"
-    },
-    {
-      "newArm": "new",
-      "surface": "web",
       "scale": 4,
       "action": "app-cold-start",
       "old": {
@@ -5403,47 +5280,6 @@
       "changePercent": -76.30974988116309,
       "p95ChangePercent": -54.56902168782105,
       "verdict": "faster"
-    },
-    {
-      "newArm": "new",
-      "surface": "web",
-      "scale": 4,
-      "action": "superagent-composer-typing",
-      "old": {
-        "n": 16,
-        "median": 27.195,
-        "p95": 35.074,
-        "max": 35.074,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 24.887,
-        "cpuP95": 32.866,
-        "cpuMax": 32.866,
-        "layoutCpuMedian": 4.151,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 37.050499999992326
-      },
-      "new": {
-        "n": 16,
-        "median": 30.1565,
-        "p95": 55.112,
-        "max": 55.112,
-        "cpuN": 16,
-        "cpuLowerBoundN": 0,
-        "cpuMedian": 28.834,
-        "cpuP95": 54.799,
-        "cpuMax": 54.799,
-        "layoutCpuMedian": 7.6395,
-        "boundary": [
-          "Paint"
-        ],
-        "taskWindowMedian": 41.59500000000094
-      },
-      "changePercent": 10.88986946129804,
-      "p95ChangePercent": 57.1306380794891,
-      "verdict": "slower"
     }
   ],
   "idleComparisons": [

@@ -81,7 +81,6 @@ Effort S = localized existing question or demand bound; M = incremental relation
 
 ### F07 — Phone transcript/model production can revisit raw history even though cursor and viewport lookup are bounded
 
-**Area/files:** mobile `lib/{transcript-feed,superagent-transcript}.ts`, SessionConversation and SuperagentScreen, shared conversation projection/controller and transcript shaping functions. **Trigger:** streaming/incoming update, paging, model change, optimistic-send reconciliation. **Impact:** code-read estimate N/4N raw/model traversal, with pending-turn × retained-user echo checks on legacy helpers. Previously repaired assistant-tail, raw question/prompt/echo/time facts and viewport anchors are flat; do not charge their planted old loops as present cost. **Overlap/recommendation:** L; fold into POD-5623's row observers and Conversation cache. Legacy screen controller acquisition and five-second Superagent polling **will disappear with POD-5623** as specified by that issue. Native layout measurement and retained shaping algorithms are not promised away by that deletion; coordinate F05/F06.
 
 ### F08 — Sidebar/worktree sections rebuild membership and comparison outputs beyond the visible row window
 
@@ -200,7 +199,6 @@ These are pilot ancestor commits, not outstanding work. A final SHA can contain 
 | Hibernation cap scalar | `d644b49ff7` | Maintained cardinality and inactive-tab demand bound |
 | Root repository change token and unique prefix scalar; canonical catalog fetch removal | `549ba9b995`, `20ff5c092f`, `09d579c169` | 128/512 repositories; changed-path token 1/1 row, 4/4 elements; root prefix fetch demand zero |
 | Closed phone Find, cursor, assistant tail and viewport anchor positions | `3c62e708f6`, `92594b278f`, `cdb338b1a7` | Closed Find zero history; next/previous only cursor question; fixed viewport reads flat at 512/2,048 rows |
-| Raw pending question/operator prompt and Superagent echo/time facts | `c244d7a630`, `187117824a` | Named queries one addressed row or maintained scalar; actual phase/status actions zero legacy scans |
 | Closed phone launch fallback sheets and addressed repository choices | `541f3ceee2`, `81614f4fee` | Closed choices no demand; named repository lookup rather than full catalog |
 | Phone Find matched-block row relation | `8244be1bae` | Only matching/visible block relations projected |
 | Shipping scope and file-tab containing-issue winner | `de61ddaace`, `90e61795b4` | Maintained scoped shipping answers and cold addressed path winner |
@@ -240,7 +238,6 @@ The following table accounts for **all 253 files, 2,306 REQUIRED REPAIR fingerpr
 | `apps/mobile/src/lib/mission-session.ts` | 2 | 2 | F09 |
 | `apps/mobile/src/lib/new-work.ts` | 1 | 1 | F17 |
 | `apps/mobile/src/lib/offer-artifacts.ts` | 1 | 1 | C02 |
-| `apps/mobile/src/lib/superagent-transcript.ts` | 2 | 2 | F07 |
 | `apps/mobile/src/lib/transcript-feed.ts` | 3 | 3 | F07 |
 | `apps/mobile/src/lib/use-issue-detail.ts` | 6 | 6 | F19 |
 | `apps/mobile/src/lib/work-sections.ts` | 4 | 4 | F11, F28 |
@@ -252,7 +249,6 @@ The following table accounts for **all 253 files, 2,306 REQUIRED REPAIR fingerpr
 | `apps/mobile/src/screens/PulseScreen.tsx` | 1 | 1 | F21 |
 | `apps/mobile/src/screens/SessionScreen.tsx` | 3 | 3 | F14, F26 |
 | `apps/mobile/src/screens/SettingsScreen.tsx` | 4 | 4 | F27 |
-| `apps/mobile/src/screens/SuperagentScreen.tsx` | 1 | 1 | F07, C02 |
 | `apps/mobile/src/screens/WorkListRow.tsx` | 2 | 2 | F08, F28, C02 |
 | `apps/mobile/src/screens/WorkScreen.tsx` | 2 | 2 | F08, F11 |
 | `apps/web/src/app/AppShell.tsx` | 1 | 1 | F01, F12, C02 |
@@ -338,7 +334,6 @@ The following table accounts for **all 253 files, 2,306 REQUIRED REPAIR fingerpr
 | `apps/web/src/features/settings/sections/updates-view.ts` | 1 | 1 | F27, C02 |
 | `apps/web/src/features/settings/sections/workflow.tsx` | 1 | 1 | F27, C02 |
 | `apps/web/src/features/setup/FirstTaskActivation.tsx` | 1 | 1 | F17, C02 |
-| `apps/web/src/features/superagent/concierge.ts` | 4 | 4 | F06, F07, C02 |
 | `apps/web/src/features/terminal/dock-shell-lifecycle.tsx` | 4 | 4 | F15 |
 | `apps/web/src/features/terminal/test-support/presence-mock.ts` | 1 | 1 | C01 |
 | `apps/web/src/features/terminal/use-warm-set.ts` | 5 | 5 | F15 |
@@ -461,7 +456,6 @@ The following table accounts for **all 253 files, 2,306 REQUIRED REPAIR fingerpr
 | `packages/client-graph/src/shared/schema.ts` | 9 | 9 | F13, F30 |
 | `packages/client-graph/src/shell-source.ts` | 2 | 2 | F13, F30 |
 | `packages/client-graph/src/shell-views.ts` | 42 | 42 | F12, F15, F21 |
-| `packages/client-graph/src/superagent.ts` | 4 | 4 | F07, C02 |
 | `packages/client-graph/src/worklist/mobile-row.ts` | 13 | 13 | F11, F28 |
 | `packages/client-graph/src/worklist/mobile.ts` | 6 | 7 | F08 |
 | `packages/client-graph/src/worklist/seat-verdicts.ts` | 1 | 1 | F28 |

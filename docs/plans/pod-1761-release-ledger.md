@@ -175,28 +175,6 @@ release notes name: what flipped (three server drivers), the escape hatch
 causes behind one red lane, and the headline is that **the login gate was telling
 the truth** — it is not what to change:
 
-1. **The home.** The lane pointed `discovery.homeDir` at a bare mkdtemp. That is
-   not only the scanner's root: host-runtime makes it `ctx.homeDir`, the home
-   inventory reads harness login from, AND the HOME every server-driver child is
-   spawned with. Under an empty home opencode is *genuinely* logged out, a
-   logged-out harness has no headless path to admit, and the spawn naming
-   `opencode-server` is refused before any server starts. The isolated home now
-   carries `auth.json` and nothing else — the move `applyRealAgentCodexEnv`
-   already makes for codex — leaving the 243MB conversation store behind.
-2. **The model.** Suspected to be the same empty home one layer down; it is not.
-   `opencode/laguna-s-2.1-free` has been RETIRED from opencode's gateway and
-   answers `UnknownError` under the isolated home and a real one alike, which no
-   credential story survives. The lane now resolves a free model the gateway
-   still lists, and throws naming what it *did* list rather than handing that to
-   a `waitFor`.
-3. **The reaper — a false-red generator across the whole e2e suite.**
-   `SuperagentService` is built from `registry.modules`, so it exists only after
-   the registry and is not among the modules `SessionRegistry.dispose()` names.
-   Its turn reaper kept firing into a closed database, and every e2e file ended
-   with two or three `RangeError: Cannot use a closed database`, which Vitest
-   counts as unhandled and fails the FILE on. **A lane whose every assertion
-   passed still reported red.** Anyone who has chased an e2e red on this epic may
-   have been chasing this.
 
 Measured live on opencode 1.18.16: before, 1 failed with 3 errors; after,
 1 passed, 0 errors, 31s of assertions against 184s of timeouts.
@@ -379,15 +357,6 @@ Re-run per file against a detached main worktree, using the corrected method
 Ten tests that are not this epic's debt. The `scripts/*` audits are the POD-2040
 baseline already recorded.
 
-**`relay.test.ts` is 189/189** (POD-2837), from 8 failed / 187. And rewriting it
-turned up a **real product defect**, fixed as POD-2838:
-`SessionAuthz.authorizeQueuedInputAtApply` **threw instead of returning its
-verdict** — out of `deliverNext` into `tick`, killing the drain pass with the row
-**neither delivered, nor removed, nor reported**. The reachable case is the
-superagent: `authorityOf({kind:'superagent'})` mints a delegationRef that is a
-literal and never a session id, so **every superagent send delivered by the drain
-took that path**. It surfaced only now because a claude-code send always rides the
-queue, and the synchronous path had never consulted that gate at all.
 
 **And three of the checks it "preserved" had never pinned anything.** The fake
 clock does not run a timer scheduled DURING a tick until the next advance, so
@@ -1168,7 +1137,6 @@ permitted failures — is implemented as the conformance corpus and is
 | audit id | commitment | milestone |
 |---|---|---|
 | IS4 | needs-human failures materialize as interactions | M2 (POD-2414, in review) |
-| IS5 | escalation deadlines + superagent triage | M2 (deadline) / M4 (triage) |
 | AS2 | attach as a runtime wire command | M4 — v1 attaches through the legacy PTY relay, which works and stays |
 | IS12 | generic procedures (oneShot / askAndAwait / interruptAndSend) | M4 |
 | LD1 | one concrete per-machine AgentRuntime | M4 (POD-2410) |

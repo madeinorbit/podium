@@ -15,11 +15,6 @@
 
 ### Routing table totality
 
-- Workspace keys, client device-local keys (including debug flags and sound owner election), theme pre-auth exception, and known-unrouted non-UI keys (`superfeed` cursor, wire reload counter, legacy outbox blob) are classified.
-- `uiStateRoute` throws on any unclassified key (default-closed).
-- panelMode / panelModeDefault recorded as **per-user-replicated** with reason coordinated with POD-1076 layout family (personal tab presentation, not screen geometry).
-- Superagent open state remains per-user-replicated (doc §3.1.6 S2).
-- Theme remains the only pre-auth raw exception.
 
 ### Stragglers folded
 

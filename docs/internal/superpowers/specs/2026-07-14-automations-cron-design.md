@@ -140,9 +140,6 @@ does nothing on two of five harnesses is a trap. `queueText` is the durable outb
 waits for the session to be genuinely ready, survives a server restart, and works for
 every harness. Setting `mutationId = runId` makes prompt delivery replay-safe.
 
-Do **not** route through the `sessions.create` tRPC procedure — it stamps
-`spawnedBy: 'user'`. Programmatic spawners call `SessionsService.createSession` directly
-with their own provenance tag, as `spawn-on-wake` and the superagent tools already do.
 
 `createSession` does no filesystem validation on `cwd`, and if no daemon is online the
 control message queues and flushes on the daemon's next attach. Both are acceptable: a

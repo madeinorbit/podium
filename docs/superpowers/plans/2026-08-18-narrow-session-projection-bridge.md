@@ -369,74 +369,6 @@ Spec §5.5. Follow the repo's audit-test doctrine (`apps/server/src/session-cuto
 
 - [ ] **Step 1: Write the audit test:**
 
-```ts
-import { readFileSync, readdirSync, statSync } from 'node:fs'
-import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-
-const SRC = join(__dirname)
-const walk = (dir: string): string[] =>
-  readdirSync(dir).flatMap((name) => {
-    const p = join(dir, name)
-    if (statSync(p).isDirectory()) return name === 'node_modules' ? [] : walk(p)
-    return p.endsWith('.ts') && !p.endsWith('.test.ts') ? [p] : []
-  })
-
-const FORBIDDEN = [
-  /listSessions\(\)\s*\n?\s*\.\s*find\(/,
-  /listSessions\(\)\.find\(/,
-  /listSessions\(\)\s*\n?\s*\.\s*some\(/,
-  /listSessions\(\)\.some\(/,
-  /sessionsForIssue\([^)]*listSessions\(\)/,
-]
-
-/** Files where the FULL reader-visible world is the intended output, or where
- *  the full list is the documented fallback behind a wired narrow port.
- *  Every entry says WHY (spec §5.5). */
-const FULL_LIST_ALLOWLIST: Record<string, string> = {
-  'modules/issue-session-lifecycle.ts':
-    'delete/restore issue: prepareSoftDelete/prepareRestore consume the remaining full world; rare operator action, not a hot path',
-  'modules/issues/service/core.ts':
-    'attention snapshot pass intentionally spans all sessions; narrow port with fallback already at sessionsFor',
-  'modules/issues/service/attention.ts':
-    'reap/auto-archive passes scan every issue against every session on a timer cadence',
-  'steward.ts': 'subscription dispatch is supervisory batch cadence',
-  'modules/superagent/service.ts': 'concierge full-fleet summaries are full-world output',
-  'modules/superagent/tools.ts': 'list-all tool output is full-world by contract',
-  'server.ts': 'client bootstrap serves the full reader-visible world',
-  // fallback arms behind wired narrow ports (correct-but-slow fixture path):
-  'modules/messages/service.ts': 'fallback arms only; narrow ports wired in production',
-  'modules/messages/mailbox.ts': 'fallback arm only',
-  'modules/messages/render.ts': 'fallback arm only',
-  'modules/messages/gate.ts': 'fallback arm only',
-  'modules/messages/handlers/context.ts': 'fallback arm only',
-  'modules/messaging/service.ts': 'fallback arm only',
-  'modules/sessions/command-plane.ts': 'fallback arm only',
-}
-
-describe('session projection source audit [POD-2314, spec §5.5]', () => {
-  it('the scanner can find a planted anti-pattern', () => {
-    const planted = 'x.listSessions().find((s) => s)'
-    expect(FORBIDDEN.some((re) => re.test(planted))).toBe(true)
-  })
-  it('no production file spells a full-list point lookup', () => {
-    const offenders: string[] = []
-    for (const file of walk(SRC)) {
-      const rel = file.slice(SRC.length + 1)
-      if (rel in FULL_LIST_ALLOWLIST) continue
-      const text = readFileSync(file, 'utf8')
-      if (FORBIDDEN.some((re) => re.test(text))) offenders.push(rel)
-    }
-    expect(offenders).toEqual([])
-  })
-  it('every allowlist entry still exists and still uses the full list', () => {
-    for (const rel of Object.keys(FULL_LIST_ALLOWLIST)) {
-      const text = readFileSync(join(SRC, rel), 'utf8')
-      expect(text.includes('listSessions'), `${rel} no longer needs its allowlist entry`).toBe(true)
-    }
-  })
-})
-```
 
 - [ ] **Step 2: Run it.** Expected: the offenders assertion FAILS if Tasks 3–5 missed a site (fix the site or, with written justification, allowlist it), then PASSES. The planted-pattern check must pass from the start.
 
@@ -630,17 +562,9 @@ Spec §8: any remaining `sessionView.list` hot path must be attributable via a c
 **Interfaces:**
 - Produces:
 
-```ts
-export type SessionListCaller =
-  | 'bootstrap' | 'listAllTool' | 'issueDeleteRestore' | 'attentionPass'
-  | 'steward' | 'superagent' | 'fixtureFallback' | 'unlabeled'
-// view.ts:
-list(forPrincipal?: SessionStatePrincipal, caller: SessionListCaller = 'unlabeled'): SessionMeta[]
-```
 
 - [ ] **Step 1: Write the failing test:** spy on `perf.record` and assert `view.list(p, 'bootstrap')` records phase `sessionView.list.bootstrap` and bare `view.list(p)` records `sessionView.list.unlabeled` (keep also recording the aggregate `sessionView.list` phase so POD-2262 comparisons stay apples-to-apples).
 
-- [ ] **Step 2: Implement:** in `list()`'s `finally`, record both `'sessionView.list'` and `` `sessionView.list.${caller}` ``. Thread `caller` through the `listSessions` facade. Update the allowlisted call sites (server.ts bootstrap, superagent tools/service, steward, attention passes, issue delete/restore) to pass their label. The union type caps cardinality — adding a label is a deliberate type edit.
 
 - [ ] **Step 3: Run** `view.narrow.test.ts` + typecheck the server package only: `bun run typecheck --filter @podium/server --concurrency=1` (NEVER the root typecheck — it OOMs sessions). Expected: PASS.
 

@@ -18,8 +18,6 @@ Why a separate home would not help anyway: copying a credential never creates a 
 
 ## Triggers
 
-1. A spawn finds the target machine logged out for the harness.
-2. A running session raises a logged-out harness error. `apps/server/src/modules/superagent/harness-error.ts:85` already classifies `401 | not logged in | unauthorized | access token expired | authentication failed/required | please log in`. Reuse it; do not write a second classifier.
 
 ## Donor selection
 

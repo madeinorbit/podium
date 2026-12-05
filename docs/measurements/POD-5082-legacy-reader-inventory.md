@@ -8,7 +8,6 @@ The inventory is **not empty**. The exact requested grep matches **1338 lines in
 
 Tracing production call sites identifies **176 modules calling reader/accessor hooks** (133 web, 43 mobile; 406 call sites before facade aliases), plus the indirect web conversation adapter in `features/chat/use-chat-send.ts`. The **177 modules** in the tables below include reader facades, stable action/API accessors and rollback branches, with their actual inputs identified. **213 production modules import viewmodel APIs** (156 web, 57 mobile); their complete file:line and symbol inventory is in the appendix. A module can appear in both sets.
 
-The important remaining categories are always-mounted shell/preferences/root banners; retained command-palette state; Superagent threads; message/interaction/dead-letter and conversation ports; launch choices; settings/diagnostics; automation/run entities; and mobile session/inbox/reference readers. Workspace/mission/page/pane, board/explorer and mobile issue/mission readers are also listed, but remain with their existing lanes. None of these findings establishes a new performance bottleneck.
 
 **Trivial removals:** selectors that pick only `trpc`, `httpOrigin`, `hub`, or stable action/request methods. Their existing RPC data, stream controllers and mutation owner can stay; they need access without the old snapshot subscription. Examples are usage/message ledgers, most web settings sections, Git request methods and most file viewers. UI preferences, settings tabs, entities, contextual action inputs and diagnostics are real reads and do not qualify as trivial merely because their handle is stable.
 
@@ -43,7 +42,6 @@ Mount labels describe source composition, not a browser measurement: always moun
 
 Startup choices are currently latched once. Header defaults to legacy unless `mobxHeader=1`; sidebar/chips use their existing default-off setting with startup URL overrides. A grep match in a fallback is still required retirement work even when its enabled pool path is already covered. A pool projection's own `getSnapshot` is not the legacy runtime snapshot.
 
-Two corrections to the initial known list: `viewmodels/slices/superagent.ts:76` is still a legacy published slice, but its `sourceEqual` guard already compares `superThreads/superThreadId` at lines 79–80; it does **not** derive on every unrelated publish at this baseline. `slices/workflows.ts:1–21` is pure RPC-fed derivation code, not a `workflowsSlice` subscriber; its actual legacy readers are the machine and issue/session context hooks. `slices/terminal.ts` is also pure policy over session arrays; the source readers are its pane/workspace consumers. Pure policy/formatting helpers still need a maintained home when the old viewmodel module is removed.
 
 ## Production reader and access inventory
 
@@ -187,17 +185,6 @@ Mount: Mounted with content; hover body on demand. Pool coverage: Addressed pool
 | `apps/web/src/components/RefMiniview.tsx` | `useReplicaIssues`:73; `useStoreHandle`:74; `useStoreSelector`:81; `useStoreSelector`:143; `useReplicaIssues`:554; `useStoreHandle`:555; `useStoreSelector`:573 | `machines, navigateToSession, repos, sessions, setOpenIssueId, setView, trpc`; issues (normalized projections/user state and replica-derived models); owner handle; inspect downstream ports/imperative reads | Mounted with content; hover body on demand |
 | `apps/web/src/features/chat/IssueChipLiveness.tsx` | `useStoreHandle`:24; `useReplicaIssues`:52; `useStoreHandle`:53 | owner handle; inspect downstream ports/imperative reads; issues (normalized projections/user state and replica-derived models) | Mounted with content; hover body on demand |
 
-### Superagent and concierge (4 modules)
-
-Mount: On demand dock or mobile Superagent route. Pool coverage: Session/repo rows exist; super-thread, active-thread, issue-event/read-position source missing. Ownership: POD-5164.
-
-| Module | Call sites (line) | Inputs / entities read | Mount |
-| --- | --- | --- | --- |
-| `apps/mobile/src/screens/SuperagentScreen.tsx` | `useTrpc`:75; `useStoreActions`:76; `useReplica`:77; `useHttpOrigin`:78; `useSessions`:79; `useHub`:80; `useBooting`:81; `useSlice`:93; `useStoreSelector`:129; `useModelCatalog`:137 | `pendingInteractions`; stable trpc; stable mutation actions; replica handle / downstream exit lookup; stable httpOrigin; sessions; stable hub; replica cursor, sessions, issueProjections; published superagentSlice; trpc (RPC-backed catalog) | On demand dock or mobile Superagent route |
-| `apps/web/src/features/superagent/ConciergeButton.tsx` | `useStoreSelector`:23; `useSession`:33 | `paneA, repos, selectedWorktree, setSuperOpen, setSuperThreadId`; one session via legacy sessions index/find | On demand dock or mobile Superagent route |
-| `apps/web/src/features/superagent/SuperagentView.tsx` | `useStoreSelector`:87; `useSlice`:118; `useSession`:165 | `hub, readPosition, refreshSuperThreads, setPane, setSelectedIssueId, setSelectedWorktree, setView, trpc`; published superagentSlice; one session via legacy sessions index/find | On demand dock or mobile Superagent route |
-| `apps/web/src/features/superagent/useIssueEvents.ts` | `useStoreSelector`:51 | `issueEvents` | On demand dock or mobile Superagent route |
-
 ### Message, interaction and recovery banners (7 modules)
 
 Mount: Mounted with host; mobile MessageNoticeBanner always mounted at root. Pool coverage: window.outboxSize exists; message, interaction and dead-letter projections missing. Ownership: POD-5163.
@@ -240,7 +227,6 @@ Mount: On demand overlay/route or activation-only shell. Pool coverage: Header m
 | `apps/web/src/features/settings/sections/privacy.tsx` | `useStoreSelector`:69; `useStoreSelector`:253 | `trpc` | On demand overlay/route or activation-only shell |
 | `apps/web/src/features/settings/sections/repos.tsx` | `useStoreSelector`:32 | `trpc` | On demand overlay/route or activation-only shell |
 | `apps/web/src/features/settings/sections/shared.tsx` | `useModelCatalog`:314 | trpc (RPC-backed catalog) | On demand overlay/route or activation-only shell |
-| `apps/web/src/features/settings/sections/superagent.tsx` | `useStoreSelector`:62 | `trpc` | On demand overlay/route or activation-only shell |
 | `apps/web/src/features/settings/sections/updates.tsx` | `useStoreSelector`:111 | `machines, trpc` | On demand overlay/route or activation-only shell |
 | `apps/web/src/features/settings/use-forced-setting.ts` | `useStoreSelector`:107 | `trpc` | On demand overlay/route or activation-only shell |
 | `apps/web/src/features/setup/ColdStartComposer.tsx` | `useStoreSelector`:169 | `focusIssueSession, machines, repos, sessions, setPane, setPanelMode, setSelectedIssueId, setSelectedWorktree, setView, spawnDraftAgent, spawnIssueAgent, trpc, uiState` | On demand overlay/route or activation-only shell |
@@ -387,7 +373,6 @@ These are internal decomposition children, not new independent proposals. No chi
 | 2 | POD-5163 — Message and recovery banners | Root and conversation banners; declare message/interaction/dead-letter views | Recovery/dismiss methods only |
 | 3 | POD-5173 — Chat context pool readers | Web context, mentions, artifact lookup, imperative snapshots and conversation ports; after POD-5092 | API/origin/action acquisition |
 | 4 | POD-5162 — Shell dialogs and dock | Global dialogs, links and dock; serialize AppShell after POD-5077 | Stable chrome actions |
-| 5 | POD-5164 — Superagent thread pool readers | Web/mobile threads and focus; declare private thread/session/event relations | Refresh/API handles only |
 | 6 | POD-5171 — Mobile session pool readers | Session screen, conversation ports, session list, both terminal platforms; after POD-4972/POD-5113 | Action/transport acquisition |
 | 7 | POD-5172 — Mobile inbox and pulse | Inbox, screening, health and mobile refs; after POD-4972 | RPC/accessor-only support |
 | 8 | POD-5165 — Command and launch menus | Retained command palette, new panel/task choices and mobile launch sheets | Catalog/descriptor/request handles |
@@ -464,7 +449,6 @@ These imports are not automatically additional store subscriptions. Some are pur
 | `apps/mobile/src/screens/SessionScreen.tsx` | 2: `import { isDraftAgentVessel, sessionTitle } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
 | `apps/mobile/src/screens/SessionsScreen.tsx` | 3: `import { sessionCardModel } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
 | `apps/mobile/src/screens/SettingsScreen.tsx` | 2: `import { connectedDeviceViews, type MachineOperationsView, visibleFleetOperations, } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
-| `apps/mobile/src/screens/SuperagentScreen.tsx` | 2: `import { matchesQuestionInteraction } from '@podium/client-core/viewmodels'`; 10: `import { buildImagePrompt, superagentSlice } from '@podium/client-core/viewmodels'` | Contains slice/type API; any subscription is in the reader table |
 | `apps/mobile/src/screens/WorkListRow.tsx` | 19: `import { formatClock, type IssueNavigationModel, isDraftAgentVessel, type MissionProgress, rowHasWorkingSession, rowMotionPhase, rowMotionTiming, rowPendingDecision, rowUnreadEmphasized, rowWaitingCount, type UnifiedWorkRow, } from '@podium/client-core/viewmodels'` | Value/type or pure derivation API; supplied inputs, no store/access hook call found here |
 | `apps/mobile/src/screens/WorkScreen.tsx` | 2: `import { type IssueNavigationModel, issueDisplayTitle, missionProgress, type MissionProgress, rowAwaitsTuck, rowCanBringBack, rowStatusLine, type UnifiedIssueRow, type UnifiedWorkRow, worklistSlice, reuseUnifiedWorkRows, } from '@podium/client-core/viewmodels'` | Contains slice/type API; any subscription is in the reader table |
 | `apps/mobile/src/screens/capacity-refresh.ts` | 1: `import type { MachineCapacityReading, MachineCapacityReadings, } from '@podium/client-core/viewmodels'` | Type only; no runtime store read |
@@ -580,8 +564,6 @@ These imports are not automatically additional store subscriptions. Some are pur
 | `apps/web/src/features/setup/ColdStartComposer.tsx` | 4: `import { AGENT_NOT_READY_COPY, activationAgentIsReady, activationAgentReadiness, launchAgentKind, machineViewsFromWire, reposToViews, createRepositoryUsageSelector, indexedRepoUsageAt, type RepoView, resolveDefaultAgent, usableMachines, } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
 | `apps/web/src/features/setup/FirstTaskActivation.tsx` | 3: `import { type ActivationAgentReadiness, activationAgentIsInstalled, activationAgentIsReady, activationAgentReadiness, activationReadinessCopy, } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
 | `apps/web/src/features/shipping/ShippingPanel.tsx` | 1: `import { shippingActivityLabel, shippingElapsed, shippingPanelModel, type ShippingPanelRow, type ShippingWaitingLane, } from '@podium/client-core/viewmodels'` | Value/type or pure derivation API; supplied inputs, no store/access hook call found here |
-| `apps/web/src/features/superagent/SuperagentView.tsx` | 2: `import { superagentSlice, threadById } from '@podium/client-core/viewmodels'` | Contains slice/type API; any subscription is in the reader table |
-| `apps/web/src/features/superagent/concierge.ts` | 2: `import { reposToViews } from '@podium/client-core/viewmodels'` | Value/type or pure derivation API; supplied inputs, no store/access hook call found here |
 | `apps/web/src/features/terminal/AgentPanel.tsx` | 9: `import { formatClock, panelLabel, resolveIssueReference, resumeCommand, sessionWaking, } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
 | `apps/web/src/features/terminal/DockShellPanel.tsx` | 3: `import { resolveIssueReference } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
 | `apps/web/src/features/terminal/SessionLifecyclePanes.tsx` | 18: `import { exitedRecovery } from '@podium/client-core/viewmodels'` | Value/type helper API; source reader listed above |
@@ -711,7 +693,6 @@ Union of the requested and extended scans, including every test, harness, fixtur
 | `apps/mobile/src/screens/SessionScreen.tsx` | 2, 12, 17, 69, 70 | Production reader/access module (expanded above) |
 | `apps/mobile/src/screens/SessionsScreen.tsx` | 3 | Production reader/access module (expanded above) |
 | `apps/mobile/src/screens/SettingsScreen.tsx` | 6, 13, 47 | Production reader/access module (expanded above) |
-| `apps/mobile/src/screens/SuperagentScreen.tsx` | 2, 3, 4, 10, 20, 22, 76, 77, 93, 129 | Production reader/access module (expanded above) |
 | `apps/mobile/src/screens/WorkListRow.tsx` | 31 | Production helper/type import (expanded above) |
 | `apps/mobile/src/screens/WorkScreen.memo.test.tsx` | 27, 28 | Test/performance/support |
 | `apps/mobile/src/screens/WorkScreen.tsx` | 1, 14, 35, 146, 157 | Production reader/access module (expanded above) |
@@ -994,7 +975,6 @@ Union of the requested and extended scans, including every test, harness, fixtur
 | `apps/web/src/features/settings/sections/privacy.tsx` | 23, 69, 253 | Production reader/access module (expanded above) |
 | `apps/web/src/features/settings/sections/repos.tsx` | 12, 32 | Production reader/access module (expanded above) |
 | `apps/web/src/features/settings/sections/shared.test.tsx` | 11, 13, 14, 15 | Test/performance/support |
-| `apps/web/src/features/settings/sections/superagent.tsx` | 4, 62 | Production reader/access module (expanded above) |
 | `apps/web/src/features/settings/sections/updates.test.tsx` | 38 | Test/performance/support |
 | `apps/web/src/features/settings/sections/updates.tsx` | 8, 111 | Production reader/access module (expanded above) |
 | `apps/web/src/features/settings/sections/workllm.test.tsx` | 11, 13, 14, 15 | Test/performance/support |
@@ -1023,12 +1003,6 @@ Union of the requested and extended scans, including every test, harness, fixtur
 | `apps/web/src/features/setup/use-activation-route.test.tsx` | 28 | Test/performance/support |
 | `apps/web/src/features/shipping/ShippingPanel.tsx` | 7 | Production helper/type import (expanded above) |
 | `apps/web/src/features/specs/SpecsView.tsx` | 20, 63 | Production reader/access module (expanded above) |
-| `apps/web/src/features/superagent/ConciergeButton.tsx` | 5, 23 | Production reader/access module (expanded above) |
-| `apps/web/src/features/superagent/SuperagentView.test.tsx` | 133, 157, 158, 161, 162 | Test/performance/support |
-| `apps/web/src/features/superagent/SuperagentView.tsx` | 2, 8, 87, 118 | Production reader/access module (expanded above) |
-| `apps/web/src/features/superagent/concierge.ts` | 2 | Production helper/type import (expanded above) |
-| `apps/web/src/features/superagent/useIssueEvents.test.tsx` | 17 | Test/performance/support |
-| `apps/web/src/features/superagent/useIssueEvents.ts` | 4, 51 | Production reader/access module (expanded above) |
 | `apps/web/src/features/terminal/AgentPanel.tsx` | 1, 15, 43, 226, 273, 274, 304 | Production reader/access module (expanded above) |
 | `apps/web/src/features/terminal/DockShellPanel.tsx` | 3, 9, 53, 223 | Production reader/access module (expanded above) |
 | `apps/web/src/features/terminal/SessionLifecyclePanes.tsx` | 18, 22, 75 | Production reader/access module (expanded above) |

@@ -144,10 +144,7 @@ instance serving a freshly exported phone bundle — not inferred.</p>
 
 <div class="callout">
   <span class="k">Root cause</span>
-  <p><strong>Your phone had never run the code we merged.</strong> <code>apps/mobile/dist</code> — the
-  bundle the backend serves at <code>/mobile</code> — was last built at <strong>00:30</strong>. The
-  superagent chat fix (POD-344) landed on <code>main</code> at <strong>00:35</strong>. Five minutes
-  late, so the phone kept running the broken screen.</p>
+  
 </div>
 
 <p>The repo ships the units that exist to prevent exactly this —
@@ -165,12 +162,8 @@ go stale the same way.</p></div>
 
 <h2><span class="n">01</span>The two bugs</h2>
 
-<h3>Superagent send — “just nothing happens”</h3>
-<p>Not a send bug. The turn dispatched fine; the <em>screen</em> could not show it. The phone built its
-transcript from <code>superagent.history</code> — the frozen legacy buffer, which on your live database
-has <strong>zero rows</strong>. So the bubble sat on “sending…” forever and the reply never appeared.
-POD-344 had already rewritten it to read the thread’s headless session transcript. The code was fixed;
-only the deploy was missing.</p>
+
+
 <p>Added on top, so “nothing happens” is structurally impossible: a rejected send now marks its own
 bubble <strong>not sent</strong>, prints the server’s reason, and offers <strong>Try again</strong>
 with the words intact.</p>
@@ -215,7 +208,7 @@ a <strong>Start an agent</strong> button.</p>
   <li><strong>Image attach / camera</strong> — sending a screenshot from your phone is the most natural mobile-only capability, and it’s missing.</li>
   <li><strong><code>@</code> references</strong> in the composer — the phone can’t point at a repo or session.</li>
   <li><strong>Model / effort switch</strong> per turn — desktop only.</li>
-  <li><strong>Interrupt a session turn</strong> — superagent has Stop; a normal chat doesn’t.</li>
+  
   <li><strong>Queued sends</strong> — <code>outboxSize</code> shows in Settings, not where you sent the message.</li>
 </ul>
 
@@ -282,8 +275,7 @@ they matter more than most of the table above.</p>
   work lands.</li>
   <li>Task page: <strong>Start an agent</strong> when nobody is on it; the human-facing ref
   (<code>DEM-2</code>) instead of the internal <code>#seq</code>.</li>
-  <li>A rejected superagent send marks its bubble <strong>not sent</strong>, names the reason, and
-  offers <strong>Try again</strong>.</li>
+  
 </ul>
 
 <footer>

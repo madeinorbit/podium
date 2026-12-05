@@ -178,32 +178,6 @@ Decisions already made with the user:
 Files: `apps/web/src/Sidebar.tsx`, `apps/web/src/derive.ts`
 (`sidebarSections`), `apps/web/src/store.tsx`, plus settings (Workstream D store).
 
-### C1. Restructure sidebar sections
-New top-to-bottom structure:
-1. **Top icon button bar** (existing command-center / superagent / usage /
-   settings row) — **add Search and Add-repo here**, moved out of the WORKTREES
-   header.
-2. **WORK ITEMS** (new umbrella section), containing in order:
-   - **NEEDS YOUR ATTENTION** — sessions that are waiting on you (AskUserQuestion /
-     permission), finished/idle, or errored/exited. Always expanded.
-   - **WORKING** — sessions actively running (phase working/compacting).
-     **Collapsed by default**; the collapsed header shows a **count** of sessions
-     inside (e.g. "WORKING · 3"). Expandable to list them.
-   - **PINNED PANELS** — the existing pinned individual sessions.
-3. **WORKTREES** header (moved to sit **above** the pinned worktrees), then:
-   - **PINNED WORKTREES**
-   - regular repos / worktrees (subject to sort — C2).
-- **Derivation**: extend `sidebarSections` to compute the attention/working
-  partitions from `SessionMeta.agentState.phase` + status. **Precedence rule (no
-  duplication):** pinned sessions always stay in **PINNED PANELS** (their status
-  dot already conveys state), so the NEEDS YOUR ATTENTION and WORKING buckets show
-  only **unpinned** sessions — surfacing the ones you'd otherwise lose track of. An
-  unpinned session falls into exactly one bucket: attention (waiting/finished/
-  errored) takes precedence over working; sessions that are neither aren't in WORK
-  ITEMS at all. The WORKING collapsed/expanded state is remembered (localStorage),
-  defaulting to collapsed.
-- **Test**: unit test the partitioning (given sessions with mixed phases/status →
-  correct buckets + working count); Playwright harness for collapse/expand + count.
 
 ### C2. Repo reorder + sort selector
 - **Selector**: a sort control in the WORKTREES area with three modes:

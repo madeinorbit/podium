@@ -100,13 +100,6 @@ the least obvious replacement owner — is genuinely guarded without the recordi
 their scanner as a `spawnSync` of the real binary, **twice per run** (`--probe`,
 then `--json`).
 
-Spawning was the right call when it was written: importing would make
-`apps/server` (L4) import UP into `scripts` (L5), which `check-boundaries`
-refuses. But it put a scanner whose source and whose repository-wide inputs both
-belong to `scripts` inside the *server's* cache key, so every server edit
-replayed it and paid two Bun process starts for it on a shared host.
-`audit-superagent-commands.test.ts` had already reached this conclusion and named
-the workflow file as its counterexample.
 
 Moved to the package that owns them:
 
@@ -276,14 +269,6 @@ time**.
 
 ### `modules/messages/characterization.authz.test.ts`
 
-800 lines, ~25 tests, mapped the same way against `service.test.ts` (160 tests),
-`gate-agent.test.ts`, `multi-user.test.ts` and `cutover.test.ts`. About 8 are
-duplicated. The rest have no other owner, including: `--outside-scope` crosses
-scope only and never elevates the clamp matrix; the spawn-on-wake seam sitting
-downstream of the same access check; superagent wake cooldowns keyed by their
-accountable user; `replyTarget` falling back to the operator box for superagent,
-operator and system senders; and three of the four POD-463 legacy raw-ref
-resolution arms.
 
 ### The recommendation, and the review's withdrawal of its own
 

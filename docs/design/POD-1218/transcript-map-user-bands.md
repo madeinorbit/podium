@@ -35,11 +35,6 @@ legible dash on a 7px track rather than a hairline.
 
 ## 3. Delivered mail looked exactly like something you typed
 
-Every delivered message reaches the harness as a `role: 'user'` turn — agent mail,
-superagent traffic, a headless thread's machine-context seed, an interrupt. Testing
-the role alone spent the map's one hue, its widest band and its highest rung on all
-of it. The map now takes the feed's own "the human typed this" predicate
-(`isOperatorPromptRow`); machine traffic reads as Work.
 
 ## Measured, in a browser, against the same rows and the same geometry
 

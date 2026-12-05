@@ -184,7 +184,6 @@ added speculatively:
 | **RETURNED** from a factory not named `*Key` | `messages/spawn.ts:40`, `:41`; `issues/registry.ts:280`, `:284` | These **construct** current `spawnedBy` arms |
 | **COMPARED** in `===` | `relay.ts:783`; `messages/gate.ts:577` | These **re-construct** the tag; five such sites gate authz, so a format change fails **silently** |
 | Behind `??` / `?:` | `issues/service/workflow.ts:166`, `:788` | `spawnedBy: opts?.spawnedBy ?? \`issue:${row.id}\`` — a `BinaryExpression` sat between template and property |
-| Bound to a named local | `superagent/tools.ts:94` | `const spawnedBy = threadId ? \`superagent:${threadId}\` : …` |
 
 The **construct vs reconstruct** role is now carried in `ownerReason`, because the two need
 different fixes: a shared **constructor** for the producers, a shared **parser** for the comparators.
@@ -199,15 +198,6 @@ with an enumerated `ENTITY_TAGS` set rather than by dropping the test, and that 
 `repo:${repoPath}`, `stage:${s}`, `bootstrap:${offset}`, `ASSET:${s}`, `w:${root}` — whose tags name
 a *category*, not an entity.
 
-**And the document had contradicted its own ledger.** §0.3 named `${botToken}\n${chatId}` as the
-owner-C example while `mentionsIdentity` was simultaneously marking those rows B off the `chatId`
-suffix. The reviewer put the principle better than the code did: **name shape alone cannot
-distinguish a Podium entity id from an external routing id.** `EXTERNAL_IDS` now enumerates the
-Telegram routing names, so `messaging/service.ts:114`/`:210`/`:254` and `notify/service.ts:44` are C.
-`threadId` is excluded from that set (a superagent thread **is** a Podium entity) and so is
-`providerId` — `(providerId, path)` at `discovery/scanner.ts:335` is the native conversation
-identity, so demoting it would drop a real key. **A name is only safe to exclude when it is external
-in every key it appears in.**
 
 **Verified in both directions**, since widening admits junk as easily as narrowing deletes truth: all
 **9** reviewer-named sites are now in the ledger, and all **17** canonical sites are still owner B.
@@ -453,7 +443,6 @@ Remaining detected sites, by disposition:
 | `packages/client-core/src/viewmodels/tray.ts:38` | `` `${sessionId}@${createdAt}` `` |
 | `packages/client-core/src/viewmodels/derive.ts:175` | `` `__no_remote__:${r.machineId ?? ''}:${r.path}` `` — a sentinel prefix *and* a composite key |
 | `apps/web/src/features/machines/quota.ts:113`, `:114` | `` `${agent.agent}::${email}` `` / `` `${agent.agent}::machine:${machine.machineId}` `` |
-| `apps/web/src/features/superagent/TrayCard.tsx:33` | `` `${item.kind}:${item.issue.id}` `` |
 | `apps/server/src/steward.ts:582`, `:593`, `:678`, `:818`, `:996` | steward dedup keys over `parentId`/`seq`/`subject` |
 
 **C — composite keys over things that are not entity ids** (no brand applies; listed so POD-361
@@ -544,15 +533,6 @@ per §3.2 of the readiness doc there is no user identity anywhere in the model, 
 where that assumption is written down as a value. **Owner: POD-1075.** Not branded, not extended —
 replaced by a real principal `(user, device, capability)`.
 
-**D4 — hand-restated field definitions and capability tables**, already ratcheted:
-`capability-tables` (owner POD-325, baseline 4 → now **5**) —
-`packages/protocol/src/messages/terminal.ts:58` `AGENT_CAPABILITIES`,
-`packages/agent-bridge/src/harness/registry.ts:16`,
-`packages/runtime/src/settings.ts:34` `HARNESS_MCP_SUPPORT`,
-`apps/server/src/modules/superagent/service.ts:70` `RESUME_KIND`,
-`apps/server/src/modules/superagent/harness-error.ts:36` `PROVIDER_LABEL`. These fold into the
-harness manifests; **`RESUME_KIND` is the one that matters to this inventory** because it is a
-second, hand-maintained statement of the resume-ref vocabulary that `resumeKey` keys on.
 
 **D5 — `reexport-shims`** (owner POD-333, baseline 19 → now **24**), including
 `apps/server/src/local-machine.ts` — a pure re-export of the D1/D2 definitions. It disappears with
@@ -636,10 +616,8 @@ complete set is now derived from the construction sites:
 | `'user'` | `router.ts:388` (sessions.create), `:407` (resume); `modules/messages/spawn.ts:44`; `modules/issues/registry.ts:282` (scope `all`); client-side `viewmodels/optimistic-spawn.ts:68` | A **role class**, not a person — the §3.2 case |
 | `'agent'` | `modules/messages/spawn.ts:42`; `modules/issues/registry.ts:286`; `modules/messages/service.ts:2065` | A role class too, and the *fallback* when no session or issue is known |
 | `'system'` | `modules/messages/spawn.ts:45` (bare `m.fromKind`); `mail-pending.ts:35`; `messages/service.ts:1862` | Per readiness §3.1.6 **S5** a `system` principal is NOT delegated and must never gain a human |
-| `'superagent'` (bare) | same `m.fromKind` passthrough | **Distinct from the tagged form below** — the bare arm carries no thread |
 | `session:<sessionId>` | `spawn.ts:40`; `registry.ts:280` | **The only machine-PARSED arm** (`sessionSpawnerParentId`, `steward.ts:226-228`, which returns undefined for every other arm) |
 | `issue:<issueId>` | `spawn.ts:41`; `registry.ts:284`; `modules/issues/service/workflow.ts:166`, `:788` | |
-| `superagent:<threadId>` | `modules/superagent/service.ts:462`, `:704` | Per §3.1.6 **S1/S2** the superagent is per-user, so this arm's *thread* gains an owner |
 | **`automation:<automationId>`** | **`modules/automations/service.ts:587`** | Per §3.1.6 **S6** scheduled automations are delegated — they run as their creator — so this is the arm that most needs the on-behalf-of value |
 
 #### The documented set and the produced set are DIFFERENT SETS, in both directions
@@ -652,13 +630,11 @@ Neither set alone is the truth.
 | | Documented at `runtime-state.ts:437-439` | Produced in the tree |
 |---|---|---|
 | `'user'` | ✅ | ✅ |
-| `superagent:<threadId>` | ✅ | ✅ |
 | `issue:<issueId>` | ✅ | ✅ |
 | `session:<sessionId>` | ✅ | ✅ |
 | **`'steward'`** | ✅ | ❌ **written by NOBODY** |
 | **`'agent'`** | ❌ | ✅ `spawn.ts:42`, `registry.ts:286` |
 | **`'system'`** | ❌ | ✅ `spawn.ts:45` (bare `m.fromKind`) |
-| **`'superagent'`** (bare) | ❌ | ✅ same passthrough |
 | **`automation:<automationId>`** | ❌ | ✅ `automations/service.ts:587` |
 
 **Four arms are produced and documented nowhere; one is documented and produced nowhere.**
@@ -748,7 +724,6 @@ arriving beside them — so the sites are recorded now.
 | `Capability` (`issue-authz.ts:37`) | `{ role, scope, actorSessionId? }` | `+ onBehalfOf: UserId`. `actorSessionId` is the **existing seam** for the actor half; the on-behalf-of half is new. |
 | `IssueScope` (`issue-authz.ts:31`) | `{all} \| {none} \| {subtree, rootId}` | extended with owner/grant scopes — *extend the closed set*, per §3.2, do not invent a parallel check. |
 | `notifications.telegramChatId` (`settings.ts:278`) | one `z.string().default('')` per instance | per-user (readiness §3.1.6 **S4**). Note the three composite-key sites in §3.3 join `botToken` with `chatId` — a **secret** with routing config. When `chatId` becomes per-user those keys need re-deriving, and they are cache keys today. |
-| `superagent_threads` / `_messages` / `_queued_inputs` / `_pending_turns` | no owner (§3.1.6 **S2**, verified in `schema.ts:161-188`, `:531-551`) | owner `UserId`, private by default |
 
 **Key-shape note for POD-361.** Readiness §3.3 re-keys per-user state to **`(userId, entityId)`**.
 That is a two-part composite key over two *branded* types, and it is the first such key in the

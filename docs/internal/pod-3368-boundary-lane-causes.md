@@ -68,7 +68,6 @@ against baseline `7b0d7924c`.
 |---|---|---|---|---|---|
 | 1 | Attaching a daemon hides its persisted inventory until the live socket reports one | `e0ffb0df0` POD-2631, 2026-08-25 | yes | 26 | test |
 | 2 | `requestedDriverId` column absent from the `row()` fixture | `574e26660` POD-3102, 2026-08-30 | yes | 9 | test — **fixed here** |
-| 3 | The superagent default seeder writes a PERSONAL settings row; the tests write the INSTANCE tier | `0f3b49482` POD-1313, 2026-08-18 | yes | 14 | test |
 | 4 | `attachDaemon`/`detachDaemon` take a transport object, not a bare send function | `1f988ab94` POD-2956, 2026-08-27 | yes | 1 | test |
 | 5 | `attachDaemon` gained a third `caps` argument | `0e407e808` POD-3239, 2026-09-02 | yes | 2 | test |
 | 6 | Legacy decode yields a `Buffer`; the assertion compares constructors — **never green since written** | `c607ca868` 2026-08-27 | yes | 1 | test — **fixed here** |
@@ -115,8 +114,6 @@ fixture took that file from **5 failed to 5 passed**.
 **Verdict: the tests are wrong.** No user impact — a real daemon answers the `inventoryRequest` the
 server sends, and `awaitInventory` waits for it. This is a fixture that stopped modelling a daemon.
 
-Accounted for: `browser-open` ×5, `relay.machines` ×13, `relay.model-effort` ×3,
-`superagent-concierge` ×2, `router.machines` ×1, `superagent` ×1, `relay.test` ×1.
 
 ## Cause 2 — `requestedDriverId` missing from the store fixture (9 tests) — FIXED
 
@@ -130,14 +127,6 @@ in this commit — `store.test.ts` goes from **9 failed to 60 passed**.
 
 ## Cause 3 — the seeder writes a personal row, the tests write the instance tier (14 tests)
 
-POD-1313 made a fresh install pick a harness the machine actually has, seeding `roles.superagent`
-from `SUPERAGENT_HARNESS_PRIORITY` (`['codex', 'grok', 'claude-code']`) on the first inventory
-report. `superagent-headless.test.ts` reports every builtin harness installed, so the seeder plants
-codex. The resolved settings read:
-
-```
-roles.superagent = {"accountId":"native:codex","model":"gpt-5.6-luna","effort":"max","harness":"codex"}
-```
 
 and every assertion expecting `claude-code` / `high` fails.
 

@@ -108,22 +108,6 @@ the shared resolver. Adding a truer test beside it would have left the false cla
 
 ## Verification lanes
 
-```
-apps/server in-package tsgo --noEmit        clean
-  instrument probed: a planted @ts-expect-error in handoff/coordinator.ts reported TS2578,
-  so the program does cover the new files
-packages/commands in-package tsgo           clean
-modules/sessions + packages/commands +
-  POD-381's command-facet-rules            434 passed (36 files)
-oracle-handoff.test.ts                      22 passed
-router.test.ts                              52 passed, 1 skipped
-relay.machines + superagent-headless +
-  sessions.ledger + sessions.refs +
-  characterization                          102 passed
-bun scripts/check-boundaries.ts             exit 0 (harness-branching service.ts ratcheted 9 → 7)
-bun scripts/rearch-audit.ts                 OK — 25 items, 219 sites (baseline exact)
-bun scripts/check-no-nul-bytes.ts           ok
-```
 
 `tests/e2e` is covered by **no** typecheck program (root `tsconfig.json` has `files: []`, `tests/e2e`
 has no tsconfig) — confirmed by a probe that stayed silent. The one edit there was checked through a

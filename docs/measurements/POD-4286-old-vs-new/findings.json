@@ -1,5 +1,5 @@
 {
-  "summary": "Worth it for frequent session work on web at operator scale, with substantial regressions elsewhere. At 1x, session switching falls 0.81\u21920.40 s and mark-read 0.88\u21920.14 s. At 4x, session switching falls 6.08\u21920.63 s, mark-read 9.77\u21920.24 s, and busy live-update CPU 95%\u219224% of one renderer core. Cold startup rises 7.65\u219211.88 s and retained-data reload 4.43\u21928.44 s. Project expansion, palette opening and Tasks board/search are slower at both scales; some actions show no clear median gain. CURRENT phone is measured at both scales, but OLD fails to start through Work with the shared corpus, so no relative phone win is claimed. The original full matrix remains incomplete under the coordinator\u2019s reduced finish scope.",
+  "summary": "Worth it for frequent session work on web at operator scale, with substantial regressions elsewhere. At 1x, session switching falls 0.81→0.40 s and mark-read 0.88→0.14 s. At 4x, session switching falls 6.08→0.63 s, mark-read 9.77→0.24 s, and busy live-update CPU 95%→24% of one renderer core. Cold startup rises 7.65→11.88 s and retained-data reload 4.43→8.44 s. Project expansion, palette opening and Tasks board/search are slower at both scales; some actions show no clear median gain. CURRENT phone is measured at both scales, but OLD fails to start through Work with the shared corpus, so no relative phone win is claimed. The original full matrix remains incomplete under the coordinator’s reduced finish scope.",
   "currentArm": {
     "sha": "96f705cd4ee836646d1d4539f411c307b5d6eab5",
     "status": "Measured capture scope complete, raw archives attached, bounded evidence audit passed. Original full matrix remains incomplete.",
@@ -314,11 +314,6 @@
       "Remaining pre-deletion baseline phone/background repeats"
     ],
     "comparisonLimit": "CURRENT phone repeats after r30 have no interleaved OLD attempt, following the coordinator scope reduction. OLD phone failures remain evidence of the corpus/Work startup boundary, not relative latency wins."
-  },
-  "heapRetry": {
-    "excludedRun": "memory-new-current-web-4x-r30",
-    "completedRun": "memory-new-current-web-4x-r31",
-    "reason": "The workload toggled the default-open Superagent pane closed. Retry checks aria-pressed before opening, matching the measured composer case. No product code change."
   },
   "backgroundRunExclusions": [
     {

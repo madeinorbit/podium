@@ -32,7 +32,4 @@ apps/server/src/router.machines.test.ts
 apps/server/src/server.role.test.ts
 apps/server/src/session-projection.audit.test.ts
 apps/server/src/steward.test.ts
-apps/server/src/superagent-concierge.test.ts
-apps/server/src/superagent-headless.test.ts
-apps/server/src/superagent.test.ts
 apps/server/src/wsServer.daemon.test.ts

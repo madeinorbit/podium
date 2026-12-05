@@ -102,17 +102,6 @@ screens through `PoolScreen` registrations (`apps/web/src/app/pool-screens.ts:15
 
 Good:
 
-- **No pool adapter subscribes to a whole publish any more.** `runtime.subscribe(` in `client-graph` non-test
-  code: 0 (the last review counted 13). Adapters read keyed inputs (`engine/keyed-inputs.ts`: `onLocals`,
-  `onList`, `onDraft`) in 12 files. This is the spec's step 7–9 done.
-- **The cold rule has one owner.** `relations.ts` is 265 lines of atoms that answer through
-  `index: () => RelationQueries` (`relations.ts:62, 95`); `residency.ts` holds no `coldForward`/`coldBuckets`
-  (grep: none), only a `summaryMemo` (`residency.ts:154, 316-332`) and asks `ColdQueries` (`:101, 133`); rule
-  rows and the relation index live once in `shared/cold-index.ts:1-72, 199`. The last review's finding 14
-  (mirrored three times) is resolved.
-- Screens do not write replica rows. `pool.apply` in apps is test support and replay only
-  (`apps/web/src/test-support/pool-fixture.ts:150`, `features/superagent/operator-replay.ts:70`). The one
-  product `replica.applySnapshot` is a demo seed (`apps/mobile/src/client/MobileClientProvider.tsx:365-366`).
 
 Not good:
 
@@ -184,12 +173,6 @@ other. No shared predicate is exported.
 partly applied pool with nothing to say so. On a pool that is the whole app's state, this is a silent stale
 screen.
 
-**Hand-maintained mirrors that could drift:** the sorted seat mirror in a closure, kept in step with the
-relation index by hand and flagged "closures stay a review item" (`pool.ts:301-302, 390-409`); three
-independent inverse-bucket maintainers outside the generic relation index (`automation-source.ts:65-72`,
-`header-entities.ts:35-41`, `superagent.ts:147-148`) plus a third copy of session→issue ownership in the row
-source (`shared/row-source.ts:480-500`); residency's six bookkeeping maps settled by a multi-phase loop
-(`residency.ts:560-600`). Each is correct as far as reading shows; each is a bug waiting for the next edit.
 
 **Why B− and not lower.** The design decisions the epic made are the right ones for Podium's shape (all data
 local, incremental changes, one queue), they are written down, and the code follows them. The marks come off
@@ -235,7 +218,6 @@ issues. Click-to-paint medians, ms.
 | board search | 58 → 120 | 158 → 293 | slower (about 2x) |
 | issue-picker search | 24 → 30 | 45 → 81 | slower |
 | sidebar collapse / expand | 88 → 101 / 171 → 192 | 309 → 402 / 759 → 1,005 | slower (+12–32 %) |
-| superagent composer typing | 13.6 → 14.4 | 27.2 → 30.2 | equal at 1x, worse tail at 4x |
 | dock open / close, header menu, flight-deck fold | within noise | mixed | equal |
 
 Main-thread CPU per action follows the same split (same report, "Main-thread work per action"): cold start
@@ -257,39 +239,6 @@ renderer-thread CPU is recorded separately and confirms the direction of every h
 
 ### 2.2 The regressions the brief names, with their causes
 
-- **Cold and warm start (+58 % / +86 % at 1x, +61 % / +111 % at 4x).** The pool builds every resident
-  model's bookkeeping at attach: the memory breakdown (`docs/measurements/POD-pool-memory-breakdown.md`, T2)
-  shows per-row MobX objects for 4,746 resident rows at 1x whether or not a screen shows them, and the mobile
-  attach builds every source eagerly in series (13 `await`s in `apps/mobile/src/client/mobile-pool.ts:60-140`).
-  POD-5403 removed one duplicate delivery of 5,200 session read states (74 ms web / 181 ms phone), which shows
-  the shape of the remaining cost: whole-corpus passes at boot. **No lane owns startup today.**
-- **Issue page open (+115 % at 1x, +299 % at 4x).** POD-5509's live reference-host report (artifact 3) shows
-  1,117,936 session row reads across eight page opens before its fix and 0 after, and the board-card
-  issue-page-open median falling 796 → 553 ms on live data. POD-5497 traced the page rebuilding "the global
-  worktree path array" and re-reading an unchanged roster on every read-cursor paint (epic mail, 2026-10-04
-  13:41). The POD-5501 numbers predate both fixes; the page is still about 2x the old one on live data after
-  them.
-- **Sidebar group expand (+123 % / +152 %).** POD-5514 measured 208 ms against OLD's 101 at 1x
-  (mail 2026-10-04 16:03) and attributes it to remounted group row observers and visited-group DOM retention;
-  after the indexed-activity and lazy-menu landings it is 186 ms, still slower than OLD.
-- **Typing.** The superagent composer equals OLD at 1x and has a worse tail at 4x (p95 35.1 → 55.1 ms). The
-  session Chat composer was measured on live data by POD-5506 (`docs/measurements/POD-5506-chat-composer.md`):
-  three keystroke amplifiers, two of them in the pool path (the deferred pool draft mirror forcing a
-  controlled-value restore, 120 value rewrites per 60 keys; the conversation projection re-publishing on
-  every edit); p95 complete-frame 68 → 32 ms after ablation; the 16 ms target is not established. Typing was
-  never a win of this epic and the pool added one amplifier to it.
-- **Sidebar issue switch on live data (POD-5509).** Target: p95 under 100 ms. Live baseline on `1aa0ec71f6`
-  (artifact 1): first-visit content paint **median 654 ms, p95 10,791 ms**; revisit median 430 ms, p95
-  2,419 ms; input delay alone median 31 ms, p95 546 ms. Pool and derived reads are 28 % of sampled time, and
-  the single largest leaf is `ReaderQueries.activity`'s `roots.some` callback at 8.1 %
-  (`packages/client-graph/src/reader-queries.ts:355`), a scan of every resident session per repository
-  activity question. After two fixes (indexed resident activity and lazy closed menus; reference host on
-  demand) the paired live numbers are first visit 807 → 386 ms median and revisit 520 → 407 ms (artifact 3),
-  with the cold maximum regressing 2,576 → 4,037 ms. **The target is unmet by 4x on the median and 40x on the
-  tail.** The remaining slowest click spends 27 % in pool and reader work, 24 % in style, layout and paint,
-  and 18 % in React render. Two of the three causes fixed so far were the same shape: an always-mounted
-  component holding a whole-list reader for an event-time lookup — the last review's finding 7, which had
-  "no owner" on 2026-10-03.
 
 ### 2.3 Memory
 
@@ -389,7 +338,6 @@ at 300+ sites (`runInAction` 111, `observable.` 59, `computed(` 51, `untracked(`
 | Connected-path speed (session/issue/mission switch, mark read, rename, drag) | **Better**, 2–10x |
 | Live-update and idle CPU | **Better**, about half |
 | Startup, issue page, group expand, palette, board, search | **Worse**, 1.5–4x; issue page and group expand owned by POD-5509/5514, **startup unowned** |
-| Typing | **Equal** on the superagent composer; the chat composer gained one pool amplifier, now being removed |
 | Retained memory | **Worse**, about 2x; the ≤ 10 % budget is unmet and unscheduled |
 | Correctness risk | **Mixed**: simpler optimism rule; swallowed feed errors; untracked invariants unchecked |
 | Code size | **Worse**: +37,500 product lines |
@@ -471,12 +419,6 @@ version box, which is a hand-rolled `observable.box(ids)`).
 
 ### 3.4 Reactions with side effects outside MobX
 
-Network from a reaction and two `setInterval`s in `header-source.ts:85, 151, 175-188` (cleared on dispose,
-`:189-196`). 23 `queueMicrotask` sites defer `runInAction` publishes (`automation-source.ts:111`,
-`session-exit-source.ts:47`, `source-registry.ts:110`, `superagent.ts:209`, `chat-context-source.ts:138`,
-`settings-source.ts:90`, `mobile-settings.ts:90`); `setTimeout` in `residency.ts:122`,
-`write/transactions.ts:133`, `write/spawns.ts:150`. `console.` and `fetch(`: 0 in the pool. Acceptable, apart
-from the network polling's layer.
 
 ### 3.5 Observer boundaries and dereferencing in render — **mostly right, one unguarded idiom**
 

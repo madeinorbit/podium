@@ -200,14 +200,6 @@ it('setNeedsHuman/clearNeedsHuman toggle the flag + question', () => {
 
 `apps/server/src/router.issues.test.ts` (scope: a worker scoped to A may flag A; flagging B needs override) — reuse the existing scope-test setup:
 
-```typescript
-it('setNeedsHuman is scope-gated like other writes', async () => {
-  const worker = { role: 'worker' as const, scope: { kind: 'subtree' as const, rootId: A.id } }
-  const c = appRouter.createCaller({ registry, repos, superagent, capability: worker })
-  await expect(c.issues.setNeedsHuman({ id: A.id, question: 'q' })).resolves.toBeTruthy()
-  await expect(c.issues.setNeedsHuman({ id: B.id, question: 'q' })).rejects.toThrow(/outside your subtree/)
-})
-```
 
 `apps/server/src/issue-commands.test.ts`: assert the `needs-human` command calls `issues.setNeedsHuman.mutate({id, question})` and `clear-needs-human` calls `clearNeedsHuman.mutate({id})` (mirror the file's fake-client pattern).
 

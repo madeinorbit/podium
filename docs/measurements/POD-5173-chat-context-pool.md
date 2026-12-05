@@ -24,11 +24,9 @@ The baseline is [POD-5082's legacy-reader inventory](POD-5082-legacy-reader-inve
 
 ## Read and load contract
 
-[The chat schema](../../packages/client-graph/src/chat-context-schema.ts) declares seven source entities, cold issue/session summaries and context relations before reading. Notice and Superagent source declarations compose before ingest. Every row value is read through `pool.row`; relation membership uses the existing pool relations. No peek caller or synchronous cold-row lookup is added.
 
 [ChatContextSource](../../packages/client-graph/src/chat-context-source.ts) borrows device drafts/window state and the canonical outbox. Requested draft and held-send rows return LOADING before a microtask load batch. One pending/dead-letter snapshot serves each dirty batch. Ordered ID catalogs preserve replica insertion order for records, mention ties and reference-session selection. They retain IDs only: collection order is collected at initial demand or scope replacement, then amended by addressed updates. Payload indexes remain resident-only; cold values use explicitly declared summary fields.
 
-[The session-exit source](../../packages/client-graph/src/session-exit-source.ts) owns the fixed `SESSION_EXIT_SOURCE_KEY`. Chat registers it unconditionally through `PoolSources.ensure`, so other screens can share one source later. It borrows the existing replica's canonical exit evidence in a microtask batch, refreshes demanded addresses on session updates or rescope, and releases its subscription on disposal. Unknown, removed and evicted remain distinct. The OFF hook is unchanged. Notice and Superagent registration also use their source-owned keys through `ensure`.
 
 [The web hooks](../../apps/web/src/features/chat/use-chat-context.ts) choose their branch from the startup latch, never pool availability. During attachment they expose loading-safe values without legacy derivations. Conversation ports keep listener ownership stable per session. Initial restoration can recreate the controller once; later cold record demand preserves its active draft, optimistic turns and interruption state. Writes still use the original action owner. Parked session resume twins follow the canonical deduplication policy; active identities and headless rows remain separate.
 

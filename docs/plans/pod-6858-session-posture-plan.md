@@ -542,45 +542,6 @@ the Grok and Cursor headless builders.
 
 After Tasks 4 to 7.
 
-**Files:**
-- Create: `apps/server/src/modules/sessions/session-posture.ts` and its test
-- Modify: `packages/protocol/src/messages/runtime.ts:680-695`, `packages/protocol/src/messages/headless.ts:96-101`,
-  `packages/protocol/src/messages/harness.ts:42`, the golden fixtures beside them,
-  `apps/server/src/modules/sessions/runtime-gateway.ts`, `apps/server/src/modules/machines/rpc.ts`,
-  `apps/server/src/modules/superagent/{headless,service,tools}.ts`, `apps/server/src/store/types.ts`,
-  `apps/daemon/src/runtime/handlers.ts`, `packages/harness/src/driver/session-spec.ts`,
-  `packages/harness/src/manifest.ts` (`HeadlessExecOptions.permissionMode`, `HarnessExecOptions.allowedTools`)
-
-**Interfaces:**
-- Produces: `posture: SessionPostureSchema.optional()` appended at the END of the
-  session-establish frame, the headless turn frame and the buffered exec frame.
-  The value rides frames that are sent anyway; this task adds no message.
-- Produces: `export function sessionPostureFor(input: { nativeMode?: string }): SessionPosture`
-  in the server: the person's picked native mode as `{ mode: { native } }`,
-  otherwise `DEFAULT_SESSION_POSTURE`. Every server call site that today sets
-  `permissionMode`, `allowedTools` or `structuredPermissions` calls it instead.
-- Per turn: `TurnInput.permissionMode` and `TurnInput.allowedTools` become
-  `TurnInput.posture`. A turn's posture wins over the session's, as those two do today.
-- Mixed versions: the server keeps sending the old fields beside `posture`, each
-  under `// LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them`.
-  The daemon uses `posture` when present and the Task 2 derivation when absent.
-- Removes: `permissionMode`, `allowedTools` and `structuredPermissions` from
-  `SessionSpec`, `TurnInput`, `HeadlessExecOptions` and `HarnessExecOptions`;
-  `harnessAllowedTools` and `HARNESS_BUILTIN_ALLOWED` from `superagent/tools.ts`.
-
-- [ ] **Step 1: Write the failing tests.**
-  - Protocol: a frame with `posture` round-trips; a frame without it parses; an
-    unknown `mode` value is rejected.
-  - Daemon `handlers` test: a frame with `posture: { mode: 'supervised' }` yields
-    a spec with that posture; a frame with only `permissionMode: 'plan'` yields
-    `{ mode: { native: 'plan' } }`; a frame with neither yields the default.
-  - Server: the superagent turn sends `posture` equal to `DEFAULT_SESSION_POSTURE`
-    and still sends `permissionMode: 'auto'` under the legacy line.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Regenerate the protocol golden fixtures with the
-  repository's generator and format them.
-- [ ] **Step 4:** Run the protocol tests, the daemon `handlers` tests,
-  `bun run test:integration`. Expected: PASS. Commit.
 
 ---
 

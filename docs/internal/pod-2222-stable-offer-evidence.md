@@ -101,13 +101,3 @@ place the panel needs. The offer exists.
 
 ## Gates
 
-- **Ten tests**, six on `advertisedTarget` and four on the fleet read model, all
-  **proven able to fire**: reverting each half to its dev-scoped form reds seven
-  and then the fleet case, and restoring returns 118/118 green.
-- **Scoped typecheck** `@podium/server`: 11/11, the server task a cache miss.
-- **`test:related`** over the three changed source files, A/B'd against the fork
-  point `c42a0d1ae` in a detached in-place checkout: **failure sets
-  byte-identical**, 6 files / 7 tests failing on both sides, none of them naming
-  a file this change touches (issues, superagent, oracle-tags, shipping). The
-  branch run carries the 9 extra passing tests this change adds.
-- No build outputs were produced; the disposable state roots were removed.

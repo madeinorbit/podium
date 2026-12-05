@@ -19,26 +19,6 @@ on the singleton — this moved 24 leaves, not the blob.
 
 ### Decisions made without a human (recorded here and on the issue)
 
-1. **The blob's personal members are REMOVED, not left as a shared fallback.**
-   Leaving them would keep one person's values readable by everyone at rest,
-   which is the exit-audit item itself. After the clear, the fallback for an
-   unset preference is the model's default — the brief's "instance blob's value
-   as the fallback" with nothing personal left in it.
-2. **Values are carried with `->`, not `->>`.** `->>` coerces to SQL scalars:
-   three booleans would become integers and `sidebar.repoOrder` would stop
-   round-tripping through `JSON.parse`. No count, schema or NOT NULL check can
-   see that.
-3. **Server-side consumers of personal leaves now name a user.** Notify,
-   messaging, issues, sessions (`roles.*`, `autoContinue`) and superagent
-   (`roles.superagent`) read `getSettingsFor(FIRST_ADMIN_USER_ID)` — spelled out,
-   never defaulted, the shape `IssueService.broadcastViewer` uses. POD-315
-   replaces the argument; nothing has to be re-found.
-4. **`settings.changed` carries the writer's RESOLVED view.** Its subscribers
-   react to `notifications.*` and `autoContinue.enabled`, which are personal now;
-   the instance pair would make those changes invisible to them.
-5. **`notifications.telegramChatId` is written for `setup.mint.userId`**, not for
-   whoever polls — the same identity POD-1080's inbound binding uses. That
-   ceremony was not touched or duplicated.
 
 ## Proving the instruments can say NO
 
@@ -49,7 +29,6 @@ grepped back out of `drizzle-manifest.generated.ts`, and reverted with
 | Mutant | Result |
 |---|---|
 | (a) delete the `INSERT..SELECT`, keep the DDL | **KILLED** — 10 of 12 cases red (a correctly-shaped empty table is not a pass) |
-| (b) swap `roles.superagent.model` ↔ `roles.background.model` inside the copy | **KILLED** — 2 red, on the pairwise by-key-and-value comparison; grep-back confirmed the mutant reached the runner |
 | (c) drop `WHERE user_id = ?` from the bulk read | **KILLED** — 3 cross-user cases red |
 | (d) drop `WHERE user_id = ?` from the single-key read | **SURVIVED at first.** Real coverage gap: every other case resolved through the bulk read. Test added (`the SINGLE-KEY read is scoped too`), mutant re-applied, now **KILLED** |
 
@@ -60,10 +39,6 @@ distinguishable from "replaced the row".
 
 ## Verification
 
-- `bun run typecheck` — clean (needed `bun install` in the worktree first; without it tsgo resolves `@podium/*` from the MAIN checkout and reports another branch's errors).
-- Targeted lane: `apps/server/src/{store,migrations,modules/settings,modules/notify,modules/messaging,modules/sessions,modules/issues,modules/superagent}`, `relay.test.ts`, `packages/model`, `packages/commands/src/settings`, runtime settings — all green (~1500 tests).
-- Gates: `audit:settings` (+ `--probe`), `audit:rearch`, `audit:client-secrets`, `audit:telegram-binding`, `audit:machine-grants`, `lint:boundaries` (0 new), `check-no-nul-bytes`.
-- **Runtime, against a real running server** (not a unit fake): booted `startServer` on a scratch state dir and drove `settings.get`, `settings.set`, `settings.updatePersonal`, `settings.updateInstance` over HTTP. The resulting database:
 
 ```
 user:sole autoContinue.enabled       = true

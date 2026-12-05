@@ -90,7 +90,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdForOrder` | 540 | — |
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `issueIdsForOrders` | 547 | — |
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `isolateTrainFailure` | 1332 | — |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `archiveSuperagentThread` | 208 | — |
 | `apps/server/src/store/transcript-costs.ts` | TranscriptCostsRepository | `costedSessionIds` | 191 | — |
 <!-- /census:never-executed -->
 
@@ -113,7 +112,6 @@ So for a conversion brief there are two different lists, and they mean different
 | `ShippingRepository.issueIdForOrder` | `apps/server/src/feed-visibility.ts` |
 | `ShippingRepository.issueIdsForOrders` | `apps/server/src/feed-visibility.ts` |
 | `ShippingRepository.isolateTrainFailure` | `apps/server/src/modules/shipping/service.ts` |
-| `SuperagentRepository.archiveSuperagentThread` | `apps/server/src/modules/superagent/service.ts` |
 | `TranscriptCostsRepository.costedSessionIds` | **none** — the declaration is the only occurrence in the tree |
 <!-- /census:no-caller -->
 
@@ -134,7 +132,6 @@ Converting a member with no caller and no test would be work spent on nothing. T
 | `apps/server/src/store/workflows.ts` | 26 | 0 | 15 |
 | `packages/sync/src/adapters/sqlite/sync-repository.ts` | 21 | 0 | 1 |
 | `apps/server/src/store/repos.ts` | 17 | 0 | 6 |
-| `apps/server/src/store/superagent.ts` | 17 | 1 | 3 |
 | `apps/server/src/store/notification-facts.ts` | 14 | 0 | 9 |
 | `apps/server/src/store/automations.ts` | 13 | 0 | 7 |
 | `apps/server/src/store/machines.ts` | 13 | 0 | 0 |
@@ -613,23 +610,6 @@ Every method in these files is reached only through a caller. There is no test t
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `completeCoveredOrder` | 2405 | yes | server:boundary | `apps/server/src/store-issues.test.ts` |
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `completeVerifiedTrain` | 2548 | yes | server:services | — |
 | `apps/server/src/store/shipping.ts` | ShippingRepository | `completeVerifiedOrder` | 2578 | yes | server:services, server:boundary | `apps/server/src/store-issues.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `seedGlobalThread` | 34 | yes | `apps/server/src/migrations/change-provenance-upgrade.test.ts`, `apps/server/src/migrations/convergence.test.ts`, `apps/server/src/migrations/integrity.test.ts` +11 more — also server:services, server:boundary, server:normalized-wire | `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `loadSuperagentMessages` | 44 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:boundary | `apps/server/src/store.test.ts`, `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `appendSuperagentMessage` | 66 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:boundary | `apps/server/src/search.test.ts`, `apps/server/src/store.test.ts` +2 |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `clearSuperagentMessages` | 95 | yes | server:boundary | `apps/server/src/store.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `listSuperagentThreads` | 99 | yes | server:boundary | `apps/server/src/store.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `getSuperagentThread` | 108 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:boundary | `apps/server/src/store.test.ts`, `apps/server/src/superagent-headless.test.ts` +1 |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `upsertSuperagentThread` | 119 | yes | server:boundary | `apps/server/src/router.test.ts`, `apps/server/src/search.test.ts` +2 |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `setThreadWatermark` | 148 | yes | server:boundary | `apps/server/src/router.test.ts`, `apps/server/src/store.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `updateSuperagentThreadBinding` | 157 | yes | server:boundary | `apps/server/src/superagent.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `archiveSuperagentThread` | 208 | **no** | — | — |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `putQueuedInput` | 212 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:boundary | `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `listQueuedInputs` | 236 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store/json-column-corruption-oracle.test.ts`, `apps/server/src/superagent-headless.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `deleteQueuedInput` | 267 | yes | server:boundary | — |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `putPendingTurn` | 271 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:boundary | `apps/server/src/store/json-column-corruption-oracle.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `promoteQueuedInput` | 291 | yes | server:boundary | — |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `listPendingTurns` | 302 | yes | `apps/server/src/store/json-column-corruption-oracle.test.ts` — also server:services, server:boundary | `apps/server/src/store/json-column-corruption-oracle.test.ts`, `apps/server/src/superagent-headless.test.ts` |
-| `apps/server/src/store/superagent.ts` | SuperagentRepository | `deletePendingTurn` | 326 | yes | server:boundary | — |
 | `apps/server/src/store/table-writes.ts` | TableWrites | `subscribe` | 34 | yes | `apps/server/src/migrations/change-provenance-upgrade.test.ts`, `apps/server/src/migrations/convergence.test.ts`, `apps/server/src/migrations/integrity.test.ts` +12 more — also server:services, server:boundary, server:normalized-wire | — |
 | `apps/server/src/store/table-writes.ts` | TableWrites | `wrote` | 41 | yes | `apps/server/src/store/repos-read-cost.test.ts` | `apps/server/src/store/repos-read-cost.test.ts` |
 | `apps/server/src/store/telegram-bindings.ts` | TelegramBindingsRepository | `list` | 93 | yes | `apps/server/src/store/telegram-bindings.test.ts` — also server:boundary | `apps/server/src/relay.test.ts`, `apps/server/src/store/telegram-bindings.test.ts` |

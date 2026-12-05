@@ -358,7 +358,6 @@ The audit baseline is local main. I inspected issue metadata and branch diffs fo
 | Issue | State / relevant overlap |
 |---|---|
 | POD-781 Optimistic sidebar mutations | Done and present on the reviewed parent tip. POD-851 must work from its final SidebarUnified/overlay shape; it does not solve Kanban pointer-rate renders. |
-| POD-782 Superagent chat parity and reliability | Done and present on the reviewed parent tip, including ChatView, use-chat-surface, transcript rendering, SuperagentView, and client-core state. The fresh build baseline above includes it. |
 | POD-802 Retractable queued transcript messages | In review; 29 files, +547/-14, overlapping ChatView, transcript feed, send/surface hooks, and chat slice. It is another reason to land or rebase POD-845 carefully. |
 | POD-821 Calm Markdown reading mode | In progress; concerns the already-lazy FilePanel/Markdown path. Recheck the FilePanel chunk and PWA precache after landing, but it does not change the top main-thread findings. |
 | POD-827 Stale read receipt cleanup | In review; primarily outbox/recovery and no central React hot path in its current branch diff. |

@@ -71,7 +71,7 @@ Every layer already has its substrate in the repo:
   service, which already supports FIFO queueing, grant-on-release, mail to the
   next waiter, lazy expiry, and **system lock sessions** so an in-process job can
   legitimately hold a lease (`apps/server/src/modules/lock/service.ts`).
-- **L3** is `HeadlessService` (`apps/server/src/modules/superagent/headless.ts`)
+- **L3** is `HeadlessService` (`apps/server/src/modules/sessions/headless.ts`)
   — persistent, PTY-less session rows the server drives turn by turn. No spawn
   message ever reaches the daemon.
 - **L4** is `needs-human --question --options`, which already renders as answer

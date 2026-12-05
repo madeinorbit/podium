@@ -18,7 +18,6 @@ It has a server row, command surface, and a closed key vocabulary shared with PO
 
 ## Key split (with POD-403)
 
-**Replicated (this family):** dockTab, superOpen, superagent.mode, rightPanel, panelMode(+Default), sidebarLayout, sidebar.collapsed, sidebarTab, homeMode, issues.display, htmlmode, mdmode, sidebar.section.*, dock.section.*
 
 **Device-local (stay in ui-state):** view, selectedWorktree, selectedIssueId, paneA/B, split, dockShells, recentFiles, sidebar width. Theme remains the pre-auth exception.
 

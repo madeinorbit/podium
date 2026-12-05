@@ -127,14 +127,14 @@
 
 <h2><span class="sec">§1</span>The problem: the TUI is the engine, and everything else is scraped around it</h2>
 
-<p>Today a Podium agent session <em>is</em> an interactive CLI in a PTY. The chat view, agent mail, the steward, the superagent, drafts, and state classification are all layered around that terminal by reading its side channels and typing into its input box. The v1/v2 architecture docs deliberately kept this layer ("native substrate, structured intelligence") and it got us to market — but the code now documents its own ceiling:</p>
+
 
 <ul>
   <li><b>Sending a message is a heuristic.</b> <code>typeText()</code> in <code>apps/server/src/modules/sessions/inbox.ts</code> wraps the body in bracketed paste, waits 90&nbsp;ms, sends <code>\r</code>, then polls the transcript for 1.6&nbsp;s and re-sends <code>\r</code> up to twice because we cannot observe whether the TUI accepted the submit. That workaround is promoted to a manifest capability (<code>submitVerification</code>).</li>
   <li><b>Reading the input box requires a second terminal.</b> <code>apps/daemon/src/composer-sync.ts</code> runs a headless <code>@xterm/headless</code> VT emulator per flagged session just to scrape the composer, with two-identical-scrapes stability gating. Injection ("phase 4") is still unbuilt.</li>
   <li><b>The PTY-as-API is an attack surface.</b> A message body containing <code>ESC[201~</code> escapes the bracketed paste and executes as keystrokes; <code>sanitizeBody()</code> strips control characters at render time as the only defense.</li>
   <li><b>Blocking interactions are invisible or improvised.</b> A permission menu or <code>AskUserQuestion</code> is classified from hooks and screen state; answering one headlessly means typing menu keystrokes. Grok mail delivery sacrifices a denied tool call because there is no blocking Stop hook.</li>
-  <li><b>Headless is bolted on, not the default.</b> Three headless drivers exist (<code>headless-drivers.ts</code>) but only for superagent threads; a "real" session cannot be driven headless, and a headless thread cannot be attached to.</li>
+  
 </ul>
 
 <p>Meanwhile the product is moving to a world where most agents are <b>background executors</b> — non-native subagents across harnesses, fleet workers, eventually cloud sandboxes. For those, the interactive TUI is pure overhead: it exists so a human <em>could</em> look, at the cost of making every programmatic interaction a screen-scrape. The industry has landed on the opposite shape, and it works with subscriptions where the vendor allows it:</p>
@@ -153,12 +153,12 @@
 
 <h2><span class="sec">§2</span>The Agent Runtime: one contract, three driver families</h2>
 
-<p>We introduce one abstraction, the <b>Agent Runtime</b>: the machine-local service that owns agent sessions and exposes them to the rest of Podium through a single driver contract. Podium above the runtime (server modules, steward, superagent, mail, UI) speaks only this contract and never knows how a harness is driven. The contract has exactly six primitive groups:</p>
+
 
 <ol>
   <li><b>Lifecycle</b> — create, resume, adopt (rebind after restart), stop, hibernate, kill. Same survival table as today (<code>session-teardown.ts</code>).</li>
   <li><b>Turns</b> — <code>send(input)</code> with <code>inputOrigin</code> (human / controller / steward / mail / auto_continue / system) and delivery modes incl. <code>steer</code> (append to an in-flight turn where supported), <code>interrupt()</code>.</li>
-  <li><b>Interactions</b> — every blocking ask (permission, question, plan approval, elicitation) reified as a durable, addressable <b>PendingInteraction</b> that anything can answer: policy, superagent, a human in the web UI, or an attached CLI. §4.</li>
+  
   <li><b>Observation</b> — one event stream per session (state transitions, transcript items, interactions, process events) under the already-approved causal contract of <code>reattachment-design.md</code>: bootstrap snapshot + cursor-fenced live deltas, provenance-tagged. Two watch levels: coarse (durable-synced, always on) and fine (live-only token deltas while a viewer watches) — §5.</li>
   <li><b>Attach</b> — produce an interactive surface on demand, in whichever mode the driver supports. §5.</li>
   <li><b>Placement</b> — sessions are addressed as (machine, session); handoff/placement stays a server concern, unchanged.</li>
@@ -262,7 +262,7 @@ handle.interrupt(): void          // REQUESTS a fence; the fence is emitted only
                                   // never manufactured (reattachment-design invariants: fences are absorbing, state is never fabricated)
 handle.answer(interactionId, answer): void   // idempotent; typed error if expired/already answered</code></pre>
 
-<p><em>Guarantee:</em> <code>send</code> resolves to exactly one of <b>accepted</b> (turn opened; receipt carries the new <code>turnEpoch</code> and the delivery actually used), <b>queued</b> (durably, with position), <b>refused</b> (typed reason: <code>needs_user</code>, lease held, …), or — terminal family only — <b>unverified</b>: the keystrokes were delivered but acceptance could not be proven inside the verification window. Unverified is the two-generals gap made explicit instead of retried into a lie; callers decide (retry, surface, wait for the transcript echo) with the truth in hand. Terminal receipts are <b>hook-anchored where a causal hook exists</b> — Claude's <code>UserPromptSubmit</code> is the accept signal, exactly as reattachment-design anchors turn epochs to it — and fall back to transcript verification only where no hook channel exists. This single verb subsumes today's <code>typeText</code> / <code>queueText</code> / <code>sendTextWhenReady</code> / <code>interruptText</code> — chat, mail, steward, superagent, and auto-continue all become callers of it with different <code>origin</code>.</p>
+
 
 <h3>Interactions</h3>
 
@@ -324,7 +324,7 @@ handle.usage(): UsageSnapshot + usage events            // per-turn tokens/cost/
 
 <ul>
   <li><b>Refusal</b> (synchronous, expected): a typed reply to a verb — <code>send</code> refused <code>needs_user</code>, <code>configure</code> unsupported per <code>Declared</code>, <code>hibernate</code> without a resume ref. The caller handles it; nothing is "wrong."</li>
-  <li><b>Turn failure</b>: <code>TurnFailed{ reason: rate-limit | auth-expired | context-overflow | provider-error | timeout | interrupted }</code> in the causal stream — a small normalized vocabulary with the harness-specific detail preserved as diagnostic payload (generalizing today's <code>superagent/harness-error.ts</code> mapping to all consumers).</li>
+  
   <li><b>Process failure</b>: <code>process</code> events — <code>exited</code> with exit classification, <code>oomKilled</code>, <code>adopted</code>.</li>
 </ul>
 
@@ -351,7 +351,7 @@ procedures.oneShot(spec, prompt)             // ephemeral spawn → send → awa
   <tr><td>Board / fleet</td><td>state, title, health</td></tr>
   <tr><td>Steward / auto-continue</td><td>causal events, send <code>when-ready</code>/<code>queue</code></td></tr>
   <tr><td>Agent mail</td><td>send (delivery modes) + receipts</td></tr>
-  <tr><td>Superagent threads</td><td>spawn + send + events — no attach, ever</td></tr>
+  
   <tr><td>Hibernation policy</td><td>state, health, hibernate</td></tr>
   <tr><td>Handoff / placement / backup</td><td>binding + snapshot, export/import, resume</td></tr>
   <tr><td>Login / accounts</td><td>accounts/login (runtime), login interactions</td></tr>
@@ -407,7 +407,7 @@ runtime: {
   select(ctx: SelectionContext): DriverId  // pure function of { auth, platform, availability, preference }
 }</code></pre>
 
-<p>The existing <code>headless</code>/<code>exec</code> manifest axes fold into this over time: a superagent thread becomes an ordinary runtime session with no attach and a <code>dontAsk</code>-style interaction policy, deleting the parallel <code>headless-drivers.ts</code>/<code>durable-headless.ts</code> plumbing once server drivers carry those harnesses.</p>
+
 
 <h2><span class="sec">§4</span>PendingInteraction: nothing blocks invisibly, nothing gets stuck</h2>
 
@@ -427,7 +427,7 @@ runtime: {
 
 <ul>
   <li><b>Where they come from.</b> Server family: Codex server→client approval requests and opencode <code>permission.updated</code> events map 1:1. Embedded: <code>canUseTool</code> and AskUserQuestion invocations map 1:1 (the callback parks on the interaction and returns when it is answered). Terminal: synthesized from hooks (<code>PermissionRequest</code>, Stop-with-question verdicts) and the screen classifier — flagged <code>keystroke-emulated</code>, answered by the composer/menu driver.</li>
-  <li><b>Who answers.</b> In order: a per-session <b>interaction policy</b> (allow-lists, "always" rules, sandbox-aware auto-answers — the orchestration analog of <code>dontAsk</code>); then optional superagent triage; then escalation to a human as a durable, oplog-synced object that renders in the web UI, the Tray, mobile, and any attached CLI simultaneously. Answering from any surface resolves it everywhere.</li>
+  
   <li><b>Any lifecycle phase, including STARTING.</b> Resume-time prompts — "session fell out of cache, resume from summary?", trust re-prompts — are <code>kind: 'recovery'</code>, asked while the handle is still <code>starting</code>. Policy default for every role profile: <b>resume the full session</b>; summary-resume is chosen only when the harness offers no full path, and is then recorded on the session. Background executors auto-answer these and never stall on startup.</li>
   <li><b>Why sessions stop getting stuck.</b> "Stuck" today means a blocking prompt nobody saw. Under this design a blocked session is, by construction, a session with an open PendingInteraction — enumerable (<code>runtime.interactions.list</code>), alertable, escalatable after <code>expiresAt</code>, and answerable without attaching a terminal. The steward's nudge machinery narrows to genuinely idle sessions.</li>
 </ul>
@@ -553,7 +553,7 @@ runtime: {
   <tr><td><code>packages/agent-runtime</code> <b>(new)</b></td><td>The contract (<code>RuntimeDriver</code>, <code>AgentSessionHandle</code>, <code>RuntimeEvent</code>, <code>PendingInteraction</code>, <code>AttachEndpoint</code>, <code>SessionLease</code>) + drivers: <code>drivers/codex-app-server</code> (JSON-RPC client, approval mapping, steer/interrupt), <code>drivers/opencode-server</code> (OpenAPI client + SSE), <code>drivers/claude-sdk</code> (moves out of daemon headless-drivers into a worker-child host), <code>drivers/pty</code> (wraps today's spawn/composer/state stack behind the contract — mostly adapter code, minimal behavior change), <code>supervise/</code> (scopes, adoption scan, memory policy, binding journal).</td></tr>
   <tr><td><code>packages/harness</code></td><td><code>runtime</code> axis on <code>AgentManifest</code> + <code>select()</code> policy; <code>exec</code>/<code>headless</code> axes deprecated toward it. Agent-state providers unchanged (terminal driver consumes them; server drivers translate protocol events into the same normalized <code>AgentStateEvent</code> vocabulary and shared reducer).</td></tr>
   <tr><td><code>apps/daemon</code></td><td>Composes the runtime: <code>control/session.ts</code> handlers shrink to contract calls; <code>headless-drivers.ts</code>/<code>durable-headless.ts</code> retire as server drivers absorb their harnesses; hook-ingest, composer-sync, mail/prime injectors move <em>inside</em> the terminal driver's boundary; adoption scan replaces ad-hoc reattach special cases.</td></tr>
-  <tr><td><code>apps/server</code></td><td><code>modules/sessions</code>: spawn passes selection context, one side-effect gate consumes <code>RuntimeEvent</code>s (already the reattachment-design seam). <b>New <code>modules/interactions</code></b> (vertical slice: router/service/repo/events) for PendingInteraction — durable-synced through the write funnel, so mobile/web/CLI all see and answer them. <code>inbox.ts</code>'s <code>typeText</code> becomes the terminal driver's <code>send()</code>; mail/steward consume <code>send</code> receipts instead of ready-poll heuristics. Superagent threads become runtime sessions.</td></tr>
+  
   <tr><td><code>packages/protocol</code></td><td>New <code>runtime</code> message family under the versioned envelope: session commands, RuntimeEvents (durable-synced), interaction ask/answer (durable-synced), attach negotiation (command/live-only), terminal frames unchanged (bulk).</td></tr>
   <tr><td><code>packages/client-core</code> + shells</td><td>Interaction inbox view-models (list, badge, answer actions); attach-mode picker; session cards gain driver/family + oom/hibernation affordances. Chat send routes through <code>send()</code> receipts — optimistic bubbles reconcile against turn receipts instead of transcript polling.</td></tr>
   <tr><td><code>apps/cli</code></td><td><code>podium attach &lt;ref&gt; [--peek|--takeover]</code>, <code>podium interactions [answer]</code>, <code>podium runtime ps</code> (sessions with family, scope, memory, open interactions).</td></tr>
@@ -563,10 +563,10 @@ runtime: {
 
 <ol>
   <li><b>Reify interactions on the existing stack.</b> Build <code>modules/interactions</code> + policy engine fed by today's hooks/classifier (source: <code>screen-classifier</code>). No driver work yet. <em>Deleted:</em> the class of invisibly-stuck sessions; steward nudge scope shrinks. This is the highest product value per line and de-risks everything after.</li>
-  <li><b>Extract the contract; wrap today as the terminal driver.</b> <code>packages/agent-runtime</code>; daemon session control speaks the contract. Scoped honestly: this is <b>not</b> a zero-behavior-change wrap — roughly 29 call sites (the messages family, steward, superagent tools, automations, revival) move from ready-poll heuristics to receipt semantics, which changes every caller's failure path. So: caller-by-caller migration behind a flag, characterization suites re-baselined as each caller flips, and the boundary manifest amended deliberately (<code>agent-runtime</code> takes the host capability that hook-ingest/composer-sync move under). <em>Deleted:</em> direct daemon-frame coupling in the sessions module.</li>
+  
   <li><b>First server driver: opencode.</b> The pilot: simplest protocol to client (HTTP + OpenAPI + SSE), a clean reified permission API, and low-stakes rollout — and the intended background-executor host for non-Claude/non-Codex models. Its <code>permission.updated</code> events map onto the interactions aggregate from phase 1, proving the contract end to end. <em>Proved:</em> a session driven headless-first with structured interactions and zero screen-scraping.</li>
   <li><b>Process supervision.</b> Slice/scope hierarchy, MemoryHigh/Max, oom events, adoption scan, embedded driver moved to worker children. <em>Deleted:</em> shared-fate OOM; daemon-heap exposure to SDK sessions. <b>Gate:</b> phases 5–7 start only when telemetry from phases 3–4 (driver-family usage share, per-process memory overhead) justifies the fleet-scale bets — §10.3/§10.5 name these as unknowns, so they are measured, not assumed.</li>
-  <li><b>Codex server driver + superagent on the runtime.</b> The subscription-carrying driver: ChatGPT auth works headless, approvals flow as structured interactions, steer replaces mail injection. Superagent threads become runtime sessions. <em>Deleted (for Codex-on-server):</em> submit-verification, composer scrape, blocking-hook mail path — from the <b>default path</b>; the terminal fallback retains them per §3's churn stance. Deleted outright: <code>headless-drivers.ts</code>, <code>durable-headless.ts</code>, doubled superagent send paths.</li>
+  
   <li><b>Attach v2.</b> Client-terminal attach (on-machine, streamed, warm-parked) + <code>podium attach</code>; control lease unification. Handover stays deferred per §5. <em>Deleted:</em> <code>exclusiveInteractiveResume</code> as a special case.</li>
   <li><b>Cloud supervisor image</b> behind <code>PodiumPlugin</code>; placement targets cloud machines; aggressive auto-hibernation policies for background fleets. <em>Proved:</em> the acceptance test is "a non-native subagent fleet of 50 Codex executors runs for a week on one box with zero stuck sessions and zero collateral OOM kills."</li>
 </ol>
@@ -579,7 +579,7 @@ runtime: {
   <li><b>When (if ever) to enable pooled server placement.</b> Decided in §6 that v1 is dedicated-only and pooling is a declared driver capability, not a mode; the open question is whether and when memory data justifies building it — the actual per-process overhead and potential savings are unknown, so gather fleet memory telemetry once server drivers run real workloads and decide on evidence.</li>
   <li><b>Claude subscription sessions: keep spawning a visible terminal by default, or headless-terminal with attach-on-demand?</b> <b>Decided 2026-08-28:</b> Claude headless via the Agent SDK is first-class and high-priority, including managed subscription OAuth under an explicit acknowledgement. The PTY path is the permanent fallback (unavailable SDK, declined spawn, or a human who wants the wheel). Visible-by-default remains only for sessions a human opens themselves. The earlier "headless-terminal under abduco" recommendation is that fallback, not the preferred executor path. See <code>docs/architecture/claude-subscription-oauth-policy.md</code>.</li>
   <li><b>Default memory budgets.</b> Recommend: <code>MemoryHigh</code> soft at 1.5&nbsp;GB, <code>MemoryMax</code> 3&nbsp;GB per session scope, instance-slice cap at 70% of RAM, all configurable per machine; ship with telemetry before enforcing hard kills.</li>
-  <li><b>Do superagent/steward move first or last onto the runtime?</b> Recommend: after the opencode pilot proves the contract (phase 5), so the riskiest consumers migrate onto proven ground.</li>
+  
 </ol>
 
 <h2><span class="sec">§A</span>Appendix — feature inventory and primitive coverage</h2>
@@ -641,17 +641,6 @@ runtime: {
   <tr><td>Auto-continue</td><td>retryable-error classification</td><td>failure taxonomy, send</td><td>—</td></tr>
   <tr><td>Push notifications (ntfy / Telegram)</td><td>attention-state transitions</td><td>state events, interactions</td><td>—</td></tr>
   <tr><td>Telegram two-way + topic recap</td><td>send into session; last turns</td><td>send, transcript.history</td><td>—</td></tr>
-</table></div>
-
-<h3>A.5 Superagent</h3>
-<div class="tablebox"><table class="wide">
-  <tr><th>Feature</th><th>Needs from the harness</th><th>§3 primitives</th><th>Gap</th></tr>
-  <tr><td>Headless threads (global / btw / concierge)</td><td>persistent PTY-less conversation, partial-text streaming</td><td>spawn(role), send, events(fine), interrupt</td><td>—</td></tr>
-  <tr><td>Tool belt (24 session/issue tools)</td><td>session verbs + transcript reads</td><td>send, answer, hibernate, kill, transcript, state</td><td>—</td></tr>
-  <tr><td>Open thread in a terminal</td><td>same conversation, interactive</td><td>attach(client) for server family</td><td>embedded → deferred handover (§5)</td></tr>
-  <tr><td>MCP callback into Podium (tool belt transport)</td><td>mcp config injection per harness</td><td>SessionSpec.mcpServers</td><td>G3</td></tr>
-  <tr><td>Harness error classification + auth self-healing</td><td>normalized turn failures → login remediation</td><td>failure taxonomy, login interactions</td><td>—</td></tr>
-  <tr><td>btw/concierge watermark seeding</td><td>stable item ids/timestamps</td><td>transcript.history</td><td>—</td></tr>
 </table></div>
 
 <h3>A.6 Transcripts, history, search</h3>

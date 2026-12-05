@@ -75,7 +75,6 @@ Lower is better. Percent change is `(NEW / OLD − 1) × 100`. Percentiles use n
 | web | 1 | sidebar-group-collapse | new-current | 16 | 16 | 42.6 | 67.8 | 59.5 | 88.0 | 59.2% | 47.9% | 59.5 | 88.0 | Paint | slower |
 | web | 1 | sidebar-group-expand | new-current | 16 | 16 | 93.2 | 242.8 | 131.6 | 339.7 | 160.4% | 158.1% | 131.6 | 339.7 | Paint | slower |
 | web | 1 | sidebar-select | new-current | 16 | 16 | 320.6 | 151.7 | 511.7 | 256.2 | -52.7% | -49.9% | 511.7 | 256.2 | Paint | faster |
-| web | 1 | superagent-composer-typing | new-current | 16 | 16 | 12.4 | 12.0 | 20.2 | 58.5 | -3.8% | 190.0% | 20.2 | 58.5 | Paint | similar median, worse tail |
 | web | 4 | app-cold-start | new-current | 8 | 8 | 7,652.2 | 11,878.1 | 9,910.0 | 14,251.3 | 55.2% | 43.8% | 9,910.0 | 14,251.3 | Paint | slower |
 | web | 4 | app-warm-start | new-current | 8 | 8 | 4,432.3 | 8,444.7 | 7,504.4 | 8,921.5 | 90.5% | 18.9% | 7,504.4 | 8,921.5 | Paint | slower |
 | web | 4 | board-open | new-current | 16 | 16 | 784.4 | 1,039.7 | 4,701.8 | 1,097.9 | 32.5% | -76.6% | 4,701.8 | 1,097.9 | Paint | slower median, better tail |
@@ -101,7 +100,6 @@ Lower is better. Percent change is `(NEW / OLD − 1) × 100`. Percentiles use n
 | web | 4 | sidebar-group-collapse | new-current | 16 | 16 | 121.6 | 143.7 | 148.2 | 197.3 | 18.1% | 33.1% | 148.2 | 197.3 | Paint | slower |
 | web | 4 | sidebar-group-expand | new-current | 16 | 16 | 273.9 | 541.0 | 354.8 | 691.2 | 97.5% | 94.8% | 354.8 | 691.2 | Paint | slower |
 | web | 4 | sidebar-select | new-current | 16 | 16 | 2,413.4 | 427.2 | 3,503.7 | 847.5 | -82.3% | -75.8% | 3,503.7 | 847.5 | Paint | faster |
-| web | 4 | superagent-composer-typing | new-current | 16 | 16 | 29.8 | 21.4 | 41.7 | 29.6 | -28.4% | -29.2% | 41.7 | 29.6 | Paint | faster |
 | phone | 1 | app-cold-start | new | 0 | 8 | — | 4,032.0 | — | 5,152.1 | — | — | — | 5,152.1 | Paint | not comparable |
 | phone | 1 | app-warm-start | new | 0 | 8 | — | 2,701.5 | — | 3,921.7 | — | — | — | 3,921.7 | Paint | not comparable |
 | phone | 1 | phone-composer-typing | new | 0 | 16 | — | 14.9 | — | 21.5 | — | — | — | 21.5 | Paint | not comparable |
@@ -153,7 +151,6 @@ Lower is better. Percent change is `(NEW / OLD − 1) × 100`. Percentiles use n
 | web | 1 | sidebar-group-collapse | new | 16 | 16 | 47.1 | 56.4 | 60.9 | 89.3 | 19.7% | 46.5% | 60.9 | 89.3 | Paint | slower |
 | web | 1 | sidebar-group-expand | new | 16 | 16 | 91.4 | 203.9 | 115.3 | 229.8 | 123.0% | 99.3% | 115.3 | 229.8 | Paint | slower |
 | web | 1 | sidebar-select | new | 16 | 16 | 297.8 | 148.6 | 390.6 | 214.7 | -50.1% | -45.0% | 390.6 | 214.7 | Paint | faster |
-| web | 1 | superagent-composer-typing | new | 16 | 16 | 13.6 | 14.4 | 29.8 | 19.3 | 6.0% | -35.3% | 29.8 | 19.3 | Paint | similar median, better tail |
 | web | 4 | app-cold-start | new | 8 | 8 | 7,743.8 | 12,446.9 | 10,001.6 | 20,524.9 | 60.7% | 105.2% | 10,001.6 | 20,524.9 | Paint | slower |
 | web | 4 | app-warm-start | new | 8 | 8 | 4,407.1 | 9,276.2 | 4,754.7 | 11,444.9 | 110.5% | 140.7% | 4,754.7 | 11,444.9 | Paint | slower |
 | web | 4 | board-open | new | 16 | 16 | 647.7 | 1,098.9 | 2,926.6 | 1,595.2 | 69.7% | -45.5% | 2,926.6 | 1,595.2 | Paint | slower median, better tail |
@@ -179,7 +176,6 @@ Lower is better. Percent change is `(NEW / OLD − 1) × 100`. Percentiles use n
 | web | 4 | sidebar-group-collapse | new | 16 | 16 | 110.7 | 145.1 | 137.7 | 294.7 | 31.1% | 114.1% | 137.7 | 294.7 | Paint | slower |
 | web | 4 | sidebar-group-expand | new | 16 | 16 | 235.5 | 594.4 | 270.1 | 1,829.7 | 152.4% | 577.3% | 270.1 | 1,829.7 | Paint | slower |
 | web | 4 | sidebar-select | new | 8 | 16 | 2,093.2 | 495.9 | 2,584.5 | 1,174.2 | -76.3% | -54.6% | 2,584.5 | 1,174.2 | Paint | faster |
-| web | 4 | superagent-composer-typing | new | 16 | 16 | 27.2 | 30.2 | 35.1 | 55.1 | 10.9% | 57.1% | 35.1 | 55.1 | Paint | slower |
 
 ## Main-thread work per action
 
@@ -238,7 +234,6 @@ Main-thread CPU uses Chromium trace thread timestamps (tts/tdur), from the trust
 | web | 1 | sidebar-group-collapse | new-current | 16 | 16 | 34.9 | 53.1 | 52.3% | 45.0 | 66.5 | 45.0 | 66.5 | 1.4 | 1.5 |
 | web | 1 | sidebar-group-expand | new-current | 16 | 16 | 88.7 | 219.7 | 147.5% | 119.9 | 264.6 | 119.9 | 264.6 | 23.2 | 25.5 |
 | web | 1 | sidebar-select | new-current | 16 | 16 | 260.7 | 128.1 | -50.9% | 334.8 | 169.0 | 334.8 | 169.0 | 37.3 | 36.5 |
-| web | 1 | superagent-composer-typing | new-current | 16 | 16 | 11.5 | 10.6 | -8.0% | 18.4 | 28.9 | 18.4 | 28.9 | 2.1 | 2.7 |
 | web | 4 | app-cold-start | new-current | 8 | 8 | 5,874.1 | 10,344.8 | 76.1% | 6,637.5 | 11,016.3 | 6,637.5 | 11,016.3 | 239.3 | 166.0 |
 | web | 4 | app-warm-start | new-current | 8 | 8 | 3,777.3 | 7,116.4 | 88.4% | 5,938.3 | 7,465.2 | 5,938.3 | 7,465.2 | 184.5 | 150.2 |
 | web | 4 | board-open | new-current | 16 | 16 | 683.9 | 936.9 | 37.0% | 912.5 | 1,022.8 | 912.5 | 1,022.8 | 155.2 | 149.6 |
@@ -264,7 +259,6 @@ Main-thread CPU uses Chromium trace thread timestamps (tts/tdur), from the trust
 | web | 4 | sidebar-group-collapse | new-current | 16 | 16 | 100.8 | 126.3 | 25.3% | 112.2 | 162.9 | 112.2 | 162.9 | 2.8 | 2.8 |
 | web | 4 | sidebar-group-expand | new-current | 16 | 16 | 251.6 | 520.8 | 107.0% | 303.6 | 668.4 | 303.6 | 668.4 | 34.5 | 35.4 |
 | web | 4 | sidebar-select | new-current | 16 | 16 | 2,359.7 | 381.1 | -83.9% | 3,265.6 | 652.7 | 3,265.6 | 652.7 | 119.6 | 125.6 |
-| web | 4 | superagent-composer-typing | new-current | 16 | 16 | 28.6 | 19.6 | -31.4% | 37.6 | 26.9 | 37.6 | 26.9 | 4.9 | 4.5 |
 | phone | 1 | app-cold-start | new | 0 | 8 | — | 3,153.1 | — | — | 3,902.1 | — | 3,902.1 | — | 44.4 |
 | phone | 1 | app-warm-start | new | 0 | 8 | — | 2,015.8 | — | — | 2,258.4 | — | 2,258.4 | — | 57.3 |
 | phone | 1 | phone-composer-typing | new | 0 | 16 | — | 14.0 | — | — | 17.6 | — | 17.6 | — | 1.4 |
@@ -316,7 +310,6 @@ Main-thread CPU uses Chromium trace thread timestamps (tts/tdur), from the trust
 | web | 1 | sidebar-group-collapse | new | 16 | 16 | 37.0 | 49.4 | 33.3% | 45.3 | 74.9 | 45.3 | 74.9 | 1.5 | 1.3 |
 | web | 1 | sidebar-group-expand | new | 16 | 16 | 87.4 | 196.8 | 125.3% | 109.9 | 220.9 | 109.9 | 220.9 | 23.5 | 24.7 |
 | web | 1 | sidebar-select | new | 16 | 16 | 280.2 | 131.4 | -53.1% | 339.4 | 187.8 | 339.4 | 187.8 | 38.2 | 38.1 |
-| web | 1 | superagent-composer-typing | new | 16 | 16 | 12.9 | 14.1 | 9.5% | 22.7 | 17.6 | 22.7 | 17.6 | 2.5 | 3.5 |
 | web | 4 | app-cold-start | new | 8 | 8 | 6,041.2 | 10,536.1 | 74.4% | 7,007.8 | 14,856.1 | 7,007.8 | 14,856.1 | 226.1 | 176.5 |
 | web | 4 | app-warm-start | new | 8 | 8 | 3,399.7 | 7,697.5 | 126.4% | 3,644.6 | 8,475.5 | 3,644.6 | 8,475.5 | 187.5 | 140.1 |
 | web | 4 | board-open | new | 16 | 16 | 569.6 | 905.0 | 58.9% | 726.8 | 1,155.1 | 726.8 | 1,155.1 | 144.0 | 147.3 |
@@ -342,7 +335,6 @@ Main-thread CPU uses Chromium trace thread timestamps (tts/tdur), from the trust
 | web | 4 | sidebar-group-collapse | new | 16 | 16 | 89.0 | 124.7 | 40.1% | 111.4 | 168.5 | 111.4 | 168.5 | 2.6 | 2.6 |
 | web | 4 | sidebar-group-expand | new | 16 | 16 | 209.2 | 542.1 | 159.1% | 252.3 | 832.5 | 252.3 | 832.5 | 32.1 | 34.2 |
 | web | 4 | sidebar-select | new | 8 | 16 | 1,933.9 | 396.1 | -79.5% | 2,215.5 | 922.1 | 2,215.5 | 922.1 | 112.4 | 126.7 |
-| web | 4 | superagent-composer-typing | new | 16 | 16 | 24.9 | 28.8 | 15.9% | 32.9 | 54.8 | 32.9 | 54.8 | 4.2 | 7.6 |
 
 ## Sampled store and React attribution
 
@@ -403,7 +395,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | new | web | 1 | sidebar-group-collapse | 16/4 | 49.4 | 54.0 | 1.09x |
 | new | web | 1 | sidebar-group-expand | 16/4 | 196.8 | 208.5 | 1.06x |
 | new | web | 1 | sidebar-select | 16/4 | 131.4 | 135.2 | 1.03x |
-| new | web | 1 | superagent-composer-typing | 16/4 | 14.1 | 16.0 | 1.14x |
 | new | web | 4 | app-cold-start | 8/2 | 10,536.1 | 10,704.3 | 1.02x |
 | new | web | 4 | app-warm-start | 8/2 | 7,697.5 | 8,453.5 | 1.10x |
 | new | web | 4 | board-open | 16/4 | 905.0 | 1,034.1 | 1.14x |
@@ -428,7 +419,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | new | web | 4 | sidebar-group-collapse | 16/4 | 124.7 | 127.5 | 1.02x |
 | new | web | 4 | sidebar-group-expand | 16/4 | 542.1 | 497.1 | 0.92x |
 | new | web | 4 | sidebar-select | 16/4 | 396.1 | 443.1 | 1.12x |
-| new | web | 4 | superagent-composer-typing | 16/4 | 28.8 | 31.5 | 1.09x |
 | new-current | phone | 1 | app-cold-start | 8/2 | 2,960.5 | 3,242.9 | 1.10x |
 | new-current | phone | 1 | app-warm-start | 8/2 | 1,886.3 | 2,194.1 | 1.16x |
 | new-current | phone | 1 | phone-composer-typing | 16/4 | 13.4 | 14.2 | 1.07x |
@@ -477,7 +467,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | new-current | web | 1 | sidebar-group-collapse | 16/4 | 53.1 | 55.1 | 1.04x |
 | new-current | web | 1 | sidebar-group-expand | 16/4 | 219.7 | 280.6 | 1.28x |
 | new-current | web | 1 | sidebar-select | 16/4 | 128.1 | 137.5 | 1.07x |
-| new-current | web | 1 | superagent-composer-typing | 16/4 | 10.6 | 10.3 | 0.98x |
 | new-current | web | 4 | app-cold-start | 8/2 | 10,344.8 | 11,382.5 | 1.10x |
 | new-current | web | 4 | app-warm-start | 8/2 | 7,116.4 | 7,843.7 | 1.10x |
 | new-current | web | 4 | board-open | 16/4 | 936.9 | 880.8 | 0.94x |
@@ -502,7 +491,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | new-current | web | 4 | sidebar-group-collapse | 16/4 | 126.3 | 132.7 | 1.05x |
 | new-current | web | 4 | sidebar-group-expand | 16/4 | 520.8 | 582.5 | 1.12x |
 | new-current | web | 4 | sidebar-select | 16/4 | 381.1 | 388.9 | 1.02x |
-| new-current | web | 4 | superagent-composer-typing | 16/4 | 19.6 | 23.9 | 1.22x |
 | old → new | web | 1 | app-cold-start | 8/2 | 1,789.0 | 1,934.2 | 1.08x |
 | old → new | web | 1 | app-warm-start | 8/2 | 813.0 | 885.7 | 1.09x |
 | old → new | web | 1 | board-open | 16/4 | 281.0 | 299.4 | 1.07x |
@@ -527,7 +515,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | old → new | web | 1 | sidebar-group-collapse | 16/4 | 37.0 | 33.8 | 0.91x |
 | old → new | web | 1 | sidebar-group-expand | 16/4 | 87.4 | 96.2 | 1.10x |
 | old → new | web | 1 | sidebar-select | 16/4 | 280.2 | 291.9 | 1.04x |
-| old → new | web | 1 | superagent-composer-typing | 16/4 | 12.9 | 12.5 | 0.97x |
 | old → new | web | 4 | app-cold-start | 8/2 | 6,041.2 | 5,907.6 | 0.98x |
 | old → new | web | 4 | app-warm-start | 8/2 | 3,399.7 | 5,215.7 | 1.53x |
 | old → new | web | 4 | board-open | 16/4 | 569.6 | 649.4 | 1.14x |
@@ -552,7 +539,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | old → new | web | 4 | sidebar-group-collapse | 16/4 | 89.0 | 92.1 | 1.03x |
 | old → new | web | 4 | sidebar-group-expand | 16/4 | 209.2 | 219.2 | 1.05x |
 | old → new | web | 4 | sidebar-select | 8/2 | 1,933.9 | 2,501.7 | 1.29x |
-| old → new | web | 4 | superagent-composer-typing | 16/4 | 24.9 | 34.3 | 1.38x |
 | old → new-current | web | 1 | app-cold-start | 8/2 | 1,671.8 | 1,855.1 | 1.11x |
 | old → new-current | web | 1 | app-warm-start | 8/2 | 776.4 | 863.1 | 1.11x |
 | old → new-current | web | 1 | board-open | 16/4 | 246.5 | 250.0 | 1.01x |
@@ -577,7 +563,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | old → new-current | web | 1 | sidebar-group-collapse | 16/4 | 34.9 | 33.5 | 0.96x |
 | old → new-current | web | 1 | sidebar-group-expand | 16/4 | 88.7 | 86.0 | 0.97x |
 | old → new-current | web | 1 | sidebar-select | 16/4 | 260.7 | 275.1 | 1.05x |
-| old → new-current | web | 1 | superagent-composer-typing | 16/4 | 11.5 | 11.6 | 1.01x |
 | old → new-current | web | 4 | app-cold-start | 8/2 | 5,874.1 | 6,391.9 | 1.09x |
 | old → new-current | web | 4 | app-warm-start | 8/2 | 3,777.3 | 4,705.2 | 1.25x |
 | old → new-current | web | 4 | board-open | 16/4 | 683.9 | 731.0 | 1.07x |
@@ -602,7 +587,6 @@ Profiling sensitivity: the source estimates above use **profiled** thread CPU. T
 | old → new-current | web | 4 | sidebar-group-collapse | 16/4 | 100.8 | 99.0 | 0.98x |
 | old → new-current | web | 4 | sidebar-group-expand | 16/4 | 251.6 | 251.9 | 1.00x |
 | old → new-current | web | 4 | sidebar-select | 16/4 | 2,359.7 | 2,748.0 | 1.16x |
-| old → new-current | web | 4 | superagent-composer-typing | 16/4 | 28.6 | 35.7 | 1.25x |
 
 ## Incoming updates and connected idle
 
@@ -769,7 +753,6 @@ OLD phone fails during startup at both 1x and 4x with React error 185, before a 
 
 Consequently OLD has **no phone latency, action CPU, incoming-update CPU, connected-idle CPU, startup heap or five-minute heap comparison** at either requested scale. The unavailable OLD phone actions are cold start, warm start, Work, Tasks/issue screen, mission open, mission details, issue open, parent-picker search, Work search, rename, composer typing and long-press. NEW phone numbers are standalone measurements, never relative wins.
 
-Inbox has no production route/tab in the measured revisions. Its detached component is excluded. The desktop session Chat composer is not available in the isolated agent fixture, despite advertising transcript capability; its typing latency is unavailable in both arms. The desktop global Superagent composer and phone mission composer are measured. This leaves session Chat typing and Inbox performance unresolved.
 
 The web issue-picker-search row measures task-result search in the Control+k command palette combobox. The phone issue-picker row measures the mission parent picker. These are different production controls; neither row claims editor mention-picker coverage. Real server updates continue to pass through the relay alongside the synthetic replay. Busy idle windows record upstream counter snapshots; the historical-rate windows do not separately count incidental upstream frames. Thus the recipe describes injected rates, not the entire observed traffic rate.
 

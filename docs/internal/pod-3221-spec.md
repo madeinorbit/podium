@@ -78,7 +78,6 @@ singleton, and the executor carries a context slot, empty today.
 | `.prepare(` sites in repositories (non-test) | about 570 on `dev/mw` as of 2026-09-03 (529 at the 2026-09-02 audit) | shipping 77, issues 59, sessions 42, workflows 33, messages 33, repos 28 at the audit |
 | Repository method signatures | ~620 | |
 | `transaction(this.db, …)` inside repositories | 41 | shipping 19 |
-| Store call sites from services (non-test) | 574 | 45 files; relay.ts 56, superagent/service.ts 56, issues/service/reads.ts 43 |
 | Store call sites in tests | 1,840 | 92 test files |
 | `new SessionStore(` | 475 | 107 test files plus server.ts, relay.ts, the daemon recovery worker, scripts |
 
@@ -133,32 +132,6 @@ Client replicas (IndexedDB, expo-sqlite, Tauri SQL) share no server queries and 
 
 ### 2.5 Code that relies on "no yield between two lines"
 
-1. Frame caches keyed on the microtask boundary: `store/issues.ts:33-97` (5,163 reads and 13 s
-   of CPU in the profile that created it), `store/users.ts:49-82`, `relay.ts:1153-1161`.
-2. The repos registry cache invalidated by a proxy that inspects SQL text
-   (`store/repos.ts:27-123`), plus a second unwrapped handle because transaction depth is keyed
-   on handle identity (`:64-77`).
-3. Constructors and getters that read the store: `relay.ts` `SessionRegistry` (`:431-1210`,
-   eight aggregates), `modules/superagent/service.ts:264`, `modules/memory/service.ts:67`
-   (writes), `modules/issues/service/core.ts:207-210` and `:130-135`.
-4. Synchronous predicates handed to the kernel: `feed-visibility.ts:171-219, 464-469`,
-   `modules/sessions/session-authz.ts:79-85`, and the resolver lambdas at
-   `modules/operations/engine.ts:162`, `modules/machines/login-propagation.ts:83`,
-   `modules/sessions/launch-config.ts:60`, `modules/sessions/workspace.ts:43`.
-5. Store calls inside array callbacks: `modules/issues/service/mail-pending.ts:38`,
-   `modules/issues/service/core.ts:960`.
-6. Read-decide-write spans: `modules/lock/service.ts:339-549` (seven), `modules/messages/service.ts:225, 846`.
-7. Boot is synchronous end to end: `new SessionStore()` opens, sets PRAGMAs, migrates, builds 34
-   repositories and runs the boot heals in the constructor (`store.ts:199-330`), with the
-   machine-identity upgrade before any reader (POD-318); the pre-migrated test fixture depends on
-   the synchronous constructor (`test-support/pre-migrated-store.ts:50-52`).
-8. In-memory mirrors written in the same frame as a store write, and timers without a
-   single-flight guard: `shipping/service.ts:1792, 2311`, `sessions/inbox.ts:688-700`,
-   `messages/service.ts:850-861`; `messages/scheduler.ts:345`, `relay.ts:2690`; `inbox.drain`
-   already has a guard.
-9. Mutable process-owned objects mutated before commit and restored by assignment on failure:
-   issue rows (`issues/service/crud.ts:959-1007`, `core.ts:875-924`), sessions
-   (`session-meta-ops.ts:323-332`, `sessions/repository.ts:326-359`).
 
 ### 2.6 Other users of the database file
 
@@ -661,43 +634,6 @@ remain required by drivers, migrations and fixtures; they are not synchronous st
    committed-view read from inside an open body needs a second connection, so a driver without one
    refuses `outsideTransaction` rather than deadlocking.
 
-   THE WAITING RULE, which every caller depends on: `transact`'s promise resolves after COMMIT,
-   after every commit application, and after every durable follow-up including those a follow-up
-   itself registers. It does NOT wait for external effects. A failure in a commit application or a
-   follow-up rejects with `committed: true`, so a caller can never read the rejection as a
-   rollback.
-3. **The schema file is the type source of truth, and brands survive** through `$type`; the
-   `Record<string, unknown>` reads, the hand-typed selects and the re-entry casts go.
-4. **`mode: 'json'` is not a drop-in for the quarantine.** drizzle's JSON column throws on a
-   corrupt value; `helpers.ts` and shipping's readers quarantine, and the corrupt-blob oracle
-   records which columns must keep doing so. Decided per column, before the conversion. The
-   oracle's findings (issue 0.3, 2026-09-03, 26 cases: all 23 `mode: 'json'` columns plus the
-   three superagent text columns read through the parsers) settle the decisions: five columns
-   throw today and the throw is intended (`ship_steps.input_fence`,
-   `ship_train_manifests.provider_ref` and `.validation_profile`,
-   `ship_train_members.delivery_depends_on`, `ship_orders.validation_profile`), so
-   `mode: 'json'` is acceptable for them; every other column keeps its quarantine or its
-   passthrough exactly as pinned, including `ship_orders.descendant_manifest` and
-   `.current_integration_receipt`, whose behaviour depends on the row (plain orders quarantine,
-   stacked orders throw through the binding refinement) and is pinned per case; the three
-   columns that pass a wrong-shape value straight through (`settings_audit_events.detail_json`
-   and `.redacted_paths`, `podium_events.payload`) keep passing it through, because tightening
-   them is a behaviour change; `workflow_events.payload_json` has no store reader by design
-   (`listRunEvents` projects only the attribution pair) and the conversion must not add one,
-   since that would be a redaction decision. `ship_holds.actions` throws by accident (the
-   quarantine yields `[]` and the hold parser then refuses an empty list, so one corrupt hold
-   makes every hold unreadable); the conversion preserves that behaviour, and the fix is filed
-   as a separate bug outside this epic.
-5. **Trust the database's types; enforce invariants in the database** with CHECK constraints;
-   keep validating external boundaries and JSON blobs.
-6. **Mapping with semantics stays.** A mapper line that only existed because the driver returned
-   `unknown` goes; a mapper line that is a decision (`requireUserId` failing closed, the
-   `LockSessionKey` union, the legacy machine-id refusal) stays with its comment.
-7. **Transaction semantics are preserved exactly, including the immediate mode.** drizzle's
-   bun-sqlite transaction defaults to deferred and its libsql transaction relies on a deprecated
-   default; neither is used. The scheduler issues `BEGIN IMMEDIATE` on bun:sqlite and
-   `client.transaction("write")` on libsql. Boundaries, ordering and `ON CONFLICT` targets are
-   reviewed per statement.
 
    MEASURED ON TURSO (POD-3251, 2026-09-03). The write-transaction budget is about **9 seconds**,
    not the 5 this spec assumed: alive at an 8 s gap, dead at 10. Four constraints follow, and they
@@ -1549,9 +1485,6 @@ where `expect(() => { registry = SessionRegistry.create(...) }).not.toThrow()` w
 
 ### Rule 51a — case 3 resolved: move the await to the PRODUCER, never fire-and-forget from the handler
 
-[First genuine rule 51 case 3, raised by POD-3263 on `SuperagentDefaultSeeder`, 2026-09-05. Its
-`seed()` is invoked from an awaited boot path AND from the synchronous void-returning
-`machine.metadataChanged` bus handler.]
 
 THE ANSWER IS THE PRODUCER, and POD-3263's own instinct was right. Await the seed at the async
 boundary that PRODUCES the event — `recordInventory`, which already writes and is already async —
@@ -2973,10 +2906,6 @@ checked. POD-3499 did exactly that and it is why the conflict surfaced at all.
 Found by V5 in the flip review, and it is the first of these classes where **nothing flows
 wrong at all**. The declaration itself is wrong.
 
-```ts
-output: ReturnType<(typeof WORKFLOW_COMMANDS)[N]['handler']>        // WRONG
-output: Awaited<ReturnType<(typeof SUPERAGENT_COMMANDS)[N]['handler']>>  // every sibling
-```
 
 Once the handler became `async`, `ReturnType<>` of it *is* `Promise<T>`. The tRPC output
 type therefore declares a promise, and the server is perfectly consistent with itself: the

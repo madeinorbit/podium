@@ -72,12 +72,6 @@ value is `T`, which is exactly the shape rules 52/55 warn becomes a silent
 bug the moment someone "fixes" the type at the consumer end (e.g. by awaiting
 a value that is not a promise, or spreading it — rule 55).
 
-The specific change: wrap all three in `Awaited<…>`, matching
-fleet/issues/lock/settings/specs/superagent/sessions/derived-family, and add
-the class to the spec (candidate rule 58): in a DECLARED type, `ReturnType`
-of a function an async pass touched must be spelled `Awaited<ReturnType<…>>`;
-the check is derivable (grep declared-output positions for bare
-`ReturnType<`).
 
 How verified: per-project typecheck census (below) surfaced the apps/web
 error; the type chain read end-to-end; the file is byte-identical to the epic

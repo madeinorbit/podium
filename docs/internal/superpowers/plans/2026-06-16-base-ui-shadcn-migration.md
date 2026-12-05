@@ -560,7 +560,6 @@ bun run build && git add apps/web/src/SettingsView.tsx && git commit -m "feat(we
 
 ### Task 11: Input + Textarea + Label
 
-**Files:** Create `src/components/ui/{input,textarea,label}.tsx`; Modify `SettingsView.tsx`, `SearchView.tsx`, `NewPanelMenu.tsx`, `ChatView.tsx`, `SuperagentView.tsx`.
 
 - [ ] **Step 1: Generate** → `bunx shadcn@latest add input textarea label`
 
@@ -569,10 +568,6 @@ bun run build && git add apps/web/src/SettingsView.tsx && git commit -m "feat(we
   - `SearchView.tsx` — the search box is **`.search-head input`** (NOT `.chat-search`)
   - `NewPanelMenu.tsx` — `.menu-search` resume-search input
 
-- [ ] **Step 3: Replace textareas** with `<Textarea …>`, **preserving each file's own auto-grow logic and key handlers**:
-  - `ChatView.tsx` — `.chat-composer textarea` (auto-grow sets `style.height='auto'` then `scrollHeight`px at ~ChatView.tsx:105-106) and the `.chat-search` highlight box live HERE
-  - `SuperagentView.tsx` — `.chat-input` wrapper textarea, styled by **`.superagent-input-wrap textarea`**; it grows via `rows={Math.min(6, …)}` (NOT scrollHeight) — keep as-is
-  - Keep Shift+Enter/newline `onKeyDown` handlers intact.
 
 - [ ] **Step 4: Delete migrated input/textarea CSS; verify + commit**
 ```bash
@@ -737,7 +732,6 @@ bun run build && git add -A && git commit -m "feat(web): ConnectionIndicator on 
 
 ### Task 17: Tabs (non-draggable navs) + Button-segmented toggles
 
-**Files:** Create `src/components/ui/tabs.tsx`; Modify `SettingsView.tsx`, `HostMemoryView.tsx`, `HomeView.tsx`, `AgentPanel.tsx`. **Do NOT touch** the `Workspace.tsx` tabbar or `SuperagentView.tsx` thread tablist (see below).
 
 - [ ] **Step 1: Generate** → `bunx shadcn@latest add tabs`
 
@@ -747,7 +741,6 @@ bun run build && git add -A && git commit -m "feat(web): ConnectionIndicator on 
 
 - [ ] **Step 4: Binary mode toggles → Button segmented** (same pattern as Task 9, not Base UI ToggleGroup): `.home-mode` (HomeView list/board can be Tabs OR segmented — pick Tabs since it switches content), `.panel-mode` (AgentPanel chat/native) → two `<Button variant={active?'default':'outline'} size="sm">`. Remove `.home-mode`/`.panel-mode` CSS.
 
-- [ ] **Step 5: SuperagentView thread tablist** (`role="tablist"`, `.superagent-threads`/`.super-thread`) — **keep custom** (SuperagentView is a §8 domain-stays-custom view). Add `.superagent-threads`/`.super-thread` to the Task 20 survivor allowlist; just restyle with theme tokens.
 
 - [ ] **Step 6: Verify + commit**
 ```bash
@@ -841,11 +834,6 @@ for c in $(grep -oE '\.[a-zA-Z0-9_-]+' src/styles.css | tr -d '.' | sort -u); do
 done | sort -n
 ```
 
-- [ ] **Step 2: Before deleting, honor the PROTECTED allowlist (never auto-delete):**
-  - keyboard/safe-area machinery: all `--safe-*`, `--kb-open`, `--viewport-h` consumers; `body:has(.mobile-shell)`; the `@media (max-width:768px)` safe-area block
-  - mobile key bar: `.toolbar`, `.key-actions`, `.kb-hidden`, `.arrow-pad`, `.key-act`, `.key-mic`
-  - domain survivors: `.term*`, `.chat-md*`, `.chat-block*`, `.kanban*`, `.home-card*`, `.dot*`, `.superagent-threads`, `.super-thread`, `.conn-indicator`/`conn-*`
-  - **template-literal class families** (the grep CANNOT see these — they're built with backticks): `conn-${health.status}` (ConnectionIndicator), `key-actions kb-hidden` (AgentPanel:222,263), `home-${…}`, `panel-${…}`, `dot ${…}`. Manually scan for backtick class construction before deleting anything in the `conn-`, `home-`, `panel-`, `dot`, `kb-` families.
 
 - [ ] **Step 3: Delete only confirmed-dead migrated classes** (modals, menus, tabs, buttons, badges, inputs, tooltip, toast — e.g. `.modal-backdrop`, `.repo-picker-*` shell, `.new-panel-menu`, `.conn-tooltip`, `.update-toast`, `.agent-badge`, `.settings-nav`, `.host-info-tabs`, `.home-mode`, `.panel-mode`, `.icon-button`, `.sidebar-tool`, `.tab-add`). Survivors must be the domain/keyboard set above.
 
@@ -875,6 +863,3 @@ bun run build && git add -A && git commit -m "test(web): theme/overlay QA pass +
 
 ## Self-review notes (author, post-adversarial-review)
 
-- **Spec coverage:** Foundation §5→T1-5; Theme §6→T6-9; Mapping §7→T10-19; Stays-custom §8 respected (terminal/chat/kanban/keybar/superagent-tablist/Workspace-tabbar kept custom, restyled only); Mobile §9→T14 (blanket mobile `trap-focus`)/T15/T19/T8 (theme-color); Coexistence/retirement §10→T4+T20; Verification §11→standing gate + T7 unit + T21 manual.
-- **Adversarial-review fixes folded in:** vitest `.claude` exclude → web-local config (T7); `@base-ui/react` pinned + preflight (T1); generated Dialog anatomy `Portal→Overlay→Popup` no Viewport, `modal` on root, `showCloseButton`, inspect-exports step (T14); SettingsView is NOT a modal (T14, spec §7); sonner `next-themes` edit (T18); Tooltip needs root `TooltipProvider` (T16); DropdownMenu `render` not `asChild`, mobile inline (T15); ToggleGroup API uncertainty → Button-segmented (T9/T17); textarea/input real files+selectors ChatView/SuperagentView/`.search-head input`/`.superagent-input-wrap textarea` (T11); `.agent-badge` dead (T13/T20); mobile scroll-lock regression → blanket `isMobile?'trap-focus':true` for ALL dialogs (T14); `.session-menu` stays inline (T19); theme-color meta sync (T7/T8); Task 20 grep allowlist + template-literal warning; `#root` amend-in-place (T5); Task 3 line refs + HMR risk; interactive init handling (T4).
-- **Cross-task consistency:** `useTheme()`/`THEME_BG` (T7) used in T9/T18/T8; `useIsMobile` shared hook (T14) used in T14/T15; token names (T6) match generated set + the two mapped extras; `@/components/ui/*` + `@/lib/utils` aliases (T2/T4) throughout; Base UI `render` (not `asChild`) in T15/T16.

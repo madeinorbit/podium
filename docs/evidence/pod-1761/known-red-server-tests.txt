@@ -62,8 +62,6 @@ boundary	stamps the reporting machine when a remote session adopts its worktree
 boundary	stays live across a restart and rebinds tails via headlessBind (no reattach probe)
 boundary	switches harness from a prompt-box agentKind without a settings change
 boundary	switches the harness when the setting changes, starting a fresh session
-boundary	unstarted issue spawn preserves the exact initiating superagent thread
-boundary	uses a native Codex superagent model even when coding uses another harness
 contracts	production has no unapproved full-list point lookup
 services	answerAskUserQuestion records WHICH human answered, and a payload identity is inert
 services	must-not-change: CONCURRENT duplicate dispatch to the same target is SINGLE-FLIGHTED — one export, one import, one spawn

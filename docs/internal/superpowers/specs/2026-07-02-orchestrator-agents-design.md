@@ -74,7 +74,6 @@ LLM calls should reuse one client + cheap-model tier (our `llm.ts` +
 
 | Pattern | Gas Town | Orca | Podium today |
 |---|---|---|---|
-| Concierge the human talks to | Mayor | (coordinator session) | superagent chat (manual) |
 | Event/heartbeat-driven steward | Deacon + patrols | — (skill, ad hoc) | **missing** |
 | Unsticking idle/stalled workers | Witness + nudge | completion signals | **missing** (auto-continue covers errors only) |
 | Work DAG auto-promoting ready | beads | DAG in skill | ✅ derived ready/blocked |
@@ -86,40 +85,9 @@ LLM calls should reuse one client + cheap-model tier (our `llm.ts` +
 
 Actuators are largely done; what's missing is the nervous system.
 
-- **Issue DAG**: full CRUD + `claim` (atomic work-stealing) + `ready`/
-  `blocked` derived (closing a blocker auto-unblocks dependents on next
-  read), `needs-human`, `defer`, `doctor`/`lint`/`stale`/`orphans`, epics,
-  `discovered-from`. One command registry drives CLI + MCP.
-- **Session state**: hooks → classifier → reducer → persisted `AgentPhase`
-  (`working | idle | needs_user | errored | compacting | ended`) with idle
-  verdicts (`done|question|approval|open_todos|interrupted`) — exactly the
-  signal an orchestrator needs, already reconciled and persisted.
-- **Driving sessions**: `createSession` (initialPrompt via argv),
-  `resumeSession`, `resumeAndSend`, `sendTextWhenReady`, `continueSession`,
-  `answerAskUserQuestion`, `harnessExec` (headless `claude -p`/`codex exec`
-  one-shot with MCP + allowed-tools). Issue `start()` auto-claims and spawns;
-  `action('merge')` ff-merges and auto-closes.
-- **Superagent**: chat-triggered orchestrator with the right tool belt
-  (`list_sessions`, `start_agent`, `send_to_agent`, `read_session_transcript`,
-  `git`, `create_worktree`, issue tools via in-process MCP), persistent
-  SQLite threads, api + harness backends.
-- **Authz**: capability model (`viewer|worker|admin` × scope) with cwd-minted
-  worker/subtree caps for agents and OPERATOR for humans/in-process callers.
-- **Notify**: `attentionEvent` broadcast + ntfy/Telegram push when no client
-  is watching.
-
-Gaps (verified against source): no event log or subscriptions (only
-transient WS broadcasts); no scheduler/cron/wakeup of any kind; the pump
-(auto-dispatch) explicitly unbuilt; superagent never runs unprompted; no
-headless orchestrator principal; needs_human is a flag, not a routed
-request with context; completion notes are convention, unenforced; `--json`
-CLI output is half-implemented and `show`/`comment`/`dep-add` fail to
-resolve display ids (#11) — fatal for agent-driven operation.
 
 ## 4. Vision
 
-Two hats, one brain. Both are prompts over the same superagent service —
-no new agent framework.
 
 ### The Concierge (the + button; Gas Town's Mayor)
 
@@ -142,9 +110,6 @@ repos, boards, live sessions, recent activity. It:
 
 ### The Steward (Gas Town's Deacon+Witness, scoped down)
 
-A headless, event-woken housekeeping loop. Not resident — each trigger runs
-one bounded turn (superagent api-backend or `harnessExec` one-shot) with a
-trigger-specific prompt and a small tool belt. Duties, by trigger:
 
 - **Issue closed** → compute newly-ready dependents; for sessions that were
   waiting on the blocker, `resumeAndSend` a "your blocker #N closed, here's
@@ -390,38 +355,9 @@ Fixes, so an agent-spawned agent is fully at home:
 Per the standing principle — don't duplicate what the harness vendors ship
 natively and iterate on fast:
 
-- **No in-session orchestration**: no molecules/formulas/protomolecules, no
-  subtask fan-out engine. Claude Code has subagents, Workflow, skills,
-  hooks; Codex is following. Decomposition *within* a task belongs to the
-  working agent; Podium orchestrates *across* sessions/worktrees via the
-  issue DAG only.
-- **No own agent loop**: steward/concierge brains are the existing
-  superagent backends (`api` or `harnessExec`). If harnesses ship stable
-  ACP, we adopt it rather than deepen scraping.
-- **No seance clone**: harness-native `/resume` + our transcript reads
-  cover predecessor interrogation.
-- **No 20-30-agent scale machinery**: no patrol hierarchies, wisps, or
-  watchdog-dogs. One steward loop, systemd is its watchdog. Revisit at
-  scale.
-- **No new messaging system**: issue comments/completion notes are the
-  inter-agent mail; sessions are reached via existing send/resume.
 
 ## 7. Phasing
 
-- **P0 — prerequisite**: agent-grade CLI plumbing (#48). Fix first.
-- **P1 — nervous system**: event log + trigger queue + steward principal +
-  completion-note contract + session provenance/spawn metadata + tool-belt
-  completion (§5.8). Steward duties: unblock notifications, idle
-  reconciliation nudges, tracker tidy tick. No auto-dispatch yet — every
-  dispatch still human- or concierge-initiated.
-- **P2 — the pump**: opt-in autonomy flag, caps, auto-dispatch of ready
-  work, wedge detection/check-ins.
-- **P3 — concierge UX**: + button entry point wired to the global
-  superagent thread with intake protocol; re-entry briefs on needs_human;
-  artifact elicitation at milestones.
-- **P4 — polish/scale**: convoy-style delivery tracking view over epics,
-  merge-queue serialization if parallel merges start colliding, per-issue
-  model/effort selection.
 
 Each phase is independently shippable and useful; P1 alone removes the
 "human as message bus" tax.

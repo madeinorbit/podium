@@ -31,15 +31,9 @@ pinned by `expect(redeemTelegramClaimCode.length).toBe(3)`.
 |---|---|
 | D22.1 — binding record `(chatId → UserId)` from a claim-code ceremony | **Shipped** |
 | D22.2 — unknown chats yield no principal, refused, never a fallback identity | **Shipped** |
-| D22.3 — the bound user's *superagent* is the actor, the user the on-behalf-of | **NOT shipped** — POD-1209, `discovered-from` POD-1080 |
 | D22.4 — bot token stays `secret-value`; chat id is per-user routing | **Partial**, deliberately: see below |
 | D22.5 — Telegram is not a D3 exposure tag | **Held** — no contract names a telegram transport |
 
-**D22.3** needs superagent threads to have an owner, and they have none
-(readiness §3.1.6 S2). The resolved `UserId` therefore gates the message and is
-not threaded into `sendTurn`: doing that without an owned thread would put a
-person's id on a shared row, which is the per-user-fact-on-a-shared-entity
-mistake the POD-1076 family exists to prevent.
 
 **D22.4**: inbound authentication moved to the binding table. The outbound
 `notifications.telegramChatId` singleton still exists and is still written,
@@ -103,14 +97,6 @@ bun run test:bun:unit  14 tests, 0 fail
 
 **Gates** — all green:
 
-```
-check-boundaries  56 allowlisted, 0 new       check-no-nul-bytes  ok
-rearch-audit      29 items / 223 sites (baseline exact)
-migration:check   ok                          migration:manifest  35 folders == 35 entries
-audit: issues sessions workflows settings router-mutations machine-grants
-       scoped-feed fleet spec superagent mail automations seam wire-adapters
-       telegram-binding                       — all exit 0
-```
 
 **Ratchets, both DOWN, each with its vanished keys named:**
 

@@ -110,13 +110,6 @@ answer an unawaited issue read falls back to).
 plus removing the new test file (no stash — the stack is shared), verified
 byte-identical to base with an empty `git diff --stat` before each run.
 
-- `src/modules/sessions` + `src/modules/superagent`, both arms: failing-test-name
-  sets **identical**, 75 lines, `comm` empty in both directions. 410 tests executed
-  identically; +6 are the new file.
-- `rename-offline.test.ts` + `rename-shadow.test.ts` fail on **both** arms
-  identically (26 failed / 9 passed, all 20s timeouts) — pre-existing, not this change.
-- The four files that directly cover the changed authz code, under the correct
-  runner and shard config: **4 files, 26 tests, all pass, 11.3s.**
 
 `PODIUM_TEST_WORKERS=1` was set in this environment for every run above.
 

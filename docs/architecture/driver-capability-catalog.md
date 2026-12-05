@@ -130,7 +130,6 @@ a terminal session measures the absence of a feature that was never there.
 | answers only with **decisions the ask offered** — always-allow never synthesized | pinned | wired | pinned | n/a | codex "REFUSES an always-allow the ask never offered, and leaves it open"; opencode answers a question **by label, not by index** |
 | a keystroke-emulated ask it cannot answer safely **refuses and leaves the ask open** | n/a | n/a | n/a | wired | `not-yet-supported` (POD-707): the native menu's ordinals vary, so a "deny" press could approve |
 | **expiry** is a third lifecycle arm; `escalateAfterMs` escalates, never auto-denies | wired | wired | wired | wired | `InteractionExpired` exists; no deadline worker exists anywhere (gap audit IS5) |
-| `answeredBy` (policy / superagent / human) reported on every resolution | wired | wired | wired | wired | an answer typed into a native menu is an ACTION and the event must claim who took it |
 | resume-time recovery **auto-answers to the FULL session** by default | wired | wired | wired | wired | summary-resume only when no full path exists, then recorded; background executors never stall on startup |
 
 ## 4. Lifecycle — surviving restarts, machines and time
@@ -337,7 +336,6 @@ conformance target for "capable frontend agent".
 | **todo list state** | only signals are a Claude-only `TodoWrite` batch title and the `open_todos` badge; no list, no per-item progress |
 | **plan body in the transcript** | renderable solely through the `plan-approval` payload; `ExitPlanMode` is merely kept un-folded by name |
 | interaction payloads for `elicitation` (form), resume-time `recovery` | enumerable but unanswerable from every client today |
-| a second streaming plane (`headlessActivity`) | superagent overlay uses an older vocabulary that does not join `streamItemIdOf` — two overlays exist for the same fact; retirement belongs to POD-2416 |
 
 ---
 

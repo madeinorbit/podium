@@ -378,71 +378,6 @@ git commit -m "feat(relay): mint per-session issue capability from cwd (issueFor
 
 Create `apps/server/src/relay-issue-relay.test.ts` (reuse the in-memory registry pattern; drive the relay by calling `onDaemonMessageFrom` and capturing the reply via a stubbed daemon send):
 
-```typescript
-import { describe, it, expect } from 'vitest'
-import { appRouter } from './router'
-// ... import the registry/harness builders used by router.issues.test.ts ...
-
-// Helper: install a caller factory identical to server.ts wiring.
-function wireCaller(registry: any, repos: any, superagent: any) {
-  registry.makeIssueCaller = (capability: any, overrideScope?: boolean) =>
-    appRouter.createCaller({ registry, repos, superagent, capability, overrideScope })
-}
-
-// Helper: capture the issueRelayResult the registry sends back to a machine.
-function captureReply(registry: any, machineId: string): Promise<any> {
-  return new Promise((resolve) => {
-    registry.attachDaemon(machineId, (msg: any) => {
-      if (msg.type === 'issueRelayResult') resolve(msg)
-    })
-  })
-}
-
-it('relays a scoped op through the capability gate', async () => {
-  // set up registry with issues A (subtree root) and B (unrelated), a session in A's worktree = sessionId sA
-  // wireCaller(...)
-  const machineId = 'm1'
-  const reply = captureReply(registry, machineId)
-  registry.onDaemonMessageFrom(machineId, {
-    type: 'issueRelayRequest', requestId: 'ir1', sessionId: sA,
-    router: 'issues', proc: 'update', input: { id: B.id, patch: { notes: 'x' } },
-  })
-  const r = await reply
-  expect(r.ok).toBe(false)
-  expect(r.error).toMatch(/outside your subtree/)
-})
-
-it('override lets a scoped op write outside its subtree', async () => {
-  const reply = captureReply(registry, 'm1')
-  registry.onDaemonMessageFrom('m1', {
-    type: 'issueRelayRequest', requestId: 'ir2', sessionId: sA,
-    router: 'issues', proc: 'update', input: { id: B.id, patch: { notes: 'x' } }, outsideScope: true,
-  })
-  expect((await reply).ok).toBe(true)
-})
-
-it('rejects a non-allowlisted router', async () => {
-  const reply = captureReply(registry, 'm1')
-  registry.onDaemonMessageFrom('m1', {
-    type: 'issueRelayRequest', requestId: 'ir3', sessionId: sA,
-    router: 'sessions', proc: 'kill', input: { id: 'whatever' },
-  })
-  const r = await reply
-  expect(r.ok).toBe(false)
-  expect(r.error).toMatch(/not permitted via relay/)
-})
-
-it('relays prime bound to the session capability', async () => {
-  const reply = captureReply(registry, 'm1')
-  registry.onDaemonMessageFrom('m1', {
-    type: 'issueRelayRequest', requestId: 'ir4', sessionId: sA,
-    router: 'issues', proc: 'prime', input: { repoPath },
-  })
-  const r = await reply
-  expect(r.ok).toBe(true)
-  expect(String(r.result)).toContain(A.title)
-})
-```
 
 (Fill the setup comments using the same builders the other relay/router tests use. `attachDaemon(machineId, send)` is the registry method that registers a daemon's send fn — confirmed in `wsServer.ts`. If a test needs the daemon attached before the request, call `attachDaemon` first, then `onDaemonMessageFrom`.)
 
@@ -519,14 +454,6 @@ private async runIssueRelay(
 
 - [ ] **Step 4: Wire the caller factory in `server.ts`**
 
-In `apps/server/src/server.ts`, where `registry`, `repos`, `superagent` are all in scope (near the existing `appRouter.createCaller(... capability: OPERATOR ...)` wiring), add:
-
-```typescript
-registry.makeIssueCaller = (capability, overrideScope) =>
-  appRouter.createCaller({ registry, repos, superagent, capability, overrideScope }) as unknown as {
-    [router: string]: Record<string, (i: unknown) => Promise<unknown>> | undefined
-  }
-```
 
 - [ ] **Step 5: Run to verify pass; typecheck; commit**
 

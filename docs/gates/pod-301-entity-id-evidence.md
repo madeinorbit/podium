@@ -99,7 +99,6 @@ Validation is preserved exactly: a constrained field became
 | `rearch-audit` | exit 0 — 28 items, 237 sites, baseline exact |
 | `check-boundaries` | exit 0 — **56 allowlisted, 0 new** |
 | `check-no-nul-bytes` | exit 0 |
-| `audit-{issue,session,workflow,fleet,mail,superagent}-commands` | **6/6 exit 0** |
 | `representation-audit`, `change-row-audit` | exit 0 |
 | `migration:check`, `migration:manifest --check` | exit 0 (no schema touched) |
 

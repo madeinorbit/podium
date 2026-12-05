@@ -112,11 +112,9 @@ structural claim holds; 1 is an open item.**
 | `relay.ts` | 2026 | 1606 | composition-root |
 | `modules/messages/service.ts` | 1797 | 1190 | cohesive-owner (POD-1397 — was an ITEM at 2595/1749, 18 owned state fields) |
 | `migrations/schema.ts` | 1404 | 1056 | declaration-table |
-| `modules/superagent/service.ts` | 1187 | 952 | cohesive-owner |
 | `modules/issues/registry.ts` | 1157 | 818 | declaration-table (POD-1398 — was an ITEM at 1664/1188, "table + 2 classes in one file") |
 | `modules/issues/service/workflow.ts` | 1152 | 906 | cohesive-owner |
 | `steward.ts` | 1080 | 701 | cohesive-owner (POD-355) |
-| `modules/superagent/tools.ts` | 969 | 857 | declaration-table |
 | `modules/issues/service/core.ts` | 934 | 510 | cohesive-owner (the one store) |
 | `modules/machines/rpc.ts` | 915 | 745 | operation-surface |
 | `store/issues.ts` | 879 | 671 | operation-surface |

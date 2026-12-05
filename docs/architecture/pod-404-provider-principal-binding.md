@@ -159,7 +159,6 @@ socket, and a mounted `useStoreSelector` holding `'git'`.
 | M1 | the provider stops keying its rebuild on the principal (`!samePrincipal(...)` removed) | **all 6** — destroys the runtime; reconstructs the transport; replica/cursor; queued write; cached value; late callback |
 | M2 | `destroy()` stops tearing down (`this.dispose()` removed) | **1** — *reconstructs the transport, and alice's socket is already down when bob's store opens*. Exactly one, which is the point: the other five stayed green because the React effect cleanup still disposes eventually. What M2 removes is the **ordering**, and only the ordering assertion sees it. |
 | M3 | `destroy()` stops poisoning the choke point (`this.destroyed = true` removed) | **2** — *destroys the previous principal's runtime rather than re-rendering it* (`isDestroyed` false) and *publishes nothing from the previous principal's late callback* |
-| M4 | the selector cache stops keying on snapshot identity (`c.snap === snap` removed) | **all 6**, at the shared setup precondition, measured: `alice's cached selection must actually differ from the default: expected 'superagent' to be 'git'`. That is the instrument's can-say-yes arm — with the cache broken, the warm-cache carrier never loads, so no case downstream of it is allowed to claim a pass. |
 
 `packages/client-core/src/ui-state.audit.test.ts`:
 

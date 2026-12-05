@@ -140,10 +140,6 @@ family, or a wire representation for `snapshot()` that the server can request af
 This driver must not rely on the 64-event diagnostic tail as its only recovery. Decide and
 implement the minimal variant as part of this item; record the choice as an issue comment.
 
-## Out of scope
-Attach v2 (client-terminal spawning). Codex (W6). Superagent/headless-thread migration.
-Pooling. UI beyond what testing needs. Anthropic-subscription anything (opencode + Anthropic
-subscription is ToS-barred; provider keys only — this is recorded in the spec).
 
 ## Acceptance checklist — as landed (POD-2023)
 

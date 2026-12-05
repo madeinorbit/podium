@@ -925,14 +925,6 @@ Co-Authored-By: Claude Opus 4.8 (1M context) <noreply@anthropic.com>"
 
 > The host runs Podium from source with redeploy-on-HEAD. Per memory, headless Chromium (/browse) crashes here; use the committed Playwright harness or manual mobile/desktop testing. Confirm a real Codex session, not a fixture.
 
-- [ ] **Step 1:** Spawn a Codex session in Podium (a repo dir). Type a prompt; let it run a tool and finish a turn.
-- [ ] **Step 2:** Confirm the panel header shows the **chat↔live switcher**, the **✨ BTW** button, and (once a turn completes) the **🌙 hibernate** button. Switch to chat — confirm user/assistant/tool messages render and tool call+output pair correctly.
-- [ ] **Step 3:** Confirm the **phase badge** goes `working` during the turn and `idle` (or `needs answer` if the agent ended on a question) after.
-- [ ] **Step 4:** Confirm the **session title** is the first prompt (not a uuid) for a fresh session in the sidebar/home.
-- [ ] **Step 5:** Hibernate the session, then open it — confirm the chat transcript still renders (parked read), then **Resume** and confirm it reattaches.
-- [ ] **Step 6:** Click **✨ BTW** on the (a) live and (b) hibernated Codex session — confirm the superagent thread seeds with a recap (parked read feeds `read_session_transcript`).
-- [ ] **Step 7:** Native mode: type into the Codex composer, switch to chat — confirm the **draft pre-fills** the composer (draft-sync).
-- [ ] **Step 8:** Record any gaps. If the live-rollout id emitted by the observer does NOT resume (`codex resume <id>` fails), that's the #1 risk: inspect what `state_*.sqlite` stores as the thread id vs `session_meta.id`, and emit the id the resume CLI accepts (the discovery provider's `resume.value` is the contract).
 
 ---
 

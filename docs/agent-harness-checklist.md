@@ -125,25 +125,6 @@ do it, for a reader deciding whether the gap is permanent.
 
 ## 4. What you do NOT touch
 
-- [ ] No web/mobile labels, icons, menus, model selectors, or resume labels:
-  presentation comes from the adapter's `descriptor`/`catalog` sections,
-  served per machine by `buildServedDescriptors` (implemented + available
-  flags) and bundled for offline clients via the generated snapshot read
-  through `@podium/harness/browser` only. Composer rules are bundled code,
-  never served over the wire.
-- [ ] No per-harness branches outside `adapters/` and `driver/families/`:
-  the `harness-vendor-boundary` identifier lint fails new harness literals
-  elsewhere. `leak` entries must only shrink; `policy` entries (e.g. the
-  superagent harness order in `harness-defaults.ts`) stay in their owning
-  policy module with a one-line reason — never move product preference into
-  an adapter. Comments, fixtures, and historical migrations are excluded.
-- [ ] No second closed set, no second capability table: subsets derive beside
-  `HarnessAgent`; runtime facts derive off the manifests through the registry
-  (`manifestFor` degrades unknown ids to `undefined`, never a fallback
-  manifest). Capability is three facts from three sources — implemented
-  (adapter declarations / matrix), available-on-this-machine (Inventory +
-  admission), effective-for-this-session (live handle) — never the matrix
-  alone.
 
 ## 5. Verification
 

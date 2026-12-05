@@ -7,12 +7,6 @@
 
 ## 1. Goal
 
-Bring the Expo app (`apps/mobile`, the inbox-at-bottom variant) to functional parity with
-what the responsive web app offers on a phone today, and finish its integration with the
-`@podium/client-core` rearchitecture. The web breakpoint shell (`apps/web/MobileApp`)
-remains the parity *reference*, not the implementation: `apps/mobile` keeps its own
-navigation identity (bottom tabs: Inbox / Sessions / Superagent / Issues) and native-feel
-components.
 
 Non-goal: unifying the two mobile experiences into one. The Expo app is the strategic
 surface; the web breakpoint shell keeps evolving separately until the Expo app supersedes
@@ -22,26 +16,6 @@ it (a later decision, not this effort).
 
 Four research tracks feed this design (2026-07-09):
 
-- **Current-app audit** — the Expo app already runs the shared `StoreProvider`
-  (replica + outbox + SocketHub) but integrates shallowly: a `LiveBridge` god-context
-  republishes the whole store (re-render fanout), read/unread and `getUserFocus()` are
-  dead because store view/pane state is never set, transcripts are network-only despite
-  the replica implementing cached windows, issue writes and question answers bypass
-  optimistic paths, `spawnDraftAgent` is unused, the terminal opens a second WebSocket,
-  and there are zero mobile tests.
-- **Web-mobile inventory** — the parity target: work-list home (#227), AgentPanel with
-  chat/native duality + recovery states, full IssuePage, superagent overlay with
-  concierge threads, omni-search, 14 settings tabs, onboarding/repo scan, host/quota/
-  connection/outbox indicators, usage view, notification triggers.
-- **Orca mobile source** — transport-resilience playbook (foreground/network revival,
-  activity probe, half-open socket detection, stream replay), local-notifications-from-
-  socket pattern, WebView terminal at desktop dims with CSS scale, accessory key row,
-  persisted snapshot caches. Anti-patterns: CDN-loaded xterm, 5k-line screens, poll-only
-  lists, no structured approval UI.
-- **Omnara / Conductor / adjacent** — structured one-tap answers above the composer
-  (answer-and-submit vs answer-and-edit), approve-with-feedback, waiting-first inbox
-  (nobody ships it well — we already do), foreground-aware push channel design,
-  create-session-from-issue, archive/pin lifecycle, voice input convergence.
 
 ## 3. Settled decisions
 
@@ -74,12 +48,6 @@ demo flag), which never change after mount.
 
 ### 4.2 Navigation → store reflection
 
-A single `useReflectFocus` hook (in `src/client/`) is mounted by the session and issue
-screens: on focus it calls `setPane('a', sessionId)` / `setSelectedIssueId(issueId)` and
-clears on blur. That alone activates the store's `useMarkReadOnView` (read/unread sync to
-desktop) and populates `getUserFocus()` for superagent turns. The memory
-`RouterWindow` stays (expo-router owns real navigation); we are reflecting selection, not
-URLs.
 
 ### 4.3 Shared transcripts module
 
@@ -92,10 +60,6 @@ passing), and mobile's `SessionScreen` drops its hand-rolled network-only effect
 
 ### 4.4 API seam
 
-`MobileTrpcExtras` (transcript paging, answerAskUserQuestion, superagent threads, issue
-CRUD, repos.list) moves into `PodiumClientApi`. Web's compile-time assignability check
-(`AppRouter` → `PodiumClientApi`) then guards the whole client surface; mobile's
-`trpc.ts` shrinks to transport config.
 
 ### 4.5 Transport resilience (Orca lessons, applied to client-core)
 
@@ -126,14 +90,6 @@ bolding from `readAt` (now synced); one-tap default spawn ("New Claude in <repo>
 feedback comment; connection/outbox/quota/memory chips in the header (compact
 HostIndicators parity, incl. quota + memory breakdown sheets).
 
-### S3 — Session detail
-Markdown rendering for chat blocks (RN-native renderer; web output keeps DOM renderer via
-platform split); image attachments (pick/paste → `sessions.uploadImage` → prompt tokens,
-with per-attachment states); queued-message strip; sticky last-prompt header + jump;
-hibernated/exited recovery banners with Resume / Restart shell / Remove session actions;
-resume-command copy sheet; BTW (seed superagent thread from session) and tl;dr; offline-
-copy banner from the shared transcripts module; voice input (Web Speech on web; native =
-stretch via expo-speech-recognition); transcript search (stretch).
 
 ### S4 — Issues & work list
 Issues tab becomes the unified work list: WORKING / PINNED / WORK sections from
@@ -150,11 +106,6 @@ assignee, parent branch, model/effort, create-more, start-now.
 Machine submenu when >1 machine (online dots, disabled offline); resume-from-history
 (conversation mini-search scoped to worktree/repo); spawn-into-issue (`issueId` rides the
 create); agent list derived from settings/machines instead of the hardcoded array.
-
-### S6 — Superagent
-Concierge + btw thread switching with proper labels; "Open in terminal"; legacy
-pre-headless history block; stop-turn; fresh-thread composer with @-mentions (repos,
-worktrees, past conversations); `getUserFocus()` payload on every turn (enabled by S1).
 
 ### S7 — Settings, search, tools
 Settings restructured as a section list pushing sub-screens (parity with all 14 web tabs,

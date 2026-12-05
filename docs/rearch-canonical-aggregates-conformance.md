@@ -51,18 +51,6 @@ could not be built as a pair without resolving it.
 
 Resolved from the pack, per the fan-out protocol's order (`docs/adr/` first):
 
-- **ADR 9 D1** names exactly four principal kinds. `ActorRef` is a closed discriminated union over
-  them: `user` / `agent` / `machine` / `system`. The superagent is deliberately **not** a fifth
-  arm — D1 makes it an agent delegation with a broad scope, so D5's rules apply to it unchanged.
-- **Not a nullable string**, for three reasons: the four kinds are differently branded; `null` is
-  already spoken for on the *other* half of the pair (the machine/system "no human" case); and a
-  future redacted arm (ADR 9 §3 O2, cross-boundary references) is then an added member rather
-  than a third overload of `null`.
-- The `AgentIdentityId` **brand** moved from `@podium/protocol`'s `planes/principal.ts` into
-  `ids/brands.ts`, with protocol re-exporting it. This is the `UserId` precedent, and that
-  module's own header asked for it: *"`packages/model` gains them with that aggregate or not at
-  all."* Zero consumer churn — every existing import path still resolves, and
-  `@podium/protocol` typechecks unchanged.
 
 **What was deliberately NOT taken from POD-1075:** the `User`/account aggregate, the account role
 enum, the delegation *shape* `(agentIdentity, onBehalfOf, scope)`, and the **grant edge**. Brief

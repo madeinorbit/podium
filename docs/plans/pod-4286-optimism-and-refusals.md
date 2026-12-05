@@ -189,7 +189,6 @@ each adapter re-reads its slice of `getSnapshot()`:
 | 6 | `command-launch-source.ts:55` | repos (a change re-links ALL resident sessions), machines, window | discovery row; machine by id; local keys |
 | 7 | `mobile-inbox-source.ts:27` | nothing; a wake-up to re-read the cursor | cursor signal |
 | 8 | `chat-context-source.ts:27` | `drafts[sessionId]`, window | draft-per-session event; local keys |
-| 9 | `superagent.ts:74` | `superThreads` (full rebuild), window; counts all sessions while booting | thread by id; local keys; a booted latch |
 | 10 | `settings-source.ts:25` | machines, repos (full rebuild), `settingsTab` | machine by id; discovery row; local key |
 | 11 | `mobile-settings.ts:71` | lengths of the overlaid issue list and conversations, cursor | count and cursor signals |
 | 12 | `mobile-session-context.ts:125` | `pendingSpawnPrompts`, cursor | pool spawn transactions; cursor signal |

@@ -117,8 +117,6 @@ entry itself.
 | `RpcSessionView` | R5 | `apps/server/src/modules/machines/rpc.ts` | personal | declared legitimate |
 | `ResumableSession` | R5 | `packages/model/src/identity/session-identity.ts` | personal | declared legitimate |
 | `HandoffSession` | R5 | `packages/model/src/predicates/machine-selection.ts` | personal | pending → **POD-1141** |
-| `ConciergeSessionInfo` | R5 | `apps/server/src/modules/superagent/concierge.ts` | personal | pending → **POD-1141** |
-| `FocusSessionInfo` | R5 | `apps/server/src/modules/superagent/global.ts` | personal | composed |
 | `CloudAgentSourceSession` | R5 | `apps/server/src/cloud-runtime.ts` | personal | declared legitimate |
 | `LakeReadSession` | R5 | `apps/server/src/modules/memory/lake.ts` | personal | composed |
 | `RefSessionLike` | R5 | `apps/web/src/lib/ref-miniview.ts` | personal | pending → **POD-1141** |
@@ -148,7 +146,6 @@ entry itself.
 | `IssueGraphNode` | R4 | `packages/model/src/entities/issue.ts` | personal | composed |
 | `HandoffIssue` | R5 | `packages/model/src/predicates/machine-selection.ts` | personal | composed |
 | `RefIssueLike` | R5 | `apps/web/src/lib/ref-miniview.ts` | personal | composed |
-| `FocusIssueInfo` | R5 | `apps/server/src/modules/superagent/global.ts` | personal | composed |
 | `IssueInfo` | R5 | `apps/server/src/modules/workflows/service.ts` | personal | composed |
 | `StartableIssueLike` | R5 | `apps/web/src/features/issues/issue-startable.ts` | personal | composed |
 | `IssueAutoArchiveObservation` | R4 | `packages/protocol/src/maintenance.ts` | personal | declared legitimate |

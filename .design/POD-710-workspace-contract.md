@@ -270,25 +270,6 @@ not discarded — exactly how `visibleSplit` behaves today (`Workspace.tsx:99-10
 
 **Handed to you by CORE and STRIP — start here:**
 
-- **`toggleSplit` is still a raw mirror write** (`actions.ts` does `rt.apply({ split: !split })`)
-  while `split` is otherwise derived from the layout's leaf count. With the flag on, the
-  strip's `Columns2` button sets `split: true` against a single-leaf layout and the next
-  layout write derives it straight back to `false`. **Your first job is to replace
-  `toggleSplit` with an adapter over `splitWorkspacePane` / `closeWorkspacePane`.** It must
-  not ship in this state behind an enabled flag.
-- CORE's compatibility clause: a write whose layout neither has nor just had ≥2 leaves
-  mirrors `paneA`/`focusedPane` only, leaving legacy `paneB`/`split` alone (three cases in
-  `store-viewstate.test.tsx` depend on it). Once splitting is real, revisit whether that
-  clause can go.
-- `moveWorkspaceTab(tabId, toPaneId, toIndex)` already exists and the strip's dnd-kit
-  drag uses it within a pane; extend it to cross-pane drags. `splitPane(ws, paneId, axis,
-  { tabId })` opens a not-yet-open tab in the new pane.
-- The strip's tab menu already renders **Split Right** (`axis: 'row'`) and **Split Down**
-  (`axis: 'column'`) under the flag — wire them, don't rebuild them.
-- Panes have no resizer today (both `flex-1`). The shell's `ResizableColumn`
-  (`AppShell.tsx`, e.g. `storageKey="podium:superagent:width"`) is the existing primitive.
-- `setFocusedPane` has no UI caller at all today — clicking into a pane does not move
-  reported focus unless it went through `setPane`. Fix that as part of pane focus.
 
 ### DECK — the flight deck
 

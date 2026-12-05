@@ -53,18 +53,6 @@ credential outside the ten-minute floor, and on a fresh named instance.
 
 ## Seams (exact production, no default-SDK)
 
-- Interactive confirming path: `sessions.create({ agentKind: 'claude-code' })`
-  with no `runtimeContract`. Manifest `select()` keeps `claude-pty`.
-- Persistent SDK path: `sessions.create({ agentKind: 'claude-code', runtimeContract: 'claude-sdk' })`.
-  Daemon env `PODIUM_CLAUDE_SDK_TOS_ACCEPTED=1` makes the driver *available*;
-  it is not selected unless the spawn names it. `PODIUM_RUNTIME_DRIVER` stays
-  unset so the machine-wide default cannot move Claude off the PTY.
-- SDK implementation on this tip: `createDaemonClaudeSdkRuntime` →
-  `createClaudeSdkRuntime` → `runClaudeSdkChildTurn` → `apps/daemon/src/claude-sdk-host.ts`.
-  Positive control is that host process, published `driverId=claude-sdk`, and
-  TOS=1 on the daemon — not the old `superagent.sendTurn` durable-headless journal.
-- No `HOME` / `PODIUM_STATE_DIR` / `PODIUM_AGENT_HOME` / `ABDUCO_SOCKET_DIR`
-  override. No credential copy. Teardown must not delete the live credential.
 
 ## Constraints kept
 

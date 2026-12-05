@@ -643,19 +643,6 @@ Main's two are POD-797 detectors and **both should survive** — a detector read
 Lower-per-key floor (union of keys, lower value each) — **a floor, not the
 answer; re-measure with `bun scripts/rearch-audit.ts` and make the file match**:
 
-```
-adoption-backfill-heals 9   agent-kind-enums 0   capability-snapshots 0
-capability-tables 5   change-row-typings 7   cli-launch-plan-debt 1
-composition-root-forward-refs 1   durable-host-sync-async-twins 4
-instance-partitions 0   issue-shapes 0   issues-legacy-local-wire 0
-issue-wire-dirty-scoping-shims 4   legacy-wire-v1-adapter 6
-local-placeholders 12   machine-id-unbranded-fields 36   mobile-client-value 1
-panel-mode-duality 3   per-user-singletons 0   publish-computed-fanout 0
-raw-string-entity-ids 0   reexport-shims 22   representation-registry-rot 0
-router-triple-access 18   send-turn-duplicate 0   session-shapes 0
-state-dir-defs 0   static-systemd-units 11   superagent-shadow-types 2
-unbranded-by-decision-ids 17   upstream-sync-forwarder 0   web-storage-keys 12
-```
 
 Checked per key as instructed — integration is **not** lower on every key:
 `change-row-typings` (12 vs 7) and `local-placeholders` (16 vs 12) are lower on

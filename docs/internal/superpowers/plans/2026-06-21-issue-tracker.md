@@ -286,7 +286,6 @@ describe('store issues', () => {
 Run: `bunx vitest run apps/server/src/store-issues.test.ts`
 Expected: FAIL (`upsertIssue` not a function).
 
-- [ ] **Step 3: Add the table + v5 bump in `migrate()`.** In `store.ts` `migrate()`, after the `superagent_threads` CREATE block and before the FTS `try`, add:
 
 ```ts
 this.db.exec(
@@ -1559,33 +1558,6 @@ git commit -m "feat(issues): assistant scheduling + apply/dismiss/refresh sugges
 
 - [ ] **Step 1: Write failing test.** Create `apps/server/src/router-issues.test.ts`:
 
-```ts
-import { describe, expect, it } from 'vitest'
-import { appRouter } from './router'
-import { SessionRegistry } from './relay'
-
-function caller() {
-  const registry = new SessionRegistry() // in-memory store
-  return appRouter.createCaller({ registry, repos: {} as never, superagent: {} as never })
-}
-
-describe('issues router', () => {
-  it('creates and lists', async () => {
-    const c = caller()
-    const created = await c.issues.create({ repoPath: '/r', title: 'Fix login', startNow: false })
-    expect(created.seq).toBe(1)
-    const list = await c.issues.list({ repoPath: '/r' })
-    expect(list.length).toBe(1)
-  })
-
-  it('updates stage', async () => {
-    const c = caller()
-    const created = await c.issues.create({ repoPath: '/r', title: 'X', startNow: false })
-    const moved = await c.issues.update({ id: created.id, patch: { stage: 'in_progress' } })
-    expect(moved.stage).toBe('in_progress')
-  })
-})
-```
 
 - [ ] **Step 2: Run to confirm failure.**
 

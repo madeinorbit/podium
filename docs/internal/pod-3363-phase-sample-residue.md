@@ -26,10 +26,6 @@ rewrite of rows the release itself had been producing minutes earlier.
 
 ## Half (b): the semantic readers. Not fixable by a migration, at all.
 
-The brief describes the steward and the superagent's turn watcher as "still
-seeing two rows per real transition for that window". They saw them once, live.
-They cannot see them again, and no migration can reach back and change what they
-did with them.
 
 The complete set of readers was derived, not guessed. Only three methods on
 `EventsRepository` can return a `podium_events` row: `listEventsSince`,
@@ -39,9 +35,7 @@ site of those three:
 | Call site | Reads `session.phase`? | Bound |
 |---|---|---|
 | `steward.ts:511` | yes | persisted cursor, `resolveCursor()` |
-| `modules/superagent/tools.ts:555` | yes, explicitly | `since = maxEventId()` at call time |
 | `modules/issues/service/reads.ts:649` → `issues.events` API | yes, if a caller asks | caller-supplied cursor |
-| `modules/superagent/service.ts:1633` | no — filtered to `issue.*` | — |
 | `modules/messages/brakes.ts:137` | no — `message.spawned` / `agent.spawned` | — |
 | `modules/messages/service.ts:1827` | no — `message.requeued` | — |
 | `modules/sessions/concurrency-history.ts:157` | no — `fleet.agent_concurrency` | — |
@@ -56,9 +50,6 @@ There is no path that rewinds it. `lastPhaseBySession` and the trigger rules
 both operate on `events`, the current poll's window, not on a historical query.
 This is already pinned by `steward.test.ts` at lines 355, 420 and 966.
 
-The superagent watcher takes `since = store.events.maxEventId()` *at call time*
-and only ever reads forward of it. Its exposure to any pre-existing row is
-identically zero, permanently.
 
 So the duplicate-row harm was a live, write-time harm. It happened while the bad
 build ran and it is unrecallable. **A re-key today buys the semantic readers

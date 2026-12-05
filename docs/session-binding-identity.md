@@ -256,7 +256,6 @@ POD-365 deletes) · **not-identity** (explicitly classified so nobody promotes i
 | Permanent birth nice-name inputs | `refIssueId`, `refLetter`, `refDraft` (5 reps each) | server, allocated once | the Session R1 aggregate | **elsewhere** — immutable, but a *naming* fact, not a binding fact. `refLetter` allocation is an existence-leak surface (POD-364 §10) |
 | Human-facing session ref | `displayRef` (4) | derived (repo prefix + ref fields) | — | **derived** |
 | How the session came to exist | `origin: SessionOrigin` vs `originKind`+`conversationId` (DDL, `SessionRow`) | server at spawn | the Session R1 aggregate | **elsewhere**; the `conversationId` column here is a *native* id and must not be confused with `ConversationId` — POD-415 renames it |
-| WHO created it | `spawnedBy: string` (5) — freeform `'user'\|'superagent:<id>'\|'issue:<id>'\|'session:<id>'` | server at spawn | `SessionBinding.delegation` | **binding (Axis 2)** — POD-364 calls this "the worst attribution site": untyped, unbranded, actor-half only. The delegation reference replaces it |
 | Live attach state | `controllerId`, `clientCount`, `epoch` (`SessionMeta` only) | server (connection layer) | stays live-only, ADR 7 stream plane | **elsewhere** + **not-identity** — `controllerId` is a **connection id, not a person**; identity on it is Phase 5's separate deliverable |
 | Attached issue | `issueId` (9) | operator / agent | the Session R1 aggregate | **elsewhere**; the binding reads it to resolve default scope (P6), never owns it |
 | Headless (no PTY) | `headless` (4) + `HeadlessFields` | server at spawn | `SessionBinding` | **binding** — it changes the attempt contract (§6.4) |
@@ -282,10 +281,7 @@ Rows are POD-364 §2's numbering. "Identity carried" is what each holds of Axis 
 | 13 | `RpcSessionView` | `modules/machines/rpc.ts` | `sessionId` | **elsewhere** (structural port) |
 | 14 | `ResumableSession` + `HeadlessFields` | `packages/model/src/identity/session-identity.ts` | `sessionId`, `resume`, `headless` | **elsewhere** — the dedupe predicate; **W1's shipped guarantee lives here and does not move** |
 | 15 | `HandoffSession` | `packages/model/src/predicates/machine-selection.ts` | `machineId` | **elsewhere** (target pick); gates on `use` (P10) |
-| 16 | `ConciergeSessionInfo` | `modules/superagent/concierge.ts` | `sessionId` | **elsewhere** |
-| 17 | `BtwSessionInfo` | `modules/superagent/btw.ts` | strict subset of #16 | **drop** |
-| 18 | `FocusSessionInfo` | `modules/superagent/global.ts` | extends #16 | **elsewhere** (the one good composition example) |
-| 19 | `AnswerTargetSession` | `modules/superagent/answer-delivery.ts` | none | **not-identity** |
+| 19 | `AnswerTargetSession` | `modules/interactions/answer-delivery.ts` | none | **not-identity** |
 | 20 | `CloudAgentSourceSession` | `apps/server/src/cloud-runtime.ts` | `resumeRef: string`, `agent` | **drop** — renames two identity facts; a third `resume` encoding |
 | 21 | `LakeReadSession` | `modules/memory/lake.ts` | `resume: {value}` | **elsewhere**, but the narrowed `resume` shape → **drop** (fourth encoding) |
 | 22 | `IssueTreeSession` | `modules/issues/service/types.ts` | `sessionId` | **elsewhere** (R4) |
@@ -539,13 +535,6 @@ its session, its issue, that issue's subtree — **not** everything its human ca
 → `confirm-required` path (ADR 3 D2). `IssueScope.subtree` is already reserved and already
 enforced by `authorize()`.
 
-**P7 — Superagent and system.** The superagent is **not a fifth principal kind**: it is a
-delegation whose `grantedScope` is everything its human can see — spawned *for a person*
-rather than *for a task*, so ceiling and scope coincide (ADR 9 D8/S1). Broad scope is a
-**value** of `grantedScope`, never an absent or wildcard default. Scheduled automations are
-delegated the same way (S6). **System automations are not delegated at all** (S5): the
-steward, expiry jobs and boot reconcile have no human, write only as `system`, and must
-never be given an `onBehalfOf`.
 
 **P8 — Attribution is a pair.** Every write records **actor** and **on-behalf-of**, both
 from the transport principal (ADR 9 D5/A3). Collapsing them destroys shipped distinctions:

@@ -75,7 +75,6 @@ Agents can neither work, close, nor reparent these — an operator must triage t
 | POD-1205 | 420/discovered-from | Bug: grok catalog e2e expects absent model |
 | POD-1207 | 314/discovered-from | Perf registry ownership-matrix row |
 | POD-1208 | 1203/discovered-from | Publication worker speaks the old wire |
-| POD-1209 | 1080/discovered-from | Superagent acts as the bound user |
 | POD-1219 | 279/discovered-from | scripts/ excluded from every typecheck lane |
 | POD-1221 | 315/discovered-from | Command audits dark in CI |
 | POD-1222 | 1212/discovered-from | Audit scripts sit outside the typecheck gate |

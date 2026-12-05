@@ -79,14 +79,6 @@ daemon's in-memory path and would silently downgrade steward nudges. Four call s
 (steward.ts ~:733/:850/:934/:1033). The causal gate (`isAcceptedLiveTerminalEvent`) is
 untouched — it gates *triggers*, not sends.
 
-### C3 — superagent tools (`apps/server/src/modules/superagent/tools.ts`)
-Scope corrected (reviewed): `send_to_agent` routes through `modules.messages.send` — already
-covered by C1. `answer_question` is menu-only by explicit contract (no text fallback) — not
-a send path here; the Tray's `textFallback` caller is `issues.answerQuestion` in the issues
-module → migrate it in C4. C3's real direct sends: the spawn tool's `queueText` (~:254),
-`resume_and_send` → `sessions.resumeAndSend`, `continue_session`. `service.ts` turn
-dispatch is headless-only — out of scope entirely.
-
 ### C4 — automations + revival + issues misc
 `modules/automations/service.ts` (fresh-prompt `queueText` ~:670), `modules/sessions/
 session-revival.ts` (resume-then-send), `modules/sessions/{lifecycle,session-wiring}.ts`

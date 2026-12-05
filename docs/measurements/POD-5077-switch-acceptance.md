@@ -96,7 +96,6 @@ The lease was granted at 14:44:41.853 UTC for fifteen minutes. Retained inputs s
 
 The verification uses the shipped sidebar, FlightDeck, Workspace, RightDock and chat panel in a minified production build, with real IndexedDB and the existing actions/outbox. The API answers are synthetic; external requests are blocked. It does not contact or restart the operator's server or daemon.
 
-The historical operator-size synthetic corpus has 4,867 issues and 4,302 runtime sessions (seed 4443). The mounted mission targets `i1766` and `i938` contain 307 and 187 full deck rows; small targets have one row. Startup URL overrides enable all sixteen landed switches: sidebar, pane, session pane, chat context, header, chips, commands, notices, shell, preferences, settings, workflows, board, superagent, automations and specs. The OFF arm disables all sixteen in a fresh context on the same build.
 
 Actual function-entry instrumentation covers `missionRootFor`, `selectedMissionRoot`, `missionIssueIds`, `missionSessions`, `missionProgress`, `missionRollup`, `missionDepartures`, `buildFlightDeckRows`, `indexMissionSessions`, `indexSessionOwnership`, `sessionsForIssueNav`, `archivedSessionsForIssue`, `sessionsForIssueWorktree` and `issueIdOwningSession`. Selection counters cover engine issue search, legacy root resolution and session lookup. The window begins at the trusted pointer event and ends after the affected paint and store settlement. Diagnostic legacy comparisons and target nomination run outside that window.
 

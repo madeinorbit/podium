@@ -5,14 +5,6 @@ Leave unmerged for user review. Runtime-verify interactive items before claiming
 
 ## Decisions (user-confirmed)
 
-- **Superagent:** full rebuild now — harness mode spawns a real agent (Claude/Codex/etc.)
-  with tools + MCP + our injected system prompt, streamed into the superagent chat view.
-  User picks preferred agent in settings.
-- **Claude warning:** choosing Claude as the superagent harness warns it
-  "consumes your Claude usage / rate limits".
-- **tl;dr:** chat-toolbar button → posts the last agent answer into this session's
-  BTW superagent thread for a concise tl;dr (with enough context).
-- **CWD:** displayed in the chat/session header.
 
 ## Workstreams & items
 
@@ -33,34 +25,6 @@ Leave unmerged for user review. Runtime-verify interactive items before claiming
 
 ### B. Chat view — `apps/web/src/ChatView.tsx`, `chat.ts`, `markdown.ts`, `AgentPanel.tsx`
 
-4. **SendUserFile images.** Detect the `SendUserFile` tool in the transcript; render its
-   image file(s) inline in chat, clickable → lightbox overlay. Non-image files render as
-   a file chip. Images served via existing `apps/server/src/file-asset-route.ts`.
-5. **Sticky last user message.** The last *sent* user message sticks to the top of the
-   chat viewport once the view has scrolled past it toward newer content; it scrolls out
-   normally at the bottom. Implement with a sticky duplicate header + scroll/IntersectionObserver.
-6. **Recap special-case.** Claude Code recap message rendered as a distinct "Recap" block,
-   not generic "System". Detect recap shape in transcript ingestion / chat rendering.
-7. **Churned duration + live timer.** Parse Claude's "Churned for 18m 24s" from the
-   transcript and display it on the recap/answer. Add a general live "since last stop"
-   timer in the chat activity row.
-8. **tl;dr button.** Chat-toolbar button → sends the last answer into the session's BTW
-   thread asking for a concise tl;dr (opens superagent dock on the BTW thread).
-9. **CWD in chat/session header.** Small path near the title (`session.cwd`).
-10. **Chat/native toggle → icon toggle.** Replace the two adjacent Buttons in
-    `AgentPanel.tsx` with a single segmented icon toggle.
-11. **Dead-session chat.** For exited sessions that are chat-capable, render `ChatView`
-    (transcript already fetched from disk for parked sessions) with a small banner,
-    instead of replacing it with `ExitedPane`. Keep a way to see exit detail / resume.
-
-### C. Superagent rebuild — `apps/server/src/superagent.ts`, `llm.ts`, `apps/daemon/src/daemon.ts`, `packages/core/src/settings.ts`, `packages/protocol/src/messages.ts`, `apps/web/src/SuperagentView.tsx`, `router.ts`
-
-12. Harness-backed superagent turn runs a real agent process (reusing daemon spawn infra)
-    with our system prompt (`--append-system-prompt` / equivalent), MCP config, and tools,
-    streaming output into the superagent chat thread rather than one-shot `claude -p`.
-    Settings: surface `superagent.harnessAgent` selection in the web settings UI; when
-    `claude-code` is selected, show the usage/limits warning.
-    Keep the existing API tool-loop path intact as an alternative.
 
 ### D. Codex / Claude naming & titles — `packages/agent-bridge/src/agent-state/codex.ts`, `discovery/providers/codex*.ts`, `discovery/scanner.ts`, `apps/daemon/src/daemon.ts`, `apps/server/src/title-filter.ts`, `relay.ts`
 

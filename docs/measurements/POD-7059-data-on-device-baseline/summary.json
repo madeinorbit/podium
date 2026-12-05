@@ -32,7 +32,6 @@
         "repo": 13,
         "session": 4309,
         "sessionUserState": 4304,
-        "superagentThread": 1,
         "userPreferences": 1
       },
       "build": {
@@ -85,7 +84,6 @@
         "repo": 13,
         "session": 4309,
         "sessionUserState": 4304,
-        "superagentThread": 1,
         "userPreferences": 1
       },
       "build": {
@@ -138,7 +136,6 @@
         "repo": 13,
         "session": 30616,
         "sessionUserState": 30611,
-        "superagentThread": 1,
         "userPreferences": 1
       },
       "build": {
@@ -191,7 +188,6 @@
         "repo": 13,
         "session": 30616,
         "sessionUserState": 30611,
-        "superagentThread": 1,
         "userPreferences": 1
       },
       "build": {
@@ -383,7 +379,7 @@
               },
               "rejected": "unexpected browser errors invalidate startup evidence",
               "errors": [
-                "warning: 18:55:49.695 WARN  client-core:socket-hub socket closed \u2014 reconnecting retryInMs=382 cause=heartbeat-timeout silentForMs=10000 platform=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36",
+                "warning: 18:55:49.695 WARN  client-core:socket-hub socket closed — reconnecting retryInMs=382 cause=heartbeat-timeout silentForMs=10000 platform=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/148.0.0.0 Safari/537.36",
                 "error: Failed to load resource: the server responded with a status of 404 ()"
               ]
             }
@@ -576,7 +572,7 @@
               },
               "rejected": "unexpected browser errors invalidate startup evidence",
               "errors": [
-                "warning: {\"ts\":\"2026-11-17T19:15:05.270Z\",\"level\":\"warn\",\"ns\":\"client-core:socket-hub\",\"msg\":\"socket closed \u2014 reconnecting\",\"retryInMs\":433,\"cause\":\"heartbeat-timeout\",\"silentForMs\":10000,\"role\":\"mobile\",\"v\":\"dev+2288954\",\"platform\":\"web\"}",
+                "warning: {\"ts\":\"2026-11-17T19:15:05.270Z\",\"level\":\"warn\",\"ns\":\"client-core:socket-hub\",\"msg\":\"socket closed — reconnecting\",\"retryInMs\":433,\"cause\":\"heartbeat-timeout\",\"silentForMs\":10000,\"role\":\"mobile\",\"v\":\"dev+2288954\",\"platform\":\"web\"}",
                 "error: Failed to load resource: the server responded with a status of 404 ()"
               ]
             }

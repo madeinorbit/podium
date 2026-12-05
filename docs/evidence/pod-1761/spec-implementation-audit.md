@@ -32,22 +32,6 @@ server-family drivers with version gates, protocol fixtures, receipts, journals,
 
 The central target is not yet true of the product:
 
-1. There is no concrete, unified machine-level `AgentRuntime`; `AgentRuntime` is only an interface.
-   The daemon composes separate terminal/opencode/Codex/Grok registries instead.
-2. The runtime contract remains a parallel, flag-gated path. Legacy PTY writes, composer scraping,
-   separate headless superagent plumbing, and legacy observation frames remain production paths.
-3. Runtime events are accepted by the server into a 64-event diagnostic tail, but there is no
-   product subscriber. They do not drive the durable client feed, chat streaming, board state,
-   workspace state, or open-URL behavior.
-4. Most runtime primitives do not cross the daemon wire. Only send, interrupt, answer, lifecycle,
-   and snapshot have runtime RPC frames.
-5. The embedded family is declared but has no runtime driver. Claude's SDK still lives on the old
-   headless subsystem.
-6. Attach v2 is not product-reachable. No production code calls a handle's `attach()` method;
-   `podium attach` does not exist; Codex declares client attach while its production host cannot
-   provide one.
-7. The specified cgroup hierarchy, memory budgets, OOM observation, platform-degradation
-   capabilities, embedded worker isolation, and cloud supervisor/fleet acceptance test are absent.
 
 The implementation plan explicitly narrows “done” to W1–W5 (plus stretch drivers), so several of
 these are outside that plan. They are nevertheless unimplemented specification points.
@@ -215,13 +199,6 @@ worktree implemented Codex (phase 5) and part of attach v2 (phase 6) without the
 
 ### Interactions
 
-- **Implemented:** six-kind vocabulary, source/answerability, starting-phase-compatible types,
-  durable server table, protocol ingress, typed answers, at-least-once classifier treatment.
-- **Partial:** terminal driver capabilities omit elicitation; server drivers expose only protocol
-  kinds they observed, which is honest, but the product cannot claim every blocking ask is reified.
-- **Missing:** a complete policy engine, superagent triage, deadline escalation, web/Tray/mobile
-  aggregate rendering, attached-CLI convergence, and automatic materialization of all server-driver
-  needs-human failures.
 
 ### Observation and transcript
 
@@ -260,11 +237,6 @@ worktree implemented Codex (phase 5) and part of attach v2 (phase 6) without the
 
 ### Coverage proof and containment
 
-The specification's “features consume only the contract” table is not yet true. Chat, board/fleet,
-steward, mail, superagent, hibernation, handoff, login/accounts, terminal UI, usage/quota, and history
-still consume a mix of old ports, daemon frames, database projections, or headless RPCs. Raw PTY
-writes, hook ingest, transcript paths, abduco labels, screen state, and harness config remain visible
-outside a private driver boundary.
 
 ### Driver interface, protocol churn, and manifests
 
@@ -281,7 +253,6 @@ outside a private driver boundary.
 |---|---|---|
 | Durable addressable aggregate | **Implemented** | Store, migration, service, feed projection, list/history, answer lifecycle. |
 | Protocol/SDK/hook/classifier sources | **Partial** | Protocol, hook, classifier exist; SDK source has no embedded driver. |
-| Per-session policy, then superagent, then human | **Missing except recovery default** | Only the recovery full-resume default is implemented. |
 | STARTING-phase recovery asks auto-resolve | **Partial** | Types/corpus/default answer exist; product synthesis and startup routing do not cover every harness path. |
 | Enumerable/alertable/escalatable everywhere | **Partial** | Enumerable via CLI/client replica; no deadline escalation worker and no web/mobile aggregate UI. |
 | Answer from web/Tray/mobile/attached CLI resolves everywhere | **Missing** | No shell renders `pendingInteractions`; mobile still reads legacy transcript questions. |
@@ -361,7 +332,6 @@ outside a private driver boundary.
 | `packages/agent-runtime` | **Partial** — contract + terminal helpers + opencode/Codex/Grok drivers exist. Missing Claude embedded driver, concrete machine runtime, procedures implementation, and `supervise/`. |
 | `packages/harness` | **Implemented runtime axis and selector**; old headless/exec axes remain active rather than deprecated into runtime. |
 | `apps/daemon` | **Partial** — composes separate runtime registries; server journals/adoption exist. `headless-drivers.ts`, `durable-headless.ts`, hook ingest, composer sync, and separate injectors remain. |
-| `apps/server` | **Partial** — interactions vertical slice and receipt gateway exist. Runtime event side-effect gate is not the product's single state gate; superagent remains on headless RPC. |
 | `packages/protocol` | **Partial** — large runtime family exists, but command coverage is incomplete and RuntimeEvents do not become the durable client observation plane. |
 | `packages/client-core` + shells | **Partial** — replica stores PendingInteractions and driver family. Shell interaction UI, attach picker, complete receipt reconciliation, OOM affordance, and fine chat streaming are missing. |
 | `apps/cli` | **Partial** — `podium interactions list|answer` exists; `podium attach` and `podium runtime ps` do not. |
@@ -374,7 +344,6 @@ outside a private driver boundary.
 | 2. Extract contract and terminal driver; migrate callers | **Partial** — package, terminal adapter, flag, receipt seam, and caller migrations exist. Direct coupling and legacy path remain; flag is not removed. |
 | 3. opencode pilot | **Substantially implemented** — headless server, secret, interactions, receipts, interrupt, resume/adopt. Attach/product observation gaps remain. |
 | 4. Process supervision | **Mostly missing** — transient scopes and journals exist; slice/budgets/OOM/embedded worker/telemetry gate do not. |
-| 5. Codex + superagent | **Partial** — Codex driver exists and defaults when admitted. Superagent did not migrate; old headless files/send paths remain. |
 | 6. Attach v2 | **Not shipped end to end** — opencode infrastructure only; no caller/CLI/Codex host; `exclusiveInteractiveResume` was not replaced by a product-wide lease. |
 | 7. Cloud supervisor/fleet | **Missing** |
 
@@ -386,11 +355,9 @@ That explains scope, but it does not satisfy the broader specification.
 | Recommendation | Current result |
 |---|---|
 | Extend Podium protocol; stay ACP-translatable | **Implemented directionally**; Grok ACP proves an adapter is possible. Runtime wire coverage remains incomplete. |
-| Server-side single interaction policy | **Partial** — recovery default in server service; no complete policy engine, superagent triage, or daemon fast path. |
 | Dedicated v1; pool only after telemetry | **Dedicated implemented; telemetry decision missing**. |
 | Claude executor sessions headless-terminal by default | **Partial/unclear as product policy** — terminal sessions use detached durable hosts, but no role-based selection implements the explicit recommendation. |
 | Memory defaults: 1.5 GB / 3 GB / 70% | **Missing** |
-| Move superagent/steward after pilot | **Not done** — superagent remains parallel; steward is only partially receipt-migrated. |
 
 ## Appendix A — Feature inventory audit
 
@@ -453,17 +420,6 @@ but does not consume only the Agent Runtime surface, so it is not complete again
 | Auto-continue | **Legacy state/failure path, not uniform RuntimeEvents taxonomy** |
 | Push notifications | **Legacy state/interaction projection** |
 | Telegram two-way/recap | **Legacy send/transcript paths** |
-
-### A.5 Superagent
-
-| Feature | Status against runtime surface |
-|---|---|
-| Headless threads | **Not migrated** — separate `headlessTurn*` protocol and durable-headless subsystem remain |
-| Tool belt | **Partial legacy ports/receipt seam** |
-| Open thread in terminal | **Missing for runtime server threads** |
-| MCP callback injection | **Partial** — SessionSpec field exists; opencode declines, Codex only transports config, superagent remains old path |
-| Error classification/auth healing | **Partial legacy + typed driver mappings; no universal interaction materialization** |
-| Watermark seeding | **Legacy transcript path** |
 
 ### A.6 Transcripts, history, search
 

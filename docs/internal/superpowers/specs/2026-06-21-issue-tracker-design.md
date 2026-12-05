@@ -50,7 +50,6 @@ quick git actions, and the full AI assistant (including cross-issue dependency r
 | Worktree creation | daemon `RepoOp` `worktreeAdd` | `apps/daemon/src/daemon.ts` |
 | Session spawn | `SessionRegistry.createSession()` | `apps/server/src/relay.ts` |
 | Session phase events | `sessionAgentStateChanged` broadcast | server relay |
-| Transcript read for context | `read_session_transcript` helper | `apps/server/src/superagent.ts` |
 | SQLite store + migrations | `SessionStore.migrate()` (schema_version) | `apps/server/src/store.ts` |
 | Kanban column rendering | home/derive helpers | `apps/web/src/home.ts`, `derive.ts` |
 

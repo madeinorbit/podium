@@ -54,24 +54,6 @@ wall-clock time.
 These are asserted **as today's behaviour**, so the change shows up as an edit to a test
 rather than as silence.
 
-1. **The existence oracle** (multi-user-readiness §3.1.5). An unknown issue id *succeeds* at
-   the RPC layer and dead-letters at delivery; an id that exists but is outside the caller's
-   scope throws `PRECONDITION_FAILED` and leaks the internal issue id in the message. The two
-   are trivially distinguishable today. Pinned in A3, with the divergence itself asserted.
-2. **`messages.ledger` is operator-only** and documented as such because it exposes other
-   principals' traffic. POD-728 reclassifies it (own traffic for a member, cross-user at admin
-   grade). Pinned in A5.
-3. **The whole operator principal class**, pinned assertion by assertion in A6 and S3:
-   sender derivation (`scope: 'all'` ⇒ operator; `scope: 'none'` + `actorSessionId` ⇒ an
-   **agent**, never the operator), unwrapped-vs-enveloped rendering with the question
-   exception, exemption from the wake cooldown *and* from the daily spawn budget, the
-   "the operator" labels on both sides, `toKind: 'operator'` rows staying queued for UI pickup
-   and being skipped by both `attemptDelivery` and the sweep, `replyTarget` falling back to
-   `operator` for superagent/operator/system senders, and `senderKey` collapsing every
-   operator to the literal `operator` and every superagent to the literal `superagent` — so
-   **all superagent traffic shares one cooldown bucket today**.
-4. **The unreachable-machine arm** of `spawnAgent` (S2), pinned so that the use-grant denial
-   POD-728 adds (§3.1.4 M5) can be told apart from a machine simply being offline.
 
 ## Findings recorded as-is, not fixed
 

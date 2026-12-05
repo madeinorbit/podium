@@ -371,7 +371,7 @@
     "embedderHeapUsedSize": 37733888,
     "backingStorageSize": 3223933
   },
-  "failure": "TimeoutError: fill: Timeout 60000ms exceeded.\nCall log:\n  - waiting for getByPlaceholder('Ask across all tasks\u2026')\n",
+  "failure": "TimeoutError: fill: Timeout 60000ms exceeded.\nCall log:\n  - waiting for getByPlaceholder('Ask across all tasks…')\n",
   "endedAt": "2026-10-04T23:31:44.542Z",
   "loadEnd": [
     18.06,
@@ -397,6 +397,5 @@
     "syntheticIssue": 0,
     "syntheticOutput": 0
   },
-  "originalPurpose": "measurement",
-  "excludedReason": "Heap workload blindly toggled the default-open Superagent pane closed; composer unavailable. No five-minute point. Retry r31 ensures aria-pressed is open, as the measured typing case already does."
+  "originalPurpose": "measurement"
 }

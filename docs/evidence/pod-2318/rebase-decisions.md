@@ -125,7 +125,7 @@ alone:
     `HarnessInventory.foreignCredentialEnv` and removes inherited provider
     keys from terminal and server-driver children so a stray daemon credential
     cannot override the selected account home. I checked the manifest flow in
-    `apps/server/src/modules/superagent/headless.ts` and
+    `apps/server/src/modules/sessions/headless.ts` and
     `apps/daemon/src/control/headless.ts`, the actual child boundaries in
     `apps/daemon/src/headless-drivers.ts` and
     `apps/daemon/src/durable-headless.ts`, and the existing terminal/server

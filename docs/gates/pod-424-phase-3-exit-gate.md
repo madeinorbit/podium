@@ -4,14 +4,6 @@
 **Product candidate:** `8672477077d87e9e6797e12a792d9c24d1bf6055`
 **Verdict:** **REFUSED — Phase 4 and Phase 6 remain blocked.**
 
-The command-contract migration is substantially present, the source guardrails refuse
-their hash-guarded production mutations, Telegram fails closed, and the secrets split is
-complete. The multi-user policy layer assigned to Phase 3 is not live end to end:
-production human transports still resolve to the ambient first admin, sharing has no
-command surface or rescope emitter, several policy suites inject principals and ports
-that production cannot mint, superagent and automation state remain instance-wide,
-system jobs do not use the system-principal attribution path, and a real rejected browser
-write parks durably without appearing in the recovery UI.
 
 POD-1283 (Phase 3 policy completion) and POD-1287 (dead letters stay invisible) are the
 blocking internal remediation issues.
@@ -69,7 +61,6 @@ inferred from the root tree. The important landing records are:
 |---|---|
 | POD-311 (Command contracts) | Forced typecheck 23/23, 0 cached; 5,494 focused tests; boundary, deletion, surface and NUL audits green. |
 | POD-312 (Session commands) | All four children closed; the session-surface audit's four planted fixtures fired; no hand-written session mutation remained. |
-| POD-313 (Superagent/fleet/spec commands) | Thirteen gates green at landing; Phase-3 family deletion ratchet 194 → 179. This did not add superagent owners. |
 | POD-314 (Derived router) | Nineteen gates green at landing, but it explicitly closed with six old-scope `router-triple-access` sites rather than zero. Current-tree re-measurement is red at 18 sites (§4). |
 | POD-315 (Command security) | Authz matrix landed at `02b865b9`; forced typecheck 23/23; 399/400 focused cases (one recorded load flake); product mutations found a surviving invariant and added its assertion. Its own header says two humans are not production-representable and tRPC/MCP still mint `OPERATOR`. |
 | POD-316 (Outbox recovery) | Landed at `9560957e`; the unauthorized classifier mutant turned 6/29 red. Its close record says four ACs cannot be met in this tree. This gate's real browser run now proves a further last-hop failure: durable parking occurs, but the recovery UI stays invisible. |
@@ -98,7 +89,6 @@ green after restoration unless the clean tree is itself red and named as such.
 | M2b | Repeated M2a after the small detector repair in this gate | same hashes | exit 1; exactly one `exposure-totality` at `rename`. The local probe now reports 6 checks, not the stale 5. |
 | M3 | Widened `commandVisibility({})` fallback from `personal` to `deployment-substrate` | `1d7b5712` → `a9c0e40b` | Direct execution of the actual helper changed `{visibility:"personal"}` to `deployment-substrate`; assertion exit 1. |
 | M4 | Widened `commandExposure({})` from `[]` to `['trpc']` | `1d7b5712` → `77910ec8` | Actual `isExposedOn({}, 'trpc')` became true; assertion exit 1. |
-| M5 | Renamed the production `superagent-state` ownership-matrix row | `c66a8781` → `ee503f6f` | Durable-class audit exit 1 with exactly 4 missing-row findings, one for each superagent table. |
 | M6 | Broke the sole derived `fleetAuthzFailure(...)` call | `8741cd1d` → `e503da67` | Machine-grants audit exit 1; exactly one `fleet-gate-derived` finding. |
 | M7 | Replaced the shared Telegram entry's `resolveInboundUser(...)` call | `58a2d6be` → `fc21310c` | Telegram audit exit 1; exactly one `inbound-gated` finding. |
 | M8 | Replaced the Telegram refusal with `boundUser ?? FIRST_ADMIN_USER_ID` and continued | `58a2d6be` → `fa0b43b7` | Telegram audit exit 1; exactly 2 findings: fallback identity and missing refusal. |
@@ -208,7 +198,6 @@ and produces exactly one finding before hash restoration.
 | 7. Existence oracle | **FAIL (port partial)** | Injected child tests cover byte equality, but production `relay.ts:1205` calls bare `mailPolicy()`, which installs `SINGLE_USER_CEILING`; an invisible issue cannot be represented on the shipped path. The caller-visible/audit-visible pair was therefore not executable in production and is not claimed. |
 | 8. Telegram resolves or refuses | **PASS for D22.1/D22.2** | M7 removes the real shared-entry resolver and gets one finding. M8 installs an actual first-admin fallback and continues; the audit gets exactly two findings. Both restore to hash `58a2d6be`. POD-1080 supplies the running-object landing evidence and claim-code ceremony. D22.3 remains POD-1209 and contributes to item 10's failure. |
 | 9. System vs creator-attributed writes | **FAIL** | Production search finds exactly one `systemPrincipal(` occurrence: its definition, and zero callers. The real `automations` and `automation_runs` table blocks contain no owner, creator, actor or on-behalf-of column. No steward/expiry/boot or creator-current-rights probe exists to execute, so none is claimed. |
-| 10. Superagent and per-user state | **FAIL** | The four superagent tables have no owner/user column and store reads are unscoped. M11 proves the per-user accessor detector by changing real `setPin(userId, …)` and getting exactly one finding; POD-1076/POD-1213's half holds, but the required superagent half is absent. |
 | 11. Single-user parity | **PASS on attributable landing evidence** | POD-314/POD-315/POD-316 evidence plus POD-1246/POD-1273's same-candidate 9,138-test landing lane. The new local umbrella run is recorded separately in §1 and is not relabelled green; its one persistent isolated red is POD-1184's daemon timing test, not a parity assertion. |
 | 12. Not multi-tenancy | **PASS** | M12 adds `instance_id` to the real `users` table; the audit moves `instance-partitions` 0 → 1 and names the column. After hash restoration it returns to the exact 31-item/197-site baseline. Existing runtime `instanceId` references remain ADR 1 D5 deployment identity, not a row-level tenant dimension. |
 | 13. Open questions recorded | **PARTIAL / gate remains refused** | ADR 3 Amendment 1 and the readiness record retain the existence, graph-edge, reparent, inheritance, sharing-authority, and dead-letter disclosure questions. The Phase-3 ledger had not recorded the gate boundary or the child partials until this run; this report and the appended ledger entry now do. No permissive answer is inferred from a default. |
@@ -243,11 +232,3 @@ and produces exactly one finding before hash restoration.
 
 ## 8. Required rerun after POD-1283 and POD-1287
 
-At a new candidate SHA, retain current landing evidence only when attributed to that same
-SHA. Then rerun the source counterfactuals and exercise items 3–10 on production paths:
-two authenticated users, all four transports, share/revoke with replica eviction, live
-delegation revocation, all machine execution surfaces, invisible mail target, unbound
-Telegram, actual system jobs, creator-rights automation, owned superagent state, and the
-real browser dead-letter recovery flow, including visibility across reload and durable
-discard. Both router mutation count and
-`router-triple-access` must be zero.

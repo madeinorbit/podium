@@ -28,7 +28,6 @@ The current `Worklist.view-model.ts` no longer contains the old rebuilt worktree
 
 All commands ran in the foreground on flatblock in `~/podium-test-5631`, with a copied `.toolchain`, checkout-local frozen dependencies, pinned Bun 1.4.2 and `node -> bun`. No tests ran on the agent host and no validations overlapped.
 
-`bun run speed:structural` ran under the acquired `meter:flatblock` lease: **30 checks passed, 7 filtered/skipped, 3 files**, 55 screen readers, 1,638 per-reader counters and **zero unexpected failures**. Five existing exceptions belong to POD-5421/POD-5422 (navigation and superagent); none is sidebar/phone section membership. Peak recorded process RSS was 4,844,004 KiB, within the census exception, with neither memory stop condition reached. The lease was released.
 
 In that canonical corpus, desktop section projection and worktree derivations were zero on the heartbeat at both scales. The phone section reader ran one internal `WorklistIssue.rosterIds` derivation at each scale, but no `MobileSection` or `MobileSectionsView` projection. Selection and lane-change counters stayed flat. This green is the existing script's result, not proof that all F08/W03 triggers or rosters are bounded: its actions do not include fold or reorder, and it does not grow the changed band's roster independently.
 

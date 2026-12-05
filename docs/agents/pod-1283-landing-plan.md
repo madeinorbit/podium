@@ -37,10 +37,6 @@ POD-1283's timestamp (19:50) is EARLIER than both of integration's, so the merge
 inserts a migration *into the past*: on a fresh DB it runs first, on an existing
 DB the ledger runs it last.
 
-**Checked, and it is benign for schema outcome:** policy-ownership is pure
-`ALTER TABLE ... ADD COLUMN` across issues/sessions/automations/superagent/etc,
-and it references `sync_feed` ZERO times — so it cannot collide with
-drop-dead-sync-feed. Fresh and existing databases converge on the same schema.
 
 **What is NOT benign is the snapshot chain.** POD-1283's `snapshot.json` was
 generated from a base without integration's two migrations. After the merge the
@@ -84,10 +80,6 @@ Re-measured at integration `008fb9e1`, POD-1283 `8ebfed9a`:
     integration touched since     165 files  (was 115)
     OVERLAP                        24 files  (was 12)
 
-New in the overlap since 03:05: `relay.ts`, `router.ts`, `server.ts`,
-`queries.ts`, `superagent/service.ts`, `superagent/tools.ts`, `oracle-support.ts`,
-`oracle-errors.test.ts`, `oracle-presence.test.ts`, `router.test.ts`,
-`superagent-headless.test.ts`, `relay.conversation-registry.test.ts`.
 
 ### THE TRAP: oracle-presence.test.ts is a MODIFY/DELETE across two branches
 

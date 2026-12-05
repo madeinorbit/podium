@@ -61,15 +61,6 @@ not a target to grow into. **[SCREEN]** cues mark what's on camera. Cut *(parens
 
 **[SCREEN: right-click session → hand off to the VPS machine → departure/arrival morph]**
 
-> Now I move the task that was choking my laptop. The branch, the worktree and the agent's context
-> go with it. Work continues over there; my laptop goes quiet.
->
-> **[SCREEN: superagent/CLI action — Claude's task picked up by a Codex successor]**
->
-> Same move across models. Claude planned this one; Codex implements it. The task carries the
-> context, so the successor starts where the last agent stopped instead of re-reading the repo.
->
-> The thing that makes both of those one operation is that issues own branches — sessions never do.
 
 ## Beat 5 — Close (2:35–3:00) · 56 words
 
@@ -112,13 +103,3 @@ visible on screen, not just spoken.
 
 ## Delivery notes
 
-- Pre-record and time-compress the VPS install. The scroll is the shot; the wait is not.
-- Keep one agent visibly *working* (braille spinner + mono timer) in every shell shot. That's the
-  proof of life, and it's the only perpetual motion in the product.
-- Make the memory pressure visibly bad before cutting to Beat 3 — Beat 2's ending sells Beat 3.
-- The Beat 5 yellow line is a falsifiable claim about the screen. Ship the Signal-Rule de-amber fix
-  (tray glyphs, "ago" stamps, feed pointers) before filming or cut the line.
-- Beat 4's cross-model handoff has no UI — drive it from the superagent or CLI. Don't mime a menu
-  that doesn't exist.
-- If over time: drop the mobile parenthetical first, then Beat 2's last sentence. Never drop the
-  Podium-CLI beat — it's the one thing no one else in this category is doing.

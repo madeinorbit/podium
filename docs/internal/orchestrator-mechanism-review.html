@@ -70,7 +70,7 @@
     <div class="status-strip">
       <div class="status"><span class="pill live">recording</span><b>Event log</b><span>every issue transition + session phase change → <code>podium_events</code></span></div>
       <div class="status"><span class="pill dark">dark</span><b>Steward</b><span>merged, inert behind <code>steward.enabled: false</code></span></div>
-      <div class="status"><span class="pill live">active</span><b>Steering tools</b><span>9 superagent tools for driving sessions</span></div>
+      
       <div class="status"><span class="pill live">stamping</span><b>Provenance</b><span>every new session records who created it</span></div>
       <div class="status"><span class="pill live">active</span><b>Concierge</b><span>the + button: prior-art-aware intake, confirmed-gated starts</span></div>
       <div class="status"><span class="pill live">active</span><b>Git primitives</b><span><code>cleanup</code> + <code>action integrate</code> — guarded, local-only, never the repo root</span></div>
@@ -201,8 +201,7 @@
 
   <section>
     <h2>Mechanism 4 — steering + provenance (the hands)</h2>
-    <p class="lead">The superagent (and soon the concierge, which is the same brain with an intake job) can now fully
-    drive sessions instead of just spawning and killing them:</p>
+    
     <div class="card scroll">
       <table>
         <tr><th>Tool</th><th>What it does / the safety detail</th></tr>
@@ -212,10 +211,7 @@
         <tr><td><code>snooze / rename / set_work_state / hibernate / continue</code></td><td>the remaining metadata + lifecycle knobs, each a thin wrapper whose description exactly matches its server-side gate.</td></tr>
       </table>
     </div>
-    <p class="lead" style="margin-top:12px"><b>Provenance:</b> every session now carries <code>spawnedBy</code>
-    (<code>user</code> · <code>issue:&lt;id&gt;</code> · <code>superagent:&lt;thread&gt;</code>), stamped at creation. That's
-    the audit answer to "where did this session come from?", the future basis for UI grouping/dimming of helper
-    sessions, and the precondition for any steward policy like "only nudge sessions I dispatched".</p>
+    
   </section>
 
   <section>

@@ -223,7 +223,6 @@ The fixture-harness test should exercise meaningful supported behavior, not pass
 
 ### Not every harness name is leaked vendor knowledge
 
-The clearest counterexample is `packages/runtime/src/harness-defaults.ts`. It contains Podium’s preferred harness order for the superagent and explains that this reflects which combinations Podium has exercised. **That is product policy, not an intrinsic fact about a harness.** 
 
 Moving that ranking into each adapter would make the adapter less conceptually clean. It would conflate “what this harness does” with “what Podium currently prefers.”
 

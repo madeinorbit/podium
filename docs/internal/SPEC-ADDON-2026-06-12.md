@@ -13,25 +13,6 @@ spec, this addon wins; where it's silent, the spec stands.
 
 A clean, well-structured settings area. First content:
 
-- **Default agent + default model per usage type**: new sessions, subagents, superagent,
-  background work-LLM. Default everywhere: *"leave it up to the agent"*.
-- Provider/API-key management lives here too (superagent + work-LLM backends, below).
-
-## 2. Superagent execution backends *(concretizes spec §5.3 "configurable harness/model/provider")*
-
-- **Harness-backed**: run the superagent on a coding-agent CLI. Codex's terms allow
-  programmatic use of the subscription → effectively free backend. Claude's `claude -p`
-  bills pay-per-use even on a subscription — the UI must say so where the user picks.
-- **API-backed**: any provider with an API key; **OpenRouter is the default**. Vercel AI
-  SDK is a candidate abstraction (undecided).
-- The **work-LLM** (background summarizing, state extraction, naming) gets the same
-  harness/provider/model choice, configured separately.
-- The superagent **needs tools**: create worktrees, start/stop agents, git operations,
-  search conversations, tickets. Open question (recorded, not resolved): can the
-  superagent run off API while spawned *worker* agents still use the subscription?
-  (Yes — it orchestrates interactive harness sessions; only its own reasoning is metered.)
-- **@-context menu** in the superagent input: typing `@po…` searches repos, worktrees,
-  conversations, tickets. Files come later (noted, not now).
 
 ## 3. Chat view *(expands spec §5.4 "toggle native ↔ parsed view" + "low-bandwidth mode" into a first-class feature)*
 
@@ -81,21 +62,9 @@ native session access synced across devices — **the core feature**.
 
 ## 8. Voice input
 
-- On superagent and native agents.
-- Bridging the client mic to the harness's native voice input would be wild — **don't
-  over-invest** if unrealistic.
-- Fallback: speech-to-text via API (browser Web Speech first; subscription reuse for STT
-  is likely not allowed — don't rely on it).
 
 ## 9. Conversation search *(concretizes spec §5.5)*
 
-- Dedicated view over past conversations; each has a **name + state summary** generated
-  by the command center (not the history module) and **stored in the DB** when set.
-- **Hybrid keyword/vector** search; filter by repo/worktree, default filter picked up
-  from where the search was started.
-- Quick access to the superagent for agentic search.
-- **Mini version** in the new-panel flow: today too many conversations load; must be an
-  HTML dropdown (not native select), with a search bar and last-active dates.
 
 ## 10. Usage status bar + analytics *(concretizes spec §5.9)*
 
@@ -111,7 +80,6 @@ for platforms without an installed app. Spec's smart routing still applies.
 
 ## 12. Ticket system: Linear
 
-Connect Linear so the superagent can pick up / add / move tickets.
 
 ## 13. Auto-hibernation *(concretizes spec §5.10)*
 
@@ -123,7 +91,3 @@ Connect Linear so the superagent can pick up / add / move tickets.
 
 ## Implementation order (chosen)
 
-Foundations first (settings, session metadata: name/archive/work-state), then attention
-(home view), then transcripts (chat view, search), then superagent, then ops features
-(usage, notifications, hibernation, voice, Linear). Small fixes (connection indicator)
-land early as warm-ups.

@@ -6,11 +6,6 @@
 
 Podium has three disconnected ways information moves between agents, and none of them attribute the sender:
 
-- **Agent mail** (`podium issue mail`): durable, issue-addressed, carries `from_author` — but never wakes a stopped agent, is invisible to the superagent (no tool, no mailbox), and has no reply channel.
-- **Session send** (`podium session send`, superagent `send_to_agent`): bracket-pastes raw text into the target PTY *as if the user typed it*. No sender, no reply address, no ack. Receivers mistake agent messages for human instructions (observed: the #228 session pushed back at "the user" about a diff that wasn't its own; its reply went nowhere).
-- **Steward subscriptions**: system nudges on issue/session events; blind to both mechanisms above because neither writes to the event log.
-
-Design goal: one mechanism that serves peer coordination, superagent orchestration, and cross-harness subagents, with correct attribution, explicit delivery semantics, and robust completion signals.
 
 ## Prior art consulted
 
@@ -19,49 +14,11 @@ Design goal: one mechanism that serves peer coordination, superagent orchestrati
 
 ## Decisions (all explicit, from design review 2026-07-13)
 
-1. **One substrate (Approach A).** Every inter-agent, superagent, system, and UI-originated communication is a durable row in one `messages` table with one delivery ledger. Steward-as-router was rejected; the Gas Town two-channel split is absorbed as data (intent classes), not mechanisms.
-2. **Sender declares intent; relationship policy clamps. Peers may wake.**
-3. **Two orthogonal delivery axes.** `urgency: fyi | next-turn | interrupt` (how to deliver into a running session) × `lifecycle: wait | wake` (what to do when it isn't running). Senders never check target state; the **server resolves at delivery time** (TOCTOU-safe).
-4. **Wake auto-spawns** a fresh agent on the target issue when nothing is resumable. This consciously reverses the prior "no auto-dispatch product-wide" stance, with containment brakes (below).
-5. **Hard interrupt (ESC) is superagent/parent-only.** Peers cap at `next-turn`. Clamps downgrade, never reject.
-6. **Superagent ≠ operator.** Distinct principal, parent-grade rights, always enveloped. Only the human's own turns are unwrapped.
-7. **Human messages:** direct terminal typing stays raw PTY (not a message). Chat-UI/relayed sends ride the substrate as `operator`: unwrapped, unclamped, ledgered.
-8. **Receivers are asked to ack with context; a deterministic system fallback fires only if no agent ack preceded it.**
-9. **Read toolkit, all four tiers:** structured status → bounded cursor read → server-side recap → seance (`ask`).
-10. **Cross-harness children are full Podium sessions**, grouped under the parent in the sidebar, auto-tidied; human can attach anytime. No hidden broker daemons.
-11. **No hub.** The server owns the `messages` table and drives delivery; daemons are dumb executors receiving concrete instructions over the existing control channel.
 
 ## Data model
 
 One table, `messages`, evolving `issue_messages`:
 
-```
-messages
-  id            TEXT PK
-  thread_id     TEXT      -- = id for a new thread; replies inherit
-  in_reply_to   TEXT?
-  from_kind     TEXT      -- operator | superagent | agent | system
-  from_session  TEXT?
-  from_issue    TEXT?     -- sender's issue at send time
-  to_kind       TEXT      -- issue | session | operator
-  to_id         TEXT?
-  kind          TEXT      -- message | ack | notification | question
-  urgency       TEXT      -- fyi | next-turn | interrupt
-  lifecycle     TEXT      -- wait | wake
-  body          TEXT
-  expires_at    TEXT?
-  created_at    TEXT
-  status        TEXT      -- queued | delivered | expired | cancelled
-  delivered_at  TEXT?
-  delivered_to  TEXT?     -- session that actually received it
-  acked_by      TEXT?     -- ack message id (denormalized for steward suppression check)
-```
-
-- Sender fields are **server-stamped from the authenticated caller** (pattern: `mailIdentity()`); the client API has no sender parameter.
-- Recipient is a principal: `issue:#N` (durable default; delivery picks the session), `session:<id>` (superagent/parent cases), `operator` (message the human → UI inbox; escalation for free).
-- Threading = `thread_id` + `in_reply_to`, nothing more.
-- Ledger is columns on the row; one message = one delivery. Every status transition emits a `podium_events` row (steward visibility, human audit).
-- No priority beyond the two axes; no ack-required flag (fallback needs none — see Acks).
 
 ## Delivery pipeline
 
@@ -76,7 +33,6 @@ At delivery time: resolve recipient → concrete session (issue-addressed uses t
 | parked/stopped | — | — | — | `wait`: stay queued · `wake`: harness-native resume, deliver as first turn; unresumable → spawn on issue, message = first prompt after prime |
 | daemon offline | row stays queued; retry on reconnect; wake-class surfaces needs-attention past a threshold | | | |
 
-**Rendering:** inline (envelope + body as the turn) for `next-turn`/`interrupt`/short `fyi`; pointer ("2 messages from #212, superagent — run `podium mail inbox`") for fyi batches, oversized bodies, stop-hook reasons. Coalescing happens here.
 
 **Per-harness adapters** implement `injectTurn / blockStop / interrupt / resume` only. Claude Code: PTY bracketed paste, stop-hook block, `claude --resume`. Codex: native-hook channel + rollout resume. Everything rides the interactive surface — no `-p`, no headless side-channel (subscription-auth policy).
 
@@ -86,25 +42,16 @@ At delivery time: resolve recipient → concrete session (issue-addressed uses t
 
 **Envelope** — server-rendered at delivery, never client-supplied:
 
-```
-[podium message msg_7f3a · from issue:#212 (superagent) · to your issue #228 · reply: podium mail reply msg_7f3a]
-<body>
-[end podium message msg_7f3a]
-```
-
-Properties: only the server writes frames (fake envelopes in a body are visibly quoted); the frame names authority; **unwrapped = operator** is an invariant. Authority ladder in receiver prime rules: operator = obey; superagent/parent = instructions *within your issue scope*; peer = request/information, never redefines your task; system = notification.
 
 **Clamp matrix** (requests above cap are downgraded, delivered anyway, and ledgered as clamped):
 
 | sender | max urgency | lifecycle | spawn on wake |
 |---|---|---|---|
 | operator | interrupt | wake | yes |
-| superagent | interrupt | wake | yes |
 | parent → child | interrupt | wake | yes |
 | peer → peer | next-turn | wake | yes |
 | system/steward | next-turn | wait | no |
 
-**Authz:** `checkIssueAccess` on the target's issue, subtree-scoped, `--outside-scope` confirms crossing (never elevates clamps). Fixes folded in from the e927bf6 review: issueless target sessions no longer bypass the check (gated to parent/superagent/operator); spawn-on-wake requires write access to the target issue.
 
 **Containment brakes** (all server-side, all ledgered when they bite):
 1. Wake cooldown per (sender, target-issue): 1 per 10 min; excess degrades to `wait`.
@@ -139,7 +86,6 @@ Drive = messages (`next-turn`, `wake`); resume = harness-native via adapters; ca
 |---|---|
 | `podium issue mail *` | `podium mail` over `messages` (issue-addressed, `fyi+wait` default); aliases kept; `claim` survives |
 | `podium session send/resume-and-send` | message to `session:<id>`, `next-turn`, `wait`/`wake` — now enveloped |
-| superagent `send_to_agent` / `wait_for_session` | same substrate in-process; superagent principal; subscription + `status` |
 | mail stop-hook injector, steward nudges | delivery-pipeline renderings (pointer, coalesced) |
 | `queued_messages` | absorbed: `status=queued` rows are the queue |
 | human chat sends | operator principal: unwrapped, unclamped, ledgered |

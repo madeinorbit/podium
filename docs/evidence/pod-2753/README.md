@@ -5,20 +5,20 @@ every session on the machine, so the SDK's failures were the daemon's failures.
 This directory holds the rig that proves it now runs somewhere the daemon can
 afford to lose, and the record of losing it.
 
-## The scripts
+The historical endpoint driver was retired on 2026-12-05. Current SDK process isolation is covered by the daemon integration tests.
+
+## The retained scripts
 
 | file | what it does |
 | --- | --- |
 | `drive-env.sh` | isolation environment for the `p2753` instance — source it, never execute it |
 | `drive-up.sh` | brings up server + daemon, split and detached, from this worktree |
 | `drive-verify.sh` | **refuses to let you measure anything** until the running processes are proven to be the commit you name |
-| `drive.ts` | the drive: control turn, process topology, kill, recovery |
 | `drive-down.sh` | stops the pair, keeps the state and logs |
 
 ```
 bash docs/evidence/pod-2753/drive-up.sh
 bash docs/evidence/pod-2753/drive-verify.sh HEAD
-bun  docs/evidence/pod-2753/drive.ts
 ```
 
 ### On the `build-a-rig.sh` this issue's brief asked for
@@ -138,11 +138,6 @@ $ PODIUM_CLAUDE_SDK_HOST=1 ./podium       # sentinel set, one turn on stdin
 
 ## The one claim the rig does NOT make
 
-"A concurrent sibling session is unaffected" needs two live turns at once, and
-this instance cannot cheaply provide them: only the `global` superagent thread
-exists without a real session behind it, and one live turn per thread is enforced.
-That claim is proven in `apps/daemon/src/claude-sdk-client.test.ts`, which runs two
-real child processes, kills one mid-turn and requires the other to complete.
 
 ## What an adversarial review broke, over three rounds
 
@@ -175,11 +170,6 @@ quietly repaired, because the shape they share is the point.
    compiled entry is now *walked*; only its direct, dynamic, sentinel-guarded edge
    is dropped.
 
-4. **A timed-out turn reported SUCCESS with truncated output.** `interrupt` ends
-   the SDK stream gracefully, so the host sends `done`, and the client resolved
-   it. A 30-second superagent budget was enough to show a human half a sentence as
-   the assistant's complete reply. The driver this replaced ended with
-   `if (interrupted) fail('turn timed out')`; losing that was a regression.
 
 Plus one the reviewer found in the host: **it did not wind down when its daemon
 died mid-turn**, though its own comment said it did — the EOF branch only handled
@@ -342,23 +332,6 @@ cache, and the gate went green. Nothing about the change.)
 The drive was wrong three times before it was right, each time in the direction of
 a **false negative** — a passing system reported as broken:
 
-1. `pgrep -f claude-sdk-host` matched the driving shell's own command line (it
-   contains the string) and reported a live host for the whole run. The fix reads
-   `/proc/<pid>/cmdline` AND requires the process to be a child of this daemon.
-   The same trap bit a `pkill` later in the session and killed the shell issuing it.
-2. A settle predicate of "the thread stopped changing" was satisfied by an empty
-   thread three seconds in, and failed the control turn before it had begun. A
-   settle condition satisfied by nothing having happened yet always fires before
-   the thing it waits for.
-3. `superagent.history` is EMPTY on success — it holds server-side notices, and a
-   successful reply is written by the harness to its own JSONL. `watermarkItemId`
-   does not advance per turn either. Success has to be read from the transcript,
-   which is where the human's answer actually lands.
-4. **`drive-verify.sh`'s own check 4 could not fail** — the worst one, because it
-   was in the script whose stated job is refusing unproven measurements. It
-   grepped `/proc/<daemon>/map_files` and `/proc/<daemon>/fd` for the package
-   name. A JS module is `read()` and closed, never mmapped, so a process holding a
-   **callable `query()`** shows:
 
    ```
    /proc/<pid>/maps      matching claude-agent-sdk : 0

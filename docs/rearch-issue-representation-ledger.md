@@ -86,14 +86,6 @@ measured here.
 The inventory survived three review rounds and was executed from, not re-litigated. Two verdicts did
 not survive contact with the code, and both are recorded rather than quietly diverged from.
 
-**#14 `IssueInfo` (workflows) is not a drifted duplicate of #13 `FocusIssueInfo`.** §6.4 says it
-deletes in favour of it. `FocusIssueInfo` is `{seq,title,stage,repoPath}` for a superagent prompt
-line; `IssueInfo` is a worktree-placement check and the only member any caller reads is
-`worktreePath`. They share `repoPath` and nothing else. Collapsing them would force a port to carry
-members it never reads and lose the one it does, against ADR 4's rule that narrow R5 ports stay
-distinct. Both are now `Pick`s and neither is deleted. `IssueInfo`'s `id`/`repoId`/`repoPath` had no
-reader at any call site — typecheck is what established that, not a grep — and are gone with the
-relay literal that supplied them.
 
 **#16 `IssueAutoArchiveObservation` must stay restated.** Its field names coincide with the
 aggregate's; its schemas do not. `.min(1).max(256)` are input bounds on an untrusted steward
@@ -494,7 +486,6 @@ Lanes actually run, uncached, on this branch:
 | `wire-golden.test.ts` | 87 passed |
 | `entities/issue-projections.test.ts` | 9 passed (new) |
 | `upstream-forwarder.optimistic-patch.characterization.test.ts` | 24 passed (new) |
-| issues + workflows + superagent + git-state modules | 59 / 97 / 8 / 27 passed |
 | web unit lane (full) | 173 files, 1361 passed, **1 failed** — see below |
 
 **The one web failure is a load flake, and it is reported as a flake rather than as green.**

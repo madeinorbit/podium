@@ -33,7 +33,6 @@ The baseline entry source map contained all of the requested cold surfaces:
 | Workflows | 7 | 57,547 B | absent |
 | Merge queue | 2 | 23,460 B | panel absent |
 | Messages | 2 | 8,976 B | panel absent |
-| Superagent | 2 | 16,644 B | panel absent |
 | Git | 4 | 40,509 B | panel absent |
 | Files | 2 | 11,924 B | right-dock tree absent |
 | Motion demo | 1 | 4,909 B | absent |

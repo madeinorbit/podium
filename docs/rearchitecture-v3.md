@@ -37,63 +37,6 @@ The rewrite lands five moves, end to end, with no intermediate state left behind
 
 ### Adopted decisions (binding)
 
-- **Route A** — the full first-principles redesign, not incremental patching; phases
-  ordered so guardrails and contracts land before extraction.
-- **ADR gate POD-359 runs BEFORE Phase 1.** The 8-ADR pack (ownership matrix, sync
-  protocol, command security/lifecycle, representation policy, peer topology, replica
-  storage, plane/message inventory, package topology) is committed to `docs/adr/` and
-  human-signed-off before the model phase consumes its decisions.
-- **Version negotiation is a PERMANENT mechanism; the concrete legacy adapter EXPIRES.**
-  The wire ships a permanent negotiation mechanism; the N/N-1 legacy adapter (POD-308)
-  is a deletion-audit item with a deadline — expired and deleted by Phase 7 at the
-  latest (POD-294/POD-337 track the expiry). The internal snapshot pipeline dies in
-  Phase 2 regardless.
-- **Two processes, one peer protocol** — server and daemon speak the same peer framing;
-  role-specific auth strategy modules, not a conditional god machine (ADR 5, POD-317,
-  POD-327 mirrors the gateway contract from the daemon side).
-- **Transactional replica storage** — IndexedDB on web (OPFS only if the pre-ADR spike
-  proves a threshold need), SQLite on mobile; localStorage/AsyncStorage only for small
-  preferences/degraded fallback; crash/power-loss/quota semantics tested at every
-  entity/cursor/outbox boundary (ADR 6, POD-307).
-- **Best-available state channel per provider** — hooks where supported,
-  provider-specific polling otherwise, classifier as lowest-confidence fallback inside
-  the claude manifest; every signal carries source + confidence, reducer prefers higher
-  confidence (POD-326).
-- **HarnessId / BuiltinHarnessKind dual form** — closed enum in-repo (compile-time
-  totality), open branded string + serialized capability descriptor on the wire, with
-  incremental-completeness manifests, so unknown kinds degrade gracefully without
-  lockstep redeploys (POD-303, POD-325).
-- **MULTI-USER WITHIN ONE TENANT** (user decisions 2026-07-28/29; full record and rationale in
-  `docs/multi-user-readiness.md`; encoded as ADR 9 + amendments to ADRs 1/2/3/4/7 under POD-359).
-  Podium gains users, ownership and sharing, with realtime collaboration kept open as a path.
-  The binding parts, because each overturns a decision the pack justified by single-operator use:
-  1. **Private by default, and the visibility machinery is built in Phase 2** — ADR 2 D2's unscoped
-     feed is overturned. Per-principal filtering REQUIRES watermarks (a suppressed row is otherwise
-     an invisible permanent gap that heal-loops forever) plus a rescope/evict event, because a
-     grant or revoke changes visibility WITHOUT the entity's revision moving. Load-bearing from day
-     one, so its conformance cases are a Phase-2 gate condition, not a follow-up. **All of it lands
-     before POD-308's wire cutover** — POD-1077 blocks POD-308, and that edge is not advisory.
-  2. **Agents are principals delegated from a human** — rights are the agent's scope intersected
-     with its human's CURRENT rights, resolved live at every apply, never a snapshot; the human is a
-     ceiling while the default grant stays narrower (its issue subtree); attribution is the pair
-     actor + on-behalf-of; agent output is owned by the delegating human; the delegation lifecycle
-     IS SessionBinding (POD-323). Sub-agents chain, never widening.
-  3. **Machines are owned compute** — `see` / `use` / `manage` are separate grants, `use` is a
-     code-execution boundary rather than a privacy one, a newly paired machine is private to its
-     pairer, and the all-in-one host is not ambient team compute.
-  4. **The superagent is per-user; system jobs are not delegated** — system principals may read
-     across owners but write only as `system`, never as a person.
-  5. **Not multi-tenancy.** ADR 1 D5 (InstanceId is a deployment partition) is UNAFFECTED —
-     multi-user lives INSIDE one instance. Do not add `instance_id` columns.
-  Deliberately open, per feature: which existence facts leak; whether a cross-boundary graph edge is
-  hidden or shown opaquely; that `reparent` is now permission-affecting; per-class owner/grant
-  inheritance on create.
-- **HUB DEFERRED** per spec (user decision, confirmed 2026-07-13).
-  In scope: local topology (clients + one server + N paired machine daemons) plus the
-  preserved federation SEAM (feed identity, origin/causation, reserved peer-capability
-  fields, kernel ports free of same-machine assumptions, parameterized conformance
-  suite). Out of scope: any federated product behavior — parked in POD-353.
-  UpstreamSync/UpstreamForwarder are retired during the rewrite (POD-309).
 
 ---
 
@@ -374,7 +317,6 @@ pre-split into bounded children following the protocol
 | POD-306 Replica + Outbox | POD-369…373 |
 | POD-307 client storage | POD-374…378 |
 | POD-312 session mutations | POD-379…382 |
-| POD-313 superagent/fleet/spec mutations | POD-383…386 |
 | POD-317 gateway | POD-387…391 |
 | POD-319 SessionService split | POD-392…395 |
 | POD-325 harness/pty split | POD-396…399 |
@@ -1948,117 +1890,14 @@ the step 9 rollback log; the §T1 rows filled in. Then `podium issue needs-human
 
 ### Phase 3 — Command registry as the universal write surface (POD-290) · exit gate POD-424
 
-**Scope:** L1/L3 split + framework (POD-311), session mutations (POD-312 → 379–382 +
-handoff POD-642), superagent/fleet/specs (POD-313 → 383–386), derived router (POD-314),
-command security (POD-315), offline classes + outbox UX (POD-316), secrets/preferences
-split (POD-352 → 418–421), agent-mail (POD-640) and workflows (POD-641) routers
-(post-freeze additions, gate via the POD-314→POD-315 chain), **Telegram identity binding
-(POD-1080 — multi-user, 2026-07-29)**.
-
-**Cut lines:** contracts at L1, handlers at L3, joined at composition roots.
-The Telegram bridge still has no tRPC mutations — no migration child, and its reactions
-remain POD-321's business. What multi-user adds there is narrower and different: per-user
-superagent makes the *inbound* Telegram edge an AUTHENTICATION surface (an arriving message
-must resolve to a user via a claim-code binding; unknown chats fail closed), which is
-POD-1080, not a mutation migration.
 
 **Verification steps (gate POD-424):** no hand-written mutation procedures (audit);
 authz matrix green across four transports; offline classes + dead-letter UX
 runtime-verified; secrets split complete; ledger + as-built updated.
 `podium issue tree 290`.
 
-#### LEDGER ENTRY — POD-383 (3.3a superagent thread contracts): the dedupe, and what decided it
-
-**Seven contracts, one visibility class, and the class was READ rather than copied.**
-`sendTurn · interruptTurn · openInTerminal · clear · restart · startBtw · concierge` are
-now L1 contracts in `packages/commands/src/superagent/`, joined to `SuperagentService` in
-`modules/superagent/registry.ts`, with the `superagent:` router derived from the table.
-All seven write ONE row on ADR 1's matrix — `superagent-state` — which ADR 9 D8 S2
-classifies `personal` ("MY threads never surface in YOUR sidebar"). Deliberately NOT
-`per-user-state`: that class is for a facet whose value DIFFERS PER READER, and a thread's
-history, binding and turn machine are one fact owned by one person.
-
-**The assertion that pins it needed a probe to mean anything.** `visibilityClassOf()` is
-TOTAL and default-closed — it returns `'personal'` for a row id it has never heard of,
-which is every superagent contract's answer. Asserting the constant against it without
-first proving the row RESOLVES is a check that passes against a typo. The suite therefore
-asserts the row is declared, then asserts the class, then shows the backstop firing on a
-row id that does not exist. The same shape POD-731 used, and the reason it is used again is
-that the failure it prevents is invisible in a green run.
-
-**WHICH NAME SURVIVED WAS A MEASUREMENT, NOT A PREFERENCE.** `superagent.send` and
-`superagent.sendTurn` were two procedures with byte-identical input schemas and one body,
-both forwarding to `SuperagentService.sendTurn`. POD-1075's precedent is that PERSISTENCE
-decides between two names for one thing. The census: ELEVEN call sites name `sendTurn` —
-apps/web `SuperagentView` and `ChatView`, apps/mobile `SuperagentScreen`,
-`packages/client-core`'s engine, and the browser e2e that asserts on the outgoing request
-URL — and ZERO name `send`. The alias's own comment ("the generic entry the panel uses")
-was already false. It is DELETED, not re-homed or deprecated: tRPC serves by name over
-HTTP, so a client bundle older than this change would 404 on `send`, and that caveat is
-recorded rather than glossed — but a deprecation window would preserve a name nothing has
-ever sent, which is precisely how a fork survives a dedupe.
-
-**Delivery classes were decided per command, and the matrix row is NOT the answer.** The
-`superagent-state` row says `offline: offline-eligible`; that is a statement about
-REPLICATING THE ROWS, not about QUEUEING THESE COMMANDS, and conflating the two is how an
-outbox learns to replay a harness turn. Six of the seven govern a LIVE harness and refuse
-on liveness (a turn in flight, the terminal lock) — a refusal conditioned on liveness
-cannot be honoured at drain time, when the world has moved. `startBtw` runs no turn, upserts
-one row and is idempotent, so it is the one `offline-eligible` contract. Nothing names
-`outbox`: ADR 3 D3 serves a transport because a contract NAMES it, never because a class
-would have permitted it.
-
-**Machine `use` on three, and the line is where code can run.** `sendTurn`, `concierge` and
-`openInTerminal` place work on owned compute (readiness §3.1.4 M2's code-execution
-boundary), which forces `online-only` via D18.3 and
-`distinguishesUnauthorizedFromUnreachable: true` via M5 — a pairing
-`classificationErrors` enforces. `interruptTurn`, `restart`, `clear` and `startBtw` place
-nothing; classifying every touch of a running process as `use` would make the verb mean
-"near compute" instead of "may cause code to run".
-
-**THE ANCHOR FOLLOWED THE CODE, and the report says which of MOVED and VANISHED happened**
-(POD-1180's lesson, applied rather than cited). The duplicate PROCEDURE VANISHED: no file
-in the repo declares `superagent.send`. The surviving CALL MOVED: `ctx.superagent.sendTurn(`
-in `router.ts` became `s.sendTurn(` in the joined table, because the router is now derived.
-A detector still scanning only `router.ts` would have read the move as a win — its own
-throw guard fired instead, which is the guard working. Both homes are scanned now, so
-re-adding the alias in either is still counted. `send-turn-duplicate` 1 → 0; deletion audit
-194 → **193 sites**, 25 items, baseline ratcheted DOWN.
-
-**Two instruments, because neither is sufficient.** `scripts/audit-superagent-commands.ts`
-resolves no modules and reads source text; `modules/superagent/derived-surface.test.ts`
-inspects the ASSEMBLED `appRouter` object. POD-732's standard is that "an empty router
-satisfies every absence claim perfectly", so the runtime arm asserts the POSITIVE first and
-on the same procedure map — the seven are served as mutations, the two reads as queries,
-the nine paths are exactly those nine — before it asserts that `send` is absent. Mutation
-evidence: re-adding `send:` to the joined TABLE does not compile (`satisfies
-Record<SuperagentContractName, …>` rejects the key, TS2353) and is reported as INVALID
-non-evidence; the VALID kill is a hand-written `send:` procedure in the router, which
-compiles and is caught three ways — source gate, runtime test, and the deletion ratchet.
-
-**One defect this run's rules caught that vitest could not.** The derived procedure's output
-type was `ReturnType<handler>`, and four handlers are `async`, so tRPC wrapped an already-
-Promise output and shipped `Promise<Promise<{…}>>` to the client. Every server test stayed
-green; `apps/web` failed to typecheck against `PodiumClientApi`. `Awaited<>` is the fix, and
-the workspace typecheck is what found it — the in-package one said nothing, because the
-damage lands at the consumer.
-
-**Left for POD-386 (3.3d):** the machines/repos/specs half of the cutover. The superagent
-router is done here because a contract table with no dispatcher is mechanism without
-coverage; POD-386 inherits a router whose superagent arm is already derived and audited.
-
 #### LEDGER ENTRY — POD-386 (3.3d cutover + router audit): what was actually left, and the gate that composes
 
-**Four fifths of the deliverable was already done, and finding that out was the first
-job.** The brief pointed at POD-311/POD-640, which each turned a redesign into a
-re-pointing after measuring. Same here: POD-383 derived the superagent arm, POD-384 derived
-machines/repos/discovery and moved the hub gate into the contract, and each shipped a paired
-audit. The census below is the measurement — 34 hand-written `.mutation(` in `router.ts`,
-of which the 3.3 families held exactly **three**, all in `specs`. POD-385's scope stopped at
-L1: it declared the three spec contracts with `exposure: ['trpc', 'relay', 'cli']` and
-repointed `specsInputs` at their schema instances, but `router.ts` still built the
-procedures by hand — a contract declaring a transport that nothing derived. That is the
-whole cutover that remained, and it is now `modules/specs/registry.ts` + `trpc.ts`.
 
 **FORK RESOLVED — no `serverRole` gate on the spec family.** The fleet derivation picks its
 base procedure from each contract's `serverRole` because three of its ten are hub-only. No
@@ -2067,16 +1906,6 @@ contract NAMES it; deriving a gate from a field nobody declared would invent the
 What actually decides a spec write is the repo-root allowlist inside `SpecsService`, which
 every transport already runs and which this issue deliberately did not move.
 
-**SEVEN LOCAL ABSENCE CLAIMS DO NOT COMPOSE INTO A GLOBAL ONE, and that is why the second
-gate exists.** `audit:sessions`, `audit:workflows`, `audit:issues`, `audit:mail`,
-`audit:superagent`, `audit:fleet` and the new `audit:spec` each say "no hand-written
-`.mutation(` in MY routers". Every one of them is true of a `router.ts` that grew a
-brand-new router full of hand-written writes, because no audit owns a router nobody has
-claimed. `audit:router-mutations` reads the whole file: every top-level `t.router(` literal
-is accounted for exactly once — derived family, or `pending` with its remaining keys and
-owning issue — and a router in neither list is a finding. The total is ratcheted (31, down
-from 34) AND the membership is named, so a decrease must say WHICH key vanished. A bare
-delta is what POD-1180 exists for.
 
 **THE SETTINGS GUARD IS A TWO-DIRECTION CLAIM, which is the unusual part.** POD-313's own
 title carves settings out of this phase ("settings via #352"), so the obligation is that
@@ -2227,10 +2056,6 @@ human principal resolves through the first-admin compatibility path, and mail/ma
 ports still default to single-user allow-all behavior. The synthetic person-scoped matrix
 does not substitute for a second authenticated human crossing the real boundaries.
 
-**Required policy subjects are absent.** There are no registry share/unshare commands or
-production rescope emitter; superagent state has no owner; scheduled automations have no
-creator attribution/current-rights execution; and no production steward, expiry, or boot
-reconcile path invokes the system principal.
 
 **The offline zero failed in the real application.** The official desktop Playwright
 harness planted a durable rename, the real tRPC validator returned HTTP 400, and the
@@ -2387,9 +2212,6 @@ deliberate behavior change are recorded in
 
 Conversation identity, subagent segment repair, discovered-conversation curation, the paced transcript lake and mirror, transcript FTS, and omni-search now compose under modules/memory. The transport procedures remain in modules/conversations but receive a principal-bound MemoryReaderView; no production caller maps a native conversation id, reads a lake path, or queries a transcript index directly. The former 660-line conversations repository is a 32-line aggregate over four repositories: registry 106 lines, conversation index 127, mirror checkpoints 57, and transcript index 116. The application side is split into service 310, lake 133, transcript indexer 295, search 222, visibility 120, and reader types 10 lines.
 
-Search is an authorization boundary, not a convenience helper. MemoryVisibilityPolicy is the single query-time decision point over session, issue, conversation, transcript, superagent-thread, and setting classes. Personal sources resolve the current owner and live grants; unknown document classes refuse by default. Filtering happens before FTS normalization, deduplication, ranking, limits, counts, or facets, and callers cannot pass a prefiltered id set. The unresolved existence policy is one exported switch whose current conservative value makes counts and facets describe only the visible slice; POD-1070 may change that decision. A regression seeds another user with matching session, issue, conversation, transcript, and superagent content and proves the first user receives no hit, snippet, or ranking influence.
-
-Transcript pages remain bulk-plane request/reply through DaemonRpcService. It authorizes the carried user, delegated agent, or system reader before asking either the daemon or the lake; an invisible and an unknown session both return the same empty page. Superagent transcript and search reads use the thread owner delegation, not an ambient operator or system promotion. Discovery indexing and boot repair remain system derived-field maintenance: they may read across owners, stamp no human, and every indexed row inherits the source conversation scope. InstanceId remains the independent deployment partition and no instance_id column was added.
 
 The watchdog scar tissue is unchanged: MirrorService still pulls 256 KiB chunks with a 25 ms unreferenced breather and a 16 MiB pass budget, while transcript indexing keeps its existing bounded windows and pass pacing. POD-624's negative summarize result cache was re-homed verbatim into packages/harness at schema version 3, so unchanged guardian or parse-diagnostic files do not reread 64 KiB heads every scan and vanished negative rows prune without a false conversation removal. The durable conversations.discovery-index reaction remains system-principal, startup-reconciled from registry, lake, and checkpoints, idempotent by machine/native/source revision, and scope-inheriting.
 

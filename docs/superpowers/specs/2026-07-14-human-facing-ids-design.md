@@ -41,9 +41,6 @@ Prime/hook text instructs agents to always reference issues and sessions as nice
 
 ## 6. Clickable refs — everywhere, including the terminal
 
-- **Markdown surfaces** (ChatView, SuperagentView, issue notes): a linkify pass in the markdown pipeline (analogous to the existing file-path linkification) turns `PREFIX-N` and `PREFIX-N-LETTER` tokens into ref anchors.
-- **Native terminal view**: an xterm.js `registerLinkProvider` matching the same token grammar on visible rows — same mechanism as URL links, no output parsing. In scope for v1 (explicit decision: no deferring).
-- Only tokens whose prefix matches a registered repo prefix are linkified (avoids false positives like `UTF-8`).
 
 ## 7. Click semantics (uniform)
 

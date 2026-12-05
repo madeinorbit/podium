@@ -97,10 +97,10 @@
 <div class="tablewrap"><table>
 <tr><th>#</th><th>Site</th><th>Loop context</th><th>Reads only</th><th>Est. impact</th></tr>
 <tr><td class="hot">H1</td><td><code>messages/gate.ts:642</code></td><td>.map over every inbox/ledger row (≤50/RPC)</td><td><code>.seq</code></td><td class="hot">up to 50 × 45ms ≈ 2.3s per inbox/ledger RPC — likely today's worst remaining single-RPC stall</td></tr>
-<tr><td class="hot">H2</td><td><code>superagent/tools.ts:721</code></td><td>.map over ≤50 search results</td><td><code>.seq</code></td><td class="hot">up to ~2.3s per superagent search</td></tr>
+
 <tr><td class="warm">H5</td><td><code>messages/service.ts:1067/1079/1117</code></td><td>per message in delivery batch renders</td><td><code>.seq</code></td><td class="warm">45ms × batch size on every mail delivery</td></tr>
 <tr><td class="warm">H3/H4</td><td><code>steward.ts:433/350</code></td><td>per event in steward batch / per subscription×event</td><td><code>.id/.parentId</code></td><td class="warm">spiky with issue churn</td></tr>
-<tr><td class="warm">H6</td><td><code>superagent/service.ts:866</code></td><td>readyList per repo in concierge overview</td><td>count</td><td class="warm">one listSessions per repo per overview</td></tr>
+
 <tr><td class="ok">WARM</td><td>~25 single-call sites (registry, relay, read-toolkit, spawn…)</td><td>one per RPC</td><td>mostly <code>.seq/.worktreePath</code>/existence</td><td class="ok">45ms flat tax per RPC</td></tr>
 </table></div>
 <p><b>Structural fix:</b> add a lightweight <code>getMeta(id)</code> (row fields, no <code>toWire</code>, no sessions) and an existence <code>has(id)</code>; the large majority of callers read only <code>seq / parentId / worktreePath / repoPath</code>. Then <code>get(id)</code> keeps full semantics for the one caller that wants <code>.sessions</code> (the <code>issues.get</code> RPC).</p>

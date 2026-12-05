@@ -81,9 +81,6 @@ extend/reuse its range logic), the codex agent-state/observer files.
    demonstration-or-documented-downgrade per step 3. Default-path Codex sessions
    byte-identical.
 
-## Out of scope
-Attach via `codex --remote` (attach v2). Cloud. Superagent migration. Any change to the
-Codex terminal path (it is the permanent fallback). WebSocket listen mode (unix/stdio only).
 
 ## Acceptance checklist
 - [ ] Conformance green, zero exemptions; fixtures recorded for all used methods.

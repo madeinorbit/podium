@@ -222,39 +222,6 @@ git commit -m "feat(issues): add IssueService.ancestorIds for subtree checks"
 
 - [ ] **Step 1: Write the failing integration tests**
 
-Add to `apps/server/src/router.issues.test.ts` (reuse the file's existing setup that builds a `registry` + creates issues; the snippet assumes `registry`, `repos`, `superagent`, and a `repoPath`, and two issues `A` (epic) and `B` (unrelated) already created — follow the file's existing pattern to create them):
-
-```typescript
-import type { Capability } from './issue-authz'
-
-const callerWith = (capability: Capability, overrideScope = false) =>
-  appRouter.createCaller({ registry, repos, superagent, capability, overrideScope })
-
-it('worker may write inside its subtree', async () => {
-  const c = callerWith({ role: 'worker', scope: { kind: 'subtree', rootId: A.id } })
-  await expect(c.issues.update({ id: A.id, patch: { notes: 'x' } })).resolves.toBeTruthy()
-})
-
-it('worker writing outside its subtree is rejected until overridden', async () => {
-  const c = callerWith({ role: 'worker', scope: { kind: 'subtree', rootId: A.id } })
-  await expect(c.issues.update({ id: B.id, patch: { notes: 'x' } })).rejects.toThrow(
-    /outside your subtree/,
-  )
-  const c2 = callerWith({ role: 'worker', scope: { kind: 'subtree', rootId: A.id } }, true)
-  await expect(c2.issues.update({ id: B.id, patch: { notes: 'x' } })).resolves.toBeTruthy()
-})
-
-it('worker may always create and always read', async () => {
-  const c = callerWith({ role: 'worker', scope: { kind: 'subtree', rootId: A.id } })
-  await expect(c.issues.create({ repoPath, title: 'filed', startNow: false })).resolves.toBeTruthy()
-  await expect(c.issues.get({ id: B.id })).resolves.toBeTruthy()
-})
-
-it('operator (default) is unaffected', async () => {
-  const c = appRouter.createCaller({ registry, repos, superagent, capability: OPERATOR })
-  await expect(c.issues.update({ id: B.id, patch: { notes: 'x' } })).resolves.toBeTruthy()
-})
-```
 
 (Match `issues.update`'s real input shape — if it takes flat fields instead of `patch`, adjust the calls; the behavior under test is the scope gate, not the field names.)
 
@@ -267,11 +234,6 @@ Expected: FAIL — out-of-subtree write currently succeeds (middleware only chec
 
 In `apps/server/src/router.ts`, add to the `Context` interface:
 
-```typescript
-  /** Set by the daemon relay when an agent passed --outside-scope, allowing a knowing
-   *  write outside its subtree. Undefined for the operator (/trpc) and the superagent. */
-  overrideScope?: boolean
-```
 
 Replace the imports and the `issueCapabilityGuard` middleware:
 
@@ -445,16 +407,6 @@ In `apps/server/src/router.ts`, inside the `issues` router object, add:
 
 Add an integration test to `apps/server/src/router.issues.test.ts`:
 
-```typescript
-it('issues.prime binds to the capability subtree root', async () => {
-  const c = appRouter.createCaller({
-    registry, repos, superagent,
-    capability: { role: 'worker', scope: { kind: 'subtree', rootId: A.id } },
-  })
-  const out = await c.issues.prime({ repoPath })
-  expect(out).toContain(A.title)
-})
-```
 
 - [ ] **Step 5: Run tests to verify they pass, then commit**
 

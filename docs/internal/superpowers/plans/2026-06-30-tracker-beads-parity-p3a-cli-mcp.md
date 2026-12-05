@@ -4,20 +4,11 @@
 
 **Goal:** Let agents (and humans) drive the native tracker the way they use `bd` — a `podium issue …` CLI **and** issue tools on the existing `podium` MCP, both generated from **one** shared command registry so they never drift. Role-gating comes in P3b.
 
-**Architecture:** A single `IssueCommand` registry (name + description + zod args + a `run(client, args)` that calls the `issues.*` tRPC procedures via a typed `@trpc/client`). The **CLI** (`scripts/issue-cli.ts`, dispatched from `scripts/cli.ts`) parses argv and runs a command against `http://localhost:${PODIUM_PORT}/trpc`. The **MCP** `IssueToolProvider` exposes the same registry as MCP tools and is merged with the existing `SuperagentService` via a `CompositeMcpProvider` passed to the existing `registerMcpRoute` — still one `podium` MCP. The in-process MCP uses a loopback client whose URL is set after the server binds (mirroring the existing `superagent.setMcpEndpoint`).
 
 **Tech Stack:** TypeScript, Bun, `@trpc/client` v11 (add to `apps/server`), `@trpc/server` v11 (`AppRouter` already exported), zod, vitest.
 
 ## Global Constraints
 
-- **Runtime/tests:** Bun; `npx vitest run <path>` from worktree root. Most tests use a **mock tRPC client** (a stub exposing `issues.<proc>.query`/`.mutate`) — fast, no server. ONE integration smoke (Task 4) starts an isolated in-process server (`PODIUM_PORT=0` + `PODIUM_STATE_DIR` a temp dir) and must NOT spawn real agents (no `start`/`addSession`).
-- **One registry, two front-ends:** the CLI and the MCP both consume `ISSUE_COMMANDS`. Never define a command in only one place.
-- **One MCP:** extend, don't add. `registerMcpRoute(app, composite, token)` stays the only MCP registration; `composite` = superagent tools ⊕ issue tools.
-- **Transport:** both front-ends use `createTRPCClient<AppRouter>` over loopback HTTP. Mutations call `.mutate(input)`, queries `.query(input)`.
-- **Client output is text:** every command's `run` returns a human/agent-readable string (the MCP tool result + the CLI stdout). `--json` (CLI) / a `json` arg (MCP) returns `JSON.stringify(result)`.
-- **`AppRouter`** is exported from `@podium/server` (`apps/server/src/index.ts` → `router.ts:472`). The registry lives in `apps/server/src`; `scripts/` imports it via relative path (as `scripts/cli.ts` already imports `../apps/server/src/server`).
-- **Commits:** conventional, one per task, scope `tracker`. **Isolation:** worktree only; never touch the main checkout; no PTY/agent-spawning e2e.
-- **Dense style:** match the codebase's existing dense object-literal style; do NOT run `biome format --write` on pre-existing files (it reflows the whole file against the project style). New files: keep them tidy and `biome check`-clean.
 
 ---
 
@@ -464,11 +455,6 @@ git commit -m "feat(tracker): podium issue CLI over the running server"
 - Modify: `apps/server/src/server.ts` — build the composite, set its loopback client after bind, pass it to `registerMcpRoute`.
 - Test: `apps/server/src/issue-mcp.test.ts` (create).
 
-**Interfaces:**
-- Produces `class IssueToolProvider implements McpToolProvider` — `mcpToolSpecs()` maps each `ISSUE_COMMANDS` entry to `{ name: 'issue_'+name.replace(/-/g,'_'), description, inputSchema: zodToJsonSchema(args) }`; `callMcpTool(name, args)` finds the command, runs it against a client (set via `setClient`), returns the text. Throws if no client set.
-- Produces `class CompositeMcpProvider implements McpToolProvider` — concatenates `mcpToolSpecs()` from N providers and routes `callMcpTool` to the provider that owns the tool name.
-- `zodToJsonSchema(schema)`: a minimal converter for the flat `z.object({...})` arg schemas used here (string/number/boolean/optional) → `{ type:'object', properties, required }`.
-- Consumes: `McpToolProvider` (`mcp-route.ts`), `ISSUE_COMMANDS`/`makeIssueClient` (Task 1), `SuperagentService`.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -535,90 +521,12 @@ Expected: FAIL — cannot find `./issue-mcp`.
 
 Create `apps/server/src/issue-mcp.ts`:
 
-```ts
-import { z } from 'zod'
-import type { McpToolProvider } from './mcp-route'
-import { ISSUE_COMMANDS, type IssueCommand } from './issue-commands'
-import type { IssueTrpc } from './issue-client'
-
-/** Minimal JSON Schema for the flat z.object arg schemas the registry uses. */
-function zodToJsonSchema(schema: z.ZodType): { type: 'object'; properties: Record<string, unknown>; required: string[] } {
-  const shape = (schema as z.ZodObject<z.ZodRawShape>).shape ?? {}
-  const properties: Record<string, unknown> = {}
-  const required: string[] = []
-  for (const [key, raw] of Object.entries(shape)) {
-    let def = raw as z.ZodType
-    let optional = false
-    // unwrap optional/default/coerce wrappers to the inner type name
-    while (def && (def as { _def?: { typeName?: string } })._def) {
-      const tn = (def as { _def: { typeName: string; innerType?: z.ZodType } })._def.typeName
-      if (tn === 'ZodOptional' || tn === 'ZodDefault') {
-        optional = true
-        def = (def as { _def: { innerType: z.ZodType } })._def.innerType
-        continue
-      }
-      break
-    }
-    const tn = (def as { _def: { typeName: string } })._def.typeName
-    const jsonType = tn === 'ZodNumber' ? 'number' : tn === 'ZodBoolean' ? 'boolean' : 'string'
-    properties[key] = { type: jsonType }
-    if (!optional) required.push(key)
-  }
-  return { type: 'object', properties, required }
-}
-
-const toolName = (c: IssueCommand): string => `issue_${c.name.replace(/-/g, '_')}`
-
-/** MCP tools for the native issue tracker, generated from the shared command registry. */
-export class IssueToolProvider implements McpToolProvider {
-  private client: IssueTrpc | undefined
-  setClient(client: IssueTrpc): void {
-    this.client = client
-  }
-  mcpToolSpecs(): Array<{ name: string; description: string; inputSchema: unknown }> {
-    return ISSUE_COMMANDS.map((c) => ({ name: toolName(c), description: c.summary, inputSchema: zodToJsonSchema(c.args) }))
-  }
-  async callMcpTool(name: string, args: Record<string, unknown>): Promise<string> {
-    const cmd = ISSUE_COMMANDS.find((c) => toolName(c) === name)
-    if (!cmd) throw new Error(`unknown issue tool: ${name}`)
-    if (!this.client) throw new Error('issue MCP not ready (no client)')
-    const parsed = cmd.args.safeParse(args)
-    if (!parsed.success) throw new Error(`invalid args: ${parsed.error.issues.map((i) => i.message).join('; ')}`)
-    return cmd.run(this.client, parsed.data as Record<string, unknown>)
-  }
-}
-
-/** Fan one MCP surface out over several providers (superagent ⊕ issue tools). */
-export class CompositeMcpProvider implements McpToolProvider {
-  constructor(private readonly providers: McpToolProvider[]) {}
-  mcpToolSpecs(): Array<{ name: string; description: string; inputSchema: unknown }> {
-    return this.providers.flatMap((p) => p.mcpToolSpecs())
-  }
-  async callMcpTool(name: string, args: Record<string, unknown>): Promise<string> {
-    const owner = this.providers.find((p) => p.mcpToolSpecs().some((s) => s.name === name))
-    if (!owner) throw new Error(`unknown tool: ${name}`)
-    return owner.callMcpTool(name, args)
-  }
-}
-```
 
 In `apps/server/src/server.ts`, replace the single-provider registration. Where it currently has (around line 70-75):
 
-```ts
-  const mcpToken = randomUUID()
-  registerMcpRoute(app, superagent, mcpToken)
-```
 
 use the composite, and keep a handle to the issue provider so its client can be set after bind:
 
-```ts
-  const mcpToken = randomUUID()
-  const issueTools = new IssueToolProvider()
-  const mcpProvider = new CompositeMcpProvider([superagent, issueTools])
-  registerMcpRoute(app, mcpProvider, mcpToken)
-```
-
-In the `serve(...)` callback where `superagent.setMcpEndpoint(...)` is called (after `info.port` is known), also point the issue tools at the loopback API:
 
 ```ts
       issueTools.setClient(makeIssueClient(`http://127.0.0.1:${info.port}`))
@@ -728,7 +636,3 @@ git commit -m "test(tracker): e2e CLI↔server smoke (create/ready/claim/close/s
 
 ## Self-Review notes (author)
 
-- **Spec coverage (P3a):** one shared registry (Task 1) ✓; CLI (Task 2) ✓; MCP tools composed into the single `podium` MCP (Task 3) ✓; uniform HTTP transport ✓; e2e smoke (Task 4) ✓. Roles deferred to **P3b** (by design). The registry ships a representative core (~12 verbs); the remaining `issues.*` procedures (graph/doctor/lint/stale/orphans/find-duplicates/supersede/duplicate/label/defer/reparent) follow the identical `IssueCommand` shape and are mechanical adds — note for P3b or a follow-up.
-- **Placeholder scan:** none — every step has complete code.
-- **Type-consistency:** the registry's `run(client, args)` uses the `IssueTrpc` type from Task 1; the CLI (Task 2) and MCP provider (Task 3) both consume `ISSUE_COMMANDS` + that client; `server.ts` wires `IssueToolProvider.setClient` at the same point as `superagent.setMcpEndpoint`. The `as never`/`as ...` casts at the registry→procedure boundary are deliberate (the zod args are the runtime guard).
-- **Risks:** (1) `PODIUM_STATE_DIR` isolation in Task 4 — verify the env var `SessionStore` actually reads (check `defaultDbPath()`); if different, use the real one. (2) `@trpc/client` must resolve from `apps/server` after `bun install` (added as a dep). (3) `zodToJsonSchema` is intentionally minimal (flat schemas only) — fine for the registry's flat args; do not feed it nested schemas.

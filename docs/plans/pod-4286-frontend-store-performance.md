@@ -5,12 +5,6 @@ Status: planning · 2026-09-18 · Supersedes the analysis in `~/podium-frontend-
 
 ## 1. What is actually slow, and why
 
-The client store (`packages/client-core`) is one immutable snapshot object with ~200 top-level
-fields (about 60 data fields, the rest action functions). The runtime's `apply()` writes a patch,
-builds a **fresh snapshot object**, notifies **every** subscriber, then runs the reaction table.
-Subscribers are `useSyncExternalStore` bindings: 193 `useStoreSelector` sites (web 167, mobile 22),
-8 `useSlice` readers over exactly **two** published slices (`worklist`, `superagent`), 30
-`useReplicaIssues` readers, and 13 whole-store `useStore()` reads on mobile (none on web).
 
 The hypothesis "the store has no slices" is half right. A slice mechanism exists
 (`viewmodels/slices/publish.ts`: `defineSlice` + `sourceEqual` dependency guard), but only the
@@ -29,7 +23,6 @@ Measured facts (consumer census, 2026-09-18):
 | The worklist slice rebuilds `sidebarSections` + `unifiedWorkList` + `groupUnifiedWorkRows` over the whole issue×session world whenever `store.sessions` identity moves, i.e. on any session delta, and on every clock tick; it has no `isEqual`, so all 7 readers re-render on each rebuild | `viewmodels/slices/worklist/published.ts:164-241` |
 | `useSession()` is an O(sessions) `find` inside a selector that runs for every session-bound component on every publish; 33 production `sessions.find(` sites, several per-row or per-`apply` | `apps/web/src/app/store.tsx:140`, `engine/reactions.ts:231,271,391,416`, `slices/worklist/row-attention.ts:233` |
 | `useReplicaIssues` (30 readers) wakes on every `issues` array identity change; an optimistic fold makes a new array for a one-row patch, so one press wakes all 30 twice | `apps/web/src/app/store.tsx:171-180`, `worklist/published.ts:176-180` |
-| `superagentSlice` has no `sourceEqual`: re-derived on every publish | `viewmodels/slices/superagent.ts:76` |
 | Only 2 selectors return fresh objects without an equality guard; the selector layer is otherwise well guarded | `use-agent-fleet-options.ts:50`, `use-handoff-transcript.ts:43` |
 | Transcripts, presence and connection health are already OFF the snapshot (own stores), with the reason written down | `ConnectionIndicator.tsx:9-12` |
 
@@ -232,14 +225,6 @@ lands on its own. the Phase C gate is an explicit decision issue; Phases D–F a
 - Outcome 2: Store publish and derivation counters
 - Outcome 3: Kernel-backed large-state benchmark
 
-### Phase B — Fixes to the current store (each independently releasable)
-- B1 Single publish per navigation gesture
-- B2 Coalesced outbox and reaction publishes
-- B3 Host metrics off the snapshot
-- B4 Session-by-id shared index
-- B5 Worklist invalidation on material inputs
-- B6 Superagent slice input guard
-- B7 Whole-store and unguarded selector reads
 
 ### Phase C — Gate
 - C1 Phase B remeasure and gate decision

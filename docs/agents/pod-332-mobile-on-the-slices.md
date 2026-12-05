@@ -8,15 +8,10 @@ measured on a moving tree reads as settled long after it stops being true.
 
 ## 1. What was deleted, and what replaced it
 
-`MobileClientValue` was a 55-field interface rebuilt inside one `useMemo` with a **27-entry
-dependency array**, re-exporting store fields under mobile-local names and re-deriving on the phone
-what the web read from a published slice. It is gone, with `LiveBridge`, `useMobileClient`, the
-demo-mode twin of the same object, and the two mobile-local superagent row types.
 
 | audit item | before | after |
 |---|---|---|
 | `mobile-client-value` | 1 | **0** |
-| `superagent-shadow-types` | 2 | **0** |
 
 `bun run audit:rearch` → `deletion audit OK — 32 items, 152 sites remaining (baseline exact)`.
 
@@ -37,7 +32,6 @@ says why each one cannot come from a snapshot, so a fourth field is an argued ch
 | derivation | decision | consumers |
 |---|---|---|
 | `worklistSlice` (sections / rows / pinned / groups / now) | **consumed** — `WorkScreen`, `NewWorkButton`, `NewSessionScreen` | web ×3 (SidebarUnified, CommandPalette, rail) + mobile ×3 |
-| `superagentSlice` | **consumed** — `SuperagentScreen` | web SuperagentView + mobile |
 | `machineViewsFromWire` / `resolveSpawnTargetMachine` / `usableMachines` | **consumed** — both spawn surfaces | 4 web + 2 mobile |
 | `resolveReferent` (F2) | **consumed** — `SessionScreen`'s absent-session states | web issue-edges + mobile |
 | `groupSessions` / `withoutShells` triage order (`focusSessionIds`) | **left local** to `SessionScreen` | **1** — publishing it would be the god object growing back under a nicer name (POD-409's rule 1, in the direction that says no) |

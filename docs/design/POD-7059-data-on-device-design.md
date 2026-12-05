@@ -239,7 +239,6 @@ the operator's data):
 
 | Group | Record types |
 |---|---|
-| Always | repository, machine, machine access, checkout, agent profile, automation, preferences, layout, tab order, pins, pending interactions, subscriptions, read position, workflow, workflow binding and revision, ship lane and order, superagent thread |
 | Comes with its issue | the user's issue state (8,707), git state (411), dependencies (6,505) |
 | Comes with its session | the user's session state (1,936) |
 | By rule, like issues and sessions | workflow runs (260), automation runs, native conversations (3,712): recent by policy, older by page |

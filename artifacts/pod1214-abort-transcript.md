@@ -30,7 +30,6 @@ the interrupt landed. Those live inside the harness; no keystroke reaches them.
 
 | # | Was | Now |
 |---|---|---|
-| 1 | The stop button rendered only for headless superagent turns, leaving double-Escape as the only way to stop a native session | The button renders for any running turn; `headless` is gone from the composer, which no longer asks which kind of turn it is stopping |
 | 2 | `.catch(() => {})` — and a refusal RESOLVES `{ ok: false, reason }` rather than throwing, so a stop that never reached the agent looked exactly like one that worked | The reason lands in the composer as its own **"Not stopped"** notice (not sending's "Not sent" — the failure being reported is that the agent is still running) |
 | 3 | The chord was armed by `agentState.phase === working`, a lagging observation — so quiet-but-busy, or an observer a beat behind, meant two Escapes did nothing, silently | Armed by LIVENESS (`live`/`starting`). Whether the key is safe to send is the server's call; its refusal is now visible |
 | 4 | `\x1b` hardcoded for every `agentKind` | The key comes from the harness manifest (`interruptKey`, `interruptQuitsWhenIdle`), and a quits-when-idle harness is refused with a reason instead of being sent a key that would kill it |

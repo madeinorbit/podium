@@ -30,7 +30,6 @@ apps/server import sites stay stable", "Re-export shim (arch-v2 P3)",
 | `apps/web/src/app/spawn-agent.ts` | `@podium/client-core` |
 | `apps/web/src/app/types.ts` | `@podium/client-core/viewmodels` (+ `@podium/model`) |
 | `apps/web/src/features/files/file-panel-mode.ts` | `@podium/client-core/ui-state` |
-| `apps/web/src/features/superagent/derive-tray.ts` | `@podium/client-core/viewmodels` |
 | `apps/web/src/features/terminal/ArrowSwipeKey.tsx` | `@podium/terminal-client-react` |
 | `apps/web/src/lib/dock-panel.ts` | `@podium/client-core/viewmodels` |
 | `apps/web/src/lib/file-scope.ts` | `@podium/client-core/viewmodels` |
@@ -60,11 +59,6 @@ them are real public API.
 
 ### Kept (5) — barrels, not tombstones
 
-`apps/daemon/src/index.ts`, `apps/server/src/index.ts`, its
-`modules/{messaging,superagent}/index.ts`, and `apps/web/src/lib/motion/index.ts`
-re-export **local siblings**: nothing moved, so no import path is being held
-open. The audit unit was re-cut to read the EDGE rather than the file's location,
-which is what separates these from the sixteen above.
 
 ### The paths are banned
 

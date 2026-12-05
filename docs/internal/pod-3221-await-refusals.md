@@ -65,59 +65,6 @@ CATEGORIES do not. Regenerate rather than hand-edit.
 - L1157 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
   `s.shipping.createOrder( shipOrder({ id: asShipOrderId('order-missing-rec`
 
-### apps/server/src/store/json-column-corruption-oracle.test.ts (26)
-- L592 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.issues.getIssue('iss_1')`
-- L603 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.issues.getIssue('iss_1')`
-- L614 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.events.listEventsSince(0)`
-- L626 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.rootIntegrationReceipt(asIssueId('iss_1'), 'approved-head')`
-- L637 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.observationCheckpoints.get(SESSION)`
-- L648 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.observationCheckpoints.getTerminalCandidate(SESSION)`
-- L659 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.settingsAudit.list()`
-- L670 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.settingsAudit.list()`
-- L681 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.openHoldForOrder(f.orderId)`
-- L692 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.openHoldForOrder(f.orderId)`
-- L704 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.getOrder(f.stackedOrderId)`
-- L715 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.getOrder(f.orderId)`
-- L727 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.getOrder(f.orderId)`
-- L739 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.getOrder(f.stackedOrderId)`
-- L750 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.getOrder(f.stackedOrderId)`
-- L761 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.getOrder(f.orderId)`
-- L772 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.stepById(f.stepId)`
-- L783 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.trainManifestForAttempt(f.attemptId)`
-- L794 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.trainManifestForAttempt(f.attemptId)`
-- L805 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.shipping.trainManifestForAttempt(f.attemptId)`
-- L826 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.workflows.getRevision(f.revisionId)`
-- L837 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.workflows.getRunSteps(f.runId)`
-- L851 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.workflows.getRunSteps(f.runId)`
-- L871 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.superagent.loadSuperagentMessages()`
-- L882 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.superagent.listQueuedInputs()`
-- L893 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `f.store.superagent.listPendingTurns()`
 
 ### apps/server/src/feed-bootstrap-scaling.test.ts (9)
 - L88 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
@@ -171,19 +118,6 @@ CATEGORIES do not. Regenerate rather than hand-edit.
 - L320 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
   `listForResources(kind, ids)`
 
-### apps/server/src/store.test.ts (6)
-- L64 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `store.repos.addRepo('/home/u/fenced', store.hostMachineId)`
-- L66 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `store.repos.addRepo('/home/u/reopened', store.hostMachineId)`
-- L198 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `s.sessions.upsertSession(row({ agentKind: 'auto' }))`
-- L514 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `store.sessions.markSessionRead(asUserId(''), asSessionId('s_read'), 't')`
-- L740 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `store.sessions.setTabOrder(asUserId(SOLE_USER_ID), ' ', ['s1'])`
-- L1043 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `s.superagent.loadSuperagentMessages('global')`
 
 ### apps/server/src/modules/lifecycle-runtime-fold.test.ts (5)
 - L50 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
@@ -503,59 +437,6 @@ CATEGORIES do not. Regenerate rather than hand-edit.
 - L1156 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
   `() => s.shipping.createOrder( shipOrder({ id: asShipOrderId('order`
 
-### apps/server/src/store/json-column-corruption-oracle.test.ts (26)
-- L592 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.issues.getIssue('iss_1')?.blockedBy`
-- L603 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.issues.getIssue('iss_1')?.humanQuestionOptions`
-- L614 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.events.listEventsSince(0)[0]?.payload`
-- L625 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.rootIntegrationReceipt(asIssueId('iss_1'), 'approved-head')?`
-- L637 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.observationCheckpoints.get(SESSION)?.checkpoint`
-- L648 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.observationCheckpoints.getTerminalCandidate(SESSION)`
-- L659 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.settingsAudit.list()[0]?.detail`
-- L670 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.settingsAudit.list()[0]?.redactedPaths`
-- L681 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.openHoldForOrder(f.orderId)?.actions`
-- L692 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.openHoldForOrder(f.orderId)?.evidenceRefs`
-- L704 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.getOrder(f.stackedOrderId)`
-- L715 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.getOrder(f.orderId)?.deliveryDependsOn`
-- L727 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.getOrder(f.orderId)?.descendantManifest`
-- L739 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.getOrder(f.stackedOrderId)`
-- L750 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.getOrder(f.stackedOrderId)?.providerRef`
-- L761 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.getOrder(f.orderId)`
-- L772 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.stepById(f.stepId)`
-- L783 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.trainManifestForAttempt(f.attemptId)`
-- L794 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.trainManifestForAttempt(f.attemptId)`
-- L805 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.shipping.trainManifestForAttempt(f.attemptId)`
-- L826 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.workflows.getRevision(f.revisionId)?.steps`
-- L837 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.workflows.getRunSteps(f.runId)[0]?.evidence`
-- L851 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.workflows.getRunSteps(f.runId)[0]?.warnings`
-- L871 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.superagent.loadSuperagentMessages()[0]?.toolCalls`
-- L882 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.superagent.listQueuedInputs()[0]?.focus`
-- L893 — passed where ((f: Fixture) => unknown) | undefined is expected — that caller reads the value, not a promise
-  `(f) => f.store.superagent.listPendingTurns()[0]?.payload`
 
 ### apps/server/src/feed-bootstrap-scaling.test.ts (9)
 - L86 — passed where () => SessionRow[] is expected — that caller reads the value, not a promise
@@ -593,19 +474,6 @@ CATEGORIES do not. Regenerate rather than hand-edit.
 - L318 — passed where (resourceKind: string, resourceIds: readonly string[]) => Map<string, GrantRow[]> is expected — that caller reads the value, not a promise
   `(kind, ids) => { if (kind === 'issue') batchGrantReads.push([...ids]) return l`
 
-### apps/server/src/store.test.ts (6)
-- L64 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => store.repos.addRepo('/home/u/fenced', store.hostMachineId)`
-- L66 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => store.repos.addRepo('/home/u/reopened', store.hostMachineId)`
-- L198 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => s.sessions.upsertSession(row({ agentKind: 'auto' }))`
-- L514 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => store.sessions.markSessionRead(asUserId(''), asSessionId('s_read'), 't')`
-- L740 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => store.sessions.setTabOrder(asUserId(SOLE_USER_ID), ' ', ['s1'])`
-- L1043 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => s.superagent.loadSuperagentMessages('global')`
 
 ### apps/server/src/modules/messages/characterization-support.ts (6)
 - L342 — passed where ((row: IssueMessageRow) => void) | undefined is expected — that caller reads the value, not a promise

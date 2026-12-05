@@ -723,14 +723,6 @@ machines may receive a credential", §18.
 may. Session start and revival go through it, and the old launch-time account functions are
 gone.
 
-**Owns:** `apps/server/src/modules/credentials/{access,legacy-ids}.ts` (new);
-`apps/server/src/modules/sessions/{session-start,session-revival,launch-config,session-wiring,account-env,harness-account}.ts`;
-the calls to the deleted functions in `apps/server/src/modules/superagent/service.ts`,
-`apps/server/src/modules/machines/service.ts` and `apps/server/src/relay.ts`;
-`packages/model/src/entities/session.ts`; `packages/model/src/settings/preferences.ts`; one
-migration adding `sessions.credential_id`. `may-use.ts` is shared with Task 4: whichever of
-the two lands first creates it with the signature under "Shared names" and the owner case; the
-other rebases onto it.
 
 **Consumes:** the declarations of Task 1; the repository, `withSecret` and
 `recordCredentialEvent` of Task 2.
@@ -1245,10 +1237,6 @@ one-shot mode (S5).
 **Goal:** Podium notices a credential that stopped working, tells its owner, restarts what
 used it after renewal, and removes every copy when it is removed.
 
-**Owns:** `apps/server/src/modules/credentials/{health,placements}.ts` (new); the hook into
-the harness-error classifier (the callers of
-`apps/server/src/modules/superagent/harness-error.ts`); the handlers behind
-`credentials.renew` and `credentials.remove`; member removal's credential step.
 
 **Consumes:** Task 4; the page (Task 17); `emitNotice` and `resolveNotices` (Task 16; a port
 that does nothing until it lands).
@@ -1438,11 +1426,6 @@ in the web and desktop header; notices on the phone's inbox screen; push by kind
 **Goal:** The settings page where a person sees, adds, names, shares and removes credentials
 and sets a default for each harness. It replaces "Accounts & Keys".
 
-**Owns:** `apps/web/src/features/credentials/` (new: the page and its dialogs); removal of
-`apps/web/src/features/settings/sections/{accounts,key-sharing}.tsx` (the personal AI
-accounts and key-sharing sections; `use-on-my-machines.tsx`, the D11 checkbox, stays and moves
-onto the page); the role editors in
-`apps/web/src/features/settings/sections/{shared,sessions,superagent,workllm}.tsx`.
 
 **Consumes:** Task 4; `CREDENTIAL_TYPES` and `INFERENCE_ROUTES` (Task 1).
 

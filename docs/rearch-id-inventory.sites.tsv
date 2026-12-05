@@ -142,8 +142,6 @@ apps/mobile/src/lib/screening.ts	26	ts-property	A-schema-flip	id	type member; ga
 apps/mobile/src/lib/screening.ts	27	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
 apps/mobile/src/lib/screening.ts	28	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
 apps/mobile/src/lib/screening.ts	112	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
-apps/mobile/src/lib/superagent-transcript.test.ts	79	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
-apps/mobile/src/lib/superagent-transcript.test.ts	103	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
 apps/mobile/src/screens/IssueScreen.tsx	18	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId: string | string[]
 apps/mobile/src/screens/NewSessionScreen.tsx	34	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId?: string | string[]
 apps/mobile/src/screens/ProposalScreeningScreen.tsx	27	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
@@ -300,7 +298,6 @@ apps/server/src/migrations/schema.ts	611	sql-column	C-stringly-on-purpose	genera
 apps/server/src/migrations/schema.ts	631	sql-column	C-stringly-on-purpose	sessionId	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	sessionId: text("session_id").notNull()
 apps/server/src/migrations/schema.ts	640	sql-column	C-stringly-on-purpose	issueId	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	issueId: text("issue_id").notNull()
 apps/server/src/migrations/schema.ts	641	sql-column	C-stringly-on-purpose	chatId	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	chatId: text("chat_id").notNull()
-apps/server/src/migrations/schema.ts	643	sql-column	C-stringly-on-purpose	superagentThreadId	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	superagentThreadId: text("superagent_thread_id").notNull()
 apps/server/src/migrations/schema.ts	651	sql-column	C-stringly-on-purpose	id	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	id: text().primaryKey()
 apps/server/src/migrations/schema.ts	656	sql-column	C-stringly-on-purpose	latestRevisionId	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	latestRevisionId: text("latest_revision_id")
 apps/server/src/migrations/schema.ts	659	sql-column	C-stringly-on-purpose	createdById	storage boundary — a brand is a TS construct; the column stays TEXT unless POD-361 adopts drizzle $type<>()	createdById: text("created_by_id")
@@ -676,7 +673,6 @@ apps/server/src/modules/messaging/service.ts	219	ts-property	A-schema-flip	chatI
 apps/server/src/modules/messaging/service.ts	250	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId?: string
 apps/server/src/modules/messaging/service.ts	254	composite-key	C-stringly-on-purpose	botToken+chatId	composite key over non-entity values (paths/display/cursors) — not a branded id	`${botToken}\n${chatId}`
 apps/server/src/modules/messaging/service.ts	543	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/messaging/service.ts	623	ts-property	A-schema-flip	superagentThreadId	type member; gains the brand with its schema	superagentThreadId: string
 apps/server/src/modules/messaging/service.ts	673	tagged-identity	B-helper-adoption	return=turn:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`turn:${threadId}`
 apps/server/src/modules/messaging/service.ts	677	tagged-identity	B-helper-adoption	return=session:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`session:${sessionId}`
 apps/server/src/modules/messaging/telegram.ts	22	ts-property	A-schema-flip	updateId	type member; gains the brand with its schema	updateId: number
@@ -815,52 +811,6 @@ apps/server/src/modules/settings/service.ts	91	ts-property	A-schema-flip	id	type
 apps/server/src/modules/specs/service.ts	35	zod-field	A-schema-flip	id	zod declaration; becomes a branded schema	id: z.string().min(1)
 apps/server/src/modules/specs/service.ts	39	zod-field	A-schema-flip	id	zod declaration; becomes a branded schema	id: z.string().min(1)
 apps/server/src/modules/specs/service.ts	46	zod-field	A-schema-flip	id	zod declaration; becomes a branded schema	id: z.string().min(1)
-apps/server/src/modules/superagent/answer-delivery.ts	28	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/modules/superagent/answer-delivery.ts	31	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/modules/superagent/answer-delivery.ts	35	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/answer-delivery.ts	52	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/modules/superagent/btw.ts	9	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/btw.ts	34	ts-property	A-schema-flip	itemId	type member; gains the brand with its schema	itemId?: string
-apps/server/src/modules/superagent/btw.ts	181	ts-property	A-schema-flip	itemId	type member; gains the brand with its schema	itemId?: string;
-apps/server/src/modules/superagent/concierge.ts	47	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/concierge.ts	87	ts-property	A-schema-flip	maxEventId	type member; gains the brand with its schema	maxEventId: number
-apps/server/src/modules/superagent/concierge.ts	133	ts-property	A-schema-flip	prevEventId	type member; gains the brand with its schema	prevEventId: number
-apps/server/src/modules/superagent/concierge.ts	135	ts-property	A-schema-flip	maxEventId	type member; gains the brand with its schema	maxEventId: number
-apps/server/src/modules/superagent/global.ts	39	ts-property	A-schema-flip	maxEventId	type member; gains the brand with its schema	maxEventId: number
-apps/server/src/modules/superagent/global.ts	95	zod-field	A-schema-flip	issueId	zod declaration; becomes a branded schema	issueId: z.string().max(128).optional()
-apps/server/src/modules/superagent/global.ts	97	zod-field	A-schema-flip	focusedSessionId	zod declaration; becomes a branded schema	focusedSessionId: z.string().max(128).optional()
-apps/server/src/modules/superagent/global.ts	98	zod-field	A-schema-flip	visibleSessionIds	zod declaration; becomes a branded schema	visibleSessionIds: z.array(z.string().max(128)).max(4).optional()
-apps/server/src/modules/superagent/headless.ts	46	ts-property	A-schema-flip	harnessSessionId	type member; gains the brand with its schema	harnessSessionId?: string
-apps/server/src/modules/superagent/headless.ts	67	ts-property	A-schema-flip	machineId	type member; gains the brand with its schema	machineId?: string
-apps/server/src/modules/superagent/headless.ts	68	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/headless.ts	120	ts-property	A-schema-flip	turnId	type member; gains the brand with its schema	turnId: string
-apps/server/src/modules/superagent/headless.ts	121	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/headless.ts	122	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/superagent/headless.ts	141	ts-property	A-schema-flip	harnessSessionId	type member; gains the brand with its schema	harnessSessionId?: string
-apps/server/src/modules/superagent/headless.ts	216	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/service.ts	177	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	177	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId: string
-apps/server/src/modules/superagent/service.ts	372	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/superagent/service.ts	376	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	376	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId: string
-apps/server/src/modules/superagent/service.ts	404	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	404	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId: string
-apps/server/src/modules/superagent/service.ts	417	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	417	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId: string
-apps/server/src/modules/superagent/service.ts	462	tagged-identity	B-helper-adoption	spawnedBy=superagent:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`superagent:${threadId}`
-apps/server/src/modules/superagent/service.ts	582	ts-property	A-schema-flip	harnessSessionId	type member; gains the brand with its schema	harnessSessionId?: string;
-apps/server/src/modules/superagent/service.ts	658	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/superagent/service.ts	674	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/superagent/service.ts	686	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/server/src/modules/superagent/service.ts	686	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/service.ts	704	tagged-identity	B-helper-adoption	spawnedBy=superagent:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`superagent:${threadId}`
-apps/server/src/modules/superagent/service.ts	719	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	719	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId: string;
-apps/server/src/modules/superagent/service.ts	743	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/modules/superagent/service.ts	743	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	758	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string;
-apps/server/src/modules/superagent/service.ts	1059	ts-property	A-schema-flip	overflowLastId	type member; gains the brand with its schema	overflowLastId?: number
-apps/server/src/modules/superagent/tools.ts	94	tagged-identity	B-helper-adoption	spawnedBy=superagent:	CONSTRUCTS a tag+id string — needs the shared CONSTRUCTOR; the tag is a closed vocabulary living unparsed	`superagent:${threadId}`
 apps/server/src/modules/workflows/service.test.ts	14	object-literal-field	E-attribution	actorSessionId	names who acted; gains an on-behalf-of UserId in POD-1075	actorSessionId: sessionId
 apps/server/src/modules/workflows/service.test.ts	21	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
 apps/server/src/modules/workflows/service.ts	50	zod-field	A-schema-flip	id	zod declaration; becomes a branded schema	id: z.string().min(1)
@@ -1162,7 +1112,6 @@ apps/server/src/store/messages.ts	219	ts-property	A-schema-flip	id	type member; 
 apps/server/src/store/messages.ts	394	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
 apps/server/src/store/messaging-topics.ts	9	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId: string
 apps/server/src/store/messaging-topics.ts	10	ts-property	A-schema-flip	chatId	type member; gains the brand with its schema	chatId: string
-apps/server/src/store/messaging-topics.ts	12	ts-property	A-schema-flip	superagentThreadId	type member; gains the brand with its schema	superagentThreadId: string
 apps/server/src/store/notification-facts.ts	9	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId: string | null
 apps/server/src/store/notification-facts.ts	115	ts-property	A-schema-flip	issueId	type member; gains the brand with its schema	issueId?: string;
 apps/server/src/store/observation-checkpoints.ts	76	ts-property	A-schema-flip	fromProviderSessionId	type member; gains the brand with its schema	fromProviderSessionId: string | null
@@ -1188,11 +1137,6 @@ apps/server/src/store/sessions.ts	371	ts-property	A-schema-flip	session_id	type 
 apps/server/src/store/sessions.ts	486	ts-property	A-schema-flip	session_id	type member; gains the brand with its schema	session_id: string
 apps/server/src/store/sessions.ts	499	ts-property	A-schema-flip	session_id	type member; gains the brand with its schema	session_id: string
 apps/server/src/store/sessions.ts	571	ts-property	A-schema-flip	session_id	type member; gains the brand with its schema	session_id: string
-apps/server/src/store/superagent.ts	97	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
-apps/server/src/store/superagent.ts	99	ts-property	A-schema-flip	originSessionId	type member; gains the brand with its schema	originSessionId?: string
-apps/server/src/store/superagent.ts	138	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId?: string | null
-apps/server/src/store/superagent.ts	139	ts-property	A-schema-flip	harnessSessionId	type member; gains the brand with its schema	harnessSessionId?: string | null
-apps/server/src/store/superagent.ts	140	ts-property	A-schema-flip	terminalSessionId	type member; gains the brand with its schema	terminalSessionId?: string | null
 apps/server/src/store/types.ts	40	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/server/src/store/types.ts	42	ts-property	A-schema-flip	providerSessionId	type member; gains the brand with its schema	providerSessionId: string | null
 apps/server/src/store/types.ts	51	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
@@ -1270,17 +1214,6 @@ apps/server/src/store/workflows.ts	487	ts-property	A-schema-flip	stepId	type mem
 apps/server/src/store/workflows.ts	489	ts-property	A-schema-flip	assignedSessionId	type member; gains the brand with its schema	assignedSessionId: string | null
 apps/server/src/store/workflows.ts	538	ts-property	A-schema-flip	workflowId	type member; gains the brand with its schema	workflowId?: string | null
 apps/server/src/store/workflows.ts	539	ts-property	A-schema-flip	runId	type member; gains the brand with its schema	runId?: string | null
-apps/server/src/superagent-concierge.test.ts	209	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/superagent-concierge.test.ts	217	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/superagent-concierge.test.ts	354	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/superagent-concierge.test.ts	439	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
-apps/server/src/superagent-headless.test.ts	74	ts-property	A-schema-flip	harnessSessionId	type member; gains the brand with its schema	harnessSessionId?: string;
-apps/server/src/superagent.test.ts	162	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/superagent.test.ts	173	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
-apps/server/src/superagent.test.ts	190	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/superagent.test.ts	211	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId?: string;
-apps/server/src/superagent.test.ts	230	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/server/src/superagent.test.ts	263	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/server/src/transcript-indexer.test.ts	197	ts-property	A-schema-flip	nativeId	type member; gains the brand with its schema	nativeId: string;
 apps/server/src/transcript-indexer.ts	79	composite-key	B-helper-adoption	machineId+nativeId	ad-hoc composite key; adopts a typed key helper	`${machineId}\n${nativeId}`
 apps/server/src/transcript-indexer.ts	94	composite-key	B-helper-adoption	machineId+nativeId	ad-hoc composite key; adopts a typed key helper	`${machineId}\n${nativeId}`
@@ -1402,21 +1335,6 @@ apps/web/src/features/specs/SpecsView.tsx	38	ts-property	A-schema-flip	id	type m
 apps/web/src/features/specs/SpecsView.tsx	47	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
 apps/web/src/features/specs/SpecsView.tsx	483	ts-property	A-schema-flip	selectedId	type member; gains the brand with its schema	selectedId: string
 apps/web/src/features/specs/SpecsView.tsx	522	ts-property	A-schema-flip	selectedId	type member; gains the brand with its schema	selectedId: string
-apps/web/src/features/superagent/SectionBar.tsx	35	ts-property	A-schema-flip	testId	type member; gains the brand with its schema	testId?: string
-apps/web/src/features/superagent/SuperagentView.test.tsx	30	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string;
-apps/web/src/features/superagent/SuperagentView.tsx	32	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
-apps/web/src/features/superagent/SuperagentView.tsx	34	ts-property	A-schema-flip	originSessionId	type member; gains the brand with its schema	originSessionId?: string
-apps/web/src/features/superagent/SuperagentView.tsx	38	ts-property	A-schema-flip	podiumSessionId	type member; gains the brand with its schema	podiumSessionId?: string
-apps/web/src/features/superagent/SuperagentView.tsx	40	ts-property	A-schema-flip	harnessSessionId	type member; gains the brand with its schema	harnessSessionId?: string
-apps/web/src/features/superagent/SuperagentView.tsx	494	ts-property	A-schema-flip	threadId	type member; gains the brand with its schema	threadId: string
-apps/web/src/features/superagent/SuperagentView.tsx	571	tagged-identity	A-consequence	ref=conversation:	React render key — sibling-scoped, no injectivity requirement; a brand is still a string	`conversation:${hit.id}`
-apps/web/src/features/superagent/Tray.tsx	60	ts-property	A-schema-flip	selectedIssueId	type member; gains the brand with its schema	selectedIssueId: string | null
-apps/web/src/features/superagent/TrayCard.tsx	33	composite-key	B-helper-adoption	kind+id	ad-hoc composite key; adopts a typed key helper	`${item.kind}:${item.issue.id}`
-apps/web/src/features/superagent/column-state.ts	34	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: number
-apps/web/src/features/superagent/column-state.ts	42	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id?: unknown;
-apps/web/src/features/superagent/useIssueEvents.ts	19	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: number
-apps/web/src/features/superagent/useIssueEvents.ts	39	ts-property	A-schema-flip	maxId	type member; gains the brand with its schema	maxId: number
-apps/web/src/features/superagent/useIssueEvents.ts	73	ts-property	A-schema-flip	dividerId	type member; gains the brand with its schema	dividerId: number;
 apps/web/src/features/terminal/AgentPanel.tsx	187	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/web/src/features/terminal/AgentPanel.tsx	1179	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string
 apps/web/src/features/terminal/AgentPanel.tsx	1254	ts-property	A-schema-flip	sessionId	type member; gains the brand with its schema	sessionId: string

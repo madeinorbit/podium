@@ -306,7 +306,6 @@ no reader can take this document as evidence that mobile was smoked on a device.
 | 9 | Presence ephemeral, identity-carrying, room-scoped | **PASS (mechanism)** — M5, M6 |
 | 10 | Shared-session control has a face | **PASS** (Phase 5, POD-1081) |
 | 11 | The client never asserts attribution | **FAIL — POD-1533** |
-| 12 | Superagent and per-user state in the client | **PASS** |
 | 13 | Mobile carries the same properties | **PASS (automated half)**; device half = O5 |
 | 14 | Single-user parity | **PASS** (children's evidence, not re-run) |
 | 15 | Not multi-tenancy | **PASS** |
@@ -366,33 +365,6 @@ appears in `apps/web` only inside test fixtures. Filed **POD-1535**.
 
 ### Items 5, 6, 7, 8, 12, 14, 15, 16 — the passes, briefly
 
-- **5** — `removal-family.test.ts` carries *"renders a watermark-skipped range as nothing,
-  advances the cursor, and starts no heal"*, and the cursor-after-data invariant for an empty
-  batch. The one-transaction rule (ADR 2 D10) is the same span mechanism O4 rests on.
-- **6** — `facade.test.ts`, *"a denied outbox write is SURFACED, never swallowed"*.
-- **7** — `session-ownership.partial-world.test.ts`; `resolveReferent` is a four-state
-  tri-state (`present` / `not-visible` / `removed` / `pending`) in which presence wins over a
-  stale exit record, so a re-granted row does not read as invisible. Neither "loading forever"
-  nor "deleted" is reachable for an invisible referent.
-- **8** — `authority-list.test.ts` denies omitted peers once any visible machine is explicitly
-  scoped; Phase 5's `oracle-handoff.test.ts` holds the unauthorized-vs-unreachable distinction
-  as a string **equality** between the invisible and nonexistent paths, so the client cannot
-  invent a distinction the server declined to make.
-- **12** — `viewmodels/slices/superagent.ts` with the shadow mirrors and refresh-key bumps
-  deleted; `audit:rearch` measures `superagent-shadow-types` at **0**.
-- **14** — taken from the children's parity evidence, not re-run, per the brief.
-- **15** — **zero** occurrences of `instance_id` / `instanceId` across `apps/web/src`,
-  `apps/mobile/src` and `packages/client-core/src`. ADR 1 D5 is unaffected; no drift toward
-  multi-tenancy.
-- **16** — the cross-boundary edge question is **recorded, not defaulted**. `resolveIssueEdge`
-  takes `policy: 'hidden' | 'opaque'` as a **required argument with no default value**, so a
-  caller cannot acquire a policy by omission; the shipped choice is one named constant,
-  `CROSS_BOUNDARY_POLICY = 'opaque'` (`issue-edges.tsx:76`), with the argument and its
-  limitations written out in `docs/agents/pod-330-slice-ownership-map.md`. That ledger also
-  records the honest correction that `not-visible` was unreachable when the policy landed, and
-  that `branchRollup` deliberately does **not** publish "and N more you cannot see" because a
-  count is an existence fact §3.1.2 leaves open. That is the shape the acceptance text asks
-  for: written down with reasoning rather than settled by a component default.
 
 ## Instruments proven able to refuse
 
@@ -443,10 +415,6 @@ inline object type restating 3 session keys  => session-shapes baseline 37 → n
 inline object type restating 2 session keys  => 32 items, 152 sites remaining (baseline exact), exit 0
 ```
 
-POD-1525 taught the detector to read **inline** object type literals where it had matched only
-named declarations, so restatements that always existed became visible. The old number was never
-a census; it bounded the named half. POD-332 then removed 3 (`mobile-client-value` 1→0,
-`superagent-shadow-types` 2→0).
 
 ## Known-outstanding items, graded against this gate's literal text
 

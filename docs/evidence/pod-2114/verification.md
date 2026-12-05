@@ -130,15 +130,6 @@ symptom was downstream of the false `exited`, and that verdict no longer fires.
 
 ## Not fixed, and not mine to fix silently
 
-- **`account: "native:claude-code"` on an opencode session** and **`model: null`**
-  — the two cosmetics POD-2023 left. Assessed separately; see the issue comment.
-- **Unrelated teardown race, discovered here.** Every integration lane that boots
-  a server exits non-zero even when all tests pass, on repeated
-  `RangeError: Cannot use a closed database` from
-  `reapStaleTurns` (`modules/superagent/service.ts:879` →
-  `store/superagent.ts:287`) firing after the DB closed. 4 occurrences in the
-  adoption run. Nothing to do with this issue; filed separately so a green suite
-  stops reporting failure.
 
 ---
 

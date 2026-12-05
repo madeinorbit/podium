@@ -195,7 +195,7 @@
     <tr><td><strong>Know their state</strong></td><td>Hook ingestion + transcript classification → working / idle / needs-input; attention board; unread/snooze/pins; notifications (ntfy, Telegram, in-app); quota gauges; host CPU/memory.</td></tr>
     <tr><td><strong>Find their history</strong></td><td>Discovery of every existing conversation across CLIs' native stores; conversation registry; transcript lake (byte-verbatim mirror); windowed transcript reads; FTS5 omni-search.</td></tr>
     <tr><td><strong>Organize the work</strong></td><td>Native issue tracker (stages, deps, hierarchy, labels, mail, drafts, worktree lifecycle, agent authz) + pspec living spec + automations + kanban/board UI — driven by agents themselves via a capability-scoped CLI.</td></tr>
-    <tr><td><strong>Orchestrate</strong></td><td>Superagent / concierge / btw threads — an LLM orchestrator with an MCP tool belt over the tracker and sessions.</td></tr>
+    
     <tr><td><strong>Span machines</strong></td><td>Daemon pairing, fleet admin, repo registry with machine affinity, node→hub mirroring with offline write forwarding.</td></tr>
     <tr><td><strong>Run anywhere</strong></td><td>Single signed binary, systemd persistence, self-update, setup wizard, PWA + Expo mobile + Tauri desktop, offline-first replica in every client.</td></tr>
   </table></div>
@@ -344,7 +344,7 @@
   <ul>
     <li>The 1,026-line hand-written router disappears into generated surface + a handful of genuine queries.</li>
     <li>The three ways to reach state (<code>mods(ctx)</code> / <code>ctx.registry.modules</code> / <code>ctx.registry.sessionStore</code>) collapse to one.</li>
-    <li>Duplicate procs (superagent <code>send</code> ≡ <code>sendTurn</code>) become impossible to re-introduce unnoticed.</li>
+    
     <li>Issue authz (capability + scope-subtree) becomes <em>the</em> authz model for all writes, including sessions — agents get exactly the same gate everywhere.</li>
   </ul>
 
@@ -357,7 +357,7 @@
     <tr><td class="mono">sessions</td><td>lifecycle (spawn/kill/hibernate) · inbox (sendText, answers, queued sends) · presence (read/snooze/pins/drafts) — three files, one store</td><td>the 2,202-line SessionService + 8 projections</td></tr>
     <tr><td class="mono">tracker</td><td>issues + specs: store, stage machine, deps, mail — composed capabilities, not inheritance layers</td><td>6-file IssueService chain + specs module</td></tr>
     <tr><td class="mono">memory</td><td>conversation registry, transcript lake, index, omni-search</td><td>conversations/ + search</td></tr>
-    <tr><td class="mono">orchestrator</td><td>superagent threads, headless turns, MCP belt</td><td>superagent/ (dedup'd)</td></tr>
+    
     <tr><td class="mono">attention</td><td>steward triggers, subscriptions, notification delivery</td><td>steward + notify/</td></tr>
     <tr><td class="mono">telemetry</td><td>host metrics, quotas, usage buckets</td><td>hosts/ + usage scan</td></tr>
   </table></div>
@@ -378,7 +378,7 @@
     <tr><td class="mono">replica</td><td>sync-engine Replica role + persistence adapter (localStorage / AsyncStorage / SQLite)</td><td>replica.ts + engine hydration</td></tr>
     <tr><td class="mono">actions</td><td>command dispatch + outbox + optimistic overlay</td><td>engine.ts (~30 methods)</td></tr>
     <tr><td class="mono">router / ui-state</td><td>URL, panes, persistence — the <em>only</em> UI persistence (kills stray localStorage keys and the panelMode duality)</td><td>engine.ts + Workspace.tsx + file-panel-mode.ts</td></tr>
-    <tr><td class="mono">viewmodels/*</td><td>per-feature derivations (worklist, chat, issues, terminal) with published, memoized slices — components stop running 15-effect reconciliations</td><td>derive.ts (1,430) + ChatView/Superagent local state</td></tr>
+    
   </table></div>
   <p>Mobile consumes the same slices directly (the <code>MobileClientValue</code> re-wrapping layer goes away). Feature components cap out around 300 lines because menus/dialogs become declarative configs.</p>
 </section>
@@ -439,7 +439,7 @@
     <tr><td>Pure re-export shims (<code>local-machine.ts</code>, <code>issue-client.ts</code>, …)</td><td>Import sites move once, shims die</td></tr>
     <tr><td>Launch-plan migration-debt branches (<code>reconcile-pending-persistence</code>, <code>incomplete-headless-config</code>)</td><td>Versioned config with explicit one-shot migrations</td></tr>
     <tr><td>AgentKind ×3, capability tables ×3, <code>stateDir()</code> ×2, ISO-vs-epoch predicate twins</td><td>Single manifest / single clock representation in model</td></tr>
-    <tr><td><code>panelMode</code>/<code>renderMode</code> duality, Superagent shadow-thread mirrors, <code>MobileClientValue</code> wrapper, stray localStorage keys</td><td>One ui-state owner; store slices consumed directly</td></tr>
+    
     <tr><td>Two parallel systemd unit families + heredoc byte-copy checker</td><td>Units rendered from one source at build and install time</td></tr>
   </table></div>
   <p>Rough size: on the order of <strong>15–20% of the codebase is duplication, shims, and parallel implementations</strong> that this design removes outright — and, more valuably, it caps the complexity of what remains (no file should need 2,000 lines when transport, lifecycle, and mirroring are different modules).</p>
@@ -455,7 +455,7 @@
       <ol>
         <li><strong>Model extraction.</strong> Move every entity schema + domain predicate into <code>model</code>; flip <code>z.string()</code> ids to the existing branded ids; delete duplicate shapes by re-deriving them. Mechanical, huge blast radius, near-zero behavior change — the compiler drives it.</li>
         <li><strong>Sync unification.</strong> Make funnel/ledger the Authority role; port client replica to the Replica role; delete the legacy snapshot fan-out; move DDL into <code>sync</code>. Then re-instantiate for node↔hub and delete Upstream*.</li>
-        <li><strong>Command generalization.</strong> Lift the registry framework out of issues; migrate session/settings/superagent mutations onto it; shrink the router.</li>
+        
         <li><strong>Node decomposition.</strong> Split SessionService along lifecycle/inbox/presence; recompose IssueService; replace thunk-wiring with change-feed reactions. (Only safe <em>after</em> 1–3: the seams then already exist.)</li>
         <li><strong>Host tightening.</strong> SessionBinding state machine; async-only hosts; fold the three capability tables into harness manifests.</li>
         <li><strong>Client split + UI slimming.</strong> Engine into five modules; viewmodel slices; retire the mobile wrapper; declarative menus.</li>

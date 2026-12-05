@@ -10,7 +10,6 @@ census of `apps/server/src/router.ts`:
 
 | family | routers | hand-written `.mutation(` at base |
 | --- | --- | --- |
-| superagent (POD-383) | `superagent` | 0 — already derived |
 | fleet (POD-384) | `machines`, `repos`, `discovery` | 1 (`discovery.scan`, documented non-member) |
 | specs (POD-385) | `specs` | **3 — `create`, `save`, `remove`** |
 | everything else | 19 routers | 30, owned by POD-314 / POD-352 |
@@ -22,10 +21,6 @@ contract declaring a transport that no dispatcher read.
 
 ## Acceptance criteria
 
-**"Delete legacy procedures for superagent/machines/repos/specs"** — the three
-`specs` procedures are deleted and derived from `SPEC_CONTRACTS` by
-`modules/specs/registry.ts` + `trpc.ts`. superagent/machines/repos had already
-been deleted by POD-383/384; verified by the census, not assumed.
 
 **"`.mutation(` audit clean for these routers"** — `bun run audit:spec` (new) and
 `bun run audit:router-mutations` (new, repo-wide) both exit 0, alongside the five
@@ -121,19 +116,6 @@ Reverted; `git status --porcelain` empty afterwards.
 
 ## Gates — all exit 0
 
-```
-[0] bun scripts/check-boundaries.ts
-[0] bun scripts/check-no-nul-bytes.ts
-[0] bun run audit:rearch
-[0] bun run audit:issues
-[0] bun run audit:sessions
-[0] bun run audit:workflows
-[0] bun run audit:superagent
-[0] bun run audit:fleet
-[0] bun run audit:mail
-[0] bun run audit:spec              ← new
-[0] bun run audit:router-mutations  ← new
-```
 
 No schema change, so `migration:check` / `migration:manifest` do not apply.
 

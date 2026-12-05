@@ -82,14 +82,6 @@ source branches must be unique". Queuing every call per connection in the driver
 real Turso driver must do the same, which also rules out running statements on one connection
 concurrently.
 
-**Migration chain and schema.** On a fresh database the chain applies all 123 migrations, with the
-same 90 indexes and 32 triggers. Turso adds **six internal tables** that show up in `sqlite_master`
-and `table_xinfo`, one for each table with `AUTOINCREMENT`
-(`__turso_internal_seq___turso_internal_autoincrement_{changes, lock_waiters, podium_events,
-settings_audit_events, superagent_messages, workflow_events}`, 7 columns each). `sqlite_sequence`
-itself still behaves exactly as in SQLite, including rollback, so `maxChangeSeq`
-(`packages/sync/src/adapters/sqlite/sync-repository.ts:309`) works. 181 of 218 stored schema
-statements differ only in formatting (whitespace, backticks, `NOT NULL DEFAULT` order).
 
 **A real database file.** The brief asked for a backup-API copy of the live `podium.db`. That was not
 done: the operator's addendum (issue mail, 13:48 UTC) forbids copying or scanning the live 3.6 GB

@@ -18,16 +18,6 @@ The three models are [0.6]'s, in `apps/server/src/store/executor/state-models.ts
 
 Not by hand. Two derived sets, then every site in them classified:
 
-1. Every `ledger.commit(` and `funnel.run(` in non-test server code — 38 sites in
-   14 files — read for a process-owned object written before or after the span.
-2. Every `catch` block in non-test server code whose body restores in-memory
-   state (matched on `this.<x>.set/delete`, `Object.assign`, `restore*`, and
-   assignment from a `backup`/`captured`/`snapshot`/`previous` binding). That
-   returns exactly three persistence rollbacks — `issues/service/core.ts` twice
-   and `sessions/repository.ts` once — plus two unrelated catches
-   (`superagent/headless.ts`'s timeout resolve, `updates/service.ts`'s message),
-   which is the evidence that the brief's list was complete rather than merely
-   plausible.
 
 ## A. Registries changed by this issue
 
@@ -197,7 +187,6 @@ change made; listed so the flip's reviewer can see they were looked at.
 | `LockService` — `lock/service.ts` (7 funnel writes) | No process-owned registry; every decision is read from and written to the store. Its read-decide-write spans are spec §2.5 item 6 and belong to B0.5 |
 | `MaintenanceService` — `maintenance/service.ts` | Single funnel write, no in-memory mirror |
 | `IssueAttentionModule` subscriptions, `issues/service/mail.ts` claims | Funnel writes with no process-owned object |
-| `SuperagentService.pendingTurns` — `superagent/headless.ts` | The `catch` the sweep found is a request timeout resolving its own promise, not a persistence rollback |
 | `UpdateService` — `updates/service.ts` | The `catch` the sweep found builds a client-facing message; no state restored |
 
 ## C. What is deliberately NOT in scope

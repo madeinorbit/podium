@@ -10,12 +10,6 @@
 
 ## Global Constraints
 
-- **Runtime/tests:** Bun; `npx vitest run <path>`. Role-model + guard tests use `appRouter.createCaller(ctx)` with an explicit `role` (no server). The e2e (P3a) must be updated to present the maintainer token (it now hits the gate).
-- **Fail-safe default:** no credentials ⇒ `reader` (read-only). Only a valid maintainer token ⇒ `maintainer`; a cwd inside an issue worktree ⇒ `worker`.
-- **Tier model (v1):** `reader` < `worker` < `maintainer`. Worker scoping is **tier-only in v1** (a worker may run worker-tier ops on any issue); per-issue/per-repo scoping and spawn-time worker-token injection are explicit follow-ons (NOT in this plan).
-- **Gate applies to `issues.*` ONLY.** Other routers (sessions/repos/superagent) are unaffected — they receive the `role` in ctx but don't check it.
-- **Additive:** adding `role` to `Context` + the guard must not change any existing non-issue behavior. The only `createContext`/`createCaller` site is `server.ts` (verify with grep).
-- **Commits:** conventional, one per task, scope `tracker`. **Isolation:** worktree only; never the main checkout; no PTY/agent e2e beyond the existing isolated server smoke. **Dense style:** no broad biome reformat of pre-existing files; keep new files biome-clean.
 
 ---
 
@@ -178,44 +172,6 @@ git commit -m "feat(tracker): role model + maintainer token"
 
 Create `apps/server/src/issue-roles-gate.test.ts`:
 
-```ts
-import { describe, expect, it } from 'vitest'
-import { appRouter } from './router'
-import { SessionStore } from './store'
-import { SessionRegistry } from './registry'
-import { RepoRegistry } from './repo-registry'
-import { SuperagentService } from './superagent'
-import type { Role } from './issue-roles'
-
-function caller(role: Role) {
-  const store = new SessionStore(':memory:')
-  const registry = new SessionRegistry(store)
-  const repos = new RepoRegistry(registry, store)
-  const superagent = new SuperagentService(registry, repos, store)
-  return appRouter.createCaller({ registry, repos, superagent, role })
-}
-
-describe('issues.* role gate', () => {
-  it('reader may query but not mutate', async () => {
-    const c = caller('reader')
-    await expect(c.issues.list({})).resolves.toBeDefined() // reader OK
-    await expect(c.issues.create({ repoPath: '/r', title: 'x', startNow: false })).rejects.toThrow(/FORBIDDEN|role/i)
-  })
-  it('worker may claim/update but not create', async () => {
-    const c = caller('worker')
-    await expect(c.issues.create({ repoPath: '/r', title: 'x', startNow: false })).rejects.toThrow(/FORBIDDEN|role/i)
-    // a worker-tier call reaches the service (then errors on unknown id, not on the gate):
-    await expect(c.issues.claim({ id: 'iss_missing', assignee: 'a' })).rejects.not.toThrow(/FORBIDDEN/i)
-  })
-  it('maintainer may create', async () => {
-    const c = caller('maintainer')
-    const w = await c.issues.create({ repoPath: '/r', title: 'x', startNow: false })
-    expect(w.seq).toBe(1)
-  })
-})
-```
-
-(Verify the import paths for `SessionRegistry`/`RepoRegistry`/`SuperagentService` against the actual files; adjust if the constructor signatures differ. If constructing `SessionRegistry`/`SuperagentService` starts background timers, call any available dispose in an afterEach, or keep the test minimal — these are `:memory:` and short-lived.)
 
 - [ ] **Step 2: Run test to verify it fails**
 
@@ -260,20 +216,6 @@ In `apps/server/src/server.ts`:
 2. Mint the maintainer token near the bootstrap token: `const maintainerToken = readOrCreateMaintainerToken()`.
 3. Change the `createContext` to read headers from the Hono context and resolve the role:
 
-```ts
-    trpcServer({
-      router: appRouter,
-      createContext: (_opts, c) => ({
-        registry,
-        repos,
-        superagent,
-        role: resolveRole(
-          { token: c.req.header('x-podium-issue-token'), cwd: c.req.header('x-podium-issue-cwd') },
-          { maintainerToken, issueWorktrees: registry.issues.worktreePaths() },
-        ),
-      }),
-    }),
-```
 
 (Confirm the `@hono/trpc-server` `createContext` signature passes the Hono context as the 2nd arg `c`; v0.3.4 does. If the arg order differs, read the type and adjust.)
 
@@ -405,14 +347,6 @@ git commit -m "feat(tracker): CLI/MCP present role credentials (maintainer token
 
 ## Phase Close (P3b)
 
-- [ ] Full P3 + tracker scope green: `npx vitest run apps/server/src/issue-roles.test.ts apps/server/src/issue-roles-gate.test.ts apps/server/src/issue-commands.test.ts apps/server/src/issue-mcp.test.ts apps/server/src/issue-client.test.ts scripts/issue-cli.test.ts apps/server/src/issue-cli.e2e.test.ts apps/server/src/issues.test.ts apps/server/src/superagent.test.ts`
-- [ ] `bun run typecheck` clean; `biome check` clean on new files.
-- [ ] Close `podium-hi7.3` (P3 done: P3a CLI+MCP + P3b roles).
-- [ ] Hand off to **P4 plan** (UI surfacing). File a follow-on issue for the deferred hardening: **spawn-time worker-token injection** (give worker agents a per-issue token via the relay→daemon spawn `env` path) + **per-issue worker scoping** (a worker may only mutate its own issue), which this tier-only v1 leaves open.
 
 ## Self-Review notes (author)
 
-- **Spec coverage (P3b):** reader/worker/maintainer tiers (Task 1) ✓; server-side enforcement on every issues.* proc (Task 2) ✓; credentials presented by CLI + MCP (Task 3) ✓; maintainer = trusted operator (token file) ✓; worker = agent in a worktree (cwd) ✓; reader default (fail-safe) ✓. DEFERRED (explicit follow-on): spawn-time worker-token injection + per-issue worker scoping (the spec's "scoped to their issue, injected at spawn" — held out of v1 to avoid the relay→daemon spawn-protocol change).
-- **Placeholder scan:** none — every step has complete code.
-- **Type-consistency:** `Context.role: Role` flows createContext → `issueProc`/guard → every issues proc; `resolveRole` is the single role authority used by both server.ts (request) and the tests; `PROC_MIN_ROLE` keys are the issues procedure names (must match the router's actual proc names — Task 2 replaces `t.procedure` with `issueProc` inside the issues block).
-- **Risks:** (1) the only `createContext`/`createCaller` site is `server.ts` — grep to confirm before making `role` required on `Context` (Task 2). (2) `@hono/trpc-server` v0.3.4 `createContext(opts, c)` arg order — verify the Hono context is the 2nd param. (3) the gate changes the default from open to reader, so the P3a e2e MUST present the maintainer token (Task 3) — without it the gated mutations correctly 403. (4) the in-process MCP presents the maintainer token (orchestrator trusted) — acceptable for v1 since the only wired MCP consumer is the superagent orchestrator; worker-scoped MCP for spawned agents is the deferred hardening.

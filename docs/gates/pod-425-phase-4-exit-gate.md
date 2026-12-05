@@ -59,36 +59,6 @@ placeholder residue with its justification and expiry. `bun run audit:rearch` ex
 31-item/142-site baseline. Those green audit results do not override the separate literal
 approximately-600-line gate criterion. The size screen's 28 paths are:
 
-```text
-2955 modules/sessions/lifecycle.ts
-2595 modules/messages/service.ts
-2026 relay.ts
-1664 modules/issues/registry.ts
-1404 migrations/schema.ts
-1187 modules/superagent/service.ts
-1152 modules/issues/service/workflow.ts
-1080 steward.ts
-969  modules/superagent/tools.ts
-934  modules/issues/service/core.ts
-915  modules/machines/rpc.ts
-879  store/issues.ts
-820  modules/issues/service/crud.ts
-810  modules/messaging/service.ts
-779  store/sessions.ts
-738  modules/issues/service/reads.ts
-724  modules/workflows/service.ts
-716  modules/sessions/session.ts
-713  modules/settings/service.ts
-685  composition/reactions.ts
-672  store/types.ts
-651  server.ts
-649  modules/sessions/command-plane.ts
-648  modules/automations/service.ts
-625  modules/machines/service.ts
-622  store/workflows.ts
-621  modules/sessions/session-state/service.ts
-616  modules/sessions/handoff/coordinator.ts
-```
 
 ### Isolation and environment evidence
 

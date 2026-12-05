@@ -66,7 +66,6 @@ representation from a transport frame:
 | Sub-predicate structural ports | 2 | §2.3 — below the stated ≥2-key threshold |
 | Composing consumers (restate nothing) | 2 session + 1 issue | §2.4, §3 |
 | Issue read-model aggregates (rollups over the set) | 4 | §3 — all existence-leak surfaces, §10 L-2 |
-| Adjacent entities out of 1.4's scope | ~63 | messages, workflows, approvals, conversations, automations, superagent, locks, machines — §12 |
 | Test/e2e fixtures | 5 | §3 — noted, not counted |
 
 **Cardinality is load-bearing, not cosmetic.** The counted lists in §2.1 and §3 and the measured
@@ -159,9 +158,6 @@ classified here.
 | 10 | `RpcSessionView` | `apps/server/src/modules/machines/rpc.ts` | 4 (+1 method) | **R5** | legitimate — structural port over the *live object* (`transcriptItems()`) | personal |
 | 11 | `ResumableSession` | `packages/domain/src/session-identity.ts` | 4 | **R5** | legitimate (dedupe predicate; zero-dep domain leaf) | personal |
 | 12 | `HandoffSession` | `packages/domain/src/machine-selection.ts` | 3 | **R5** | legitimate (target pick) | personal; `machineId` **inherited** |
-| 13 | `ConciergeSessionInfo` | `apps/server/src/modules/superagent/concierge.ts` | 7 | **R5** | legitimate | personal |
-| 14 | `BtwSessionInfo` | `apps/server/src/modules/superagent/btw.ts` | 4 | **R5** | **drifted duplicate** — a strict subset of #13, re-declared | personal |
-| 15 | `FocusSessionInfo` | `apps/server/src/modules/superagent/global.ts` | 1 + extends #13 | **R5** | legitimate — **and the one good composition example in the codebase**: `extends ConciergeSessionInfo` | personal |
 | 16 | `CloudAgentSourceSession` | `apps/server/src/cloud-runtime.ts` | 5 | **R5** | **drifted duplicate** — renames two facts: `agent` for `agentKind`, `resumeRef: string` for `resume: ResumeRef` (**D-1**, **D-3**) | personal |
 | 17 | `LakeReadSession` | `apps/server/src/modules/memory/lake.ts` | 3 | **R5** | legitimate, but narrows `resume` to `{value}` — a third `resume` shape | personal |
 | 18 | `RefSessionLike` | `apps/web/src/lib/ref-miniview.ts` | 6 | **R5** | legitimate (documented structural subset of `SessionMeta`) | personal |
@@ -199,7 +195,7 @@ of the class: `ReattachMessage`, `BindMessage`, `AttachedMessage`, `HeadlessTurn
 
 **Sub-predicate structural ports (2).** Below §1's ≥2-key threshold, so excluded by the predicate
 this document states rather than by judgement: **`AnswerTargetSession`**
-(`apps/server/src/modules/superagent/answer-delivery.ts`, one nested member — it reads
+(`apps/server/src/modules/interactions/answer-delivery.ts`, one nested member — it reads
 `agentState.phase`/`need` only) and **`HeadlessFields`** (1 key; also a field group, §2.2). Both
 are legitimate and neither is drift; they are recorded so POD-368's audit does not rediscover them
 as unclassified.
@@ -239,7 +235,6 @@ recorded as the compliant reference pattern.
 | 10 | `IssueGraphNode` | same file:333 | 8 | **R4** | legitimate (graph projection) | personal; **edge display is open — O2** |
 | 11 | `HandoffIssue` | `packages/domain/src/machine-selection.ts` | 2 | **R5** | legitimate (branch + worktree for target pick) | personal; worktree fact **inherited** |
 | 12 | `RefIssueLike` | `apps/web/src/lib/ref-miniview.ts` | 22 | **R5** | legitimate role, **hand-restated** — the largest client-side restatement in the repo | personal |
-| 13 | `FocusIssueInfo` | `apps/server/src/modules/superagent/global.ts` | 4 | **R5** | legitimate | personal |
 | 14 | `IssueInfo` | `apps/server/src/modules/workflows/service.ts` | 4 | **R5** | **drifted duplicate** — same job as #13 with a different key set | personal |
 | 15 | `StartableIssueLike` | `apps/web/src/features/issues/issue-startable.ts` | 4 | **R5** | legitimate (structural predicate port) | personal |
 | 16 | `IssueAutoArchiveObservation` | `packages/protocol/src/maintenance.ts` | 6 | **R4** | legitimate (steward observation payload) | personal |
@@ -306,7 +301,6 @@ visibility column varies only where a field is per-user state, a machine fact, o
 | Attached issue | `issueId` (9 reps) | 9 | operator / agent (`issue attach`) | **shared** (`IssueId`) | personal | needs pair (who attached) |
 | Permanent birth nice-name inputs | `refIssueId`, `refLetter`, `refDraft` (5 reps each) | 5 | server (allocated once) | **shared** | personal; **`refLetter` allocation is an existence-leak surface — §10** | — |
 | Human-facing session ref | `displayRef` (4 reps) | 4 | **derived** (repo prefix + ref fields) | **derived** | personal | — |
-| WHO created it | `spawnedBy: string` (5 reps) — freeform `'user' \| 'superagent:<id>' \| 'issue:<id>' \| 'session:<id>'` | 5 | server at spawn | **shared** | personal | **actor half only, untyped and unbranded — the worst attribution site (§9)** |
 | Workflow coordination pass-through | `workflowRunId`, `workflowStepId`, `executionProfileId` (4 reps each) | 4 | external coordinator at spawn | **shared** (opaque; substrate never interprets) | personal | creator gap — §9 |
 
 ### 5.2 Session — lifecycle, runtime, attention
@@ -447,7 +441,6 @@ only reference these names. Mailed to POD-1075 alongside this document.
 | `SessionPlacement` | `cwd` · `machineId: MachineId` · `issueId: IssueId \| null` | shared; `machineId` visibility **inherited** | Placement writes are additionally gated by `use` on the target machine (ADR 1 Am1 §3 §2, D13.7) |
 | `SessionLaunchConfig` | `model` · `effort` · `accountId` · `durableLabel` | shared | **The spawn tuple.** One definition retires **D-12**'s four restatements, including `ApprovalOp`'s `automation-schedule` → `target.fresh` |
 | `SessionNaming` | `title` · `name` · `nameSource: 'user' \| 'agent'` | shared | `nameSource` is attribution — §9 gives it the pair. Retires `label` and `durableLabel`-as-a-name (**D-1**) |
-| `SessionProvenance` | `spawnedBy: SpawnedByRef` — a **closed discriminated union** (`user` \| `system` \| `agent` \| `superagent` \| `session:SessionId` \| `issue:IssueId` \| `superagent:ThreadId` \| `automation:AutomationId`) with **one constructor and one parser exported beside it** | shared | Retires **D-17**. The brand is not sufficient on its own: today seven consumers rebuild the string to compare and five of them gate authorization on the match, so the union must ship with the only two functions allowed to write or read the tag. `'steward'` is dropped unless a producer is found — it is documented today and never written |
 | `SessionRef` | `refIssueId: IssueId \| null` · `refLetter` · `refDraft` | shared | `displayRef` is **derived** from these + repo prefix, never stored (**D-5**) |
 | `SessionResume` | `resume: ResumeRef` | shared | **One** encoding. Retires all four of **D-3**'s spellings; `resumable` becomes derived |
 | `SessionLifecycle` | `status: SessionStatus` · `exitCode` · `spawnFailure` · `stoppedAt` · `stopReason` · `archived` | shared (`archived` = shared session fact, `exp-rev`) | `closed`-style booleans stay derived |
@@ -592,35 +585,15 @@ ADR 9 D5 A3 / ADR 4 Am1 D9.3: attribution is a **pair** — `actor` (which agent
 principal (ADR 3 D7), **never** from payload. Every attributing site in the system today carries
 **at most the actor half**.
 
-> **How this section was re-derived, after it was wrong.** The first pass searched for field names
-> it already knew (`humanQuestionAskedBy`, `deletion_source`, `nameSource`, …) plus the absence of
-> an actor **column** on `issues`, and concluded that the issue close/unblock path records no
-> actor. **That was a factual error**: the actor is recorded on the **event payload**, not on the
-> row, and searching for known names cannot find an unknown name.
->
-> The fix was to the **detector**, not to the named sites. Attribution is now defined as a *class*
-> — any key that references a principal (a person, an agent session, a machine, or a role class) —
-> and enumerated wherever such a key can appear: a durable column, a representation field, **or an
-> event-payload literal inside an `emitEvent(…)` call**. Over the `git ls-files` set, read whole
-> and NUL-stripped, that yields **60 distinct principal-bearing keys across 511 sites**, and it
-> surfaces the four event-payload keys the name-based pass could not:
-> `causedBySessionId` (on `issue.ready`, `issue.stage_changed`, `issue.reopened`, `issue.closed`),
-> `askedBy` (on `issue.needs_human`), `podiumSessionId` (on `superagent.turnEnded`), and
-> `unblockedBy` (on `issue.ready` — a *seq*, excluded as a false positive by name, see below).
-> Keys matching the shape but excluded with a stated reason: `dataSource`, `eventSource`,
-> `sourceKind`, `sourceRef`, `sourceEventKind`, `predecessorSegmentId`, `from`, `toId`,
-> `inputOrigin`, `unblockedBy`, `supersededBy`, `blockedBy` — none names a principal.
 
 | Field | What it carries today | Verified | Needs |
 |---|---|---|---|
 | `humanQuestionAskedBy` | **actor** — "sessionId of the agent session that asked", raw `z.string()`. **Server-authoritative**: an agent may only attribute to its own session (`registry.ts:1198–1215` rejects a mismatch against `actorSessionId`) | ✅ | **+ `onBehalfOf`**, so "did a *person* or an agent ask this?" survives multi-user. Also brand the actor half |
 | `nameSource: 'user' \| 'agent'` | **role class only** — not a person, not a session | ✅ | **+ both halves.** The human-outranks-agent rule is an *authorization* rule that currently rides a two-value enum |
 | `deletion_source: 'issue' \| 'standalone'` | **neither half — and it is not an attribution field at all.** It is a typed code-PATH label (`store/types.ts:36`) in a bare `text` column (`schema.ts:48`): it answers *which deletion path ran*, never *who ran it* | ✅ | **The deletion needs the pair; this field is not where it goes.** Recorded explicitly because the tempting reading — "typed label, so attribution is handled" — would leave session deletion with **no actor at all**. `deletion_source` stays a reason field beside a new `Attribution` pair (§6.1). POD-360 reclassified it out of its attribution set entirely; that is right about the field and must not be read as "deletion needs no actor" |
-| `spawnedBy: string` | **actor, as freeform prose — and the DOCUMENTED set and the PRODUCED set differ in both directions.** *Documented* (`SessionMeta` comment, `runtime-state.ts:437-439`): `'user'`, `superagent:<threadId>`, **`'steward'`**, `issue:<issueId>`, `session:<sessionId>`. *Produced*, derived from the writers: `'user'` (`router.ts:388,407`), `session:<sessionId>` (`spawn.ts:40`; `spawnProvenance()` `registry.ts:278`), `issue:<issueId>` (`workflow.ts:166,788`; `spawnProvenance()` for a subtree caller), `superagent:<threadId>` (`superagent/service.ts:462,704`), **`automation:<automationId>`** (`automations/service.ts:587`), and bare **`'agent'` / `'system'` / `'superagent'`** (`spawnedByForMessage` returns `m.fromKind`, `messages/spawn.ts:38-46`). So `'steward'` is **documented but never written**, and four produced arms are **written but never documented** | ✅ | **both halves**, branded, as a **closed union with a shared constructor AND parser** — not merely a brand. See **D-17**: seven consumers RECONSTRUCT the tag to compare instead of parsing it, and three of those gate authorization |
 | `startedBySession`, `coordinatorSessionId` | **actor** (bare session id, dangling-tolerant, unbranded) | ✅ | **+ `onBehalfOf`**; brand as `SessionId` |
 | Issue **close / unblock / stage / reopen actor** | **actor — on the EVENT, not the row.** `IssueCrud` stamps `causedBySessionId` into the payload of `issue.closed`, `issue.reopened`, `issue.stage_changed` and `issue.ready` (`crud.ts:204, 434, 446, 456`), threaded from `opts.actorSessionId` (`close()` at `crud.ts:816-819`) and from the `actorSessionId` argument to `emitReadyAfterClose`. The value lands in the `podium_events` **payload** (`schema.ts:300`), never in a column — which is why a column-shaped search reported it absent. It originates from `Capability.actorSessionId` (`packages/domain/src/issue-authz.ts:37-43`). It is **conditional** (`...(actorSessionId ? … : {})`), so an operator-originated close carries **no** attribution at all, and the `issues` row itself has no actor column | ✅ | **both halves, and unconditionally.** The actor must stop being optional — an absent `causedBySessionId` currently means *either* "a human did it" *or* "nobody threaded the id", which are different facts. On-behalf-of is new. Note the steward already **consumes** this key to skip the causing session (`steward.ts:688, 771, 938`), so it is load-bearing, not decorative |
 | Issue `needs_human` **event** `askedBy` | **actor**, mirroring the row's `humanQuestionAskedBy` onto the event payload | ✅ | + `onBehalfOf`; keep row and event in one shape so they cannot drift apart |
-| `superagent.turnEnded` event `podiumSessionId` | **actor** (the headless session) | ✅ | + `onBehalfOf` = the superagent's human (ADR 9 D8 S1/S2) |
 | Issue `assignee` | free-text string | ✅ | becomes a **`UserId`** (POD-1075) — it is an ownership-adjacent field, not attribution, but the same brand |
 | `HandoffManifest.sourceMachineId` + `exportedAt` | **device-level only** (which machine, when) | ✅ | **+ both halves.** ADR 1 Am1 §9: accept is denied (not retargeted) without `use` on the target machine |
 | `Session.controllerId` | a **connection id** — not a person | ✅ | identity on control is **Phase 5** work (ADR 1 Am1 D12 note); recorded here so the field is not mistaken for attribution |
@@ -636,11 +609,6 @@ principal (ADR 3 D7), **never** from payload. Every attributing site in the syst
 `AutomationRunWire` carries `automationId`, `firedAt`, `sessionId`, `outcome`, `detail` — also
 no principal. The `automations` table (16 cols) has no owner column.
 
-Per ADR 9 D8 **S6**, scheduled automations are **delegated like the superagent**: they run as
-their creator, with that creator's **current** rights, evaluated live. They therefore need an
-`onBehalfOf` they do not have. **Recorded as a gap; not implemented here.** ADR 1 Am1 §3 §7
-already assigns the matrix row ("Automations / runs — owner: creating user"), so the model change
-is small; it is the *absence* that is the finding.
 
 The enums `AutomationScheduleKind` (`cron`|`once`), `AutomationSessionMode` (`fresh`|`resume`)
 and `AutomationRunOutcome` (`spawned`|`missed`|`skipped_overlap`|`error`) are placed as
@@ -720,7 +688,6 @@ source, no schema, no migration, and no test.
 | Out of scope | Owner | Why it is named here anyway |
 |---|---|---|
 | Machines and every per-machine fact — `machines`, `repos`, `repo_prefixes`, worktrees, harness + model inventory, host metrics | **POD-1079** | Session and issue shapes **embed** these (`machineId`, `cwd`, `worktreePath`, `branch`, `repoId`). Per ADR 9 D3 rule 3 they are flagged **`inherited`** in §5, never classified independently |
-| Superagent state — `superagent_threads`, `superagent_messages`, `superagent_queued_inputs`, `superagent_pending_turns` | ADR 9 D8 S2 (owner: the superagent's human) | Not 1.4 vocabulary. `ConciergeSessionInfo`/`BtwSessionInfo`/`FocusSessionInfo` **are** in scope because they are session ports |
 | Messages / tracker mail, workflows, approvals, conversations, automations, locks, accounts, specs | POD-304 matrix rows; later phases | ~63 of the 194 scanned declarations. Their *attribution* sites are listed in §9 for completeness because §9 is the cheapest place to see them all at once |
 | Entity-id branding sweep | **POD-360** | **D-14** records the gap in the meaning map; the sweep is not done here |
 | Moving any schema into `packages/model` | **POD-299 / POD-300 / POD-365** | This issue is characterization only. **No source file was modified** — POD-299 is concurrently moving `packages/domain`, and an edit here would be a merge conflict for no gain |
@@ -803,5 +770,4 @@ are recorded here as facts, not renegotiated.
 |---|---|---|---|
 | 1 | `deletion_source` — typed label vs freeform string | **POD-364 was right**: it is a typed `SessionDeletionSource = 'issue' \| 'standalone'` (`apps/server/src/store/types.ts:36`), stored in a bare `text` column. POD-360 fixes its side | No change needed. §5.2 and §9 already record it as a **path label, not a principal** — which is the separate defect: it answers *which code path*, never *who* |
 | 2 | `causedBySessionId` / `actorSessionId` on issue lifecycle events | **POD-360 was right**: issue CRUD emits `causedBySessionId` for `issue.ready`, `issue.stage_changed`, `issue.reopened` and `issue.closed`, and threads `actorSessionId` through `close` | **Corrected.** §9 now carries the row with call sites (`crud.ts:204, 434, 446, 456`), records that it lives on the **event payload and not the row**, and flags that it is **conditional** so an operator-originated close carries no attribution. The detector was fixed first, then re-derived (§1 item 5) |
-| 3 | `spawnedBy` member set | Both documents must carry the complete set; POD-360 omitted the production `automation:<automationId>` arm | **Completed, and the discrepancy has a cause worth recording.** POD-360 enumerated from the DOC COMMENT; this document enumerated from the PRODUCERS — and the two sets differ **in both directions**: `'steward'` is documented (`runtime-state.ts:437-439`) and **never written by any producer**, while `'agent'`, `'system'`, `'superagent'` (bare, via `spawnedByForMessage`) and `automation:<automationId>` are written and **never documented**. §9 now carries both sets with a call site per produced arm |
 | 4 | `spawnedBy` is also an authorization input (raised by POD-360 during reconciliation) | Not a divergence — a defect neither document had | **Adopted and verified site by site**, now **D-17**: one consumer parses the tag (`steward.ts:226-230`), **seven rebuild a template literal to compare**, and five of those gate parent-session authorization, so a format change fails silently rather than loudly. §6.2 answers it with a `SessionProvenance` union shipping a shared constructor **and** parser, since a brand alone still permits seven hand-built strings |

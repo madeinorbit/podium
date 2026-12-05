@@ -134,7 +134,6 @@ Note `managedHome` is **gone** from r4's capability set — nothing redirects a 
 
 ### 6.4 Propagation mechanics
 
-Triggers: a spawn finds the target logged out; or a running session raises a logged-out harness error (`apps/server/src/modules/superagent/harness-error.ts:85` already classifies `401 / not logged in / token expired`).
 
 Donor: catalog entries with `state === 'in'` on an online machine — first match (no policy yet).
 

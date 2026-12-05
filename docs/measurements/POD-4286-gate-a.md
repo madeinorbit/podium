@@ -251,7 +251,6 @@ milliseconds per commit cannot honestly be recovered by subtracting windows.
 
 | Landed commit(s) | Attributable change and evidence | Limit / overlap |
 | --- | --- | --- |
-| B6 `5c7ab6545` | Superagent input guard depends on its two inputs. Original guarded/unguarded probe: bootstrap plus three unrelated changes gives 1 vs 4 derives (hot work 0 vs 3). | Does not eliminate session-driven worklist derivation; no independent live time saving measured. |
 | B3 `1487cf68b` | Host metrics leave the entity snapshot. C1 A3 observes 0 publications / 0 wakes / 0 derives. | A1 host-only fan-out was 71.2 ms idle / 34.1 ms activity, with zero worklist derives already. Host-indicator rendering can still run. |
 | A2 `03960c5e4` | Opt-in boundary counters provide the measurement instrument. | No product speedup claimed. |
 | B8 `07d2f50fb` | Repository usage prefix index: three controlled frames drop session visits 6,456,000 → 12,912 and index derives 3 → 0. | A1 repoUsageAt sampled self 11,255 ms is an opportunity, not a guaranteed recovered amount on a different feed. See POD-4340 report. |

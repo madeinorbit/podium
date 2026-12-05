@@ -34,12 +34,6 @@ POD-849.
 | Brotli | 69,895 B | 31,068 B (-38,827) | 23,457 B (-7,611; -46,438 total) |
 | Parsed source | 899,493 B | 315,279 B (-584,214) | 251,088 B (-64,191; -648,405 total) |
 
-The baseline Settings source map carried 28 command modules, including account, approval, fleet,
-mail, issue, session, superagent, and workflow registries. Side-effect metadata lets Rolldown reduce
-that to `settings/contracts.ts` plus `settings/write-plan.ts`. The focused
-`@podium/commands/settings-write-plan` entrypoint removes the remaining contract registry and its
-policy prose; the final chunk contains only `settings/write-plan.ts` and the small
-`settings/write-policy.ts` delivery table from that package.
 
 ## Regression guard
 

@@ -594,14 +594,6 @@ One entry point for every feature that calls a model without a harness:
 complete({ credentialId | role, model, messages, tools? }) → { text, toolCalls, servedBy }
 ```
 
-- A role (background work, superagent) names a credential and a model in personal settings. The
-  picker offers every credential that has a direct-inference route, which now includes any
-  number of keys per provider.
-- The route decides where the call runs: on the server with the decrypted key, on the machine
-  that holds a login, or through a harness's one-shot mode, with its tools switched off, for a
-  subscription that may only be used inside its vendor's program.
-- `servedBy` records which credential answered, so cost and quota are attributed to it.
-- The three legacy `apiKeys.*` secrets become ordinary credentials and that store loses them.
 
 ## 10. Subscription logins: one keeper, and a home for each
 

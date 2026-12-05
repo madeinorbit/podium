@@ -886,38 +886,6 @@ import { AutoContinueDialog } from './AutoContinueDialog'
 
 2. In `AppBody`, replace the final `if (isMobile) … return …` tail (lines ~93-116) so the dialog is always mounted alongside whichever shell renders:
 
-```tsx
-  return (
-    <>
-      {isMobile ? (
-        <MobileApp />
-      ) : (
-        <div className="desktop-shell">
-          <Sidebar />
-          {view === 'home' ? (
-            <HomeView />
-          ) : view === 'settings' ? (
-            <SettingsView />
-          ) : view === 'usage' ? (
-            <UsageView />
-          ) : view === 'issues' ? (
-            <IssuesView />
-          ) : (
-            <Workspace />
-          )}
-          {/* The superagent / BTW thread is a collapsible right dock, so you can watch
-              an agent and orchestrate it side by side instead of a full-screen swap. */}
-          {superOpen && (
-            <aside className="flex w-[400px] max-w-[40vw] min-w-[320px] flex-none flex-col border-l border-border bg-card">
-              <SuperagentView onClose={() => setSuperOpen(false)} />
-            </aside>
-          )}
-        </div>
-      )}
-      <AutoContinueDialog />
-    </>
-  )
-```
 
 - [ ] **Step 4: Run test to verify it passes**
 

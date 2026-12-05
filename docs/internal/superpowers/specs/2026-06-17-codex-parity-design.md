@@ -8,23 +8,11 @@
 
 Bring Podium's support for **Codex** sessions up to the same standard as **Claude Code**. Concretely, a running Codex agent should get:
 
-1. A structured **chat view** (not just the raw PTY).
-2. **BTW / superagent** seeding from its transcript — for **live and parked** (hibernated/exited) sessions, and `read_session_transcript` parity.
-3. **Automatic session titles** derived from the first prompt (instead of a UUID).
-4. A **phase/state badge** (working / idle / ended), best-effort attention sub-states.
-5. The panel controls that are currently hidden for Codex: the **BTW (✨) button**, the **hibernate (🌙) button**, and the **chat ↔ live switcher**.
 
 The user explicitly chose **full parity** and **best-effort** state depth, and confirmed the **parked** transcript path must be fixed (not just live).
 
 ## Background: how the codebase is shaped
 
-- `AgentKind = 'claude-code' | 'codex' | 'grok' | 'shell'` (`packages/protocol/src/messages.ts`). Codex **is** a first-class foreground PTY agent: `packages/agent-bridge/src/launch.ts` spawns `codex [resume <value>] [--model …]`. (The settings migration that turned `harnessAgent:'codex'` into an API backend only affects the *superagent LLM backend*, not the foreground session.)
-- Two instrumentation styles already exist:
-  - **Hook-based** (Claude Code): `instrumentation()` injects `--settings hooks.json`; hooks POST events to the daemon.
-  - **Filesystem-observer** (Grok): `instrumentation()` returns `{ args: [] }`; the daemon polls/tails the agent's own session files for both transcript items and state. **This is the template for Codex** — Codex has no hook system either.
-- `agentStateProviderFor(kind)` (`packages/agent-bridge/src/agent-state/claude-code.ts`) returns a provider for `claude-code` and `grok`, `undefined` otherwise. Codex currently has none → its badge reads a generic "working".
-- The chat pipeline: a daemon **tailer** (`packages/agent-bridge/src/transcript/tailer.ts`) reads a JSONL file, runs a per-record `recordToItems` converter into `TranscriptItem[]`, and `send({type:'transcriptAppend', …})`. Converters exist for Claude (`transcript/claude.ts`) and Grok (`transcript/grok.ts`). **None for Codex.**
-- The daemon's `readParkedTranscript` (`apps/daemon/src/daemon.ts`) branches grok-vs-claude only; Codex falls into the Claude path and finds nothing.
 
 ### The key insight
 

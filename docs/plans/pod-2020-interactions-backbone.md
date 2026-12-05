@@ -89,7 +89,7 @@ Subscribe where the signals already land in the server:
 ### 4. Answering (wrap the machinery that exists)
 `answer()` delegates by `answerable` and kind:
 - `keystroke-emulated` **question** ⇒ the existing native-menu digit path —
-  `deliverAnswerToSession` in `apps/server/src/modules/superagent/answer-delivery.ts` (note
+  `deliverAnswerToSession` in `apps/server/src/modules/interactions/answer-delivery.ts` (note
   it hard-gates on `need.kind === 'question'`) → `sessions.answerAskUserQuestion`. Fail
   closed exactly as it does.
 - `keystroke-emulated` **permission** ⇒ typed not-yet-supported refusal (see §1 — POD-707).

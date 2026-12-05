@@ -101,24 +101,6 @@ read every removed test line before assessing the replacements.
 
 #### H3. Branded IDs re-enter through mapper casts instead of flowing from schema `$type`
 
-- **Files/lines:** `apps/server/src/store/messages.ts:101,103,109,127` against schema
-  `apps/server/src/migrations/schema.ts:2065-2071,2084`; `issues.ts:418,446,476,494`;
-  `sessions.ts:1111`; and the redundant cast in `workflows.ts:179` even though
-  `schema.ts:2333` already declares `$type<UserId>()`. Additional clear sites include
-  `machines.ts:136`, `superagent.ts:307`, `telegram-bindings.ts:92`, and
-  `packages/sync/src/adapters/sqlite/sync-repository.ts:583`.
-- **Concrete problem:** comments call these “serialization edges”, but Stage A's rule is the
-  opposite: the schema is the source of truth and brands must flow from `$type`; mapper re-entry
-  casts that existed because raw rows were unknown are removed. Several columns remain plain text
-  and are cast in mappers, while others are already branded in schema and are redundantly recast.
-- **What realistically goes wrong:** the compiler cannot distinguish a session, issue, or user ID
-  at the persistence boundary. A swapped column or projection can be blessed locally and propagate
-  into message routing, issue attribution, or authorization without a type error.
-- **Specific change:** add the correct `$type<...>()` or `brandedRef` declaration to each branded
-  schema column (and the injected sync table type), then remove the mapper `as`/`asXId` re-entry
-  casts. Keep only genuine polymorphic or external-input decoding decisions, explicitly named.
-- **Verification:** full mapper reads for the five large repositories plus a repository-wide brand
-  cast inventory cross-checked against `schema.ts`.
 
 #### H4. Three golden-test sets were not written before their conversions
 

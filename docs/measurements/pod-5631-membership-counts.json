@@ -9,39 +9,6 @@
     "unexpectedFailures": [],
     "expectedFailures": [
       {
-        "action": "pane-switch",
-        "kind": "rows",
-        "reader": "consumer:superagent",
-        "at1x": 492,
-        "at4x": 1896,
-        "neighbourhood1x": 6,
-        "neighbourhood4x": 6,
-        "passed": false,
-        "issue": "POD-5422"
-      },
-      {
-        "action": "pane-switch",
-        "kind": "elements",
-        "reader": "consumer:superagent",
-        "at1x": 485,
-        "at4x": 1889,
-        "neighbourhood1x": 6,
-        "neighbourhood4x": 6,
-        "passed": false,
-        "issue": "POD-5422"
-      },
-      {
-        "action": "navigate-by-ref",
-        "kind": "rows",
-        "reader": "consumer:superagent",
-        "at1x": 492,
-        "at4x": 1896,
-        "neighbourhood1x": 7,
-        "neighbourhood4x": 7,
-        "passed": false,
-        "issue": "POD-5422"
-      },
-      {
         "action": "navigate-by-ref",
         "kind": "elements",
         "reader": "consumer:navigation.navigate-by-ref",
@@ -51,17 +18,6 @@
         "neighbourhood4x": 7,
         "passed": false,
         "issue": "POD-5421"
-      },
-      {
-        "action": "navigate-by-ref",
-        "kind": "elements",
-        "reader": "consumer:superagent",
-        "at1x": 486,
-        "at4x": 1890,
-        "neighbourhood1x": 7,
-        "neighbourhood4x": 7,
-        "passed": false,
-        "issue": "POD-5422"
       }
     ],
     "selectedReaders": [

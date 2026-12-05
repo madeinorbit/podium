@@ -118,21 +118,6 @@ Personal settings remain per member.
 
 ### 3.3 Gaps against the rules
 
-1. **Tasks are owner-or-grant, and need to be member-wide.** Today a member who is not the owner and holds no grant can neither read nor edit a task, in commands or in the feed. For reads this holds for admins too; only admin writes bypass it. This is the single largest change. The fix has two halves: commands and feed must be changed together (§4.1), and the split of private execution data (§4.2) has to happen first.
-2. **Admins can write everything through commands.** Admin scope `all` short-circuits `authorize()` and `checkIssueAccess` for writes, sessions included. The admin role must stop covering sessions, private files and credentials.
-3. **A session inherits its task's owner and grants.** It happens in two places. `session-start.ts:432` stores the task's owner as the session owner (`parentOwner ?? input.ownerUserId ?? …`, with a first-admin fallback), so the agent's capability acts on behalf of the task owner and only `createdBy.onBehalfOf` names the real starter. `sessionOwner()` then substitutes the task's owner and grants at check time. That breaks D7 both ways: Alice can drive Bob's agent on her task, Bob's agent acts with Alice's rights, and Bob can be refused on his own session.
-4. **Session file bytes are not owner-checked.** The asset route serves files for any named session or worktree root.
-5. **Credentials have no owner.** Managed provider accounts are shared by everyone, which contradicts §2.5. The fix needs an owner column, a migration that assigns existing rows, and per-member selection at spawn.
-6. **The first admin stands in for everyone.** 23 non-test server files call `firstAdminMemberId()` or `earliestAdmin()`. Most are bootstrap or recovery paths and should stay. Several read as "the viewer" for everyone:
-   - `IssueService.broadcastViewer` (`modules/issues/service/core.ts:130`): the issue broadcast carries the first admin's per-user markers.
-   - `settingsViewer` (`session-authz.ts:481`): spawn preferences are read as the first admin's.
-   - the session view, revival and start paths.
-   - the superagent service and store.
-   - the messages service.
-7. **A legacy device reads everything.** The `device:shared-instance-password` exception still grants that principal every feed row.
-8. **The binding inventory is not filtered** (handover item 1). At daemon connect, the inventory of sessions confirmed for a machine is not narrowed to what the machine's custodian may see. It is `gateway/machine-directory.ts` `bindingConfirmations` and `legacyBindingOwners`.
-9. **Owner and on-behalf-of may be conflated** (handover item 2). Not yet verified on every authoring path with two members.
-10. **Some notifications are not per member.** Inbox delivery is keyed, but push/ntfy fan-out and issue-event notifications need checking against two members.
 
 What already matches and only needs two-member proof:
 - invites, per-member passwords and sign-in sessions (`member-routes.ts`, `member-links.ts`, `auth-route.ts`);
@@ -246,7 +231,6 @@ Each row is proved by a two-member test (Alice admin, Bob member, Carol disabled
 | MU-05 | Bob reads and edits Alice's task and its task artifacts on every path, without any grant. | POD-6288 |
 | MU-06 | No path carries Alice's execution-private task fields to Bob. Bob sees only D13 metadata for Alice's sessions. | POD-6288 |
 | MU-07 | Bob's agent on Alice's task belongs to Bob. Alice, admin Alice and Alice's agents cannot read, drive or resume it, answer its questions or click its offers. | POD-6283 |
-| MU-08 | Session file bytes, transcripts, conversation search, approvals (list, broadcast, approve, deny) and superagent session tools refuse a non-owner. | POD-6284 |
 | MU-09 | Me / All users and Show agent tasks are filters. The sidebar and preferences stay personal. (UI) | POD-6294 |
 | MU-10 | Task access never grants machine use. A `use` grant never grants session access. An unowned machine runs nothing. Admin custody is audited as a takeover. | POD-6286 |
 | MU-11 | Disable, role change, sign-out and delegation end each evict or rescope live feeds and refuse queued work at dispatch. A reconnecting daemon is fenced. | POD-6293 |
@@ -274,8 +258,6 @@ Rows dropped from the September matrix:
 |---|---|---|
 | POD-6282 Two-member test fixture | Keep. | server test support, `store/users*.test.ts`, gateway test helpers |
 | POD-6283 Private sessions | Keep. Covers gaps 2 (sessions part) and 3, plus the session half of §4.1's class policy. | `session-authz.ts`, `command-principal.ts`, `issue-authz.ts`, session commands |
-| POD-6284 Private resource routes | Keep. Add automations and runs. | `file-asset-route.ts`, conversations search, `modules/superagent/tools.ts`, approvals, mail/inbox |
-| POD-6285 Retired identity fallbacks | Keep. Covers gap 7 and the request-path half of gap 6 (`settingsViewer` and the session, superagent and messages paths). | the files in gap 6 except `broadcastViewer`, `feed-visibility.ts:278` |
 | POD-6286 Daemon delegation checks | Keep. Covers gaps 8 and 9, and MU-10. MU-21 moved to POD-6296 (it needs member-wide task edits first). | `gateway/machine-directory.ts`, session start, handoff, binding store |
 | POD-6287 One accountable assignee | Keep. | `fields/issue.ts`, `store/issue-listings.ts`, claim, CLI and MCP |
 | POD-6288 Shared and private task data | **Widen.** It owns §4.2 and the task half of §4.1 in **both** commands and feed (gap 1). The feed's task readability moves here from POD-6291. | `issue-authz.ts` (model and server), `feed-visibility.ts`, issue projection |

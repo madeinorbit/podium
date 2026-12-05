@@ -6,15 +6,6 @@
 
 ## 1. Goal
 
-Make Podium's native issue tracker usable by **every launched agent** — not just the
-superagent — so agents can **file, claim, update, decompose, and hand off** issues as a
-natural part of doing work. The end state: the tracker becomes the shared, durable memory
-and coordination substrate for the whole fleet, replacing ad-hoc markdown TODOs and any
-external `bd`/beads usage.
-
-Today only the **superagent** receives issue tools + issue-aware context (via the in-process
-MCP). Normal interactive agents (Claude Code, Codex, Grok, OpenCode, Cursor) get **neither**
-— they get hook-based state tracking and nothing else. This effort closes that gap.
 
 ## 2. Background — what we learned from beads and orca
 
@@ -50,15 +41,6 @@ close to Podium's architecture. Key findings:
   backlog, task-list = ephemeral run-sheet. This fragmentation is exactly what Podium avoids
   by unifying into one `issue`.
 
-**Net conclusions for Podium:**
-1. Podium's `issue` already **unifies** what orca splits into three (work item + worktree owner
-   + epic hierarchy + dep DAG). We don't need a separate ephemeral task-list — *the issue is
-   the task*.
-2. Podium **already has SessionStart/PreCompact hooks wired into every launched agent** (they
-   currently reply empty) — so it can do the beads-style auto-push that orca structurally
-   can't.
-3. Podium **already has a first-class orchestrator (the superagent)** with a real UI — so we
-   don't import orca's coordinator/worker/bus machinery.
 
 ## 3. Settled decisions
 
@@ -69,7 +51,6 @@ close to Podium's architecture. Key findings:
 | Q3 | Internal/markdown TODO stance | **Nuanced** — internal TODOs OK for in-session micro-steps; file issues for anything durable/discovered/cross-session; no markdown TODO files / parallel trackers. |
 | Q4 | Optional v1 capabilities | **All four** — sub-issue decomposition, dependency filing, structured hand-back, blocked/needs-human. |
 | Q5 | Agent subtree scope | **Soft default + confirmation gate** — first out-of-subtree write rejected; agent re-runs with `--outside-scope` to proceed (deliberate + audit-visible). Reads open. |
-| Q6 | Coordination substrate | **Superagent-centric via the tracker** — the DAG is the coordinator; no new bus/gate machinery. |
 | Q7 | The "pump" (act on newly-ready work) | **Substrate only for v1** — primitives ship; worker self-chaining + server auto-dispatch are follow-ups. |
 
 ## 4. Architecture & transport (the seam)
@@ -135,15 +116,6 @@ Per-agent capability: `Capability{ role: 'worker', scope: { kind: 'subtree', roo
 (`X` = the agent's bound issue). `issue-authz.ts` already reserves and branches on
 `{kind:'subtree', rootId}`.
 
-- **Reads: open** (repo-wide) so agents have roadmap/dependency context.
-- **Writes: subtree-gated with a confirmation gate.** The first write targeting an issue
-  outside the subtree makes `can()` return a distinct **needs-confirmation** result; the command
-  layer rejects it with a clear message naming the issue and root. The agent re-runs with
-  `--outside-scope` (CLI flag / tool arg) to proceed — so cross-scope edits are always
-  deliberate and leave an audit signal, never accidental.
-- **Unbound agents:** broader default — read-all; writes limited to `create` /
-  `discovered-from` unless `--outside-scope` is used.
-- **Superagent / operator:** full authority (`OPERATOR`, scope `all`) — unchanged.
 
 ## 8. Lifecycle automation (Q2 — hybrid)
 
@@ -171,15 +143,6 @@ The skill + `prime` instruct agents to:
 
 ## 10. v1 capabilities (Q4 — all four)
 
-1. **Sub-issue decomposition** — agent creates child issues **within its subtree** (reuses
-   `parent_id` + cycle checks) and works them; a big issue becomes an epic on the fly.
-2. **Dependency filing** — agent records `blocks` / `related` links it discovers, keeping the
-   ready queue correct for the rest of the fleet.
-3. **Structured hand-back** — on finish, a structured **completion note** on the issue
-   (summary + files-changed), readable via `prime` by agents that pick up its dependents.
-   Implemented as an issue comment with a recognized marker (no heavy schema).
-4. **Blocked / needs-human** — a `needs_human` flag (+ optional question) and
-   blocked-with-blocker-id, surfaced to the superagent/human and in the web UI.
 
 ## 11. Flexibility principle (issue ⇄ worktree ⇄ agent)
 
@@ -203,10 +166,6 @@ v1 ships the **primitives** that make decentralized, "DAG-as-coordinator" coordi
 - **Completion notes** = durable async messages to whoever picks up dependents, surfaced in
   `prime` (survives compaction; lives in the DB, not the transcript).
 
-**Pickup stays manual / superagent-nudged in v1.** The **pump** — worker self-chaining
-(finish → `ready --claim` next in-epic → continue, bounded by subtree + stop on empty/needs-human),
-then an opt-in, concurrency-capped, pausable **server auto-dispatch** — is a documented
-**follow-up**, not v1.
 
 ## 13. Data model & code touchpoints
 
@@ -300,13 +259,6 @@ interface, and a persistent memory tier.
 
 ## 19. Non-goals (v1)
 
-- The pump / autonomous fan-out (worker self-chaining, server auto-dispatch).
-- The MCP interface for interactive agents (CLI covers all kinds now).
-- A persistent agent "memory" tier (`remember`/`recall`) distinct from issues.
-- Importing orca's coordinator/worker/dispatch/gate/message-bus layer (superagent + tracker
-  cover coordination).
-- A separate "project" entity above `repo_path` (repo stays the top container; grouping is a
-  future additive layer).
 
 ## 20. Open questions (none blocking)
 

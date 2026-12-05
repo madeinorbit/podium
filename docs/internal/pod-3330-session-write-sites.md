@@ -107,9 +107,6 @@ row column the durable bag does not carry) and `persist` restates it;
 | 46 | `inbox` enqueue | `queuedMessageCount` | D | |
 | 47 | `inbox` prompt-failed keep | — | S-live | |
 | 48 | `inbox.configureSession` | `requestedModel`, `requestedEffort` | D | converted under spec rule 21 — see below |
-| 49 | `superagent/headless.setHeadlessResume` | `resume` | D | through `setResume`, on the path whose mint-site comment says this is what promotes the binding |
-| 50 | `superagent/headless` turn activity | `agentState`, compute totals | D | |
-| 51 | `superagent/headless` mint | — | S-live | a session created one statement earlier |
 | 52 | `repository.flushActivity` | — | S-live | counters |
 | 53 | `repository.loadFromStore` / `installStoredSession` | offer, binding, queued counts, checkpoint re-seed | S-nospan | the boot install; nothing is in flight because the row is where these came from |
 | 54 | `repository` ref backfill | ref triple | D-txn | same as 39 |

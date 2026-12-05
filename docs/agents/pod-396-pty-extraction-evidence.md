@@ -69,7 +69,6 @@ after** the extraction (46 allowlisted-warn + 18 hard = 64 sites).
 | `apps/web/src/lib/WorkerLabel.tsx` | 2 |
 | `apps/web/src/features/worklist/SidebarUnified.tsx` | 2 |
 | `apps/web/src/features/issues/issue-context-menu.ts` | 2 |
-| `apps/server/src/modules/superagent/service.ts` | 2 |
 | `apps/daemon/src/headless-drivers.ts` | 2 |
 | `apps/daemon/src/handoff-package.ts` | 2 |
 | `apps/daemon/src/control/handoff.ts` | 2 |

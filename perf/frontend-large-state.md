@@ -122,14 +122,6 @@ lane, not a repository suite result or a browser timing claim.
 
 ## Recorded baseline
 
-Measured 2026-09-18 on **ludovico**, AMD EPYC Processor (with IBPB), Bun 1.4.2,
-happy-dom / development React, on a shared host. These distributions are
-informational, not controlled-runner timing acceptance. Base:
-`0569c7545` (`integrate/4286-frontend-perf`) plus this A3 harness.
-Included changes: `5c7ab6545` superagent guard, `1487cf68b` host-metrics isolation,
-`03960c5e4` A2 counters, `07d2f50fb` repository usage index, `4a1fbef92` navigation
-batching, `82a1d1964` material worklist inputs, and `0569c7545` outbox/reaction
-batching. Thus these are not the pre-Phase-B baseline.
 
 Timing endpoint: render entry → settled commit for cold mount; action entry →
 settled commit for hot events. This includes harness assertions and outbox work.

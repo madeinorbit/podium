@@ -61,8 +61,6 @@ Research reports backing this plan (in-session, 2026-07-09): current-app audit, 
 - Modify: `apps/mobile/src/client/trpc.ts` (delete `MobileTrpcExtras`; keep transport config)
 - Test: web's existing AppRouter↔PodiumClientApi assignability check (find it: `grep -rn "PodiumClientApi" apps/web/src | grep -i assign` or in `apps/web/src/store.tsx` / a `.test-d` file)
 
-**Interfaces:**
-- Produces: `PodiumClientApi` additionally typing: `sessions.transcriptRead.query`, `sessions.answerAskUserQuestion.mutate`, `superagent.{listThreads,history}.query` + `{interruptTurn,clear}.mutate`, `issues.{get}.query` + `{create,start,update,addComment}.mutate`, `repos.list.query` — copy the exact shapes from `apps/mobile/src/client/trpc.ts:55-114`, reconciling with the server router where they drifted (`apps/server/src/router.ts` procedure defs are the truth).
 
 **Steps:**
 - [ ] **Step 1:** Move the types; fix any drift the assignability check exposes (it now covers these procedures — that's the point).
@@ -107,11 +105,6 @@ Research reports backing this plan (in-session, 2026-07-09): current-app audit, 
 - Consumes: `useStoreActions().setPane('A', sessionId)`, `.setSelectedIssueId(id)`, `.setView(view)`, `.markIssueRead(id)` (session read-marking happens inside the store via `useMarkReadOnView` once paneA is set — provider.tsx:1028-1032; do NOT call `markSessionRead` manually).
 - Produces: `useReflectSessionFocus(sessionId: string)` — on focus (expo-router `useFocusEffect`) sets `setPane('A', sessionId)`; on blur sets `setPane('A', null)`. `useReflectIssueFocus(issueId: string)` — on focus `setSelectedIssueId(issueId)` + `markIssueRead(issueId)`; on blur clears selection.
 
-**Steps:**
-- [ ] **Step 1:** Failing test: fixture store + a component mounting `useReflectSessionFocus('s1')` → store's `paneA === 's1'`; unmount → null. Same for issue focus incl. `markIssueRead` called once.
-- [ ] **Step 2:** Implement with `useFocusEffect` from expo-router (`import { useFocusEffect } from 'expo-router'`; cleanup runs on blur). Mount in the two screens. Map tabs to `setView`: Inbox/Sessions → `'home'`, Issues → `'issues'`, session screen → `'workspace'` (check `MainView` union in provider.tsx:80 and use only existing values).
-- [ ] **Step 3:** Tests + typecheck green. Runtime check: open a session on mobile, confirm the web desktop UI un-bolds it (read-state round trip), and a superagent turn now carries focus (`getUserFocus()` non-empty — verify via server logs or the turn payload in devtools).
-- [ ] **Step 4:** Commit: `feat(mobile): reflect navigation into store selection — read sync + user focus`.
 
 ### Task 6: Session screen on shared transcripts + recovery states
 
@@ -202,9 +195,6 @@ Issues tab → unified work list using `sidebarSections`/`partitionUnifiedWork` 
 
 ## Slice S5 — New session parity (expand at execution)
 Machine submenu (>1 machine, online dots), resume-from-history (`useConversationSearch` equivalent — check what client-core exposes; scope worktree/repo), spawn-into-issue (`issueId` on create/spawn target), agent list from settings/machines instead of the hardcoded `AGENT_KINDS`.
-
-## Slice S6 — Superagent parity (expand at execution)
-Concierge + btw threads with labels; Open in terminal (`superagent.openInTerminal` → navigate to that session's terminal); legacy history block; @-mention composer (repos/worktrees/conversations); stop-turn already exists; focus payload arrives via Task 5.
 
 ## Slice S7 — Settings/search/tools parity (expand at execution)
 Settings section list → sub-screens covering web's 14 tabs (`SettingsView.tsx` is the reference; whole-blob load/save semantics; RoleBackendEditor equivalent; Telegram connect flow with `telegramSetupStart`/`telegramSetupPoll`; MachinesPanel with pairing code mint; NetworkStep; password section; updates channel). Omni-search screen over `search.query` with FTS marks. Usage screen (`usage.summary`). Notification-triggers screen (`issues.subscriptionList/Add/SetEnabled/Remove`). Onboarding repo-scan flow for the repos-empty state (`repos.browse`, `discovery.scanFolder`, `repos.addMany`).

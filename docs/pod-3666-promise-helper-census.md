@@ -102,7 +102,6 @@ Quoted from the tool itself, then the extra limits found by running it:
 | `apps/server/src/modules/operations/engine.ts:1512` | `invokeCancelWithin` | reachable-source |
 | `apps/server/src/modules/sessions/oracle-support.ts:315` | `relay` | reachable-source |
 | `apps/server/src/modules/sessions/session-revival.ts:276` | `sleep` | reachable-source |
-| `apps/server/src/modules/superagent/tools.ts:966` | `sleep` | reachable-source |
 | `apps/server/src/modules/updates/build-scope.ts:335` | `runQuietly` | reachable-source |
 | `apps/server/src/modules/updates/build-scope.ts:414` | `runReporting` | reachable-source |
 | `apps/server/src/modules/updates/dev-bundle-lock.ts:52` | `defaultSleep` | reachable-source |
@@ -114,9 +113,6 @@ Quoted from the tool itself, then the extra limits found by running it:
 | `apps/server/src/store/executor/scheduler.ts:174` | `defaultSleep` | reachable-source |
 | `apps/server/src/store/executor/scheduler.ts:433` | `admit` | reachable-source |
 | `apps/server/src/store/executor/scheduler.ts:660` | `close` | reachable-source |
-| `apps/server/src/superagent-concierge.test.ts:83` | `settle` | boundary-test |
-| `apps/server/src/superagent-headless.test.ts:117` | `settle` | boundary-test |
-| `apps/server/src/superagent.test.ts:797` | `settle` | boundary-test |
 | `apps/server/src/wsServer.client-auth.test.ts:97` | `attempt` | boundary-test |
 | `apps/server/src/wsServer.client-auth.test.ts:116` | `rejectedHandshake` | boundary-test |
 | `apps/server/src/wsServer.origin.test.ts:158` | `attempt` | boundary-test |
@@ -283,7 +279,6 @@ Quoted from the tool itself, then the extra limits found by running it:
 | `apps/server/src/modules/sessions/session-wiring.ts:957` | `listSessions` | reachable-source |
 | `apps/server/src/modules/sessions/session-wiring.ts:997` | `listSessions` | reachable-source |
 | `apps/server/src/modules/sessions/session-wiring.ts:1032` | `listSessions` | reachable-source |
-| `apps/server/src/modules/superagent/tools.ts:966` | `sleep` | reachable-source |
 | `apps/server/src/modules/updates/build-scope.ts:335` | `runQuietly` | reachable-source |
 | `apps/server/src/modules/updates/build-scope.ts:414` | `runReporting` | reachable-source |
 | `apps/server/src/modules/updates/dev-bundle-lock.ts:52` | `defaultSleep` | reachable-source |
@@ -347,11 +342,6 @@ Quoted from the tool itself, then the extra limits found by running it:
 | `apps/server/src/store/executor/scheduler.ts:660` | `close` | reachable-source |
 | `apps/server/src/store/executor/state-models.ts:134` | `run` | reachable-source |
 | `apps/server/src/store/issues.ts:1038` | `legacyWorktreeSkippedQuery` | reachable-source |
-| `apps/server/src/superagent-concierge.test.ts:83` | `settle` | boundary-test |
-| `apps/server/src/superagent-concierge.test.ts:297` | `mcpToolSpecs` | boundary-test |
-| `apps/server/src/superagent-headless.test.ts:117` | `settle` | boundary-test |
-| `apps/server/src/superagent.test.ts:431` | `markPending` | boundary-test |
-| `apps/server/src/superagent.test.ts:797` | `settle` | boundary-test |
 | `apps/server/src/transcript-indexer.test.ts:75` | `onBytes` | boundary-test |
 | `apps/server/src/transcript-indexer.test.ts:76` | `onTruncate` | boundary-test |
 | `apps/server/src/wsServer.client-auth.test.ts:97` | `attempt` | boundary-test |
