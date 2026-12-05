@@ -397,8 +397,10 @@ export class SharedFeedLink implements FeedLink {
       this.following = false
       this.opts.sink.disconnected()
     }
+    // Later than every term this tab heard, even within one millisecond or
+    // across a clock step back: followers must never take it for an old one.
+    this.term = { since: Math.max(Date.now(), (this.newest?.since ?? 0) + 1), tab: this.tabId }
     this.newest = undefined
-    this.term = { since: Date.now(), tab: this.tabId }
     this.roleValue = 'leader'
     log.info('this tab leads the feed')
     const socket =
