@@ -110,8 +110,8 @@ describe('the classification is TOTAL over the split shapes', () => {
     // (POD-7528) added one personal leaf, the person's time zone (POD-7719)
     // another, the person's memory switch and budget (POD-7746) two more, and the
     // server-health push switch (POD-7765) one more.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(65)
-    expect(settingsPathsInTier('personal-preference').length).toBe(40)
+    expect(SETTINGS_CLASSIFICATION.length).toBe(60)
+    expect(settingsPathsInTier('personal-preference').length).toBe(35)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
     expect(settingsPathsInTier('server-secret').length).toBe(2)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()
