@@ -69,7 +69,12 @@ async function settle(reg: SessionRegistry): Promise<void> {
  * feed's window of recent ones, which a new message then evicts from at both
  * sizes); with `issueMail`, also `size` to the issue.
  */
-async function fixture(size: number, issueMail = true, backgroundWork = true, path = ':memory:'): Promise<Fixture> {
+async function fixture(
+  size: number,
+  issueMail = true,
+  backgroundWork = true,
+  path = ':memory:',
+): Promise<Fixture> {
   const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
@@ -227,27 +232,42 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         const start = performance.now()
         claim = runAtRoot(async () => {
           const held = await worker.database.jobs.claim({
-            workspace: f.store.workspaceId, kind: 'housekeeping.steward-poll', key: '',
-            lane: 'machine-link', holder: 'benchmark-worker', holdMs: 60_000,
+            workspace: f.store.workspaceId,
+            kind: 'housekeeping.steward-poll',
+            key: '',
+            lane: 'machine-link',
+            holder: 'benchmark-worker',
+            holdMs: 60_000,
           })
           claimMs = performance.now() - start
           return held
         })
       })
       try {
-        const times = await Promise.all(Array.from({ length: 50 }, async (_, n) => {
-          const start = performance.now()
-          await f.call.messages.send({ to: f.target, body: `concurrent ${n}` })
-          return performance.now() - start
-        }))
+        const times = await Promise.all(
+          Array.from({ length: 50 }, async (_, n) => {
+            const start = performance.now()
+            await f.call.messages.send({ to: f.target, body: `concurrent ${n}` })
+            return performance.now() - start
+          }),
+        )
         const held = await claim
         expect(held).toBeDefined()
         times.sort((a, b) => a - b)
-        console.info(`HOUSEKEEPING-LOCK-BENCH ${JSON.stringify({
-          variant: process.env.PODIUM_HOUSEKEEPING_LOCK_VARIANT,
-          sends: times.length, p50Ms: times[24], p95Ms: times[47], maxMs: times[49], claimMs,
-        })}`)
-        await worker.database.jobs.finish({ ...held!, holder: 'benchmark-worker' }, { kind: 'done' })
+        console.info(
+          `HOUSEKEEPING-LOCK-BENCH ${JSON.stringify({
+            variant: process.env.PODIUM_HOUSEKEEPING_LOCK_VARIANT,
+            sends: times.length,
+            p50Ms: times[24],
+            p95Ms: times[47],
+            maxMs: times[49],
+            claimMs,
+          })}`,
+        )
+        await worker.database.jobs.finish(
+          { ...held!, holder: 'benchmark-worker' },
+          { kind: 'done' },
+        )
       } finally {
         stop()
         await claim
@@ -296,7 +316,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         // POD-7955: the inserts check the saved job key; covered expiry, queue and
         // steward reasons issue no housekeeping statements, with either policy.
         for (const tally of [counts.small, counts.large]) {
-          expect(tally.statements).toBe(90)
+          expect(tally.statements).toBe(91)
           expect(
             [...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key)),
           ).toEqual([])
@@ -321,7 +341,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7843: saved-session mail re-checks and their extra PG publications move to the local refresh; both engines now run 86.
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
   // POD-7955: covered housekeeping removes its policy read and six upserts: 97 -> 90.
-  const trpcSessionStatements = 90
+  // POD-7916 retains one queued-input retry upsert: 90 -> 91.
+  const trpcSessionStatements = 91
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -390,7 +411,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7843: the saved-session mail re-check leaves the counted operation.
       // POD-7894: three reaction job upserts replace the Concertmaster flag read: 128 -> 130.
       // POD-7913 adds two hop-row upserts; POD-7955 removes seven housekeeping calls.
-      132,
+      // POD-7916 retains the queue retry upsert: 132 -> 133.
+      133,
     )
   })
 
@@ -518,7 +540,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7894: the former Concertmaster watcher no longer reads its flag for agent mail: 78 -> 77.
   // POD-7955: removes seven housekeeping statements while retaining the five
   // operation-wide reused reads in the relay: 82 -> 75.
-  const relaySessionStatements = 75
+  // POD-7916 retains one queued-input retry upsert: 75 -> 76.
+  const relaySessionStatements = 76
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -544,7 +567,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7757 removes the terminal-proof delete; POD-7843 moves saved-session rechecks and their PG publication reads to local refresh: SQLite 116 -> 114, PG 118 -> 114.
     // POD-7894: the removed Concertmaster flag read costs one fewer round trip: 114 -> 113.
     // POD-7955: remove seven housekeeping calls: 118 -> 111.
-    await expectConstantRoundTrips(relayToSession, 111)
+    // POD-7916 retains the queue retry upsert: 111 -> 112.
+    await expectConstantRoundTrips(relayToSession, 112)
   })
 
   it('through the agent relay, to its own issue', async () => {

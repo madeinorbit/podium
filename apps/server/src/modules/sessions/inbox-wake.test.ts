@@ -252,7 +252,9 @@ function parkedQueuePin(): StatementPin<Instance> {
       // normal use. Pin the common case where that deadline and queue retention
       // are covered; missing/parked reasons have their own housekeeping tests.
       await instance.store.events.appendEvent({
-        ts: new Date().toISOString(), kind: 'test.queued-wake-existing', subject: '',
+        ts: new Date().toISOString(),
+        kind: 'test.queued-wake-existing',
+        subject: '',
       })
       for (let at = 0; at < size; at++) {
         await instance.store.sync.enqueueMessage({
