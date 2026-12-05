@@ -8882,29 +8882,6 @@
     },
     {
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
-      "holder": "useFixturePool/useMemo:callback/pool/row/superThreadId",
-      "rule": "reader-summary",
-      "tokens": "b49b95dd352b4155e498e64bc6ae5d190908dd51e9fb6a31d868925f02f473aa",
-      "gate": [
-        "exit:then:45da0e519a87fcc73ea92403ce22b421414740aaf28f3a39c350ccd6767d9fc5",
-        "exit:then:ec06271ffe00f940d2c65f14547c40d4d1188a5330b58e473f377502895211c4",
-        "switch:3d1b5378db9f6e20f8d44a230983cc0b17e24eb952ec826ebb4eaa5941da752b",
-        "case:8e67ed5d8a250dd1a15f70391e02b276ec55884f4499f715a18af2f440e04d80"
-      ],
-      "origin": [
-        "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
-      ],
-      "fingerprint": "1777a3964e64ad33f1bc68fb27549b1ea0011ef1f037626d5177ebbe45449e88",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Fixture sidebar projection over normalized synthetic issues (POD-5566)",
-      "bound": "Test fixture collection; no production import caller. Exact taint remains monitored.",
-      "reason": "Test-only reference implementations changed to match addressed APIs. Conservative fixture taint retained, not a product regression or fixed runtime path.",
-      "guard": "apps/web/src/features/worklist/SidebarUnified.search.test.tsx; exact fingerprint remains monitored."
-    },
-    {
-      "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/pool/row/text",
       "rule": "reader-summary",
       "tokens": "b49b95dd352b4155e498e64bc6ae5d190908dd51e9fb6a31d868925f02f473aa",

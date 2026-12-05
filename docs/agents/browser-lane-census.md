@@ -159,14 +159,6 @@ webkit-iphone 47 → 42 (all webkit fails are one cause: no WebKit build exists
 for ubuntu26.04-x64 — `Playwright does not support webkit` — so the whole
 webkit column is environmental on this host).
 
-Touched suites: `settings-surfaces` 0/9/27 → 6/0/21, `settings` 0/6/12 →
-5/1/12 (remainder is POD-4730), `ux-batch` 0/6/12 → 0/3/6, `issues` unchanged
-1/10/22 (still blocked on POD-4718; the Verifying fix shows as the absent
-column error), `update-dialog-reload-fix` gone (15 fails → 0).
-`harness-scoped-session-defaults` 0/3 → 1/2 (seed fix lands; rest is timing).
-Later commits (machine-transfer deletion, login/telegram/issue-ref/harness
-fixes, concierge/engraved deletions) are NOT in this run — see the local
-verification notes in the POD-4701 handoff.
 
 | suite | pass | fail | skip |
 |---|---|---|---|

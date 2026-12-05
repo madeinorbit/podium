@@ -78,12 +78,6 @@ ADR 9 D3 visibility class** checked against an ADR 1 matrix row. Storage, live s
 narrow ports each keep their own entry — folding them together is the "one universal record" ADR 4
 D1 rejects.
 
-> **A representation that cannot justify itself in that form is a drifted duplicate and must be
-> deleted, not documented.** That is not a slogan. Two failed the `distinctSemantics` question and
-> are gone, recorded in `DELETED_AS_DRIFTED_DUPLICATES` so that re-adding either reads as what it
-> is: `BtwSessionInfo` (a strict subset of `ConciergeSessionInfo`, re-declared) and `StatusWire` (a
-> key-for-key hand copy of `SessionStatusResult` whose own comment named its source). Both retired
-> by POD-366.
 
 **18 composed · 7 declared-legitimate restatements · 18 pending with a named owner and blocker.**
 

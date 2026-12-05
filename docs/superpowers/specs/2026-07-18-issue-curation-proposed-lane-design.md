@@ -207,13 +207,6 @@ Update `issue-system-pointer.ts` + `issue prime` + `docs/agents/delegating.md`:
 
 ## 8. Out of scope / open questions
 
-- Auto-expiry or digest of stale proposals (lane could itself grow unbounded — suggest
-  revisiting after observing lane volume; archive-after-N-days is a candidate).
-- Hub/federation: `proposed` must survive the upstream mirror (stage is already
-  mirrored; verify CHECK constraint parity on hub).
-- Whether Approve should let the human pick a parent (reparent-on-promote) in one step.
-- Concierge/tray: should proposals surface as tray cards too, or only the lane? Default
-  here: lane only, to keep the tray for questions/review.
 
 ## 9. Implementation cut (suggested issue tree)
 

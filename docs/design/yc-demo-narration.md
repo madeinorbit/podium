@@ -42,20 +42,6 @@ not a target to grow into. **[SCREEN]** cues mark what's on camera. Cut *(parens
 
 ## Beat 3 — Adding a machine (1:15–1:55) · 97 words
 
-**[SCREEN: super-agent → "set up a VPS" → one connect string]**
-
-> So I add hardware. I ask the super-agent for a VPS and it hands back one string.
->
-> **[SCREEN: VPS terminal, paste, install scrolling — pre-recorded, time-compressed]**
->
-> That installs Podium, dials home to my instance, installs the three CLIs, and migrates my
-> credentials across. Credential migration is the unglamorous part that makes this a one-liner
-> instead of an afternoon — every agent CLI keeps auth somewhere different and none of them expect
-> to be provisioned.
->
-> **[SCREEN: back in the app — second machine chip in the header]**
->
-> Second machine, same board. State lives in Podium; machines are interchangeable compute.
 
 ## Beat 4 — Handoff (1:55–2:35) · 92 words
 

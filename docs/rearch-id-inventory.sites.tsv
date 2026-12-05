@@ -2023,8 +2023,6 @@ tests/e2e/browser/closed-issue-task-panel.browser.e2e.ts	20	composite-key	C-stri
 tests/e2e/browser/closed-issue-task-panel.browser.e2e.ts	46	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
 tests/e2e/browser/colour-flow.browser.e2e.ts	35	composite-key	C-stringly-on-purpose	HTTP+proc	composite key over non-entity values (paths/display/cursors) — not a branded id	`${HTTP}/trpc/${proc}`
 tests/e2e/browser/colour-flow.browser.e2e.ts	42	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
-tests/e2e/browser/concierge.browser.e2e.ts	54	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
-tests/e2e/browser/concierge.browser.e2e.ts	63	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string;
 tests/e2e/browser/engraved-column.browser.e2e.ts	38	composite-key	C-stringly-on-purpose	HTTP+proc	composite key over non-entity values (paths/display/cursors) — not a branded id	`${HTTP}/trpc/${proc}`
 tests/e2e/browser/engraved-column.browser.e2e.ts	45	ts-property	A-schema-flip	id	type member; gains the brand with its schema	id: string
 tests/e2e/browser/issue-peek.browser.e2e.ts	26	composite-key	C-stringly-on-purpose	HTTP+proc	composite key over non-entity values (paths/display/cursors) — not a branded id	`${HTTP}/trpc/${proc}${input !== undefined ? `?input=${encodeURIComponent(JSON.stringify(input))}` : ''}`

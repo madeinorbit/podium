@@ -80,8 +80,3 @@ issues → `#143–150`, `/home/user` untouched, **zero** `(repo_id, seq)` colli
 3. Merge → server redeploys → boot runs backfill (existing) then the one-shot renumber → unified.
 4. Verify live: from a vmi session, `podium issue show --id <n>` resolves unambiguously; `list` on both machines shows one unified set; new issue on vmi gets a non-colliding `#N`.
 
-## Risk / blast radius
-- `repo_id` already dual-written + backfilled → the flip is mechanical.
-- `resolveRef` gains an **optional** arg (default = old global behavior) → existing callers unaffected.
-- Migration one-shot, guarded by `schema_version`, validated on a live-DB copy; relations key on `id`.
-- Out of scope (unchanged): `worktree_path`, `branch`, physical checkout location stay per-path; concierge `conciergeThreadId(repoPath)` identity is left as-is (separate concern).

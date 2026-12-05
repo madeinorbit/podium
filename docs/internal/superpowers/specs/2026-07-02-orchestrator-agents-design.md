@@ -26,28 +26,6 @@ working agents so the user can jump back in without deep context switching.
 An orchestration layer over 20–30 parallel Claude Code instances, state in
 git. The relevant machinery:
 
-- **Roles.** *Mayor* — the concierge the human talks to; files work, slings
-  it, receives completion notices. *Deacon* — a daemon-driven agent that gets
-  a "Do Your Job" heartbeat every couple of minutes and propagates it down.
-  *Witness* — patrols worker swarms and unsticks blocked/stalled workers.
-  *Refinery* — serializes the merge queue. *Polecats* — ephemeral one-task
-  workers, decommissioned after merge. *Dogs* — maintenance chores; one
-  special dog wakes every 5 minutes just to check the Deacon's health.
-- **Work substrate.** *Beads*: git-backed issues (Podium's tracker is
-  beads-parity, so we already have this). *Convoys*: a tracking wrapper
-  around a batch of issues for delivery visibility. *Molecules/formulas*:
-  templated multi-step workflows.
-- **Propulsion.** GUPP — "if there is work on your hook, YOU MUST RUN IT" —
-  plus the *nudge*: a tmux message fired ~30–60s after agent startup, because
-  harness agents politely wait for input. Patrols run in loops with
-  exponential backoff; any mutating command wakes the town.
-- **Continuity.** *Handoff* (agent re-slings remaining work to its successor
-  and restarts) and *seance* (resume a predecessor session via the harness's
-  native `/resume` to interrogate it).
-- **v1.0 lesson.** The retrospective's headline: the Mayor mattered because
-  **users wanted someone to talk to while the system worked** — the concierge
-  is a UX discovery, not an orchestration mechanism. Second lesson: the
-  external work memory (beads) is what makes everything else possible.
 
 ### Orca (stably)
 
@@ -89,44 +67,8 @@ Actuators are largely done; what's missing is the nervous system.
 ## 4. Vision
 
 
-### The Concierge (the + button; Gas Town's Mayor)
-
-The user's single entry point. Typing a wish into the + button starts (or
-continues) the global concierge thread, primed with cross-project context:
-repos, boards, live sessions, recent activity. It:
-
-1. **Intake**: matches the wish against existing epics/issues (FTS +
-   `find-duplicates`), files an epic/issue tree with sensible deps, or just
-   answers if it's a question.
-2. **Kickoff**: `issue start` for ready leaves (worktree + branch + agent
-   spawn are already wired), with the issue description as the work brief.
-3. **Being someone to talk to**: status questions ("where is X?") answered
-   from the issue DAG + session states + transcripts, not by making the user
-   read terminals. This is Gas Town's biggest UX lesson — honor it.
-4. **Re-entry briefs**: when a worker sets needs_human, the concierge turns
-   the raw question into a decision card: what the agent is doing, what it
-   needs, the options and consequences, links to the artifact/diff. The
-   user's context-switch cost is the product problem being solved.
-
 ### The Steward (Gas Town's Deacon+Witness, scoped down)
 
-
-- **Issue closed** → compute newly-ready dependents; for sessions that were
-  waiting on the blocker, `resumeAndSend` a "your blocker #N closed, here's
-  its completion note" nudge; for unclaimed ready issues, dispatch under the
-  pump policy (§5.3).
-- **Session went idle** → reconcile: does the bound issue reflect reality?
-  (stage, completion note present, discovered work filed, title sane,
-  branch pushed/PR'd per gitWorkflow). If the agent finished but didn't
-  close, nudge it once to finish its bureaucracy (GUPP-style); only fix up
-  the tracker directly if the session is gone.
-- **Session needs_user / issue needs_human** → build the re-entry brief
-  (concierge hat), route a notification, snooze-aware.
-- **User replied while agents waited** → deliver the answer to the waiting
-  session (`answerAskUserQuestion`/`resumeAndSend`) and clear needs_human.
-- **Timer (sparse, e.g. hourly)** → `doctor`, `stale`, `orphans`, `lint`;
-  defer-until and snooze returns; escalate anything wedged (a session
-  `working` for hours with no output → Witness-style check-in).
 
 Every steward action is auditable: it acts as principal `agent:steward`,
 writes an issue comment for anything it changed, and never force-pushes,
@@ -236,17 +178,9 @@ per-issue override, repo-level default), three modes:
 
 | | dispatch of ready work | agent questions | merge |
 |---|---|---|---|
-| **Interactive** (default) | human (or human-via-concierge) starts it | needs_human → re-entry brief → user | human |
 | **Auto** | pump auto-starts within caps + budget | needs_human → brief → user | decision gate (user confirms) |
 | **Full Autonomy** | pump auto-starts | agents primed "don't ask — decide, record it in the completion note"; steward answers what it can from epic context; only hard failures escalate | auto-merge when checks green; conflicts escalate |
 
-Triggered **manually** (user creates epic/issue in the UI): mode picker on
-the create form, defaulting to Interactive. A bare issue carries the same
-field. Triggered **via concierge**: the concierge proposes a mode + budget
-inferred from the wish's phrasing ("ship this overnight" → Full with a
-budget; "let's work through X" → Interactive), states its choice explicitly
-in the reply, and sets the same field via issue tools — one field, no
-separate path. Mode changes take effect at the next trigger evaluation.
 
 **Token control is separate from mode** — mode says *who decides*, budget
 says *how much*. Hard controls: per-epic token/run budget, concurrency caps
@@ -330,25 +264,6 @@ Task subagents, which never become Podium sessions).
 
 Fixes, so an agent-spawned agent is fully at home:
 
-- **`spawnedBy` on SessionMeta + sessions table**:
-  `user | concierge:<threadId> | steward | session:<sessionId> |
-  issue:<issueId>`. Enables audit, UI grouping/dimming of helper sessions,
-  and steward policies ("nudge only sessions I dispatched").
-- **`start_agent` grows up**: accepts `title` (required-ish; fall back to
-  first-line-of-task), `issueId` (routes through the `issues.start()` path
-  so worktree/branch/binding are guaranteed), seeds `spawnedBy`.
-- **Expose `issue_start`** as CLI verb + MCP tool (the server proc exists;
-  the verb doesn't — part of #48). This is the sanctioned way for an agent
-  to spawn issue-bound work; bare `start_agent` remains for unbound helpers.
-- **Tool-belt completion** (each is an existing tRPC/registry capability
-  with no tool today): `answer_question` (answerAskUserQuestion),
-  `resume_and_send`, `continue_session`, `snooze`, `rename_session`,
-  `set_work_state`, `hibernate` (graceful, vs the existing kill), and a
-  `wait_for_session` completion signal (subscribes to the §5.1 event log —
-  Orca's "wait for completion signals").
-- **Visibility policy**: no hidden sessions for now — transparency wins;
-  the sidebar merge (§4) handles clutter by grouping under issues/worktrees,
-  and `spawnedBy` gives us dimming/filtering later if needed.
 
 ## 6. What we deliberately do NOT build
 
@@ -364,31 +279,6 @@ Each phase is independently shippable and useful; P1 alone removes the
 
 ## 8. Decisions (resolved 2026-07-02) + remaining questions
 
-1. **Steward brain — flexible by construction.** Handlers declare what they
-   need; three tiers (§5.2): deterministic (most traffic, no LLM) →
-   background LLM via the existing `llm.ts` backend abstraction (which
-   already spans subscription OAuth / API credits / API keys —
-   anthropic/openai/openrouter/codex-oauth) → `harnessExec` one-shot only
-   when repo files must be touched. No resident agent is needed; the brain
-   choice stays a per-handler seam, decided later per deployment.
-2. **Concierge lives per project (≈ per repo for now)**, thread id like
-   `concierge:<repoPath>`. The + button routes by the view the user is in;
-   the user never chooses. Context bloat is handled with the btw-thread
-   recap/watermark machinery. **No concierge-to-concierge messaging** —
-   cross-repo coordination goes through the tracker if it ever matters
-   (YAGNI now). The concierge is reserved for the user: working agents
-   never talk to it; they write completion notes / needs_human, and steward
-   handlers route those into the concierge thread as briefs. One-way flow,
-   no agent-to-agent chat protocol.
-3. **Nudge, narrowed.** A nudge is (a) *delivery of new facts to a stopped
-   session* — your blocker closed (with its completion note), the user
-   answered your question — which no system prompt can do, because prompts
-   can't act after the agent stops or carry information that didn't exist
-   yet; and (b) *one* post-condition reminder when a session idles with
-   unfinished bureaucracy (issue open, note missing, branch unpushed).
-   Category (b) is a backstop for prime-prompt failures: we track its
-   causes and tighten prime until it's rare. After one reminder →
-   needs_human. It is not a "keep working" whip.
 
 Remaining open:
 
