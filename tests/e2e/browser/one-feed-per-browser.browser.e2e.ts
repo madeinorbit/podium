@@ -74,14 +74,21 @@ async function serverNumbers(request: APIRequestContext) {
 function trackSockets(context: BrowserContext, first: Page) {
   const open = { '/feed': new Set<WebSocket>(), '/client': new Set<WebSocket>() }
   const dialled = { '/feed': 0, '/client': 0 }
-  const track = (page: Page) =>
+  const track = (page: Page) => {
+    const own: Array<[keyof typeof open, WebSocket]> = []
     page.on('websocket', (socket) => {
       const path = new URL(socket.url()).pathname as keyof typeof open
       if (!(path in open)) return
       dialled[path] += 1
       open[path].add(socket)
+      own.push([path, socket])
       socket.on('close', () => open[path].delete(socket))
     })
+    // Playwright reports no socket close for a page that closed: its sockets went with it.
+    page.on('close', () => {
+      for (const [path, socket] of own) open[path].delete(socket)
+    })
+  }
   track(first)
   context.on('page', track)
   return {
