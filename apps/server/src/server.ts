@@ -848,6 +848,9 @@ export async function startServer(
   const recoveryOnly = transferBootMode === 'recovery-only'
   if (!recoveryOnly) assertWritableServerBoot(stateDir())
   let backgroundFilesPaused = false
+  // Declared before the pause that reads them; set when the worker starts.
+  let jobsStarting: Promise<void> | undefined
+  let backgroundWorkerChild: ChildSupervisor | undefined
   const pauseBackgroundFiles = async () => {
     backgroundFilesPaused = true
     await jobsStarting
@@ -1907,7 +1910,6 @@ export async function startServer(
   /** The effect kinds this server serves: its executor registry's (POD-6770). */
   const servedEffectKinds = (): readonly string[] =>
     registry.modules.effects?.executors.kinds() ?? []
-  let backgroundWorkerChild: ChildSupervisor | undefined
   // THE SYNC CHILD (POD-7767): started after the listener binds; `/feed` is relayed to it.
   let syncChild: ChildSupervisor | undefined
   let syncChildCommand: import('@podium/runtime/child-supervisor').ChildCommand | undefined
@@ -1942,7 +1944,6 @@ export async function startServer(
       sockets: syncPipe?.status().sockets ?? 0,
     }
   }
-  let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
   // RESOLVED ONCE, AT BOOT. This is a trust decision — which other origins may
   // make credentialed calls and open sockets — and re-reading it per request
