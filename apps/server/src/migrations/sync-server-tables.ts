@@ -26,9 +26,10 @@ export const syncServerTables: SyncServerTables = {
   captureWrite: (write) => captureWrite(write),
   queueDeadlineNeeded: (db) =>
     jobDeadlineNeeded(
+      db,
       storeTables(db),
       'housekeeping.queued-messages-expiry',
       sql`${sql.placeholder('sessionId')}`,
-      sql`${sql.placeholder('queuedAt')} + ${QUEUED_MESSAGE_MAX_AGE_MS}`,
+      sql`CAST(${sql.placeholder('queuedAt')} AS bigint) + ${QUEUED_MESSAGE_MAX_AGE_MS}`,
     ),
 }

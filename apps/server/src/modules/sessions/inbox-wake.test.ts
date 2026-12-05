@@ -248,6 +248,12 @@ function parkedQueuePin(): StatementPin<Instance> {
     setup: async (size) => {
       const instance = await open()
       await seedQueuedWake(instance.registry, MACHINE)
+      // The stopped session's lifecycle has already created a steward reason in
+      // normal use. Pin the common case where that deadline and queue retention
+      // are covered; missing/parked reasons have their own housekeeping tests.
+      await instance.store.events.appendEvent({
+        ts: new Date().toISOString(), kind: 'test.queued-wake-existing', subject: '',
+      })
       for (let at = 0; at < size; at++) {
         await instance.store.sync.enqueueMessage({
           id: `existing-${at}`,

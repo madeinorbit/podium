@@ -14,6 +14,7 @@ import {
 } from '../test-support/housekeeping'
 import { runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
+import { testStoreEngine } from '../test-support/pg-test-database'
 import { seedMessage } from '../test-support/seed-message'
 import { seedRows } from '../test-support/seed-rows'
 import { countStatements } from '../test-support/statement-count'
@@ -175,6 +176,53 @@ it('appends covered events without policy reads or housekeeping statements, incl
   } finally {
     policy.mockRestore()
     schedule.mockRestore()
+  }
+})
+
+it.runIf(testStoreEngine() === 'pg')('keeps coverage locked until the producer commits against another worker', async () => {
+  // A named test path opens two independent pools on one disposable Postgres database.
+  store = await openTestStore('housekeeping-coverage')
+  const s = store
+  const worker = await openTestStore('housekeeping-coverage')
+  const kind = housekeepingJob('steward-poll').kind
+  const append = () =>
+    s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.deadline', subject: '' })
+  await append()
+  let release = () => {}
+  const released = new Promise<void>((resolve) => { release = resolve })
+  let inserted = () => {}
+  const insertedRow = new Promise<void>((resolve) => { inserted = resolve })
+  const producer = s.transact(async () => {
+    await append()
+    inserted()
+    await released
+  })
+  let claim: ReturnType<typeof worker.database.jobs.claim> | undefined
+  try {
+    await insertedRow
+    let claimed = false
+    claim = worker.database.jobs.claim({
+      workspace: s.workspaceId, kind, key: '', lane: 'machine-link', holder: 'other-worker', holdMs: 60_000,
+    }).then((hold) => {
+      claimed = true
+      return hold
+    })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(claimed).toBe(false)
+    release()
+    await producer
+    const hold = await claim
+    expect(hold).toBeDefined()
+    await worker.database.jobs.finish({ ...hold!, holder: 'other-worker' }, {
+      kind: 'park', lastError: 'parked by the other pool',
+    })
+    await append()
+    expect((await worker.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(0)
+  } finally {
+    release()
+    await producer
+    await claim
+    await worker.close()
   }
 })
 

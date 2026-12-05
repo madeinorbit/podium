@@ -2032,7 +2032,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     const keys = [
       'apps/server/src/store/events.ts:insertEvent',
       'apps/server/src/store/messages.ts:insertMessage',
-      'packages/sync/src/adapters/sqlite/sync-repository.ts:insertQueued',
+      'packages/sync/src/adapters/sqlite/sync-repository.ts:serverTableQueries.insertQueued',
     ]
     const entries = audited.filter((entry) => keys.includes(entry.key))
     expect(new Set(entries.map((entry) => entry.key))).toEqual(new Set(keys))

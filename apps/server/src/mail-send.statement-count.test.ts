@@ -23,6 +23,8 @@ import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
+import { runAtRoot } from './store/executor/context'
+import { probeStatements } from './store/executor/statement-probe'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
@@ -67,8 +69,8 @@ async function settle(reg: SessionRegistry): Promise<void> {
  * feed's window of recent ones, which a new message then evicts from at both
  * sizes); with `issueMail`, also `size` to the issue.
  */
-async function fixture(size: number, issueMail = true, backgroundWork = true): Promise<Fixture> {
-  const store = await openTestStore(':memory:')
+async function fixture(size: number, issueMail = true, backgroundWork = true, path = ':memory:'): Promise<Fixture> {
+  const store = await openTestStore(path)
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     backgroundWork,
@@ -211,6 +213,53 @@ const plantPerSession = (f: Fixture): (() => void) => {
 // SQLite VM; retain the PG lane's 90-second allowance and give SQLite 60 seconds.
 const fixtureTimeout = testStoreEngine() === 'pg' ? 90_000 : 60_000
 describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () => {
+  // Explicit POD-7955 contention measurement; ordinary validation never runs it.
+  it.runIf(process.env.PODIUM_HOUSEKEEPING_LOCK_BENCH === '1' && testStoreEngine() === 'pg')(
+    'measures 50 concurrent sends and a competing claim',
+    async () => {
+      const path = 'housekeeping-lock-bench'
+      const f = await fixture(5, false, false, path)
+      const worker = await openTestStore(path)
+      let claim: ReturnType<typeof worker.database.jobs.claim> | undefined
+      let claimMs: number | undefined
+      const stop = probeStatements(f.store.database, (observation) => {
+        if (claim !== undefined || !/insert into "podium_events"/i.test(observation.sql)) return
+        const start = performance.now()
+        claim = runAtRoot(async () => {
+          const held = await worker.database.jobs.claim({
+            workspace: f.store.workspaceId, kind: 'housekeeping.steward-poll', key: '',
+            lane: 'machine-link', holder: 'benchmark-worker', holdMs: 60_000,
+          })
+          claimMs = performance.now() - start
+          return held
+        })
+      })
+      try {
+        const times = await Promise.all(Array.from({ length: 50 }, async (_, n) => {
+          const start = performance.now()
+          await f.call.messages.send({ to: f.target, body: `concurrent ${n}` })
+          return performance.now() - start
+        }))
+        const held = await claim
+        expect(held).toBeDefined()
+        times.sort((a, b) => a - b)
+        console.info(`HOUSEKEEPING-LOCK-BENCH ${JSON.stringify({
+          variant: process.env.PODIUM_HOUSEKEEPING_LOCK_VARIANT,
+          sends: times.length, p50Ms: times[24], p95Ms: times[47], maxMs: times[49], claimMs,
+        })}`)
+        await worker.database.jobs.finish({ ...held!, holder: 'benchmark-worker' }, { kind: 'done' })
+      } finally {
+        stop()
+        await claim
+        await worker.close()
+        await f.superagent.dispose()
+        await f.reg.dispose()
+        await f.store.close()
+      }
+    },
+    120_000,
+  )
+
   it(
     'covered housekeeping adds zero statements per send at 5 and 200 rows',
     async () => {
@@ -222,10 +271,14 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
               const spy = vi.spyOn(f.store.database.jobs, 'schedule')
               try {
                 const result = await f.call.messages.send({
-                  to: f.target, body: 'counted expiry', lifecycle: 'wait',
+                  to: f.target,
+                  body: 'counted expiry',
+                  lifecycle: 'wait',
                 })
                 await settle(f.reg)
-                expect(spy.mock.calls.filter(([row]) => row.kind.startsWith('housekeeping.'))).toEqual([])
+                expect(
+                  spy.mock.calls.filter(([row]) => row.kind.startsWith('housekeeping.')),
+                ).toEqual([])
                 return result
               } finally {
                 spy.mockRestore()
@@ -244,7 +297,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         // steward reasons issue no housekeeping statements, with either policy.
         for (const tally of [counts.small, counts.large]) {
           expect(tally.statements).toBe(90)
-          expect([...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key))).toEqual([])
+          expect(
+            [...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key)),
+          ).toEqual([])
         }
       }
     },
@@ -394,7 +449,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7843: the held-issue mail re-check runs in the independent local refresh.
       // POD-7894: agent mail has no person's Concertmaster record; its inline flag read is gone: 78 -> 77.
       // The relay's corrected operation lifetime shares the same budget as unheld mail.
-      82,
+      // POD-7955 removes its seven housekeeping statements: 82 -> 75.
+      relaySessionStatements,
     )
   })
 

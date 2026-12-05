@@ -393,6 +393,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7843: the saved-session mail re-check runs as a local refresh outside this operation: 46 -> 44.
     // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 44 -> 48.
     // POD-7758: first-start command creation, ownership recheck and hand-over replace direct spawn; start material is separate: 48 -> 67.
+    // POD-7955: skip housekeeping reactions for a new live session; keep the pre-housekeeping 67.
     const counts = await expectConstantStatements(draft, 67)
     for (const tally of [counts.small, counts.large]) {
       expect([...tally.byQuery.keys()].some((key) => /from "accounts"/.test(key))).toBe(false)
@@ -449,6 +450,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7843: the issue-bound session's mail re-check moves to the local refresh: 52 -> 51.
       // POD-7759: hand-over takes the session write turn before its lease; one fixed command pass adds four statements: 51 -> 55.
       // POD-7758: command creation and completed hand-over replace direct spawn; start material is separate: 55 -> 72.
+      // POD-7955: remove the creation-time housekeeping batch and restore 73 -> 72.
       72,
     )
   })
@@ -516,6 +518,7 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // POD-7758: first-start command creation and completed hand-over replace direct spawn; start material is separate: 112 -> 129.
     // POD-7845: the launch needs its real local-feed dispatch and settlement, including the
     // parking/eligibility refreshes that feed owns: 129 -> 158, constant at both sizes.
+    // POD-7955: skip three creation-only housekeeping reactions and their event policy read: 162 -> 158.
     await expectConstantStatements(trpc, 158)
   })
 

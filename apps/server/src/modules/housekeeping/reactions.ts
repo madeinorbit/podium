@@ -11,7 +11,10 @@ import { defineReaction, type ReactionChange, type ReactionDefinition } from '..
 import { type HousekeepingName, scheduleHousekeeping } from './schedule'
 
 /** No deadline is owed by a removed record. Older producers without a value remain conservative. */
-function eligible(change: ReactionChange, test: (row: Record<string, unknown>) => boolean): boolean {
+function eligible(
+  change: ReactionChange,
+  test: (row: Record<string, unknown>) => boolean,
+): boolean {
   if (change.op === 'remove') return false
   return change.value === undefined || test(change.value as Record<string, unknown>)
 }
@@ -53,9 +56,7 @@ defineReaction({
 defineReaction({
   id: 'housekeeping.issueProjection-deadline',
   description: 'Re-arm housekeeping when the saved reason changes.',
-  when: (change) => eligible(change, (row) =>
-    row.stage === 'done' || row.closedReason != null,
-  ),
+  when: (change) => eligible(change, (row) => row.stage === 'done' || row.closedReason != null),
   on: {
     kind: 'issueProjection',
     sources: [
@@ -93,9 +94,11 @@ defineReaction({
 defineReaction({
   id: 'housekeeping.session-deadline',
   description: 'Re-arm housekeeping when the saved reason changes.',
-  when: (change) => eligible(change, (row) =>
-    row.stoppedAt != null || (row.status !== 'live' && row.status !== 'starting'),
-  ),
+  when: (change) =>
+    eligible(
+      change,
+      (row) => row.stoppedAt != null || (row.status !== 'live' && row.status !== 'starting'),
+    ),
   on: {
     kind: 'session',
     sources: [

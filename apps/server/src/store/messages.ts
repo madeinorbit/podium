@@ -392,6 +392,7 @@ const insertMessage = preparedFamily((db, t, shape: string) =>
       .returning({
         ...getColumns(t.messages),
         expiryNeeded: jobDeadlineNeeded(
+          db,
           t,
           'housekeeping.message-expiry',
           '',

@@ -130,7 +130,10 @@ describe('the write path', () => {
       when: (change) => (change.value as { status?: string } | undefined)?.status === 'exited',
       run: done,
     })
-    await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow('eligible'), status: 'live' })
+    await store.sessions.upsertSession(fixtureWriteScope(), {
+      ...sessionRow('eligible'),
+      status: 'live',
+    })
     expect(await scheduled()).toEqual([])
     await writeSession('eligible')
     expect(await scheduled()).toMatchObject([{ kind: 'reaction.test.eligible', key: 'eligible' }])
@@ -168,28 +171,47 @@ describe('the write path', () => {
         .map((row) => row.kind)
         .filter((kind) => kind.startsWith('reaction.housekeeping.'))
     await commit(async () => {
-      await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(sessionId), status: 'live' })
+      await store.sessions.upsertSession(fixtureWriteScope(), {
+        ...sessionRow(sessionId),
+        status: 'live',
+      })
       await store.issues.upsertIssue(fixtureWriteScope(), issue)
       await store.issues.setIssueUserState(fixtureWriteScope(), owner, issueId, {
-        joinedAt: new Date().toISOString(), joinedVia: 'start',
+        joinedAt: new Date().toISOString(),
+        joinedVia: 'start',
       })
     })
     expect(await housekeeping()).toEqual([])
     const stoppedAt = new Date().toISOString()
     await commit(async () => {
-      await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(sessionId), stoppedAt })
-      await store.issues.upsertIssue(fixtureWriteScope(), { ...issue, stage: 'done', closedAt: stoppedAt })
+      await store.sessions.upsertSession(fixtureWriteScope(), {
+        ...sessionRow(sessionId),
+        stoppedAt,
+      })
+      await store.issues.upsertIssue(fixtureWriteScope(), {
+        ...issue,
+        stage: 'done',
+        closedAt: stoppedAt,
+      })
     })
-    expect(await housekeeping()).toEqual(expect.arrayContaining([
-      'reaction.housekeeping.session-deadline', 'reaction.housekeeping.issueProjection-deadline',
-    ]))
+    expect(await housekeeping()).toEqual(
+      expect.arrayContaining([
+        'reaction.housekeeping.session-deadline',
+        'reaction.housekeeping.issueProjection-deadline',
+      ]),
+    )
     await commit(async () => {
       await store.sessions.markSessionRead(fixtureWriteScope(), owner, sessionId, stoppedAt)
-      await store.issues.setIssueUserState(fixtureWriteScope(), owner, issueId, { readAt: stoppedAt })
+      await store.issues.setIssueUserState(fixtureWriteScope(), owner, issueId, {
+        readAt: stoppedAt,
+      })
     })
-    expect(await housekeeping()).toEqual(expect.arrayContaining([
-      'reaction.housekeeping.sessionUserState-deadline', 'reaction.housekeeping.issueUserState-deadline',
-    ]))
+    expect(await housekeeping()).toEqual(
+      expect.arrayContaining([
+        'reaction.housekeeping.sessionUserState-deadline',
+        'reaction.housekeeping.issueUserState-deadline',
+      ]),
+    )
   })
 
   it("saves a watched record's job row in the write's transaction, naming the change", async () => {

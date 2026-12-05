@@ -436,7 +436,7 @@ const insertEvent = prepared((db, t) =>
       // The new id by RETURNING, on both engines: Postgres has no last insert rowid.
       .returning({
         id: t.podiumEvents.id,
-        stewardPollNeeded: jobDeadlineNeeded(t, 'housekeeping.steward-poll', '', sql`0`),
+        stewardPollNeeded: jobDeadlineNeeded(db, t, 'housekeeping.steward-poll', '', sql`0`),
       }),
   ).prepare(),
 )
