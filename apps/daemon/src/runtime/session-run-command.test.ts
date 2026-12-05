@@ -7,7 +7,11 @@
  * kind's; the runner around it is tested in `../machine-commands/machine-commands.test.ts`.
  */
 import type { IssueId, SessionId } from '@podium/model'
-import type { SessionRunCommandBody, SessionStartMaterialMessage } from '@podium/protocol/daemon'
+import type {
+  HeldSessionBind,
+  SessionRunCommandBody,
+  SessionStartMaterialMessage,
+} from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import type { HeldOutcome } from '../held-sessions'
 import type { CommandRunContext } from '../machine-commands/kinds'
@@ -78,7 +82,7 @@ interface Fake {
   deps: SessionRunCommandDeps
   calls: string[]
   starts: Spawn[]
-  held: Map<string, { state: string; cwd: string }>
+  held: Map<string, { state: string; cwd: string; bind?: HeldSessionBind }>
   emit(outcome: HeldOutcome): void
   /** What a start does: bind (default), end, or nothing. */
   onStart: 'bind' | 'fail' | 'nothing'
@@ -271,6 +275,22 @@ describe('the session.run kind, on the daemon', () => {
       result: { already: true, cwd: '/live' },
     })
     expect(f.calls).toEqual([])
+  })
+
+  it('restates the held bind when a wake finds the process running (POD-7956)', async () => {
+    // The park this wake overtook was cancelled before it ended anything: the server's row reads
+    // `starting` and only a bind makes it live again.
+    const f = fake()
+    const bind = { cmd: 'claude', cwd: '/live', agentKind: 'claude-code' as const, driverId: 'd' }
+    f.held.set(SID, { state: 'running', cwd: '/live', bind })
+    const restated: unknown[] = []
+    f.deps = { ...f.deps, restateBind: (id, facts) => restated.push([id, facts]) }
+    expect(await runSessionRun(f.deps, body({ workFolder: PLAN }), context())).toEqual({
+      state: 'succeeded',
+      result: { already: true, cwd: '/live' },
+    })
+    expect(restated).toEqual([[SID, bind]])
+    expect(f.starts).toEqual([])
   })
 
   it('waits for a held start it did not make, and reports its outcome', async () => {

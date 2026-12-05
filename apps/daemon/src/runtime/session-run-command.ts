@@ -44,6 +44,7 @@ import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import type { RepoOp } from '@podium/protocol'
 import {
+  type HeldSessionBind,
   SESSION_RUN_IN_TURN,
   type SessionEnd,
   SessionRunCommandBody,
@@ -66,7 +67,14 @@ const log = createLogger('daemon:session-run')
 
 export interface SessionRunCommandDeps {
   /** The session's held row, when this daemon holds it. */
-  holding(sessionId: SessionId): { readonly state: string; readonly cwd: string } | undefined
+  holding(
+    sessionId: SessionId,
+  ): { readonly state: string; readonly cwd: string; readonly bind?: HeldSessionBind } | undefined
+  /**
+   * Send the held row's bind again (POD-7956): the run found the session running here, and the
+   * server makes a row live only on a bind. Absent in fixtures that need no frame.
+   */
+  restateBind?(sessionId: SessionId, bind: HeldSessionBind): void
   /** Hear each held session's bind or end. Returns the unsubscribe. */
   onOutcome(listener: (sessionId: SessionId, outcome: HeldOutcome) => void): () => void
   /** One Git operation on this machine. */
@@ -269,11 +277,17 @@ function endReason(end: SessionEnd): string {
 async function alreadyHeld(
   deps: SessionRunCommandDeps,
   sessionId: SessionId,
-  held: { readonly state: string; readonly cwd: string },
+  held: { readonly state: string; readonly cwd: string; readonly bind?: HeldSessionBind },
   extra: Result = {},
 ): Promise<CommandRunOutcome> {
   const result: Result = { ...extra, already: true }
-  if (held.state === 'running') return { state: 'succeeded', result: { ...result, cwd: held.cwd } }
+  if (held.state === 'running') {
+    // A WAKE THAT FINDS THE PROCESS RUNNING (POD-7956): the park it overtook was cancelled before
+    // it ended anything, so the server's row reads `starting` over a process that runs. Nothing
+    // binds again by itself; the held bind, restated, is what makes the row live.
+    if (held.bind) deps.restateBind?.(sessionId, held.bind)
+    return { state: 'succeeded', result: { ...result, cwd: held.cwd } }
+  }
   const outcome = await nextOutcome(deps, sessionId, true)
   return outcomeOf(outcome ?? { kind: 'released' }, result)
 }

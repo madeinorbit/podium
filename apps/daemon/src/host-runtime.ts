@@ -2220,6 +2220,9 @@ export async function createDaemonHostRuntime(args: {
       'session.run',
       sessionRunCommand({
         holding: (sessionId) => held.holding(sessionId),
+        // The held facts as the bind stated them; the size and pictures are read now.
+        restateBind: (sessionId, { geometry: _geometry, pictures: _pictures, ...facts }) =>
+          sendBind(ctx, { sessionId, ...facts }),
         onOutcome: (listener) => held.onOutcome(listener),
         repoOp: (op, cwd, opArgs) => localRepoOp(op, cwd, opArgs),
         placeConversation: (request) => placeConversationHere(ctx, request),
