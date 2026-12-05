@@ -1034,7 +1034,7 @@ export interface HarnessObserverHost {
   /** The harness conversation id is known — the host records the resume ref,
    *  stamped with this adapter's `resumeKind`. Recording a resume ref marks
    *  the session resumable (→ hibernate button); the first transcript frame
-   *  marks it chat-capable (→ chat switcher + BTW button). */
+   *  marks it chat-capable (→ chat switcher). */
   onResumeValue(value: string, confidence?: 'exact' | 'heuristic'): void
   /** A derived human-readable title (codex: its OSC terminal title is just the
    *  cwd basename and is suppressed — the observer-derived title replaces it). */

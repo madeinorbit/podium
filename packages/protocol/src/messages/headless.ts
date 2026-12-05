@@ -11,7 +11,7 @@ import {
 import { z } from 'zod'
 import { SessionPostureSchema } from './posture'
 
-// ---- Headless harness sessions (concierge unification, Phase A) ----
+// ---- Headless harness sessions ----
 // A headless session is a persistent harness session driven turn-by-turn by the
 // daemon (Claude Agent SDK / `codex exec resume` / session-pinned one-shots)
 // with NO PTY — the harness owns context via its resume id, and its transcript

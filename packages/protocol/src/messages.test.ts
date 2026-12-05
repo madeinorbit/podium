@@ -2,8 +2,6 @@ import {
   AgentKind,
   AgentRuntimeState,
   asAccountId,
-  asAutomationId,
-  asAutomationRunId,
   asSessionId,
   asThreadId,
   asUserId,
@@ -1312,7 +1310,7 @@ describe('agent relay messages', () => {
   })
 })
 
-describe('headless harness frames (concierge unification, Phase A)', () => {
+describe('headless harness frames', () => {
   it('round-trips a headlessTurnRequest through the ControlMessage codec', () => {
     const msg: ControlMessage = {
       type: 'headlessTurnRequest',
@@ -1321,7 +1319,7 @@ describe('headless harness frames (concierge unification, Phase A)', () => {
       sessionId: asSessionId('s1'),
       accountId: asAccountId('native:claude-code:fingerprint'),
       requestDigest: 'a'.repeat(64),
-      threadId: asThreadId('concierge'),
+      threadId: asThreadId('shipping:order-one'),
       agent: 'claude-code',
       model: 'opus',
       effort: 'low',
@@ -1345,7 +1343,7 @@ describe('headless harness frames (concierge unification, Phase A)', () => {
       sessionId: asSessionId('s1'),
       accountId: asAccountId('native:codex:fingerprint'),
       requestDigest: 'b'.repeat(64),
-      threadId: asThreadId('btw_x'),
+      threadId: asThreadId('shipping:order-two'),
       agent: 'codex',
       cwd: '/repo',
       prompt: 'continue',

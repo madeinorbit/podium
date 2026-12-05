@@ -54,7 +54,7 @@ describe('layout.set input is closed over isLayoutKey', () => {
 
 describe('layout.clear input', () => {
   it('accepts known keys and refuses an empty list or unknown key', () => {
-    expect(layoutClearInput.safeParse({ keys: ['dockTab', 'superOpen'] }).success).toBe(true)
+    expect(layoutClearInput.safeParse({ keys: ['dockTab', 'tips.firstSend'] }).success).toBe(true)
     expect(layoutClearInput.safeParse({ keys: [] }).success).toBe(false)
     expect(layoutClearInput.safeParse({ keys: ['podium.view'] }).success).toBe(false)
   })

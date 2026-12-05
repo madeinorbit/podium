@@ -162,7 +162,7 @@ function mapClaudeRecord(record: unknown, previousRecord?: unknown): TranscriptI
   // expansions ("Base directory for this skill: …"), slash-command expansions,
   // the auto "Continue from where you left off." prompt, SessionStart context.
   // Its own UI hides them; rendering them as user messages dumps what looks like
-  // the system prompt into the chat view (and poisons the /btw seed downstream).
+  // the system prompt into the chat view.
   if (r.isMeta === true)
     return metaImageSourceItems(
       typeof r.uuid === 'string' ? r.uuid : undefined,
