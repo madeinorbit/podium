@@ -21,7 +21,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { asAutomationId, asIssueId, asSessionId, asThreadId } from '../ids'
+import { asAutomationId, asIssueId, asSessionId } from '../ids'
 import {
   isSpawnedBy,
   parseSpawnedBy,
@@ -32,7 +32,6 @@ import {
 
 const S = asSessionId('ses_parent')
 const I = asIssueId('iss_1133')
-const T = asThreadId('thr_9')
 const A = asAutomationId('aut_nightly')
 
 /** Every arm, with both shapes of the two that carry an optional member. This
