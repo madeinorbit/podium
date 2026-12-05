@@ -9,13 +9,20 @@ const event = {
   id: 'ask-one',
   at: '2026-12-05T00:00:00.000Z',
 }
+const envelope = {
+  at: event.at,
+  provenance: 'live' as const,
+  observerGeneration: 2,
+  turnEpoch: 1,
+  cursor: { segmentId: 'segment', components: { seq: 1 } },
+}
 
 describe('answer attribution during rolling upgrades', () => {
   it.each(['superagent', 'agent'])('decodes the %s label as one internal agent value', (label) => {
     const frame = {
       type: 'runtimeEvent',
       sessionId: asSessionId('s1'),
-      event: { t: 'interaction', ev: { ...event, answeredBy: label } },
+      event: { ...envelope, t: 'interaction', ev: { ...event, answeredBy: label } },
     }
     const parsed = parseDaemonMessage(JSON.stringify(frame))
     expect(parsed).toMatchObject({ event: { ev: { answeredBy: 'agent' } } })
@@ -25,7 +32,7 @@ describe('answer attribution during rolling upgrades', () => {
     const frame = RuntimeEventMessage.parse({
       type: 'runtimeEvent',
       sessionId: asSessionId('s1'),
-      event: { t: 'interaction', ev: { ...event, answeredBy: 'agent' } },
+      event: { ...envelope, t: 'interaction', ev: { ...event, answeredBy: 'agent' } },
     })
     expect(JSON.parse(encodeDaemonMessage(frame))).toMatchObject({
       event: { ev: { answeredBy: 'superagent' } },

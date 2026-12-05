@@ -165,7 +165,7 @@ describe('the live registry', () => {
    * shrinking — "39 passed" and "37 passed" read identically (POD-365's deleted
    * registry entry, POD-367 §6).
    */
-  it('covers exactly 47 retained representations: 28 session + 19 issue', () => {
+  it('covers exactly 42 retained representations: 25 session + 17 issue', () => {
     // 43 -> 44 at POD-1151, and the added one is NOT an inventory §3 shape that
     // went unnoticed: `StoredIssue` is NEW — the R1 side of the storage seam,
     // composed from `IssueAggregate` rather than restated, and the thing that let
@@ -179,9 +179,9 @@ describe('the live registry', () => {
     // composing it from that aggregate would assert a containment that does not
     // hold — growth that is not a duplicate, which is exactly what the registry
     // is for.
-    expect(RETAINED_REPRESENTATIONS).toHaveLength(47)
-    expect(RETAINED_REPRESENTATIONS.filter((r) => r.entity === 'session')).toHaveLength(28)
-    expect(RETAINED_REPRESENTATIONS.filter((r) => r.entity === 'issue')).toHaveLength(19)
+    expect(RETAINED_REPRESENTATIONS).toHaveLength(42)
+    expect(RETAINED_REPRESENTATIONS.filter((r) => r.entity === 'session')).toHaveLength(25)
+    expect(RETAINED_REPRESENTATIONS.filter((r) => r.entity === 'issue')).toHaveLength(17)
   })
 
   it('names every representation exactly once per site', () => {

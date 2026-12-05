@@ -250,7 +250,7 @@ describe('layout key routing (POD-1350 / POD-403 shared vocabulary)', () => {
 
   it('maps legacy ui-state keys onto layout keys, and leaves device-local keys unmapped', () => {
     expect(layoutKeyFromLegacy('podium.dockTab')).toBe('dockTab')
-    expect(layoutKeyFromLegacy('podium.dockTab.v2')).toBe('dockTab')
+    expect(layoutKeyFromLegacy('podium.flightDeck.columnMode')).toBe('flightDeck.columnMode')
     expect(layoutKeyFromLegacy('podium:sidebar:collapsed')).toBeNull()
     expect(layoutKeyFromLegacy('podium:sidebar:projects')).toBe('sidebar.section.projects')
     // Retired with DockSection (POD-559) — no longer a layout family.
