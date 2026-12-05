@@ -518,8 +518,10 @@ const dueScanOfWorkspace = preparedGlobal((db, t) => {
 const nextDueOfWorkspace = preparedGlobal((db, t) =>
   db
     .select({
-      dueAt: sql<number | null>`MIN(${j(t).dueAt})`.mapWith((v) => (v === null ? null : Number(v))),
-      now: sql<number>`${dbNow(db)}`.mapWith(Number),
+      dueAt: sql<number | null>`MIN(${j(t).dueAt})`
+        .mapWith((v) => (v === null ? null : Number(v)))
+        .as('next_due_at'),
+      now: sql<number>`${dbNow(db)}`.mapWith(Number).as('db_now'),
     })
     .from(j(t))
     .where(and(eq(j(t).workspaceId, P('workspace')), eq(j(t).lane, P('lane'))))

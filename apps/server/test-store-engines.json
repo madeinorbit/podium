@@ -129,6 +129,7 @@
     "apps/server/src/gateway/workspace-machine-binding.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/https-required.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/hub/pairing.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/identity/identity-changes.test.ts": "A separate identity database followed by its change notices (POD-7947): the catch-up and sweep jobs run on both engines, and the notice itself is sent and heard only on Postgres.",
     "apps/server/src/identity/member-of-request.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/identity/server-identity.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/issues.agent-profiles.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
