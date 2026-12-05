@@ -31,10 +31,10 @@ import type { EventsRepository } from '../../store/events'
 import type { ReadWatermarksRepository } from '../../store/read-watermarks'
 import type { IssueService } from '../issues/service'
 import type { MessageDeliveryService } from '../messages/service'
-import { buildBtwDelta, buildBtwRecap, lineForItem } from '../sessions/transcript-recap'
 import type { SessionFacts } from './facts'
 import type { SessionRefFacts } from './refs'
 import { ambiguousSessionPrefixMessage } from './session-access'
+import { buildTranscriptDelta, buildTranscriptRecap, lineForItem } from './transcript-recap'
 
 /** Hard caps: transcript lines per read call and turns per window. */
 export const READ_LINE_CAP = 200
@@ -506,8 +506,7 @@ export class SessionReadToolkit {
   /**
    * Tier 3 — `podium session recap <id> [--since <watermark>]`: a server-side
    * summary of the session's transcript SINCE a watermark, over the existing
-   * Hermes-recap machinery (buildBtwRecap/buildBtwDelta — the btw-thread
-   * digest infra), never a new summarizer. The advanced watermark is returned
+   * transcript recap formatters. The advanced watermark is returned
    * AND persisted per (reader, target), so a parent polling its child pays
    * only for the delta on every check-in. Explicit --since overrides the
    * persisted mark (re-summarize from an older point without losing it is not
@@ -552,9 +551,13 @@ export class SessionReadToolkit {
         delta: effectiveSince !== undefined,
       }
     }
-    const head = buildBtwRecap(items)
+    const head = buildTranscriptRecap(items)
     const body = effectiveSince
-      ? buildBtwDelta({ prev: { itemId: effectiveSince }, delta: items, now: this.deps.now() })
+      ? buildTranscriptDelta({
+          prev: { itemId: effectiveSince },
+          delta: items,
+          now: this.deps.now(),
+        })
       : `Latest activity (${items.length} items):\n${items.map(lineForItem).join('\n')}`
     const recap = `${head}\n\n${body}`.slice(0, RECAP_CHAR_CAP)
     // The watermark is the newest item's cursor (the transcriptRead paging

@@ -12,28 +12,12 @@ export function lineForItem(it: TranscriptItem): string {
 }
 
 /**
- * Items the btw thread hasn't seen yet. Slices after the watermark item id; if
- * that id has fallen out of the transcript (rolled to a fresh file) or there's no
- * watermark, returns everything so the agent re-seeds rather than silently lose
- * context.
- */
-export function transcriptDelta(
-  items: TranscriptItem[],
-  watermark: { itemId?: string },
-): TranscriptItem[] {
-  if (!watermark.itemId) return items
-  const idx = items.findIndex((i) => i.id === watermark.itemId)
-  if (idx === -1) return items
-  return items.slice(idx + 1)
-}
-
-/**
  * A deterministic, zero-LLM recap of a transcript — turn counts, a tool-usage
  * histogram, and recently-touched files. Inspired by Hermes' build_recap (itself
  * after Claude Code's /recap): cheap, instant grounding so the agent (and the
- * orientation turn) start from facts instead of re-deriving them.
+ * reader) start from facts instead of re-deriving them.
  */
-export function buildBtwRecap(items: TranscriptItem[]): string {
+export function buildTranscriptRecap(items: TranscriptItem[]): string {
   const users = items.filter((i) => i.role === 'user' && i.text.trim()).length
   const assistants = items.filter((i) => i.role === 'assistant' && i.text.trim()).length
   const toolItems = items.filter((i) => i.role === 'tool' && i.toolName)
@@ -84,14 +68,14 @@ export function buildBtwRecap(items: TranscriptItem[]): string {
 }
 
 /** A re-open update: what changed in the origin session since the agent last looked. */
-export function buildBtwDelta(opts: {
+export function buildTranscriptDelta(opts: {
   prev: { itemId?: string; ts?: string }
   delta: TranscriptItem[]
   now: string
 }): string {
   const last = opts.delta[opts.delta.length - 1]
   return (
-    `[BTW UPDATE @ ${opts.now}]\n` +
+    `[SESSION UPDATE @ ${opts.now}]\n` +
     `Since you last looked (item ${opts.prev.itemId ?? '?'} at ${opts.prev.ts ?? '?'}), ` +
     `the user continued this session. ${opts.delta.length} new items:\n` +
     opts.delta.map(lineForItem).join('\n') +

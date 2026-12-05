@@ -20,7 +20,7 @@ export interface McpToolProvider {
 }
 
 export interface McpRouteProvider {
-  /** The caller lets the provider shape specs per caller (the concierge gate's `confirmed`). */
+  /** The provider shapes specs for the authenticated caller. */
   mcpToolSpecs(
     caller: McpCaller,
   ):
@@ -119,9 +119,7 @@ export function registerMcpRoute(
     }
     if (method === 'tools/list') {
       // The same caller as tools/call: the advertised schemas must match what
-      // the call path enforces (the concierge confirmed-gate adds a `confirmed`
-      // param — if it's absent from the listed schema, schema-strict harness
-      // clients strip it and the gate can never be satisfied).
+      // the call path enforces.
       return c.json({
         jsonrpc: '2.0',
         id,

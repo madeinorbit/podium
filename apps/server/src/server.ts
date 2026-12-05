@@ -2316,17 +2316,9 @@ export async function startServer(
     edgeWorkspaceBinding(capabilities.mode, workspaceEdge.served),
   )
 
-  // name collisions) with the native issue-tracker tools.
   const mcpToken = randomUUID()
 
-  // issue tools, so the concierge confirmed-gate and thread provenance wrap issue_*
-  // tools too — the exact same path the API tool loop takes (issue #67). Specs must
-  // come from the same path so the advertised schemas carry the gate's `confirmed`
-  // param (a composite serving the issue provider's raw specs hid it, and
-  // schema-strict harness clients stripped the flag — the gate was unsatisfiable).
-  // A calling SESSION (POD-7776) is named by its stored session tool token. No session is
-
-  // thread here. Until then a session caller is known but has no tools.
+  // Session callers authenticate with their stored tool token. No tools are mounted yet.
   registerMcpRoute(
     app,
     {

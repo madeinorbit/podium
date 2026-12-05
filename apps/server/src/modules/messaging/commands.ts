@@ -123,10 +123,6 @@ export function parseSessionCallbackData(data: string): string | undefined {
   return m?.[1]
 }
 
-/** Active/recent/ready issue list with one inline open button per row. */
-
-/** Pick the agent session whose btw thread should back an issue topic. */
-
 export const TELEGRAM_COMMANDS = [
   { command: 'help', description: 'List available commands' },
   { command: 'issues', description: 'Active or recent issues' },

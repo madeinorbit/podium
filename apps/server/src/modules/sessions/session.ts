@@ -129,7 +129,7 @@ export interface SessionInit {
    *  exist without one; every live spawn supplies it. */
   delegation?: import('@podium/model').SessionDelegation
   createdBy?: Attribution
-  /** True for a headless harness session (no PTY; concierge unification). */
+  /** True for a headless harness session (no PTY). */
   headless?: boolean
   /** The driver the daemon decided on, restored from the row (POD-2290). */
   selectedDriverId?: string

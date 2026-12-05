@@ -66,10 +66,10 @@
  *  - **`mode: 'boolean'` on the fifteen 0/1 columns**, derived from the store's
  *    own read and write idioms (`r.x === 1`, `Boolean(r.x)`, `x ? 1 : 0`) rather
  *    than from column names: `sessions.archived`/`.headless`,
- *    `superagent_threads.archived`, `machines.podium_managed`/`.supervised`,
+ *    `machines.podium_managed`/`.supervised`,
  *    `subscriptions.deliver_nudge`/`.deliver_notify`/`.enabled`,
  *    `issues.needs_human`/`.archived`/`.draft`,
- *    `superagent_pending_turns.first_turn`, `messages.expects_response`,
+ *    `messages.expects_response`,
  *    `automations.enabled`, `quota_windows.partial`. `sessions.ref_draft` looks
  *    like one and is NOT: its domain type is `number | null`.
  *
@@ -980,7 +980,7 @@ export const userPreferences = sqliteTable(
  * deliberately NOT here.
  *
  * KEY-AT-A-TIME rather than one blob per user — concurrent multi-device writes
- * of independent keys (dock tab vs superagent open) must not last-writer-wins
+ * of independent keys (dock tab vs panel mode) must not last-writer-wins
  * over the whole shell. Values are JSON text; absence is the row being absent.
  *
  * NO foreign key to `users`, matching its preference sibling: a per-user row
@@ -1010,8 +1010,7 @@ export const userLayout = sqliteTable(
  * row to be per-user in.
  *
  * `stream_id` is a member of `@podium/model`'s closed stream vocabulary
- * (`isReadStreamId`), one entry today: the cross-project issue-event log the
- * superagent chat renders.
+ * (`isReadStreamId`), one entry today: the cross-project issue-event log.
  *
  * `last_event_id` IS THE ORDERING and `seen_at` is only the divider's clock
  * label. The stored position is `max(stored, proposed)` — a cursor moves forward
@@ -3525,7 +3524,7 @@ export const machineSettingState = sqliteTable(
   ],
 )
 
-/** Telegram forum-topic ↔ issue/superagent-thread bindings. */
+/** Durable Telegram polling position. */
 export const telegramPollState = sqliteTable(
   'telegram_poll_state',
   {

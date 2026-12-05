@@ -207,7 +207,7 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     machineId: TEST_MACHINE,
     // Same for provenance (issue #60): loadSessions always returns it (null = legacy).
     spawnedBy: null,
-    // And the headless flag (concierge unification): always present, default false.
+    // And the headless flag: always present, default false.
     headless: false,
     // And the explicit issue attachment (issue-as-workspace): always present, null = unattached.
     issueId: null,

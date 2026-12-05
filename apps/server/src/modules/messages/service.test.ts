@@ -1627,11 +1627,15 @@ describe('delivery table (state × urgency × lifecycle)', () => {
 
   it('running target: interrupt (allowed sender) goes through interruptText (ESC + inject)', async () => {
     const { svc, interrupted, queued } = await harness([
-      session({ sessionId: asSessionId('s1'), agentState: WORKING }),
+      session({
+        sessionId: asSessionId('s1'),
+        agentState: WORKING,
+        spawnedBy: 'session:mail-parent',
+      }),
     ])
     const r = await svc.send(
       w,
-      { kind: 'agent' },
+      { kind: 'agent', sessionId: asSessionId('mail-parent') },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'stop', urgency: 'interrupt' },
     )
     expect(interrupted).toHaveLength(1)
@@ -1645,11 +1649,15 @@ describe('delivery table (state × urgency × lifecycle)', () => {
 
   it('needs_user target: interrupt goes through interruptText (real ESC cancels the menu first)', async () => {
     const { svc, interrupted, sent, queued } = await harness([
-      session({ sessionId: asSessionId('s1'), agentState: NEEDS_USER }),
+      session({
+        sessionId: asSessionId('s1'),
+        agentState: NEEDS_USER,
+        spawnedBy: 'session:mail-parent',
+      }),
     ])
     const r = await svc.send(
       w,
-      { kind: 'agent' },
+      { kind: 'agent', sessionId: asSessionId('mail-parent') },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'urgent', urgency: 'interrupt' },
     )
     expect(interrupted).toHaveLength(1)
