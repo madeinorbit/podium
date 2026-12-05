@@ -1139,7 +1139,7 @@ function Harness(): JSX.Element {
         >
           <div
             className="relative flex min-w-0 max-w-[calc(100vw-300px)] flex-[0_1_auto]"
-            data-resizable-column="podium:superagent:width"
+            data-resizable-column="podium:flightDeck:width"
             style={{ width }}
           >
             <OperatorFocusProvider missionId="root">

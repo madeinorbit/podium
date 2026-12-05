@@ -116,7 +116,7 @@ describe('web shell structure', () => {
   it('initial store load does not block on a conversation scan', () => {
     const src = readStore()
     // Conversations are read on demand from the durable server index, and
-    // nothing is fetched at boot: pins and tab orders (POD-6673), superagent
+
     // threads (POD-6675), machines and repositories (POD-6644) are records.
     expect(src).not.toContain('refreshRepos()')
     expect(src).not.toContain('refreshPins()')

@@ -326,8 +326,6 @@ describe('composer, queue, offer and activity', () => {
     expect(
       chatSendRoute({
         sessionId: asSessionId('s1'),
-        headless: false,
-        superThread: undefined,
         composer,
       }),
     ).toEqual({ kind: 'session', sessionId: asSessionId('s1') })
@@ -350,8 +348,6 @@ describe('composer, queue, offer and activity', () => {
     expect(
       chatSendRoute({
         sessionId: asSessionId('s1'),
-        headless: false,
-        superThread: undefined,
         composer,
       }),
     ).toEqual({ kind: 'refused', reason: 'Session is archived.' })
@@ -384,8 +380,6 @@ describe('composer, queue, offer and activity', () => {
     expect(
       chatSendRoute({
         sessionId: asSessionId('s1'),
-        headless: false,
-        superThread: undefined,
         composer,
       }),
     ).toEqual({

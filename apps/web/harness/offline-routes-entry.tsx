@@ -1,5 +1,6 @@
 /** Production shell over the shared local demo replica. Only transport is stubbed. */
 import { useClientRuntime, useDeviceState, useRequestClient } from '@podium/client-core/react'
+import { FLIGHT_DECK_COLUMN_MODE_KEY } from '@podium/client-core/ui-state'
 import { asIssueId } from '@podium/model'
 import { type ComponentType, Suspense, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -59,7 +60,7 @@ function Body() {
           )
         },
         openDeck() {
-          uiState.set('podium:superagent:mode', 'open')
+          uiState.set(FLIGHT_DECK_COLUMN_MODE_KEY, 'open')
           runtime.ui.setSelectedIssueId(asIssueId('demo-mission-root'))
           runtime.ui.setView('workspace')
         },

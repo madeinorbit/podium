@@ -275,12 +275,12 @@ describe('workspace ui-state routing', () => {
   })
 
   it('never imports a saved device value into synced layout', () => {
-    const local = memoryUi({ [UI_STATE_KEYS.superOpen]: '0' })
-    const replicated = replicatedUi({ superOpen: '1' })
+    const local = memoryUi({ [UI_STATE_KEYS.dockTab]: 'shell' })
+    const replicated = replicatedUi({ dockTab: 'git' })
     const ui = createRoutedUiState({ local, replicated })
-    expect(ui.get(UI_STATE_KEYS.superOpen)).toBe('1')
+    expect(ui.get(UI_STATE_KEYS.dockTab)).toBe('git')
     expect(replicated.set).not.toHaveBeenCalled()
-    expect(local.get(UI_STATE_KEYS.superOpen)).toBe('0')
+    expect(local.get(UI_STATE_KEYS.dockTab)).toBe('shell')
   })
   it('reads only the acting user’s synced record, never another device’s old key', () => {
     const old = memoryUi({ [UI_STATE_KEYS.panelMode]: '{"s1":"chat"}' })

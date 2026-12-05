@@ -7,7 +7,15 @@ import { memoryStorage, type StorageApi } from '../replica/contract'
 import type { VisibilitySource } from '../runtime-root/connection/visibility'
 import type { SocketHub } from '../socket-transport'
 import { createMemoryRouterWindow, createRouter, UI_STATE_KEYS } from '../ui-state'
-import { allTabIds, emptyWorkspace, focusPane, openTab, rememberedTab, splitPane, tabIdFor } from '../values'
+import {
+  allTabIds,
+  emptyWorkspace,
+  focusPane,
+  openTab,
+  rememberedTab,
+  splitPane,
+  tabIdFor,
+} from '../values'
 import type { DeviceStorage } from './device-storage'
 import { openLegacyDeviceKeys } from './draft-storage'
 import { UiPersistence } from './persistence'
@@ -86,8 +94,6 @@ function savedScreen() {
     selectedIssueId: null,
     settingsTab: 'appearance',
     openIssueId: asIssueId('issue-1'),
-    superThreadId: 'thread-2',
-    attachedSessionId: s1,
     dockVisibleSession: s2,
     focusedPane: focused,
     workspaces: { 'wt:/repo': workspace },
@@ -303,8 +309,6 @@ describe('device UiStore', () => {
         selection: ui.selectedWorktree,
         settings: ui.settingsTab,
         issue: ui.openIssueId,
-        thread: ui.superThreadId,
-        attached: ui.attachedSessionId,
         dock: ui.dockVisibleSession,
         focus: ui.focusedPane,
         paneA: ui.paneA,
@@ -320,8 +324,6 @@ describe('device UiStore', () => {
         selection: '/repo',
         settings: 'appearance',
         issue: 'issue-1',
-        thread: 'thread-2',
-        attached: s1,
         dock: s2,
         focus: 'p2',
         paneA: s1,
@@ -342,7 +344,6 @@ describe('device UiStore', () => {
     write.mockClear()
     ui.setSelectedWorktree('/repo')
     ui.openSessionTab(s1)
-    ui.setSuperThreadId('thread-2')
     expect(write).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(299)
     expect(write).not.toHaveBeenCalled()
@@ -350,7 +351,6 @@ describe('device UiStore', () => {
     expect(write.mock.calls.filter(([key]) => key === persistence.key)).toHaveLength(1)
     expect(JSON.parse(storage.getItem(persistence.key)!)).toMatchObject({
       selectedWorktree: '/repo',
-      superThreadId: 'thread-2',
     })
     await vi.advanceTimersByTimeAsync(301)
     expect(write.mock.calls.filter(([key]) => key === persistence.key)).toHaveLength(1)
@@ -435,8 +435,6 @@ describe('device UiStore', () => {
       device: { storage: firstBridge.storage, keyPrefix: prefix, flush: firstBridge.flushDurable },
     })
     first.persistence.start()
-    first.ui.setSuperThreadId('thread-after-send')
-    first.ui.clearAttachedSession()
     first.hide()
     await first.persistence.flush()
     first.persistence.stopSaving()
@@ -448,8 +446,6 @@ describe('device UiStore', () => {
         flush: secondBridge.flushDurable,
       },
     })
-    expect(second.ui.superThreadId).toBe('thread-after-send')
-    expect(second.ui.attachedSessionId).toBeNull()
     expect(second.ui.paneA).toBe(s1)
     expect(second.ui.paneB).toBe(s2)
     expect(second.ui.focusedPane).toBe('p2')

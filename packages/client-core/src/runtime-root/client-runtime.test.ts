@@ -505,8 +505,6 @@ describe('saved device screen and cold links', () => {
         openIssueId: null,
         focusedPane: ws.focusedPaneId,
         workspaces: { 'wt:/repo': ws },
-        superThreadId: 'thread-2',
-        attachedSessionId: 'session-1',
         dockVisibleSession: 'session-2',
         dockShells: { '/repo': 'session-2' },
         fileTabs: [
@@ -532,9 +530,7 @@ describe('saved device screen and cold links', () => {
       split: true,
       files: ['file:w::/repo:readme.md'],
       dockShells: { '/repo': 'session-2' },
-      attached: 'session-1',
       dock: 'session-2',
-      thread: 'thread-2',
     }
     function FirstPaint() {
       const ui = engine.ui
@@ -549,9 +545,7 @@ describe('saved device screen and cold links', () => {
         split: ui.split,
         files: [...ui.fileTabs.keys()],
         dockShells: ui.dockShells,
-        attached: ui.attachedSessionId,
         dock: ui.dockVisibleSession,
-        thread: ui.superThreadId,
       }
       frames.push(screen)
       return createElement('output', null, JSON.stringify(screen))
@@ -627,14 +621,6 @@ describe('replicated layout routing', () => {
     })
     expect(dock.engine.services.outbox.queue.pending()).toMatchObject([layout('dockTab', 'git')])
     dock.engine.stop()
-
-    const superPanel = withWriter()
-    superPanel.engine.ui.setSuperOpen(false)
-    await settle()
-    expect(superPanel.engine.services.outbox.queue.pending()).toMatchObject([
-      layout('superOpen', '0'),
-    ])
-    superPanel.engine.stop()
 
     const panelMode = withWriter()
     panelMode.engine.ui.setPanelMode(asSessionId('session-1'), 'native')

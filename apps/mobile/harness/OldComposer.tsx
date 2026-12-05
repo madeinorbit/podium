@@ -8,7 +8,6 @@
  * can stand on one page. The layout, the styles and the geometry are untouched.
  */
 import { BlurView } from 'expo-blur'
-import { ArrowUp, ClipboardPaste, Mic, MicOff, Paperclip, Square } from '../src/components/icons'
 import { type ReactNode, useEffect, useRef, useState } from 'react'
 import type {
   LayoutChangeEvent,
@@ -37,6 +36,7 @@ import {
 import { composerKeyAction, hasHardwareKeyboard } from '../src/components/composer-keys'
 import { useComposerMeasure } from '../src/components/composer-measure'
 import { Icon } from '../src/components/Icon'
+import { ArrowUp, ClipboardPaste, Mic, MicOff, Paperclip, Square } from '../src/components/icons'
 import { PressableScale } from '../src/components/PressableScale'
 import type {
   ComposerAttachmentsApi,
@@ -119,10 +119,7 @@ export function OldComposer({
    * paperclip on a surface with nowhere to put a file is worse than none.
    */
   attachments?: ComposerAttachmentsApi
-  /**
-   * Sits UNDER the well, still inside the dock — the Superagent model/effort
-   * rail. Outside the capsule so it is never an unreachable text target.
-   */
+
   below?: ReactNode
   /**
    * Chrome already sitting below the composer that has paid the bottom safe

@@ -49,7 +49,7 @@ function App() {
       {folded ? (
         <div style={{ width: 44, display: 'flex' }}>
           <aside
-            className="folded-superagent"
+            className="folded-flight-deck"
             aria-label="Folded Flight Deck"
             data-tip-anchor={FLIGHT_DECK_ANCHOR}
           />

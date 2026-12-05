@@ -118,7 +118,6 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
       'automationRuns',
       'sessionUserStates',
       'userLayouts',
-      'superagentThreads',
     ] as const
     const records = Object.fromEntries(kinds.map((kind) => [kind, read(kind)]))
     const sessions = dedupeSessions(

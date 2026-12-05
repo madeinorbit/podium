@@ -23,7 +23,6 @@ export interface ReferenceCommandAccess<TApi extends PodiumClientApi = PodiumCli
   archiveSession: Commands<TApi>['sessions']['archive']
   startIssueSession: Commands<TApi>['sessions']['startIssueSession']
   issueAction: Commands<TApi>['sessions']['issueAction']
-  startBtw: Commands<TApi>['sessions']['startBtw']
   dismissEffect: Commands<TApi>['sessions']['dismissEffect']
   renameSession: Commands<TApi>['sessions']['rename']
   markSessionRead: Commands<TApi>['sessions']['markRead']
@@ -92,7 +91,6 @@ export function referenceCommandAccess<TApi extends PodiumClientApi>(
     archiveSession: commands.sessions.archive,
     startIssueSession: commands.sessions.startIssueSession,
     issueAction: commands.sessions.issueAction,
-    startBtw: commands.sessions.startBtw,
     dismissEffect: commands.sessions.dismissEffect,
     renameSession: commands.sessions.rename,
     markSessionRead: commands.sessions.markRead,

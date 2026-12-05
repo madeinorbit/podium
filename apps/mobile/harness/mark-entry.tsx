@@ -23,7 +23,6 @@ const SITES: { where: string; was: number; now: number }[] = [
   { where: 'IssueNow session row', was: 10, now: 12 },
   { where: 'SessionCard status', was: 11, now: 12 },
   { where: 'spine band', was: 12, now: 13 },
-  { where: 'SuperagentScreen status', was: 11, now: 13 },
 ]
 
 function Row({ where, was, now }: { where: string; was: number; now: number }) {

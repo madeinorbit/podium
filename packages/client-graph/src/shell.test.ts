@@ -79,7 +79,8 @@ describe('shell pool', () => {
         expect(
           row.mock.calls.filter(
             ([kind, , absent]) =>
-              (kind === 'issue' || kind === 'session') && !['mark', 'peek'].includes(String(absent)),
+              (kind === 'issue' || kind === 'session') &&
+              !['mark', 'peek'].includes(String(absent)),
           ),
         ).toHaveLength(0)
       } finally {
@@ -137,7 +138,9 @@ describe('shell pool', () => {
       ]) {
         // The record and the live condition (POD-6644): each fault is planted
         // where that fact lives.
-        headerEntities(f.pool).apply(seedFixtureMachines(f.pool, [{ ...machine, ...patch } as never]) as never)
+        headerEntities(f.pool).apply(
+          seedFixtureMachines(f.pool, [{ ...machine, ...patch } as never]) as never,
+        )
         const report = settled(f)
         expect(report).toMatchObject({
           differences: 1,
@@ -151,19 +154,17 @@ describe('shell pool', () => {
       f.pool.dispose()
     }
   })
-  it('preserves prompt/palette/super-open changes without session derivation', () => {
+  it('preserves prompt and palette changes without session derivation', () => {
     const f = shellFixture()
     try {
       settled(f)
       f.change({
         autoContinuePromptSessionId: null,
         paletteOpen: false,
-        superOpen: false,
       })
       expect(shellViews(f.pool).window()).toMatchObject({
         autoContinuePromptSessionId: null,
         paletteOpen: false,
-        superOpen: false,
       })
       expect(settled(f).differences).toBe(0)
       expect(f.source.counts.laneCollections).toBe(1)

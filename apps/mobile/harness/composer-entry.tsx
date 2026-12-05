@@ -17,7 +17,6 @@ import { OldComposer } from './OldComposer'
 const CASES = [
   { label: 'session — resume', placeholder: 'Message the agent to resume it…' },
   { label: 'session — live', placeholder: 'Message the agent…' },
-  { label: 'superagent', placeholder: 'Delegate a task…' },
 ]
 
 /** A phone the app actually ships to: iPhone 13/14/15 logical width. */

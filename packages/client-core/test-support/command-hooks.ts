@@ -64,9 +64,6 @@ export function fixtureRoot<T extends object>(owner: T): T & ClientRuntime {
       get issueAction() {
         return read(access(), 'issueAction')
       },
-      get startBtw() {
-        return read(access(), 'startBtw')
-      },
       get dismissEffect() {
         return read(access(), 'dismissEffect')
       },

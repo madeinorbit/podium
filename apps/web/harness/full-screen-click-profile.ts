@@ -210,7 +210,7 @@ async function main() {
       })
     })
     await page.goto(
-      `${origin}/harness/full-screen-click-profile.browser.html?mobxCommands=1&mobxChatContext=1&mobxNotices=1&mobxPreferences=1&mobxSettings=1&mobxWorkflows=1&mobxSuperagent=1&mobxAutomations=1&mobxSpecs=1&scale=4&surface=full&panelMode=chat`,
+      `${origin}/harness/full-screen-click-profile.browser.html?mobxCommands=1&mobxChatContext=1&mobxNotices=1&mobxPreferences=1&mobxSettings=1&mobxWorkflows=1&mobxAutomations=1&mobxSpecs=1&scale=4&surface=full&panelMode=chat`,
     )
     await page.waitForFunction(
       () => window.__acceptance?.ready() && document.querySelector('[data-issue-row]'),

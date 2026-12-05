@@ -542,14 +542,6 @@ async function runActions(f) {
       }
       await input.fill('')
     })
-    await attempt('superagent-composer-typing',async()=>{
-      const trigger=page.getByTestId('right-rail').getByRole('button',{name:'Superagent',exact:true})
-      if(await trigger.getAttribute('aria-pressed')!=='true')await trigger.click()
-      const input=page.getByPlaceholder('Ask across all tasks…')
-      await input.focus();await input.fill('')
-      for(let i=0;i<samples+diagnosticSamples;i++)await capture(f,'superagent-composer-typing',()=>page.keyboard.insertText('x'),`()=>[...document.querySelectorAll('textarea')].some(x=>x.placeholder==='Ask across all tasks…' && x.value===${JSON.stringify('x'.repeat(i+1))})`)
-      await input.fill('');await trigger.click()
-    })
     await attempt('flight-deck-fold',async()=>{
       const collapse=page.getByRole('button',{name:'Collapse Flight Deck',exact:true}), expand=page.getByRole('button',{name:'Expand Flight Deck',exact:true})
       if(await expand.isVisible().catch(()=>false))await expand.click()
@@ -1098,12 +1090,7 @@ try {
         await page.getByRole('combobox').fill(title)
         await page.keyboard.press('Escape');await page.keyboard.press('Escape')
         await page.getByTestId('topbar-nav-workspace').click()
-        const trigger=page.getByTestId('right-rail').getByRole('button',{name:'Superagent',exact:true})
-        if(await trigger.getAttribute('aria-pressed')!=='true')await trigger.click()
-        const input=page.getByPlaceholder('Ask across all tasks…')
-        await input.fill('five minute comparison draft');await input.fill('')
-        await trigger.click()
-        return 'palette search and composer draft'
+        return 'palette search'
       }
       const work=page.getByRole('tab',{name:'Work',exact:true})
       if(i%2===0) {

@@ -9,8 +9,6 @@ const paths = [
   'apps/web/src/features/chat/MessageNotices.tsx',
   'apps/web/src/features/chat/PendingInteractionBar.tsx',
   'apps/web/src/features/machines/OutboxRecovery.tsx',
-  'apps/web/src/features/superagent/use-superagent-inputs.ts',
-  'apps/web/src/features/superagent/useIssueEvents.ts',
   'apps/web/src/features/workflows/readers.ts',
   'apps/web/src/lib/use-persisted-ui-state.ts',
   'apps/web/src/app/automation-readers.ts',
@@ -22,7 +20,6 @@ const paths = [
 const switches = [
   'features/chat/chat-context-data-layer.ts',
   'features/chat/notice-data-layer.ts',
-  'features/superagent/data-layer.ts',
   'features/workflows/data-layer.ts',
   'features/settings/data-layer.ts',
   'lib/preferences-data-layer.ts',

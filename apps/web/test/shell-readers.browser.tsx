@@ -19,16 +19,16 @@ import { AutoContinueDialog } from '../src/app/AutoContinueDialog'
 import { BrowserOpenOverlay } from '../src/app/BrowserOpenOverlay'
 import { CommandPaletteBoundary } from '../src/app/CommandPaletteBoundary'
 import { isComplexFlightDeckMission } from '../src/app/flight-deck-display'
-import { MachinesPanel } from '../src/features/settings/MachinesPanel'
-import { AdminViewerContext } from '../src/features/settings/admin-viewer'
-import { SettingsOpening } from '../src/features/settings/SettingsOpening'
-import { SettingsFrame } from '../src/features/settings/settings-frame'
 import { RightDock } from '../src/app/RightDock'
 import { RightRail } from '../src/app/RightRail'
 import { useShellChrome, useShellClose, useShellDock } from '../src/app/shell-data'
 import { attachWorklistPool, useWorklistPool } from '../src/app/store-worklist-pool'
 import { DesktopCloseTab } from '../src/app/use-desktop-close-tab'
 import { PodiumLinkHost } from '../src/components/PodiumLinkHost'
+import { AdminViewerContext } from '../src/features/settings/admin-viewer'
+import { MachinesPanel } from '../src/features/settings/MachinesPanel'
+import { SettingsOpening } from '../src/features/settings/SettingsOpening'
+import { SettingsFrame } from '../src/features/settings/settings-frame'
 import { ConfirmProvider } from '../src/lib/hooks/use-confirm'
 import { activatePodiumHref } from '../src/lib/podium-link'
 import { createHeaderFixture } from './header-fixture'
@@ -188,9 +188,7 @@ const ChromeControls = observer(function ChromeControls() {
       <p>
         {chrome.repoCount} repositories · {chrome.worktreeCount} worktrees
       </p>
-      <p>
-        Palette {String(chrome.paletteOpen)} · Superagent {String(chrome.superOpen)}
-      </p>
+      <p>Palette {String(chrome.paletteOpen)}</p>
     </>
   )
 })

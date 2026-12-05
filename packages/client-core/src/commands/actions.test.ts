@@ -7,8 +7,8 @@ describe('engine action ownership boundary', () => {
     await h.actions.setPinned('panel', sessionId, true)
     await h.actions.setTabOrder('/worktree', [sessionId])
     await h.actions.renameSession(sessionId, 'new name')
-    h.ui.setSuperOpen(true)
-    h.layout.clear('superOpen')
+    h.ui.setDockTab('git')
+    h.layout.clear('dockTab')
 
     // Per-field, deliberately: `not.toEqual(expect.arrayContaining([...]))`
     // only fails when EVERY listed field is present at once, so the realistic

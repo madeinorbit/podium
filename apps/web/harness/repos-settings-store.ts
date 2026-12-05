@@ -35,7 +35,7 @@ const ORIGIN = 'git@github.com:podium-hq/podium.git'
 /** Task worktrees the way `podium issue start` names them, beside the root. */
 const TASKS = [
   ['6002-pairing', 'pod-6002-mobile-pairing'],
-  ['6007', 'fix/6007-superagent-account'],
+  ['6007', 'fix/6007-account-picker'],
   ['6114', 'pod-6114-quota-ledger'],
   ['6140', 'pod-6140-server-data'],
   ['6155', 'pod-6155-api-removal'],

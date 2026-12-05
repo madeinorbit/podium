@@ -17,7 +17,6 @@ if socket.gethostname() != 'flatblock' or not re.fullmatch(r'podium-test-\d+', r
 
 chat = 'apps/web/src/features/chat/'
 app = 'apps/web/src/app/'
-superagent = 'apps/web/src/features/superagent/'
 notice_test = chat + 'MessageNotices.pool.test.tsx'
 automation_test = app + 'automation-readers.test.tsx'
 launch_test = app + 'command-launch-data.pool.test.tsx'
@@ -26,8 +25,6 @@ cases = [
     ('notices', chat + 'MessageNotices.tsx', r'const notices = usePoolMessageNotices\(\)', 'const notices = []', notice_test, 'preserves saved notice'),
     ('interactions', chat + 'PendingInteractionBar.tsx', r'const cards = usePoolInteractionCards\(sessionId\)', 'const cards = []', notice_test, 'preserves saved notice'),
     ('recovery', 'apps/web/src/features/machines/OutboxRecovery.tsx', r'const deadLetters = usePoolRecovery\(\)', 'const deadLetters = []', notice_test, 'preserves saved notice'),
-    ('superagent-thread', superagent + 'use-superagent-inputs.ts', r'superagentThread\(pool, id\)', "superagentThread(pool, 'planted-absent-thread')", superagent + 'SuperagentView.pool.test.tsx', 'preserves saved thread'),
-    ('event-feed', superagent + 'useIssueEvents.ts', r'useWorklistPoolProjection\(\s*superagentFeed\s*,', 'useWorklistPoolProjection(() => ({ events: [], loading: false }),', superagent + 'useIssueEvents.test.tsx', 'orders by the durable event id'),
     ('workflow-machines', 'apps/web/src/features/workflows/readers.ts', r'useWorklistPoolProjection\(\s*workflowMachines\s*,', 'useWorklistPoolProjection(() => EMPTY_MACHINES,', 'apps/web/src/features/workflows/readers.test.tsx', 'renders the actual screens'),
     ('preferences', 'apps/web/src/lib/use-persisted-ui-state.ts', r'\?\s*row\.value\s*:\s*null', '? null : null', 'apps/web/src/lib/use-persisted-ui-state.test.tsx', 'adopts a replicated value'),
     ('automations', app + 'automation-readers.ts', r'useWorklistPoolProjection\(\s*poolList\s*,', 'useWorklistPoolProjection(() => ({ ...EMPTY_LIST, pending: 0 }),', automation_test, 'list, launch and run readers'),

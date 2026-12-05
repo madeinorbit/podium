@@ -265,12 +265,12 @@ const COVERED: { kind: keyof OutboxKinds & string; input: object; path: string }
   // One layout key: a record edit or remove of my layout row (POD-6404).
   {
     kind: 'recordEdit',
-    input: { kind: 'userLayout', id: layoutRowId(READER, 'superOpen'), patch: { value: '0' } },
+    input: { kind: 'userLayout', id: layoutRowId(READER, 'dockTab'), patch: { value: 'git' } },
     path: 'layout.set',
   },
   {
     kind: 'recordRemove',
-    input: { kind: 'userLayout', id: layoutRowId(READER, 'superOpen') },
+    input: { kind: 'userLayout', id: layoutRowId(READER, 'dockTab') },
     path: 'layout.clear',
   },
   { kind: 'recordEdit', input: mySession('s1', { readAt: AT }), path: 'sessions.markRead' },

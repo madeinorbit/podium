@@ -38,7 +38,6 @@ const switches = [
   'mobxSettings',
   'mobxWorkflows',
   'mobxBoard',
-  'mobxSuperagent',
   'mobxAutomations',
   'mobxSpecs',
 ]

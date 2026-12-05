@@ -79,7 +79,7 @@ describe('PWA shell height + safe-area inset', () => {
   it('safe-area-inset-bottom is NOT applied to the shell root (composer owns it once)', () => {
     const css = readWeb('src/styles.css')
     // The global safe-area padding belongs in the bottommost UI component
-    // (ChatView composer / SuperagentView composer), not on the shell wrapper.
+
     // If the shell added it too the inset would be double-counted.
     const desktopBlock = css.match(/\.desktop-shell\s*\{[^}]*\}/)?.[0] ?? ''
     expect(desktopBlock).not.toContain('safe-area-inset-bottom')

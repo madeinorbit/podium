@@ -48,7 +48,7 @@ export function useShellActions() {
       setPreferences: commands.preferences.setPreferences,
       setSelectedIssueId: ui.setSelectedIssueId,
       setView: ui.setView,
-      setSuperOpen: ui.setSuperOpen,
+
       setPaletteOpen: owner.palette.setOpen,
       setOpenIssueId: ui.setOpenIssueId,
       openArtifact: ui.openArtifact,

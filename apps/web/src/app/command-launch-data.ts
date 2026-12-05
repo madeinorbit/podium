@@ -55,7 +55,7 @@ export function useCommandLaunchActions() {
       clearSnooze: commands.sessions.clearSnooze,
       hibernateSession: commands.sessions.hibernate,
       resurrectSession: commands.sessions.resume,
-      startBtw: commands.sessions.startBtw,
+
       spawnDraftAgent: commands.sessions.spawnDraftAgent,
       spawnIssueAgent: commands.sessions.spawnIssueAgent,
       launchSession: commands.sessions.launch,

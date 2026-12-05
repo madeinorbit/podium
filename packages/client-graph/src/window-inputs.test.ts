@@ -95,7 +95,6 @@ describe('declared window input readers', () => {
       paneA: asSessionId('other-pane'),
       selectedIssueId: f.issues[0]!.id,
       selectedWorktree: '/other',
-      superOpen: false,
       paletteOpen: false,
       autoContinuePromptSessionId: null,
       fileTabs: [],

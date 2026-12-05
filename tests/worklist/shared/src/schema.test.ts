@@ -11,9 +11,6 @@
  * fire is not evidence (round-two pitfall: enforcement that only warns).
  */
 
-import { dedupeSessionsByResume } from '@podium/model'
-import { describe, expect, it } from 'vitest'
-import { buildCorpus } from '../../harness/src/fixture/index'
 import {
   allRelations,
   collapseLosers,
@@ -27,6 +24,9 @@ import {
   SCHEMA,
   validateStructure,
 } from '@podium/client-graph/shared/schema'
+import { dedupeSessionsByResume } from '@podium/model'
+import { describe, expect, it } from 'vitest'
+import { buildCorpus } from '../../harness/src/fixture/index'
 import { fieldsOf, validateSources } from './schema-sources'
 
 /** A deep-enough copy to mutate one corner for a negative control. */
@@ -51,7 +51,43 @@ function relationsOf(entity: EntityName): Record<string, RelationSpec> {
 
 describe('the declared schema', () => {
   it('declares the synced record models, with the issue projection remaining a component', () => {
-    expect(Object.keys(SCHEMA).sort()).toEqual(['agentProfile', 'automation', 'automationRun', 'concertmasterEntry', 'credential', 'device', 'effect', 'inboxNotice', 'instancePreferences', 'issue', 'issueBrief', 'issueDescription', 'issuePanelArtifact', 'issuePanelDeferred', 'issuePanelState', 'issuePanelTodo', 'machine', 'member', 'memoryFact', 'messageRecord', 'pendingInteraction', 'pin', 'repo', 'repository', 'session', 'subscription', 'superagentThread', 'tabOrder', 'userLayout', 'userPreferences', 'userReadPosition', 'workflow', 'workflowBinding', 'workflowRevision', 'workflowRun', 'worktree'])
+    expect(Object.keys(SCHEMA).sort()).toEqual([
+      'agentProfile',
+      'automation',
+      'automationRun',
+      'concertmasterEntry',
+      'credential',
+      'device',
+      'effect',
+      'inboxNotice',
+      'instancePreferences',
+      'issue',
+      'issueBrief',
+      'issueDescription',
+      'issuePanelArtifact',
+      'issuePanelDeferred',
+      'issuePanelState',
+      'issuePanelTodo',
+      'machine',
+      'member',
+      'memoryFact',
+      'messageRecord',
+      'pendingInteraction',
+      'pin',
+      'repo',
+      'repository',
+      'session',
+      'subscription',
+      'tabOrder',
+      'userLayout',
+      'userPreferences',
+      'userReadPosition',
+      'workflow',
+      'workflowBinding',
+      'workflowRevision',
+      'workflowRun',
+      'worktree',
+    ])
     // The projection is composed into `issue` by id, not a separate entity.
     expect(Object.keys(SCHEMA.issue.components).sort()).toEqual(['issueProjection'])
     expect(SCHEMA.issue.components.issueProjection?.joinKey).toBe('id')
@@ -189,13 +225,16 @@ describe('validateStructure', () => {
     expect(validateStructure(SCHEMA).join('\n')).not.toMatch(/declares the same edge/)
     const schema = clone()
     ;(schema.session.relations as Record<string, RelationSpec>).anyIssue = {
-      ...relationsOf('session').missionIssue!, inverse: 'anySessions',
+      ...relationsOf('session').missionIssue!,
+      inverse: 'anySessions',
     } as RelationSpec
     ;(schema.issue.relations as Record<string, RelationSpec>).anySessions = {
-      ...relationsOf('issue').missionSessions!, inverse: 'anyIssue',
+      ...relationsOf('issue').missionSessions!,
+      inverse: 'anyIssue',
     } as RelationSpec
-    expect(validateStructure(schema).join('\n')).toMatch(/declares the same edge as session\.missionIssue/)
-
+    expect(validateStructure(schema).join('\n')).toMatch(
+      /declares the same edge as session\.missionIssue/,
+    )
   })
 
   it('fires when a relation name collides with a declared field name', () => {
@@ -307,14 +346,22 @@ describe('validateStructure', () => {
       /worktree\.sessions\.subsets\.size: the name is reserved/,
     )
   })
-
 })
 
-it.each(['many', 'allTypes'] as const)('rejects edge matching or cardinality disagreement: %s', policy => {
-  const schema = clone(), original = schema.issue.relations.pageDependencies
+it.each([
+  'many',
+  'allTypes',
+] as const)('rejects edge matching or cardinality disagreement: %s', (policy) => {
+  const schema = clone(),
+    original = schema.issue.relations.pageDependencies
   if (original?.kind !== 'edge') throw new Error('Missing edge collection declaration')
-  ;(schema.issue.relations as Record<string, RelationSpec>).pageDependencies = { ...original, [policy]: undefined }
-  expect(validateStructure(schema).join('\n')).toMatch(/edge matching\/cardinality disagrees with its inverse/)
+  ;(schema.issue.relations as Record<string, RelationSpec>).pageDependencies = {
+    ...original,
+    [policy]: undefined,
+  }
+  expect(validateStructure(schema).join('\n')).toMatch(
+    /edge matching\/cardinality disagrees with its inverse/,
+  )
 })
 
 describe('validateSources', () => {
@@ -336,7 +383,10 @@ describe('validateSources', () => {
   it('fires when a relation name shadows a durable property of the row (the `intentOrigin` trap)', () => {
     const schema = clone()
     const relations = schema.issue.relations as Record<string, RelationSpec>
-    relations.intentOrigin = { ...relationsOf('issue').children!, inverse: 'parent' } as RelationSpec
+    relations.intentOrigin = {
+      ...relationsOf('issue').children!,
+      inverse: 'parent',
+    } as RelationSpec
     // The page now declares the durable field too; its name is still taken.
     expect(fieldsOf('IssueProjection')).toContain('intentOrigin')
     expect(Object.keys(SCHEMA.issue.fields)).toContain('intentOrigin')

@@ -26,12 +26,12 @@ function fixture(seed: Readonly<Record<string, unknown>> = {}) {
 
 it('notifies the canonical key and its declared aliases when the pool record arrives', () => {
   const f = fixture()
-  expect(f.keys.get('podium.superOpen.v2')).toBeNull()
+  expect(f.keys.get('podium.dockTab.v2')).toBeNull()
   const changes: string[][] = []
   disposers.push(f.keys.subscribe((keys) => changes.push([...keys].sort())))
-  f.seed({ superOpen: true })
-  expect(changes).toEqual([['podium.superOpen', 'podium.superOpen.v2', 'superOpen']])
-  expect(f.keys.get('podium.superOpen.v2')).toBe('true')
+  f.seed({ dockTab: 'git' })
+  expect(changes).toEqual([['dockTab', 'podium.dockTab', 'podium.dockTab.v2']])
+  expect(f.keys.get('podium.dockTab.v2')).toBe('git')
 })
 
 it('publishes exact device preference keys from their one UiStore map', () => {
