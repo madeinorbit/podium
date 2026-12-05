@@ -197,7 +197,8 @@ describe('kernel replica cross-tab feed share', () => {
           entity: 'issueProjection',
           entityId: 'issue-1',
           op: 'upsert',
-          value: { id: 'issue-1', title: 'from the first tab' },
+          // A row the socket's parser accepts: it quarantines a malformed one.
+          value: issueRow('issue-1', 'from the first tab'),
         },
       ],
     })
@@ -223,14 +224,7 @@ describe('kernel replica cross-tab feed share', () => {
         entity: 'issueProjection',
         entityId: 'revoked-issue',
         op: 'upsert' as const,
-        value: IssueProjection.parse({
-          ...makeIssue({ id: 'revoked-issue', title: 'visible before rescope' }),
-          repoId: 'repo-a',
-          createdBy: { actor: actorUser(asUserId('alice')), onBehalfOf: asUserId('alice') },
-          owner: 'alice',
-          visibility: 'personal',
-          description: { value: '' },
-        }),
+        value: issueRow('revoked-issue', 'visible before rescope'),
       },
     ]
     let snapshots = 0
@@ -276,6 +270,17 @@ describe('kernel replica cross-tab feed share', () => {
     })
   })
 })
+
+function issueRow(id: string, title: string) {
+  return IssueProjection.parse({
+    ...makeIssue({ id, title }),
+    repoId: 'repo-a',
+    createdBy: { actor: actorUser(asUserId('alice')), onBehalfOf: asUserId('alice') },
+    owner: 'alice',
+    visibility: 'personal',
+    description: { value: '' },
+  })
+}
 
 function syncResponse(
   seq: number,

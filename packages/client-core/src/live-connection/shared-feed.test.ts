@@ -336,7 +336,13 @@ describe('one feed socket per browser profile', () => {
     const socket = leader.socket()
     socket?.recv(delta(1))
     socket?.recv(delta(2))
-    socket?.recv({ type: 'feedRescope', feedId: 'feed', epoch: 'epoch', seq: 3, cause: 'x' })
+    socket?.recv({
+      type: 'feedRescope',
+      feedId: 'feed',
+      epoch: 'epoch',
+      seq: 3,
+      cause: 'rights-changed',
+    })
     socket?.recv(delta(4))
     // The leader's own answers stay with the leader.
     socket?.recv({ type: 'feedResume', feedId: 'feed', epoch: 'epoch', seq: 4 })
