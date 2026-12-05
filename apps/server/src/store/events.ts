@@ -431,10 +431,12 @@ function stewardPollNeeded(db: StoreDrizzle, t: StoreTables): SQL<number> {
     dialectOf(db) === 'pg'
       ? sql`(CAST(${t.workspaceMeta.value} AS jsonb) -> 'steward' -> 'enabled') = 'false'::jsonb`
       : sql`json_type(${t.workspaceMeta.value}, '$.steward.enabled') = 'false'`
-  return sql<number>`CASE WHEN NOT EXISTS (
+  return sql<number>`CASE
+    WHEN ${jobDeadlineNeeded(db, t, 'housekeeping.steward-poll', '')} = 0 THEN 0
+    WHEN EXISTS (
     SELECT 1 FROM ${t.workspaceMeta}
     WHERE ${inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, 'settings'), disabled)}
-  ) THEN ${jobDeadlineNeeded(db, t, 'housekeeping.steward-poll', '')} ELSE 0 END`.mapWith(Number)
+  ) THEN 0 ELSE 1 END`.mapWith(Number)
 }
 
 const insertEvent = prepared((db, t) =>
