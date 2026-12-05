@@ -169,6 +169,21 @@ export class RecordsView {
     for (const listener of this.listeners) listener()
   }
 
+  /**
+   * One pushed `feedDelta`. Applied only when its range starts at or below this
+   * view's cursor; one that starts above it would certify rows this view never
+   * received (the catch-up read still in flight when the socket's first frame
+   * arrives, or a lost frame). That frame is not applied, and `false` tells the
+   * caller to read the gap by cursor: the real Replica's rule (D13, a delta is
+   * accepted iff it starts at the cursor, otherwise heal). A view that moved its
+   * cursor past the gap would skip those rows when the read brought them.
+   */
+  applyPushed(frame: { fromSeq?: number; seq?: number; changes: readonly FeedRow[] }): boolean {
+    if (frame.fromSeq !== undefined && frame.fromSeq > this.cursor) return false
+    this.apply(frame.changes, frame.seq ?? this.cursor)
+    return true
+  }
+
   /** Every record, keyed as the feed keys it — for a lane's own assertions. */
   all(): readonly MessageRecordWire[] {
     return this.snapshot.messageRecords
@@ -216,6 +231,9 @@ export class Device {
   /** Frames this device's socket received, by type — the first thing to read
    *  when a screen looks wrong. */
   readonly socketFrames = new Map<string, number>()
+  /** The feed read by cursor in flight, and whether another must follow it. */
+  private catchingUp: Promise<void> | undefined
+  private catchUpAgain = false
   /** Sends this life started and has not yet seen settle. */
   private readonly inFlight = new Set<Promise<unknown>>()
 
@@ -373,8 +391,29 @@ export class Device {
   }
 
   /** The HTTP feed read a reconnecting client heals through:
-   *  everything after this device's cursor, then the pushed frames carry on. */
-  private async catchUp(): Promise<void> {
+   *  everything after this device's cursor, then the pushed frames carry on.
+   *  One read at a time; one asked for meanwhile runs after it, so it starts
+   *  after the request (a pushed frame's gap is read past that frame). */
+  private catchUp(): Promise<void> {
+    if (this.catchingUp) {
+      this.catchUpAgain = true
+      return this.catchingUp
+    }
+    const run = (async () => {
+      try {
+        do {
+          this.catchUpAgain = false
+          await this.readAfterCursor()
+        } while (this.catchUpAgain && !this.closed)
+      } finally {
+        this.catchingUp = undefined
+      }
+    })()
+    this.catchingUp = run
+    return run
+  }
+
+  private async readAfterCursor(): Promise<void> {
     if (this.closed || !this.online || !this.feedIdentity) return
     try {
       const result = await this.deltaSource.changesRange({
@@ -421,6 +460,7 @@ export class Device {
     ws.on('message', (data) => {
       let frame: {
         type?: string
+        fromSeq?: number
         seq?: number
         feedId?: string
         epoch?: string
@@ -439,7 +479,7 @@ export class Device {
         return
       }
       if (frame.type === 'feedDelta' && Array.isArray(frame.changes)) {
-        this.records.apply(frame.changes, frame.seq ?? this.records.cursor)
+        if (!this.records.applyPushed({ ...frame, changes: frame.changes })) void this.catchUp()
       }
     })
     const lost = (): void => {
