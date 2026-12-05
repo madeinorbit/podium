@@ -218,7 +218,9 @@ describe('kernel replica cross-tab feed share', () => {
   it('never applies a relayed frame above the follower cursor while it heals', async () => {
     const factory = new IDBFactory()
     const databaseName = `kernel-cross-tab-heal-${Date.now()}`
-    // Each heal waits for the test to answer it, so relayed frames land mid-heal.
+    // Once armed, each heal waits for the test to answer it, so relayed frames
+    // land mid-heal. Before that a catch-up read answers at once with nothing.
+    let armed = false
     const heals: string[] = []
     const gates = new Map<number, () => void>()
     const opened = (from: number) =>
@@ -239,6 +241,7 @@ describe('kernel replica cross-tab feed share', () => {
         const request = new URL(url, 'http://localhost')
         if (request.pathname !== '/sync/delta') return syncResponse(0, [])
         const from = Number(request.searchParams.get('from'))
+        if (!armed) return deltaResponse(from, from, [])
         heals.push(`from ${from}`)
         await waiting.get(from)
         const [to, ids] = answers[from] ?? [from, []]
@@ -257,6 +260,7 @@ describe('kernel replica cross-tab feed share', () => {
       expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
     })
 
+    armed = true
     // Both tabs stand at 0. A frame from 2 is a gap: each heals from 0, and the
     // frames after it arrive while that heal is open.
     socket.recv(liveDelta(3, 'live-c'))

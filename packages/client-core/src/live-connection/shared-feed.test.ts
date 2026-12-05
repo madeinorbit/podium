@@ -511,10 +511,10 @@ describe('one feed socket per browser profile', () => {
 
     // The leader's page stops running (frozen) but keeps its lock.
     ;(leader.link as unknown as { post: () => void }).post = () => {}
-    await vi.advanceTimersByTimeAsync(LEADER_SILENT_MS + LEADER_BEACON_MS)
-    // It was asked, and has a moment to answer.
+    await vi.advanceTimersByTimeAsync(LEADER_SILENT_MS)
+    // It has been asked, and has a moment to answer.
     expect(visible.link.connected).toBe(true)
-    await vi.advanceTimersByTimeAsync(LEADER_ASK_MS + 10)
+    await vi.advanceTimersByTimeAsync(LEADER_BEACON_MS + LEADER_ASK_MS)
 
     expect(hidden.link.connected).toBe(false)
     expect(hidden.link.role).toBe('follower')
@@ -563,17 +563,20 @@ describe('one feed socket per browser profile', () => {
     alice.socket()?.up()
     await settle()
 
-    // The tab switches workspace: its runtime disposes the old link, then builds the next.
+    // The tab switches workspace: its runtime disposes the old link, then builds
+    // the next. By then the old one relays nothing: socket and channel closed, its
+    // lock handed back (the browser completes the release a microtask later).
     alice.link.dispose()
+    expect(alice.link.role).toBe('idle')
+    expect(alice.socket()?.closed).toBe(true)
+    expect(alice.channels.every((channel) => channel.closed)).toBe(true)
     const bob = b.tab({ key: 'db:bob' })
     bob.link.connect()
     await settle()
 
     const log = b.locks.log
-    const released = log.indexOf(`release ${sharedFeedName('db:alice')} ${alice.id}`)
-    const requested = log.indexOf(`request ${sharedFeedName('db:bob')} ${bob.id}`)
-    expect(released).toBeGreaterThanOrEqual(0)
-    expect(released).toBeLessThan(requested)
+    expect(log).toContain(`release ${sharedFeedName('db:alice')} ${alice.id}`)
+    expect(log).toContain(`request ${sharedFeedName('db:bob')} ${bob.id}`)
     expect(aliceToo.link.role).toBe('leader')
     expect(bob.link.role).toBe('leader')
 
