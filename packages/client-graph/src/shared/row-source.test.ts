@@ -3,13 +3,14 @@ import { createRequire } from 'node:module'
 import { EMPTY_PENDING } from '../../../../tests/worklist/shared/src/row-source'
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
 import { addSink, resetLogging, type LogRecord } from '@podium/logger'
-import { autorun, computed, getDependencyTree, observe, Reaction } from 'mobx'
+import { autorun, computed, getDependencyTree, observe, onReactionError, Reaction } from 'mobx'
 import { enableDebugNames } from '../debug-name'
 import { asIssueId, asUserId, issueUserStateRowId } from '@podium/model'
 import { IssueSessionFactsIndex, type IssueSessionFacts } from './issue-session-facts'
 import type { PendingOverlay } from '@podium/client-core/command-reducers'
 import { afterEach, expect, it, vi } from 'vitest'
 import { createWorklistPool } from '../create'
+import { worklistGroups } from '../worklist/groups'
 import { fixedLocals } from './locals-source'
 import { createRowSource, type RowSourceOptions, type RowSourceReplica } from './row-source'
 import type { RowSourceEvent } from './source'
@@ -59,6 +60,44 @@ function fixture(options: RowSourceOptions = { pending: EMPTY_PENDING }) {
 afterEach(() => {
   vi.restoreAllMocks()
   resetLogging()
+})
+
+it('files a normalized issue without a repository through the live worklist reaction', () => {
+  const f = fixture()
+  // IssueProjection omits an unset repoId. issueInput also removes repoPath,
+  // which is derived from the repo companion rather than stored on the issue.
+  const issue = {
+    id: 'unscoped', seq: 1, title: 'Unscoped task', stage: 'in_progress',
+    audience: 'human', createdAt: '2026-10-01', updatedAt: '2026-10-01',
+  }
+  f.put('issueProjections', issue.id, issue)
+  const errors: unknown[] = []
+  const stopErrors = onReactionError(error => errors.push(error))
+  const handle = createWorklistPool(
+    f.source.source,
+    fixedLocals({ selectedIssueId: null, coarseNow: Date.parse('2026-10-08') }).source,
+  )
+  try {
+    // Checking only source.flush() would pass: MobX catches the filing error.
+    expect(errors).toEqual([])
+    expect(handle.pool.issueObject(issue.id).repoPath).toBe('')
+    expect(worklistGroups(handle.pool).layout.groups).toMatchObject([
+      { key: '', rowIds: [issue.id] },
+    ])
+
+    f.put('issueProjections', issue.id, { ...issue, title: 'Renamed task' })
+    f.address({ kind: 'issueProjections', id: issue.id })
+    f.source.flush()
+    expect(errors).toEqual([])
+    expect(handle.pool.issueObject(issue.id).repoPath).toBe('')
+    expect(worklistGroups(handle.pool).layout.groups).toMatchObject([
+      { key: '', rowIds: [issue.id] },
+    ])
+  } finally {
+    handle.dispose()
+    f.source.dispose()
+    stopErrors()
+  }
 })
 
 it('leaves message and interaction kinds to their source without enumerating core records', () => {
