@@ -300,11 +300,11 @@ describe('session changes: pinned statement counts at 5 and 200 sessions [POD-62
           await h.store.close()
         },
       },
-      // The page read, the hand-on's eight (as on the base: POD-6920 capture, POD-7913 saved
-      // turn hop, and the two statements every podium_events insert costs today, a housekeeping
-      // deadline's settings read and its job upsert, the same on bee90500c1) and the read back
-      // of the page (POD-7917). The old flush's folder read and check moved to the trigger above.
-      10,
+      // The page read, the hand-on's six (as on the base: POD-6920 capture, POD-7913 saved turn
+      // hop; POD-7955 took the two statements a podium_events insert cost for its housekeeping
+      // deadline: 10 -> 8) and the read back of the page (POD-7917). The old flush's folder read
+      // and check moved to the trigger above.
+      8,
     )
   })
 

@@ -533,12 +533,14 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // parking/eligibility refreshes that feed owns: 129 -> 158, constant at both sizes.
     // POD-7955: skip three creation-only housekeeping reactions and their event policy read: 162 -> 158.
     // Exclude the healing timer's feed-head read and empty change-name pass: 158 -> 156.
-    await expectConstantStatements(trpc, 156)
+    // POD-7917: the saved session's mail check is the two-read check of which kinds of address
+    // have waiting mail, in place of the session read and the per-target VALUES check: 156 -> 155.
+    await expectConstantStatements(trpc, 155)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
     // POD-7758/POD-7759/POD-7845: include the first run's hand-over and real effect dispatch.
-    await expectArmed(trpc, 156, plantPerSession)
+    await expectArmed(trpc, 155, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -554,7 +556,8 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // POD-7845: dispatch/settlement through the real feed adds 29 statements and six
       // transaction steps for its refreshes: 177 -> 212, constant at both sizes.
       // The healing timer's two unrelated reads are excluded, as above: 212 -> 210.
-      await expectConstantRoundTrips(trpc, 210)
+      // POD-7917, as above: 210 -> 209.
+      await expectConstantRoundTrips(trpc, 209)
     },
     60_000,
   )
