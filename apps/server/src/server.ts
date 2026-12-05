@@ -1119,9 +1119,9 @@ export async function startServer(
   })
   openedIdentity = identity
   // A SEPARATE IDENTITY DATABASE'S CHANGES (POD-7947, section 11.3): its notices become jobs of
-  // lane `identity`, run where the seam is. The target is the background worker; a hosted root
-  // that composes the seam into its worker says so (`backgroundWorker.identity`). Until then this
-  // serving process runs the lane: a named, temporary exception (inline lane allowlist).
+  // lane `identity`, run in the background worker the hosted root hands the same seam
+  // (`backgroundWorker.identity`). A serving process given a seam that announces changes without
+  // that fails its boot here (POD-7954); a worker-only process runs the lane itself.
   let identityFollowing: IdentityFollowing | undefined
   const identityInWorker =
     typeof opts.backgroundWorker === 'object' && opts.backgroundWorker.identity === 'in-worker'

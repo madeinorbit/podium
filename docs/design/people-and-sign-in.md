@@ -1227,7 +1227,7 @@ When Postgres cannot be reached, catch-up fails and is retried with the job's ba
 
 Cost while idle: no statement on Postgres, and on the workspace database at most one due-row scan and one next-due read an hour per process (a backstop for a lost wake-up). The listen is one idle connection to Postgres per process that holds a seam. The old timer cost each workspace two reads every 10 seconds, one of them on Postgres.
 
-Where it runs: the target is the background worker, given the seam (`startBackgroundWorker({ identity })`, the server started with `backgroundWorker: { command, identity: 'in-worker' }`). A hosted root that hands the seam to its server only runs it in that serving process, a named temporary exception (`modules/jobs/inline-lane-allowlist.ts`). One-time codes belong to no workspace: only the process whose `changeNotices.installScope` is set sweeps them, and a deployment sets it on at most one.
+Where it runs: the target is the background worker, given the seam (`startBackgroundWorker({ identity })`, the server started with `backgroundWorker: { command, identity: 'in-worker' }`). A serving process never runs it: a hosted root that hands a seam announcing changes to its server without `identity: 'in-worker'` fails the server's boot (POD-7954 ended the temporary exception in `modules/jobs/inline-lane-allowlist.ts`). One-time codes belong to no workspace: only the process whose `changeNotices.installScope` is set sweeps them, and a deployment sets it on at most one.
 
 ### 11.4 What each layer guarantees
 

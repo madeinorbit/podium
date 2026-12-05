@@ -25,9 +25,11 @@
  * seam is, on a runner bound to this workspace that sleeps until its next due row. Idle, it
  * reads neither database; the listen is one idle connection to the identity database.
  *
- * WHERE. The target is the background worker (`startBackgroundWorker({ identity })`). A hosted
- * root that hands the seam to its server only runs this in the serving process instead: a named,
- * temporary exception (`modules/jobs/inline-lane-allowlist.ts`).
+ * WHERE. In the background worker (`startBackgroundWorker({ identity })`), never in a serving
+ * process: a hosted root that hands a seam announcing changes to its server only, without
+ * `backgroundWorker: { command, identity: 'in-worker' }`, fails the server's boot. The inline lane
+ * allowlist (`modules/jobs/inline-lane-allowlist.ts`) held that as a temporary exception until
+ * POD-7954.
  */
 import type { IdentityChange, WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
@@ -141,8 +143,8 @@ export interface IdentityFollowingOptions {
   /** The store the seam's member rows were bound on: its workspace's job rows are the lane's. */
   readonly store: SessionStore
   /**
-   * `worker`: a background worker process (the target). `inline`: the serving process that
-   * holds the seam, a temporary exception that needs its line in the inline lane allowlist.
+   * `worker`: a background worker process. `inline`: the serving process that holds the seam,
+   * refused unless the inline lane allowlist names lane `identity` (it does not, since POD-7954).
    */
   readonly placement: 'worker' | 'inline'
   readonly kinds?: JobKinds
@@ -166,7 +168,9 @@ export async function startIdentityFollowing(
     const exception = INLINE_LANE_ALLOWLIST.get('identity')
     if (!exception) {
       throw new Error(
-        'lane identity runs in a serving process only by its inline lane allowlist line',
+        'lane identity runs in a background worker, not in a serving process: start the server ' +
+          "with backgroundWorker: { command, identity: 'in-worker' } and hand the same identity " +
+          "seam to the command's worker (startBackgroundWorker({ identity }))",
       )
     }
     log.info('lane identity runs in this serving process (temporary)', {
