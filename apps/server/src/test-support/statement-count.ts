@@ -329,6 +329,15 @@ export async function seedStewardPoll(store: SessionStore): Promise<void> {
 }
 
 /**
+ * 3074f7fd7a schedules expiry with a saved notice. Steady-state notice pins
+ * start with that deadline covered; housekeeping.test.ts pins the first insert.
+ */
+export async function seedMessageExpiry(store: SessionStore): Promise<void> {
+  await scheduleHousekeeping(store.database, store.workspaceId, 'message-expiry')
+  await store.database.wakeUps.settled()
+}
+
+/**
  * Stop the registry's periodic background passes before counting.
  *
  * The Shipping passes, and finish its recovery pass [POD-6183]. A registry asks

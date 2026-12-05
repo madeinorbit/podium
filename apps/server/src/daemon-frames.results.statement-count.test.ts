@@ -31,6 +31,7 @@ import {
   quietBackgroundWork,
   type StatementPin,
   type StatementTally,
+  seedMessageExpiry,
   seedStewardPoll,
   settledCommand,
   settledOperation,
@@ -356,6 +357,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       expect((await f.reg.modules.approvals.get({ id })).status).toBe('executing')
       // The reply itself settles directly; its independent refreshes remain outside this pin.
       await quietBackgroundWork(f.reg)
+      await seedMessageExpiry(f.store)
       const messagesBefore = (await f.store.issues.listIssueMessages(f.issueId)).length
       return { ...f, approvalId: id, messagesBefore }
     },

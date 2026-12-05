@@ -357,6 +357,31 @@ it.each([
   expect(active?.attempt).toBe(0)
 })
 
+it('saves the first notice with one expiry job insert, then no insert while covered', async () => {
+  // 3074f7fd7a added the notice's expiry deadline to its insert transaction.
+  // Count that first wake separately from approvalExecResult's steady-state pin.
+  store = await openTestStore(':memory:')
+  const s = store
+  const add = (id: string) => seedMessage(s.messages, expiryMessage(id, null))
+  const first = await countStatements(s, () => add('first-notice'))
+  const covered = await countStatements(s, () => add('covered-notice'))
+  expect(first.statements).toBe(2)
+  expect(covered.statements).toBe(1)
+  for (const [tally, expected] of [
+    [first, 1],
+    [covered, 0],
+  ] as const) {
+    const jobs = [...tally.byQuery].reduce(
+      (n, [key, count]) => (/^insert into "jobs"/i.test(key) ? n + count : n),
+      0,
+    )
+    expect(jobs).toBe(expected)
+  }
+  expect(
+    await s.database.jobs.get(s.workspaceId, housekeepingJob('message-expiry').kind, ''),
+  ).toBeDefined()
+})
+
 it('only schedules a message when it introduces an uncovered earlier deadline', async () => {
   store = await openTestStore(':memory:')
   const s = store
