@@ -316,8 +316,7 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
         },
       },
       // Shared task rows need no grant query; incoming live-effect projection
-      // adds one read; the issues' events in the feed's window are two
-      // (the window's oldest id, then the issues' events above it; POD-6766).
+      // adds one read.
       // (The base ran 18, not its pinned 14: the four panel kinds' reads of
       // POD-6778 were never pinned.)
       // RE-PINNED 18 -> 28 FOR POD-6770: the subjects' current values are built
@@ -328,7 +327,8 @@ describe('feed scoping: pinned statement counts at 5 and 200 rows per kind', () 
       // RE-PINNED 28 -> 29 FOR POD-6921: the bodies are two kinds now
       // (`issueBrief`, `issueDescription`), each built by its own `build`, so
       // the issue rows are read once more. Still one read per kind, at any size.
-      29,
+      // Removing the unused event projection removes its two window reads: 29 -> 27.
+      27,
     )
   })
 

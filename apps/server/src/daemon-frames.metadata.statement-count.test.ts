@@ -258,10 +258,11 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // published row is likely equal to the one already installed (inferred, not
   // traced). One more `meta` read (+1) is measured and not yet attributed.
   it('inventoryReport that changes the machine', async () => {
-    // Current inventory publication is 33 fixed statements at both fleet sizes.
     // Exact tool/version checks above prevent a skipped write from satisfying it.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
-    await expectConstantStatements(report('1.0.0'), 32)
+    // Removing the retired harness-default initializer removes its preference
+    // reads/writes and second commit: 32 -> 16, at both fleet sizes.
+    await expectConstantStatements(report('1.0.0'), 16)
   })
 
   it('inventoryReport that repeats the last one', async () => {
@@ -276,14 +277,15 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
         },
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 18 -> 8.
-      8,
+      // The retired initializer's five reads are gone on a repeated report: 8 -> 3.
+      3,
     )
   })
 
   it('inventoryReport pin is armed', async () => {
     await expectArmed(
       report('1.0.0'),
-      33,
+      16,
       plantPerSession('setMachineInventory', (f) => f.store.machines),
     )
   })

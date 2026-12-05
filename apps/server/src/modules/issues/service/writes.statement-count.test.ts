@@ -139,7 +139,9 @@ describe('issue writes that read other issues: pinned statement counts at 5 and 
       // records it reached: 21 -> 23, constant in the number of issues.
       // An issue created with no brief or description reaches neither of
       // those records, so one build fewer: 23 -> 22.
-      22,
+      // The integration base actually runs 23. Removing the unused event
+      // projection removes three event reads and one capture drain: 23 -> 19.
+      19,
     )
   })
 

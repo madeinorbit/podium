@@ -414,7 +414,7 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
     true,
   )
 
-  // The snapshot's head, floor and kind generations, then for each of the 37 kinds its
+  // The snapshot's head, floor and kind generations, then for each kind its
   // builder reads (one or a few statements per page) and the sharing
   // rules' reads for that page. The count is per PAGE of 500 records, by
   // design: it is the same at 5 and 200 rows, and a kind with more than one
@@ -436,12 +436,14 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // POD-6881 adds the notice builder: 79 statements / 80 trips. The fixture
   // above carries a real recipient notice and the output check proves it arrives.
   // POD-7682: the session record no longer reads the runtime checkpoint's turn state in either of its two session reads: 79 -> 77.
+  // Removing the retired thread, cursor and event collections removes four
+  // reads: 77 -> 73. Complete, unique ordinary records are still checked above.
   it('a bootstrap for the owner', async () => {
-    await expectConstantStatements(bootstrap, 77)
+    await expectConstantStatements(bootstrap, 73)
   })
 
   it('a bootstrap pin is armed', async () => {
-    await expectArmed(bootstrap, 77, plantPerSessionRead)
+    await expectArmed(bootstrap, 73, plantPerSessionRead)
   })
 
   // ROUND TRIPS ON HOSTED POSTGRES [POD-6992, POD-6958 design 2.11]: the worker's read
@@ -449,9 +451,9 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
   // About 2.6 ms each on hosted Postgres; docs/measurements/pod-6958-hosted-round-trips.md.
   it('a bootstrap for the owner: round trips', async () => {
     // Two sets of five independent session-record reads share pipelines (POD-7030).
-    // The 77 statements and the snapshot's closing round trip are unchanged; the two
+    // The four retired-collection reads each cost a trip: 72 -> 68. The two
     // turn state reads POD-7682 removed shared pipelines with the other record reads.
-    await expectConstantRoundTrips(bootstrap, 72, (_w, go) => countWorkerTrips(go))
+    await expectConstantRoundTrips(bootstrap, 68, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(
