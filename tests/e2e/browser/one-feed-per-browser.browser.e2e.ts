@@ -196,7 +196,7 @@ test('web: five tabs share one /feed socket, and the next tab takes it over when
     await tab.screenshot({ path: resolve(artifacts, `tab-${i + 2}-after-handover.png`) })
   }
   // One dial for the first leader, at least one for the next (a reconnect may add one).
-  expect(sockets.dialled().feed).toBeGreaterThanOrEqual(2)
+  expect(sockets.dialled()['/feed']).toBeGreaterThanOrEqual(2)
   writeFileSync(
     resolve(artifacts, `handover-${label}.json`),
     `${JSON.stringify({ open: sockets.open(), dialled: sockets.dialled(), server: await serverNumbers(request) }, null, 2)}\n`,
