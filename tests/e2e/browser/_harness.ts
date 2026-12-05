@@ -144,8 +144,11 @@ export async function openWorkspace(page: Page): Promise<void> {
  * is mounted (POD-4733). No-op when already open.
  */
 export async function expandFlightDeckIfFolded(page: Page): Promise<void> {
-  const expand = page.getByRole('button', { name: 'Open flight deck' }).first()
-  if (await expand.isVisible().catch(() => false)) await expand.click({ timeout: 15_000 })
+  const shell = page.locator('[data-flight-deck-shell]')
+  await expect(shell).toBeVisible({ timeout: 15_000 })
+  if ((await shell.getAttribute('data-flight-deck-shell')) === 'folded')
+    await page.getByRole('button', { name: 'Open flight deck', exact: true }).click()
+  await expect(shell).toHaveAttribute('data-flight-deck-shell', 'open')
 }
 
 /** Create a session of the given kind and wait for its test API to attach. */
@@ -165,7 +168,8 @@ export async function newSession(
   // One path for every kind: the workspace `+` menu lists `New Shell` after the
   // agents (NewPanelMenu). The sidebar's `New Shell in <Repo>` chip and its
   // `Choose agent and repo` menu went with f22417ba3.
-  await page.locator('button[aria-label="New panel"]:visible').first().click({ timeout: 15_000 })
+  const trigger = page.locator('button[aria-label="New panel"]:visible').first()
+  await trigger.press('ArrowDown', { timeout: 15_000 })
   const item = page.getByRole('menuitem', { name: `New ${kind}` })
   await item.waitFor({ state: 'visible', timeout: 10_000 })
   // The real click a user performs. A dispatched click was used to dodge the item

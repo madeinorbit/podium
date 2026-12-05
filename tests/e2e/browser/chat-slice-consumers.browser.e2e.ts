@@ -137,7 +137,7 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   await openApp(page)
   await newSession(page, 'Claude')
   const activeId = await page
-    .locator('.flex.min-h-0 > div[data-session]:visible')
+    .locator('[data-panel-resident][data-session]:visible')
     .first()
     .getAttribute('data-session')
   expect(activeId).not.toBeNull()

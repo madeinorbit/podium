@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { openApp } from './_harness'
+import { expandFlightDeckIfFolded, openApp } from './_harness'
 
 test.skip(({ isMobile }) => isMobile, 'desktop shell interaction coverage')
 
@@ -7,6 +7,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
   page,
 }) => {
   await openApp(page)
+  await expandFlightDeckIfFolded(page)
 
   const header = page.getByTestId('desktop-topbar')
   await expect(header).toBeVisible()
@@ -104,6 +105,7 @@ test('all open workspace columns yield to a compact viewport before the right ra
   page,
 }) => {
   await openApp(page)
+  await expandFlightDeckIfFolded(page)
 
   // Exercise the most hostile saved layout: in a small laptop window, every
   // resizable column asks for its maximum width.

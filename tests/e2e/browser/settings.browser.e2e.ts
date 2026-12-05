@@ -33,7 +33,7 @@ async function records(): Promise<Change[]> {
         entity: change.entity,
         id: change.entityId,
         op: change.op,
-        value: change.value as Record<string, unknown> | undefined,
+        value: change.payload as Record<string, unknown> | undefined,
       })
     }
   }
@@ -76,7 +76,10 @@ async function edit(trpc: Trpc, command: string, id: string, values: Values): Pr
 
 /** Seed my personal settings (the `userPreferences` record). */
 async function setMyPreferences(trpc: Trpc, values: Values): Promise<void> {
-  await edit(trpc, 'records.userPreferences.edit', (await myPreferences()).id, values)
+  const response = await fetch(`${RELAY.replace(/^ws/, 'http')}/auth/status`)
+  const identity = (await response.json()) as { userId?: string }
+  if (!response.ok || !identity.userId) throw new Error('the harness caller is not signed in')
+  await edit(trpc, 'records.userPreferences.edit', identity.userId, values)
 }
 
 test.skip(

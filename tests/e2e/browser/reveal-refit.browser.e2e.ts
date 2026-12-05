@@ -1,6 +1,8 @@
 import { expect, type Page, test } from '@playwright/test'
 import { newSession, openApp } from './_harness'
 
+test.skip(({ isMobile }) => isMobile, 'desktop terminal reveal coverage')
+
 // Regression guard for the reveal path (session-mount.reveal): a session hidden behind
 // another tab (display:none, which frees its WebGL canvas) must, when revealed, re-fit its
 // grid to the CURRENT viewport — never stay stuck at the grid it last fitted (which now

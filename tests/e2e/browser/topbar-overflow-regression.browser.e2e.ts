@@ -95,6 +95,7 @@ test('desktop document never scrolls; shell and sidebar end at the viewport', as
         shell: rect(shell),
         row: rect(row),
         sidebar: rect(sidebar),
+        status: rect(document.querySelector('footer')),
         shellPosition: shellCs?.position,
         shellOverflow: shellCs?.overflow,
       }
@@ -112,10 +113,11 @@ test('desktop document never scrolls; shell and sidebar end at the viewport', as
     // the document's scrollable overflow (#63 blank-space-below-sidebar chain).
     expect(geom.shellPosition).toBe('relative')
     expect(geom.shellOverflow).toBe('hidden')
-    // Shell, column row, and sidebar all end exactly at the viewport bottom.
+    // The status strip owns the last row; workspace columns end at its top.
     expect(Math.round(geom.shell?.bottom ?? 0)).toBe(size.height)
-    expect(Math.round(geom.row?.bottom ?? 0)).toBe(size.height)
-    expect(Math.round(geom.sidebar?.bottom ?? 0)).toBe(size.height)
+    expect(Math.round(geom.status?.bottom ?? 0)).toBe(size.height)
+    expect(Math.round(geom.row?.bottom ?? 0)).toBe(Math.round(geom.status?.top ?? -1))
+    expect(Math.round(geom.sidebar?.bottom ?? 0)).toBe(Math.round(geom.row?.bottom ?? -1))
     expect(Math.round(geom.shell?.top ?? -1)).toBe(0)
   }
 

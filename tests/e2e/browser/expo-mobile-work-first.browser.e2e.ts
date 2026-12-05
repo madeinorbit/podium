@@ -12,18 +12,20 @@ const ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-500')
 
 test('Expo opens on Work and keeps decisions in their source context', async ({ page }) => {
   mkdirSync(ARTIFACTS, { recursive: true })
-  await page.goto('/mobile?demo=1')
+  await page.goto('/mobile')
 
   await expect(page).toHaveURL(/\/mobile\/work(?:\?|$)/, { timeout: 30_000 })
-  await expect(page.getByRole('button', { name: 'Work', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Tasks', exact: true })).toBeVisible()
+  // Load the seeded surface directly: the root redirect only chooses a route.
+  await page.goto('/mobile/work?demo=1')
+  await expect(page.getByRole('tab', { name: 'Work', exact: true })).toBeVisible()
+  await expect(page.getByRole('tab', { name: 'Tasks', exact: true })).toBeVisible()
   await expect(
-    page.getByRole('button', { name: 'Pulse, capacity and usage', exact: true }),
+    page.getByRole('tab', { name: 'Pulse, capacity and usage', exact: true }),
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Tray', exact: true })).toHaveCount(0)
   await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-work-home.png'), fullPage: true })
 
-  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
   await page
     .getByRole('button', { name: /^Task 87: OAuth refresh loop logs users out(?:,|$)/ })
     .click()

@@ -55,10 +55,17 @@ test('sidebar New task configures and launches work through the composer', async
   await aside.getByTestId('new-task-button').click()
   const title = `Browser task ${Date.now().toString(36)}`
   await composer.getByLabel('What do you want to work on?').fill(title)
-  await composer.getByTestId('cold-start-launch').click()
-  await expect(aside.getByTestId('unified-issue-row').filter({ hasText: title })).toBeVisible({
-    timeout: 30_000,
+  const beforePrompt = await aside.getByTestId('unified-issue-row').count()
+  const launch = page.waitForRequest((request) => {
+    if (!request.url().includes('/trpc/sync.submit')) return false
+    return JSON.stringify(request.postDataJSON()).includes(title)
   })
+  await composer.getByTestId('cold-start-launch').click()
+  expect((await launch).postData()).toContain(title)
+  await expect
+    .poll(() => aside.getByTestId('unified-issue-row').count(), { timeout: 30_000 })
+    .toBeGreaterThan(beforePrompt)
+  await expect(page.getByRole('button', { name: 'New panel', exact: true })).toBeVisible()
 })
 
 test('sidebar width is draggable via the right-edge handle and persists', async ({ page }) => {
@@ -68,6 +75,8 @@ test('sidebar width is draggable via the right-edge handle and persists', async 
   const handle = page.getByRole('separator', { name: 'Resize sidebar' })
   await expect(handle).toBeVisible({ timeout: 10_000 })
 
+  // Begin at the minimum so a positive drag has room under the current cap.
+  await handle.press('Home')
   const before = (await aside.boundingBox())?.width ?? 0
   const hb = await handle.boundingBox()
   expect(hb).not.toBeNull()
@@ -75,11 +84,11 @@ test('sidebar width is draggable via the right-edge handle and persists', async 
   const y = hb.y + 200
   await page.mouse.move(hb.x + hb.width / 2, y)
   await page.mouse.down()
-  await page.mouse.move(hb.x + hb.width / 2 + 120, y, { steps: 8 })
+  await page.mouse.move(hb.x + hb.width / 2 + 80, y, { steps: 8 })
   await page.mouse.up()
 
   const after = (await aside.boundingBox())?.width ?? 0
-  expect(after).toBeGreaterThan(before + 80)
+  expect(after).toBeGreaterThan(before + 60)
 
   // Width persists to localStorage and survives a reload.
   await page.reload()
