@@ -90,6 +90,15 @@ function answeringRepoScans(reg: SessionRegistry): ControlSend {
 async function fixture(size: number, followEffects = false): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  // The quota warmup starts at 30 s; its unanswered daemon request times out 20 s
+  // later and reads the machine custodian even for an empty sample (POD-6300).
+  // That unrelated read crossed the 200-row PG measurement on a slow run.
+  const quotaTimers = reg as unknown as {
+    quotaSampler: { dispose(): void }
+    quotaBackfill: { dispose(): void }
+  }
+  quotaTimers.quotaSampler.dispose()
+  quotaTimers.quotaBackfill.dispose()
   // POD-7681: root-level parking triggers are not retained database effects; await their real work.
   const parkingRefreshes = new Set<Promise<void>>()
   const refresh = reg.parkingFacts.refresh.bind(reg.parkingFacts)
