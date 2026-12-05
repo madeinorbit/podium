@@ -346,6 +346,48 @@ describe('message delivery under real failures', { retry: 0 }, () => {
     }
   }, 300_000)
 
+  // The race the scenario above loses on some runs, made certain (POD-7957):
+  // the server reserved the row and handed it to the link, and the daemon died
+  // before reading it. Its journal never saw the row, so nothing was typed,
+  // and the restarted daemon must type it rather than call it unknown.
+  it('daemon kill -9 while a forwarded message is still in the link', async () => {
+    const world = await open({ sessions: 1, devices: ['phone', 'laptop'] })
+    try {
+      const session = only(world.sessionIds, 'session')
+      const phone = world.device('phone')
+      world.setTurnMs(session, 6_000)
+      const first = phone.send(session, 'the turn the agent is working on')
+      await waitTyped(world, first.id)
+      await first.settled
+      world.link.stall()
+      const inLink = phone.send(session, 'forwarded, still in the link when the daemon died')
+      await waitFor(
+        () =>
+          world.link
+            .holding('down')
+            .some((frame) => JSON.stringify(frame.body ?? {}).includes(inLink.id)),
+        30_000,
+        'the message forwarded into the stalled link',
+        () => world.logs(),
+      )
+      await world.daemon.crash()
+      await waitFor(
+        () => !world.link.connected && world.link.holding('down').length === 0,
+        30_000,
+        'the crashed daemon disconnected from the link',
+        () => world.logs(),
+      )
+      world.link.restore()
+      await world.daemon.restart()
+      await judge(world, 'daemon-crash-in-link', [
+        delivered(first.id, session),
+        delivered(inLink.id, session),
+      ])
+    } finally {
+      await world.close()
+    }
+  }, 300_000)
+
   it('daemon kill -9 between typing and proof — the one ambiguous window', async () => {
     const world = await open({ sessions: 1, devices: ['phone', 'laptop'] })
     try {
