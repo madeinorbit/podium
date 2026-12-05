@@ -1220,7 +1220,7 @@ export class SessionRegistry {
     )
     // Machine callbacks run after the command service is composed with the sessions below.
     const machineCommandLifecycle = new LifecyclePort<
-      Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine'>
+      Pick<MachineCommandService, 'onMachineDeleted' | 'mayUseMachine' | 'linkDatabaseId'>
     >('machine command lifecycle')
     const machines = new MachinesService({
       // POD-7688: a revoked machine's commands end in the revoking transaction.
@@ -2263,8 +2263,8 @@ export class SessionRegistry {
       },
       credentialInputHeld: (sessionId, credentialId) =>
         credentialStops?.holdsInput(sessionId, credentialId) ?? false,
-      // Late-bound: the machine command service is composed further down (POD-7957).
-      daemonDatabaseIdOf: (machineId) => this.machineCommands?.linkDatabaseId(machineId),
+      // The machine command service is composed further down (POD-7957); read it through its port.
+      daemonDatabaseIdOf: (machineId) => machineCommandLifecycle.read().linkDatabaseId(machineId),
       handOffQueuedMessage: async (writer, messageId, sessionId) =>
         (await queuedApplyHooks.handingOn?.(writer, messageId, sessionId)) ?? true,
       recordSpawnPrompt: async (writer, input) => {
