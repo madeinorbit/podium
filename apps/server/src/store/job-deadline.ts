@@ -1,7 +1,13 @@
 // workspace-scoped (POD-6959)
+import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { type SQL, sql } from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
-import { type StoreDrizzle, type StoreTables, WORKSPACE } from './executor/sync-drizzle'
+import {
+  type StoreDrizzle,
+  type StoreTables,
+  storeTables,
+  WORKSPACE,
+} from './executor/sync-drizzle'
 import { jobDatabaseNow } from './job-clock'
 
 /**
@@ -30,4 +36,15 @@ export function jobDeadlineNeeded(
         OR (${j.holder} IS NOT NULL AND ${j.pendingDueAt} <= ${deadline}))
     ${lock}
   ) THEN 1 ELSE 0 END`.mapWith(Number)
+}
+
+/** The queue adapter receives this repository's fragment through its composition port. */
+export function queuedMessageExpiryNeeded(db: StoreDrizzle): SQL<number> {
+  return jobDeadlineNeeded(
+    db,
+    storeTables(db),
+    'housekeeping.queued-messages-expiry',
+    sql`${sql.placeholder('sessionId')}`,
+    sql`CAST(${sql.placeholder('queuedAt')} AS bigint) + ${QUEUED_MESSAGE_MAX_AGE_MS}`,
+  )
 }
