@@ -42,7 +42,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSy
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { asMachineId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
 import { readOrCreateLocalMachineId, stateDir } from '@podium/runtime/local-machine'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import { afterAll, describe, expect, it } from 'vitest'
@@ -99,6 +99,23 @@ async function waitFor(
   }
 }
 
+/** Ended sessions leave the running-session map. Observe the stored lifecycle,
+ *  and surface a failed launch instead of timing out waiting for it to be live. */
+async function waitForSessionStatus(
+  srv: Awaited<ReturnType<typeof startAgentServer>>,
+  sessionId: string,
+  status: 'live' | 'exited',
+  timeoutMs = 15_000,
+): Promise<void> {
+  await waitFor(async () => {
+    const session = await srv.registry.sessionStore.sessions.loadSession(asSessionId(sessionId))
+    if (status === 'live' && session?.spawnFailure) {
+      throw new Error(`session launch failed: ${session.spawnFailure}`)
+    }
+    return session?.status === status
+  }, timeoutMs)
+}
+
 describe('e2e: a session driven through the Agent Runtime contract', () => {
   it('carries a turn from the server gateway to the PTY and a receipt back', async () => {
     const tmp = mkdtempSync(join(tmpdir(), 'podium-runtime-contract-'))
@@ -145,7 +162,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       // declares a terminal runtime, and `terminalProfileFor` returns undefined
       // for a shell by design — there are no turns to be honest about.
       const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: tmp })
-      await waitFor(() => sessions.sessions.get(sessionId)?.status === 'live')
+      await waitForSessionStatus(srv, sessionId, 'live')
 
       // ---- 0. hibernate REFUSES before the harness has minted a resume ref -
       //
@@ -351,7 +368,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
             ?.online === true,
       )
       const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: tmp })
-      await waitFor(() => sessions.sessions.get(sessionId)?.status === 'live')
+      await waitForSessionStatus(srv, sessionId, 'live')
 
       // No flag anywhere, yet the session is behind the contract: the session
       // records the bind-reported handle fact (`hasBoundDriver`, renamed from
@@ -446,7 +463,6 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
     const trpc = createTRPCClient<AppRouter>({
       links: [httpBatchLink({ url: `http://127.0.0.1:${srv.port}/trpc`, headers: { cookie } })],
     })
-    const sessions = srv.registry.modules.sessions
 
     try {
       // ONLINE IS NOT ENOUGH HERE. The spawn gate reads the machine's INVENTORY,
@@ -477,7 +493,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       // asks `opencode --version` on the way to resolution, and POD-2056
       // measured that at 11–15s on the build host (budget 60s). A tighter
       // deadline here would fail on a loaded box and read as a broken refusal.
-      await waitFor(() => sessions.sessions.get(sessionId)?.status === 'exited', 90_000)
+      await waitForSessionStatus(srv, sessionId, 'exited', 90_000)
       // Read back through the wire projection too, because that is where an
       // operator would look: a spawn refusal an operator cannot see is barely
       // better than the silent degrade it replaced.
@@ -511,7 +527,7 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
           cwd: tmp,
           requestedDriverId: 'opencode-server',
         })
-        await waitFor(() => sessions.sessions.get(liveSession.sessionId)?.status === 'live', 90_000)
+        await waitForSessionStatus(srv, liveSession.sessionId, 'live', 90_000)
         // THE JOURNAL IS THE FAMILY TEST, not `runtimeContract: true` — the
         // terminal driver sets that too, so a spawn that asked for
         // `opencode-server` and silently got a PTY passes the boolean and fails
