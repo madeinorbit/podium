@@ -1,5 +1,5 @@
 import type { PoolScreen } from '@podium/client-graph/host'
-import { replicaSourcePorts, superagentSourcePorts } from '@podium/client-graph/source-ports'
+import { replicaSourcePorts } from '@podium/client-graph/source-ports'
 
 export const chatContextPoolScreen: PoolScreen = {
   id: 'chatContext',
@@ -10,7 +10,6 @@ export const chatContextPoolScreen: PoolScreen = {
       { CHAT_CONTEXT_ENTITIES },
       { NoticeSource, NOTICE_SOURCE_KEY },
       { NOTICE_ENTITIES },
-      superagent,
       exits,
       { SESSION_EXIT_ENTITIES },
     ] = await Promise.all([
@@ -18,7 +17,6 @@ export const chatContextPoolScreen: PoolScreen = {
       import('@podium/client-graph/chat-context-schema'),
       import('@podium/client-graph/notice-source'),
       import('@podium/client-graph/notice-schema'),
-      import('@podium/client-graph/superagent'),
       import('@podium/client-graph/session-exit-source'),
       import('@podium/client-graph/session-exit-schema'),
     ])
@@ -30,11 +28,6 @@ export const chatContextPoolScreen: PoolScreen = {
           replica: runtime.replica,
           outbox: runtime.services.outbox.queue,
         }),
-    )
-    await pool.sources.ensure(
-      superagent.SUPERAGENT_SOURCE_KEY,
-      superagent.SUPERAGENT_ENTITIES,
-      () => superagent.createSuperagentSource(superagentSourcePorts(runtime)),
     )
     await pool.sources.ensure(exits.SESSION_EXIT_SOURCE_KEY, SESSION_EXIT_ENTITIES, () =>
       exits.createSessionExitSource(replicaSourcePorts(runtime)),

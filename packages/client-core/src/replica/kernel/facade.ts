@@ -152,7 +152,6 @@ const ALL_KINDS: readonly ReplicaKind[] = [
   'memoryFacts',
   'userPreferences',
   'userReadPositions',
-  'superagentThreads',
   'agentProfiles',
   'workflows',
   'workflowRevisions',

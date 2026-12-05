@@ -28,7 +28,6 @@ import type {
   ReadPositionWire,
   SessionMeta,
   SessionUserStateWire,
-  SuperagentThreadWire,
   TabOrderWire,
   UserPreferencesWire,
 } from '@podium/model'
@@ -76,7 +75,6 @@ export type PerUserRecordTarget =
   | 'tabOrders'
   | 'userPreferences'
   | 'userReadPositions'
-  | 'superagentThreads'
   | 'instancePreferences'
 export const PER_USER_RECORD_TARGETS: readonly PerUserRecordTarget[] = [
   'pins',
@@ -84,7 +82,6 @@ export const PER_USER_RECORD_TARGETS: readonly PerUserRecordTarget[] = [
   'tabOrders',
   'userPreferences',
   'userReadPositions',
-  'superagentThreads',
   'instancePreferences',
 ]
 
@@ -130,7 +127,6 @@ export type PendingOverlay =
         | TabOrderWire
         | UserPreferencesWire
         | ReadPositionWire
-        | SuperagentThreadWire
     }
   | {
       /**

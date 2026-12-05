@@ -299,7 +299,6 @@ export const RECORD_HOMES: {
       | 'userLayouts'
       | 'userReadPositions'
       | 'effects'
-      | 'superagentThreads'
       | 'subscriptions'
       | 'instancePreferences'
       | 'machines'

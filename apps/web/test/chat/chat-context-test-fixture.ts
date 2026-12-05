@@ -10,7 +10,6 @@ import {
   chatSourcePorts,
   noticeSourcePorts,
   replicaSourcePorts,
-  superagentSourcePorts,
 } from '@podium/client-graph/source-ports'
 import type { ReferenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 
@@ -32,13 +31,10 @@ import {
   createSessionExitSource,
   SESSION_EXIT_SOURCE_KEY,
 } from '@podium/client-graph/session-exit-source'
-import { createSuperagentSource, SUPERAGENT_ENTITIES } from '@podium/client-graph/superagent'
 import {
   asThreadId,
   asUserId,
   dedupeSessionsByResume,
-  type SuperagentThreadWire,
-  superagentThreadRowId,
 } from '@podium/model'
 import {
   asIssueId,
@@ -233,31 +229,13 @@ export async function createChatContextFixture(resumeTwins = false) {
       },
     },
   }) as unknown as ClientRuntime
-  // My one synced thread record (POD-6675).
-  const ownThread: SuperagentThreadWire = {
-    threadId: asThreadId('own-thread'),
-    ownerUserId: asUserId('operator'),
-    kind: 'global',
-    title: 'Synthetic thread',
-    podiumSessionId: sessions[0]!.sessionId,
-    archived: false,
-    resumable: false,
-    turnRunning: false,
-    lastTurnFailure: null,
-    createdAt: '2026-10-01T00:00:00Z',
-    updatedAt: '2026-10-01T00:00:00Z',
-  }
-  const ownThreadId = superagentThreadRowId(ownThread.ownerUserId, ownThread.threadId)
   state = {
     sessions,
     messageRecords: messages,
     pendingInteractions: interactions,
     issueProjections: issues,
     drafts: { [sessions[0]!.sessionId]: 'Saved draft' },
-    attachedSessionId: sessions[1]!.sessionId,
     transcriptReveal: null,
-    superagentThreads: [ownThread],
-    superThreadId: 'own-thread',
     paneA: null,
     selectedWorktree: null,
     machines: [{ id: 'chat-machine', name: 'Synthetic host', online: true }],
@@ -297,12 +275,6 @@ export async function createChatContextFixture(resumeTwins = false) {
         id: row.sessionId,
         value: row as never,
       })),
-      // My synced thread record (POD-6675), its feed id stamped as `id`.
-      {
-        kind: 'superagentThread' as const,
-        id: ownThreadId,
-        value: { ...ownThread, id: ownThreadId } as never,
-      },
     ],
   })
   const publishArtifacts = (issue: FixtureIssue) => {
@@ -327,10 +299,6 @@ export async function createChatContextFixture(resumeTwins = false) {
   headerEntities(pool).order('machine', ['chat-machine'])
   headerEntities(pool).order('repository', ['/synthetic/project'])
   pool.sources.register(NOTICE_ENTITIES, new NoticeSource(noticeSourcePorts(owner)))
-  pool.sources.register(
-    SUPERAGENT_ENTITIES,
-    await createSuperagentSource(superagentSourcePorts(owner)),
-  )
   const exitSource = await pool.sources.ensure(SESSION_EXIT_SOURCE_KEY, SESSION_EXIT_ENTITIES, () =>
     createSessionExitSource(replicaSourcePorts(owner)),
   )

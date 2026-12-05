@@ -17,7 +17,6 @@ import { ChatContextSource } from '@podium/client-graph/chat-context-source'
 import { CHAT_CONTEXT_ENTITIES, } from '@podium/client-graph/chat-context-schema'
 import { NoticeSource } from '@podium/client-graph/notice-source'
 import { NOTICE_ENTITIES } from '@podium/client-graph/notice-schema'
-import { createSuperagentSource, SUPERAGENT_ENTITIES, } from '@podium/client-graph/superagent'
 import { createSessionExitSource, SESSION_EXIT_SOURCE_KEY } from '@podium/client-graph/session-exit-source'
 import { SESSION_EXIT_ENTITIES } from '@podium/client-graph/session-exit-schema'
 import { ScenarioCache } from '../../../tests/worklist/shared/src/scenarios'
@@ -54,7 +53,7 @@ async function main() {
   const state = { replica, sessions, machines: replica.rows('machines'), repos, issueProjections: replica.rows('issueProjections'),
     issueUserStates: replica.rows('issueUserStates'), messageRecords: messages, pendingInteractions: interactions,
     coarseNow: Date.now(), selectedIssueId: null, panelMode: {}, dockShells: {}, pendingSpawnIds: new Set(),
-    drafts: {}, attachedSessionId: null, transcriptReveal: null, superagentThreads: [], superThreadId: null,
+    drafts: {}, transcriptReveal: null,
     selectedWorktree: null, paneA: null, chatSendsFor: () => [],
   } as unknown as Store
   const runtime = withKeyedInputs({ replica, outbox, getSnapshot: () => state, subscribe: () => () => {},
@@ -64,7 +63,6 @@ async function main() {
   })
   const pool = handle.pool
   pool.sources.register(NOTICE_ENTITIES, new NoticeSource(runtime as never))
-  pool.sources.register(SUPERAGENT_ENTITIES, await createSuperagentSource(runtime as never))
   await pool.sources.ensure(SESSION_EXIT_SOURCE_KEY, SESSION_EXIT_ENTITIES, () => createSessionExitSource(runtime))
   const source = new ChatContextSource(runtime as never, pool)
   pool.sources.register(CHAT_CONTEXT_ENTITIES, source)

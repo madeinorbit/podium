@@ -16,7 +16,6 @@ import {
   chatSourcePorts,
   noticeSourcePorts,
   replicaSourcePorts,
-  superagentSourcePorts,
 } from '@podium/client-graph/source-ports'
 import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
@@ -77,15 +76,6 @@ import { SessionPaneSource } from '@podium/client-graph/session-pane-source'
 import { SHELL_ENTITIES, } from '@podium/client-graph/shell-schema'
 import { ShellSource } from '@podium/client-graph/shell-source'
 import { shellViews } from '@podium/client-graph/shell-views'
-import {
-  createSuperagentSource,
-  SUPERAGENT_ENTITIES,
-  superagentCursor,
-  superagentFeed,
-  superagentFocus,
-  superagentQuestion,
-  superagentState,
-} from '@podium/client-graph/superagent'
 import { workflowMachines, workflowSubject } from '@podium/client-graph/workflow-views'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { asIssueId, asSessionId, DEFAULT_HARNESS_AGENT, isFinished } from '@podium/model/browser'
@@ -372,10 +362,6 @@ async function measureScreenCells(
     pool.sources.register(SHELL_ENTITIES, new ShellSource(ctx.engine))
     pool.sources.register(NOTICE_ENTITIES, new NoticeSource(noticeSourcePorts(ctx.engine)))
     pool.sources.register(SESSION_PANE_ENTITIES, new SessionPaneSource(ctx.engine))
-    pool.sources.register(
-      SUPERAGENT_ENTITIES,
-      await createSuperagentSource(superagentSourcePorts(ctx.engine)),
-    )
     pool.sources.register(AUTOMATION_ENTITIES, new AutomationSource(ctx.engine.replica))
     pool.sources.register(
       MOBILE_INBOX_ENTITIES,
@@ -761,7 +747,6 @@ async function measureScreenCells(
       interactions: chat.interactions(SESSION),
       records: chat.records(SESSION),
       artifact: chat.artifactIssue({ sessionId: asSessionId(SESSION), issueId: asIssueId(ROOT) }),
-      threads: chat.threads(),
     }))
     add('chat.references', ['RichMarkdown', 'RefMiniview'], () => ({
       issueIds: referencePicker.issueIds,
@@ -844,13 +829,6 @@ async function measureScreenCells(
       machines: workflowMachines(pool),
       session: workflowSubject(pool, workflowRun),
       issue: workflowSubject(pool, { ...workflowRun, subjectKind: 'issue', subjectId: selected() }),
-    }))
-    add('superagent', ['SuperagentView', 'SuperagentScreen'], () => ({
-      state: superagentState(pool),
-      feed: superagentFeed(pool),
-      focus: superagentFocus(pool),
-      cursor: superagentCursor(pool),
-      question: superagentQuestion(pool, asSessionId(SESSION)),
     }))
     add(
       'mobile-inbox',

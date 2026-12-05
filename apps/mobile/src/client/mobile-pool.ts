@@ -98,13 +98,6 @@ export function createMobilePool(dev: boolean): MobilePool {
           await pool.sources.ensure(MOBILE_SETTINGS_SOURCE_KEY, MOBILE_SETTINGS_ENTITIES, () =>
             createMobileSettingsSource(replicaSourcePorts(runtime)),
           )
-          await pool.sources.ensure(SUPERAGENT_SOURCE_KEY, SUPERAGENT_ENTITIES, () =>
-            createSuperagentSource({
-              ui: runtime.ui,
-              readPosition: runtime.readPosition,
-              replica: runtime.replica,
-            }),
-          )
           const [{ NoticeSource, NOTICE_SOURCE_KEY }, { NOTICE_ENTITIES }] = await Promise.all([
             import('@podium/client-graph/notice-source'),
             import('@podium/client-graph/notice-schema'),

@@ -26,7 +26,6 @@ import {
   type CheckSection,
   compareSidebarSnapshots,
 } from '../../../../tests/worklist/diagnostics/sidebar-check'
-import { expectedThreads } from '../../../../tests/worklist/diagnostics/superagent-check'
 
 const loading = (row: unknown): row is symbol => typeof row === 'symbol'
 /** Compare displayed fields across DTOs and the current shared item models. */
@@ -210,13 +209,6 @@ export function checkChatContext(
       .join('\n'),
   )
   const reader = omitGone(pool.row('chatContextReader', 'reader'))
-  const threads = reader && !loading(reader) ? reader.threads() : { threads: [], pending: 1 }
-  compare(
-    'threads',
-    expectedThreads(state.superagentThreads ?? []),
-    threads.threads,
-    threads.pending > 0,
-  )
   const targetIdentity = (target: ReturnType<typeof sessionForIssue>) =>
     target ? { sessionId: target.session.sessionId, via: target.via.id } : null
   for (const issue of issues.slice(0, 8)) {

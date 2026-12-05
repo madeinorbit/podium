@@ -594,7 +594,6 @@ function recordPartition(input: { kind: RecordKind; id: string }): string {
   if (home.target === 'userReadPositions') return `read:${row}`
   // An effect record's decision queues with that record's other writes.
   if (home.target === 'effects') return `effect:${row}`
-  if (home.target === 'superagentThreads') return `thread:${row}`
   // A subscription's writes queue with that subscription's other writes.
   if (home.target === 'subscriptions') return `subscription:${row}`
   // The instance settings (POD-6677): one record, one partition.

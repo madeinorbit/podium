@@ -690,32 +690,6 @@ export const DEMO_TRANSCRIPTS: Record<string, TranscriptItem[]> = {
   ],
 }
 
-/** The global thread's headless session in demo mode. The Super agent screen
- *  renders that session's TRANSCRIPT (POD-344) — it no longer reads the legacy
- *  `superagent.history` buffer — so the fixture has to ride this seam to show up. */
-export const DEMO_SUPER_SESSION = 'demo-superagent'
-
-DEMO_TRANSCRIPTS[DEMO_SUPER_SESSION] = [
-  {
-    id: 'super-context',
-    role: 'user',
-    text: '[CONCIERGE CONTEXT]\nRepository: podium\nReady issues: POD-87, POD-121\nCurrent branch: main\nOperator preference: keep summaries concise.',
-    ts: min(70),
-  },
-  {
-    id: asIssueId('super-t1'),
-    role: 'user',
-    text: 'What needs my attention across my repos this morning?',
-    ts: min(65),
-  },
-  {
-    id: asIssueId('super-t2'),
-    role: 'assistant',
-    text: 'Three things: the OAuth bug (#87) has a question waiting for you, the payments e2e suite is being deflaked (ETA ~20m), and CI runner migration is idle-ready to merge once tests go green. I can queue the merge for you.',
-    ts: min(64),
-  },
-]
-
 // ---------------------------------------------------------------------------
 // Pulse fixtures [POD-662]
 // ---------------------------------------------------------------------------
