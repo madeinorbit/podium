@@ -6,11 +6,11 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { MemberWrite, WorkspaceIdentity } from '@podium/identity'
+import type { IdentityChangeFollower, MemberWrite, WorkspaceIdentity } from '@podium/identity'
 import { asMachineId, newMemberId, parseMachineAccessRowId } from '@podium/model'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { IdentitySeamDeps } from './identity/server-identity'
 import { startServer } from './server'
 import { SessionStore } from './store'
@@ -202,5 +202,110 @@ describe('startServer identity seam: memberships pending at boot', () => {
   it('still serves', async () => {
     const health = await fetch(`http://127.0.0.1:${handle.port}/health`)
     expect(await health.text()).toBe('ok')
+  })
+})
+
+/**
+ * A hosted workspace whose memberships change elsewhere while it serves (POD-7947, section
+ * 11.3): the seam announces them, and the server that holds it follows each notice with a job
+ * of lane `identity`. Here that server is the serving process: the temporary exception of the
+ * inline lane allowlist, until the hosted root composes the seam into its background worker.
+ */
+describe('startServer identity seam: changes followed by their notices', () => {
+  let stateDir: string
+  let handle: Awaited<ReturnType<typeof startServer>>
+  let follower: IdentityChangeFollower | undefined
+  let unlistened = false
+  let catchUps = 0
+  let closed = false
+  const joins = newMemberId()
+  const pending: MemberWrite[] = []
+
+  beforeAll(async () => {
+    stateDir = mkdtempSync(join(tmpdir(), 'podium-identity-seam-notices-'))
+    process.env.PODIUM_STATE_DIR = stateDir
+    handle = await startServer({
+      skipSyncWorkerForTests: true,
+      port: 0,
+      identity: async (deps) =>
+        ({
+          workspaceId: 'ws_seam_notices',
+          membershipStorage: 'separate',
+          core: {
+            accounts: {},
+            capabilities: () => ({ adminEndDeviceSignIn: false }),
+            sweep: async () => {},
+          },
+          followChanges: async (f: IdentityChangeFollower) => {
+            follower = f
+            f.listening()
+            return {
+              stop: async () => {
+                unlistened = true
+              },
+            }
+          },
+          sweepExpired: async () => ({ removed: 0 }),
+          catchUp: async () => {
+            catchUps += 1
+            const cursor = await deps.appliedCursor.read()
+            let applied = 0
+            for (const change of pending.filter((row) => row.version > cursor)) {
+              await deps.appliedCursor.transaction!(async () => {
+                await deps.memberRows.write(change)
+                await deps.appliedCursor.write(change.version)
+              })
+              applied += 1
+            }
+            return { applied }
+          },
+        }) as unknown as WorkspaceIdentity,
+    })
+  })
+
+  afterAll(async () => {
+    if (!closed) await handle?.close()
+    process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(stateDir, { recursive: true, force: true })
+  })
+
+  it('listens, and runs lane identity in this serving process, polling nothing', async () => {
+    expect(follower).toBeDefined()
+    expect(handle.started()).toContain('worker.identityChanges')
+    expect(handle.jobs().runners.some((runner) => runner.lane === 'identity')).toBe(true)
+  })
+
+  it('applies a change committed elsewhere once its notice arrives', async () => {
+    const store = handle.registry.sessionStore
+    pending.push({
+      memberId: joins,
+      version: 1,
+      state: 'active',
+      role: 'member',
+      accountId: `acct-${joins}`,
+      profile: { name: 'Joins', image: null, email: 'joins@example.test' },
+      actor: { system: 'organisation' },
+    } as MemberWrite)
+    const before = catchUps
+    follower?.changed({ kind: 'membership' })
+    await vi.waitFor(
+      async () => expect((await store.users.get(joins as never))?.disabledAt).toBeNull(),
+      { timeout: 10_000, interval: 20 },
+    )
+    expect(catchUps).toBeGreaterThan(before)
+    expect(await store.settings.appliedMembershipVersion()).toBe(1)
+  })
+
+  it('reports the catch-up on /readiness', async () => {
+    const body = (await (await fetch(`http://127.0.0.1:${handle.port}/readiness`)).json()) as {
+      membershipCatchUp?: { state: string }
+    }
+    expect(body.membershipCatchUp?.state).toBe('current')
+  })
+
+  it('unlistens when it closes', async () => {
+    closed = true
+    await handle.close()
+    expect(unlistened).toBe(true)
   })
 })
