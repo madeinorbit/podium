@@ -48,8 +48,7 @@ function answering(socket: WebSocket) {
     if (binary) return
     const frame = JSON.parse(raw.toString()) as ControlMessage
     frames.push(frame)
-    // The connect scan of an online machine waits for its answer and does not stop with the
-    // process: unanswered, it holds the stop past the cluster's 5 s. No repository is found.
+    // The connect scan of an online machine asks for the repositories; none is found.
     if (frame.type === 'scanReposRequest') {
       send({
         type: 'scanReposResult',
@@ -122,16 +121,6 @@ async function liveSessions(cluster: Cluster, index: number, count: number) {
       `session ${sessionId} to bind`,
     )
   return { daemon, socket, frames, sessionIds }
-}
-
-/**
- * End both processes with a kill. These tests assert nothing of the stop, and a stop can find a
- * connect scan running: base code, not this job's, which waits up to 120 s for its machine
- * effect without watching the stop, past the cluster's 5 s for a clean exit.
- */
-async function endProcesses(cluster: Cluster) {
-  await cluster.kill(0)
-  await cluster.kill(1)
 }
 
 /** The rows handed to a session at the transport seam, by row id. */
@@ -226,7 +215,6 @@ for (const engine of ['sqlite', 'pg'] as const) {
       )
     } finally {
       for (const socket of sockets) socket.terminate()
-      await endProcesses(cluster)
       await cluster.close()
     }
   }, 120_000)
@@ -260,7 +248,6 @@ test('Postgres: a delivery job run by a process with no link of the workspace ha
     expect(row?.deliveryStatus).not.toBe('stored')
   } finally {
     holder.socket.terminate()
-    await endProcesses(cluster)
     await cluster.close()
   }
 }, 90_000)

@@ -134,8 +134,7 @@ deliveryPrototype.deliverTarget = async function (target, options) {
 }
 const attemptDelivery = deliveryPrototype.attemptDelivery
 deliveryPrototype.attemptDelivery = async function (writer, message, options) {
-  // The job's own scope first: a run started from a wake-up inside a reaction carries that
-  // reaction's scope too.
+  // The delivery job's own mark first, then the reaction whose run made the attempt.
   const reaction = deliveryJobRun.getStore() ?? currentReaction()?.reaction ?? null
   const mark = {}
   deliveryInFlight.set(
