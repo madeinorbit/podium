@@ -84,7 +84,15 @@ const WORKSPACE_TABLES = Object.entries(TABLE_MANIFEST)
   .sort()
 
 /** Workspace tables M1 gave the column that a later migration dropped (POD-7757). */
-const DROPPED_AFTER_M1 = ['session_terminal_candidates']
+const DROPPED_AFTER_M1 = [
+  'session_terminal_candidates',
+  'superagent_threads',
+  'superagent_messages',
+  'superagent_pending_turns',
+  'superagent_queued_inputs',
+  'messaging_issue_topics',
+  'user_read_position',
+]
 
 /** The sync tables whose `tenant_id` M1 renames; every other workspace table gains the column. */
 const RENAMED = ['changes', 'sync_feed', 'sync_kind']

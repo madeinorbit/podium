@@ -1,3 +1,89 @@
+/**
+ * THE CORRUPT-BLOB ORACLE — what every JSON column does TODAY when its stored
+ * value is unreadable (POD-3245, epic POD-3221 step [0.3]).
+ *
+ * ---------------------------------------------------------------------------
+ * WHY THIS FILE EXISTS, AND WHY IT EXISTS *BEFORE* THE CONVERSION
+ * ---------------------------------------------------------------------------
+ *
+ * The store is being moved off hand-written SQL onto Drizzle. Every column below
+ * was declared `mode: 'json'` in `migrations/schema.ts` when this file was
+ * written, which was then only a MIGRATION-TIME declaration: the readers are raw `SELECT`s, and each one decides
+ * for itself what a corrupt blob means. Some quarantine it to a safe default and
+ * warn; some hand the junk straight through unchecked; some throw.
+ *
+ * A Drizzle read of a `mode: 'json'` column does none of those things — it calls
+ * `JSON.parse` in the driver mapper and lets the error out. So the conversion can
+ * silently turn "one bad row, warned about, load continues" into "the whole table
+ * load aborts", and for the issues table that is a boot crash-loop (the case
+ * `issues.boot-quarantine.test.ts` exists for).
+ *
+ * This file is therefore written FIRST and asserts TODAY'S behaviour, per column,
+ * for BOTH failure modes (invalid JSON, and valid JSON of the wrong shape). It is
+ * the oracle: after the conversion, every assertion here must still hold, or the
+ * conversion changed a durable failure mode and has to say so out loud.
+ *
+ * The column list is DERIVED from `schema.ts` at test time, not typed out.
+ *
+ * WHAT [0.12] (POD-3254) THEN DID WITH IT, since it changes how to read the file:
+ * the decisions in the last column below are now APPLIED in `schema.ts`. Only the
+ * five whole-column THROW IS INTENDED cases are still `mode: 'json'`; the other
+ * sixteen are plain `text`, so their existing readers keep the quarantine or the
+ * passthrough pinned here. The assertions below therefore check two things rather
+ * than one — that all 21 classified columns still exist, and that the retained
+ * `mode: 'json'` set is exactly those five.
+ *
+ * ---------------------------------------------------------------------------
+ * THE TABLE — observed behaviour, and the decision the conversion will apply
+ * ---------------------------------------------------------------------------
+ *
+ * `quarantine` = the bad value is replaced by a safe default and the load survives.
+ * `passthrough` = the bad value reaches the caller UNCHECKED (no parse, no schema).
+ * `throw`      = the read fails, by design or by accident.
+ * `unread`     = no store read path projects this column today.
+ *
+ * This table feeds [0.12].
+ *
+ * | column (case)                                        | invalid JSON | wrong shape | conversion decision |
+ * | ---------------------------------------------------- | ------------ | ----------- | ------------------- |
+ * | issues.blocked_by                                     | quarantine   | quarantine  | KEEP QUARANTINE — text + `parseStringArray`, or a quarantining customType. A throw here crash-loops boot. |
+ * | issues.human_question_options                         | quarantine   | quarantine  | KEEP QUARANTINE — same load; quarantines to `null` (no chips), not `[]`. |
+ * | podium_events.payload                                 | quarantine   | passthrough | KEEP QUARANTINE — the event log must stay readable past one bad row. Shape is unvalidated today and stays that way. |
+ * | root_integration_receipts.descendants                 | quarantine   | quarantine  | KEEP QUARANTINE at the parse step; `RootIntegrationReceipt.parse` above it is the real guard. |
+ * | settings_audit_events.detail_json                     | quarantine   | passthrough | KEEP QUARANTINE — deliberately `undefined`, NOT `{}`: unreadable is a different fact from empty in an audit trail. |
+ * | settings_audit_events.redacted_paths                  | quarantine   | passthrough | KEEP QUARANTINE — and note the passthrough: a non-array is cast to `string[]` with no check today. |
+ * | ship_holds.actions                                    | throw        | throw       | THROW, BUT BY ACCIDENT — `jsonArray` quarantines to `[]` and `ShipHold.parse` then refuses an empty `actions` (min 1). `mode: 'json'` is acceptable because it throws either way, but [0.12] should decide whether ONE bad hold ought to make `listHolds()` unreadable. |
+ * | ship_holds.evidence_refs                              | quarantine   | quarantine  | KEEP QUARANTINE — no minimum above it, so the hold still loads. |
+ * | ship_orders.current_integration_receipt (stacked order)   | throw        | throw       | THROW IS INTENDED — dropping the receipt off an order that HAS descendants breaks the binding `ShipOrder.parse` exists to enforce. |
+ * | ship_orders.delivery_depends_on                       | quarantine   | quarantine  | KEEP QUARANTINE — an order whose dependency list is unreadable still has to be enumerable. |
+ * | ship_orders.descendant_manifest (order with no descendants)    | quarantine   | quarantine  | KEEP QUARANTINE — the order still loads. |
+ * | ship_orders.descendant_manifest (stacked order)    | throw        | throw       | THROW IS INTENDED — same binding refinement, from the other side. Both cases are pinned because the column's behaviour depends on the ROW, not the column. |
+ * | ship_orders.provider_ref                              | quarantine   | quarantine  | KEEP QUARANTINE — `jsonObject` drops it to absent; the order still loads. |
+ * | ship_orders.validation_profile                        | throw        | throw       | THROW IS INTENDED — profile and digest must be present together, so dropping one half is refused. |
+ * | ship_steps.input_fence                                | throw        | throw       | THROW IS INTENDED — a step whose fence is unreadable cannot be replayed or compared; `ShipStep.parse` refuses it. |
+ * | ship_train_manifests.provider_ref                     | throw        | throw       | THROW IS INTENDED — the normalized columns are cross-checked against the canonical manifest; a mismatch is a custody failure, not a degraded read. |
+ * | ship_train_manifests.validation_profile               | throw        | throw       | THROW IS INTENDED — same custody check. |
+ * | ship_train_members.delivery_depends_on                | throw        | throw       | THROW IS INTENDED — same custody check, member half. |
+ * | workflow_events.payload_json                          | unread       | unread      | NO READER — `listRunEvents` projects the attribution pair and deliberately not the payload. A conversion must NOT add one: a reader here is a redaction decision, not a mapping change. |
+ * | workflow_revisions.steps_json                         | quarantine   | throw       | KEEP QUARANTINE for the parse; the zod throw on a wrong shape is intended and stays. |
+ * | workflow_run_steps.evidence_json                      | quarantine   | throw       | KEEP QUARANTINE for the parse (`{}` then fills the schema's defaults); same split. |
+ * | workflow_run_steps.warnings_json                      | quarantine   | throw       | KEEP QUARANTINE for the parse; same split. |
+ *
+ * ---------------------------------------------------------------------------
+ * HOW THE CORRUPTION IS PLANTED
+ * ---------------------------------------------------------------------------
+ *
+ * Several of these tables carry append-only/immutability triggers, so a bad blob
+ * can never be written THROUGH the product. That is the point: the scenario is a
+ * value that is already bad on disk — a legacy row, a partial restore, an
+ * externally edited database. `plant()` therefore drops the table's triggers, does
+ * the raw UPDATE, and puts them back, which is the closest a test can get to
+ * "this is what was on disk when we opened it".
+ *
+ * On Postgres the same cases run, less the invalid-JSON case of a column that is
+ * `json` there: Postgres refuses that value at the write, so it cannot be on disk.
+ */
+
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -679,13 +765,6 @@ const JSON_COLUMNS: readonly OracleEntry[] = [
     onWrongShape: { kind: 'throw', message: /./ },
   },
 ]
-
-/**
- * Text columns that are NOT `mode: 'json'` but ARE read through the shared
- * quarantine helpers (`parseJsonColumn`/`parseStringArray`). They move with the
- * same conversion, so they are pinned in the same oracle — they are just not part
- * of the schema-derived coverage check below.
- */
 
 const ALL_ENTRIES = JSON_COLUMNS
 

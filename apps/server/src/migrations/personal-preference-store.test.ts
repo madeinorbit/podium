@@ -119,7 +119,18 @@ const POST_MIGRATION_PERSONAL_KEYS = [
 /** Lifted by the frozen SQL but since removed from the live shape. A stored row
  * for one of these is harmless: `normalizeSettings` strips the unknown member
  * when the per-user overlay is resolved. */
-const RETIRED_PERSONAL_KEYS = ['roles.coding.subagentStrategy', 'sidebar.groupByRepo'] as const
+const REMOVED_ROLE_KEYS = [
+  'roles.superagent.accountId',
+  'roles.superagent.model',
+  'roles.superagent.effort',
+  'roles.superagent.harness',
+  'roles.superagent.credentialId',
+] as const
+const RETIRED_PERSONAL_KEYS = [
+  'roles.coding.subagentStrategy',
+  'sidebar.groupByRepo',
+  ...REMOVED_ROLE_KEYS,
+] as const
 
 /**
  * DISTINCT per key, NON-DEFAULT, and recognisable in a failure message.
@@ -250,8 +261,8 @@ const migrated = (blob?: unknown): Db => {
 
 /**
  * The live repository over a migrated fixture. It reads the current schema (its queries name
- * the workspace column, POD-7015), so the rest of the chain runs first. No later migration
- * changes a `user_preferences` value; one re-keys the solo user to a minted member, so the
+ * the workspace column, POD-7015), so the rest of the chain runs first. Later migrations
+ * may retire preferences; one re-keys the solo user to a minted member, so the
  * first admin is primed again from the migrated members.
  */
 const livePreferences = (db: Db): UserPreferencesRepository => {
@@ -410,7 +421,15 @@ describe('the CLEAR happens, and takes exactly the personal leaves', () => {
     const db = migrated()
     // The blob as this migration left it, read before the later migrations move it.
     const blob = rawBlob(db)
+    // Pin the original copy before any subsequent migration can retire a preference.
+    for (const key of LIFTED_KEYS) {
+      const row = db.prepare('SELECT value FROM user_preferences WHERE key = ?').get(key) as {
+        value: string
+      }
+      expect(JSON.parse(row.value), `${key} arrived at the original boundary`).toEqual(SEEDED[key])
+    }
     const prefs = livePreferences(db)
+    const removed: readonly string[] = REMOVED_ROLE_KEYS
     for (const key of LIFTED_KEYS) {
       const segments = key.split('.')
       let cursor: unknown = blob
@@ -421,7 +440,7 @@ describe('the CLEAR happens, and takes exactly the personal leaves', () => {
       expect(
         await prefs.get(firstAdminMemberId(), key),
         `${key} should be in user_preferences`,
-      ).toEqual(SEEDED[key])
+      ).toEqual(removed.includes(key) ? undefined : SEEDED[key])
     }
   })
 })
