@@ -1129,7 +1129,7 @@ export const NOT_YET_GENERIC: Readonly<
       'All status: written by the scheduler, never client-written; read as an effect through `automationRunEffect` (POD-6418).',
     by: 'never (status)',
   },
-  issueEvent: { reason: 'An append-only history; never edited.', by: 'never (append)' },
+
   pendingInteraction: { reason: 'Answers are one-off effects.', by: 'POD-6359' },
   message: { reason: 'Chat delivery is an effect on its own record.', by: 'POD-6357' },
   machineAccess: {

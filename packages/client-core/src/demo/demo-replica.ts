@@ -177,7 +177,6 @@ const DEMO_SLICE_KINDS = [
 
   'issueDeps',
   'repos',
-  'issueEvents',
   'pendingInteractions',
   'messageRecords',
   'shipOrders',

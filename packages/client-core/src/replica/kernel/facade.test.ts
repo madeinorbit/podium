@@ -654,7 +654,7 @@ describe('incremental projection — per-drain work must not scale with the stor
     // so the guard only means something with a store much bigger than the slice.
     for (let i = 0; i < 500; i += 1) {
       cache.records.push({
-        entity: 'issueEvent',
+        entity: 'repo',
         entityId: `e${i}`,
         value: { id: `e${i}` },
         provenance: { seq: 1 },
@@ -663,7 +663,7 @@ describe('incremental projection — per-drain work must not scale with the stor
     cache.put('session', 's1', session('s1'))
     cache.put('session', 's3', session('s3'))
     expect(replica.rows('sessions').map((r) => r.sessionId)).toEqual(['s1', 's3'])
-    const issueEventsBefore = replica.rows('issueEvents')
+    const reposBefore = replica.rows('repos')
     expect(cache.readEntitiesCalls).toBe(1)
 
     // Lands BETWEEN the held rows — the delta must respect `keyOf` order, not
@@ -674,7 +674,7 @@ describe('incremental projection — per-drain work must not scale with the stor
     expect(cache.readEntitiesCalls).toBe(1)
     // The untouched kind keeps its identity — worklist's `sourceEqual` memoises
     // on exactly this reference.
-    expect(replica.rows('issueEvents')).toBe(issueEventsBefore)
+    expect(replica.rows('repos')).toBe(reposBefore)
   })
 
   it('applies a removal as a delta; removing a row this view never held keeps the identity', () => {

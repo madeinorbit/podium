@@ -2,7 +2,6 @@ import { createLogger } from '@podium/logger'
 import type {
   Geometry,
   IssueDepProjection,
-  IssueEventWire,
   LayoutWire,
   MessageRecordWire,
   RepoProjection,
@@ -12,7 +11,6 @@ import type {
   SlimIssueProjection,
   TranscriptItem,
 } from '@podium/model'
-import { interactionRowId, layoutRowId, messageRecordRowId } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -44,7 +42,6 @@ import {
   type ServerMessageLenient,
   type SessionOpenUrlMessage,
   type SessionOpenUrlResultMessage,
-  type SyncKindTokens,
   type TopicClientMessage,
   type TopicKind,
   type TopicPayload,
@@ -337,10 +334,7 @@ export interface HubEvents {
   issueDeps: [deps: IssueDepProjection[]]
   /** Full logical-repo list after any change [POD-822] — the `displayRef` prefix join. */
   repos: [repos: RepoProjection[]]
-  /** The curated issue-event window after any change (POD-1772, entity kind
-   *  `issueEvent`) — the chat feed's content, which used to arrive on a 15 s
-   *  RPC timer of its own. Bounded server-side; evictions arrive as deletes. */
-  issueEvents: [events: IssueEventWire[]]
+
   /** The OPEN blocking asks after any change (POD-2020, entity kind
    *  `pendingInteraction`) — every interaction a session is stopped on, so
    *  answering from one surface clears the card on all of them. Resolving an ask
@@ -458,7 +452,7 @@ export class SocketHub {
   private issueDepList: IssueDepProjection[] = []
   private repoList: RepoProjection[] = []
   /** The curated issue-event window (POD-1772). Empty until the feed carries it. */
-  private issueEventList: IssueEventWire[] = []
+
   private pendingInteractionList: PendingInteractionWire[] = []
   private messageRecordList: MessageRecordWire[] = []
   private shipOrderList: ShipOrderProjection[] = []

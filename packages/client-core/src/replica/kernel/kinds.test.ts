@@ -42,7 +42,7 @@ const HAND_WRITTEN_TABLE: Readonly<Record<string, ReplicaKind>> = {
   issuePanelState: 'issuePanelStates',
   issueDep: 'issueDeps',
   repo: 'repos',
-  issueEvent: 'issueEvents',
+
   pendingInteraction: 'pendingInteractions',
   message: 'messageRecords',
   shipOrder: 'shipOrders',

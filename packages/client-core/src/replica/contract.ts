@@ -12,7 +12,6 @@ import type {
   IssueBriefWire,
   IssueDepProjection,
   IssueDescriptionWire,
-  IssueEventWire,
   IssueGitStateProjection,
   IssuePanelArtifactWire,
   IssuePanelDeferredWire,
@@ -93,7 +92,7 @@ export interface ReplicaRows {
    *  rather than re-queried on a timer. A BOUNDED window: the server publishes a
    *  capped tail and evicts by `delete`, so this collection does not grow with
    *  the installation's history. */
-  issueEvents: IssueEventWire
+
   /** OPEN blocking asks [POD-2020, spec §4] — the interactions a session is
    *  stopped on right now, so any surface can show and answer them.
    *
@@ -188,7 +187,7 @@ export interface ReplicaHydrateResult {
   issuePanelStates: IssuePanelStateWire[]
   issueDeps: IssueDepProjection[]
   repos: RepoProjection[]
-  issueEvents: IssueEventWire[]
+
   pendingInteractions: PendingInteractionWire[]
   messageRecords: MessageRecordWire[]
   shipOrders: ShipOrderProjection[]

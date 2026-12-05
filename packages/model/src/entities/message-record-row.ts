@@ -9,7 +9,7 @@
  * `remove` carries no value — and a bootstrap must prefetch every subject
  * session in one batched read rather than one `SELECT` per message.
  *
- * The escaping is `issueEventRowId`'s: a part containing the separator must not
+ * The join escapes both separators and backslashes: a part containing the separator must not
  * be able to forge a different session or sender.
  */
 

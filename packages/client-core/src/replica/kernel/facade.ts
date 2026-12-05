@@ -133,7 +133,6 @@ const ALL_KINDS: readonly ReplicaKind[] = [
 
   'issueDeps',
   'repos',
-  'issueEvents',
   'pendingInteractions',
   'messageRecords',
   'shipOrders',
@@ -572,7 +571,7 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
 
         issueDeps: project('issueDeps'),
         repos: project('repos'),
-        issueEvents: project('issueEvents'),
+
         pendingInteractions: project('pendingInteractions'),
         messageRecords: project('messageRecords'),
         shipOrders: project('shipOrders'),

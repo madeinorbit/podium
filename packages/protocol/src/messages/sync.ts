@@ -1,7 +1,6 @@
 import {
   GlobalChangeOpField,
   IssueDepProjection,
-  IssueEventWire,
   IssueGitStateProjection,
   IssueProjection,
   IssueUserStateWire,
@@ -28,7 +27,6 @@ import { changeRowArm } from './change-row'
  */
 export {
   IssueDepProjection,
-  IssueEventWire,
   IssueGitStateProjection,
   IssueProjection,
   IssueUserStateWire,

@@ -115,7 +115,6 @@ const selectInputs = (state: Store): Inputs => ({
   selectedWorktree: state.selectedWorktree,
   selectedIssueId: state.selectedIssueId,
   selectedIssueWasFolded: (state as unknown as Inputs).selectedIssueWasFolded,
-  issueEvents: state.issueEvents,
 
   uiState: state.uiState,
   replica: state.replica,

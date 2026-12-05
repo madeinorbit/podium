@@ -77,7 +77,6 @@ export * from './entities/effect'
 export * from './entities/handoff'
 export * from './entities/issue'
 export * from './entities/issue-dep'
-export * from './entities/issue-event'
 export * from './entities/issue-git-state'
 export * from './entities/issue-panel-records'
 // The flat STATUS vocabulary (POD-1074): `stage` and `closedReason` joined into

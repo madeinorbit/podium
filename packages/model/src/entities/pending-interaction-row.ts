@@ -2,8 +2,7 @@
  * FEED ROW IDENTITY for the PendingInteraction aggregate (POD-2020, spec §4).
  *
  * The change-log id for a `pendingInteraction` row is `(sessionId, id)`, not the
- * bare interaction id, for the same reason `issueEventRowId` carries its
- * subject: the visibility rule for an ask is "may this person read that
+ * bare interaction id: the visibility rule for an ask is "may this person read that
  * session?", and the decision has to be answerable AFTER the row is gone. A
  * `delete`/tombstone carries no value, so if the subject were only inside the
  * payload there would be nothing left to scope it by — and a bootstrap would owe
@@ -14,7 +13,7 @@
  * rows the same way whether the ask came from a driver's own namespace or from
  * this server's synthesizer.
  *
- * The escaping is `issueEventRowId`'s, verbatim in shape: a session id
+ * The join escapes both separators and backslashes: a session id
  * containing the separator must not be able to forge a different subject.
  */
 

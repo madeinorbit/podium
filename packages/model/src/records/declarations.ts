@@ -22,7 +22,6 @@ import { ConcertmasterEntryWire, concertmasterEntryRowId } from '../entities/con
 import { ConversationRecordWire } from '../entities/conversation'
 import { EffectRecordWire } from '../entities/effect'
 import { IssueDepProjection } from '../entities/issue-dep'
-import { IssueEventWire } from '../entities/issue-event'
 import { IssueGitStateProjection } from '../entities/issue-git-state'
 import {
   IssuePanelArtifactWire,
@@ -543,18 +542,6 @@ const userLayout = defineRecord({
   why: "One key of the user's shell layout.",
 })
 
-const issueEvent = defineRecord({
-  builderShape: 'windowed',
-  kind: 'issueEvent',
-  replicaKind: 'issueEvents',
-  schema: IssueEventWire,
-  key: 'id',
-  group: 'windowed',
-  links: { subject: { to: 'issueProjection', why: 'The issue the event is about.' } },
-  collections: { window: WINDOW },
-  why: 'One curated issue event, in the server window.',
-})
-
 const pendingInteraction = defineRecord({
   builderShape: 'windowed',
   kind: 'pendingInteraction',
@@ -975,7 +962,6 @@ export const RECORDS = [
   automation,
   automationRun,
   userLayout,
-  issueEvent,
   pendingInteraction,
   message,
   issueUserState,
