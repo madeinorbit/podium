@@ -2582,6 +2582,8 @@ export const queuedMessages = pgTable(
       .notNull()
       .default(0)
       .$type<SqliteRow<'queuedMessages'>['queueOrder']>(),
+    deliveryJournal:
+      textC('delivery_journal').$type<SqliteRow<'queuedMessages'>['deliveryJournal']>(),
   },
   (table) => [
     primaryKey({ name: 'queued_messages_pk', columns: [table.workspaceId, table.id] }),

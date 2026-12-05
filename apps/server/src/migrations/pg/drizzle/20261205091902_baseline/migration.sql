@@ -1231,6 +1231,7 @@ CREATE TABLE "queued_messages" (
 	"failure_reported_at" bigint,
 	"workspace_id" text COLLATE "C",
 	"queue_order" bigint DEFAULT 0 NOT NULL,
+	"delivery_journal" text COLLATE "C",
 	CONSTRAINT "queued_messages_pk" PRIMARY KEY("workspace_id","id"),
 	CONSTRAINT "queued_messages_principal_kind" CHECK (principal_kind IN ('user','agent','system')),
 	CONSTRAINT "queued_messages_actor_kind" CHECK (actor_kind IN ('user','agent','system'))

@@ -2263,6 +2263,8 @@ export class SessionRegistry {
       },
       credentialInputHeld: (sessionId, credentialId) =>
         credentialStops?.holdsInput(sessionId, credentialId) ?? false,
+      // Late-bound: the machine command service is composed further down (POD-7957).
+      daemonDatabaseIdOf: (machineId) => this.machineCommands?.linkDatabaseId(machineId),
       handOffQueuedMessage: async (writer, messageId, sessionId) =>
         (await queuedApplyHooks.handingOn?.(writer, messageId, sessionId)) ?? true,
       recordSpawnPrompt: async (writer, input) => {

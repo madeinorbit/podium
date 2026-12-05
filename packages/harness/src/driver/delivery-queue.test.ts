@@ -110,6 +110,117 @@ describe('daemon restart before typing (POD-5556)', () => {
   })
 })
 
+describe('a recovery row the journal never saw (POD-7957)', () => {
+  const options = { origin: 'human', delivery: 'when-ready' } as const
+  const input = {
+    id: 'lost-in-link',
+    rowId: 'lost-in-link',
+    text: 'forwarded, never read',
+    deliveryRecovery: true,
+  }
+
+  function journalWith(id: string | undefined) {
+    const stored = new Set<string>()
+    const started = new Set<string>()
+    const journal: DeliveryJournal = {
+      ...(id !== undefined ? { id } : {}),
+      read: (row) => (stored.has(row) ? { typingStarted: started.has(row) } : undefined),
+      store: (row) => {
+        stored.add(row)
+      },
+      start: (row) => {
+        started.add(row)
+      },
+      clear: (row) => {
+        started.delete(row)
+      },
+      record: vi.fn(),
+    }
+    return { journal, stored, started }
+  }
+
+  function idleOwner(journal: DeliveryJournal) {
+    const emit = vi.fn<(event: RuntimeEventBody) => void>()
+    const send = vi.fn(async (_input: TurnInput, sendOptions: SendOptions) => {
+      sendOptions.onTypingStarted?.()
+      return {
+        outcome: 'accepted',
+        turnEpoch: 1,
+        deliveredAs: 'when-ready',
+        provenBy: 'protocol-ack',
+        at: new Date().toISOString(),
+      }
+    })
+    const handle = withDeliveryQueue(
+      {
+        send,
+        state: async () => ({ phase: 'idle' }),
+        stop: async () => {},
+      } as unknown as AgentSessionHandle,
+      emit,
+      undefined,
+      undefined,
+      journal,
+    )
+    return { handle, send, emit }
+  }
+
+  const outcomes = (emit: ReturnType<typeof idleOwner>['emit']) =>
+    emit.mock.calls.map(([event]) => (event.t === 'delivery' ? event.outcome : event.t))
+
+  it('types it once when the server first handed it to this journal', async () => {
+    vi.useFakeTimers()
+    const { journal, stored, started } = journalWith('db-here')
+    const owner = idleOwner(journal)
+    await owner.handle.send({ ...input, deliveryJournal: 'db-here' }, options)
+    await vi.advanceTimersByTimeAsync(200)
+    // The same row again (a second recovery forward) is the same row.
+    await owner.handle.send({ ...input, deliveryJournal: 'db-here' }, options)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(owner.send).toHaveBeenCalledTimes(1)
+    expect(stored.has(input.rowId)).toBe(true)
+    expect(started.has(input.rowId)).toBe(true)
+    expect(outcomes(owner.emit)).toEqual(['delivered', 'delivered'])
+    await owner.handle.stop()
+  })
+
+  it.each([
+    ['another journal', 'db-elsewhere', 'db-here'],
+    ['no journal named', undefined, 'db-here'],
+    ['a journal without an id', 'db-here', undefined],
+  ])('stays unconfirmed for %s', async (_case, named, own) => {
+    vi.useFakeTimers()
+    const { journal, stored } = journalWith(own)
+    const owner = idleOwner(journal)
+    await owner.handle.send(
+      { ...input, ...(named !== undefined ? { deliveryJournal: named } : {}) },
+      options,
+    )
+    await vi.advanceTimersByTimeAsync(200)
+    expect(owner.send).not.toHaveBeenCalled()
+    expect(stored.size).toBe(0)
+    expect(owner.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: input.rowId, outcome: 'failed', cause: 'unconfirmed' }),
+    )
+    await owner.handle.stop()
+  })
+
+  it('keeps a recorded start on the unconfirmed path even when the journal matches', async () => {
+    vi.useFakeTimers()
+    const { journal, stored, started } = journalWith('db-here')
+    stored.add(input.rowId)
+    started.add(input.rowId)
+    const owner = idleOwner(journal)
+    await owner.handle.send({ ...input, deliveryJournal: 'db-here' }, options)
+    await vi.advanceTimersByTimeAsync(200)
+    expect(owner.send).not.toHaveBeenCalled()
+    expect(owner.emit).toHaveBeenCalledWith(
+      expect.objectContaining({ rowId: input.rowId, outcome: 'failed', cause: 'unconfirmed' }),
+    )
+    await owner.handle.stop()
+  })
+})
+
 describe('exact history proof contradicting a final failure (POD-4894)', () => {
   it.each([
     ['entry', 'server'],

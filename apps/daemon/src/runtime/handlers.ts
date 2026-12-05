@@ -262,6 +262,10 @@ export const runtimeHandlers: Pick<
             deliveryRecovery: msg.deliveryRecovery,
             // The program holds it durably (POD-4886): watch again, type nothing.
             ...(msg.deliveryRecovery && msg.held === 'durable' ? { held: 'durable' as const } : {}),
+            // The journal the row was first handed to (POD-7957).
+            ...(msg.deliveryRecovery && msg.deliveryJournal
+              ? { deliveryJournal: msg.deliveryJournal }
+              : {}),
             initialPrompt: msg.initialPrompt,
             text: msg.text,
             attachments: msg.attachments,

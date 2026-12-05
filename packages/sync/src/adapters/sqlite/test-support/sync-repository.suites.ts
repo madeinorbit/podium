@@ -347,6 +347,7 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
         'queued_at',
         'attempts',
         'delivery_owner',
+        'delivery_journal',
         'input_origin',
         'principal_kind',
         'principal_ref',
@@ -590,6 +591,7 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
           queuedAt: 10,
           attempts: 0,
           deliveryOwner: null,
+          deliveryJournal: null,
           inputOrigin: 'human',
           principalKind: 'agent',
           principalRef: 'agent-7',
@@ -717,6 +719,35 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
       expect(await custody()).toEqual([
         [null, 0],
         ['daemon', 2],
+      ])
+    })
+
+    it('keeps the journal only on a first reservation, and clears it on release (POD-7957)', async () => {
+      await enqueue('m1', 's1', 1)
+      await enqueue('m2', 's1', 2)
+      const journals = async () =>
+        (await repo.listQueuedMessages(session('s1'))).map((m) => [m.id, m.deliveryJournal])
+      await repo.reserveQueuedDelivery('m1', 'db-1')
+      expect(await journals()).toEqual([
+        ['m1', 'db-1'],
+        ['m2', null],
+      ])
+      await repo.releaseQueuedDelivery('m1', 0)
+      expect(await journals()).toEqual([
+        ['m1', null],
+        ['m2', null],
+      ])
+      // A row with attempts already went somewhere: no journal is claimed for it.
+      await repo.bumpQueuedAttempts('m2')
+      await repo.reserveQueuedDelivery('m2', 'db-1')
+      expect(await journals()).toEqual([
+        ['m1', null],
+        ['m2', null],
+      ])
+      await repo.reserveQueuedDelivery('m1')
+      expect(await journals()).toEqual([
+        ['m1', null],
+        ['m2', null],
       ])
     })
 

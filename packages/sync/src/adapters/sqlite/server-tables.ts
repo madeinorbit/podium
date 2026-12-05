@@ -41,6 +41,7 @@ export type QueuedMessagesTable = SQLiteTable & {
   readonly queuedAt: SQLiteColumn
   readonly attempts: SQLiteColumn
   readonly deliveryOwner: SQLiteColumn
+  readonly deliveryJournal: SQLiteColumn
   readonly inputOrigin: SQLiteColumn
   readonly principalKind: SQLiteColumn
   readonly principalRef: SQLiteColumn

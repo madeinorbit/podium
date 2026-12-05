@@ -66,6 +66,8 @@ function harness(
     agentKind?: 'claude-code' | 'shell'
     /** Switch the fake gateway between receipts mid-test (migration (c)). */
     deliver?: (input: { turnId: string; deliveryRecovery?: boolean }) => TurnReceipt
+    /** The daemon database the machine link states (POD-7957); absent = none stated. */
+    journal?: () => string | undefined
   } = {},
 ) {
   const rows: Array<QueuedInboxMessage & { sessionId: SessionId; queuedAt: number }> = []
@@ -119,9 +121,11 @@ function harness(
       },
       list: async (id: SessionId) => rows.filter((row) => row.sessionId === id),
       count: async (id: SessionId) => rows.filter((row) => row.sessionId === id).length,
-      reserveDelivery: async (id: string) => {
+      reserveDelivery: async (id: string, journal?: string | null) => {
         const row = rows.find((candidate) => candidate.id === id)
         if (row) {
+          // As the store's statement: the journal only on a row never reserved before.
+          row.deliveryJournal = row.attempts === 0 ? (journal ?? null) : null
           row.attempts = Math.max(row.attempts, 1)
           row.deliveryOwner = 'daemon'
         }
@@ -131,6 +135,7 @@ function harness(
         if (row?.deliveryOwner === 'daemon') {
           row.attempts = attempts
           row.deliveryOwner = null
+          row.deliveryJournal = null
         }
       },
       // Legacy-only supplements: ignored by the gateway-only inbox, required
@@ -223,6 +228,7 @@ function harness(
       return { ok: true }
     },
     contractCancel: vi.fn(async () => ({ ok: true as const })),
+    deliveryJournalOf: () => options.journal?.(),
     contractDeliver: async (input: { turnId: string; deliveryRecovery?: boolean }) => {
       contractSends.push(input)
       return deliver(input)
@@ -619,5 +625,98 @@ describe('previous-release rows drain once through the gateway (POD-4427 migrati
     expect(shell.sent).toHaveLength(2)
     expect(shell.rows).toEqual([])
     expect(shell.applied).toEqual([{ sourceMessageId: 'msg_shell_settle', sessionId: SID }])
+  })
+})
+
+describe('the daemon database a row was first handed to (POD-7957)', () => {
+  const unverified = (): TurnReceipt => ({
+    outcome: 'unverified',
+    deliveredAs: 'when-ready',
+    verificationWindowMs: 0,
+    at: new Date().toISOString(),
+  })
+
+  it('is kept with the first reservation and sent with every recovery forward', async () => {
+    let journal = 'db-1'
+    let receipt: TurnReceipt = unverified()
+    const h = harness({ journal: () => journal, deliver: () => receipt })
+
+    await h.inbox.queueText({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'handed to db-1, answer lost',
+      sourceMessageId: 'msg_lost',
+      principal: agentPrincipal(),
+    })
+    await flush()
+    expect(h.contractSends).toHaveLength(1)
+    expect(h.contractSends[0]).toMatchObject({ turnId: 'msg_lost', deliveryRecovery: false })
+    expect(h.contractSends[0]).not.toHaveProperty('deliveryJournal')
+    expect(h.rows[0]).toMatchObject({ deliveryOwner: 'daemon', deliveryJournal: 'db-1' })
+
+    // The link now states another database: the row still names the first.
+    journal = 'db-2'
+    receipt = acceptedReceipt()
+    await h.inbox.drain(SID)
+    await flush()
+    expect(h.contractSends).toHaveLength(2)
+    expect(h.contractSends[1]).toMatchObject({
+      turnId: 'msg_lost',
+      deliveryRecovery: true,
+      deliveryJournal: 'db-1',
+    })
+  })
+
+  it('names no journal for a row that went out before it was reserved', async () => {
+    const h = harness({ journal: () => 'db-1' })
+    h.rows.push({
+      delivery: 'when-ready',
+      id: 'old-row',
+      sessionId: SID,
+      queuedAt: 1,
+      text: 'attempted by an older release',
+      attempts: 2,
+      inputOrigin: 'controller',
+      principal: agentPrincipal(),
+      sourceMessageId: null,
+    })
+
+    await h.inbox.drain(SID)
+    await flush()
+    expect(h.contractSends).toHaveLength(1)
+    expect(h.contractSends[0]).toMatchObject({ turnId: 'old-row', deliveryRecovery: true })
+    expect(h.contractSends[0]).not.toHaveProperty('deliveryJournal')
+    expect(h.rows[0]?.deliveryJournal ?? null).toBeNull()
+  })
+
+  it('is cleared by a refusal that proves nothing was written, and taken again', async () => {
+    let journal: string | undefined
+    let bound = false
+    const h = harness({
+      journal: () => journal,
+      deliver: () =>
+        bound
+          ? unverified()
+          : { outcome: 'refused', refusal: { reason: 'not_running', detail: 'no machine' } },
+    })
+
+    await h.inbox.queueText({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'refused, then handed to db-3',
+      sourceMessageId: 'msg_refused',
+      principal: agentPrincipal(),
+    })
+    await flush()
+    expect(h.rows[0]).toMatchObject({ attempts: 0 })
+    expect(h.rows[0]?.deliveryJournal ?? null).toBeNull()
+
+    journal = 'db-3'
+    bound = true
+    await h.inbox.drain(SID)
+    await flush()
+    expect(h.contractSends).toHaveLength(2)
+    expect(h.contractSends[1]).toMatchObject({ deliveryRecovery: false })
+    expect(h.rows[0]).toMatchObject({ deliveryOwner: 'daemon', deliveryJournal: 'db-3' })
   })
 })

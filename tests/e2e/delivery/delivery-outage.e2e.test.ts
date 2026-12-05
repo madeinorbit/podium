@@ -87,19 +87,6 @@ const SCREEN_ECHO: readonly ViolationKind[] = [
  * logs as noted. See "THE LEGACY CONTROL ARM" above for how this is enforced.
  */
 const KNOWN: Record<string, Known> = {
-  // The message forwarded into the stalled link never reached the daemon (the
-  // lane waits until the stall holds its frame, so the server HAS attempted it); the
-  // re-forward after the server restart carries `deliveryRecovery` (inbox.ts
-  // `attempts > 0`) and the daemon fails any recovery row it does not know
-  // without typing it (delivery-queue.ts `deliveryRecovery ⇒ failed`).
-  // Since POD-4775 the daemon labels that failure `unconfirmed` and the server
-  // records the row `unknown` rather than failed — honest, but outside this
-  // scenario's declared window until the journal can tell "never typed".
-  'server-crash': {
-    must: [['lost', 'unknown-outside-window']],
-    may: SCREEN_ECHO,
-    until: 'POD-4777 (daemon delivery journal replaces the recovery ⇒ failed rule)',
-  },
   // Typed before the kill. Since POD-4775 the new daemon's recovery failure is
   // labelled `unconfirmed` and the server records the row `unknown` — the
   // allowed answer here — which is what this scenario shows on most runs. On

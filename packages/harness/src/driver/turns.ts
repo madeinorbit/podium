@@ -50,6 +50,15 @@ export interface TurnInput {
   /** An earlier owner reserved this row; consult the daemon typing journal. */
   deliveryRecovery?: boolean
   /**
+   * WHICH JOURNAL THE ROW WAS FIRST HANDED TO (POD-7957): the `database_id`
+   * of the daemon database behind the machine link when the server first
+   * reserved the row, carried on a recovery. A journal with this id and no
+   * record of the row proves the row never reached a daemon: the frame was
+   * lost on the way, so it is typed like a fresh row. Absent, or another
+   * journal's id, a missing record stays ambiguous.
+   */
+  deliveryJournal?: string
+  /**
    * THE PROGRAM HOLDS THIS ROW DURABLY (POD-4886; POD-4819 §9): the server's
    * record of an earlier owner's `accepted` receipt with `held: 'durable'`,
    * carried on a recovery. The program keeps it across its own restart and may

@@ -77,6 +77,8 @@ interface Link {
   readonly epoch: number
   /** The last mark stated on this link: the same mark again means the daemon saw a gap. */
   lastMark: number
+  /** The `database_id` of the daemon database behind this link, as its last mark stated. */
+  databaseId: string
 }
 
 type MarkDecision =
@@ -113,6 +115,16 @@ export class MachineCommandService {
 
   private get store(): SessionStore {
     return this.deps.store
+  }
+
+  /**
+   * The `database_id` of the daemon database behind this process's link to the machine, as the
+   * daemon's mark stated it; `undefined` while no daemon has stated one here. The session inbox
+   * records it with a row it hands over, so the daemon can later tell a row lost on the way from
+   * one its database took (POD-7957).
+   */
+  linkDatabaseId(machineId: MachineId): string | undefined {
+    return this.links.get(machineId)?.databaseId
   }
 
   /** Listen for nudges. */
@@ -306,11 +318,16 @@ export class MachineCommandService {
     // that moved is progress: only what was never handed over goes out.
     const link = this.links.get(machineId)
     if (!link || link.epoch !== decision.epoch || link.lastMark === message.mark) {
-      this.links.set(machineId, { epoch: decision.epoch, lastMark: message.mark })
+      this.links.set(machineId, {
+        epoch: decision.epoch,
+        lastMark: message.mark,
+        databaseId: message.databaseId,
+      })
       await this.handOver(machineId, 'resend', true)
       return
     }
     link.lastMark = message.mark
+    link.databaseId = message.databaseId
     await this.handOver(machineId, 'new', false)
   }
 

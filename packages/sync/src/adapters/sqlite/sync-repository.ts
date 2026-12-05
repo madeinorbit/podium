@@ -594,6 +594,8 @@ export interface QueuedMessageRecord {
   queuedAt: number
   attempts: number
   deliveryOwner: string | null
+  /** The daemon database the row was first handed to (POD-7957); null = not known. */
+  deliveryJournal: string | null
   inputOrigin: ObservationInputOrigin
   principalKind: 'user' | 'agent' | 'system'
   principalRef: string
@@ -620,6 +622,7 @@ function decodeQueuedRow(r: Record<string, unknown>): QueuedMessageRecord {
     queuedAt: Number(r.queuedAt),
     attempts: r.attempts as number,
     deliveryOwner: (r.deliveryOwner as string | null) ?? null,
+    deliveryJournal: (r.deliveryJournal as string | null) ?? null,
     inputOrigin: (r.inputOrigin as ObservationInputOrigin | null) ?? 'unknown',
     principalKind: r.principalKind as 'user' | 'agent' | 'system',
     principalRef: r.principalRef as string,
@@ -655,6 +658,7 @@ function serverTableQueries(
     queuedAt: queued.queuedAt,
     attempts: queued.attempts,
     deliveryOwner: queued.deliveryOwner,
+    deliveryJournal: queued.deliveryJournal,
     inputOrigin: queued.inputOrigin,
     principalKind: queued.principalKind,
     principalRef: queued.principalRef,
@@ -805,17 +809,27 @@ function serverTableQueries(
     ),
 
     // Two-argument `MAX` is SQLite's scalar maximum; Postgres spells it `GREATEST`.
+    // The journal is kept only on a row no forward ever reserved (POD-7957): a row with
+    // attempts already went somewhere, and where is not known.
     reserveQueuedDelivery: dialectPrepared()({
       sqlite: (db) =>
         db
           .update(queued)
-          .set({ deliveryOwner: 'daemon', attempts: sql`max(${queued.attempts}, 1)` })
+          .set({
+            deliveryOwner: 'daemon',
+            attempts: sql`max(${queued.attempts}, 1)`,
+            deliveryJournal: sql`case when ${queued.attempts} = 0 then ${sql.placeholder('journal')} else null end`,
+          })
           .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
           .prepare(),
       pg: (db) =>
         db
           .update(queued)
-          .set({ deliveryOwner: 'daemon', attempts: sql`greatest(${queued.attempts}, 1)` })
+          .set({
+            deliveryOwner: 'daemon',
+            attempts: sql`greatest(${queued.attempts}, 1)`,
+            deliveryJournal: sql`case when ${queued.attempts} = 0 then ${sql.placeholder('journal')}::text else null end`,
+          })
           .where(inWorkspace(queued, eq(queued.id, param(queued.id, 'id'))))
           .prepare(),
     }),
@@ -823,7 +837,7 @@ function serverTableQueries(
     releaseQueuedDelivery: prepared((db) =>
       db
         .update(queued)
-        .set({ deliveryOwner: null, attempts: sql.placeholder('attempts') })
+        .set({ deliveryOwner: null, deliveryJournal: null, attempts: sql.placeholder('attempts') })
         .where(
           inWorkspace(
             queued,
@@ -1445,9 +1459,11 @@ export class SyncRepository {
   }
 
   /** Reserve custody before the RPC. A crash after this commit is ambiguous,
-   * never permission to type the row again on a replacement daemon. */
-  async reserveQueuedDelivery(id: string): Promise<void> {
-    await this.serverTables.reserveQueuedDelivery(this.db).run({ id })
+   * never permission to type the row again on a replacement daemon, unless that
+   * daemon's database is `journal`, the one the row was first handed to, and it
+   * has no record of the row (POD-7957). */
+  async reserveQueuedDelivery(id: string, journal: string | null = null): Promise<void> {
+    await this.serverTables.reserveQueuedDelivery(this.db).run({ id, journal })
   }
 
   /** Undo {@link reserveQueuedDelivery} after a refusal that proves nothing

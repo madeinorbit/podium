@@ -199,11 +199,13 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     canSend: () => connection?.acceptsMachineSettings() ?? false,
   })
   const queueDrainOutbox = createQueueDrainOutbox(reportStore)
-  const runtimeEventOutbox = createRuntimeEventOutbox(reportStore)
+  const databaseId = daemonDatabaseIdentity(reportStore.db).databaseId
+  // The delivery journal names this database: the server records it with each row it hands
+  // over, so a row lost on the way can be told from one this database took (POD-7957).
+  const runtimeEventOutbox = createRuntimeEventOutbox(reportStore, { journalId: databaseId })
   // MACHINE REPORTS (POD-7725): everything this machine reports to the server waits in the
   // daemon database and goes through this one sender, after a handshake on every connect. Sends
   // only on a link whose server accepted machine.reports.v1; without it the reports wait.
-  const databaseId = daemonDatabaseIdentity(reportStore.db).databaseId
   const machineReports = new MachineReportSender({
     store: machineReportsOf(reportStore).store,
     databaseId,

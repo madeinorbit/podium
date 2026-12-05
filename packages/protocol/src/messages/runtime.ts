@@ -934,6 +934,14 @@ export const RuntimeSendRequestMessage = z.object({
    * none, which the daemon derives from `permissionMode`.
    */
   posture: SessionPostureSchema.optional(),
+  /**
+   * On a recovery (POD-7957): the `database_id` of the daemon database the
+   * server first handed this row to. A daemon whose database has that id and
+   * no record of the row knows the row never reached it, and types it. Never
+   * part of `requestDigest`. Appended at the END; an older daemon strips it and
+   * settles the recovery as unconfirmed, as it always did.
+   */
+  deliveryJournal: z.string().min(1).optional(),
 })
 export type RuntimeSendRequestMessage = z.infer<typeof RuntimeSendRequestMessage>
 

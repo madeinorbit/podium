@@ -1248,6 +1248,8 @@ export class DaemonRpcService {
       deliveryRecovery?: boolean
       /** On a recovery: the program holds the row durably (POD-4886). */
       held?: 'durable'
+      /** On a recovery: the daemon database the row was first handed to (POD-7957). */
+      deliveryJournal?: string
       initialPrompt?: boolean
       turnId?: string
       text: string
@@ -1322,6 +1324,9 @@ export class DaemonRpcService {
         ...(input.access ? { access: input.access } : {}),
         // Appended at the END, as the frame declares it (POD-6858).
         ...(input.posture ? { posture: input.posture } : {}),
+        ...(input.rowId && input.deliveryRecovery && input.deliveryJournal
+          ? { deliveryJournal: input.deliveryJournal }
+          : {}),
       }),
       machineId,
     )

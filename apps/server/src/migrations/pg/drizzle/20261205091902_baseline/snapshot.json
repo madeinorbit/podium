@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "6bcf16d8-8823-4932-85a2-1e79485ba169",
+  "id": "4bf7465e-c31f-4d26-84f5-fe3c2a9bc0a1",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -12259,6 +12259,19 @@
       "generated": null,
       "identity": null,
       "name": "queue_order",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "queued_messages"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "delivery_journal",
       "entityType": "columns",
       "schema": "public",
       "table": "queued_messages"

@@ -60,6 +60,7 @@ export const testQueuedMessages = sqliteTable(
     failureReportedAt: integer('failure_reported_at'),
     ...workspaceColumn(),
     queueOrder: integer('queue_order').default(0).notNull(),
+    deliveryJournal: text('delivery_journal'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id], name: 'queued_messages_pk' }),
@@ -307,6 +308,7 @@ export function createTestSyncDatabase(): SqlDatabase {
        failure_reported_at INTEGER,
        workspace_id  TEXT NOT NULL,
        queue_order   INTEGER NOT NULL DEFAULT 0,
+       delivery_journal TEXT,
        PRIMARY KEY (workspace_id, id),
        CONSTRAINT queued_messages_principal_kind CHECK (principal_kind IN ('user','agent','system')),
        CONSTRAINT queued_messages_actor_kind CHECK (actor_kind IN ('user','agent','system'))

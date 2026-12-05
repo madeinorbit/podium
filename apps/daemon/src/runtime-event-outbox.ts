@@ -153,7 +153,13 @@ export function confirmationSettles(
  * Only pending() reads the backlog, because its callers send all of it (a reconnect replay, a
  * retry tick).
  */
-export function createRuntimeEventOutbox(store: ReportStore): RuntimeEventOutbox {
+export function createRuntimeEventOutbox(
+  store: ReportStore,
+  options: {
+    /** The daemon database's `database_id`, which the delivery journal reports as its id. */
+    readonly journalId?: string
+  } = {},
+): RuntimeEventOutbox {
   const load = (sessionId: SessionId, rowId: string): TypingRecord | undefined => {
     const row = store.readDeliveryRecord(sessionId, rowId)
     if (!row) return undefined
@@ -197,6 +203,7 @@ export function createRuntimeEventOutbox(store: ReportStore): RuntimeEventOutbox
   return {
     deliveryJournal(sessionId) {
       return {
+        ...(options.journalId !== undefined ? { id: options.journalId } : {}),
         read(rowId) {
           const saved = load(sessionId, rowId)
           const event = saved?.outcome

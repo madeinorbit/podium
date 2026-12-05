@@ -143,6 +143,8 @@ export interface RuntimeDaemonRpcPort {
       deliveryRecovery?: boolean
       /** On a recovery: the program holds the row durably (POD-4886). */
       held?: 'durable'
+      /** On a recovery: the daemon database the row was first handed to (POD-7957). */
+      deliveryJournal?: string
       initialPrompt?: boolean
       turnId?: string
       text: string
@@ -292,6 +294,8 @@ export class SessionRuntimeGateway {
     deliveryRecovery?: boolean
     /** On a recovery: the program holds the row durably (POD-4886). */
     held?: 'durable'
+    /** On a recovery: the daemon database the row was first handed to (POD-7957). */
+    deliveryJournal?: string
     initialPrompt?: boolean
     turnId?: string
     text: string

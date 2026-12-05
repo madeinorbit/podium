@@ -93,6 +93,7 @@ function inboxRowOf(row: QueuedMessageRow): QueuedInboxMessage {
     queuedAt: row.queuedAt,
     attempts: row.attempts,
     deliveryOwner: row.deliveryOwner,
+    deliveryJournal: row.deliveryJournal,
     inputOrigin: row.inputOrigin,
     principal: {
       kind: row.principalKind,
@@ -625,6 +626,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // Rows to a session whose credential was withdrawn stay queued (POD-7591).
     inputHeld: (session) =>
       deps.credentialInputHeld?.(session.sessionId, credentialNamedBy(session)) ?? false,
+    // The daemon database behind this process's link to the session's machine (POD-7957).
+    deliveryJournalOf: (sessionId) => {
+      const machineId = bag.sessions.get(sessionId)?.machineId
+      return machineId ? deps.daemonDatabaseIdOf?.(machineId) : undefined
+    },
     queue: {
       enqueue,
       count: async (sessionId) =>
@@ -633,7 +639,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         const rows: Promise<QueuedMessageRow[]> = store.sync.listQueuedMessages(sessionId)
         return (await rows).map(inboxRowOf)
       },
-      reserveDelivery: (id) => store.sync.reserveQueuedDelivery(id),
+      reserveDelivery: (id, journal) => store.sync.reserveQueuedDelivery(id, journal ?? null),
       releaseDelivery: (id, attempts) => store.sync.releaseQueuedDelivery(id, attempts),
       delete: (id) => store.sync.deleteQueuedMessage(id),
       // The saved marks of POD-7911 (design POD-7834 D3, D4): each one guarded statement.
@@ -887,6 +893,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         rowId: input.turnId,
         deliveryRecovery: input.deliveryRecovery,
         ...(input.held ? { held: input.held } : {}),
+        ...(input.deliveryJournal ? { deliveryJournal: input.deliveryJournal } : {}),
         initialPrompt: input.initialPrompt,
         text: input.text,
         origin: input.origin,

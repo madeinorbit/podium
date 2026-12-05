@@ -48,11 +48,22 @@ const EXACT_HISTORY_IDS: ReadonlySet<string> = new Set([
 
 export type DeliveryOutcome = Extract<RuntimeEventBody, { t: 'delivery' }>
 
-/** The daemon's existing runtime-event journal, scoped to this session. Only
- * a retained stored record proves coverage of a row's first admission; a missing
- * record may predate this journal or mean it was lost. Outcomes are recorded
- * before the event sink and pruned by the ordinary server acknowledgement. */
+/** The daemon's existing runtime-event journal, scoped to this session. A
+ * retained stored record proves coverage of a row's first admission. A missing
+ * record may predate this journal or mean it was lost, unless the server says
+ * the row was first handed to this very journal ({@link DeliveryJournal.id}).
+ * Outcomes are recorded before the event sink and pruned by the ordinary
+ * server acknowledgement. */
 export interface DeliveryJournal {
+  /**
+   * The identity of the store behind this journal (the daemon database's
+   * `database_id`), when it has one. Every row any daemon on this store took
+   * is recorded in it before the row is answered or typed, and a record goes
+   * only after the server confirmed the row's final outcome. So a recovery
+   * row the server first handed to THIS id, with no record here, never
+   * reached a daemon (POD-7957).
+   */
+  readonly id?: string
   read(rowId: string): { typingStarted: boolean; outcome?: DeliveryOutcome } | undefined
   /** Record a fresh (never reserved before) row before admitting it to the queue. */
   store(rowId: string): void
@@ -632,14 +643,23 @@ export function withDeliveryQueue(
         },
       }
     }
-    if (
-      input.deliveryRecovery === false &&
+    // A RECOVERY ROW THIS JOURNAL NEVER SAW (POD-7957). The server reserves a
+    // row before it forwards it, so a frame lost with a dying link comes back
+    // as a recovery. When the server first handed it to this journal and the
+    // journal has no record, no daemon ever took it: it is fresh.
+    const unseen =
       !finished.has(input.rowId) &&
       !rows.has(input.rowId) &&
       !held.has(input.rowId) &&
       !journal?.read(input.rowId)
-    )
-      journal?.store(input.rowId)
+    const fresh =
+      input.deliveryRecovery === false ||
+      (input.deliveryRecovery === true &&
+        input.held !== 'durable' &&
+        unseen &&
+        journal?.id !== undefined &&
+        input.deliveryJournal === journal.id)
+    if (fresh && unseen) journal?.store(input.rowId)
     const recovered = journal?.read(input.rowId)
     const recorded = recovered?.outcome
     const prior =
@@ -656,7 +676,7 @@ export function withDeliveryQueue(
               deliveryRecovery:
                 recovered?.typingStarted === true ||
                 recorded?.outcome === 'accepted' ||
-                (input.deliveryRecovery !== false && (!recovered || input.held === 'durable')),
+                (!fresh && (!recovered || input.held === 'durable')),
               ...(recorded?.outcome === 'accepted' && recorded.held === 'durable'
                 ? { held: 'durable' }
                 : {}),

@@ -1669,6 +1669,12 @@ export const queuedMessages = sqliteTable(
     // on both engines, with no wall clock and no engine row order in it. The DEFAULT
     // exists only so the column could be added in place; every insert names it.
     queueOrder: integer('queue_order').default(0).notNull(),
+    // THE DAEMON DATABASE THE ROW WAS FIRST HANDED TO (POD-7957): the `database_id` the
+    // machine link stated when a forward first reserved the row, null when no link had
+    // stated one or the row had gone out before. A recovery forward carries it; a daemon
+    // whose database has this id and no record of the row knows the forward never reached
+    // it, and types the row. Cleared with the reservation. No record reads it.
+    deliveryJournal: text('delivery_journal'),
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id], name: 'queued_messages_pk' }),

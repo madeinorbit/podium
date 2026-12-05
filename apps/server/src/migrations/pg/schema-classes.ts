@@ -360,7 +360,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   queued_messages: {
     json: 'attachments_json',
-    text: 'id session_id text input_origin delivery_owner principal_kind principal_ref delegation_ref actor_kind actor_id on_behalf_of source_message_id delivery workspace_id',
+    text: 'id session_id text input_origin delivery_owner principal_kind principal_ref delegation_ref actor_kind actor_id on_behalf_of source_message_id delivery workspace_id delivery_journal',
   },
   quota_windows: {
     json: 'trail_json',

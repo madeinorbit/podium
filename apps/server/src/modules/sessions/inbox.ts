@@ -248,6 +248,8 @@ export interface QueuedInboxMessage {
   queuedAt: number
   attempts: number
   deliveryOwner?: string | null
+  /** The daemon database the row was first handed to (POD-7957); absent = not known. */
+  deliveryJournal?: string | null
   inputOrigin: ObservationInputOrigin
   principal: InboxPrincipalReference
   sourceMessageId: string | null
@@ -314,8 +316,12 @@ export interface InboxQueuePort {
   list(sessionId: SessionId): Promise<QueuedInboxMessage[]>
   /** How many rows the session's durable queue holds: one indexed count. */
   count(sessionId: SessionId): Promise<number>
-  /** UNBRANDED BY DECISION: queue primary key; may be a mutation id or a generated UUID. */
-  reserveDelivery?(id: string): Promise<void>
+  /**
+   * Take custody before the forward. `journal` is the `database_id` of the daemon database
+   * behind the machine link the row goes to; it is kept only on a row never reserved before
+   * (POD-7957). UNBRANDED BY DECISION: queue primary key; may be a mutation id or a generated UUID.
+   */
+  reserveDelivery?(id: string, journal?: string | null): Promise<void>
   /** Undo a reservation a proven-unwritten forward took (POD-4622): no owner,
    *  and the attempts count the row had before it. UNBRANDED: see above. */
   releaseDelivery?(id: string, attempts: number): Promise<void>
@@ -504,6 +510,13 @@ export interface SessionInboxDeps {
    * the session runs again on a credential it may use.
    */
   inputHeld?(session: Session): boolean
+  /**
+   * The `database_id` of the daemon database behind this process's link to the session's
+   * machine (POD-7957), when its daemon stated one here. Stored with a row's first reservation
+   * and sent with its recovery forwards: a daemon whose database has that id and no record of
+   * the row knows the forward never reached it.
+   */
+  deliveryJournalOf?(sessionId: SessionId): string | undefined
   queue: InboxQueuePort
   daemon: SessionInputGatewayPort
   authorization: InboxAuthorizationPort
@@ -583,6 +596,8 @@ export interface SessionInboxDeps {
     deliveryRecovery?: boolean
     /** On a recovery: the program holds the row durably (POD-4886). */
     held?: 'durable'
+    /** On a recovery: the daemon database the row was first handed to (POD-7957). */
+    deliveryJournal?: string
     initialPrompt?: boolean
     delivery: QueuedDelivery
     attachments?: readonly StagedAttachmentRef[]
@@ -1585,7 +1600,11 @@ export class SessionInbox {
         // replacement owner it means confirm-or-fail, never replay the prompt.
         const reservedHere = row.deliveryOwner !== 'daemon'
         const attemptsBeforeReservation = row.attempts
-        if (reservedHere) await this.deps.queue.reserveDelivery(row.id)
+        if (reservedHere)
+          await this.deps.queue.reserveDelivery(
+            row.id,
+            this.deps.deliveryJournalOf?.(sessionId) ?? null,
+          )
         if (!current()) return false
         if (!(await this.deps.queue.list(sessionId)).some((entry) => entry.id === row.id)) continue
         if (!current()) return false
@@ -1601,6 +1620,9 @@ export class SessionInbox {
             principal: row.principal,
             deliveryRecovery: recovery,
             ...(heldDurably ? { held: 'durable' as const } : {}),
+            // The journal the FIRST reservation named (POD-7957): this forward's own
+            // reservation names the same link, so only a re-forward reads it back.
+            ...(recovery && row.deliveryJournal ? { deliveryJournal: row.deliveryJournal } : {}),
             initialPrompt: isInitialPromptRow(sessionId, row),
             delivery: row.delivery,
             ...(attachments?.length ? { attachments } : {}),
