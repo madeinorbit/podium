@@ -498,6 +498,23 @@ export const APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   ],
 ])
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261205162356_remove-superagent/migration.sql',
+  {
+    reason:
+      'Operator decision 2026-12-05 (POD-7964): removes the feature and its unused read cursor; normalizes old sender labels before narrowing the message CHECK. Shared sessions, history, automations, concertmaster and direct attachments remain, with an upgrade test from released 0.4.0.',
+    admits: [
+      { kind: 'table-rebuild', table: 'messages' },
+      { kind: 'drop-table', table: 'messaging_issue_topics' },
+      { kind: 'drop-table', table: 'superagent_messages' },
+      { kind: 'drop-table', table: 'superagent_pending_turns' },
+      { kind: 'drop-table', table: 'superagent_queued_inputs' },
+      { kind: 'drop-table', table: 'superagent_threads' },
+      { kind: 'drop-table', table: 'user_read_position' },
+    ],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [
