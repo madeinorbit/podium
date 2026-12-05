@@ -1157,11 +1157,11 @@ export function createGrokAcpRuntime(
       session.nativeArchiveSyncRunning = false
     }
   }
-  function answeredBy(options?: AnswerOptions): 'policy' | 'superagent' | 'human' {
+  function answeredBy(options?: AnswerOptions): 'policy' | 'agent' | 'human' {
     return options?.principal?.kind === 'system'
       ? 'policy'
       : options?.principal?.kind === 'agent'
-        ? 'superagent'
+        ? 'agent'
         : 'human'
   }
 
@@ -1169,7 +1169,7 @@ export function createGrokAcpRuntime(
     session: DriverSession,
     id: string,
     at: string,
-    by: 'policy' | 'superagent' | 'human',
+    by: 'policy' | 'agent' | 'human',
   ): void {
     if (!session.interactions.delete(id)) return
     emit(session, { t: 'interaction', ev: { ev: 'answered', id, answeredBy: by, at } }, at)

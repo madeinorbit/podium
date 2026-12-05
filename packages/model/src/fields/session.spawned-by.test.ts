@@ -45,8 +45,6 @@ const ARMS: readonly (readonly [SpawnedByRef, string])[] = [
   [{ kind: 'agent' }, 'agent'],
   [{ kind: 'session', id: S }, 'session:ses_parent'],
   [{ kind: 'issue', id: I }, 'issue:iss_1133'],
-  [{ kind: 'superagent' }, 'superagent'],
-  [{ kind: 'superagent', threadId: T }, 'superagent:thr_9'],
   [{ kind: 'automation', id: A }, 'automation:aut_nightly'],
 ]
 
@@ -137,11 +135,6 @@ describe('isSpawnedBy compares STRUCTURE, not two hand-built strings', () => {
   it('matches the valueless arms exactly', () => {
     expect(isSpawnedBy('user', { kind: 'user' })).toBe(true)
     expect(isSpawnedBy('agent', { kind: 'user' })).toBe(false)
-    // The optional member is part of the identity: a bare `superagent` is NOT
-    // the same provenance as one carrying a thread.
-    expect(isSpawnedBy('superagent', { kind: 'superagent' })).toBe(true)
-    expect(isSpawnedBy('superagent', { kind: 'superagent', threadId: T })).toBe(false)
-    expect(isSpawnedBy('superagent:thr_9', { kind: 'superagent' })).toBe(false)
   })
 })
 
@@ -152,8 +145,6 @@ describe('the legacy corpus the hand-built literals wrote', () => {
     'user',
     'agent',
     'system',
-    'superagent',
-    'superagent:thr_9',
     'session:ses_parent',
     'issue:iss_1133',
     'automation:aut_nightly',

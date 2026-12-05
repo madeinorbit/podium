@@ -14,7 +14,7 @@
  * ---------------------------------------------------------------------------
  *
  * OWNERSHIP. §3.1.6 S6 settles the policy in principle: scheduled automations
- * are DELEGATED like the superagent — "they have a creator, so they run as that
+ * are DELEGATED — "they have a creator, so they run as that
  * person with that person's current rights", inheriting §3.1.3 A1's live
  * evaluation so revoking someone stops their cron agents with no reaper to
  * write. `AutomationWire` carries no creator field today, so that is a field

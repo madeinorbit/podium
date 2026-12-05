@@ -62,8 +62,7 @@ import { perUserKeyOfString } from './session-state'
 
 /**
  * Streams a person can hold a read position in. Exactly one today: the
- * cross-project issue-event log the superagent column's chat feed renders
- * (`useIssueEvents` / engraved-column.md §2.5).
+ * cross-project issue-event log.
  */
 export const READ_STREAM_IDS = ['issueEvents'] as const
 export type ReadStreamId = (typeof READ_STREAM_IDS)[number]

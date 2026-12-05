@@ -520,12 +520,18 @@ export const InteractionAnswer = z.discriminatedUnion('kind', [
 ])
 export type InteractionAnswer = z.infer<typeof InteractionAnswer>
 
+// LEGACY(remove-after: 2027-03): accepts the pre-removal answeredBy label from older daemons/servers; remove it once every supported daemon emits agent.
+export const InteractionAnsweredBy = z
+  .enum(['policy', 'superagent', 'human', 'agent'])
+  .transform((value) => (value === 'superagent' ? 'agent' : value))
+export type InteractionAnsweredBy = z.infer<typeof InteractionAnsweredBy>
+
 export const InteractionEvent = z.discriminatedUnion('ev', [
   z.object({ ev: z.literal('asked'), interaction: PendingInteraction }),
   z.object({
     ev: z.literal('answered'),
     id: z.string().min(1),
-    answeredBy: z.enum(['policy', 'superagent', 'human']),
+    answeredBy: InteractionAnsweredBy,
     at: z.string().datetime(),
   }),
   z.object({ ev: z.literal('expired'), id: z.string().min(1), at: z.string().datetime() }),
@@ -611,8 +617,6 @@ export type InteractionStatus = z.infer<typeof InteractionStatus>
 /** Who resolved it. `policy` is the per-session default answer table; there is
  *  no policy ENGINE yet (W2 ships the table only) but the vocabulary is the
  *  spec's and the table already writes this value. */
-export const InteractionAnsweredBy = z.enum(['policy', 'superagent', 'human'])
-export type InteractionAnsweredBy = z.infer<typeof InteractionAnsweredBy>
 
 /** Fields the SERVER aggregate adds to a driver's ask. Same spread-not-extend
  *  reason as {@link INTERACTION_HEAD}, and they go after the tail so the ask's

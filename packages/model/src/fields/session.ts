@@ -97,7 +97,7 @@ export { AgentRuntimeState, Geometry, ResumeRef, SessionOrigin, SessionStatus, W
  *
  * POD-360 measured what the freeform tag cost: the DOCUMENTED arm set and the
  * PRODUCED arm set differed in BOTH directions (`'steward'` was documented and
- * never written; `automation:<id>` and bare `'agent'`/`'system'`/`'superagent'`
+ * never written; `automation:<id>` and bare `'agent'`/`'system'`
  * were written and never documented), exactly ONE consumer parsed the string, and
  * SEVEN rebuilt the template literal to compare — FIVE of them gating
  * parent-session authorization. A tag-format change therefore made those five
@@ -136,8 +136,6 @@ export const SpawnedByRef = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('session'), id: SessionIdField }),
   /** An issue's start/spawn path. */
   z.object({ kind: z.literal('issue'), id: IssueIdField }),
-  /** A superagent thread (ADR 9 D8 S1: per-user, a broad-scope delegation). */
-  z.object({ kind: z.literal('superagent'), threadId: ThreadIdField.optional() }),
   /** A scheduled automation (ADR 9 D8 S6: runs as its creator, live rights). */
   z.object({ kind: z.literal('automation'), id: AutomationIdField }),
 ])
@@ -159,8 +157,6 @@ export const spawnedByTag = (ref: SpawnedByRef): string => {
       return `session:${ref.id}`
     case 'issue':
       return `issue:${ref.id}`
-    case 'superagent':
-      return ref.threadId ? `superagent:${ref.threadId}` : 'superagent'
     case 'automation':
       return `automation:${ref.id}`
   }
@@ -174,7 +170,6 @@ export const spawnedByTag = (ref: SpawnedByRef): string => {
 export const parseSpawnedBy = (tag: string | undefined | null): SpawnedByRef | null => {
   if (!tag) return null
   if (tag === 'user' || tag === 'system' || tag === 'agent') return { kind: tag }
-  if (tag === 'superagent') return { kind: 'superagent' }
   const sep = tag.indexOf(':')
   if (sep <= 0) return null
   // Only the FIRST colon separates: an id that contains one is carried whole
@@ -186,8 +181,6 @@ export const parseSpawnedBy = (tag: string | undefined | null): SpawnedByRef | n
       return { kind: 'session', id: asSessionId(value) }
     case 'issue':
       return { kind: 'issue', id: asIssueId(value) }
-    case 'superagent':
-      return { kind: 'superagent', threadId: asThreadId(value) }
     case 'automation':
       return { kind: 'automation', id: asAutomationId(value) }
     case 'system':

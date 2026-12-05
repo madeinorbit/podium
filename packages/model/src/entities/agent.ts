@@ -40,7 +40,7 @@ export const AgentKind = z.enum([
 ])
 export type AgentKind = z.infer<typeof AgentKind>
 
-/** Type guard for the wire kind (superagent metadata, hook payloads, …). */
+/** Type guard for the wire kind in metadata and hook payloads. */
 export function isAgentKind(v: unknown): v is AgentKind {
   return typeof v === 'string' && (AgentKind.options as readonly string[]).includes(v)
 }

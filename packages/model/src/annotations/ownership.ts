@@ -404,7 +404,7 @@ export type MatrixSection =
   | 'repos-pins-tabs'
   | 'settings-secrets-accounts'
   | 'coordination'
-  | 'messaging-and-superagent'
+  | 'messaging'
   | 'handoff'
   | 'sync-infrastructure'
   | 'multi-user-classes'

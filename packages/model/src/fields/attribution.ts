@@ -80,8 +80,6 @@ import { AgentIdentityIdField, MachineIdField, UserIdField } from '../ids'
  *     third time. Room left; nothing built.
  *
  * Closed by decision: a fifth kind is an ADR 9 D1 amendment, not a convenience.
- * The `superagent` is deliberately absent — D1 makes it an agent delegation with
- * a broad scope, not a fifth principal kind, so it is an `agent` actor here.
  */
 export const ActorRef = z.discriminatedUnion('kind', [
   /** A person acting directly. Both halves of the pair name the same human. */

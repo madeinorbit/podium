@@ -286,43 +286,8 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     matrixRow: ROW.sessionIdentity,
     visibility: 'personal',
   },
-  {
-    symbol: 'ConciergeSessionInfo',
-    entity: 'session',
-    site: 'apps/server/src/modules/superagent/concierge.ts',
-    role: 'R5',
-    purpose: "The session line the superagent's prompt renders.",
-    distinctSemantics:
-      'It FLATTENS `agentState.phase` to `phase` and `issue.seq` to `issueSeq`, because a ' +
-      'prompt line is text assembly and a nested read there is a null-check per field. Those ' +
-      'flattenings are renames of shared facts, not new facts.',
-    composition: {
-      state: 'pending',
-      owner: 'POD-1141',
-      blocker:
-        'a Pick plus two declared flattenings; FocusSessionInfo already extends it, so the two ' +
-        'land together',
-    },
-    matrixRow: ROW.sessionIdentity,
-    visibility: 'personal',
-  },
-  {
-    symbol: 'FocusSessionInfo',
-    entity: 'session',
-    site: 'apps/server/src/modules/superagent/global.ts',
-    role: 'R5',
-    purpose: 'The concierge line plus the one extra member the focus block renders.',
-    distinctSemantics:
-      'Its distinct semantics are exactly one member (`status`) — and that is the point: it is ' +
-      "the codebase's existing good composition example, `extends ConciergeSessionInfo`, so " +
-      'the shared members have one home already.',
-    composition: {
-      state: 'composed',
-      from: 'extends ConciergeSessionInfo; adds `status` only (inventory §2.1 #15)',
-    },
-    matrixRow: ROW.sessionIdentity,
-    visibility: 'personal',
-  },
+  
+  
   {
     symbol: 'CloudAgentSourceSession',
     entity: 'session',
@@ -901,25 +866,7 @@ const ISSUE_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     matrixRow: ROW.issueCore,
     visibility: 'personal',
   },
-  {
-    symbol: 'FocusIssueInfo',
-    entity: 'issue',
-    site: 'apps/server/src/modules/superagent/global.ts',
-    role: 'R5',
-    purpose: "The issue members the superagent's focus block renders.",
-    distinctSemantics:
-      'Two members are always known to the caller and two are optional because a lean focus ' +
-      'payload may omit them — an availability distinction the aggregate does not make.',
-    composition: {
-      state: 'composed',
-      from:
-        "`Pick<IssueReport, 'seq'|'title'> & Partial<Pick<IssueReport, 'stage'|'repoPath'>>`; " +
-        '`stage` tightened from bare `string` to `IssueStage` as a side effect, which is the ' +
-        'drift this removed (POD-367)',
-    },
-    matrixRow: ROW.issueCore,
-    visibility: 'personal',
-  },
+  
   {
     symbol: 'IssueInfo',
     entity: 'issue',

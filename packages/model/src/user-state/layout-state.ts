@@ -25,7 +25,7 @@ import {
  * ---------------------------------------------------------------------------
  * Same shape as {@link PersonalPreferenceState}: one row per `(userId, key)`.
  * A single layout blob would make concurrent multi-device writes of independent
- * keys (dock tab vs superagent open) last-writer-wins over the whole shell, which
+ * keys (dock tab vs panel mode) last-writer-wins over the whole shell, which
  * is the field-LWW failure the preference half already refused. Per-key rows keep
  * `single-writer` on the natural unit of change.
  *
@@ -66,10 +66,8 @@ export const LAYOUT_EXACT_KEYS = [
   'tips.firstSend',
   /** Right-dock / panel tab selection (`chat` | `files` | …). */
   'dockTab',
-  /** Superagent center column open/closed (legacy `podium.superOpen.v2`). */
-  'superOpen',
-  /** Superagent column mode: open | folded (legacy `podium:superagent:mode`). */
-  'superagent.mode',
+  /** Flight Deck column mode: open | folded. */
+  'flightDeck.mode',
   /** Right panel tab when the dock is a separate surface (`issue` | `git` | …). */
   'rightPanel',
   /** Per-session terminal presentation: chat vs native map. */
@@ -147,9 +145,7 @@ export const LAYOUT_KEY_FROM_LEGACY: Readonly<Record<string, LayoutExactKey>> = 
   'tips.enabled': 'tips.enabled',
   'tips.firstSend': 'tips.firstSend',
   'podium.dockTab': 'dockTab',
-  'podium.superOpen': 'superOpen',
-  'podium.superOpen.v2': 'superOpen',
-  'podium:superagent:mode': 'superagent.mode',
+  'podium.flightDeck.mode': 'flightDeck.mode',
   'podium.rightPanel': 'rightPanel',
   // panelMode is deliberately NOT listed as a string literal
   // here: `panel-mode-duality` (POD-329) forbids restating those storage-key

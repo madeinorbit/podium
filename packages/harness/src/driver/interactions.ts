@@ -102,7 +102,7 @@ export interface InteractionAnswered {
   ev: 'answered'
   id: string
   /** Who resolved it: a policy, the superagent, or a human on some surface. */
-  answeredBy: 'policy' | 'superagent' | 'human'
+  answeredBy: 'policy' | 'agent' | 'human'
   at: string
 }
 export interface InteractionExpired {

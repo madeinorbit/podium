@@ -64,8 +64,6 @@ import { SessionUserStateWire, sessionUserStateRowId } from '../user-state/sessi
 import {
   PinWire,
   pinRowId,
-  SuperagentThreadWire,
-  superagentThreadRowId,
   TabOrderWire,
   tabOrderRowId,
   UserPreferencesWire,
@@ -721,18 +719,6 @@ const userPreferences = defineRecord({
   why: "One person's preferences.",
 })
 
-const superagentThread = defineRecord({
-  builderShape: 'row',
-  kind: 'superagentThread',
-  replicaKind: 'superagentThreads',
-  schema: SuperagentThreadWire,
-  rowKey: (row) => superagentThreadRowId(row.ownerUserId, row.threadId),
-  group: 'always',
-  links: { podiumSessionId: { to: 'session' }, originSessionId: { to: 'session' } },
-  collections: { all: ALL },
-  why: 'One superagent thread of the user.',
-})
-
 const agentProfile = defineRecord({
   builderShape: 'row',
   kind: 'agentProfile',
@@ -1012,7 +998,6 @@ export const RECORDS = [
   pin,
   tabOrder,
   userPreferences,
-  superagentThread,
   agentProfile,
   workflow,
   workflowRevision,

@@ -104,7 +104,7 @@ describe('the classification is TOTAL over the split shapes', () => {
     // The redesign removed sidebar.groupByRepo and gitWorkflow.mergeStyle;
     // daemonLink.trustedNetworks (credential management §8) added one instance leaf,
     // credentialDefaults (§9) one personal leaf, and RoleBackend.credentialId one per
-    // role (coding, superagent, background, shipwright). Notice preferences added
+    // role (coding, background, shipwright). Notice preferences added
     // three personal leaves, and managed installs (POD-7281) a fourth; provider API
     // keys now belong to managed credentials. Concertmaster activity labels
     // (POD-7528) added one personal leaf, the person's time zone (POD-7719)
@@ -127,7 +127,6 @@ describe('the classification is TOTAL over the split shapes', () => {
     // satisfy the cardinality pin perfectly.
     expect(classifySettingsPath('sidebar.repoSort')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('notifications.telegramChatId')?.tier).toBe('personal-preference')
-    expect(classifySettingsPath('roles.superagent.accountId')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('roles.shipwright.accountId')?.tier).toBe('personal-preference')
     expect(classifySettingsPath('gitWorkflow.defaultParentBranch')?.tier).toBe(
       'instance-preference',

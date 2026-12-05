@@ -393,7 +393,6 @@ function migrateRoles(raw: Record<string, unknown>): Roles | undefined {
   if (raw.roles !== undefined) return undefined
   if (
     raw.sessionDefaults === undefined &&
-    raw.superagent === undefined &&
     raw.workLlm === undefined
   ) {
     return undefined
@@ -407,9 +406,6 @@ function migrateRoles(raw: Record<string, unknown>): Roles | undefined {
       subagentModel: sd.subagentModel,
       startScreen: sd.startScreen,
     },
-    ...(raw.superagent !== undefined
-      ? { superagent: backendToRole(LlmBackend.parse(raw.superagent), false) }
-      : {}),
     ...(raw.workLlm !== undefined
       ? { background: backendToRole(LlmBackend.parse(raw.workLlm), true) }
       : {}),
@@ -476,9 +472,6 @@ export interface ResolvedRole {
 
 const DEFAULT_ACCOUNT: Record<RoleName, AccountId> = {
   coding: nativeAccountId(DEFAULT_HARNESS_AGENT),
-  // The orchestrator always runs a real harness with Podium's MCP tools. Keep its
-  // empty/default account aligned with what the settings UI displays.
-  superagent: nativeAccountId(DEFAULT_HARNESS_AGENT),
   background: managedAccountId('openrouter'),
   shipwright: nativeAccountId(DEFAULT_HARNESS_AGENT),
 }
@@ -573,16 +566,6 @@ export function resolveSpawnDefaults(
         ? requested
         : resolveRole(settings, 'coding').harness,
   }
-}
-
-/**
- * Which harness runs a superagent turn. When the superagent's account resolves
- * to a harness, that's it; a legacy managed-provider setting still falls back
- * to the coding role's harness.
- */
-export function superagentHarnessAgent(settings: PodiumSettings): HarnessAgent {
-  const sa = resolveRole(settings, 'superagent')
-  return sa.execution === 'harness' ? sa.harness : resolveRole(settings, 'coding').harness
 }
 
 /** The first manual Continue click offers to enable auto-continue — but only once

@@ -73,11 +73,8 @@ import { AgentIdentityIdField, IssueIdField, SessionIdField, UserIdField } from 
  * that union without a corresponding arm here — or an arm here that the union
  * does not have — fails to compile.
  *
- * `all` is representable and that is not a loophole: a superagent is *"a
- * broad-scope delegation … scope = everything that human can see"* (ADR 9 D8 S1)
- * and is explicitly NOT a fifth principal kind, so the shape must be able to
- * express it. What bounds it is the right operand, not this one — a superagent
- * scoped `all` still reaches only what its human currently reaches.
+ * `all` can represent a broad delegated scope. Its ceiling still limits it to
+ * what the delegating human currently reaches.
  */
 export const DelegationScope = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('all') }),

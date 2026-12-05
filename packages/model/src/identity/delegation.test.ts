@@ -52,7 +52,7 @@ describe('the scope vocabulary IS the enforcement function’s closed set', () =
     expect(kinds).toEqual(['all', 'none', 'owned', 'self', 'subtree'])
   })
 
-  it('admits `all` — a superagent is a broad delegation, not a fifth kind (D8 S1)', () => {
+  it('admits a broad scope within the delegating human’s ceiling', () => {
     expect(DelegationScope.safeParse({ kind: 'all' }).success).toBe(true)
   })
 

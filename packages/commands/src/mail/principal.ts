@@ -33,7 +33,7 @@ import type { IssueId, SessionId, UserId } from '@podium/model'
  * must not be assigned one") and a legacy row written before user accounts.
  */
 export interface MailSenderPrincipal {
-  readonly kind: 'operator' | 'superagent' | 'system' | 'agent'
+  readonly kind: 'operator' | 'system' | 'agent'
   readonly user: UserId | null
   readonly issueId?: IssueId
   readonly sessionId?: SessionId
@@ -124,7 +124,6 @@ export function senderBrakeKey(sender: MailSenderPrincipal): string {
     case 'system':
       return `system:${sender.name ?? '?'}`
     case 'operator':
-    case 'superagent':
       return sender.user === null ? sender.kind : `${sender.kind}:${sender.user}`
   }
 }
@@ -166,10 +165,6 @@ export function senderLabel(
   if (sender.kind === 'operator') {
     const name = sender.user === null ? null : displayName(sender.user)
     return name ?? 'the operator'
-  }
-  if (sender.kind === 'superagent') {
-    const name = sender.user === null ? null : displayName(sender.user)
-    return name === null ? 'the superagent' : `${name}'s superagent`
   }
   if (sender.kind === 'system') return sender.name ?? 'system'
   return sender.sessionId ? `session:${sender.sessionId}` : 'an agent'

@@ -73,7 +73,7 @@ import { CidrRange } from '../net/cidr'
  *  account determines execution (harness vs api) + provider/harness; `model` +
  *  `effort` layer on top. `harness` makes that choice explicit for persisted UI
  *  selections and can later select a harness for a managed credential; native
- *  superagent accounts imply their harness even on older settings blobs.
+ *  accounts imply their harness even on older settings blobs.
  *
  *  THE ACCOUNT REFERENCE IS NOT THE CREDENTIAL. `accountId` names a row on the
  *  `managed-credentials` matrix row, whose VALUES never replicate — but the id
@@ -111,16 +111,10 @@ export const CodingRole = RoleBackend.extend({
 })
 export type CodingRole = z.infer<typeof CodingRole>
 
-/** Every LLM/agent role, one shape each. `coding` = new interactive sessions,
- *  `superagent` = the orchestrator, `background` = one-shot work (issue
- *  assistant, title generation, summaries).
- *
- *  PERSONAL, and §3.1.6 S1 is why: the superagent is *"you, automated"* — a
- *  delegation from ONE human with that human's scope. A role backend that was
- *  instance-wide would make one person's model choice everybody's. */
+/** Personal backends for interactive sessions, one-shot background work and
+ * bounded shipping repair. */
 export const Roles = z.object({
   coding: CodingRole.default({}),
-  superagent: RoleBackend.default({}),
   background: RoleBackend.default({ model: 'google/gemini-2.5-flash' }),
   /** Personal default for bounded shipping repair. The live router may choose a
    * different available model for a ladder level, but it always begins with the
@@ -206,7 +200,7 @@ export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
  * matrix rows, and this file is where that seam is drawn.
  *
  * The consequence recorded on the matrix row and repeated here because it is
- * easy to skip: a per-user superagent makes the INBOUND Telegram edge an
+ * easy to skip: per-user routing makes the INBOUND Telegram edge an
  * authentication surface. An arriving message must resolve to a USER before
  * anything acts on it, and UNKNOWN CHATS MUST FAIL CLOSED — never fall back to
  * an operator identity.

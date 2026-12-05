@@ -11,6 +11,7 @@ import type { ClientMessage } from './messages/client'
 import { ControlMessage } from './messages/control'
 import { DaemonMessage } from './messages/daemon'
 import type { DaemonHandshake, DaemonHandshakeReply } from './messages/daemon-handshake'
+import { interactionWireReplacer } from './messages/interaction-label'
 import type { ServerMessage } from './messages/server'
 
 export * from './messages/control'
@@ -40,7 +41,7 @@ type DaemonWireMessage =
 /** Serialize a daemon-plane frame without routing its schemas through the
  * browser/common codec. */
 export function encodeDaemonMessage(message: DaemonWireMessage): string {
-  return JSON.stringify(message)
+  return JSON.stringify(message, interactionWireReplacer)
 }
 
 export function parseDaemonMessage(raw: string): DaemonMessage {

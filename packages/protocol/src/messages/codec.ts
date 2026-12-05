@@ -2,6 +2,7 @@ import { HostMetricsWire } from '@podium/model'
 import type { z } from 'zod'
 import { ClientMessage } from './client'
 import { FeedChangeLenient, type FeedDeltaMessage, FeedDeltaMessageLenient } from './feed'
+import { interactionWireReplacer } from './interaction-label'
 import { ServerMessage } from './server'
 
 // Codecs. parse* functions throw on malformed JSON (SyntaxError) or on a schema
@@ -10,7 +11,7 @@ import { ServerMessage } from './server'
 type AnyMessage = ClientMessage | ServerMessage
 
 export function encode(msg: AnyMessage): string {
-  return JSON.stringify(msg)
+  return JSON.stringify(msg, interactionWireReplacer)
 }
 
 export function parseClientMessage(raw: string): ClientMessage {

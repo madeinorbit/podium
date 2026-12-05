@@ -12,10 +12,8 @@ export interface HeadlessFields {
 }
 
 /**
- * A HEADLESS session (concierge unification): a superagent thread's harness
- * session with no PTY. It renders ONLY inside the superagent panel's embedded
- * ChatView (which is handed its sessionId explicitly) — every generic session
- * surface (tabs, sidebar, home board, work items, issue counts) must skip it.
+ * A headless harness session has no PTY. Generic session surfaces (tabs,
+ * sidebar, home board, work items and issue counts) skip these internal runs.
  */
 export function isHeadlessSession(s: HeadlessFields): boolean {
   return s.headless === true

@@ -993,7 +993,7 @@ export function createOpencodeRuntime(
     session: DriverSession,
     id: string,
     at: string,
-    answeredBy: 'policy' | 'superagent' | 'human',
+    answeredBy: 'policy' | 'agent' | 'human',
   ): void {
     if (!session.interactions.delete(id)) return
     emit(session, { t: 'interaction', ev: { ev: 'answered', id, answeredBy, at } }, at)
@@ -2509,7 +2509,7 @@ export function createOpencodeRuntime(
           interactionId,
           iso(),
           options?.principal?.kind === 'agent'
-            ? 'superagent'
+            ? 'agent'
             : options?.principal?.kind === 'system'
               ? 'policy'
               : 'human',

@@ -1113,7 +1113,7 @@ export function createTerminalRuntime(
     session: DriverSession,
     at: string,
     provenance: ObservationProvenance,
-    answeredBy: 'policy' | 'superagent' | 'human' | null,
+    answeredBy: 'policy' | 'agent' | 'human' | null,
   ): void {
     session.answerScript?.cancel('the menu was resolved or replaced')
     for (const id of [...session.interactions.keys()]) {
@@ -3774,12 +3774,12 @@ function capabilitiesFor(profile: TerminalHarnessProfile | undefined): DriverCap
  * because a consumer reading `human` believes somebody looked at the menu, and
  * that belief is exactly what must not be manufactured.
  */
-function answeredByFor(principal: ActingPrincipal | undefined): 'policy' | 'superagent' | 'human' {
+function answeredByFor(principal: ActingPrincipal | undefined): 'policy' | 'agent' | 'human' {
   switch (principal?.kind) {
     case 'user':
       return 'human'
     case 'agent':
-      return 'superagent'
+      return 'agent'
     default:
       return 'policy'
   }

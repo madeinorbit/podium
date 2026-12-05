@@ -546,7 +546,7 @@ export {
   SESSION_RECORD,
   SESSION_USER_STATE_RECORD,
   SUBSCRIPTION_RECORD,
-  SUPERAGENT_THREAD_RECORD,
+  
   SYNCED_KINDS,
   TAB_ORDER_RECORD,
   USER_LAYOUT_RECORD,
@@ -623,29 +623,7 @@ export {
   type SettingsWritePlan,
   type SettingsWriteRefusal,
 } from './settings/write-plan'
-export {
-  SUPERAGENT_COMMAND_NAMES,
-  SUPERAGENT_CONTRACTS,
-  type SuperagentContractName,
-  type SuperagentUserFocus,
-  superagentClearContract,
-  superagentClearInput,
-  superagentConciergeContract,
-  superagentConciergeInput,
-  superagentEnsureSessionContract,
-  superagentEnsureSessionInput,
-  superagentInterruptTurnContract,
-  superagentInterruptTurnInput,
-  superagentOpenInTerminalContract,
-  superagentOpenInTerminalInput,
-  superagentRestartContract,
-  superagentRestartInput,
-  superagentSendTurnContract,
-  superagentSendTurnInput,
-  superagentStartBtwContract,
-  superagentStartBtwInput,
-  superagentUserFocus,
-} from './superagent/contracts'
+
 export {
   VAULT_CONTRACT_NAMES,
   VAULT_CONTRACTS,

@@ -1184,7 +1184,7 @@ export function createCodexRuntime(
     session: DriverSession,
     id: string,
     at: string,
-    answeredBy: 'policy' | 'superagent' | 'human',
+    answeredBy: 'policy' | 'agent' | 'human',
   ): void {
     if (!session.asks.delete(id)) return
     session.answered.add(id)
@@ -2365,7 +2365,7 @@ export function createCodexRuntime(
           interactionId,
           iso(),
           options?.principal?.kind === 'agent'
-            ? 'superagent'
+            ? 'agent'
             : options?.principal?.kind === 'system'
               ? 'policy'
               : 'human',

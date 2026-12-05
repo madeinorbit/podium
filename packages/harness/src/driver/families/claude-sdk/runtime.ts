@@ -1564,7 +1564,7 @@ export function createClaudeSdkRuntime(
           ev: {
             ev: 'answered',
             id: interactionId,
-            answeredBy: options?.principal?.kind === 'agent' ? 'superagent' : 'human',
+            answeredBy: options?.principal?.kind === 'agent' ? 'agent' : 'human',
             at: host.now(),
           },
         })

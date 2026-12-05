@@ -1272,7 +1272,7 @@ const ISSUE_ROWS: readonly MatrixRow[] = [
     grants: {
       kind: 'inherits',
       from: ROW.issueCore,
-      note: 'Routing is PER-USER: needs-human questions, approvals and notifications reach THEIR human (ADR 9 D8 S3), which is a consequence of the per-user superagent, not extra work.',
+      note: 'Routing is PER-USER: needs-human questions, approvals and notifications reach THEIR human (ADR 9 D8 S3), and every route resolves the owning person.',
     },
     attribution: {
       actor: 'required',
@@ -1781,7 +1781,7 @@ const REPO_ROWS: readonly MatrixRow[] = [
       'packages/model/src/user-state/layout-state.ts — closed key vocabulary shared with POD-403',
     ],
     conflictNote:
-      'Shell chrome (dock tab, superagent open, panel modes, section collapses) is per person by definition. Key-at-a-time so concurrent multi-device writes of independent keys do not last-writer-wins over the whole shell. Device-local route, selection, focus, pane/split geometry and screen pixel widths are NOT this row — they stay in principal-namespaced client ui-state (POD-403).',
+      'Shell chrome (dock tab, panel modes, section collapses) is per person by definition. Key-at-a-time so concurrent multi-device writes of independent keys do not last-writer-wins over the whole shell. Device-local route, selection, focus, pane/split geometry and screen pixel widths are NOT this row — they stay in principal-namespaced client ui-state (POD-403).',
     tombstoneNote: 'Cascades on user deletion. No entity lifecycle owns these rows.',
   }),
   perUserState({
@@ -1935,7 +1935,7 @@ const SETTINGS_ROWS: readonly MatrixRow[] = [
       'Moved out of field-LWW by Amendment 1 D10. `notifications.telegramChatId` moves here explicitly (ADR 9 D8 S4): it is ROUTING CONFIG, not a secret, and classifying it as a secret would break the per-user notification routing S3 depends on.',
     secret: 'preference',
     secretNote:
-      'NON-OBVIOUS CONSEQUENCE, recorded because it is easy to skip: a per-user superagent makes the INBOUND Telegram edge an AUTHENTICATION surface. An arriving message must resolve to a USER before anything acts on it, which needs a real binding ceremony (a claim code, the shape of machine pairing). UNKNOWN CHATS MUST FAIL CLOSED and must never fall back to an operator identity. The ceremony is ADR 3 / ADR 9 territory; this row only records that the fallback is forbidden.',
+      'NON-OBVIOUS CONSEQUENCE, recorded because it is easy to skip: per-user routing makes the INBOUND Telegram edge an AUTHENTICATION surface. An arriving message must resolve to a USER before anything acts on it, which needs a real binding ceremony (a claim code, the shape of machine pairing). UNKNOWN CHATS MUST FAIL CLOSED and must never fall back to an operator identity. The ceremony is ADR 3 / ADR 9 territory; this row only records that the fallback is forbidden.',
   }),
   {
     id: ROW.preferencesInstance,
@@ -2317,7 +2317,7 @@ const COORDINATION_ROWS: readonly MatrixRow[] = [
     owner: {
       kind: 'user',
       resolves: 'creating-user',
-      note: 'ADR 9 D8 S6: a scheduled automation is DELEGATED like the superagent — it runs as its creator with that creator’s CURRENT rights, so revoking someone stops their cron agents with no reaper to write and none to forget. Attributing them to `system` would hide who caused a write and would survive that person’s revocation.',
+      note: 'ADR 9 D8 S6: a scheduled automation is DELEGATED — it runs as its creator with that creator’s CURRENT rights, so revoking someone stops their cron agents with no reaper to write and none to forget. Attributing them to `system` would hide who caused a write and would survive that person’s revocation.',
     },
     visibility: 'personal',
     grants: PERSONAL_GRANTS,
@@ -2693,13 +2693,13 @@ const COORDINATION_ROWS: readonly MatrixRow[] = [
 ]
 
 // ---------------------------------------------------------------------------
-// §8 Messaging bus & superagent
+// §8 Messaging bus
 // ---------------------------------------------------------------------------
 
 const MESSAGING_ROWS: readonly MatrixRow[] = [
   {
     id: ROW.messages,
-    section: 'messaging-and-superagent',
+    section: 'messaging',
     title: 'Messages (`messages` substrate)',
     sites: ['`messages`'],
     home: 'server',
@@ -2736,7 +2736,7 @@ const MESSAGING_ROWS: readonly MatrixRow[] = [
   },
   {
     id: ROW.messagingTopics,
-    section: 'messaging-and-superagent',
+    section: 'messaging',
     title: 'Messaging issue topics',
     sites: ['`messaging_issue_topics`', 'the Telegram / bridge topic mapping'],
     home: 'server',
@@ -2766,84 +2766,8 @@ const MESSAGING_ROWS: readonly MatrixRow[] = [
     },
     open: [],
   },
-  {
-    id: ROW.superagentState,
-    section: 'messaging-and-superagent',
-    title: 'Superagent threads / messages / queued inputs / pending turns',
-    sites: [
-      '`superagent_threads`',
-      '`superagent_messages`',
-      '`superagent_queued_inputs`',
-      '`superagent_pending_turns`',
-    ],
-    home: 'server',
-    idMinting: 'Server id',
-    writers: ['operator', 'agent-session', 'system'],
-    replication: 'server-to-clients',
-    replicationNote: 'Thread list to clients; turns are often live.',
-    conflict: 'exp-rev',
-    conflictNote: 'exp-rev on thread fields; `cmd` on the turn machine.',
-    tombstone: 'soft-delete',
-    tombstoneNote: 'Archive a thread.',
-    offline: 'offline-eligible',
-    secret: 'public',
-    owner: {
-      kind: 'user',
-      resolves: 'on-behalf-of-human',
-      note: 'ADR 9 D8 S1/S2: the superagent is "you, automated" — a BROAD-SCOPE delegation where ceiling and scope coincide, not a fifth principal kind. Its state joins the personal set: MY threads never surface in YOUR sidebar, which is the property that motivated the private default. One shared instance superagent was rejected: its history would be a mixed record of everyone’s private work and its notifications would have no correct destination. These four tables carry NO owner today.',
-    },
-    visibility: 'personal',
-    grants: { kind: 'verbs', verbs: ['read', 'write'], note: 'Not shared by default.' },
-    attribution: { actor: 'required', onBehalfOf: 'required' },
-    systemWriter: 'may-write',
-    systemWriterRule: SYSTEM_WRITER_RULE,
-    inheritanceOnCreate: { kind: 'on-behalf-of-human', note: 'DECLARED: the superagent’s human.' },
-    visibilityMutability: {
-      mutable: true,
-      verbs: ['share', 'unshare', 'revoke'],
-      note: 'PHASE 2 MUST HANDLE: private by default, shareable by explicit grant.',
-    },
-    open: [],
-  },
-  {
-    id: ROW.superagentThreadFields,
-    section: 'messaging-and-superagent',
-    title:
-      'Superagent thread record (`superagentThread`): spec `title`, `archived`, `model`, `effort`; status `turnRunning`, `lastTurnFailure`, the headless binding',
-    sites: [
-      '`superagent_threads` (the row; `turn_running` and `last_turn_failure_*` since POD-6675)',
-      'packages/model/src/user-state/synced-records.ts (`SuperagentThreadWire`)',
-      'apps/server/src/modules/superagent/thread-records.ts',
-    ],
-    home: 'server',
-    idMinting: 'Server id',
-    writers: ['operator', 'agent-session', 'system'],
-    replication: 'server-to-clients',
-    replicationNote:
-      'A synced per-user record (ADR 12 D1, POD-6675): every write of the row publishes it to its owner’s devices.',
-    conflict: 'field-LWW',
-    conflictNote:
-      'Each spec field is its own independent group, last writer wins (the owner’s devices edit a title, an archive flag, a model or an effort; a merge of two titles has no meaning). Clock: the Authority-assigned event time at commit. Status fields are the server’s alone: `turnRunning` is set at turn start and end, `lastTurnFailure` when a turn fails and cleared when the next one starts. The turn machine itself stays `cmd` (superagent-state).',
-    tombstone: 'soft-delete',
-    tombstoneNote: 'Archive a thread (`archived`).',
-    offline: 'offline-eligible',
-    secret: 'public',
-    secretNote:
-      'The harness’s own session id, the watermarks and the terminal lock never leave the server; the record says only whether a harness conversation exists (`resumable`).',
-    owner: { kind: 'inherits', from: ROW.superagentState },
-    visibility: 'personal',
-    grants: { kind: 'inherits', from: ROW.superagentState },
-    attribution: { actor: 'required', onBehalfOf: 'required' },
-    systemWriter: 'may-write',
-    systemWriterRule: SYSTEM_WRITER_RULE,
-    inheritanceOnCreate: { kind: 'parent', from: ROW.superagentState },
-    visibilityMutability: {
-      mutable: false,
-      verbs: [],
-      note: 'The owner’s alone, as the thread it describes.',
-    },
-    open: [],
-  },
+  
+  
 ]
 
 // ---------------------------------------------------------------------------
@@ -3422,8 +3346,6 @@ export const FIELD_LWW_MEMBERS: readonly MatrixRowId[] = [
   ROW.issueDocumentFields,
   // ADR 12 D3 (POD-6406): a session's labels, each its own group.
   ROW.sessionLabels,
-  // ADR 12 D1/D3 (POD-6675): a superagent thread's spec fields, each its own group.
-  ROW.superagentThreadFields,
   // ADR 12 D3 (POD-6676, design POD-5620 §1.9-1.10, approved 2026-11-08): an
   // agent profile's fields, each its own group, and a workflow binding, one
   // group per target.
