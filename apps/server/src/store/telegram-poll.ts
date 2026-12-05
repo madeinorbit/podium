@@ -26,7 +26,7 @@ import {
   type WorkspaceQueries,
 } from './executor/sync-drizzle'
 import { bareColumns, throughIndex } from './index-hints'
-import type { JobsRepository } from './jobs'
+import type { JobLane, JobsRepository } from './jobs'
 
 export const telegramBotId = (token: string) =>
   createHash('sha256').update(token.trim()).digest('hex')
@@ -477,7 +477,7 @@ export class TelegramPollRepository {
     } else await clearState(this.db).run()
   }
 
-  private async schedule(kind: string, lane: 'worker' | 'machine-link', key: string) {
+  private async schedule(kind: string, lane: JobLane, key: string) {
     await this.jobs.schedule({
       workspace: this.db.context.workspaceId,
       kind,

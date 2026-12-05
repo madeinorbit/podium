@@ -91,6 +91,8 @@ export async function expectReactionsSettle(
               due.map((d) => `${d.kind} '${d.key}'`).join(', '),
           )
         }
+        // A reaction never needs the identity seam (lane `identity`, POD-7947).
+        if (kind.lane === 'identity') throw new Error(`reaction ${row.kind} is on lane identity`)
         const result = await runnerOf(kind.lane).runNow(row.kind, row.workspaceId, row.key)
         if (result !== undefined) runs.push(result)
       }

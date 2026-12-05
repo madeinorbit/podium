@@ -187,6 +187,7 @@ describe('waiting mail after a move', () => {
         store,
         database: store.database,
         modules,
+        identity: undefined,
         payload: {
           recordKind: 'session',
           recordId: MAIL_MOVE_SESSION,
@@ -217,6 +218,7 @@ describe('waiting mail after a move', () => {
         store: empty,
         database: empty.database,
         modules,
+        identity: undefined,
         payload: {
           recordKind: 'session',
           recordId: MAIL_MOVE_SESSION,
