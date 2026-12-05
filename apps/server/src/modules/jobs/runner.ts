@@ -385,7 +385,11 @@ export class JobRunner {
       void this.database.jobs.nextDue(this.lane, this.workspace).then(
         ({ dueAt, now }) => {
           if (sleeping !== this.sleeps || this.closing || this.scanning) return
-          this.armPoll(dueAt === null ? delay : Math.max(0, Math.min(delay, dueAt - now)))
+          // A row already due that the scan left (a kind this build does not know, a hold of
+          // another runner) is looked at again after an ordinary poll, never in a tight loop.
+          const wait =
+            dueAt === null ? delay : dueAt > now ? dueAt - now : DEFAULT_JOB_POLL_MS
+          this.armPoll(Math.min(delay, wait))
         },
         (error) => {
           log.warn('job next-due read failed', { holder: this.holder, err: error })
