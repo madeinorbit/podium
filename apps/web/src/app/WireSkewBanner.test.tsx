@@ -111,7 +111,7 @@ describe('the space the skew banner reserves', () => {
     expect(clearedValue()).toBe('')
   })
 
-  it('resets caches when a dormant update panel opener exists', async () => {
+  it('offers only Reload, with caches reset, when no update panel is mounted', async () => {
     const opener = vi.fn(() => false)
     const unregister = vi.fn().mockResolvedValue(true)
     const cacheDelete = vi.fn().mockResolvedValue(true)
@@ -133,17 +133,17 @@ describe('the space the skew banner reserves', () => {
     })
     render(<WireSkewBanner />)
 
-    const button = screen.getByRole('button', { name: 'Reload' })
-    button.click()
+    expect(screen.queryByRole('button', { name: 'Show update' })).toBeNull()
+    screen.getByRole('button', { name: 'Reload' }).click()
     await waitFor(() => expect(reload).toHaveBeenCalledTimes(1))
 
-    expect(opener).toHaveBeenCalledTimes(1)
+    expect(opener).not.toHaveBeenCalled()
     expect(unregister).toHaveBeenCalledTimes(1)
     expect(cacheDelete).toHaveBeenCalledTimes(2)
     unregisterPanel()
   })
 
-  it('opens the visible stale-assets panel before falling back to cache reset', () => {
+  it('offers Show update and Reload together when the update panel is mounted', () => {
     const opener = vi.fn(() => true)
     const reload = vi.fn()
     vi.stubGlobal('location', { reload })
@@ -156,8 +156,11 @@ describe('the space the skew banner reserves', () => {
     })
     render(<WireSkewBanner />)
 
-    const button = screen.getByRole('button', { name: 'Show update' })
-    button.click()
+    // Reload stays beside Show update: a panel that offers no reload must not
+    // strand the window. Its click path is the one the no-panel case exercises;
+    // a second reload here would hit reload-preparation's module-level latch.
+    expect(screen.getByRole('button', { name: 'Reload' })).toBeTruthy()
+    screen.getByRole('button', { name: 'Show update' }).click()
 
     expect(opener).toHaveBeenCalledTimes(1)
     expect(reload).not.toHaveBeenCalled()

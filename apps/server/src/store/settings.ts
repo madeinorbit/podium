@@ -167,6 +167,11 @@ export class SettingsRepository {
     this.committed = await this.getSettings()
   }
 
+  /** The last committed settings, for synchronous runtime consumers. */
+  committedSettings(): PodiumSettings {
+    return this.committed
+  }
+
   /** Read-only projection of the existing row for synchronous runtime consumers. */
   layeredSettings(): LayeredSettings {
     const { deployment, transcripts } = this.committed

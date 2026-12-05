@@ -295,6 +295,9 @@ export const DEV_BUNDLE_IGNORED_SOURCE_ALLOWED_PREFIXES = [
   // Vite sourcemap archive index (POD-1957). JSON under apps/ is otherwise
   // treated as importable source; the headless compile never reads this tree.
   'apps/web/.sourcemaps/',
+  // Per-shard timing reports from `scripts/server-test-shards-run.ts`. JSON
+  // under apps/ is otherwise treated as importable source; nothing imports it.
+  'apps/server/.test-shard-reports/',
 ] as const
 
 /** Extensions a bundler resolves from an import specifier. */

@@ -227,153 +227,153 @@ Verified constructor declarations: 147. Forward dependencies: 0. Deferred servic
 
 | Order | Declaration | Earlier dependencies read at wiring time | Source line |
 |---:|---|---|---:|
-| 1 | `bootEnteredAt` | — | 764 |
-| 2 | `rehearsal` | — | 765 |
-| 3 | `config` | — | 766 |
-| 4 | `roles` | — | 770 |
-| 5 | `runs` | `roles` | 778 |
-| 6 | `rolesNamed` | — | 781 |
-| 7 | `started` | — | 783 |
-| 8 | `host` | `config` | 786 |
-| 9 | `configuredProxyHops` | `host` | 793 |
-| 10 | `trustedProxyHops` | `configuredProxyHops` | 801 |
-| 11 | `tls` | — | 802 |
-| 12 | `appVersion` | — | 803 |
-| 13 | `appSourceDigest` | — | 804 |
-| 14 | `instanceId` | — | 805 |
-| 15 | `envMode` | `config` | 810 |
-| 16 | `feedPollingEnabled` | `config` | 814 |
-| 17 | `mcpUrlConfigured` | — | 817 |
-| 18 | `ownMcpUrl` | — | 819 |
-| 19 | `updateScope` | `config` | 820 |
-| 20 | `fleetOnly` | `updateScope` | 821 |
-| 21 | `desktopSupervised` | — | 825 |
-| 22 | `role` | — | 826 |
-| 23 | `capabilities` | — | 834 |
-| 24 | `loadedWorkspaceId` | `capabilities` | 838 |
-| 25 | `hostMachine` | `capabilities` | 840 |
-| 26 | `serverPlacement` | `hostMachine` | 843 |
-| 27 | `isHostLocal` | `capabilities` | 846 |
-| 28 | `transferBootMode` | — | 848 |
-| 29 | `recoveryOnly` | `transferBootMode` | 849 |
-| 30 | `backgroundFilesPaused` | — | 851 |
-| 31 | `jobsStarting` | — | 853 |
-| 32 | `backgroundWorkerChild` | — | 854 |
-| 33 | `pauseBackgroundFiles` | `backgroundFilesPaused`, `backgroundWorkerChild`, `jobsStarting` | 855 |
-| 34 | `resumeBackgroundFiles` | — | 860 |
-| 35 | `portableStateFence` | — | 861 |
-| 36 | `fileStorage` | `config`, `portableStateFence` | 867 |
-| 37 | `tempSweepAbort` | — | 874 |
-| 38 | `tempSweepWork` | — | 875 |
-| 39 | `databaseLocation` | `config` | 880 |
-| 40 | `database` | `databaseLocation`, `hostMachine`, `loadedWorkspaceId`, `recoveryOnly` | 881 |
-| 41 | `store` | `database`, `loadedWorkspaceId` | 888 |
-| 42 | `workspaceFiles` | `database`, `fileStorage`, `loadedWorkspaceId`, `portableStateFence` | 901 |
-| 43 | `lakeConversionAbort` | — | 908 |
-| 44 | `convertingLake` | `fileStorage`, `lakeConversionAbort`, `loadedWorkspaceId`, `portableStateFence`, `recoveryOnly`, `store`, `workspaceFiles` | 909 |
-| 45 | `lakeConversionWork` | — | 922 |
-| 46 | `installation` | `store` | 924 |
-| 47 | `installationPublicKey` | `installation` | 925 |
-| 48 | `updateSigningKey` | `database`, `recoveryOnly`, `store` | 927 |
-| 49 | `activeServerMove` | `store` | 930 |
-| 50 | `openedIdentity` | — | 938 |
-| 51 | `serverIdentity` | `openedIdentity` | 939 |
-| 52 | `credentials` | `serverIdentity`, `store` | 943 |
-| 53 | `lakeEnabled` | `config`, `store` | 974 |
-| 54 | `devChannelFeed` | — | 1004 |
-| 55 | `registry` | `appVersion`, `capabilities`, `convertingLake`, `credentials`, `devChannelFeed`, `fleetOnly`, `installation`, `instanceId`, `lakeEnabled`, `loadedWorkspaceId`, `ownMcpUrl`, `pauseBackgroundFiles`, `portableStateFence`, `recoveryOnly`, `rehearsal`, `resumeBackgroundFiles`, `role`, `runs`, `serverIdentity`, `serverPlacement`, `store`, `updateSigningKey`, `workspaceFiles` | 1017 |
-| 56 | `identity` | `capabilities`, `loadedWorkspaceId`, `recoveryOnly`, `store` | 1114 |
-| 57 | `identityFollowing` | — | 1125 |
-| 58 | `identityInWorker` | — | 1126 |
-| 59 | `signInCarryOver` | — | 1147 |
-| 60 | `stopIdentitySweep` | — | 1148 |
-| 61 | `credentialsRequired` | `identity` | 1162 |
-| 62 | `loginPolicy` | `capabilities`, `credentialsRequired`, `store` | 1166 |
-| 63 | `adoptionStarted` | — | 1178 |
-| 64 | `bootTargetPromotion` | — | 1179 |
-| 65 | `setupStarted` | — | 1180 |
-| 66 | `telemetryMachineCount` | `registry` | 1247 |
-| 67 | `refreshTelemetryMachineCount` | `registry`, `telemetryMachineCount` | 1248 |
-| 68 | `telemetry` | `registry`, `store`, `telemetryMachineCount` | 1257 |
-| 69 | `repos` | `registry`, `store` | 1262 |
-| 70 | `newMessaging` | `runs` | 1270 |
-| 71 | `messaging` | `newMessaging`, `registry`, `store` | 1273 |
-| 72 | `cloud` | — | 1300 |
-| 73 | `devArtifactToken` | — | 1301 |
-| 74 | `boundPort` | — | 1302 |
-| 75 | `developmentRuntime` | — | 1307 |
-| 76 | `developmentSourceRoot` | `developmentRuntime` | 1312 |
-| 77 | `pendingCoordinatorVersion` | — | 1319 |
-| 78 | `requestCoordinatorRestart` | `boundPort`, `developmentRuntime`, `fleetOnly`, `hostMachine`, `instanceId`, `pendingCoordinatorVersion` | 1327 |
-| 79 | `prepareCoordinatorUpdate` | `developmentRuntime`, `fleetOnly`, `hostMachine`, `pendingCoordinatorVersion`, `updateSigningKey` | 1337 |
-| 80 | `devPublisher` | `appSourceDigest`, `appVersion`, `boundPort`, `capabilities`, `config`, `devArtifactToken`, `developmentSourceRoot`, `hostMachine`, `instanceId`, `registry`, `rehearsal`, `store`, `updateSigningKey` | 1346 |
-| 81 | `localUpdateParticipant` | `appVersion`, `developmentRuntime`, `hostMachine`, `prepareCoordinatorUpdate`, `recoveryOnly`, `registry`, `rehearsal`, `requestCoordinatorRestart`, `updateSigningKey` | 1386 |
-| 82 | `updateOperationBoot` | `appVersion`, `desktopSupervised`, `devPublisher`, `developmentRuntime`, `prepareCoordinatorUpdate`, `registry`, `requestCoordinatorRestart`, `serverPlacement` | 1476 |
-| 83 | `parentReport` | — | 1515 |
-| 84 | `durableUsers` | `registry` | 1516 |
-| 85 | `serverMoveCrash` | — | 1517 |
-| 86 | `deferredSourceJournal` | `registry` | 1621 |
-| 87 | `deferredSourceMove` | `deferredSourceJournal`, `hostMachine`, `registry` | 1622 |
-| 88 | `deferredPromotion` | `bootTargetPromotion`, `registry` | 1634 |
-| 89 | `serverMoveDataPlaneDeferred` | `deferredPromotion` | 1639 |
-| 90 | `claimedPublicUrl` | `serverMoveDataPlaneDeferred` | 1645 |
-| 91 | `tunnelHealth` | — | 1655 |
-| 92 | `readTunnelHealth` | `claimedPublicUrl`, `tunnelHealth` | 1656 |
-| 93 | `connectPublisher` | `claimedPublicUrl`, `config`, `installation`, `store` | 1657 |
-| 94 | `stopDeferredPromotionPoll` | — | 1668 |
-| 95 | `startDeferredSourceMovePoll` | — | 1711 |
-| 96 | `stopDeferredSourceMovePoll` | — | 1712 |
-| 97 | `requestPeerAddresses` | — | 1785 |
-| 98 | `observedRequests` | — | 1796 |
-| 99 | `observedRequest` | `observedRequests`, `requestPeerAddresses` | 1797 |
-| 100 | `configuredReadiness` | `config`, `envMode`, `registry` | 1808 |
-| 101 | `readiness` | `configuredReadiness`, `serverMoveDataPlaneDeferred` | 1814 |
-| 102 | `targetsResolvedOnBoot` | `recoveryOnly` | 1822 |
-| 103 | `app` | — | 1823 |
-| 104 | `syncWorker` | — | 1874 |
-| 105 | `syncWorkerClosing` | — | 1875 |
-| 106 | `syncWorkerStarting` | — | 1876 |
-| 107 | `jobRunners` | — | 1878 |
-| 108 | `jobStores` | — | 1880 |
-| 109 | `servedEffectKinds` | `registry` | 1882 |
-| 110 | `syncChild` | — | 1885 |
-| 111 | `syncChildCommand` | — | 1886 |
-| 112 | `syncChildReadyPort` | — | 1887 |
-| 113 | `syncChildClosing` | — | 1888 |
-| 114 | `syncChildPlacement` | `rolesNamed` | 1890 |
-| 115 | `syncChildTarget` | `databaseLocation`, `syncChild`, `syncChildCommand`, `syncChildReadyPort` | 1895 |
-| 116 | `syncRelayFacts` | — | 1899 |
-| 117 | `syncPipe` | `observedRequest`, `recoveryOnly`, `rehearsal`, `syncChildPlacement`, `syncChildTarget`, `syncRelayFacts` | 1902 |
-| 118 | `syncChildComponent` | `syncChild`, `syncChildTarget`, `syncPipe` | 1910 |
-| 119 | `jobsClosing` | — | 1918 |
-| 120 | `allowedOrigins` | — | 1924 |
-| 121 | `reportOriginRefusal` | — | 1927 |
-| 122 | `cors` | `allowedOrigins`, `reportOriginRefusal` | 1928 |
-| 123 | `loadedMemberOfRequest` | `claimedPublicUrl`, `hostMachine`, `identity`, `store`, `trustedProxyHops` | 1999 |
-| 124 | `workspaceEdge` | `capabilities`, `cors`, `loadedMemberOfRequest`, `loadedWorkspaceId` | 2013 |
-| 125 | `memberOfRequest` | `workspaceEdge` | 2033 |
-| 126 | `memberIdOfRequest` | `memberOfRequest`, `readiness` | 2051 |
-| 127 | `principalOfRequest` | `memberOfRequest` | 2057 |
-| 128 | `guard` | `identity`, `memberOfRequest` | 2061 |
-| 129 | `boundary` | `isHostLocal`, `readiness` | 2062 |
-| 130 | `desktopService` | `registry` | 2063 |
-| 131 | `desktopStreams` | `allowedOrigins`, `desktopService`, `identity`, `memberOfRequest`, `observedRequest`, `registry`, `role` | 2064 |
-| 132 | `loopAccounting` | — | 2104 |
-| 133 | `dropLoopAccounting` | — | 2105 |
-| 134 | `followedIdentity` | `identityFollowing` | 2110 |
-| 135 | `revokeConnectedDeviceSignIn` | — | 2142 |
-| 136 | `endedAccounts` | — | 2150 |
-| 137 | `signInEnded` | `endedAccounts`, `identity`, `revokeConnectedDeviceSignIn`, `store` | 2151 |
-| 138 | `memberInvites` | `identity`, `signInEnded`, `store` | 2200 |
-| 139 | `mcpToken` | — | 2319 |
-| 140 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2374 |
-| 141 | `mobileWebDir` | — | 2515 |
-| 142 | `mobileIndex` | `mobileWebDir` | 2519 |
-| 143 | `expoMobilePresent` | `mobileIndex` | 2520 |
-| 144 | `webDir` | — | 2558 |
-| 145 | `requestedPort` | — | 2577 |
-| 146 | `servesHttpPath` | `runs` | 2586 |
-| 147 | `listen` | `allowedOrigins`, `app`, `appVersion`, `backgroundFilesPaused`, `backgroundWorkerChild`, `bootEnteredAt`, `boundPort`, `capabilities`, `claimedPublicUrl`, `connectPublisher`, `convertingLake`, `credentials`, `database`, `databaseLocation`, `desktopStreams`, `dropLoopAccounting`, `feedPollingEnabled`, `fileStorage`, `host`, `hostMachine`, `identity`, `identityFollowing`, `instanceId`, `jobRunners`, `jobStores`, `jobsClosing`, `jobsStarting`, `lakeConversionAbort`, `lakeConversionWork`, `loadedWorkspaceId`, `localUpdateParticipant`, `loopAccounting`, `memberInvites`, `memberOfRequest`, `messaging`, `observedRequest`, `ownMcpUrl`, `readTunnelHealth`, `readiness`, `recoveryOnly`, `registry`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `resumeBackgroundFiles`, `revokeConnectedDeviceSignIn`, `role`, `roles`, `rolesNamed`, `runs`, `servedEffectKinds`, `serverMoveDataPlaneDeferred`, `servesHttpPath`, `signInCarryOver`, `startDeferredSourceMovePoll`, `started`, `stopDeferredPromotionPoll`, `stopDeferredSourceMovePoll`, `stopIdentitySweep`, `store`, `syncChild`, `syncChildClosing`, `syncChildCommand`, `syncChildComponent`, `syncChildPlacement`, `syncChildReadyPort`, `syncChildTarget`, `syncPipe`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `telemetry`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `tunnelHealth`, `workspaceEdge` | 2592 |
+| 1 | `bootEnteredAt` | — | 765 |
+| 2 | `rehearsal` | — | 766 |
+| 3 | `config` | — | 767 |
+| 4 | `roles` | — | 771 |
+| 5 | `runs` | `roles` | 779 |
+| 6 | `rolesNamed` | — | 782 |
+| 7 | `started` | — | 784 |
+| 8 | `host` | `config` | 787 |
+| 9 | `configuredProxyHops` | `host` | 794 |
+| 10 | `trustedProxyHops` | `configuredProxyHops` | 802 |
+| 11 | `tls` | — | 803 |
+| 12 | `appVersion` | — | 804 |
+| 13 | `appSourceDigest` | — | 805 |
+| 14 | `instanceId` | — | 806 |
+| 15 | `envMode` | `config` | 811 |
+| 16 | `feedPollingEnabled` | `config` | 815 |
+| 17 | `mcpUrlConfigured` | — | 818 |
+| 18 | `ownMcpUrl` | — | 820 |
+| 19 | `updateScope` | `config` | 821 |
+| 20 | `fleetOnly` | `updateScope` | 822 |
+| 21 | `desktopSupervised` | — | 826 |
+| 22 | `role` | — | 827 |
+| 23 | `capabilities` | — | 835 |
+| 24 | `loadedWorkspaceId` | `capabilities` | 839 |
+| 25 | `hostMachine` | `capabilities` | 841 |
+| 26 | `serverPlacement` | `hostMachine` | 844 |
+| 27 | `isHostLocal` | `capabilities` | 847 |
+| 28 | `transferBootMode` | — | 849 |
+| 29 | `recoveryOnly` | `transferBootMode` | 850 |
+| 30 | `backgroundFilesPaused` | — | 852 |
+| 31 | `jobsStarting` | — | 854 |
+| 32 | `backgroundWorkerChild` | — | 855 |
+| 33 | `pauseBackgroundFiles` | `backgroundFilesPaused`, `backgroundWorkerChild`, `jobsStarting` | 856 |
+| 34 | `resumeBackgroundFiles` | — | 861 |
+| 35 | `portableStateFence` | — | 862 |
+| 36 | `fileStorage` | `config`, `portableStateFence` | 868 |
+| 37 | `tempSweepAbort` | — | 875 |
+| 38 | `tempSweepWork` | — | 876 |
+| 39 | `databaseLocation` | `config` | 881 |
+| 40 | `database` | `databaseLocation`, `hostMachine`, `loadedWorkspaceId`, `recoveryOnly` | 882 |
+| 41 | `store` | `database`, `loadedWorkspaceId` | 889 |
+| 42 | `workspaceFiles` | `database`, `fileStorage`, `loadedWorkspaceId`, `portableStateFence` | 902 |
+| 43 | `lakeConversionAbort` | — | 909 |
+| 44 | `convertingLake` | `fileStorage`, `lakeConversionAbort`, `loadedWorkspaceId`, `portableStateFence`, `recoveryOnly`, `store`, `workspaceFiles` | 910 |
+| 45 | `lakeConversionWork` | — | 923 |
+| 46 | `installation` | `store` | 925 |
+| 47 | `installationPublicKey` | `installation` | 926 |
+| 48 | `updateSigningKey` | `database`, `recoveryOnly`, `store` | 928 |
+| 49 | `activeServerMove` | `store` | 931 |
+| 50 | `openedIdentity` | — | 939 |
+| 51 | `serverIdentity` | `openedIdentity` | 940 |
+| 52 | `credentials` | `serverIdentity`, `store` | 944 |
+| 53 | `lakeEnabled` | `config`, `store` | 975 |
+| 54 | `devChannelFeed` | — | 1005 |
+| 55 | `registry` | `appVersion`, `capabilities`, `convertingLake`, `credentials`, `devChannelFeed`, `fleetOnly`, `installation`, `instanceId`, `lakeEnabled`, `loadedWorkspaceId`, `ownMcpUrl`, `pauseBackgroundFiles`, `portableStateFence`, `recoveryOnly`, `rehearsal`, `resumeBackgroundFiles`, `role`, `runs`, `serverIdentity`, `serverPlacement`, `store`, `updateSigningKey`, `workspaceFiles` | 1018 |
+| 56 | `identity` | `capabilities`, `loadedWorkspaceId`, `recoveryOnly`, `store` | 1115 |
+| 57 | `identityFollowing` | — | 1126 |
+| 58 | `identityInWorker` | — | 1127 |
+| 59 | `signInCarryOver` | — | 1148 |
+| 60 | `stopIdentitySweep` | — | 1149 |
+| 61 | `credentialsRequired` | `identity` | 1163 |
+| 62 | `loginPolicy` | `capabilities`, `credentialsRequired`, `store` | 1167 |
+| 63 | `adoptionStarted` | — | 1179 |
+| 64 | `bootTargetPromotion` | — | 1180 |
+| 65 | `setupStarted` | — | 1181 |
+| 66 | `telemetryMachineCount` | `registry` | 1248 |
+| 67 | `refreshTelemetryMachineCount` | `registry`, `telemetryMachineCount` | 1249 |
+| 68 | `telemetry` | `registry`, `store`, `telemetryMachineCount` | 1258 |
+| 69 | `repos` | `registry`, `store` | 1269 |
+| 70 | `newMessaging` | `runs` | 1277 |
+| 71 | `messaging` | `newMessaging`, `registry`, `store` | 1280 |
+| 72 | `cloud` | — | 1307 |
+| 73 | `devArtifactToken` | — | 1308 |
+| 74 | `boundPort` | — | 1309 |
+| 75 | `developmentRuntime` | — | 1314 |
+| 76 | `developmentSourceRoot` | `developmentRuntime` | 1319 |
+| 77 | `pendingCoordinatorVersion` | — | 1326 |
+| 78 | `requestCoordinatorRestart` | `boundPort`, `developmentRuntime`, `fleetOnly`, `hostMachine`, `instanceId`, `pendingCoordinatorVersion` | 1334 |
+| 79 | `prepareCoordinatorUpdate` | `developmentRuntime`, `fleetOnly`, `hostMachine`, `pendingCoordinatorVersion`, `updateSigningKey` | 1344 |
+| 80 | `devPublisher` | `appSourceDigest`, `appVersion`, `boundPort`, `capabilities`, `config`, `devArtifactToken`, `developmentSourceRoot`, `hostMachine`, `instanceId`, `registry`, `rehearsal`, `store`, `updateSigningKey` | 1353 |
+| 81 | `localUpdateParticipant` | `appVersion`, `developmentRuntime`, `hostMachine`, `prepareCoordinatorUpdate`, `recoveryOnly`, `registry`, `rehearsal`, `requestCoordinatorRestart`, `updateSigningKey` | 1393 |
+| 82 | `updateOperationBoot` | `appVersion`, `desktopSupervised`, `devPublisher`, `developmentRuntime`, `prepareCoordinatorUpdate`, `registry`, `requestCoordinatorRestart`, `serverPlacement` | 1483 |
+| 83 | `parentReport` | — | 1522 |
+| 84 | `durableUsers` | `registry` | 1523 |
+| 85 | `serverMoveCrash` | — | 1524 |
+| 86 | `deferredSourceJournal` | `registry` | 1628 |
+| 87 | `deferredSourceMove` | `deferredSourceJournal`, `hostMachine`, `registry` | 1629 |
+| 88 | `deferredPromotion` | `bootTargetPromotion`, `registry` | 1641 |
+| 89 | `serverMoveDataPlaneDeferred` | `deferredPromotion` | 1646 |
+| 90 | `claimedPublicUrl` | `serverMoveDataPlaneDeferred` | 1652 |
+| 91 | `tunnelHealth` | — | 1662 |
+| 92 | `readTunnelHealth` | `claimedPublicUrl`, `tunnelHealth` | 1663 |
+| 93 | `connectPublisher` | `claimedPublicUrl`, `config`, `installation`, `store` | 1664 |
+| 94 | `stopDeferredPromotionPoll` | — | 1675 |
+| 95 | `startDeferredSourceMovePoll` | — | 1718 |
+| 96 | `stopDeferredSourceMovePoll` | — | 1719 |
+| 97 | `requestPeerAddresses` | — | 1792 |
+| 98 | `observedRequests` | — | 1803 |
+| 99 | `observedRequest` | `observedRequests`, `requestPeerAddresses` | 1804 |
+| 100 | `configuredReadiness` | `config`, `envMode`, `registry` | 1815 |
+| 101 | `readiness` | `configuredReadiness`, `serverMoveDataPlaneDeferred` | 1821 |
+| 102 | `targetsResolvedOnBoot` | `recoveryOnly` | 1829 |
+| 103 | `app` | — | 1830 |
+| 104 | `syncWorker` | — | 1881 |
+| 105 | `syncWorkerClosing` | — | 1882 |
+| 106 | `syncWorkerStarting` | — | 1883 |
+| 107 | `jobRunners` | — | 1885 |
+| 108 | `jobStores` | — | 1887 |
+| 109 | `servedEffectKinds` | `registry` | 1889 |
+| 110 | `syncChild` | — | 1892 |
+| 111 | `syncChildCommand` | — | 1893 |
+| 112 | `syncChildReadyPort` | — | 1894 |
+| 113 | `syncChildClosing` | — | 1895 |
+| 114 | `syncChildPlacement` | `rolesNamed` | 1897 |
+| 115 | `syncChildTarget` | `databaseLocation`, `syncChild`, `syncChildCommand`, `syncChildReadyPort` | 1902 |
+| 116 | `syncRelayFacts` | — | 1906 |
+| 117 | `syncPipe` | `observedRequest`, `recoveryOnly`, `rehearsal`, `syncChildPlacement`, `syncChildTarget`, `syncRelayFacts` | 1909 |
+| 118 | `syncChildComponent` | `syncChild`, `syncChildTarget`, `syncPipe` | 1917 |
+| 119 | `jobsClosing` | — | 1925 |
+| 120 | `allowedOrigins` | — | 1931 |
+| 121 | `reportOriginRefusal` | — | 1934 |
+| 122 | `cors` | `allowedOrigins`, `reportOriginRefusal` | 1935 |
+| 123 | `loadedMemberOfRequest` | `claimedPublicUrl`, `hostMachine`, `identity`, `store`, `trustedProxyHops` | 2006 |
+| 124 | `workspaceEdge` | `capabilities`, `cors`, `loadedMemberOfRequest`, `loadedWorkspaceId` | 2020 |
+| 125 | `memberOfRequest` | `workspaceEdge` | 2040 |
+| 126 | `memberIdOfRequest` | `memberOfRequest`, `readiness` | 2058 |
+| 127 | `principalOfRequest` | `memberOfRequest` | 2064 |
+| 128 | `guard` | `identity`, `memberOfRequest` | 2068 |
+| 129 | `boundary` | `isHostLocal`, `readiness` | 2069 |
+| 130 | `desktopService` | `registry` | 2070 |
+| 131 | `desktopStreams` | `allowedOrigins`, `desktopService`, `identity`, `memberOfRequest`, `observedRequest`, `registry`, `role` | 2071 |
+| 132 | `loopAccounting` | — | 2111 |
+| 133 | `dropLoopAccounting` | — | 2112 |
+| 134 | `followedIdentity` | `identityFollowing` | 2117 |
+| 135 | `revokeConnectedDeviceSignIn` | — | 2149 |
+| 136 | `endedAccounts` | — | 2157 |
+| 137 | `signInEnded` | `endedAccounts`, `identity`, `revokeConnectedDeviceSignIn`, `store` | 2158 |
+| 138 | `memberInvites` | `identity`, `signInEnded`, `store` | 2207 |
+| 139 | `mcpToken` | — | 2326 |
+| 140 | `isSetupBootstrap` | `capabilities`, `isHostLocal`, `readiness` | 2381 |
+| 141 | `mobileWebDir` | — | 2522 |
+| 142 | `mobileIndex` | `mobileWebDir` | 2526 |
+| 143 | `expoMobilePresent` | `mobileIndex` | 2527 |
+| 144 | `webDir` | — | 2566 |
+| 145 | `requestedPort` | — | 2585 |
+| 146 | `servesHttpPath` | `runs` | 2594 |
+| 147 | `listen` | `allowedOrigins`, `app`, `appVersion`, `backgroundFilesPaused`, `backgroundWorkerChild`, `bootEnteredAt`, `boundPort`, `capabilities`, `claimedPublicUrl`, `connectPublisher`, `convertingLake`, `credentials`, `database`, `databaseLocation`, `desktopStreams`, `dropLoopAccounting`, `feedPollingEnabled`, `fileStorage`, `host`, `hostMachine`, `identity`, `identityFollowing`, `instanceId`, `jobRunners`, `jobStores`, `jobsClosing`, `jobsStarting`, `lakeConversionAbort`, `lakeConversionWork`, `loadedWorkspaceId`, `localUpdateParticipant`, `loopAccounting`, `memberInvites`, `memberOfRequest`, `messaging`, `observedRequest`, `ownMcpUrl`, `readTunnelHealth`, `readiness`, `recoveryOnly`, `registry`, `rehearsal`, `reportOriginRefusal`, `requestPeerAddresses`, `requestedPort`, `resumeBackgroundFiles`, `revokeConnectedDeviceSignIn`, `role`, `roles`, `rolesNamed`, `runs`, `servedEffectKinds`, `serverMoveDataPlaneDeferred`, `servesHttpPath`, `signInCarryOver`, `startDeferredSourceMovePoll`, `started`, `stopDeferredPromotionPoll`, `stopDeferredSourceMovePoll`, `stopIdentitySweep`, `store`, `syncChild`, `syncChildClosing`, `syncChildCommand`, `syncChildComponent`, `syncChildPlacement`, `syncChildReadyPort`, `syncChildTarget`, `syncPipe`, `syncWorker`, `syncWorkerClosing`, `syncWorkerStarting`, `targetsResolvedOnBoot`, `telemetry`, `tempSweepAbort`, `tempSweepWork`, `tls`, `trustedProxyHops`, `tunnelHealth`, `workspaceEdge` | 2600 |
 
 ## startSyncProcess — `apps/server/src/sync-process.ts`
 

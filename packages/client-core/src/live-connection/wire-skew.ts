@@ -15,11 +15,11 @@ export function describeWireSkew(
     source: 'dropped-frames',
     severe,
     message: severe
-      ? 'This app build cannot read what the server is sending, so parts of it may be ' +
-        'empty or stuck. It is older than the server. Reload to pick up a newer build — ' +
-        'if that does not help, the build being served needs rebuilding.'
+      ? 'This window is running an older app build than the server and cannot read what it ' +
+        'is sending, so parts of it may be empty or stuck. Reload to load the server’s build. ' +
+        'If the bar comes back, update Podium.'
       : `${skew.quarantined} item${skew.quarantined === 1 ? '' : 's'} from the server could ` +
-        'not be read by this app build and are missing from these views. Reload to pick up ' +
-        'a newer build.',
+        'not be read by this window’s app build and are missing from these views. Reload to ' +
+        'load the server’s build. If the bar comes back, update Podium.',
   }
 }

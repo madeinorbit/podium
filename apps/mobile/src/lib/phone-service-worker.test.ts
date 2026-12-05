@@ -1,4 +1,6 @@
+import { RELOAD_HANDSHAKE_BUDGET_MS } from '@podium/client-core/service-worker'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { freshPhoneBuildUrl, restorePhoneReloadRoute } from './phone-reload-route'
 import {
   PHONE_SERVICE_WORKER_SCOPE,
   PHONE_SERVICE_WORKER_URL,
@@ -67,17 +69,23 @@ function container(controller: FakeWorker | null, reg: ReturnType<typeof registr
   }
 }
 
+const MOBILE_URL = 'https://podium.example/mobile/work?view=live#session'
+type FakeLocation = PhoneServiceWorkerEnv['location'] & {
+  reload: ReturnType<typeof vi.fn>
+  replace: ReturnType<typeof vi.fn>
+}
+
 function env(
   serviceWorker: ReturnType<typeof container> | undefined,
   overrides: Partial<PhoneServiceWorkerEnv> = {},
-): PhoneServiceWorkerEnv & { location: { pathname: string; reload: ReturnType<typeof vi.fn> } } {
+): PhoneServiceWorkerEnv & { location: FakeLocation } {
   return {
     container: serviceWorker as unknown as PhoneServiceWorkerEnv['container'],
-    location: { pathname: '/mobile/work', reload: vi.fn() },
+    location: { href: MOBILE_URL, pathname: '/mobile/work', reload: vi.fn(), replace: vi.fn() },
     dev: false,
     whenLoaded: (run) => run(),
     ...overrides,
-  } as PhoneServiceWorkerEnv & { location: { pathname: string; reload: ReturnType<typeof vi.fn> } }
+  } as PhoneServiceWorkerEnv & { location: FakeLocation }
 }
 
 afterEach(() => {
@@ -158,7 +166,7 @@ describe('refreshPhoneBuild', () => {
     expect(page.location.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('with no replacement to hand over to, unregisters and reloads from the network', async () => {
+  it('with no replacement, unregisters and navigates to the network entry', async () => {
     const active = worker('activated')
     const reg = registration({ active })
     const sw = container(active, reg)
@@ -166,6 +174,61 @@ describe('refreshPhoneBuild', () => {
     await registerPhoneServiceWorker(page)
     expect((await refreshPhoneBuild(page))?.outcome).toBe('reloading')
     expect(reg.unregister).toHaveBeenCalledTimes(1)
-    expect(page.location.reload).toHaveBeenCalledTimes(1)
+    expect(page.location.replace).toHaveBeenCalledOnce()
+    expect(new URL(page.location.replace.mock.calls[0]?.[0]).pathname).toBe('/mobile-reload')
+    expect(page.location.reload).not.toHaveBeenCalled()
+  })
+
+  it('uses the network entry even while the worker update and unregister are pending', async () => {
+    vi.useFakeTimers()
+    const active = worker('activated')
+    const reg = registration({ active })
+    reg.update.mockImplementation(() => new Promise(() => {}))
+    reg.unregister.mockImplementation(() => new Promise(() => {}))
+    const page = env(container(active, reg))
+    await registerPhoneServiceWorker(page)
+
+    const result = refreshPhoneBuild(page)
+    await vi.advanceTimersByTimeAsync(RELOAD_HANDSHAKE_BUDGET_MS)
+    expect(reg.unregister).toHaveBeenCalledOnce()
+    expect(page.location.replace).not.toHaveBeenCalled()
+    await vi.runAllTimersAsync()
+
+    expect((await result)?.outcome).toBe('reloading')
+    expect(page.location.replace).toHaveBeenCalledWith(freshPhoneBuildUrl(MOBILE_URL))
+    expect(page.location.reload).not.toHaveBeenCalled()
+  })
+
+  it('starts the handshake even while registration at startup is pending', async () => {
+    const active = worker('activated')
+    const reg = registration({ active })
+    const sw = container(active, reg)
+    sw.register.mockImplementation(() => new Promise(() => {}))
+    const page = env(sw)
+    void registerPhoneServiceWorker(page)
+
+    expect((await refreshPhoneBuild(page))?.outcome).toBe('reloading')
+    expect(reg.update).toHaveBeenCalledOnce()
+    expect(page.location.replace).toHaveBeenCalledOnce()
+  })
+})
+
+describe('phone reload route', () => {
+  it('restores the original path, query and fragment from the network-only entry', () => {
+    const href = freshPhoneBuildUrl(MOBILE_URL)
+    const replaceState = vi.fn()
+    restorePhoneReloadRoute({ location: { href }, history: { state: null, replaceState } })
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/mobile/work?view=live#session')
+  })
+
+  it.each([
+    'https://foreign.example/mobile',
+    '/settings',
+    '%',
+  ])('falls back to Mobile Web for %s', (route) => {
+    const href = `https://podium.example/mobile-reload#${route}`
+    const replaceState = vi.fn()
+    restorePhoneReloadRoute({ location: { href }, history: { state: null, replaceState } })
+    expect(replaceState).toHaveBeenCalledWith(null, '', '/mobile')
   })
 })

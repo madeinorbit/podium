@@ -94,8 +94,10 @@ credentials; the installer's Cloudflare quick-tunnel route does not.
 New/reset boxes explicitly set `PODIUM_UPDATE_FEED_POLLING=off` for container environment,
 SSH login shells and systemd user services via `provision/update-feed-policy.sh`. Releases
 that support this flag opt out of background public-feed polling. A polling test must enable
-it in the affected service against its chosen feed. Existing containers keep their current
-policy until reset; changing these scripts does not change a running fixture.
+it in the affected service against its chosen feed. The same script sets `PODIUM_DEVELOPMENT=1`,
+which turns Labs → Podium development on so the box's telemetry reads as a test install. Existing
+containers keep their current policy until reset; changing these scripts does not change a running
+fixture.
 
 ## Scenario runner and historical playbooks
 

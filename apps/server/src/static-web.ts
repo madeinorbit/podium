@@ -2,7 +2,12 @@ import { existsSync, readFileSync, statSync } from 'node:fs'
 import { basename, extname, join, normalize, sep } from 'node:path'
 import { brotliCompress, gzip, constants as zlibConstants } from 'node:zlib'
 import { createLogger } from '@podium/logger'
-import { desktopShellLocation, mobileEntryRedirect, mobileSessionRedirect } from '@podium/model'
+import {
+  desktopShellLocation,
+  MOBILE_WEB_RELOAD_PATH,
+  mobileEntryRedirect,
+  mobileSessionRedirect,
+} from '@podium/model'
 import type { Context, Hono } from 'hono'
 
 /**
@@ -368,6 +373,8 @@ export const CROSS_ORIGIN_ISOLATION_HEADERS: Readonly<Record<string, string>> = 
 
 export interface StaticWebOptions {
   basePath?: string
+  /** Exact path that serves the current shell outside the worker’s fallback routes. */
+  networkEntryPath?: string
   /** Register routes even when the build is currently absent; each request
    *  re-checks. Lets a dist built after boot start serving without a restart
    *  (routes registered earlier, e.g. registerMobileRouting's fallback, own
@@ -578,6 +585,7 @@ export function registerMobileRouting(
     if (!present()) return toDesktopShell(c)
     await next()
   }
+  app.get(MOBILE_WEB_RELOAD_PATH, mobileFallback)
   app.get('/mobile', mobileFallback)
   app.get('/mobile/*', mobileFallback)
 }
@@ -616,6 +624,15 @@ export function registerWebStatic(
   const serviceWorkerHeaders = opts.serviceWorkerScope
     ? { ...isolationHeaders, 'Service-Worker-Allowed': opts.serviceWorkerScope }
     : isolationHeaders
+  const serveShell = (accepted: ReturnType<typeof acceptedEncodings>) =>
+    serveFile(indexPath, accepted, Buffer.from(serveIndex(indexPath), 'utf8'), isolationHeaders)
+  if (opts.networkEntryPath) {
+    app.get(opts.networkEntryPath, (c) =>
+      existsSync(indexPath)
+        ? serveShell(acceptedEncodings(c.req.header('accept-encoding')))
+        : c.notFound(),
+    )
+  }
   const handler = async (c: Context) => {
     if (opts.lazy && !existsSync(indexPath)) return c.notFound()
     const pathname = new URL(c.req.url).pathname
@@ -642,12 +659,7 @@ export function registerWebStatic(
     // but admit that exact existing file regardless of Sec-Fetch-Mode; otherwise
     // its 404 aborts the entire service-worker installation.
     if (filePath === indexPath) {
-      return await serveFile(
-        indexPath,
-        accepted,
-        Buffer.from(serveIndex(indexPath), 'utf8'),
-        isolationHeaders,
-      )
+      return await serveShell(accepted)
     }
     // A missing FILE is a 404, not the web page. Only navigations fall through
     // to the shell [POD-421].
@@ -671,12 +683,7 @@ export function registerWebStatic(
     // index.html goes out through ONE path — the fallback — even when it was
     // asked for by name. The service worker precaches `/index.html` explicitly,
     // so it uses this same path.
-    return await serveFile(
-      indexPath,
-      accepted,
-      Buffer.from(serveIndex(indexPath), 'utf8'),
-      isolationHeaders,
-    )
+    return await serveShell(accepted)
   }
 
   if (basePath !== '/') app.get(basePath, handler)

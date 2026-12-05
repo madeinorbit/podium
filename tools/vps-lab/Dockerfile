@@ -8,6 +8,7 @@ FROM ubuntu:24.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 ENV PODIUM_UPDATE_FEED_POLLING=off
+ENV PODIUM_DEVELOPMENT=1
 RUN apt-get update && apt-get install -y --no-install-recommends \
       systemd systemd-sysv dbus dbus-user-session \
       openssh-server sudo ca-certificates curl wget iproute2 iputils-ping \

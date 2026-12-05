@@ -12,11 +12,17 @@ describe('explicit test instance polling policy', () => {
     const dir = mkdtempSync(join(tmpdir(), 'podium-test-feed-policy-'))
     try {
       mkdirSync(join(dir, 'etc'))
-      writeFileSync(join(dir, 'etc/environment'), 'OTHER=value\nPODIUM_UPDATE_FEED_POLLING=on\n')
+      writeFileSync(
+        join(dir, 'etc/environment'),
+        'OTHER=value\nPODIUM_UPDATE_FEED_POLLING=on\nPODIUM_DEVELOPMENT=0\n',
+      )
       for (let run = 0; run < 2; run++)
         execFileSync('sh', [join(root, 'scripts/test-instance-feed-policy.sh'), dir])
       expect(readFileSync(join(dir, 'etc/environment'), 'utf8')).toBe(
-        'OTHER=value\nPODIUM_UPDATE_FEED_POLLING=off\n',
+        'OTHER=value\nPODIUM_UPDATE_FEED_POLLING=off\nPODIUM_DEVELOPMENT=1\n',
+      )
+      expect(readFileSync(join(dir, 'etc/environment.d/80-podium-development.conf'), 'utf8')).toBe(
+        'PODIUM_DEVELOPMENT=1\n',
       )
       expect(readFileSync(join(dir, 'etc/environment.d/80-podium-update-feed.conf'), 'utf8')).toBe(
         'PODIUM_UPDATE_FEED_POLLING=off\n',

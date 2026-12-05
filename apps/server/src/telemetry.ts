@@ -20,6 +20,8 @@ export interface TelemetryWiringDeps {
   bus: EventBus
   /** Read at FLUSH time only — never retained between flushes. */
   machineCount: () => number
+  /** Enabled Labs flag ids. Read when a report is built, never retained. */
+  labs?: () => readonly string[]
   /** Injected in tests; defaults to the real state dir / install root. */
   stateDir?: string
   installRoot?: string
@@ -61,6 +63,7 @@ export function wireTelemetry(deps: TelemetryWiringDeps): TelemetryWiring {
     // leave shipped builds reporting 'dev' forever (the SP-f4b9 gotcha).
     version: process.env.PODIUM_APP_VERSION ?? 'dev',
     gauges: () => ({ machines: deps.machineCount() }),
+    labs: deps.labs,
   })
 
   const unsubscribes = [

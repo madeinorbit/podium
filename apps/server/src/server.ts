@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { asMachineId, asUserId, asWorkspaceId, controlPlaneAvailable } from '@podium/model'
+import { asMachineId, asUserId, asWorkspaceId, controlPlaneAvailable, MOBILE_WEB_RELOAD_PATH } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -106,6 +106,7 @@ import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { controlSocketHandler } from './control-socket'
+import { getFeatureStates } from './features'
 import {
   edgeWorkspaceBinding,
   registerArtifactRoute,
@@ -1257,6 +1258,12 @@ export async function startServer(
   const telemetry = wireTelemetry({
     bus: registry.modules.bus,
     machineCount: () => telemetryMachineCount,
+    // Labs flags let reports from Podium's own development and test installs
+    // (Podium development on) be told apart from everyone else's.
+    labs: () =>
+      getFeatureStates(store.settings.committedSettings())
+        .flags.filter((flag) => flag.enabled)
+        .map((flag) => flag.id),
     loadConfig: () => store.settings.telemetryConfig(),
   })
   const repos = new RepoRegistry(registry, store)
@@ -2548,6 +2555,7 @@ export async function startServer(
   if (mobileWebDir) {
     registerWebStatic(app, mobileWebDir, {
       basePath: '/mobile',
+      networkEntryPath: MOBILE_WEB_RELOAD_PATH,
       lazy: true,
       crossOriginIsolated: true,
       // The phone's worker controls `/mobile` itself, for an offline reload (POD-7179).

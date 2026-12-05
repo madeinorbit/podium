@@ -12,6 +12,12 @@ compatibility_date = "2026-08-28"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = false
 
+# pulse.podium.do is the default endpoint; pulse.meetpodium.com stays for
+# releases that still post there.
+[[routes]]
+pattern = "pulse.podium.do"
+custom_domain = true
+
 [[routes]]
 pattern = "pulse.meetpodium.com"
 custom_domain = true
@@ -22,6 +28,16 @@ required = ["POSTHOG_API_KEY"]
 [vars]
 POSTHOG_HOST = "https://eu.i.posthog.com"
 
-# No logpush, no analytics engine binding, no KV, no R2: the relay stores
-# nothing. Adding a binding here should be treated as a privacy change and
-# reviewed as one.
+# The one store: Podium's own log of every telemetry call (src/index.ts
+# `callRow`, schema in migrations/). It holds validated reports and outcomes,
+# never an IP or a request header; docs/TELEMETRY.md says so. Apply new
+# migrations before deploying:
+#   wrangler d1 migrations apply podium-telemetry --remote
+#
+# No logpush, no analytics engine binding, no KV, no R2. Adding a binding here
+# should be treated as a privacy change and reviewed as one.
+[[d1_databases]]
+binding = "TELEMETRY_LOG"
+database_name = "podium-telemetry"
+database_id = "884e18e7-94b0-431e-a252-643b56507c68"
+migrations_dir = "migrations"

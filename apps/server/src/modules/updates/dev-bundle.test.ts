@@ -362,6 +362,15 @@ describe('classifyIgnoredSourceInputs', () => {
     ])
   })
 
+  it('allows the server test shard timing reports', () => {
+    expect(
+      classifyIgnoredSourceInputs(nul('apps/server/.test-shard-reports/contracts.json')),
+    ).toEqual([])
+    expect(classifyIgnoredSourceInputs(nul('apps/server/src/local-override.ts'))).toEqual([
+      'apps/server/src/local-override.ts',
+    ])
+  })
+
   it('catches every resolvable extension, once each', () => {
     expect(
       classifyIgnoredSourceInputs(

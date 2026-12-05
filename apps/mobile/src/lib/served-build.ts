@@ -23,9 +23,9 @@
  * worker now (`phone-service-worker.ts`), so a reload alone would only reload
  * the precached old page. Refresh runs the desktop's reload handshake: it
  * revalidates the worker, hands over to the one that installed the served
- * build, and reloads once that one controls the page. A page no worker serves
- * still just reloads: the server serves `index.html` as `no-cache` and every
- * asset under a content-hashed name.
+ * build, and reloads once that one controls the page. A stalled handoff uses
+ * the network entry, which the old worker lets reach the server. An
+ * uncontrolled page can reload directly.
  *
  * The stamp itself is never precached (the worker precaches no JSON), so the
  * `no-store` read below always reaches the server, or fails offline.
