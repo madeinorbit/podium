@@ -433,7 +433,8 @@ const insertMessage = preparedFamily((db, t, shape: string) =>
           'housekeeping.message-expiry',
           '',
           sql`${sql.placeholder('expiryDeadline')}`,
-        ),
+        ).as('expiry_needed'),
+        // Two unnamed CASE columns are both `case` on Postgres, and the second hides the first.
         // The target's messages.deliver row, due by the safety net's deadline (POD-7917); a
         // NULL key and delay (no target, or no delivery jobs installed) never ask for one.
         deliveryNeeded: jobDeadlineNeeded(
@@ -442,7 +443,7 @@ const insertMessage = preparedFamily((db, t, shape: string) =>
           'messages.deliver',
           sql`${sql.placeholder('deliveryKey')}`,
           sql`${jobDatabaseNow(db)} + CAST(${sql.placeholder('deliveryDelayMs')} AS bigint)`,
-        ),
+        ).as('delivery_needed'),
       }),
   ).prepare(),
 )

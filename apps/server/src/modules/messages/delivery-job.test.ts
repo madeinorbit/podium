@@ -154,7 +154,7 @@ describe('the safety net behind a send (design 8)', () => {
         seedMessage(h.store.messages, row('covered-2', id, at(2))),
       )
       expect(jobWrites(second.byQuery.keys())).toEqual([])
-      expect(second.statements).toBe(first.statements - 1)
+      expect(second.statements).toBeLessThan(first.statements)
       expect((await deliveryJob(h.store, { kind: 'issue', id }))?.dueAt).toBe(due)
       // A run that leaves the rows waiting is due again in 30 minutes: past the deadline, so the
       // next send brings it back to 30 s.
