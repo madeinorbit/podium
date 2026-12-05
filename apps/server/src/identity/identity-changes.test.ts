@@ -177,7 +177,10 @@ async function follow(
   return started
 }
 
-/** Wait until lane `identity` has nothing left to do: no row and no run. */
+/**
+ * Wait until lane `identity` has nothing left to do now: no run, and no row due within the next
+ * minute (a sweep stays due at the next stored deadline it found).
+ */
 async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: IdentityFollowing) {
   await vi.waitFor(
     async () => {
@@ -187,7 +190,8 @@ async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: I
         IDENTITY_SEPARATE_INVITATION_EXPIRY,
         IDENTITY_SEPARATE_CODE_EXPIRY,
       ]) {
-        expect(await f.app.database.jobs.get(f.app.workspaceId, ref.kind, '')).toBeUndefined()
+        const row = await f.app.database.jobs.get(f.app.workspaceId, ref.kind, '')
+        if (row) expect(row.dueAt ?? 0).toBeGreaterThan(Date.now() + 60_000)
       }
     },
     { timeout: 10_000, interval: 20 },
