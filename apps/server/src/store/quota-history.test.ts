@@ -5,9 +5,10 @@
  * on both, so the two engines agree wherever this file looks.
  */
 
-import type { QuotaSample } from '@podium/model'
+import { asMachineId, type QuotaSample } from '@podium/model'
 import { asc } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { recordQuotaSamples } from '../modules/quota-history/service'
 import { openSliceStore, type SliceStore } from '../test-support/pg-slice-tables'
 import { expectConstantStatements } from '../test-support/statement-count'
 import { storeTables } from './executor/sync-drizzle'
@@ -43,6 +44,26 @@ function sample(over: Partial<QuotaSample> = {}): QuotaSample {
 }
 
 describe('recording samples', () => {
+  it('does not read custody for an empty daemon timeout sample', async () => {
+    const ownerOf = vi.fn(async () => null)
+    await expect(
+      recordQuotaSamples(
+        store.quotaHistory,
+        [
+          {
+            machineId: asMachineId('machine-empty'),
+            machineName: 'Empty',
+            hostname: 'empty',
+            agents: [],
+          },
+        ],
+        SAMPLING,
+        ownerOf,
+      ),
+    ).resolves.toEqual({ recorded: 0, openedWindows: 0 })
+    expect(ownerOf).not.toHaveBeenCalled()
+  })
+
   it('folds repeated readings into one row', async () => {
     for (let i = 0; i < 5; i++) {
       await store.quotaHistory.record(

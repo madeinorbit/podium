@@ -65,6 +65,8 @@ export async function recordQuotaSamples(
   // once per machine per pass (POD-6300).
   const owners = new Map<string, UserId | null>()
   for (const machine of machines) {
+    // A timed-out daemon returns no agents, so there is no window to attribute.
+    if (machine.agents.length === 0) continue
     if (!owners.has(machine.machineId)) {
       owners.set(machine.machineId, await ownerOf(machine.machineId).catch(() => null))
     }
