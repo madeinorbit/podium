@@ -3,8 +3,10 @@
  * sections 2.3, 2.5 and 5.5): from a request to a member, through an active
  * membership and nothing else.
  */
+import { followWorkspaceChanges } from '../change-notices'
 import { type Credentials, candidateOf, LAST_SEEN_EVERY_MS, renewDue } from '../credentials'
 import { toDeviceSignIn } from '../device-sign-ins'
+import { sweepIdentityExpiry } from '../expiry'
 import { storedTokenForm, verifySignedToken } from '../secrets'
 import { firstPasswordAccounts, touchLastSeen } from '../statements'
 import type {
@@ -122,10 +124,18 @@ export function workspaceIdentity(
     return { kind: 'unauthenticated' }
   }
 
+  // A separate identity database announces its changes (section 11.3); member rows in the
+  // identity database itself change in the membership's own transaction and need none.
+  const notices = workspace.binding.sameDatabase ? undefined : runtime.config.changeNotices
   return {
     workspaceId,
     membershipStorage: workspace.binding.sameDatabase ? 'shared' : 'separate',
-    expiryScheduled: runtime.config.database.expiryCreated !== undefined,
+    ...(notices
+      ? {
+          followChanges: (follower) => followWorkspaceChanges(notices, workspaceId, follower),
+          sweepsCodes: notices.installScope === true,
+        }
+      : {}),
     core,
     resolve,
 
@@ -193,5 +203,12 @@ export function workspaceIdentity(
     },
 
     catchUp: () => workspace.catchUp(),
+
+    sweepExpired: (what, options) =>
+      sweepIdentityExpiry(runtime.config.database, {
+        ...(what === 'invitations' ? { workspaceId } : {}),
+        now: options.now,
+        limit: options.limit,
+      }),
   }
 }
