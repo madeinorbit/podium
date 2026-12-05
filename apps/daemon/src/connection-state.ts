@@ -352,21 +352,25 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   /** Sessions whose transcript may have lost a delta (`onTranscriptGaps`), named at the next link. */
   const transcriptGaps = new Set<string>()
   /**
-   * Sessions with a transcript delta written to the current socket SINCE THE LAST FRAME FROM
-   * THE SERVER. A frame the socket took is not one the server read: a write just before the
-   * peer went away is lost with it. Nothing acknowledges transcript progress per session, so an
-   * inbound frame is the proof used instead: the server sent it on a live socket, and a delta
-   * written before it was then on its way to a reader. The set is cleared on every inbound
-   * frame; a lost link owes a re-seed only to what was written after the last one. What it
-   * cannot cover is a delta written less than one network latency before the server's last
-   * frame, on a server that died in exactly that span.
+   * WHAT THE SERVER PROVABLY READ ON THIS LINK. A frame the socket took is not one the server
+   * read: a write just before the peer went away is lost with it. Nothing acknowledges transcript
+   * progress per session, and a frame FROM the server proves nothing about a write it may have
+   * crossed on the wire. What does prove it is the server's `runtimeEventAck`: the server reads
+   * one socket in order, so an ack for an event written after a delta means the delta was read.
+   *
+   * Every write on the link takes the next number. `transcriptsOnLink` keeps each session's last
+   * delta number, `runtimeEventsOnLink` each unacknowledged event's; an ack removes every session
+   * whose last delta came before that event. A lost link owes a re-seed only to what is left.
    */
-  const transcriptsOnLink = new Set<string>()
+  let linkWrites = 0
+  const transcriptsOnLink = new Map<string, number>()
+  const runtimeEventsOnLink = new Map<string, number>()
   const linkLost = (): void => {
     if (!linkEstablished) return
     linkEstablished = false
-    for (const sessionId of transcriptsOnLink) transcriptGaps.add(sessionId)
+    for (const sessionId of transcriptsOnLink.keys()) transcriptGaps.add(sessionId)
     transcriptsOnLink.clear()
+    runtimeEventsOnLink.clear()
     try {
       deps.onLinkLost?.()
     } catch (err) {
@@ -610,6 +614,7 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       return
     }
     sendConnected(event)
+    if (!localAttachment) runtimeEventsOnLink.set(event.deliveryId, ++linkWrites)
     runtimeEventSentAtTick.set(event.deliveryId, runtimeEventRetryTick)
   }
 
@@ -1392,7 +1397,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         terminal('blocked', 'handshake-protocol', 'reply-before-hello', active)
         return
       }
-      transcriptsOnLink.clear()
       receiveReply(dialer, raw, active, isBinary === true)
       if (state !== 'awaiting-ack') clearAcknowledgementDeadline(generation)
     })
@@ -1686,7 +1690,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         return
       }
       // The in-process link delivers or says it did not; only a socket can swallow a frame.
-      if (msg.type === 'transcriptDelta' && !localAttachment) transcriptsOnLink.add(msg.sessionId)
+      if (msg.type === 'transcriptDelta' && !localAttachment)
+        transcriptsOnLink.set(msg.sessionId, ++linkWrites)
       if (msg.type === 'runtimeEvent' && isRetainedRuntimeEvent && msg.deliveryId) {
         sendRuntimeEvent({ ...msg, deliveryId: msg.deliveryId })
         scheduleRuntimeEventRetry()
@@ -1730,6 +1735,12 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       if (deps.queueDrainOutbox.pending().length === 0) stopQueueDrainRetry()
     },
     acknowledgeRuntimeEvent(deliveryId) {
+      const readThrough = runtimeEventsOnLink.get(deliveryId)
+      if (readThrough !== undefined) {
+        runtimeEventsOnLink.delete(deliveryId)
+        for (const [sessionId, written] of transcriptsOnLink)
+          if (written < readThrough) transcriptsOnLink.delete(sessionId)
+      }
       deps.runtimeEventOutbox.acknowledge(deliveryId)
       runtimeEventSentAtTick.delete(deliveryId)
       if (deps.runtimeEventOutbox.pendingCount === 0) {

@@ -1241,31 +1241,53 @@ it('reports each established link lost once, before the reconnect, and never a f
   expect(onLinkLost).toHaveBeenCalledTimes(2)
 })
 
-it('names each session whose transcript may have lost a delta in an outage once the link is back (POD-7956)', async () => {
+const transcriptDelta = (sessionId: string): DaemonMessage =>
+  ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
+const retainedEvent = (deliveryId: string): DaemonMessage => ({
+  type: 'runtimeEvent',
+  deliveryId,
+  sessionId: asSessionId('session-events'),
+  event: {
+    at: '2026-12-05T12:00:00.000Z',
+    provenance: 'bootstrap',
+    observerGeneration: 1,
+    turnEpoch: 1,
+    cursor: { segmentId: 'segment', components: { seq: 1 } },
+    t: 'state',
+    change: { kind: 'activity' },
+  },
+})
+
+it('names each session whose transcript the server may not have read once the link is back (POD-7956)', async () => {
   const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
   const harness = timerHarness()
   const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
-  const delta = (sessionId: string): DaemonMessage =>
-    ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
-  const fromServer = Buffer.from(JSON.stringify({ type: 'redraw', sessionId: 'any' })) as RawData
 
   const started = state.start()
   sockets[0]?.emit('open')
   sockets[0]?.message(ok)
   await started
-  // Written, then a frame from the server: the socket was alive after it, so it is not owed.
-  state.send(delta('proven'))
-  sockets[0]?.emit('message', fromServer)
-  // Written after the server's last frame, then the socket goes away: the server may never
-  // have read it.
-  state.send(delta('written'))
+  // Written, then an event the server acknowledged: it reads one socket in order, so it read the
+  // delta first.
+  state.send(transcriptDelta('proven'))
+  state.send(retainedEvent('after-proven'))
+  state.acknowledgeRuntimeEvent('after-proven')
+  // Written after the last acknowledged event. A frame FROM the server proves nothing about it:
+  // the server may have sent that frame before the delta reached it.
+  state.send(transcriptDelta('written'))
+  sockets[0]?.emit(
+    'message',
+    Buffer.from(JSON.stringify({ type: 'redraw', sessionId: 'any' })) as RawData,
+  )
+  // An event sent after it, never acknowledged, proves nothing either.
+  state.send(retainedEvent('unanswered'))
 
   sockets[0]?.emit('close')
   expect(state.state).toBe('backoff')
   // Dropped while no link is up.
-  state.send(delta('cut-a'))
-  state.send(delta('cut-b'))
-  state.send(delta('cut-a'))
+  state.send(transcriptDelta('cut-a'))
+  state.send(transcriptDelta('cut-b'))
+  state.send(transcriptDelta('cut-a'))
   expect(onTranscriptGaps).not.toHaveBeenCalled()
 
   // A dial that never connects carries nothing.
@@ -1283,23 +1305,19 @@ it('names each session whose transcript may have lost a delta in an outage once 
   await state.close()
 })
 
-it('owes no re-seed for a reconnect after a quiet period (POD-7956)', async () => {
-  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket(), new FakeSocket()]
+it('owes no re-seed for a reconnect after a quiet period the server acknowledged (POD-7956)', async () => {
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
   const harness = timerHarness()
   const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
-  const delta = (sessionId: string): DaemonMessage =>
-    ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
 
   const started = state.start()
   sockets[0]?.emit('open')
   sockets[0]?.message(ok)
   await started
-  // A busy period: every session wrote, and the server spoke after it. Then quiet.
-  for (const id of ['s1', 's2', 's3']) state.send(delta(id))
-  sockets[0]?.emit(
-    'message',
-    Buffer.from(JSON.stringify({ type: 'redraw', sessionId: 's1' })) as RawData,
-  )
+  // A busy period: every session wrote, then an event the server acknowledged. Then quiet.
+  for (const id of ['s1', 's2', 's3']) state.send(transcriptDelta(id))
+  state.send(retainedEvent('turn-ended'))
+  state.acknowledgeRuntimeEvent('turn-ended')
 
   sockets[0]?.emit('close')
   harness.runNext(500)
