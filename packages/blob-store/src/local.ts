@@ -24,6 +24,8 @@
  *   the end or cancel it; either closes the descriptor.
  * - **List** walks the directory tree in key-byte order and skips anything that
  *   is not a valid key segment: in-flight temp files, stray files, symlinks.
+ *   Resumed pages reuse the active walk's sorted sibling snapshots; a fresh
+ *   pass reads the directories again. File size and age are read at each yield.
  * - **Temp files** left by a crash are removed by
  *   {@link LocalBlobStorage.removeLeftoverTempFiles}, which the server runs once
  *   it serves, so they do not pile up or reach a later transfer snapshot.
@@ -75,6 +77,14 @@ export const DEFAULT_LOCAL_BLOB_ROOTS: readonly string[] = [
 
 const TEMP_FILE = /^\.tmp-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const READ_CHUNK = 64 * 1024
+const PAUSED_LIST_LIMIT = 4
+const PAUSED_LIST_IDLE_MS = 5 * 60_000
+
+interface PausedList {
+  after: BlobKey
+  walk: AsyncGenerator<BlobListEntry, void>
+  expiry: ReturnType<typeof setTimeout>
+}
 
 /** Which leftover temp files a sweep removes, and when it stops. */
 export interface LeftoverTempFileOptions {
@@ -185,6 +195,14 @@ function fileStream(handle: FileHandle, start: number, end: number): ReadableStr
 class LocalBlobStore implements BlobStore {
   readonly conditionalWrites = true
   private readonly mutex = new KeyedMutex()
+  /**
+   * At most four paged passes, keyed by prefix. Only the active traversal path
+   * retains sibling names, never file metadata or completed subtrees. Abandoned
+   * walks expire after five idle minutes; a cache miss resumes by key as usual.
+   * Directory membership is a snapshot until the next fresh pass, just as it
+   * is while consuming one unpaged walk. Missing files are skipped on stat.
+   */
+  private readonly pausedLists = new Map<BlobKey, PausedList>()
 
   constructor(
     private readonly stateDir: string,
@@ -251,11 +269,70 @@ class LocalBlobStore implements BlobStore {
   async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
     let remaining = options.limit ?? Number.POSITIVE_INFINITY
     if (remaining <= 0) return
-    for await (const entry of this.walk(blobKey(prefix), this.path(prefix), options.after)) {
-      yield entry
-      remaining--
-      if (remaining <= 0) return
+    const valid = blobKey(prefix)
+    // Take the walk out while it is in use: concurrent readers never advance
+    // the same generator, even if they request the same prefix and cursor.
+    const paused = this.takeList(valid)
+    const walk =
+      paused !== undefined && paused.after === options.after
+        ? paused.walk
+        : this.walk(valid, this.path(valid), options.after)
+    if (paused !== undefined && walk !== paused.walk) await paused.walk.return(undefined)
+    let after: BlobKey | undefined
+    try {
+      for (;;) {
+        // A for-await loop would close the underlying walk at the page limit.
+        const next = await walk.next()
+        if (next.done) {
+          after = undefined
+          return
+        }
+        after = next.value.key
+        remaining--
+        yield next.value
+        if (remaining <= 0) return
+      }
+    } catch (error) {
+      after = undefined
+      throw error
+    } finally {
+      if (after === undefined) await walk.return(undefined)
+      else await this.pauseList(valid, after, walk)
     }
+  }
+
+  private async pauseList(
+    prefix: BlobKey,
+    after: BlobKey,
+    walk: AsyncGenerator<BlobListEntry, void>,
+  ): Promise<void> {
+    // Replace/evict and install synchronously, before closing any old walk:
+    // concurrent page completions must not overwrite an untracked snapshot.
+    const replaced = this.takeList(prefix)
+    const oldest = this.pausedLists.keys().next().value
+    const evicted =
+      this.pausedLists.size >= PAUSED_LIST_LIMIT && oldest !== undefined
+        ? this.takeList(oldest)
+        : undefined
+    const expiry = setTimeout(() => {
+      void this.discardList(prefix)
+    }, PAUSED_LIST_IDLE_MS)
+    expiry.unref()
+    this.pausedLists.set(prefix, { after, walk, expiry })
+    if (replaced !== undefined) await replaced.walk.return(undefined)
+    if (evicted !== undefined) await evicted.walk.return(undefined)
+  }
+
+  private takeList(prefix: BlobKey): PausedList | undefined {
+    const paused = this.pausedLists.get(prefix)
+    if (paused === undefined) return undefined
+    this.pausedLists.delete(prefix)
+    clearTimeout(paused.expiry)
+    return paused
+  }
+
+  private async discardList(prefix: BlobKey): Promise<void> {
+    await this.takeList(prefix)?.walk.return(undefined)
   }
 
   async copy(from: BlobKey, to: BlobKey, opts: BlobCopyOptions = {}): Promise<void> {
@@ -412,7 +489,11 @@ class LocalBlobStore implements BlobStore {
     }
   }
 
-  private async *walk(key: string, dir: string, after?: BlobKey): AsyncGenerator<BlobListEntry> {
+  private async *walk(
+    key: string,
+    dir: string,
+    after?: BlobKey,
+  ): AsyncGenerator<BlobListEntry, void> {
     let entries: Dirent[]
     try {
       entries = await readdir(dir, { withFileTypes: true })

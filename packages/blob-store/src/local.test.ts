@@ -135,13 +135,85 @@ describe('local listing pages', () => {
         for (const entry of entries) await store.delete(entry.key, { durable: false })
       }
       expect(listed).toEqual(keys)
-      expect(reads.mock.calls.map(([dir]) => dir)).toEqual(
-        ['artifacts', 'artifacts/a', 'artifacts/big', 'artifacts/z'].map((dir) =>
-          join(stateDir, dir),
+      expect(
+        ['artifacts', 'artifacts/a', 'artifacts/big', 'artifacts/z'].map(
+          (dir) => reads.mock.calls.filter(([path]) => path === join(stateDir, dir)).length,
         ),
-      )
+      ).toEqual([1, 1, 1, 1])
     })
   }
+
+  it('resumes an early break with fresh metadata and refreshes names on a new pass', async () => {
+    const store = localStore()
+    for (const name of ['a', 'b', 'c'])
+      await store.put(blobKey(`artifacts/${name}`), bytes(name), { durable: false })
+    const reads = vi.mocked(readdir).mockClear()
+    const first: BlobKey[] = []
+    for await (const entry of store.list(blobKey('artifacts'), { limit: 2 })) {
+      first.push(entry.key)
+      if (first.length === 2) break // The audit also breaks at its batch limit.
+    }
+    await writeFile(join(stateDir, 'artifacts/c'), 'changed')
+    await utimes(join(stateDir, 'artifacts/c'), new Date(5_000), new Date(5_000))
+    const second = await page(store, blobKey('artifacts'), 2, first.at(-1))
+    expect(second).toEqual([{ key: 'artifacts/c', size: 7, modifiedAt: 5_000 }])
+    expect(reads).toHaveBeenCalledTimes(1)
+    await writeFile(join(stateDir, 'artifacts/d'), 'new')
+    expect(await listKeys(store, blobKey('artifacts'))).toEqual(
+      ['a', 'b', 'c', 'd'].map((name) => `artifacts/${name}`),
+    )
+    expect(reads).toHaveBeenCalledTimes(2)
+  })
+
+  it('resumes by key after eviction, expiry, a mismatched cursor, or a new adapter', async () => {
+    const store = localStore()
+    for (let n = 0; n < 5; n++) {
+      for (const name of ['a', 'b', 'c'])
+        await store.put(blobKey(`r${n}/${name}`), bytes(name), { durable: false })
+      await page(store, blobKey(`r${n}`), 1)
+    }
+    const reads = vi.mocked(readdir).mockClear()
+    // Four paused passes fit. The oldest prefix falls back to its key cursor.
+    expect((await page(store, blobKey('r0'), 1, blobKey('r0/a')))[0]?.key).toBe('r0/b')
+    expect(reads).toHaveBeenCalledTimes(1)
+    expect((await page(store, blobKey('r0'), 1, blobKey('r0/a')))[0]?.key).toBe('r0/b')
+    expect(reads).toHaveBeenCalledTimes(2)
+    await store.delete(blobKey('r0/b'), { durable: false })
+    expect((await page(localStore(), blobKey('r0'), 1, blobKey('r0/b')))[0]?.key).toBe('r0/c')
+    expect(reads).toHaveBeenCalledTimes(3)
+
+    vi.useFakeTimers()
+    try {
+      await page(store, blobKey('r0'), 1)
+      reads.mockClear()
+      await vi.advanceTimersByTimeAsync(5 * 60_000)
+      expect((await page(store, blobKey('r0'), 1, blobKey('r0/a')))[0]?.key).toBe('r0/c')
+      expect(reads).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('keeps overlapping readers of the same cursor independent', async () => {
+    const store = localStore()
+    for (const name of ['a', 'b', 'c', 'd'])
+      await store.put(blobKey(`artifacts/${name}`), bytes(name), { durable: false })
+    await page(store, blobKey('artifacts'), 1)
+    const options = { after: blobKey('artifacts/a'), limit: 2 }
+    const left = store.list(blobKey('artifacts'), options)[Symbol.asyncIterator]()
+    const right = store.list(blobKey('artifacts'), options)[Symbol.asyncIterator]()
+    for (const key of ['artifacts/b', 'artifacts/c']) {
+      const entries = await Promise.all([left.next(), right.next()])
+      expect(entries.map((entry) => entry.value?.key)).toEqual([key, key])
+    }
+    expect(await Promise.all([left.next(), right.next()])).toEqual([
+      { done: true, value: undefined },
+      { done: true, value: undefined },
+    ])
+    expect((await page(store, blobKey('artifacts'), 1, blobKey('artifacts/c')))[0]?.key).toBe(
+      'artifacts/d',
+    )
+  })
 })
 
 describe('local puts', () => {
