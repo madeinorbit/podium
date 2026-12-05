@@ -129,18 +129,36 @@ async function twoDatabases(options: { installScope?: boolean } = {}) {
     followChanges: (follower) => followWorkspaceChanges(listen.notices, app.workspaceId, follower),
     sweepsCodes: options.installScope === true,
   }
-  const adopt = async (name: string) =>
+  // The workspace's first membership, its admin: the only one `adopt` makes.
+  const adoptAdmin = async (name: string) =>
     (
       await elsewhere.memberships.adopt({
         by: 'setup',
-        role: 'member',
+        role: 'admin',
         status: 'active',
         account: { kind: 'new', name },
       })
     ).memberId
+  // Any later change made elsewhere: the organisation invites someone (one more version).
+  const invite = async () => {
+    await elsewhere.memberships.invite({ actor: { system: 'organisation' }, role: 'member' })
+  }
+  const applied = () => deps.appliedCursor.read()
   const hasMember = async (memberId: string) =>
     (await deps.existingMembers()).some((member) => member.memberId === memberId)
-  return { identityStore, app, control, own, workspace, listen, deps, adopt, hasMember }
+  return {
+    identityStore,
+    app,
+    control,
+    own,
+    workspace,
+    listen,
+    deps,
+    adoptAdmin,
+    invite,
+    applied,
+    hasMember,
+  }
 }
 
 async function follow(
@@ -182,7 +200,7 @@ describe('a separate identity database followed by its notices', () => {
     const following = await follow(f)
     expect(f.listen.listening).toBe(1)
     await settled(f, following)
-    const memberId = await f.adopt('Bob')
+    const memberId = await f.adoptAdmin('Bob')
     // Nothing polls: without its notice the change waits.
     expect(await f.hasMember(memberId)).toBe(false)
     f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
@@ -224,11 +242,12 @@ describe('a separate identity database followed by its notices', () => {
     const following = await follow(f)
     await settled(f, following)
     // Committed while the connection was away: its notice is gone.
-    const memberId = await f.adopt('Carol')
+    const before = await f.applied()
+    await f.invite()
     await new Promise((resolve) => setTimeout(resolve, 50))
-    expect(await f.hasMember(memberId)).toBe(false)
+    expect(await f.applied()).toBe(before)
     f.listen.relisten()
-    await vi.waitFor(async () => expect(await f.hasMember(memberId)).toBe(true), {
+    await vi.waitFor(async () => expect(await f.applied()).toBe(before + 1), {
       timeout: 10_000,
       interval: 20,
     })
@@ -240,17 +259,15 @@ describe('a separate identity database followed by its notices', () => {
     const following = await follow(f)
     await settled(f, following)
     const before = following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.runs ?? 0
-    const ids = [await f.adopt('D1'), await f.adopt('D2'), await f.adopt('D3')]
-    const cursor = await f.deps.appliedCursor.read()
+    const cursor = await f.applied()
+    for (let n = 0; n < 3; n++) await f.invite()
     for (let n = 0; n < 3; n++) {
       f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
     }
-    await vi.waitFor(
-      async () => {
-        for (const id of ids) expect(await f.hasMember(id)).toBe(true)
-      },
-      { timeout: 10_000, interval: 20 },
-    )
+    await vi.waitFor(async () => expect(await f.applied()).toBe(cursor + 3), {
+      timeout: 10_000,
+      interval: 20,
+    })
     await settled(f, following)
     const runs =
       (following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.runs ?? 0) - before
@@ -326,7 +343,8 @@ describe('a separate identity database followed by its notices', () => {
     }
     const following = await follow(f, { identity, kinds: quickKinds() })
     await settled(f, following)
-    const memberId = await f.adopt('Erin')
+    const before = await f.applied()
+    await f.invite()
     fail = 12
     f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
     await vi.waitFor(
@@ -339,7 +357,7 @@ describe('a separate identity database followed by its notices', () => {
       },
       { timeout: 10_000, interval: 5 },
     )
-    await vi.waitFor(async () => expect(await f.hasMember(memberId)).toBe(true), {
+    await vi.waitFor(async () => expect(await f.applied()).toBe(before + 1), {
       timeout: 10_000,
       interval: 20,
     })
@@ -449,10 +467,11 @@ describe.runIf(testStoreEngine() === 'pg')('the notice on Postgres', () => {
       cursor: { read: async () => 0, write: async () => {} },
       sameDatabase: false,
     })
+    // The workspace's first membership: the rolled-back attempt leaves it the first still.
     const adopt = (name: string) =>
       elsewhere.memberships.adopt({
         by: 'setup',
-        role: 'member',
+        role: 'admin',
         status: 'active',
         account: { kind: 'new', name },
       })
