@@ -6,6 +6,9 @@ test.skip(({ isMobile }) => isMobile, 'desktop shell interaction coverage')
 test('desktop shell controls, Flight Deck folding, dock switching, and widths persist', async ({
   page,
 }) => {
+  // Saved dock choice is visible above the responsive fold breakpoint. The
+  // compact-viewport behavior has its own case below.
+  await page.setViewportSize({ width: 1800, height: 1000 })
   await openApp(page)
   await expandFlightDeckIfFolded(page)
 
