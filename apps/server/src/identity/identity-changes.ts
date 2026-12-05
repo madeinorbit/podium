@@ -1,0 +1,257 @@
+/**
+ * A SEPARATE IDENTITY DATABASE'S CHANGES, FOLLOWED BY JOBS (POD-7947; people and sign-in, 11.3).
+ *
+ * When a hosted workspace's memberships live in an identity database of their own, a change
+ * committed there by another process (the control plane, another workspace's server changing an
+ * account's profile) must reach this workspace's member rows, and a new invitation's or one-time
+ * code's deadline must reach a cleanup. Nothing polls for either:
+ *
+ * - THE NOTICE. Every such write sends one Postgres notice inside its own transaction
+ *   (`@podium/identity`, `change-notices.ts`), so it is delivered when, and only when, the change
+ *   commits. The process that holds the workspace's identity seam listens
+ *   (`WorkspaceIdentity.followChanges`) and turns each notice of its workspace into a job row in
+ *   the workspace database: `identity.membership-catch-up` due now (one row per workspace, so a
+ *   burst coalesces), an expiry sweep due at the deadline (the earlier due time wins).
+ * - THE JOB does the work, durably, with the runner's retries, backoff and diagnostics: catch-up
+ *   applies the versions above the workspace's applied cursor, each with its cursor step in one
+ *   transaction, so a replay changes nothing; a sweep deletes what has expired and comes due
+ *   again at the next deadline it finds in the data.
+ * - RECOVERY. A notice sent while nobody listened is gone, so every time the listen (re)succeeds,
+ *   and when a schedule failed, every job is scheduled due now: each finds its work in the
+ *   durable state (the versions above the cursor, the stored deadlines). The boot also catches
+ *   up before the server serves (`openServerIdentity`).
+ *
+ * Lane `identity`: the jobs reach the identity database through the seam, so they run where the
+ * seam is, on a runner bound to this workspace that sleeps until its next due row. Idle, it
+ * reads neither database; the listen is one idle connection to the identity database.
+ *
+ * WHERE. The target is the background worker (`startBackgroundWorker({ identity })`). A hosted
+ * root that hands the seam to its server only runs this in the serving process instead: a named,
+ * temporary exception (`modules/jobs/inline-lane-allowlist.ts`).
+ */
+import type { IdentityChange, WorkspaceIdentity } from '@podium/identity'
+import { createLogger } from '@podium/logger'
+import type { WorkspaceId } from '@podium/model'
+import { INLINE_LANE_ALLOWLIST } from '../modules/jobs/inline-lane-allowlist'
+import { type JobKinds, jobKinds } from '../modules/jobs/kinds'
+import { JobRunner, type JobRunnerDiagnostics, type JobRunResult } from '../modules/jobs/runner'
+import { type JobDue, scheduleJob } from '../modules/jobs/schedule'
+import type { SessionStore, StoreDatabase } from '../store'
+import {
+  IDENTITY_MEMBERSHIP_CATCH_UP,
+  IDENTITY_SEPARATE_CODE_EXPIRY,
+  IDENTITY_SEPARATE_INVITATION_EXPIRY,
+} from './change-notice-refs'
+
+const log = createLogger('server:identity-changes')
+
+/**
+ * Specification section 11.3: a membership change reaches the member rows within this, its
+ * notice and one job run; a failed run is retried from one second on, doubling.
+ */
+export const MEMBERSHIP_CATCH_UP_MAX_DELAY_MS = 15_000
+/** The longest the identity runner sleeps with nothing due: a backstop for a lost wake-up. */
+export const IDENTITY_JOB_SLEEP_CAP_MS = 10 * 60_000
+
+/** `/readiness`'s `membershipCatchUp` (section 11.3). */
+export interface MembershipCatchUpStatus {
+  state: 'current' | 'retrying' | 'degraded'
+  consecutiveFailures: number
+  maximumDelayMs: number
+}
+
+function seamOf(ctx: { kind: string; identity: WorkspaceIdentity | undefined }) {
+  if (!ctx.identity) throw new Error(`job ${ctx.kind} ran without the identity seam`)
+  return ctx.identity
+}
+
+/** The three kinds of lane `identity`. */
+export function defineIdentityChangeJobs(registry: JobKinds, now = Date.now) {
+  const sweep = (what: 'invitations' | 'codes') =>
+    registry.define({
+      ...(what === 'invitations'
+        ? IDENTITY_SEPARATE_INVITATION_EXPIRY
+        : IDENTITY_SEPARATE_CODE_EXPIRY),
+      needsIdentity: true,
+      maxItems: 100,
+      run: async (ctx) => {
+        const identity = seamOf(ctx)
+        // The row of a process that no longer sweeps codes (the designation moved) just ends.
+        if (what === 'codes' && identity.sweepsCodes !== true) return 'done'
+        const { next } = await identity.sweepExpired(what, {
+          now: new Date(now()),
+          limit: ctx.maxItems,
+        })
+        return next === undefined ? 'done' : { again: { at: next } }
+      },
+    })
+  return [
+    registry.define({
+      ...IDENTITY_MEMBERSHIP_CATCH_UP,
+      needsIdentity: true,
+      // One run applies every version above the cursor, each in its own transaction.
+      maxItems: 1,
+      // Never longer than a minute between tries while the identity database is away.
+      retry: { limit: 30, baseMs: 1_000, maxMs: 60_000 },
+      run: async (ctx) => {
+        await seamOf(ctx).catchUp()
+        return 'done'
+      },
+    }),
+    sweep('invitations'),
+    sweep('codes'),
+  ]
+}
+export const IDENTITY_CHANGE_JOBS = defineIdentityChangeJobs(jobKinds)
+
+export interface IdentityFollowing {
+  status(): MembershipCatchUpStatus
+  diagnostics(): JobRunnerDiagnostics
+  /** Schedule every job due now, as a (re)listen does. */
+  recover(): Promise<void>
+  stop(boundMs?: number): Promise<void>
+}
+
+export interface IdentityFollowingOptions {
+  readonly database: StoreDatabase
+  /** This workspace's identity, from the seam. */
+  readonly identity: WorkspaceIdentity
+  /** The store the seam's member rows were bound on. */
+  readonly store: SessionStore
+  /**
+   * `worker`: a background worker process (the target). `inline`: the serving process that
+   * holds the seam, a temporary exception that needs its line in the inline lane allowlist.
+   */
+  readonly placement: 'worker' | 'inline'
+  readonly kinds?: JobKinds
+  readonly sleepCapMs?: number
+  /** Called after every run (tests). */
+  readonly onRun?: (result: JobRunResult) => void
+}
+
+/**
+ * Listen for this workspace's identity changes and run lane `identity`. Undefined when the
+ * identity announces none (`followChanges` absent: a shared database, or a core without
+ * `changeNotices`).
+ */
+export async function startIdentityFollowing(
+  options: IdentityFollowingOptions,
+): Promise<IdentityFollowing | undefined> {
+  const { database, identity, store } = options
+  const followChanges = identity.followChanges?.bind(identity)
+  if (!followChanges) return undefined
+  if (options.placement === 'inline') {
+    const exception = INLINE_LANE_ALLOWLIST.get('identity')
+    if (!exception) {
+      throw new Error('lane identity runs in a serving process only by its inline lane allowlist line')
+    }
+    log.info('lane identity runs in this serving process (temporary)', {
+      removedBy: exception.removedBy,
+    })
+  }
+  const workspaceId = identity.workspaceId as WorkspaceId
+  if (store.workspaceId !== workspaceId) {
+    throw new Error(`the identity of ${workspaceId} cannot follow on the store of ${store.workspaceId}`)
+  }
+  let failures = 0
+  // A schedule failed: until a recovery succeeds, a notice may have been lost.
+  let owed = false
+  const runner = new JobRunner({
+    database,
+    lane: 'identity',
+    workspace: workspaceId,
+    identity,
+    workspaceStore: async () => store,
+    sleepUntilDue: true,
+    pollMs: options.sleepCapMs ?? IDENTITY_JOB_SLEEP_CAP_MS,
+    ...(options.kinds ? { kinds: options.kinds } : {}),
+    onRun: (result) => {
+      if (result.kind === IDENTITY_MEMBERSHIP_CATCH_UP.kind) {
+        if (result.outcome === 'done') failures = 0
+        else if (result.outcome === 'failed' || result.outcome === 'parked') {
+          failures = result.attempt
+        }
+      }
+      options.onRun?.(result)
+    },
+    // A scan means the workspace database answers again: what a failed schedule owes is due.
+    afterScan: () => {
+      if (owed) void recover()
+    },
+  })
+
+  const schedule = async (
+    ref:
+      | typeof IDENTITY_MEMBERSHIP_CATCH_UP
+      | typeof IDENTITY_SEPARATE_INVITATION_EXPIRY
+      | typeof IDENTITY_SEPARATE_CODE_EXPIRY,
+    due?: JobDue,
+  ) => {
+    await scheduleJob(database, ref, {
+      workspaceId,
+      payload: undefined,
+      ...(due ? { due } : {}),
+    })
+  }
+  let recovering: Promise<void> | undefined
+  function recover(): Promise<void> {
+    recovering ??= (async () => {
+      try {
+        owed = false
+        await schedule(IDENTITY_MEMBERSHIP_CATCH_UP)
+        await schedule(IDENTITY_SEPARATE_INVITATION_EXPIRY)
+        if (identity.sweepsCodes) await schedule(IDENTITY_SEPARATE_CODE_EXPIRY)
+      } catch (err) {
+        owed = true
+        log.error('identity recovery could not schedule its jobs; retried after the next scan', {
+          err,
+        })
+      } finally {
+        recovering = undefined
+      }
+    })()
+    return recovering
+  }
+  const changed = (change: IdentityChange) => {
+    const scheduled =
+      change.kind === 'membership'
+        ? schedule(IDENTITY_MEMBERSHIP_CATCH_UP)
+        : change.kind === 'invitation'
+          ? schedule(IDENTITY_SEPARATE_INVITATION_EXPIRY, { at: change.expiresAt.getTime() })
+          : schedule(IDENTITY_SEPARATE_CODE_EXPIRY, { at: change.expiresAt.getTime() })
+    scheduled.catch((err) => {
+      owed = true
+      log.error('an identity change could not be scheduled; recovered after the next scan', {
+        kind: change.kind,
+        err,
+      })
+    })
+  }
+
+  runner.start()
+  let following: { stop(): Promise<void> }
+  try {
+    following = await followChanges({ changed, listening: () => void recover() })
+  } catch (err) {
+    await runner.close(0)
+    throw err
+  }
+  let stopping: Promise<void> | undefined
+  return {
+    status: () => ({
+      state: failures >= 3 ? 'degraded' : failures > 0 || owed ? 'retrying' : 'current',
+      consecutiveFailures: failures,
+      maximumDelayMs: MEMBERSHIP_CATCH_UP_MAX_DELAY_MS,
+    }),
+    diagnostics: () => runner.diagnostics(),
+    recover,
+    stop: (boundMs = 5_000) => {
+      stopping ??= (async () => {
+        await following.stop().catch((err) => log.warn('identity unlisten failed', { err }))
+        await recovering
+        await runner.close(boundMs)
+      })()
+      return stopping
+    },
+  }
+}

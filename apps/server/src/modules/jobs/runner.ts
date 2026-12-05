@@ -155,6 +155,8 @@ export interface JobRunnerOptions {
   readonly loopBudgetMs?: number
   /** Called after every run (tests and the supervisor's heartbeat). */
   readonly onRun?: (result: JobRunResult) => void
+  /** Called after every scan that read the database (POD-7947: it answers again). */
+  readonly afterScan?: () => void
   readonly random?: () => number
 }
 
@@ -435,6 +437,7 @@ export class JobRunner {
       ),
       this.random,
     )
+    this.options.afterScan?.()
     for (const row of due) {
       if (this.closing || (!this.hasRoom(true) && !this.hasRoom(false))) return
       const kind = this.kinds.get(row.kind)
