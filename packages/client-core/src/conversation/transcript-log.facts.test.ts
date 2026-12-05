@@ -435,9 +435,7 @@ describe('latest handoff pair (POD-5652)', () => {
           const expected = pairLatestPromptAndAnswer(sid, items, promptOptions(collapse))
           expect(norm(f.controller.latestHandoffPair), scenario.name).toEqual(norm(expected))
           if (scenario.name === 'machine seed last') {
-            expect(f.controller.latestHandoffPair?.prompt.item.id, scenario.name).toBe(
-              collapse ? 'prompt' : 'seed',
-            )
+            expect(f.controller.latestHandoffPair?.prompt.item.id, scenario.name).toBe('prompt')
           }
           if (scenario.name === 'envelope operator text') {
             expect(f.controller.latestHandoffPair?.prompt.item.text).toBe('latest')

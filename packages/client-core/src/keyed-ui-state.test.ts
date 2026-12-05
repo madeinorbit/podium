@@ -6,7 +6,7 @@ import { loadRecordDeclarations } from './records'
 import { memoryStorage } from './replica/contract'
 import { openLegacyDeviceKeys } from './ui/draft-storage'
 import { createUiKeys } from './ui/keys'
-import { SHELL_DENSITY_KEY } from './ui-state'
+import { FLIGHT_DECK_COLUMN_MODE_KEY, SHELL_DENSITY_KEY } from './ui-state'
 
 beforeAll(loadRecordDeclarations)
 const user = asUserId('u-1')
@@ -26,12 +26,12 @@ function fixture(seed: Readonly<Record<string, unknown>> = {}) {
 
 it('notifies the canonical key and its declared aliases when the pool record arrives', () => {
   const f = fixture()
-  expect(f.keys.get('podium.dockTab.v2')).toBeNull()
+  expect(f.keys.get(FLIGHT_DECK_COLUMN_MODE_KEY)).toBeNull()
   const changes: string[][] = []
   disposers.push(f.keys.subscribe((keys) => changes.push([...keys].sort())))
-  f.seed({ dockTab: 'git' })
-  expect(changes).toEqual([['dockTab', 'podium.dockTab', 'podium.dockTab.v2']])
-  expect(f.keys.get('podium.dockTab.v2')).toBe('git')
+  f.seed({ 'flightDeck.columnMode': 'dual' })
+  expect(changes).toEqual([['flightDeck.columnMode', FLIGHT_DECK_COLUMN_MODE_KEY]])
+  expect(f.keys.get(FLIGHT_DECK_COLUMN_MODE_KEY)).toBe('dual')
 })
 
 it('publishes exact device preference keys from their one UiStore map', () => {
