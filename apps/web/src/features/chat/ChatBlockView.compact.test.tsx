@@ -60,10 +60,10 @@ const answer = (text: string): TranscriptItem =>
   }) as TranscriptItem
 
 describe('compact chat blocks (POD-164)', () => {
-  it('labels the answer SUPER AGENT, with its clock in the foot', () => {
+  it('labels the answer AGENT, with its clock in the foot', () => {
     mount(answer('All merged.'))
     const label = host.querySelector('.transcript-answer-label')
-    expect(label?.textContent).toContain('Super agent')
+    expect(label?.textContent).toContain('Agent')
     // POD-993: the eyebrow names the voice; when it happened moved to the foot
     // under the words, where every voice now carries it in one place.
     expect(label?.querySelector('.chat-clk')).toBeNull()

@@ -1,9 +1,8 @@
-import { reaction } from 'mobx'
 import { TranscriptLog, type TranscriptLogOptions } from './transcript-log'
 
 const createTranscriptLog = (options: TranscriptLogOptions) => new TranscriptLog(options)
 
-import { asSessionId, type TranscriptItem } from '@podium/model'
+import { asSessionId, type TranscriptItem, wrapWithMessageContext } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { insideReader, measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import type {
@@ -398,7 +397,7 @@ describe('latest handoff pair (POD-5652)', () => {
       name: 'machine seed last',
       items: [
         row('prompt', 'user', 1, { text: 'real' }),
-        row('seed', 'user', 2, { text: '[CONCIERGE CONTEXT seed]' }),
+        row('seed', 'user', 2, { text: wrapWithMessageContext('Session context', '') }),
         row('answer', 'assistant', 3, { text: 'done', answer: true }),
       ],
     },

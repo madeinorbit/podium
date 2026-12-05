@@ -9,7 +9,7 @@ const item = (
 describe('liveTranscriptItem', () => {
   it('returns trimmed in-progress text as a live assistant item while a turn runs', () => {
     expect(liveTranscriptItem(' partial ', true)).toEqual({
-      id: 'super:live',
+      id: 'headless:live',
       role: 'assistant',
       text: 'partial',
     })

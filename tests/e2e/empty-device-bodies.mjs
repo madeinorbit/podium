@@ -63,7 +63,6 @@ async function serveFixture() {
       scope,
       owner,
       {
-        superOpen: false,
         dockTab: 'issue',
         'tips.enabled': false,
         'issues.display': JSON.stringify({ layout: 'kanban', ordering: 'priority' }),

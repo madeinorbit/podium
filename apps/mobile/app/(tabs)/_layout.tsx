@@ -5,7 +5,7 @@ export const unstable_settings = { initialRouteName: 'work' }
 
 /** Android tab bar (iOS has `_layout.ios.tsx`). Work is home and mirrors the
  * desktop sidebar's issue-first navigation; Tasks is the full status board;
- * Super Agent is chat-only; Pulse answers whether there is room to start more
+ * Pulse answers whether there is room to start more
  * work [POD-662]; Settings is a tab. */
 export default function TabsLayout() {
   return (

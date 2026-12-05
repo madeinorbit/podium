@@ -17,7 +17,9 @@ test('Expo opens on Work and keeps decisions in their source context', async ({ 
   await expect(page).toHaveURL(/\/mobile\/work(?:\?|$)/, { timeout: 30_000 })
   await expect(page.getByRole('button', { name: 'Work', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Tasks', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Super agent', exact: true })).toBeVisible()
+  await expect(
+    page.getByRole('button', { name: 'Pulse, capacity and usage', exact: true }),
+  ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Tray', exact: true })).toHaveCount(0)
   await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-work-home.png'), fullPage: true })
 

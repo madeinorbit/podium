@@ -469,7 +469,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
 
   compact?: boolean
   /** Issue seq the LATEST turn was answered with (compact only) — renders the
-   *  `· POD-x context` suffix on that answer's SUPER AGENT label. */
+   *  `· POD-x context` suffix on that answer's label. */
   ctxSeq?: number | null
   /** True for an operator-authored row while the device-local sticky-prompt
    * preference is enabled. The row itself sticks; no duplicate header. */
@@ -564,8 +564,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
     dimmed && 'opacity-35',
   )
 
-  // The concierge/btw seed & re-entry deltas are delivered as user text so the
-  // agent sees them, but they're machine-authored context — collapse instead of
+  // Machine-authored context stays collapsed alongside its user message.
 
   if (item.role === 'system' && !item.systemKind && !displayText) return null
   // A block with no message after it is the whole row (a context-only turn, a
@@ -883,7 +882,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
           {}
           {isAnswer && compact && (
             <div className="transcript-answer-label">
-              Super agent
+              Agent
               {ctxSeq !== null && <span className="chat-ctx">· POD-{ctxSeq} context</span>}
             </div>
           )}

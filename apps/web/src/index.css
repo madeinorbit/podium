@@ -107,7 +107,7 @@
 
   /* Named redesign radii — the handoff's workhorse values (7/9/10px) never fall
      out of the derived --radius scale, so they're explicit. row: ID squares,
-     sidebar rows, rail cells, tabs; composer: the super-agent composer field;
+     sidebar rows, rail cells, tabs; composer: the compact composer field;
      tray: the widest step — popovers and menu surfaces (a SCALE NAME, not a
      feature; the Tray it was first cut for is gone from web). */
   --radius-row: 7px;

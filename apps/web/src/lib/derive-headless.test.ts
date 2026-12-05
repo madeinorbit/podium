@@ -29,7 +29,7 @@ function meta(over: Partial<SessionViewInput>): SessionView {
 const normal = meta({ sessionId: asSessionId('n1') })
 const headless = meta({ sessionId: asSessionId('h1'), headless: true })
 
-describe('headless session exclusion (concierge unification)', () => {
+describe('headless session exclusion', () => {
   it('isHeadlessSession keys strictly off meta.headless === true', () => {
     expect(isHeadlessSession(headless)).toBe(true)
     expect(isHeadlessSession(normal)).toBe(false)

@@ -8,5 +8,5 @@ import type { TranscriptItem } from '@podium/model'
  */
 export function liveTranscriptItem(liveText: string, running: boolean): TranscriptItem | undefined {
   const text = liveText.trim()
-  return running && text ? { id: 'super:live', role: 'assistant', text } : undefined
+  return running && text ? { id: 'headless:live', role: 'assistant', text } : undefined
 }

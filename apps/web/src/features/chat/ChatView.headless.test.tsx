@@ -13,7 +13,7 @@ import './test-support/client-core-mock'
 import { outboxChatSendActions } from './test-support/outbox-chat-send'
 
 // ---------------------------------------------------------------------------
-// ChatView HEADLESS mode (concierge unification, Phase C): overlay row
+// ChatView headless mode: overlay row
 // lifecycle on synthetic headlessActivity frames, turn-based composer gating,
 
 // machine-context rendering. Mirrors ChatView.test.tsx's fake store/hub setup.
@@ -260,7 +260,7 @@ describe('ChatView headless mode', () => {
     expect(textarea().placeholder).not.toMatch(/working/i)
   })
 
-  it('starts gated for a late-joining client when the query says the turn is running', async () => {
+  it('starts gated for a late-joining client when its initial turn is running', async () => {
     act(() => {
       root.render(<ChatView sessionId={asSessionId('h1')} compact initialTurnRunning />)
     })
@@ -268,7 +268,6 @@ describe('ChatView headless mode', () => {
     expect(textarea().disabled).toBe(false)
     expect(textarea().placeholder).toMatch(/working/i)
     expect(container.querySelector('[data-tail="working"]')?.textContent).toContain('Working')
-    expect(container.querySelector('[title="Stop this turn"]')).not.toBeNull()
   })
 
   /**

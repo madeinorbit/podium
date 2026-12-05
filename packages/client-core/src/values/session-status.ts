@@ -55,7 +55,7 @@ export function panelLabel(
 
 /**
  * Harnesses that produce a structured transcript — so the chat view, the
- * chat↔live switcher, and the BTW button are offered immediately on spawn,
+ * chat↔live switcher are offered immediately on spawn,
  * before the first transcript frame arrives. The server's observed
  * `transcriptAvailable` flag still wins when present; this is the fallback.
  *

@@ -546,7 +546,7 @@ describe('TranscriptList pendingAsk', () => {
       <TranscriptList
         transcriptQuestion={null}
         items={settled}
-        liveItem={{ id: 'super:live', role: 'assistant', text: 'Live one' }}
+        liveItem={{ id: 'headless:live', role: 'assistant', text: 'Live one' }}
         live
         streaming
         onAnswer={onAnswer}
@@ -558,7 +558,7 @@ describe('TranscriptList pendingAsk', () => {
       <TranscriptList
         transcriptQuestion={null}
         items={settled}
-        liveItem={{ id: 'super:live', role: 'assistant', text: 'Live two' }}
+        liveItem={{ id: 'headless:live', role: 'assistant', text: 'Live two' }}
         live
         streaming
         onAnswer={onAnswer}

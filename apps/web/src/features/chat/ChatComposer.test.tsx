@@ -115,7 +115,7 @@ async function mount(
           draft={opts.draft ?? ''}
           onDraftChange={opts.onDraftChange ?? (() => {})}
           deliverable={opts.deliverable ?? true}
-          placeholder="Ask across all tasks…"
+          placeholder="Message the agent…"
           compact={opts.compact}
           isMobile={false}
           onSend={opts.onSend ?? (() => {})}
