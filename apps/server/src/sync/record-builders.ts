@@ -118,7 +118,6 @@ export interface RecordReads {
     | 'shipping'
     | 'automations'
     | 'layout'
-    | 'readPositions'
     | 'events'
     | 'interactions'
     | 'messages'
@@ -711,7 +710,6 @@ export const DATABASE_ONLY_BUILDERS: readonly Builder[] = [
   ROW_RECORDS.automation.builder,
   ROW_RECORDS.automationRun.builder,
   ROW_RECORDS.userLayout.builder,
-  ROW_RECORDS.userReadPosition.builder,
   ROW_RECORDS.pin.builder,
   ROW_RECORDS.tabOrder.builder,
   userPreferences,

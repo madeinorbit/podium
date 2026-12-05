@@ -67,7 +67,6 @@ const POPULATED = [
   'message',
   'automation',
   'userLayout',
-  'userReadPosition',
   'instancePreferences',
 ] as const
 
@@ -349,13 +348,6 @@ describe('record builders (POD-6763)', () => {
         writes.sync(asMutationId('m-pod-6763-layout')),
         owner,
         { dockTab: 'chat' },
-        '2026-11-10T12:00:00.000Z',
-      )
-      await reg.modules.readPosition.advance(
-        writes.sync(asMutationId('m-pod-6763-read')),
-        owner,
-        'issueEvents',
-        { lastEventId: 3, seenAt: '2026-11-10T12:00:00.000Z' },
         '2026-11-10T12:00:00.000Z',
       )
       await settle(reg)

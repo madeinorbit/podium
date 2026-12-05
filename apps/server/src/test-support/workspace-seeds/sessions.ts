@@ -74,7 +74,6 @@ export const TABLES = [
   'user_layout',
   'user_dock_shell',
   'user_preferences',
-  'user_read_position',
   'issues',
 ] as const
 
@@ -216,18 +215,4 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   await store.dockShells.set(BOB, `${ROOT}/w2`, shell(tag, 'bob'), at)
   await store.settings.userPreferences.set(ALICE, 'roles.coding.model', `${tag}-model`, at)
   await store.settings.userPreferences.set(BOB, 'notifications.ntfyTopic', `${tag}-topic`, at)
-  await store.readPositions.advance(
-    scope,
-    ALICE,
-    'issueEvents',
-    { lastEventId: tag === 'a' ? 10 : 20, seenAt: at },
-    at,
-  )
-  await store.readPositions.advance(
-    scope,
-    BOB,
-    'issueEvents',
-    { lastEventId: tag === 'a' ? 5 : 6, seenAt: at },
-    at,
-  )
 }

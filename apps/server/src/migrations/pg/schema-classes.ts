@@ -529,10 +529,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'updated_at',
     text: 'user_id key value workspace_id',
   },
-  user_read_position: {
-    timestamp: 'seen_at updated_at',
-    text: 'user_id stream_id workspace_id',
-  },
+
   users: {
     timestamp: 'created_at disabled_at removed_at authz_changed_at',
     text: 'id display_name email account_id avatar role workspace_id',

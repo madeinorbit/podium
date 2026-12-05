@@ -893,7 +893,7 @@ export const RECORD_SOURCES: RecordSources = {
   automationRun: ROW_RECORDS.automationRun.sources,
   automation: ROW_RECORDS.automation.sources,
   userLayout: ROW_RECORDS.userLayout.sources,
-  userReadPosition: ROW_RECORDS.userReadPosition.sources,
+
   pin: ROW_RECORDS.pin.sources,
   tabOrder: ROW_RECORDS.tabOrder.sources,
   // One record per person, folding all of the person's leaves.

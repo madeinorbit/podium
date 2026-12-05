@@ -6,7 +6,7 @@
  * `layout.set` nor `layout.clear` deduplicated a retry.
  */
 
-import { firstAdminMemberId, layoutRowId, readPositionRowId } from '@podium/model'
+import { firstAdminMemberId, layoutRowId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
@@ -88,62 +88,15 @@ describe('layout on sync.submit', () => {
   })
 })
 
-describe('layout and read marks are written only inside their commit (ADR 12 D9)', () => {
-  // A read mark is a generic edit of my `userReadPosition` record (POD-6673).
-  const readMark = readPositionRowId(ME, 'issueEvents')
-
+describe('layout is written only inside its commit (ADR 12 D9)', () => {
   it('a store writer without the commit scope does not typecheck', () => {
     const typeOnly = async (store: SessionStore) => {
       // @ts-expect-error a layout row is written with its commit's scope
       await store.layout.setMany(ME, { dockTab: 'files' }, 'now')
       // @ts-expect-error a cleared key too
       await store.layout.clearMany(ME, ['dockTab'])
-      // @ts-expect-error a read mark too
-      await store.readPositions.advance(ME, 'issueEvents', { lastEventId: 1, seenAt: null }, 'now')
     }
     void typeOnly
-  })
-
-  it('a read mark on sync.submit carries the command on its row', async () => {
-    const o = await makeOracle()
-    const { rows } = await expectAppliedOnPath(
-      o,
-      envelope(
-        'records.userReadPosition.edit',
-        { id: readMark, patch: { lastEventId: 1, seenAt: null } },
-        'm-read',
-      ),
-      { writes: true },
-    )
-    expect(rows.map((row) => [row.entity, row.mutationId])).toEqual([
-      ['userReadPosition', 'm-read'],
-    ])
-  })
-
-  it('a read mark at or behind the stored one appends nothing', async () => {
-    const o = await makeOracle()
-    appliedReply(
-      await submit(
-        o,
-        envelope(
-          'records.userReadPosition.edit',
-          { id: readMark, patch: { lastEventId: 2, seenAt: null } },
-          'm-r1',
-        ),
-      ),
-    )
-    const before = (await changeRows(o)).length
-    appliedReply(
-      await submit(
-        o,
-        envelope(
-          'records.userReadPosition.edit',
-          { id: readMark, patch: { lastEventId: 1, seenAt: null } },
-          'm-r2',
-        ),
-      ),
-    )
-    expect((await changeRows(o)).length).toBe(before)
   })
 })
 

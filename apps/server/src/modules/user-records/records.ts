@@ -1,38 +1,7 @@
-/**
- * PINS, TAB ORDERS AND PERSONAL PREFERENCES AS GENERIC RECORDS (POD-6673,
- * ADR 12 D3; design POD-5620 §1.1-1.3).
- *
- * Each is per-user state (ADR 9 D3 rule 4): its feed id names its user, so the
- * target check reads whose row it is from the id and refuses anyone else's, and
- * the write runs under the caller's own scope (`per-user-row`). The adapters
- * write through the entry point's unit of work: the row and its change entry
- * commit together, and a replay is the entry point's dedup.
- *
- *  - `records.pin.create` / `.remove`: the record's existence is the pin. A
- *    create of a pin that exists keeps it (`recreate: 'keep'`). An issue pin
- *    (POD-6692) names a task that exists, and a pin or unpin that changed
- *    something records `issue.pinned` on the task's activity, for its pinner.
- *  - `records.tabOrder.edit` / `.remove`: the whole list, last writer wins; an
- *    empty list removes the record.
- *  - `records.userPreferences.edit`: the leaves the patch names, through the
- *    settings service (its secret refusal, its value checks, `settings.changed`
- *    after commit); a cleared leaf resets to the default.
- *  - `records.userReadPosition.edit`: a proposed position in one stream,
- *    stored as max(stored, proposed); a proposal behind it changes nothing.
- *    It replaced `readPosition.advance`, so a device queues it offline.
- */
-
+import { PIN_RECORD, TAB_ORDER_RECORD, USER_PREFERENCES_RECORD } from '@podium/commands'
 import {
-  PIN_RECORD,
-  TAB_ORDER_RECORD,
-  USER_PREFERENCES_RECORD,
-  USER_READ_POSITION_RECORD,
-} from '@podium/commands'
-import {
-  isReadStreamId,
   type PinKind,
   parsePinRowId,
-  parseReadPositionRowId,
   parseTabOrderRowId,
   parseUserPreferencesRowId,
   type UserId,
@@ -40,7 +9,7 @@ import {
 } from '@podium/model'
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { SessionsRepository } from '../../store/sessions'
-import type { ReadPositionService } from '../read-position/service'
+
 import { registerRecordKind } from '../records/generic'
 import { USER_PREFERENCES_EDIT } from '../settings/audit'
 import { SettingsPatchRefused, type SettingsService } from '../settings/service'
@@ -53,7 +22,7 @@ export interface UserRecordDeps {
     'pinnedAt' | 'addPin' | 'removePin' | 'setTabOrder'
   >
   readonly settings: () => Pick<SettingsService, 'updatePreferences' | 'recordCommand'>
-  readonly readPositions: () => Pick<ReadPositionService, 'advance'>
+
   /** May this caller read this session? A panel pin names one. */
   readonly canReadSession: (principal: CommandPrincipal, sessionId: string) => Promise<boolean>
   /** Does this task exist? An issue pin names one (every member reads every
@@ -260,39 +229,6 @@ export function registerUserRecords(registry: SyncWriteRegistry, deps: UserRecor
         throw error
       }
       await audit(ctx.principal, { id, patch, unset }, 'applied')
-      return { ok: true }
-    },
-  })
-
-  // ---- userReadPosition -------------------------------------------------------
-  const ownPosition = (id: string, principal: CommandPrincipal) => {
-    const key = parsed(parseReadPositionRowId, id)
-    const human = humanOf(principal)
-    return key !== undefined &&
-      human !== undefined &&
-      key.userId === human &&
-      isReadStreamId(key.streamId)
-      ? key
-      : undefined
-  }
-
-  registerRecordKind(registry, USER_READ_POSITION_RECORD, {
-    target: async (_op, id, { principal }) => {
-      const key = ownPosition(id, principal)
-      return key === undefined ? undefined : await own(key.userId)
-    },
-    edit: async (ctx, id, patch, _expected, unset) => {
-      const { userId, streamId } = ownPosition(id, ctx.principal) ?? gone()
-      const lastEventId = patch.lastEventId
-      // A position is the whole proposal: an edit that names no event id, or
-      // clears one, proposes nothing a max could keep.
-      if (typeof lastEventId !== 'number' || unset.includes('lastEventId')) {
-        throw new SyncWriteRefused({ kind: 'invalid', details: ['lastEventId'] })
-      }
-      const seenAt = typeof patch.seenAt === 'string' ? patch.seenAt : null
-      await deps
-        .readPositions()
-        .advance(ctx.ledger, userId, streamId, { lastEventId, seenAt }, now())
       return { ok: true }
     },
   })

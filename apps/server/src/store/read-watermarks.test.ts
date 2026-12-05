@@ -1,38 +1,3 @@
-/**
- * ReadWatermarksRepository — the golden test, written BEFORE the drizzle
- * conversion and against the synchronous code [POD-3392, POD-3221 method §3,
- * Stage A checklist item 10].
- *
- * WHY IT EXISTS. The coverage census (POD-3244, lines 493-494) records both of
- * this repository's methods as NEVER EXECUTED: `getRecapWatermark` and
- * `setRecapWatermark` have no direct test and no indirect one either. Their two
- * production callers in `modules/sessions/read-toolkit.ts` are covered only
- * through a `Map`-backed fake (`read-toolkit.test.ts:65`), so nothing in the
- * tree has ever run this SQL. A conversion of an unexecuted method is a rewrite
- * with no oracle, which is why this file lands first and in its own right.
- *
- * WHAT IT PINS, and each one is a way the conversion can go wrong quietly:
- *   - ABSENT IS `null`, not `undefined` and not a throw. The caller at
- *     `read-toolkit.ts:288` reads it as `?? undefined` into an optional
- *     `since`, so a repository returning `undefined` would still typecheck and
- *     still behave — until some later caller distinguishes the two.
- *   - THE KEY IS THE PAIR `(reader, session_id)`, asserted with two principals
- *     in both directions. One reader cannot distinguish "keyed per reader" from
- *     "there happened to be only one reader", and for a read cursor that is the
- *     same class of defect the neighbouring `user-read-position.test.ts` states
- *     its own two-principal discipline for.
- *   - THE SECOND WRITE UPDATES IN PLACE. `ON CONFLICT … DO UPDATE` is the one
- *     construct here with a wrong form that passes every round-trip assertion:
- *     an `INSERT OR REPLACE` would also leave one row with the new watermark.
- *     So the row COUNT is asserted, and `updated_at` — which no repository
- *     method returns — is read off the table, because a `DO UPDATE SET` that
- *     forgot it would be invisible through the repository's own surface.
- *
- * THE CALLS ARE AWAITED though the methods are synchronous today. Awaiting a
- * non-promise is a no-op, and it is what lets this file survive B1 unchanged —
- * the same form the store's existing repository tests already use.
- */
-
 import { asSessionId, type SessionId } from '@podium/model'
 import { and, count, eq } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -153,7 +118,6 @@ describe('ReadWatermarksRepository', () => {
   })
 
   it('a watermark may move backwards — the repository stores, it does not decide', async () => {
-    // Deliberate and worth pinning: unlike `user_read_position.advance`, this
     // repository has no monotonicity rule. `recap` recomputes the cursor from
     // what it just read, and a caller re-reading an earlier range writes the
     // earlier value back. A conversion that "improved" this into a MAX() would

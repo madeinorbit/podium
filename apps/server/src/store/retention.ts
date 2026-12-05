@@ -209,7 +209,7 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   user_preferences: bounded('One row per person per preference.'),
   user_layout: bounded('One layout per person.'),
   user_dock_shell: bounded('One row per person.'),
-  user_read_position: bounded('One read position per person per stream.'),
+
   tab_order: bounded('One row per person per worktree they arranged.'),
   recap_watermarks: bounded('One watermark per reader per session.'),
   machine_setting_state: bounded(

@@ -4319,30 +4319,6 @@ export const userPreferences = pgTable(
   ],
 )
 
-export const userReadPosition = pgTable(
-  'user_read_position',
-  {
-    userId: textC('user_id').notNull().$type<SqliteRow<'userReadPosition'>['userId']>(),
-    streamId: textC('stream_id').notNull().$type<SqliteRow<'userReadPosition'>['streamId']>(),
-    lastEventId: int8('last_event_id')
-      .notNull()
-      .$type<SqliteRow<'userReadPosition'>['lastEventId']>(),
-    seenAt: isoTimestamp('seen_at').$type<SqliteRow<'userReadPosition'>['seenAt']>(),
-    updatedAt: isoTimestamp('updated_at')
-      .notNull()
-      .$type<SqliteRow<'userReadPosition'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'userReadPosition'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'user_read_position_pk',
-      columns: [table.workspaceId, table.userId, table.streamId],
-    }),
-  ],
-)
-
 export const users = pgTable(
   'users',
   {

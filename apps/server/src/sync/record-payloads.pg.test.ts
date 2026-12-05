@@ -64,7 +64,7 @@ import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
 
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
-import { UserReadPositionRepository } from '../store/user-read-position'
+
 import { UsersRepository } from '../store/users'
 import { WorkflowsRepository } from '../store/workflows'
 import { attachHostDaemon } from '../test-support/host-daemon'
@@ -261,7 +261,7 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     shipping: new ShippingRepository(queries),
     automations: new AutomationsRepository(queries),
     layout: new UserLayoutRepository(queries),
-    readPositions: new UserReadPositionRepository(queries),
+
     events: new EventsRepository(queries),
     interactions: new InteractionsRepository(queries),
     messages: new MessagesRepository(queries),

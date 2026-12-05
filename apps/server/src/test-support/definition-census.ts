@@ -152,7 +152,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/telegram-poll.ts:deleteReplies', [1, 2, 4, 8, 16, 32, 64, 128]],
   ['apps/server/src/store/telegram-poll.ts:deleteInbox', [1, 2, 4, 8, 16, 32, 64, 128]],
   ['apps/server/src/store/telegram-poll.ts:deleteSetups', [1, 2, 4, 8, 16, 32, 64, 128]],
-  ['apps/server/src/store/user-read-position.ts:positionRowsPage', ['start', 'after']],
+
   ['apps/server/src/store/effects.ts:effectsByIds', [...SIZES, 1024]],
   ['apps/server/src/store/effects.ts:liveEffectsOfIds', SIZES],
   ['apps/server/src/store/shipping.ts:queuedOrdersOfLane', SIZES],

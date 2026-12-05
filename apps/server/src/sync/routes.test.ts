@@ -304,6 +304,7 @@ describe('worker collection admission', () => {
       body: JSON.stringify({
         instances: [
           { collection: 'session.retired', part: 'main' },
+          { collection: 'userReadPosition.all', part: 'main' },
           {
             collection: 'session.ofIssue',
             via: 'issueProjection.retired',

@@ -12,11 +12,9 @@ import {
   asUserId,
   firstAdminMemberId,
   pinRowId,
-  readPositionRowId,
   tabOrderRowId,
   userPreferencesRowId,
 } from '@podium/model'
-import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { seedRows } from '../../test-support/seed-rows'
 import {
@@ -60,17 +58,6 @@ async function fixture(size: number): Promise<Fixture> {
       async () => await o.store.sessions.setTabOrder(ME, `/mine/${i}`, ['s1']),
     )
     await o.store.settings.applyPreferencePatch(other, { 'sidebar.repoSort': 'custom' }, AT)
-    await seedRows(
-      o.store,
-      async () =>
-        await o.store.readPositions.advance(
-          fixtureWriteScope(),
-          other,
-          'issueEvents',
-          { lastEventId: i + 1, seenAt: null },
-          AT,
-        ),
-    )
   }
   // The setup's own deliveries run before the count, not inside it (POD-7068).
   await o.reg.changeLedger.authority.settled()
@@ -125,13 +112,6 @@ const preferencesEdit = write('records.userPreferences.edit', (_f, n) =>
 )
 
 // Each proposal is ahead of the last, so every run moves the cursor and writes.
-const readPositionEdit = write('records.userReadPosition.edit', (_f, n) =>
-  envelope(
-    'records.userReadPosition.edit',
-    { id: readPositionRowId(ME, 'issueEvents'), patch: { lastEventId: n, seenAt: AT } },
-    `read-${n}`,
-  ),
-)
 
 describe('statement counts of the per-user record writes', () => {
   it('a pin does not grow with the pins the table holds', async () => {
@@ -151,12 +131,6 @@ describe('statement counts of the per-user record writes', () => {
     // 5309e313d7 (POD-7289): the process-wide settings snapshot is gone, and with
     // it the instance-blob re-read every member's settings.changed ran: 17 -> 16.
     await expectConstantStatements(preferencesEdit, 16)
-  })
-
-  it('a read position edit does not grow with the positions the table holds', async () => {
-    // Compare at save (POD-6769): the person's positions are read before the
-    // write and again after it, in place of one read of the stored copy.
-    await expectConstantStatements(readPositionEdit, 11)
   })
 
   it('is armed: a read per stored pin on the pin path fails it', async () => {

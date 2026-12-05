@@ -209,13 +209,6 @@ async function buildCorpus(): Promise<Corpus> {
     { dockTab: 'chat' },
     AT,
   )
-  await reg.modules.readPosition.advance(
-    writes.sync(asMutationId('m-6920-read')),
-    owner,
-    'issueEvents',
-    { lastEventId: 3, seenAt: AT },
-    AT,
-  )
   // Kinds no service path above writes, seeded below the commit layer.
   await seedRows(store, async () => {
     await store.sessions.addPin(owner, 'issue', first, AT)
@@ -933,7 +926,6 @@ describe('record sources (POD-6920)', () => {
       'message',
       'automation',
       'userLayout',
-      'userReadPosition',
       'pin',
       'tabOrder',
       'conversation',

@@ -132,7 +132,7 @@ import { TelegramBindingsRepository } from './store/telegram-bindings'
 import { TelegramPollRepository } from './store/telegram-poll'
 import { TranscriptCostsRepository } from './store/transcript-costs'
 import { UserDockShellRepository, UserLayoutRepository } from './store/user-layout'
-import { UserReadPositionRepository } from './store/user-read-position'
+
 import { UsersRepository } from './store/users'
 import { feedHeadsOf } from './store/wake-up-reads'
 import { WorkflowsRepository } from './store/workflows'
@@ -1260,7 +1260,7 @@ export class SessionStore {
   readonly dockShells: UserDockShellRepository
   /** Event-stream read positions keyed `(user_id, stream_id)` (POD-1380) — how far
    *  a person has read the issue-event log, on every device they use. */
-  readonly readPositions: UserReadPositionRepository
+
   /**
    * Server-owned secrets (ADR 1 D6): this workspace's own (`workspace_secrets`),
    * and the install's (`server_secrets`, `meta`) through global definitions
@@ -1450,7 +1450,6 @@ export class SessionStore {
     database.onForeignCommit(() => this.forgetForeignWrites())
     this.layout = new UserLayoutRepository(this.queries)
     this.dockShells = new UserDockShellRepository(this.queries)
-    this.readPositions = new UserReadPositionRepository(this.queries)
     this.settingsAudit = new SettingsAuditRepository(this.queries)
     this.nativeLogins = new NativeLoginsRepository(this.queries)
     this.credentials = new CredentialsRepository(

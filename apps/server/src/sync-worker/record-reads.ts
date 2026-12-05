@@ -41,7 +41,7 @@ import { SettingsRepository } from '../store/settings'
 import { ShippingRepository } from '../store/shipping'
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
-import { UserReadPositionRepository } from '../store/user-read-position'
+
 import { UsersRepository } from '../store/users'
 import { WorkflowsRepository } from '../store/workflows'
 import type { RecordReads } from '../sync/record-builders'
@@ -74,7 +74,7 @@ export function recordReadsOf(base: GlobalQueries, options: RecordReadsOptions):
       shipping: new ShippingRepository(q),
       automations: new AutomationsRepository(q),
       layout: new UserLayoutRepository(q),
-      readPositions: new UserReadPositionRepository(q),
+
       events: new EventsRepository(q),
       interactions: new InteractionsRepository(q),
       messages: new MessagesRepository(q),

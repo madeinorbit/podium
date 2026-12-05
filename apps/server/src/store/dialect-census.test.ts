@@ -81,7 +81,7 @@ const TASK_OF_FILE: ReadonlyMap<string, string> = new Map([
   ['apps/server/src/store/sessions.ts', 'POD-6983'],
   ['apps/server/src/store/user-layout.ts', 'POD-6983'],
   ['apps/server/src/store/user-preferences.ts', 'POD-6983'],
-  ['apps/server/src/store/user-read-position.ts', 'POD-6983'],
+
   ['apps/server/src/store/written-columns.ts', 'POD-6983'],
   ['apps/server/src/store/issues.ts', 'POD-6984'],
   ['apps/server/src/store/issue-listings.ts', 'POD-6984'],

@@ -51,7 +51,6 @@ import {
   parseMessageRecordRowId,
   parseNoticeRowId,
   parsePinRowId,
-  parseReadPositionRowId,
   parseSessionUserStateRowId,
   parseSubscriptionRowId,
   parseTabOrderRowId,
@@ -326,7 +325,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         // that fell through to `personal` would be grantable, and "share my read
         // state" is not a verb — it is the privacy defect this member exists to
         // avoid.
-        if (entity === 'userReadPosition') return 'per-user-state'
         if (entity === 'issueUserState' || entity === 'sessionUserState') return 'per-user-state'
         // Pins, tab orders and personal preferences (POD-6673): the owner's alone.
         if (entity === 'pin' || entity === 'tabOrder' || entity === 'userPreferences') {
@@ -552,13 +550,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (ref.entity === 'issueUserState') {
           try {
             return parseIssueUserStateRowId(ref.entityId).userId
-          } catch {
-            return null
-          }
-        }
-        if (ref.entity === 'userReadPosition') {
-          try {
-            return parseReadPositionRowId(ref.entityId).userId
           } catch {
             return null
           }

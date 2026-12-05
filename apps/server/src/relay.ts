@@ -266,7 +266,7 @@ import { memorySettingsOf } from './modules/person-memory/settings'
 import { QuotaBackfill } from './modules/quota-history/backfill'
 import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/quota-topic'
 import { QuotaSampler } from './modules/quota-history/service'
-import { ReadPositionService } from './modules/read-position/service'
+
 import { registerRecordCommands } from './modules/records/register'
 import {
   restartSourceAfterRecovery,
@@ -630,7 +630,7 @@ export interface RegistryModules {
   /** Server-owned dock-shell mapping (POD-4436) — per user, per worktree → shell session. */
   dockShells: DockShellService
   /** Per-user event-stream read positions (POD-1380) — same shape, monotonic merge. */
-  readPosition: ReadPositionService
+
   issueSessionLifecycle: IssueSessionLifecycle
   /** Makes each session's desired state true (ADR 12 D5 E1, POD-6356). */
   sessionLifecycleController: SessionLifecycleController
@@ -5059,9 +5059,7 @@ export class SessionRegistry {
       receipt: async () => await this.writeReceiptNow(),
     })
     // Same composition seam for the read-cursor family (POD-1380).
-    const readPosition = new ReadPositionService({
-      cursors: this.store.readPositions,
-    })
+
     // Server-owned dock-shell mapping (POD-4436): per user, per worktree →
     // shell session, so the same dock shell opens on every device. Its write
     // runs on the sync write entry point (POD-6419): the shell's start is a
@@ -5467,7 +5465,7 @@ export class SessionRegistry {
       layout,
       syncWrite,
       dockShells,
-      readPosition,
+
       headless,
       reactions,
       notify,

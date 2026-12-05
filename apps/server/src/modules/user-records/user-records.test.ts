@@ -13,7 +13,6 @@ import {
   asUserId,
   firstAdminMemberId,
   pinRowId,
-  readPositionRowId,
   tabOrderRowId,
   userPreferencesRowId,
 } from '@podium/model'
@@ -409,64 +408,9 @@ async function feedFixture() {
 }
 
 const ALICE = asUserId('user:alice-6673')
-const KINDS = new Set(['pin', 'tabOrder', 'userPreferences', 'userReadPosition'])
+const KINDS = new Set(['pin', 'tabOrder', 'userPreferences'])
 
-describe('records.userReadPosition', () => {
-  const id = readPositionRowId(ME, 'issueEvents')
-  const edit = (lastEventId: number, mutationId: string) =>
-    envelope(
-      'records.userReadPosition.edit',
-      { id, patch: { lastEventId, seenAt: '2026-11-08T00:00:00.000Z' } },
-      mutationId,
-    )
-
-  it('an edit moves my position forward with its change row; one behind it changes nothing', async () => {
-    const o = await makeOracle()
-    const { rows } = await expectAppliedOnPath(o, edit(7, 'rp-7'), { writes: true })
-    expect(rows.map((r) => [r.entity, r.entityId])).toEqual([['userReadPosition', id]])
-    expect((await o.store.readPositions.getSnapshot(ME)).issueEvents?.lastEventId).toBe(7)
-
-    // A device that wrote before its replica caught up proposes an older
-    // position: it applies (the queue retires it) and moves nothing.
-    const stale = await submit(o, edit(3, 'rp-3'))
-    expect(stale.outcome).toBe('applied')
-    expect(await rowsOf(o, 'rp-3')).toEqual([])
-    expect((await o.store.readPositions.getSnapshot(ME)).issueEvents?.lastEventId).toBe(7)
-
-    const replay = await submit(o, edit(7, 'rp-7'))
-    expect(replay.outcome === 'applied' && replay.replayed).toBe(true)
-  })
-
-  it('refuses somebody else’s position, an unknown stream, and an edit with no event id', async () => {
-    const o = await makeOracle()
-    const theirs = await submit(
-      o,
-      envelope(
-        'records.userReadPosition.edit',
-        {
-          id: readPositionRowId(SOMEONE_ELSE, 'issueEvents'),
-          patch: { lastEventId: 1, seenAt: null },
-        },
-        'rp-theirs',
-      ),
-    )
-    expect(refusalOf(theirs)?.kind).toBe('unauthorized')
-    const unknown = await submit(
-      o,
-      envelope(
-        'records.userReadPosition.edit',
-        { id: readPositionRowId(ME, 'notAStream'), patch: { lastEventId: 1, seenAt: null } },
-        'rp-unknown',
-      ),
-    )
-    expect(refusalOf(unknown)).toBeDefined()
-    const empty = await submit(
-      o,
-      envelope('records.userReadPosition.edit', { id, patch: { seenAt: null } }, 'rp-empty'),
-    )
-    expect(refusalOf(empty)?.kind).toBe('invalid')
-  })
-
+describe('live per-user record permissions', () => {
   it('a disabled account is refused by its live role, whatever its capability says', async () => {
     const o = await makeOracle()
     const user = asUserId('usr_disabled_6673')
@@ -481,9 +425,12 @@ describe('records.userReadPosition', () => {
     await memberFacts(o.store).disable(user, new Date().toISOString())
     const reply = await o.reg.modules.syncWrite.submit(
       envelope(
-        'records.userReadPosition.edit',
-        { id: readPositionRowId(user, 'issueEvents'), patch: { lastEventId: 1, seenAt: null } },
-        'rp-disabled',
+        'records.pin.create',
+        {
+          id: pinRowId(user, 'repo', '/r'),
+          fields: { userId: user, kind: 'repo', entityId: '/r' },
+        },
+        'pin-disabled',
       ),
       userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, user, 'member'),
       'trpc',
@@ -493,7 +440,7 @@ describe('records.userReadPosition', () => {
 })
 
 describe('the per-user records reach their owner only', () => {
-  it('my pin, order, settings and read position are on my bootstrap and my deltas, never on another member’s', async () => {
+  it('my pin, order and settings are on my bootstrap and my deltas, never on another member’s', async () => {
     const o = await makeOracle()
     const authority = o.reg.changeLedger.authority
     const before = await authority.cursor()
@@ -527,11 +474,6 @@ describe('the per-user records reach their owner only', () => {
         { id: userPreferencesRowId(ME), patch: { 'sidebar.repoSort': 'custom' } },
         'v-pref',
       ),
-      envelope(
-        'records.userReadPosition.edit',
-        { id: readPositionRowId(ME, 'issueEvents'), patch: { lastEventId: 3, seenAt: null } },
-        'v-read',
-      ),
     ]) {
       expect((await submit(o, env)).outcome).toBe('applied')
     }
@@ -548,7 +490,6 @@ describe('the per-user records reach their owner only', () => {
         pinRowId(ME, 'issue', task.id),
         tabOrderRowId(ME, '/w'),
         userPreferencesRowId(ME),
-        readPositionRowId(ME, 'issueEvents'),
       ].sort(),
     )
     expect(await mine(SOMEONE_ELSE)).toEqual([])
@@ -567,7 +508,6 @@ describe('the per-user records reach their owner only', () => {
         pinRowId(ME, 'issue', task.id),
         tabOrderRowId(ME, '/w'),
         userPreferencesRowId(ME),
-        readPositionRowId(ME, 'issueEvents'),
       ].sort(),
     )
     expect(

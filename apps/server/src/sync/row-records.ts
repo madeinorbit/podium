@@ -17,7 +17,6 @@ import {
   parseMemoryFactRowId,
   parseNoticeRowId,
   parsePinRowId,
-  parseReadPositionRowId,
   parseSubscriptionRowId,
   parseTabOrderRowId,
   parseWorkflowBindingRowId,
@@ -68,7 +67,7 @@ const {
   subscriptions,
   tabOrder,
   userLayout,
-  userReadPosition,
+
   workflowBindings,
   workflowRevisions,
   workspaceMeta,
@@ -279,27 +278,7 @@ export const ROW_RECORDS = {
     },
     identity,
   ),
-  userReadPosition: rowRecord(
-    'userReadPosition',
-    {
-      table: userReadPosition,
-      key: { userId: userReadPosition.userId, streamId: userReadPosition.streamId },
-      reads: { allBut: [userReadPosition.updatedAt] },
-    },
-    {
-      async byIds({ store }, ids) {
-        const rows = []
-        for (const userId of unique(parsed(ids, parseReadPositionRowId).map((key) => key.userId)))
-          for (const [streamId, cursor] of Object.entries(
-            await store.readPositions.getSnapshot(userId),
-          ))
-            rows.push({ userId, streamId, lastEventId: cursor.lastEventId, seenAt: cursor.seenAt })
-        return rows
-      },
-      all: ({ store }) => store.readPositions.allPositionPages(RECORD_PAGE_SIZE),
-    },
-    ({ userId, streamId, lastEventId, seenAt }) => ({ userId, streamId, lastEventId, seenAt }),
-  ),
+
   pin: rowRecord(
     'pin',
     {

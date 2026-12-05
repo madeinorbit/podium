@@ -305,15 +305,6 @@ describe('the user state repositories read only their own workspace', () => {
       const records = await prefs.allRecordsForBootReconcile()
       expect(records).toHaveLength(2)
       onlyOwn(records, tag)
-
-      const positions = store.readPositions
-      expect((await positions.get(ALICE, 'issueEvents'))?.lastEventId).toBe(tag === 'a' ? 10 : 20)
-      expect((await positions.get(BOB, 'issueEvents'))?.lastEventId).toBe(tag === 'a' ? 5 : 6)
-      expect(Object.keys(await positions.getSnapshot(BOB))).toEqual(['issueEvents'])
-      const pages = []
-      for await (const page of positions.allPositionPages(1)) pages.push(...page)
-      expect(pages).toHaveLength(2)
-      onlyOwn(pages, tag)
     }
   })
 })
@@ -426,18 +417,15 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     expect(await a.dockShells.tryClaim(BOB, `${ROOT}/w2`, sid(3), AT)).toBe(true)
     await a.settings.userPreferences.set(ALICE, 'roles.coding.model', 'next', AT)
     await a.settings.userPreferences.clear(BOB, 'notifications.ntfyTopic')
-    await a.readPositions.advance(scope, ALICE, 'issueEvents', { lastEventId: 99, seenAt: AT }, AT)
 
     expect(await rowsOf(a, 'b')).toEqual(before)
     expect(await a.layout.get(ALICE, 'dockTab')).toBe('shell')
-    expect((await a.readPositions.get(ALICE, 'issueEvents'))?.lastEventId).toBe(99)
     expect(await a.dockShells.get(BOB, `${ROOT}/w2`)).toBe(sid(3))
     // B reads its own values at the same keys.
     expect(await b.layout.get(ALICE, 'dockTab')).toBe('b-files')
     expect(await b.dockShells.get(ALICE, `${ROOT}/w1`)).toBe(shell('b', 'alice'))
     expect(await b.dockShells.get(BOB, `${ROOT}/w2`)).toBe(shell('b', 'bob'))
     expect(await b.settings.userPreferences.get(ALICE, 'roles.coding.model')).toBe('b-model')
-    expect((await b.readPositions.get(ALICE, 'issueEvents'))?.lastEventId).toBe(20)
   })
 })
 

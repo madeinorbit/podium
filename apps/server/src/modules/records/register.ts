@@ -22,6 +22,7 @@ import { registerEffectRecord } from './effect-record'
 import { registerIssueRecord } from './issue-record'
 import { registerIssueUserStateRecord } from './issue-user-state-record'
 import { registerMachineRecord } from './machine-record'
+import { registerRetiredCursor } from './retired-cursor'
 import { registerSessionLifecycleRecord } from './session-lifecycle-record'
 import { registerSessionUserStateRecord } from './session-user-state-record'
 
@@ -33,6 +34,7 @@ export interface RecordCommandDeps {
 }
 
 export function registerRecordCommands(registry: SyncWriteRegistry, deps: RecordCommandDeps): void {
+  registerRetiredCursor(registry)
   registerIssueRecord(registry, deps)
   registerSessionUserStateRecord(registry, deps)
   registerIssueUserStateRecord(registry, deps)
@@ -40,7 +42,7 @@ export function registerRecordCommands(registry: SyncWriteRegistry, deps: Record
   registerUserRecords(registry, {
     sessions: () => deps.store().sessions,
     settings: () => deps.modules().settings,
-    readPositions: () => deps.modules().readPosition,
+
     roleOf: async (user) => await deps.store().users.roleOf(user),
     issueExists: async (issueId) => await deps.modules().issues.reports.has(issueId),
     issuePinChanged: async (userId, issueId, pinned) =>

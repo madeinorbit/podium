@@ -252,21 +252,7 @@ const sessionsGroup: Group = {
         await store.dockShells.set(sessions.BOB, `${sessions.ROOT}/w9`, sessions.sid(9), AT)
       },
     },
-    readPositions: {
-      read: async ({ store }) => ({
-        alice: await store.readPositions.getSnapshot(sessions.ALICE),
-        bob: await store.readPositions.get(sessions.BOB, 'issueEvents'),
-      }),
-      write: async ({ store }) => {
-        await store.readPositions.advance(
-          sessions.scope,
-          sessions.ALICE,
-          'issueEvents',
-          { lastEventId: 99, seenAt: AT },
-          AT,
-        )
-      },
-    },
+
     'settings.userPreferences': {
       read: async ({ store }) => ({
         alice: await store.settings.userPreferences.recordFor(sessions.ALICE),

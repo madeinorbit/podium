@@ -360,7 +360,7 @@ export const TABLE_MANIFEST = {
   user_dock_shell: workspace('natural', "a member's dock"),
   user_layout: workspace('natural', "a member's layout"),
   user_preferences: workspace('natural', "a member's preferences"),
-  user_read_position: workspace('natural', "a member's read positions"),
+
   users: workspace(
     'random',
     "the workspace's member rows; email unique per workspace, one member per account per workspace",

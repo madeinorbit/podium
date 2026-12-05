@@ -176,16 +176,6 @@ export class SessionView {
     }
   }
 
-  /**
-   * `byId(id)?.spawnedBy` WITHOUT THE WIRE [POD-1646].
-   *
-   * The authz sites (layout, fleet, settings, read-position) and the delegation
-   * index want one string, not a `SessionMeta`. Wiring one costs the harness
-   * manifest, queue counts and reference inputs, all discarded here. `spawnedBy` is a plain field that
-   * `toMeta` copies through unchanged (falsy stripped, which is the same
-   * `undefined` optional chaining produced), so this returns what the wired
-   * lookup returned, under the same visibility check.
-   */
   async spawnedByOf(
     sessionId: SessionId,
     forPrincipal?: SessionStatePrincipal,
