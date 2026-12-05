@@ -447,6 +447,7 @@ export function AppShell({
                 onFatalError={setAppError}
                 createReplicaFn={kernel.assembly.createReplicaFn}
                 feed={kernel.assembly.feed}
+                feedShare={kernel.assembly.feedShare}
                 createOutboxFn={kernel.assembly.createOutboxFn}
                 makeSocket={makeSocket}
               >

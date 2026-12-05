@@ -45,7 +45,7 @@ async function open(factory: IDBFactory) {
     principal,
     factory: factory as never,
     evidence: { kind: 'single-account', principal },
-    broadcastChannelFactory: () => ({ onmessage: null, postMessage() {}, close() {} }),
+    feedShare: null,
   })
   assemblies.push(assembly)
   return {

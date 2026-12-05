@@ -1,19 +1,32 @@
+/**
+ * ONE FEED SOCKET PER BROWSER PROFILE (POD-7889), over two real kernel
+ * assemblies on one IndexedDB: the first tab leads and dials `/feed`, the second
+ * follows and its replica lives off the relay alone.
+ */
+import {
+  type FeedBroadcastChannel,
+  type FeedLockManager,
+  type FeedSharePort,
+  SharedFeedLink,
+} from '@podium/client-core/live-connection'
 import { asClientPrincipal } from '@podium/client-core/principal'
+import {
+  type FeedSinkPort,
+  FeedSocket,
+  type WebSocketLike,
+} from '@podium/client-core/socket-transport'
 import { actorUser, asUserId, IssueProjection } from '@podium/model'
-import { CLIENT_WIRE_VERSION, wireSchemaDigest } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, encode, type ServerMessage, wireSchemaDigest } from '@podium/protocol'
 import { IndexedDbSyncStore } from '@podium/sync/adapters/indexeddb'
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  type KernelAssembly,
-  type KernelBroadcastChannel,
-  openKernelAssembly,
-} from './kernelReplica'
+import { type KernelAssembly, openKernelAssembly } from './kernelReplica'
 import { makeIssue } from './test-issue'
 
 const trpc = {} as unknown as Parameters<typeof openKernelAssembly>[0]['trpc']
+const PRINCIPAL = JSON.stringify(['installation-a', 'alice'])
 
-class FakeBroadcastChannel implements KernelBroadcastChannel {
+class FakeBroadcastChannel implements FeedBroadcastChannel {
   static readonly groups = new Map<string, Set<FakeBroadcastChannel>>()
   onmessage: ((event: MessageEvent<unknown>) => void) | null = null
   readonly posted: unknown[] = []
@@ -26,8 +39,9 @@ class FakeBroadcastChannel implements KernelBroadcastChannel {
 
   postMessage(message: unknown): void {
     this.posted.push(message)
+    const data = structuredClone(message)
     for (const peer of FakeBroadcastChannel.groups.get(this.name) ?? []) {
-      if (peer !== this) peer.onmessage?.({ data: structuredClone(message) } as MessageEvent)
+      if (peer !== this) setTimeout(() => peer.onmessage?.({ data } as MessageEvent), 0)
     }
   }
 
@@ -36,9 +50,38 @@ class FakeBroadcastChannel implements KernelBroadcastChannel {
   }
 }
 
-describe('kernel replica cross-tab convergence', () => {
+/** First come leads; later tabs wait for good (enough for two tabs). */
+function fakeLocks(): FeedLockManager {
+  let held = false
+  return {
+    request: (_name, _options, callback) => {
+      if (held) return new Promise<void>(() => {})
+      held = true
+      return Promise.resolve().then(() => callback({}))
+    },
+  }
+}
+
+class FakeSocket implements WebSocketLike {
+  onopen: ((ev: unknown) => void) | null = null
+  onmessage: ((ev: { data: unknown }) => void) | null = null
+  onclose: ((ev: unknown) => void) | null = null
+  onerror: ((ev: unknown) => void) | null = null
+  send(): void {}
+  close(): void {}
+  recv(message: ServerMessage | Record<string, unknown>): void {
+    this.onmessage?.({ data: encode(message as ServerMessage) })
+  }
+}
+
+const settle = async (): Promise<void> => {
+  for (let i = 0; i < 5; i++) await new Promise<void>((resolve) => setTimeout(resolve, 0))
+}
+
+describe('kernel replica cross-tab feed share', () => {
   let first: KernelAssembly | undefined
   let second: KernelAssembly | undefined
+  const links: SharedFeedLink[] = []
 
   beforeEach(() => {
     localStorage.clear()
@@ -54,12 +97,72 @@ describe('kernel replica cross-tab convergence', () => {
   })
 
   afterEach(async () => {
+    for (const link of links.splice(0)) link.dispose()
     await first?.dispose()
     await second?.dispose()
     vi.unstubAllGlobals()
   })
 
-  it('relays a socket frame into a second assembly that shares the browser client', async () => {
+  /** Two tabs of one browser: a leader with a fake `/feed` socket, a follower without. */
+  async function twoTabs(databaseName: string, factory: IDBFactory) {
+    const options = {
+      trpc,
+      factory: factory as never,
+      databaseName,
+      evidence: { kind: 'single-account', principal: 'default' } as const,
+      principal: PRINCIPAL,
+      feedShare: null,
+    }
+    first = await openKernelAssembly(options)
+    second = await openKernelAssembly(options)
+    const locks = fakeLocks()
+    const sockets: FakeSocket[] = []
+    const share: FeedSharePort = {
+      key: `${databaseName}:${PRINCIPAL}`,
+      locks,
+      createChannel: (name) => new FakeBroadcastChannel(name),
+    }
+    const linkFor = (feed: FeedSinkPort) => {
+      const link = new SharedFeedLink({
+        share,
+        sink: feed,
+        reports: { link: () => {}, skew: () => {} },
+        onHealth: () => {},
+        url: 'ws://podium.test/feed',
+        createSocket: (sink, onHealth) =>
+          new FeedSocket({
+            url: 'ws://podium.test/feed',
+            sink,
+            onHealth,
+            scheduleFeedTask: (task) => task(),
+            makeSocket: () => {
+              const socket = new FakeSocket()
+              sockets.push(socket)
+              return socket
+            },
+          }),
+      })
+      links.push(link)
+      return link
+    }
+    const leader = linkFor(first.feed)
+    leader.connect()
+    await settle()
+    const follower = linkFor(second.feed)
+    follower.connect()
+    await settle()
+    expect(leader.role).toBe('leader')
+    expect(follower.role).toBe('follower')
+    expect(sockets).toHaveLength(1)
+    const socket = sockets[0] as FakeSocket
+    socket.onopen?.({})
+    socket.recv({ type: 'welcome', clientId: 'feed', kindTokens: {} })
+    await settle()
+    expect(follower.connected).toBe(true)
+    return { socket, sockets }
+  }
+
+  it('relays the leader socket frames into the follower replica', async () => {
     const factory = new IDBFactory()
     const databaseName = `kernel-cross-tab-${Date.now()}`
     const seeded = await IndexedDbSyncStore.open({
@@ -67,37 +170,21 @@ describe('kernel replica cross-tab convergence', () => {
       databaseName,
       onDegraded: () => {},
     })
-    seeded.viewFor(JSON.stringify(['installation-a', 'alice'])).cache.applyAtomic({
+    seeded.viewFor(PRINCIPAL).cache.applyAtomic({
       operations: [],
       cursor: { feedId: 'feed-1', epoch: 'epoch-1', seq: 0 },
     })
     await seeded.settled()
     seeded.close()
 
-    const channels: FakeBroadcastChannel[] = []
-    const options = {
-      trpc,
-      factory: factory as never,
-      databaseName,
-      evidence: { kind: 'single-account', principal: 'default' } as const,
-      principal: JSON.stringify(['installation-a', 'alice']),
-      broadcastChannelFactory: (name: string) => {
-        const channel = new FakeBroadcastChannel(name)
-        channels.push(channel)
-        return channel
-      },
-    }
-    first = await openKernelAssembly(options)
-    second = await openKernelAssembly(options)
-    first.feed.connected(true)
-    second.feed.connected(true)
-
+    const { socket, sockets } = await twoTabs(databaseName, factory)
+    if (first === undefined || second === undefined) throw new Error('tabs not open')
     const observer = second.createReplicaFn(asClientPrincipal(asUserId('alice'), 'installation-a'))
     const changed = vi.fn()
     const unsubscribe = observer.subscribeRows('issueProjections', changed)
 
-    const frame = {
-      type: 'feedDelta' as const,
+    socket.recv({
+      type: 'feedDelta',
       feedId: 'feed-1',
       epoch: 'epoch-1',
       fromSeq: 0,
@@ -108,12 +195,11 @@ describe('kernel replica cross-tab convergence', () => {
           seq: 1,
           entity: 'issueProjection',
           entityId: 'issue-1',
-          op: 'upsert' as const,
+          op: 'upsert',
           value: { id: 'issue-1', title: 'from the first tab' },
         },
       ],
-    }
-    first.feed.frame(frame)
+    })
     await vi.waitFor(() => {
       expect(observer.rows('issueProjections')).toEqual([
         expect.objectContaining({ id: 'issue-1', title: 'from the first tab' }),
@@ -122,31 +208,14 @@ describe('kernel replica cross-tab convergence', () => {
     await Promise.all([first.store.settled(), second.store.settled()])
 
     expect(changed).toHaveBeenCalled()
-    expect(channels[0]?.posted).toHaveLength(1)
-
-    // If the second socket also receives the authority frame, the cross-tab copy
-    // wins the race and the socket duplicate becomes a no-op rather than a heal.
-    const notifications = changed.mock.calls.length
-    second.feed.frame(frame)
-    await second.store.settled()
-    expect(changed).toHaveBeenCalledTimes(notifications)
-
+    // The follower never dialled.
+    expect(sockets).toHaveLength(1)
     unsubscribe()
   })
 
-  it('relays a rescope eviction and ignores the second socket duplicate', async () => {
+  it('relays a rescope eviction into the follower replica', async () => {
     const factory = new IDBFactory()
     const databaseName = `kernel-cross-tab-rescope-${Date.now()}`
-    const options = {
-      trpc,
-      factory: factory as never,
-      databaseName,
-      evidence: { kind: 'single-account', principal: 'default' } as const,
-      principal: JSON.stringify(['installation-a', 'alice']),
-      broadcastChannelFactory: (name: string) => new FakeBroadcastChannel(name),
-    }
-    first = await openKernelAssembly(options)
-    second = await openKernelAssembly(options)
     const initiallyVisible = [
       {
         seq: 1,
@@ -163,19 +232,19 @@ describe('kernel replica cross-tab convergence', () => {
         }),
       },
     ]
-    let requests = 0
+    let snapshots = 0
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         const request = new URL(url, 'http://localhost')
         if (request.pathname === '/sync/delta')
           return syncResponse(Number(request.searchParams.get('from')), [], 'delta')
-        requests += 1
-        return syncResponse(requests <= 2 ? 1 : 2, requests <= 2 ? initiallyVisible : [])
+        snapshots += 1
+        return syncResponse(snapshots <= 2 ? 1 : 2, snapshots <= 2 ? initiallyVisible : [])
       }),
     )
-    first.feed.connected(false)
-    second.feed.connected(false)
+    const { socket } = await twoTabs(databaseName, factory)
+    if (first === undefined || second === undefined) throw new Error('tabs not open')
 
     const firstObserver = first.createReplicaFn(
       asClientPrincipal(asUserId('alice'), 'installation-a'),
@@ -190,34 +259,20 @@ describe('kernel replica cross-tab convergence', () => {
       expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
     })
 
-    const changed = vi.fn()
-    const unsubscribe = secondObserver.subscribeRows('issueProjections', changed)
-    const frame = {
-      type: 'feedRescope' as const,
+    socket.recv({
+      type: 'feedRescope',
       feedId: 'feed-1',
       epoch: 'epoch-1',
       seq: 2,
-      cause: 'rights-changed' as const,
-    }
-    first.feed.frame(frame)
+      cause: 'rights-changed',
+    })
     await vi.waitFor(() => {
       expect(firstObserver.rows('issueProjections')).toEqual([])
       expect(secondObserver.rows('issueProjections')).toEqual([])
-      expect(requests).toBe(4)
+      expect(snapshots).toBe(4)
       expect(first?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
       expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
     })
-    await Promise.all([first.store.settled(), second.store.settled()])
-
-    expect(changed).toHaveBeenCalled()
-
-    const notifications = changed.mock.calls.length
-    second.feed.frame(frame)
-    await second.store.settled()
-    expect(changed).toHaveBeenCalledTimes(notifications)
-    expect(requests).toBe(4)
-
-    unsubscribe()
   })
 })
 

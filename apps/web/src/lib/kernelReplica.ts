@@ -1,10 +1,6 @@
 /** Web storage and cross-tab adapters for the shared replica assembly. */
 
-import {
-  browserFeedChannel,
-  createFeedRelay,
-  type FeedBroadcastChannel,
-} from '@podium/client-core/live-connection'
+import { browserFeedShare, type FeedSharePort } from '@podium/client-core/live-connection'
 import { type ClientPrincipal, memberFencedFetch } from '@podium/client-core/principal'
 import { parseReplicaNamespaceKey, retainReplicaEntity } from '@podium/client-core/replica'
 import type {
@@ -110,6 +106,9 @@ export interface KernelAssembly {
   readonly createReplicaFn: CreateReplicaForPrincipal
   /** Handed to the engine; makes its hub advertise wire 2. */
   readonly feed: FeedSinkPort
+  /** The browser's tab share for this database and principal (POD-7889): one
+   *  tab leads and alone dials `/feed`. Undefined without Web Locks. */
+  readonly feedShare: FeedSharePort | undefined
   /** Real kernel Outbox over this assembly's IndexedDB store. */
   readonly createOutboxFn: CreateEngineOutbox
   readonly store: IndexedDbSyncStore
@@ -135,13 +134,11 @@ export interface OpenKernelAssemblyOptions {
    * root derives multi-user evidence from existing principal namespace markers;
    * tests can inject unknown/foreign evidence to exercise fail-closed refusal. */
   readonly evidence: LegacyIdentityEvidence
-  /** Test seam for the browser's same-origin cross-tab channel. */
-  readonly broadcastChannelFactory?: (name: string) => KernelBroadcastChannel
+  /** Test seam for the tab share; null opens none. Default: the browser's. */
+  readonly feedShare?: FeedSharePort | null
   /** Chat history databases; defaults to IndexedDB over `factory`. */
   readonly transcripts?: TranscriptDatabases
 }
-
-export type KernelBroadcastChannel = FeedBroadcastChannel
 
 export async function openKernelAssembly(
   options: OpenKernelAssemblyOptions,
@@ -199,27 +196,11 @@ export async function openKernelAssembly(
     onAuthExpired: () => expireSignedInRuntime(options.principal),
     createProgress: (now) => new WebSyncProgressStore(now),
   })
-  let relay: ReturnType<typeof createFeedRelay>
-  try {
-    relay = createFeedRelay(assembly.feed, {
-      principal: options.principal,
-      channelName: `podium.kernel-replica.feed.v1:${databaseName}`,
-      createChannel: options.broadcastChannelFactory ?? browserFeedChannel(),
-    })
-  } catch (error) {
-    await assembly.dispose()
-    throw error
-  }
-  return {
-    ...assembly,
-    feed: relay.feed,
-    erasePrincipalData: async () => {
-      relay.dispose()
-      await assembly.erasePrincipalData()
-    },
-    dispose: async () => {
-      relay.dispose()
-      await assembly.dispose()
-    },
-  }
+  // One leader per database and principal: another member's tabs, or another
+  // database, never share its feed.
+  const feedShare =
+    options.feedShare === null
+      ? undefined
+      : (options.feedShare ?? browserFeedShare(`${databaseName}:${options.principal}`))
+  return { ...assembly, feedShare }
 }

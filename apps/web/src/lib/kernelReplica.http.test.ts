@@ -6,10 +6,8 @@ import { type KernelAssembly, openKernelAssembly } from './kernelReplica'
 import { makeIssue } from './test-issue'
 
 let assembly: KernelAssembly | undefined
-const postMessage = vi.fn()
 beforeEach(() => {
   localStorage.clear()
-  postMessage.mockClear()
 })
 afterEach(async () => {
   await assembly?.dispose()
@@ -57,7 +55,7 @@ async function open() {
     evidence: { kind: 'single-account', principal: JSON.stringify(['installation-a', 'alice']) },
     factory: new IDBFactory() as never,
     httpOrigin: 'https://sync.test',
-    broadcastChannelFactory: () => ({ onmessage: null, postMessage, close() {} }),
+    feedShare: null,
   })
   return assembly
 }
@@ -94,7 +92,6 @@ it('uses credentialed workspace fetch with generation cancellation and no encodi
   controller.close()
   await vi.waitFor(() => expect(current.progress.getSnapshot().phase).toBe('ready'))
   expect(current.progress.getSnapshot().rowsCommitted).toBe(1)
-  expect(postMessage).not.toHaveBeenCalled()
   await current.dispose()
   assembly = undefined
   expect(init.signal?.aborted).toBe(true)

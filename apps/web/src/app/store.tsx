@@ -6,6 +6,7 @@
  * and re-exports the typed hooks so existing `./store` imports keep working.
  */
 
+import type { FeedSharePort } from '@podium/client-core/live-connection'
 import { setSwitchTraceReporter } from '@podium/client-core/perf'
 import { type ClientPrincipal, principalKey } from '@podium/client-core/principal'
 import { StoreProvider as CoreStoreProvider, type NoticeSink } from '@podium/client-core/react'
@@ -61,6 +62,7 @@ export function StoreProvider({
   onFatalError,
   createReplicaFn,
   feed,
+  feedShare,
   createOutboxFn,
   makeSocket,
   children,
@@ -79,6 +81,8 @@ export function StoreProvider({
   createReplicaFn: CreateReplicaForPrincipal
   /** Kernel feed paired with the private replica facade. */
   feed?: FeedSinkPort
+  /** One feed socket per browser profile (POD-7889), paired with `feed`. */
+  feedShare?: FeedSharePort
   /** Kernel Outbox factory paired with the kernel replica assembly. */
   createOutboxFn?: CreateEngineOutbox
   makeSocket?: import('@podium/client-core/socket-transport').SocketHubOptions['makeSocket']
@@ -117,6 +121,7 @@ export function StoreProvider({
       notices={NOTICES}
       createReplicaFn={createReplicaFn}
       feed={feed}
+      feedShare={feedShare}
       createOutboxFn={createOutboxFn}
       makeSocket={makeSocket}
       attachRuntime={(runtime) => {

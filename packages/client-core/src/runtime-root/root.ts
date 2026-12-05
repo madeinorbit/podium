@@ -23,6 +23,7 @@ import { createChatSends } from '../conversation/sends'
 import { LiveFrameQueue } from '../live/frame-queue'
 import { LiveFeed } from '../live/live-feed'
 import { LiveStore } from '../live/live-store'
+import type { FeedSharePort } from '../live-connection/shared-feed'
 import { createNotices, NOOP_NOTICES, type NoticeSink } from '../notices'
 import type { OnlineEvents } from '../outbox'
 import { bindStoreStatsOwner } from '../perf/store-stats'
@@ -49,7 +50,6 @@ import { LayoutAccess } from '../ui/layout-access'
 import { type NavigationIntent, planNavigation } from '../ui/navigation'
 import { UiPersistence } from '../ui/persistence'
 import type { ScreenState } from '../ui/state'
-import type { UserFocus } from '../ui/types'
 import {
   asIssueIdOrNull,
   NAVIGATION_LOADING,
@@ -61,6 +61,7 @@ import {
   workspaceFor,
   workspaceWritePatch,
 } from '../ui/state'
+import type { UserFocus } from '../ui/types'
 import { UiStore } from '../ui/ui-store'
 import { UrlMirror } from '../ui/url-mirror'
 import {
@@ -135,6 +136,8 @@ export interface ClientRuntimeInit<TApi extends PodiumClientApi = PodiumClientAp
    * principal and hands the root its two ends. Absent ⇒ the shipped v1 path.
    */
   feed?: FeedSinkPort
+  /** Cross-tab sharing of the feed socket (POD-7889); web supplies it with `feed`. */
+  feedShare?: FeedSharePort
   /** Platform queue factory. Web injects the real kernel Outbox opened over IndexedDB. */
   createOutboxFn?: CreateEngineOutbox
   /**
@@ -349,6 +352,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       ...(init.visibility !== undefined ? { visibility: init.visibility } : {}),
       ...(init.createHub !== undefined ? { createHub: init.createHub } : {}),
       ...(init.feed !== undefined ? { feed: init.feed } : {}),
+      ...(init.feedShare !== undefined ? { feedShare: init.feedShare } : {}),
       ...(init.heartbeatIntervalMs !== undefined
         ? { heartbeatIntervalMs: init.heartbeatIntervalMs }
         : {}),

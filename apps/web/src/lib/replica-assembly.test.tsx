@@ -34,7 +34,7 @@ describe('web shared assembly adapter', () => {
         principal,
         evidence: { kind: 'single-account', principal },
         factory: new IDBFactory() as never,
-        broadcastChannelFactory: () => ({ onmessage: null, postMessage() {}, close() {} }),
+        feedShare: null,
       })
       assembly.feed.connected(false)
       await vi.waitFor(() => expect(assembly?.progress.getSnapshot().error).toBe('auth'))

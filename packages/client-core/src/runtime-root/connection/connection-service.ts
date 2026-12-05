@@ -35,16 +35,21 @@ import type { ServerFeatureFacts } from '@podium/protocol'
 import type { PodiumClientApi } from '../../api'
 import type { LiveFrameQueue } from '../../live/frame-queue'
 import type { ConnectionCondition, ConnectionState, LiveStore } from '../../live/live-store'
+import {
+  type FeedLink,
+  type FeedSharePort,
+  SharedFeedLink,
+} from '../../live-connection/shared-feed'
 import { hasDomWindow } from '../../platform-globals'
 import type { Replica } from '../../replica/kernel/facade'
 import type {
   CompanionReports,
   FeedSinkPort,
-  FeedSocket,
   FeedSocketHealth,
   SocketHub,
   SocketHubOptions,
 } from '../../socket-transport'
+import { feedSocketUrl } from '../../socket-transport/feed-socket'
 import type { ConnectionHealth } from '../../socket-transport/socket-hub'
 import { type CreateHub, createEngineFeedSocket, createEngineHub } from './hub'
 import { domVisibility, type VisibilitySource } from './visibility'
@@ -68,6 +73,9 @@ export interface ConnectionServiceOptions {
   /** The replica's feed sink (POD-1223), from the platform's replica assembly.
    *  Given, the service opens the feed socket next to the hub (POD-7768). */
   readonly feed?: FeedSinkPort
+  /** The platform's cross-tab sharing plug (POD-7889). Given with `feed`, the
+   *  tabs of one browser profile elect one leader that alone dials `/feed`. */
+  readonly feedShare?: FeedSharePort
   /** Liveness ping cadence. Default: the hub's own (2.5 s). Native passes 10 s. */
   readonly heartbeatIntervalMs?: number
   /** Login carriage supplied by the authenticated platform owner. */
@@ -112,7 +120,7 @@ export class ConnectionService {
   private connectTimer: ReturnType<typeof setTimeout> | null = null
   /** Re-reads the condition once a feed-only loss has lasted {@link FEED_DOWN_NOTICE_MS}. */
   private feedNoticeTimer: ReturnType<typeof setTimeout> | null = null
-  private feedSocketValue: FeedSocket | undefined
+  private feedSocketValue: FeedLink | undefined
   private offs: Array<() => void> = []
   private started = false
   /** Whether the socket and listeners were released since the last start (or construction). */
@@ -139,24 +147,37 @@ export class ConnectionService {
     })
   }
 
-  /** The user's feed socket (POD-7768), when the platform gave a feed sink. */
-  get feedSocket(): FeedSocket | undefined {
+  /** The user's feed link (POD-7768): its own feed socket, or the tab share
+   *  (POD-7889), when the platform gave a feed sink. */
+  get feedSocket(): FeedLink | undefined {
     return this.feedSocketValue
   }
 
-  private buildFeedSocket(reports: CompanionReports): FeedSocket {
-    const { feed } = this.options
+  private buildFeedSocket(reports: CompanionReports): FeedLink {
+    const { feed, feedShare } = this.options
     if (feed === undefined) throw new Error('a feed socket needs the replica feed sink')
-    this.feedSocketValue = createEngineFeedSocket({
-      wsClientUrl: this.options.wsClientUrl,
-      feed,
-      reports,
-      onHealth: (health) => this.onFeedHealth(health),
-      ...(this.options.makeSocket ? { makeSocket: this.options.makeSocket } : {}),
-      ...(this.options.heartbeatIntervalMs !== undefined
-        ? { heartbeatIntervalMs: this.options.heartbeatIntervalMs }
-        : {}),
-    })
+    const socketOver = (sink: FeedSinkPort, onHealth: (health: FeedSocketHealth) => void) =>
+      createEngineFeedSocket({
+        wsClientUrl: this.options.wsClientUrl,
+        feed: sink,
+        reports,
+        onHealth,
+        ...(this.options.makeSocket ? { makeSocket: this.options.makeSocket } : {}),
+        ...(this.options.heartbeatIntervalMs !== undefined
+          ? { heartbeatIntervalMs: this.options.heartbeatIntervalMs }
+          : {}),
+      })
+    this.feedSocketValue =
+      feedShare === undefined
+        ? socketOver(feed, (health) => this.onFeedHealth(health))
+        : new SharedFeedLink({
+            share: feedShare,
+            sink: feed,
+            reports,
+            onHealth: (health) => this.onFeedHealth(health),
+            url: feedSocketUrl(this.options.wsClientUrl),
+            createSocket: socketOver,
+          })
     return this.feedSocketValue
   }
 

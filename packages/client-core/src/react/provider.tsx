@@ -16,6 +16,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import type { PodiumClientApi } from '../api'
+import type { FeedSharePort } from '../live-connection/shared-feed'
 import { NOOP_NOTICES, type NoticeSink } from '../notices'
 import type { OnlineEvents } from '../outbox'
 import type { ClientPrincipal } from '../principal'
@@ -76,6 +77,8 @@ export interface StoreProviderProps<TApi extends PodiumClientApi> {
    *  `createReplicaFn` by the platform's composition root; the two are one
    *  principal-scoped assembly and neither half is meaningful alone. */
   feed?: FeedSinkPort
+  /** Cross-tab sharing of the feed socket (POD-7889), paired with `feed`. */
+  feedShare?: FeedSharePort
   /** Platform queue factory paired with the replica assembly. */
   createOutboxFn?: CreateEngineOutbox
   /**
@@ -114,6 +117,7 @@ export function StoreProvider<TApi extends PodiumClientApi>({
   notices = NOOP_NOTICES,
   createReplicaFn,
   feed,
+  feedShare,
   createOutboxFn,
   visibility,
   screenFocus,
@@ -196,6 +200,7 @@ export function StoreProvider<TApi extends PodiumClientApi>({
         },
         createReplicaFn,
         feed,
+        feedShare,
         createOutboxFn,
         visibility,
         screenFocus,

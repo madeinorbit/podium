@@ -76,7 +76,7 @@ async function signIn(
     principal,
     factory: factory as never,
     evidence: { kind: 'single-account', principal },
-    broadcastChannelFactory: () => ({ onmessage: null, postMessage() {}, close() {} }),
+    feedShare: null,
     transcripts: webTranscriptDatabases(factory as never, IDBKeyRange as never),
   })
   opened.push(assembly)
