@@ -342,7 +342,6 @@ function Harness() {
           onScroll={noop}
           onPointerUp={noop}
           compact={params.has('compact')}
-          superagent={false}
           phase="ready"
           markdownHtml={new Map()}
           search={search}

@@ -353,7 +353,6 @@ function ReviewFeed({
       onScroll={noop}
       onPointerUp={noop}
       compact={compact}
-      superagent={false}
       phase="ready"
       rows={rows}
       blocks={blocks}

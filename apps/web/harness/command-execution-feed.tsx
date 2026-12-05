@@ -64,7 +64,6 @@ export function CommandExecutionFeed({ graph }: { graph: TranscriptGraph }) {
       onScroll={noop}
       onPointerUp={noop}
       compact={false}
-      superagent={false}
       phase="ready"
       markdownHtml={new Map()}
       search={{
