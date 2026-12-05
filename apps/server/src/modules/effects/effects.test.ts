@@ -113,13 +113,16 @@ describe('creating an effect record', () => {
     const env = createEnv(id)
     const reply = appliedReply(await submit(h.o, env))
     expect(reply.result).toEqual({ id, status: 'pending', cancelRequested: false })
-    await settledEffects(h.o.store, h.effects.runner)
-
-    expect(h.runs).toEqual([id])
-    const row = await h.o.store.effects.get(id)
-    expect(row?.status).toBe('succeeded')
-    expect(row?.result).toEqual({ ok: 1 })
-    expect(row?.attempts).toBe(1)
+    // Transport settlement means sent, not received by the PG listener.
+    // Observe the fast path's completed dispatch before checking its log rows.
+    await vi.waitFor(async () => {
+      await settledEffects(h.o.store, h.effects.runner)
+      expect(h.runs).toEqual([id])
+      const row = await h.o.store.effects.get(id)
+      expect(row?.status).toBe('succeeded')
+      expect(row?.result).toEqual({ ok: 1 })
+      expect(row?.attempts).toBe(1)
+    })
 
     // The create's row carries the command; the status rows carry the record as
     // their cause and no mutationId, so the create's receipt covers only the create.
@@ -485,10 +488,12 @@ describe('an executor that throws', () => {
     }
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
-    await settledEffects(h.o.store, h.effects.runner)
-    const row = await h.o.store.effects.get(id)
-    expect(row?.status).toBe('unknown')
-    expect(row?.error?.code).toBe('executor-error')
+    await vi.waitFor(async () => {
+      await settledEffects(h.o.store, h.effects.runner)
+      const row = await h.o.store.effects.get(id)
+      expect(row?.status).toBe('unknown')
+      expect(row?.error?.code).toBe('executor-error')
+    })
     await h.effects.runner.sweep()
     await settledEffects(h.o.store, h.effects.runner)
     expect(h.runs).toEqual([id])
@@ -660,7 +665,10 @@ describe('an effect write that changes nothing logs nothing (POD-6769)', () => {
     const h = await harness()
     const id = newId()
     appliedReply(await submit(h.o, createEnv(id)))
-    await settledEffects(h.o.store, h.effects.runner)
+    await vi.waitFor(async () => {
+      await settledEffects(h.o.store, h.effects.runner)
+      expect(await statusOf(h, id)).toBe('succeeded')
+    })
     await h.effects.runner.stop()
     expect(await statusOf(h, id)).toBe('succeeded')
 
