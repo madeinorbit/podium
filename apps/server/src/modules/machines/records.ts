@@ -263,6 +263,23 @@ export async function machineRecordSpecs(
  * and enrollment publish their final rows together, even though they write
  * several grant edges along the way.
  */
+/**
+ * `store`'s checkout reach, as the machine records and {@link makeMachineRecordCompare} read and
+ * record it: each member's reach of each machine, in the store's own tables.
+ */
+export function storeCheckoutReach(
+  store: Pick<SessionStore, 'checkouts'>,
+  now: () => number,
+): NonNullable<MachineRecordsDeps['reach']> {
+  return {
+    of: async (ids) => await store.checkouts.reachOfMachines(ids),
+    lost: async (ids) => await store.checkouts.lostOfMachines(ids),
+    paths: async (ids) => await store.checkouts.pathsOfMachines(ids),
+    apply: async (change, at) => await store.checkouts.applyReach(change, at),
+    now: () => new Date(now()).toISOString(),
+  }
+}
+
 export function makeMachineRecordCompare(
   store: Pick<SessionStore, 'transact'>,
   writer: Pick<LedgerWriter, 'commit'>,

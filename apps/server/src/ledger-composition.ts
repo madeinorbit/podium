@@ -47,6 +47,7 @@ import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { makeEffectFeedCapture } from './modules/effects/feed'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
+import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'
 import { makePersonMemoryFeedCapture } from './modules/person-memory/records'
@@ -165,7 +166,7 @@ export function composeLedger(
   // write entry point mints each command's scope from it; every other writer is a declared
   // origin (`write-contexts.ts`).
   const writes = new WriteContexts(ledger, ledger.takeScopeMint())
-  installStoreWriteHooks(store, writes)
+  installStoreWriteHooks(store, writes, now)
   // A Stop's record ends in the transaction that ended its command, in this process (POD-7675).
   registerSessionInterruptSettler({
     store,
@@ -221,7 +222,22 @@ export function recordWritingStores(
  * THE HOOKS ON THE STORE'S WRITE FUNNELS: each table below reaches the log from its write path,
  * whichever module, process or job writes it, inside the write's own transaction.
  */
-function installStoreWriteHooks(store: SessionStore, writes: WriteContexts): void {
+function installStoreWriteHooks(
+  store: SessionStore,
+  writes: WriteContexts,
+  now: () => number,
+): void {
+  // ONE HOOK ON THE MACHINE, GRANT AND MEMBER WRITES (POD-6920): each is one change-log commit
+  // that appends the machine and access records it reached, with the checkout reach they moved.
+  // A member row the background worker's lane `identity` writes goes through it too (POD-7954):
+  // without it the write runs uncommitted and the store refuses its undrained capture.
+  const compareMachineRecords = makeMachineRecordCompare(
+    store,
+    writes.system('machines.records'),
+    storeCheckoutReach(store, now),
+  )
+  store.grants.machineRecordWrites.compare = async (write, writer) =>
+    await asSystemWrite(async () => await compareMachineRecords(write, writer))
   installSessionSourceWrites(store, writes.system('sessions.live'))
   store.sessions.setSnoozeLapseCommit(changeLogCommit(writes.system('sessions.snoozeLapse')))
   // ONE HOOK ON THE ONE APPEND (POD-1772): every orchestrator event write goes through

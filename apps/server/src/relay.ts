@@ -234,7 +234,7 @@ import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from './modules/machin
 import { MachineConditionTopic } from './modules/machines/condition-topic'
 import { routeMachineDiagnostic } from './modules/machines/diagnostics'
 import { LoginPropagationService } from './modules/machines/login-propagation'
-import { type MachineRecordsDeps, makeMachineRecordCompare } from './modules/machines/records'
+import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/records'
 import { DaemonRpcService } from './modules/machines/rpc'
 import { MachinesService, type PairingCodes } from './modules/machines/service'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
@@ -1286,13 +1286,7 @@ export class SessionRegistry {
       members: async () => await this.store.users.recordMembers(),
       // Each member's checkout reach, recorded with their access row in one
       // transaction: the feed evicts exactly what a member lost (POD-6644).
-      reach: {
-        of: async (ids) => await this.store.checkouts.reachOfMachines(ids),
-        lost: async (ids) => await this.store.checkouts.lostOfMachines(ids),
-        paths: async (ids) => await this.store.checkouts.pathsOfMachines(ids),
-        apply: async (change, at) => await this.store.checkouts.applyReach(change, at),
-        now: () => new Date(this.now()).toISOString(),
-      },
+      reach: storeCheckoutReach(this.store, () => this.now()),
     })
     // AGENT PROFILES (POD-6107). Composed right after machines because the launch
     // resolver asks the machine service which candidate harness can run where.
@@ -1511,13 +1505,6 @@ export class SessionRegistry {
     // every observer sees the seeded state and rename-only changes never re-run it.
     seedSuperagentDefaults = async () => await superagentDefaults.seed()
     this.superagentDefaults = superagentDefaults
-    const compareMachineRecords = makeMachineRecordCompare(
-      this.store,
-      writes.system('machines.records'),
-      this.machineRecordsDeps().reach,
-    )
-    this.store.grants.machineRecordWrites.compare = async (write, writer) =>
-      await asSystemWrite(async () => await compareMachineRecords(write, writer))
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
     // THE write funnel (modules/funnel): authorize → repo write → change append →
     // broadcast. Bridges this process's ledger appends onto the bus. Saved data reaches a
