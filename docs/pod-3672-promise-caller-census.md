@@ -117,7 +117,6 @@ Each row is one derived producer span. The attached `census.json` includes all s
 | `apps/server/src/modules/events/retention.ts:67:20` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/interactions/feed.ts:74:24` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/interactions/service.ts:474:19` | existence | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
-| `apps/server/src/modules/issue-events/feed.ts:78:24` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/issue-session-lifecycle.ts:94:22` | truthiness | Intentional presence check for cached, queued, or in-flight work; the promise is returned, awaited, or tracked separately. |
 | `apps/server/src/modules/messages/service.test.ts:248:16` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |
 | `apps/server/src/modules/messages/service.test.ts:252:16` | existence | Optional-hook fallback selects which promise/value to use; the selected result is then awaited or returned to an awaiting caller. |

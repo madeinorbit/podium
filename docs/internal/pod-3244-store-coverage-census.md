@@ -156,7 +156,6 @@ Converting a member with no caller and no test would be work spent on nothing. T
 | `apps/server/src/store/accounts.ts` | 4 | 0 | 0 |
 | `apps/server/src/store/messaging-topics.ts` | 4 | 4 | 0 |
 | `apps/server/src/store/telegram-bindings.ts` | 4 | 0 | 0 |
-| `apps/server/src/store/user-read-position.ts` | 3 | 0 | 0 |
 | `apps/server/src/store/read-watermarks.ts` | 2 | 2 | 0 |
 | `apps/server/src/store/settings-audit.ts` | 2 | 0 | 0 |
 | `apps/server/src/store/table-writes.ts` | 2 | 0 | 1 |
@@ -642,9 +641,6 @@ Every method in these files is reached only through a caller. There is no test t
 | `apps/server/src/store/user-preferences.ts` | UserPreferencesRepository | `set` | 119 | yes | `apps/server/src/store/user-preferences.test.ts` — also server:services, server:boundary | `apps/server/src/store/user-preferences.test.ts` |
 | `apps/server/src/store/user-preferences.ts` | UserPreferencesRepository | `clear` | 135 | yes | `apps/server/src/store/user-preferences.test.ts` | `apps/server/src/store/user-preferences.test.ts` |
 | `apps/server/src/store/user-preferences.ts` | UserPreferencesRepository | `keysFor` | 141 | yes | `apps/server/src/store/user-preferences.test.ts` | `apps/server/src/store/user-preferences.test.ts` |
-| `apps/server/src/store/user-read-position.ts` | UserReadPositionRepository | `getSnapshot` | 58 | yes | `apps/server/src/store/user-read-position.test.ts` — also server:services | `apps/server/src/modules/read-position/authz.test.ts`, `apps/server/src/store/user-read-position.test.ts` |
-| `apps/server/src/store/user-read-position.ts` | UserReadPositionRepository | `get` | 73 | yes | `apps/server/src/store/user-read-position.test.ts` — also server:services | `apps/server/src/store/user-read-position.test.ts` |
-| `apps/server/src/store/user-read-position.ts` | UserReadPositionRepository | `advance` | 92 | yes | `apps/server/src/store/user-read-position.test.ts` — also server:services | `apps/server/src/modules/read-position/authz.test.ts`, `apps/server/src/store/user-read-position.test.ts` |
 | `apps/server/src/store/users.ts` | UsersRepository | `get` | 99 | yes | `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary, server:normalized-wire | `apps/server/src/enrollment-durability.test.ts`, `apps/server/src/modules/sessions/oracle-decomposition.test.ts` +1 |
 | `apps/server/src/store/users.ts` | UsersRepository | `roleOf` | 129 | yes | `apps/server/src/store/runtime-events.test.ts` — also server:services, server:boundary, server:normalized-wire | `apps/server/src/store-users-frame-cache.test.ts` |
 | `apps/server/src/store/users.ts` | UsersRepository | `earliestAdmin` | 164 | yes | server:services, server:boundary | `apps/server/src/store/users-earliest-admin.test.ts`, `apps/server/src/server.open-mode.test.ts` |

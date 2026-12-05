@@ -1486,7 +1486,6 @@ packages/client-core/src/engine/engine.test.ts	859	ts-property	A-schema-flip	ses
 packages/client-core/src/engine/engine.ts	170	ts-property	A-schema-flip	pendingSpawnIds	type member; gains the brand with its schema	pendingSpawnIds: ReadonlySet<string>
 packages/client-core/src/engine/engine.ts	179	ts-property	A-schema-flip	openIssueId	type member; gains the brand with its schema	openIssueId: string | null
 packages/client-core/src/engine/engine.ts	180	ts-property	A-schema-flip	peekIssueId	type member; gains the brand with its schema	peekIssueId: string | null
-packages/client-core/src/engine/engine.ts	181	ts-property	A-schema-flip	superThreadId	type member; gains the brand with its schema	superThreadId: string
 packages/client-core/src/engine/engine.ts	187	ts-property	A-schema-flip	selectedIssueId	type member; gains the brand with its schema	selectedIssueId: string | null
 packages/client-core/src/engine/engine.ts	195	ts-property	A-schema-flip	autoContinuePromptSessionId	type member; gains the brand with its schema	autoContinuePromptSessionId: string | null
 packages/client-core/src/engine/engine.ts	818	composite-key	B-helper-adoption	sessionId+lastActiveAt	ad-hoc composite key; adopts a typed key helper	`${session.sessionId}\n${session.lastActiveAt}`
@@ -1512,8 +1511,6 @@ packages/client-core/src/engine/types.ts	56	ts-property	A-schema-flip	issueId	ty
 packages/client-core/src/engine/types.ts	57	ts-property	A-schema-flip	focusedSessionId	type member; gains the brand with its schema	focusedSessionId?: string
 packages/client-core/src/engine/types.ts	58	ts-property	A-schema-flip	visibleSessionIds	type member; gains the brand with its schema	visibleSessionIds?: string[]
 packages/client-core/src/engine/types.ts	93	ts-property	A-schema-flip	pendingSpawnIds	type member; gains the brand with its schema	pendingSpawnIds: ReadonlySet<string>
-packages/client-core/src/engine/types.ts	113	ts-property	A-schema-flip	superThreadId	type member; gains the brand with its schema	superThreadId: string
-packages/client-core/src/engine/types.ts	114	ts-property	A-schema-flip	setSuperThreadId	type member; gains the brand with its schema	setSuperThreadId: (id: string) => void
 packages/client-core/src/engine/types.ts	130	ts-property	A-schema-flip	openIssueId	type member; gains the brand with its schema	openIssueId: string | null
 packages/client-core/src/engine/types.ts	131	ts-property	A-schema-flip	setOpenIssueId	type member; gains the brand with its schema	setOpenIssueId: (id: string | null) => void
 packages/client-core/src/engine/types.ts	136	ts-property	A-schema-flip	peekIssueId	type member; gains the brand with its schema	peekIssueId: string | null

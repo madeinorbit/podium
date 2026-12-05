@@ -22,13 +22,13 @@ The cross-issue key vocabulary lives in `packages/model/src/user-state/layout-st
 | `podium.dockShells` | device-local | A shell is a live attachment to this device, not portable layout. |
 | `podium.recentFiles` | device-local | Paths are device/machine reachability hints. |
 
-Dynamic sidebar, tab, dock-section, and file-presentation families are classified by the same model vocabulary. Client-only transient chrome, focus/capability preferences, and screen sizes are explicitly listed as device-local. The event-stream cursor `podium:superfeed:cursor` is explicitly known-unrouted pending POD-1380; it is not allowed to become replicated or silently default local.
+Dynamic sidebar, tab, dock-section, and file-presentation families are classified by the same model vocabulary. Client-only transient chrome, focus/capability preferences, and screen sizes are explicitly listed as device-local.
 
 Theme mode and preset are the only raw, unnamespaced exception. `ThemeProvider` needs them before a principal-bound replica exists to prevent first-paint flash; they disclose no tenant data. The audit rejects every other raw `localStorage` access or unnamespaced UI-state write.
 
 ## Hydration, writes, and migration
 
-The platform composition root supplies the principal-prefixed replica. Device-local reads and writes use only its `uiState()` collection. Replicated layout reads use the scoped bootstrap/feed snapshot; writes use POD-402's Actions-owned `replicatedLayout` port and exactly one Outbox command. The engine regression drives the real `setDockTab`, `setSuperOpen`, and `setPanelMode` Store setters and asserts one `layoutSet` entry apiece; local route/pane/split setters assert zero Outbox entries.
+The platform composition root supplies the principal-prefixed replica. Device-local reads and writes use only its `uiState()` collection. Replicated layout reads use the scoped bootstrap/feed snapshot; writes use POD-402's Actions-owned `replicatedLayout` port and exactly one Outbox command. The engine regression drives the real `setDockTab`, and `setPanelMode` Store setters and asserts one `layoutSet` entry apiece; local route/pane/split setters assert zero Outbox entries.
 
 The replica first consumes known raw legacy keys into the acting principal's versioned local collection and deletes the raw spellings. On the first routed read of a replicated key, the module moves that value once into the optimistic per-user row and removes the local copy. A later principal has neither a raw key nor access to the first principal's namespace, so it cannot re-consume the migration. Theme alone remains mirrored raw.
 

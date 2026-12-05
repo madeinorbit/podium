@@ -175,11 +175,6 @@ throws, on the auth path. That is a behaviour change, and this wave does not mak
 POD-3403 with four candidate rules; the site will carry `// DECISION POD-3403` if it has to land
 before the ruling.
 
-The check that separates the two classes is per table and cheap — look for a `uniqueIndex` on the
-table as well as its primary key — and the other waves holding the remaining seven production
-`OR REPLACE` statements need telling to run it. Wave 1 has five (`accounts.ts`,
-`telegram-bindings.ts` twice, `user-preferences.ts`, `user-read-position.ts`); wave 6 has one
-(`events.ts`). Wave 1 has been told directly.
 
 ## 4. A wave boundary that overlaps on one line
 

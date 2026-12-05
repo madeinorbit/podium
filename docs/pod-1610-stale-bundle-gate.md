@@ -13,11 +13,6 @@ newer server stream entity kinds an older build does not know — excluded
 fails the strict union (no arm) **and** the catch-all (the kind is "known"), so the whole
 frame throws.
 
-This was not only a stale-bundle story. On the integration tip before this change,
-`MetadataEntityKind` listed ten kinds and `FeedChange` had eight arms: `userLayout` and
-`userReadPosition` had no arm. A feed frame carrying either would have blanked every
-current client. `feed.skew.test.ts` asserts that the two lists differ, so the test is not
-vacuous, and then shows the old rule refusing a frame the new one accepts.
 
 **2. A known kind whose payload moved.** The stale bundle required `IssueWire.blockedBy`
 where the server had moved to `blockedByNotes`. No catch-all can rescue that — the kind

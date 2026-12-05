@@ -1930,12 +1930,6 @@ and Markdown/diff review. Future tasks require their own behavior tests and engi
 | S1135 `modules/quota-history/service.ts:126` **QuotaSampler.history** | `QuotaHistoryRepository` | constructor/initializer | runPass, pruneExpired | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S1136 `modules/quota-history/service.ts:127` **QuotaSampler.readQuota** | `() => Promise<MachineQuotaWire[]>` | constructor/initializer | runPass | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 
-### modules/read-position/service.ts
-
-| Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
-| --- | --- | --- | --- | --- | --- | --- |
-| S0649 `modules/read-position/service.ts:26` **ReadPositionService.deps** | `ReadPositionServiceDeps` | constructor/initializer | write | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
-
 ### modules/server-transfer/journal.ts
 
 | Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
@@ -2523,7 +2517,6 @@ and Markdown/diff review. Future tasks require their own behavior tests and engi
 | S0107 `store.ts:1083` **SessionStore.settings** | `SettingsRepository` | constructor/callback | refuseAndRepair | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0108 `store.ts:1087` **SessionStore.layout** | `UserLayoutRepository` | constructor/callback | SessionStore consumers | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0109 `store.ts:1091` **SessionStore.dockShells** | `UserDockShellRepository` | constructor/callback | SessionStore consumers | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
-| S0110 `store.ts:1094` **SessionStore.readPositions** | `UserReadPositionRepository` | constructor/callback | SessionStore consumers | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0111 `store.ts:1100` **SessionStore.secrets** | `ServerSecretsRepository` | constructor/callback | constructor/callback, openVault | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0112 `store.ts:1104` **SessionStore.settingsAudit** | `SettingsAuditRepository` | constructor/callback | SessionStore consumers | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0113 `store.ts:1106` **SessionStore.nativeLogins** | `NativeLoginsRepository` | constructor/callback | SessionStore consumers | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
@@ -3114,13 +3107,6 @@ and Markdown/diff review. Future tasks require their own behavior tests and engi
 | S0415 `store/user-preferences.ts:174` **UserPreferencesRepository.scope** | `WorkspaceDb` | constructor/callback | db | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0416 `store/user-preferences.ts:175` **UserPreferencesRepository.createOrJoinTransaction** | `TransactionRunner` | constructor/callback | UserPreferencesRepository consumers | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 | S0417 `store/user-preferences.ts:181` **UserPreferencesRepository.written** | `() => void` | constructor/initializer | set, clear | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
-
-### store/user-read-position.ts
-
-| Id / source / field | Holds (type or shape) | Writers | Readers | Dependency today | Verdict | Destination / prerequisite |
-| --- | --- | --- | --- | --- | --- | --- |
-| S0221 `store/user-read-position.ts:139` **UserReadPositionRepository.scope** | `WorkspaceDb` | constructor/callback | db | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
-| S0222 `store/user-read-position.ts:140` **UserReadPositionRepository.createOrJoinTransaction** | `TransactionRunner` | constructor/callback | advance | wiring/code only | **delete** | immutable capability/configuration/callback alias; reconstruct at request/job/connection boundary; pointee data is censused separately |
 
 ### store/users.ts
 

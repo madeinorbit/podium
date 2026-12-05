@@ -48,7 +48,7 @@ the successor; unauthenticated providers construct neither runtime nor model.
 | `foregroundIssue()` | `view`, `openIssueId`, `selectedIssueId`, visible `issues` map | All four `FOREGROUND_INPUTS`, including issue presence loss without revision change |
 
 `NAVIGATION_INPUTS` lists: view, openIssueId, selectedIssueId, selectedWorktree,
-workspaces, paneA, paneB, split, focusedPane, dockTab, superOpen. The inventory lives
+workspaces, paneA, paneB, split, focusedPane, dockTab, . The inventory lives
 next to the implementation. Foreground dependencies are deliberately conservative:
 any changed issue invalidates that one shared, lazy derivation. There is no mission
 membership or sidebar rollup derivation in D5.

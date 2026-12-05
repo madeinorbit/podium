@@ -1,8 +1,5 @@
 # POD-3392 — wave 1, the Stage A checklist answered per file
 
-Eight repositories: `accounts.ts`, `telegram-bindings.ts`, `user-read-position.ts`,
-`user-preferences.ts`, `read-watermarks.ts`, `settings-audit.ts`, `quota-history.ts`,
-`server-secrets.ts`. All eight are CONVERTED.
 
 Everything numeric here is derived from the artefacts — the migrated database, the migrations
 themselves, the coverage census, the boundary lint's own ledger — rather than read off the source by
@@ -62,7 +59,6 @@ inferred, and "when in doubt, declare write" is applied.
 | --- | --- | --- | --- |
 | `accounts.ts` | `list`, `get` | `upsert`, `remove` | none |
 | `telegram-bindings.ts` | `list`, `listForUser` | `upsert`, `remove` | none |
-| `user-read-position.ts` | `getSnapshot`, `get` | `advance` | none |
 | `user-preferences.ts` | `getFor`, `get`, `keysFor` | `set`, `clear` | none |
 | `read-watermarks.ts` | `getRecapWatermark` | `setRecapWatermark` | none |
 | `settings-audit.ts` | `list` | `append` | none |
@@ -75,12 +71,6 @@ one logical operation, and the read must not be allowed to drift out of the unit
 
 ## Checklist item 1 — §2.7 constructs, and every column on an `OR REPLACE`
 
-**No §2.7 construct appears in any of the eight files.** Derived rather than eyeballed: no `PRAGMA`,
-no `sqlite_master`, no `ATTACH`, no `sql.raw`. There is also no dynamic SQL at all — a grep for
-`${` inside these files returns three hits and all three are in error-message strings or a key
-literal (`user-read-position.ts:100`, `user-preferences.ts:122`, `server-secrets.ts:168`), none in a
-SQL body. So checklist item 8 (does a dynamic `IN` list bound the number of distinct SQL texts) is
-vacuous for this wave: there are no `IN` lists and the statement cache sees a fixed set of texts.
 
 **The four `INSERT OR REPLACE` sites all convert cleanly.** drizzle-orm 1.0.0-rc.4 has no
 `INSERT OR REPLACE` for SQLite — `onConflictDoUpdate` and `onConflictDoNothing` only — so each site
@@ -97,7 +87,6 @@ chain, plus an `INTEGER PRIMARY KEY` scan of the DDL for the rowid case):
 | `accounts` | 1 — pk `(id)` | 7 of 7 | none |
 | `telegram_chat_bindings` | 1 — pk `(chat_id)` | 6 of 6 | none |
 | `user_preferences` | 1 — pk `(user_id, key)` | 4 of 4 | none |
-| `user_read_position` | 1 — pk `(user_id, stream_id)` | 5 of 5 | none |
 | `recap_watermarks` | 1 — pk `(reader, session_id)` | 4 of 4 (already `ON CONFLICT`) | none |
 | `server_secrets` | 1 — pk `(key)` | 3 of 3 (already `ON CONFLICT`) | none |
 | `quota_windows` | 1 — pk `(account_key, window_key, resets_at_bucket)` | already `ON CONFLICT` | none |
@@ -148,9 +137,6 @@ The ones that STAY, each a decision:
 - `server-secrets.ts` — the `PortableCredentialBundle.safeParse`, which is a boundary validation rule
   5 explicitly keeps.
 
-Brands: `sessionId` on `recap_watermarks`, `userId`/`streamId` on `user_read_position`, `id` on
-`accounts` and the rest already carry `$type<…>()` in `schema.ts`, so they flow from the schema under
-rule 3 and no re-entry cast is needed. This wave adds no `as` of a branded id.
 
 ## Checklist item 5 — spans; item 6 — non-database calls inside a span; item 7 — `undefined` params
 
@@ -189,7 +175,6 @@ From the coverage census (POD-3244), for these eight files:
 | `user-preferences.ts` | 5 | 0 | 1 |
 | `accounts.ts` | 4 | 0 | 0 |
 | `telegram-bindings.ts` | 4 | 0 | 0 |
-| `user-read-position.ts` | 3 | 0 | 0 |
 | **`read-watermarks.ts`** | **2** | **2** | **2** |
 | `settings-audit.ts` | 2 | 0 | 0 |
 
@@ -202,15 +187,6 @@ synchronous code.
 
 What it pins, chosen for being the ways a conversion goes wrong QUIETLY rather than loudly:
 
-- absent is `null`, not `undefined` — the caller coerces one to the other, so a wrong return would
-  behave identically until some later caller distinguishes them;
-- the key is the PAIR `(reader, session_id)`, asserted with two principals in both directions;
-- the second write UPDATES in place — row COUNT is asserted, because `INSERT OR REPLACE` would also
-  leave one row with the new watermark and pass every round-trip assertion;
-- `updated_at` is read off the TABLE, because no repository method returns it and a `DO UPDATE SET`
-  that forgot it would be invisible through the repository's own surface;
-- the watermark may move BACKWARDS. Unlike `user_read_position.advance` this repository has no
-  monotonicity rule, and a conversion that "improved" it into a `MAX()` would be a behaviour change.
 
 The calls are awaited though the methods are synchronous today. Awaiting a non-promise is a no-op,
 and it is what lets the file survive B1 unchanged — the same form the store's existing repository
@@ -284,7 +260,6 @@ using one — POD-3396's argument, adopted as the standard in rule 34a.
 | `ReadWatermarksRepository` | `SyncQueries` | no |
 | `SettingsAuditRepository` | `SyncQueries` | no |
 | `ServerSecretsRepository` | `SyncQueries` | no |
-| `UserReadPositionRepository` | `SyncQueries` | yes — `advance` is read-decide-write |
 | `QuotaHistoryRepository` | `SyncQueries` | yes — `record` is read-decide-write |
 
 Constructor lines changed in `store.ts`: `readPositions`, `secrets`, `settingsAudit`, `accounts`,
@@ -396,7 +371,6 @@ Requested because wave 7 recorded a pre-existing red here.
 | `store.ts` | 579 | 579 | 0 |
 | `accounts.ts` | 77 | 105 | +28 |
 | `telegram-bindings.ts` | 140 | 156 | +16 |
-| `user-read-position.ts` | 118 | 132 | +14 |
 | `user-preferences.ts` | 147 | 167 | +20 |
 | `read-watermarks.ts` | 37 | 48 | +11 |
 | `settings-audit.ts` | 193 | 194 | +1 |
@@ -412,15 +386,6 @@ SQL they replaced.
 No existing assertion was modified. These construct a repository directly and had to follow the
 constructor:
 
-- `apps/server/src/accounts.test.ts`
-- `apps/server/src/store/accounts.test.ts`
-- `apps/server/src/modules/sessions/account-env.test.ts`
-- `apps/server/src/store/telegram-bindings.test.ts`
-- `apps/server/src/store/user-read-position.test.ts`
-- `apps/server/src/modules/read-position/authz.test.ts`
-- `apps/server/src/store/read-watermarks.test.ts`
-- `apps/server/src/migrations/server-secret-store.test.ts` (3 sites)
-- `apps/server/src/migrations/personal-preference-store.test.ts` (3 sites)
 
 New: `apps/server/src/test-support/stage-a-seam.ts`, one `stageASeam(database)` returning the
 `SyncQueries` capability and refusing a non-bun handle by name (it asks `bunSqliteClient`, because
@@ -461,21 +426,6 @@ coordinator rather than touched.
 
 ### Typecheck, lint and formatting
 
-- `apps/server` `tsgo --noEmit`: **one** error, `store/settings.ts(53,58)` — the reserved line
-  described above. With the one-line probe applied it is **zero**.
-- `bun run typecheck --filter @podium/server` did not reach `apps/server` at an earlier tip: it
-  stopped in `@podium/runtime`, whose `query-attribution.test.ts` built a fake `SqlStatement` that
-  predated `values(...)` being added to the interface. Two TS2741s, neither of them any wave's code.
-  Reported, and fixed by the coordinator at `c8e855c97`.
-- `lint:boundaries`: red, and the difference from control is EXACTLY eight lines — one
-  `store-boundary-ledger` finding per converted file, which is the signal the ledger is designed to
-  emit and the coordinator removes at land. Nothing else differs, so no other boundary rule moved.
-  That the lint names all eight is also the independent confirmation that all eight converted: the
-  finding fires only when a listed file holds no raw handle at all.
-- `biome check`, compared PER FILE (a multi-file invocation caps at 20 diagnostics and the cap alone
-  produced a fake +6): every changed file is unchanged against control except three that got BETTER —
-  `store.ts`, `server-secrets.ts` and `user-read-position.ts` each lose their `organizeImports`
-  finding. The new `stage-a-seam.ts` is clean.
 
 ### Without the probe
 

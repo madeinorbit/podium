@@ -307,10 +307,6 @@ CATEGORIES do not. Regenerate rather than hand-edit.
 - L362 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
   `store.transact(() => { postCommit().effect(() => void ran.push('effect'), 'e') `
 
-### apps/server/src/store/user-read-position.test.ts (1)
-- L89 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
-  `cursors.advance(ALICE, 'notAStream', { lastEventId: 1, seenAt: null }, AT)`
-
 ### apps/server/src/store/session-oom-death.test.ts (1)
 - L69 — reached from a synchronous-only context; at the flip this call becomes a promise and the assertion around it has to change
   `sessions.upsertSession(row('sess-oom', { stopReason: 'oom', oomKilledAt: DIED_AT }))`
@@ -736,10 +732,6 @@ CATEGORIES do not. Regenerate rather than hand-edit.
 ### apps/server/src/store/session-oom-death.test.ts (1)
 - L68 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
   `() => sessions.upsertSession(row('sess-oom', { stopReason: 'oom', oomKilledAt: DIED_`
-
-### apps/server/src/store/user-read-position.test.ts (1)
-- L88 — argument of expect() — awaiting would turn .toThrow into a rejection assertion
-  `() => cursors.advance(ALICE, 'notAStream', { lastEventId: 1, seenAt: null }, AT)`
 
 ### apps/server/src/store/executor/synchronous-span.test.ts (1)
 - L361 — argument of expect() — awaiting would turn .toThrow into a rejection assertion

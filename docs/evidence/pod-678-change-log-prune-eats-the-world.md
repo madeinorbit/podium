@@ -36,14 +36,6 @@ any. Same story for `issueProjection` (46 distinct ids retained) and `issueDep`
 A probe client attached to the live server over `ws://…/client`, wire v2, and
 read its `feedBootstrap` frame:
 
-```
-feedBootstrap seq=357915 minAvailableSeq=337909 changes=231
-by entity: { conversation: 46, issueDep: 16, issue: 66, issueProjection: 45,
-             userReadPosition: 1, session: 53, userLayout: 4 }
-issue seqs delivered: 15,16,21,92,349,411,412,413,426,427,429,431,432,475,476,
-  494,496,559,563,564,565,566,571,583,592,596,605,614,617,618,619,621,624,626,
-  630,633,636,641,651…679
-```
 
 **66 issues out of 631.** `POD-561`, `POD-612` and `POD-623` are not in that
 list, and neither is anything below `POD-559` except a handful. The client's
@@ -128,13 +120,6 @@ DELETE FROM changes;   -- 22 156 rows -> 0
 
 …restarted, and probed again:
 
-```
-feedBootstrap seq=361094 changes=2289
-by entity: { issue: 665, issueProjection: 665, issueDep: 407, session: 501,
-             conversation: 45, userLayout: 4, userReadPosition: 1, repo: 1 }
-issue seqs delivered: 1,2,3,4,5,6,7,9,11,…,681      (all of them)
-changes rows after boot: 0
-```
 
 All 665 issues delivered — `POD-561`, `POD-612` and `POD-623` among them — with
 **zero rows in the change log**. The trailing `changes rows after boot: 0` is

@@ -55,7 +55,6 @@ Inspection exposed a necessary fourth bucket:
 | memory | `memory/lake.ts:141 triggerSweep(machineId)` | B | Internal mirror/index service input. |
 | daemon | `daemon/binding-store.ts:187 providerSessionId` | D | Provider-native id, not a Podium `SessionId`. |
 | daemon | `daemon/control/context.ts:34 DaemonContext.machineId` | B | Daemon's registered Podium machine identity. |
-| client engine | `client-core/engine/actions.ts:160 ActionState.superThreadId` | B | Device-local state keyed by a Podium thread. |
 | client engine | `client-core/engine/kernel-outbox.ts:199 retireAwaiting(mutationId)` | B | Internal API currently casting at the callee. |
 
 ## Split and scope consequence

@@ -111,7 +111,7 @@ counter exists for the worklist arm only.
   - `mobile-session-context.ts:105-131`
   - the known `commandWindow` row
 - **Evidence:** READ.
-  - `this.change('shellWindow', 'window', { view, paneA, selectedIssueId, selectedWorktree, reposLoaded, superOpen, paletteOpen, autoContinuePromptSessionId, coarseNow })`
+  - `this.change('shellWindow', 'window', { view, paneA, selectedIssueId, selectedWorktree, reposLoaded, paletteOpen, autoContinuePromptSessionId, coarseNow })`
   - `const window = { view, paneA, fileTabs, outboxSize }`
 - **What is wrong:** Several unrelated locals share one observable slot, so a change to any of them is a
   change to all of them.

@@ -568,7 +568,7 @@ nothing.
 > documented IN MODEL** with purpose, why their semantics differ from the canonical aggregate, what
 > they compose, and a declared ADR 9 D3 class checked against an ADR 1 matrix row; storage, live
 > state, wire and the narrow ports each keep their own entry. Two drifted duplicates were **deleted
-> rather than documented** (`BtwSessionInfo`, `StatusWire`) and recorded as such. Four audit items are
+> rather than documented** (`StatusWire`) and recorded as such. Four audit items are
 > default-closed and each **fires on a planted fixture**: visibility-class totality (unclassified
 > resolves to personal/private, and the missing declaration still fails), one definition of owner /
 > visibility / the attribution pair with **both halves audited separately**, no serialized

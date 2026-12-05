@@ -271,7 +271,7 @@ it gets its own publisher and is deliberately not expressible as a `SliceDefinit
 **The counter is the part worth naming.** A refresh key is a subscription written by hand, badly:
 it can say only *something, somewhere, changed*, so every bump refetches everything, and a bump
 nobody remembered to add is a view that silently shows a stale list with no error and no warning.
-`refreshSuperThreads()` says what it does; the store publishes the result; the view reads a slice.
+The store publishes each refresh result; the view reads a slice.
 
 Per-user privacy (doc §3.1.6 S2) is structural rather than checked: the authority scopes
 `listThreads` to the caller, and the slice exposes no lookup that takes a bare id and goes looking,

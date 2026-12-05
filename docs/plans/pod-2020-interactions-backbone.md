@@ -49,31 +49,6 @@ plan-approval/elicitation/login/recovery are schema-only until W3/W5 emit them �
 and POD-2019's `…PayloadV1` placeholder types may not exist yet when you start — depend on
 the landed shape, don't assume this plan's sketch.
 
-### 2. The module (house shape)
-`apps/server/src/modules/interactions/` mirroring `modules/approvals` (the right template:
-`registry / service / queries / trpc` — notify is a single service.ts, not a slice):
-- **Store**: the store is drizzle schema-as-code, not hand-numbered migrations — edit
-  `apps/server/src/migrations/schema.ts`, run `drizzle-kit generate` (timestamped folder
-  under `migrations/drizzle/`, bundled into `drizzle-manifest.generated.ts`; see
-  `migrations/index.ts` header). Row = interaction with lifecycle
-  `asked → answered | expired | superseded`, fingerprint-unique per session while open.
-- **Service**: `ask()` (idempotent on fingerprint — a duplicate classifier ask refreshes,
-  never duplicates), `answer()` (idempotent; typed `already-answered`/`expired` errors),
-  `expireSweep()` (escalation deadline passes ⇒ marked expired + a notification; NO
-  auto-deny — note `NotifyService`'s methods are private/bus-driven, so add one small public
-  notify method or a dedicated bus subscription rather than ad-hoc coupling; the sweep timer
-  hangs off the existing maintenance/janitor convention, not its own interval),
-  `listOpen(session|all)`.
-- **Default answer table** (not a policy engine): per-session-role map kind→auto-answer,
-  today only `recovery → full-resume`. One function, one test.
-- **Events**: asked/answered/expired on the in-process bus + durable-synced through the
-  write funnel (`modules/funnel.ts`; `modules/issue-events/feed.ts` is the pattern).
-  Durable sync is a CROSS-PACKAGE step, not just a module: new entity kind = a
-  `MetadataChange` arm + `MetadataEntityKind` enum entry in
-  `packages/protocol/src/messages/sync.ts` (~:211) + a Wire type in `packages/model`
-  (additive — older clients drop unknown kinds). And the service must be constructed in the
-  composition root and threaded into `AgentRelayDispatchDeps`/`RegistryModules`
-  (`apps/server/src/relay.ts`) for the relay arm and tRPC to reach it.
 
 ### 3. Sources (observe, don't rewire)
 Subscribe where the signals already land in the server:
