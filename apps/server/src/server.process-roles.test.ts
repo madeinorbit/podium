@@ -168,7 +168,7 @@ describe('server process roles', () => {
     expect(
       (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
     ).toBeUndefined()
-    expect(server.started()).not.toContain('worker.externalIdentitySweep')
+    expect(server.started()).not.toContain('worker.identityChanges')
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
   })
 
@@ -241,7 +241,7 @@ describe('server process roles', () => {
     expect(
       (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
     ).toBeUndefined()
-    expect(server.started()).not.toContain('worker.externalIdentitySweep')
+    expect(server.started()).not.toContain('worker.identityChanges')
     expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
   })
 

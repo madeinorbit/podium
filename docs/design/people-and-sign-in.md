@@ -1209,18 +1209,25 @@ Because step 3 commits the member row and the cursor together, a member row is n
 
 ### 11.3 When it runs
 
+Nothing polls. Every write to Postgres that a workspace database must follow (a membership change, a new invitation, a new one-time code) sends one Postgres notice on the channel `podium_identity_change` **inside its own transaction**, so Postgres delivers it when, and only when, that transaction commits: no commit goes unannounced and no rollback is announced (POD-7947). The edition turns it on with `changeNotices` (Postgres only) and gives the package one port, `listen(channel, onNotice, onListening)` on a direct connection to Postgres (postgres.js `sql.listen`). The process that holds the workspace's seam listens, and for a notice of its workspace saves a job in the workspace database: `identity.membership-catch-up` due now (one row per workspace, so a burst of changes is one run), or an expiry sweep due at the deadline (the earlier due time wins). The job, lane `identity`, runs `catchUp()` (or the sweep) with the job runner's retries and backoff, on a runner bound to the workspace that sleeps until its next due row.
+
 | Trigger | Delay |
 |---|---|
 | A membership operation made through this workspace's server (the People screen, accepting an invitation): the operation commits on Postgres and then awaits `catchUp()` before it answers | none: applied before the response |
 | At start, before the server serves requests | none |
-| A timer in the server, every 10 seconds, started only when the seam of section 3 is present | at most 10 seconds plus the run |
-| After a failed run | the next timer tick |
+| A change committed by any other process: its notice schedules the catch-up job due now | the notice's latency and one run |
+| The listen (re)succeeds, or a job could not be saved: every job is scheduled due now, since a notice sent while nobody listened is gone | one run |
+| After a failed run | the job's backoff: 1 second, doubling, at most 1 minute |
 
-A change made elsewhere reaches the workspace by the timer: removal from the organisation, account deletion, a change of name or picture, a change made while the workspace's machine was stopped (applied at start).
+A change made elsewhere reaches the workspace by its notice: removal from the organisation, account deletion, a change of name or picture. A change made while the workspace's machine was stopped is applied at start.
 
-**Stated maximum delay: 15 seconds** from the Postgres commit to the member row being changed and the authorization generation stepped, while this workspace can reach Postgres. It is 10 seconds of timer and 5 seconds allowed for the read and the writes. PDM-509 proves it with a fake clock: a change committed just after a tick is applied by the next tick, and Bob's next effect after that is refused.
+**Stated maximum delay: 15 seconds** from the Postgres commit to the member row being changed and the authorization generation stepped, while this workspace can reach Postgres: the notice and one run take well under a second, and the bound keeps room for the first retry of a run that failed. The tests prove the path with a fake listen on both engines and a real listen on Postgres: a change commits, its notice schedules the job, the job applies it, and a rolled-back change sends nothing.
 
-When Postgres cannot be reached, catch-up fails and is retried every 10 seconds, and the delay lasts as long as the outage. During it no request can be resolved either (device sign-ins are in Postgres), so nobody enters; work that members already had running continues with the rights they had. After three failed runs in a row the server reports the state on `/readiness` and in its log. Whether running work should also stop is a product question (section 17, question 4).
+When Postgres cannot be reached, catch-up fails and is retried with the job's backoff, and the delay lasts as long as the outage. During it no request can be resolved either (device sign-ins are in Postgres), so nobody enters; work that members already had running continues with the rights they had. After three failed runs in a row the server reports the state on `/readiness` and in its log. Whether running work should also stop is a product question (section 17, question 4).
+
+Cost while idle: no statement on either database. The listen is one idle connection to Postgres per process that holds a seam.
+
+Where it runs: the target is the background worker, given the seam (`startBackgroundWorker({ identity })`, the server started with `backgroundWorker: { command, identity: 'in-worker' }`). A hosted root that hands the seam to its server only runs it in that serving process, a named temporary exception (`modules/jobs/inline-lane-allowlist.ts`). One-time codes belong to no workspace: only the process whose `changeNotices.installScope` is set sweeps them, and a deployment sets it on at most one.
 
 ### 11.4 What each layer guarantees
 
