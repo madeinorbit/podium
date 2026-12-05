@@ -13,10 +13,20 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asWorkspaceId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { blobKey } from './key'
+import { type BlobKey, blobKey } from './key'
 import { LocalBlobStorage } from './local'
 import { bodyText, bytes, listKeys } from './testing/contract'
-import { BlobConditionFailed, type BlobStore, type PortableStateWriteFence } from './types'
+import {
+  BlobConditionFailed,
+  type BlobListEntry,
+  type BlobStore,
+  type PortableStateWriteFence,
+} from './types'
+
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return { ...actual, readdir: vi.fn(actual.readdir) }
+})
 
 /** The workspace these tests store files for: a self-hosted install's. */
 const WORKSPACE = asWorkspaceId('local')
@@ -94,6 +104,44 @@ describe('local workspace mapping', () => {
     expect(await store.head(blobKey('dir'))).toBeUndefined()
     expect(await store.get(blobKey('dir/child/below'))).toBeUndefined()
   })
+})
+
+async function page(store: BlobStore, prefix: BlobKey, limit: number, after?: BlobKey) {
+  const entries: BlobListEntry[] = []
+  for await (const entry of store.list(prefix, { limit, ...(after ? { after } : {}) }))
+    entries.push(entry)
+  return entries
+}
+
+describe('local listing pages', () => {
+  for (const size of [40, 400]) {
+    it(`reads each directory once across pages that delete ${size} siblings`, async () => {
+      const store = localStore()
+      const keys = [
+        'artifacts/a/first',
+        ...Array.from({ length: size }, (_, n) => `artifacts/big/${String(n).padStart(4, '0')}`),
+        'artifacts/z/last',
+      ].map(blobKey)
+      for (const key of keys) await store.put(key, bytes('x'), { durable: false })
+      const reads = vi.mocked(readdir).mockClear()
+      const listed: BlobKey[] = []
+      let after: BlobKey | undefined
+      for (;;) {
+        const entries = await page(store, blobKey('artifacts'), 7, after)
+        if (entries.length === 0) break
+        listed.push(...entries.map((entry) => entry.key))
+        after = entries.at(-1)!.key
+        // Includes the cursor object and, eventually, its now-empty directory.
+        for (const entry of entries) await store.delete(entry.key, { durable: false })
+      }
+      expect(listed).toEqual(keys)
+      expect(reads.mock.calls.map(([dir]) => dir)).toEqual(
+        ['artifacts', 'artifacts/a', 'artifacts/big', 'artifacts/z'].map((dir) =>
+          join(stateDir, dir),
+        ),
+      )
+    })
+  }
 })
 
 describe('local puts', () => {
