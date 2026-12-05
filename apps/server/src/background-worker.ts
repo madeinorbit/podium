@@ -166,11 +166,9 @@ export async function startBackgroundWorker(
       const { openServerIdentity } = await import('./identity/server-identity')
       const { startIdentityFollowing } = await import('./identity/identity-changes')
       const store = await stores.store(options.bootWorkspace)
-      // Opening catches the member rows up before the lane takes over (section 11).
-      const opened = await openServerIdentity(store, {
-        workspaceId: options.bootWorkspace,
-        seam: options.identity,
-      })
+      // Opening catches the member rows up before the lane takes over (section 11). The seam
+      // names its own workspace, as it does for the server it was handed to.
+      const opened = await openServerIdentity(store, { seam: options.identity })
       identity = await startIdentityFollowing({
         database,
         identity: opened.workspace,

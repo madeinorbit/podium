@@ -31,7 +31,6 @@
  */
 import type { IdentityChange, WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import type { WorkspaceId } from '@podium/model'
 import { INLINE_LANE_ALLOWLIST } from '../modules/jobs/inline-lane-allowlist'
 import { type JobKinds, jobKinds } from '../modules/jobs/kinds'
 import { JobRunner, type JobRunnerDiagnostics, type JobRunResult } from '../modules/jobs/runner'
@@ -139,7 +138,7 @@ export interface IdentityFollowingOptions {
   readonly database: StoreDatabase
   /** This workspace's identity, from the seam. */
   readonly identity: WorkspaceIdentity
-  /** The store the seam's member rows were bound on. */
+  /** The store the seam's member rows were bound on: its workspace's job rows are the lane's. */
   readonly store: SessionStore
   /**
    * `worker`: a background worker process (the target). `inline`: the serving process that
@@ -174,12 +173,9 @@ export async function startIdentityFollowing(
       removedBy: exception.removedBy,
     })
   }
-  const workspaceId = identity.workspaceId as WorkspaceId
-  if (store.workspaceId !== workspaceId) {
-    throw new Error(
-      `the identity of ${workspaceId} cannot follow on the store of ${store.workspaceId}`,
-    )
-  }
+  // The jobs are the store's workspace's. The seam's own id is the one its notices name, which
+  // may differ: a per-tenant machine serves `local` with the cloud's workspace id.
+  const workspaceId = store.workspaceId
   let failures = 0
   // A schedule failed: until a recovery succeeds, a notice may have been lost.
   let owed = false

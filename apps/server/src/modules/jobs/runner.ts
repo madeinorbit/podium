@@ -287,15 +287,11 @@ export class JobRunner {
     }
     if (options.lane === 'identity') {
       // Its runs reach one workspace's identity seam (POD-7947).
+      // The seam's own workspace id may differ from the store's (a per-tenant machine serves
+      // `local` with the cloud's id); the runner is bound to the store's.
       if (!options.identity || !options.workspace) {
         throw new Error(
           'an identity job runner serves one workspace: pass `identity` and `workspace`',
-        )
-      }
-      if (options.identity.workspaceId !== options.workspace) {
-        throw new Error(
-          `a job runner's identity serves workspace '${options.identity.workspaceId}', ` +
-            `not its own '${options.workspace}'`,
         )
       }
     } else if (options.identity) {
