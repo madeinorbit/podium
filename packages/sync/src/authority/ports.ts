@@ -142,6 +142,8 @@ export interface AppendedRecordRow {
   readonly entityId: string
   readonly op: 'upsert' | 'remove'
   readonly seq: number
+  /** The current record already built by the commit; absent for a removal. Never persisted in the job. */
+  readonly value?: unknown
   /** The capture detail of the record, when its kind asked for it and the drain could tell. */
   readonly detail?: readonly CaptureDetailEntry[]
 }

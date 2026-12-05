@@ -11,8 +11,8 @@
  * failing at runtime in the session inbox.
  */
 
-import type { SyncServerTables } from '@podium/sync'
 import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
+import type { SyncServerTables } from '@podium/sync'
 import { sql } from 'drizzle-orm'
 import { storeTables } from '../store/executor/sync-drizzle'
 import { jobDeadlineNeeded } from '../store/job-deadline'

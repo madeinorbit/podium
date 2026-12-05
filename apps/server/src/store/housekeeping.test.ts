@@ -178,7 +178,10 @@ it('appends covered events without policy reads or housekeeping statements, incl
   }
 })
 
-it.each(['park', 'done'] as const)('re-arms events after another worker finishes with %s', async (finish) => {
+it.each([
+  'park',
+  'done',
+] as const)('re-arms events after another worker finishes with %s', async (finish) => {
   store = await openTestStore(':memory:')
   const s = store
   const kind = housekeepingJob('steward-poll').kind
@@ -186,11 +189,18 @@ it.each(['park', 'done'] as const)('re-arms events after another worker finishes
     s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.deadline', subject: '' })
   await append()
   const hold = await s.database.jobs.claim({
-    workspace: s.workspaceId, kind, key: '', lane: 'machine-link', holder: 'other-worker', holdMs: 60_000,
+    workspace: s.workspaceId,
+    kind,
+    key: '',
+    lane: 'machine-link',
+    holder: 'other-worker',
+    holdMs: 60_000,
   })
   expect(hold).toBeDefined()
-  await s.database.jobs.finish({ ...hold!, holder: 'other-worker' },
-    finish === 'park' ? { kind: 'park', lastError: 'parked by other worker' } : { kind: 'done' })
+  await s.database.jobs.finish(
+    { ...hold!, holder: 'other-worker' },
+    finish === 'park' ? { kind: 'park', lastError: 'parked by other worker' } : { kind: 'done' },
+  )
   const inactive = await s.database.jobs.get(s.workspaceId, kind, '')
   if (finish === 'park') expect(inactive?.parkedAt).not.toBeNull()
   else expect(inactive).toBeUndefined()
@@ -206,9 +216,10 @@ it('only schedules a message when it introduces an uncovered earlier deadline', 
   const s = store
   const kind = housekeepingJob('message-expiry').kind
   const at = Date.now() - 10_000
-  const add = (id: string, deadline: number) => seedRows(s, async () => {
-    await seedMessage(s.messages, expiryMessage(id, new Date(deadline).toISOString()))
-  })
+  const add = (id: string, deadline: number) =>
+    seedRows(s, async () => {
+      await seedMessage(s.messages, expiryMessage(id, new Date(deadline).toISOString()))
+    })
   await add('first', at)
   const schedule = vi.spyOn(s.database.jobs, 'schedule')
   try {
@@ -218,10 +229,12 @@ it('only schedules a message when it introduces an uncovered earlier deadline', 
     await add('earlier', at - 1_000)
     expect(schedule).toHaveBeenCalledTimes(1)
     expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(at - 1_000)
-    await expect(s.transact(async () => {
-      await add('rolled-back', at - 3_000)
-      throw new Error('rollback earlier deadline')
-    })).rejects.toThrow('rollback earlier deadline')
+    await expect(
+      s.transact(async () => {
+        await add('rolled-back', at - 3_000)
+        throw new Error('rollback earlier deadline')
+      }),
+    ).rejects.toThrow('rollback earlier deadline')
     await add('earlier-after-rollback', at - 2_000)
     expect(schedule).toHaveBeenCalledTimes(3)
     expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(at - 2_000)
@@ -230,17 +243,27 @@ it('only schedules a message when it introduces an uncovered earlier deadline', 
   }
 })
 
-it.each(['park', 'done'] as const)('cleans a write after another worker finishes expiry with %s', async (finish) => {
+it.each([
+  'park',
+  'done',
+] as const)('cleans a write after another worker finishes expiry with %s', async (finish) => {
   store = await openTestStore(':memory:')
   const s = store
   const kind = housekeepingJob('message-expiry').kind
   await seedHousekeepingMessage(s, 'first')
   const hold = await s.database.jobs.claim({
-    workspace: s.workspaceId, kind, key: '', lane: 'worker', holder: 'other-worker', holdMs: 60_000,
+    workspace: s.workspaceId,
+    kind,
+    key: '',
+    lane: 'worker',
+    holder: 'other-worker',
+    holdMs: 60_000,
   })
   expect(hold).toBeDefined()
-  await s.database.jobs.finish({ ...hold!, holder: 'other-worker' },
-    finish === 'park' ? { kind: 'park', lastError: 'parked by other worker' } : { kind: 'done' })
+  await s.database.jobs.finish(
+    { ...hold!, holder: 'other-worker' },
+    finish === 'park' ? { kind: 'park', lastError: 'parked by other worker' } : { kind: 'done' },
+  )
   await seedHousekeepingMessage(s, 'after-finish')
   const active = await s.database.jobs.get(s.workspaceId, kind, '')
   expect(active?.dueAt).toBe(Date.parse(expiryMessage('after-finish').expiresAt!))

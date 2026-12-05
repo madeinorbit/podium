@@ -1356,8 +1356,7 @@ export class SyncRepository {
         delivery: row.delivery ?? 'when-ready',
         attachmentsJson: row.attachmentsJson ?? null,
       })
-      if (inserted?.deadlineNeeded)
-        await this.queueDeadlineScheduled?.(row.sessionId, row.queuedAt)
+      if (inserted?.deadlineNeeded) await this.queueDeadlineScheduled?.(row.sessionId, row.queuedAt)
       return inserted !== undefined
     })
   }

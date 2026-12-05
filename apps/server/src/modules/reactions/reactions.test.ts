@@ -10,6 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  asIssueId,
   asMachineId,
   asMutationId,
   asSessionId,
@@ -49,6 +50,7 @@ import { MachineReportService } from '../machine-reports/service'
 import { createReactionRegistry, type ReactionRegistry, type ReactionRunContext } from './define'
 import { REACTION_DEPTH_LIMIT, REACTION_LOOP_DELAY_MS } from './depth'
 import { scheduleReactions } from './schedule'
+import { serverReactions } from './server-reactions'
 
 const MACHINE = asMachineId('machine-reactions')
 const LINKED = 'reaction.test.linked'
@@ -120,6 +122,76 @@ const scheduled = () => scheduledReactions(store, { kinds })
 const done = async () => 'done' as const
 
 describe('the write path', () => {
+  it('filters a reaction with the current built record without another database read', async () => {
+    registry.define({
+      id: 'test.eligible',
+      description: 'Only stopped sessions owe this reaction.',
+      on: { kind: 'session' },
+      when: (change) => (change.value as { status?: string } | undefined)?.status === 'exited',
+      run: done,
+    })
+    await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow('eligible'), status: 'live' })
+    expect(await scheduled()).toEqual([])
+    await writeSession('eligible')
+    expect(await scheduled()).toMatchObject([{ kind: 'reaction.test.eligible', key: 'eligible' }])
+    // Eligibility input is transient, not a second copy in the job's payload.
+    expect((await scheduled())[0]?.payload).not.toHaveProperty('value')
+  })
+
+  it('creates no housekeeping reactions for open work, and keeps close, stop and first-read deadlines', async () => {
+    await store.close()
+    store = await openStore(serverReactions)
+    const composition = composedLedgerOf(store)
+    if (!composition) throw new Error('test store needs its ledger')
+    const commit = async (write: () => Promise<void>) =>
+      await composition.writes.system('boot.reconcile').commit({ write })
+    const owner = asUserId(firstAdminMemberId())
+    const issueId = asIssueId('eligible-issue')
+    const sessionId = asSessionId('eligible-session')
+    const issue = {
+      ...issueRowFixture({
+        id: issueId,
+        repoPath: '/reactions',
+        ownerUserId: owner,
+        createdByActor: owner,
+        createdByOnBehalfOf: owner,
+      }),
+      repoId: undefined,
+      machineId: MACHINE,
+      stage: 'in_progress' as const,
+      parentId: null,
+      worktreePath: null,
+      branch: null,
+    }
+    const housekeeping = async () =>
+      (await scheduledReactions(store))
+        .map((row) => row.kind)
+        .filter((kind) => kind.startsWith('reaction.housekeeping.'))
+    await commit(async () => {
+      await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(sessionId), status: 'live' })
+      await store.issues.upsertIssue(fixtureWriteScope(), issue)
+      await store.issues.setIssueUserState(fixtureWriteScope(), owner, issueId, {
+        joinedAt: new Date().toISOString(), joinedVia: 'start',
+      })
+    })
+    expect(await housekeeping()).toEqual([])
+    const stoppedAt = new Date().toISOString()
+    await commit(async () => {
+      await store.sessions.upsertSession(fixtureWriteScope(), { ...sessionRow(sessionId), stoppedAt })
+      await store.issues.upsertIssue(fixtureWriteScope(), { ...issue, stage: 'done', closedAt: stoppedAt })
+    })
+    expect(await housekeeping()).toEqual(expect.arrayContaining([
+      'reaction.housekeeping.session-deadline', 'reaction.housekeeping.issueProjection-deadline',
+    ]))
+    await commit(async () => {
+      await store.sessions.markSessionRead(fixtureWriteScope(), owner, sessionId, stoppedAt)
+      await store.issues.setIssueUserState(fixtureWriteScope(), owner, issueId, { readAt: stoppedAt })
+    })
+    expect(await housekeeping()).toEqual(expect.arrayContaining([
+      'reaction.housekeeping.sessionUserState-deadline', 'reaction.housekeeping.issueUserState-deadline',
+    ]))
+  })
+
   it("saves a watched record's job row in the write's transaction, naming the change", async () => {
     registry.define({
       id: 'test.saved',

@@ -251,6 +251,10 @@ defineReaction({
   extra statement, and a source no reaction names columns on captures exactly as before. A column
   the record does not read is refused at definition, since a change of it is never captured. No
   old values, and no fields inside a JSON column: that column is one column.
+- `when` optionally checks whether the current record can owe work, using the value the
+  commit already built. It is a pure predicate: no reads or effects. Housekeeping uses it to
+  skip open issues, live sessions and unread personal state at creation; the job still reads
+  current policy and rechecks eligibility when it runs. The value is not saved in the job.
 - A reaction is the job kind `reaction.<id>`, with its retry, parking, lanes and diagnostics.
   Its payload is `{ recordKind, recordId, seq, op, depth }`: the newest change that scheduled it.
 - **No caller names a reaction.** The Authority's commit hands every appended row to the

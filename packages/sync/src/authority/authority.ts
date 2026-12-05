@@ -899,6 +899,7 @@ export class Authority implements AuthorityPort {
           entityId: row.spec.entityId,
           op: row.spec.op,
           seq: seqs[i] as number,
+          ...(row.spec.op === 'upsert' ? { value: row.spec.value } : {}),
           ...(entries === undefined ? {} : { detail: entries }),
         }
       }),

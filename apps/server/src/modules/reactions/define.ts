@@ -85,6 +85,8 @@ export interface ReactionChange {
   readonly recordId: string
   readonly op: 'upsert' | 'remove'
   readonly seq: number
+  /** The current record already built by the commit, never a separate lookup. */
+  readonly value?: unknown
   /** Which sources changed, by which operation, when the kind asked for the capture detail. */
   readonly detail?: readonly CaptureDetailEntry[]
 }
@@ -122,6 +124,8 @@ export interface ReactionDefinition {
   /** One sentence: what it does for a user. */
   readonly description: string
   readonly on: ReactionTrigger | readonly ReactionTrigger[]
+  /** Pure eligibility check over the record already built by the commit. No reads or effects. */
+  readonly when?: (change: ReactionChange) => boolean
   /** Default `record`. */
   readonly key?: ReactionKey
   /** How much later than the change the job is due. Default 0. */
@@ -142,6 +146,7 @@ export interface Reaction {
   /** Its job kind: `reaction.<id>`. */
   readonly jobKind: JobKind<ReactionPayload>
   readonly description: string
+  readonly when?: (change: ReactionChange) => boolean
   /**
    * Per watched kind: `undefined` for every change, else the source indexes and what each
    * takes.
@@ -236,6 +241,7 @@ export function createReactionRegistry(
         id,
         jobKind,
         description: definition.description,
+        ...(definition.when === undefined ? {} : { when: definition.when }),
         triggers,
         key,
         delayMs,

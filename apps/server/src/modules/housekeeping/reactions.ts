@@ -7,8 +7,14 @@ import {
   sessions,
   sessionUserState,
 } from '../../migrations/schema'
-import { defineReaction, type ReactionDefinition } from '../reactions/define'
+import { defineReaction, type ReactionChange, type ReactionDefinition } from '../reactions/define'
 import { type HousekeepingName, scheduleHousekeeping } from './schedule'
+
+/** No deadline is owed by a removed record. Older producers without a value remain conservative. */
+function eligible(change: ReactionChange, test: (row: Record<string, unknown>) => boolean): boolean {
+  if (change.op === 'remove') return false
+  return change.value === undefined || test(change.value as Record<string, unknown>)
+}
 
 /** Shared execution; the capture descriptors stay literal at each declaration. */
 function deadline(names: readonly HousekeepingName[]): ReactionDefinition['run'] {
@@ -47,6 +53,9 @@ defineReaction({
 defineReaction({
   id: 'housekeeping.issueProjection-deadline',
   description: 'Re-arm housekeeping when the saved reason changes.',
+  when: (change) => eligible(change, (row) =>
+    row.stage === 'done' || row.closedReason != null,
+  ),
   on: {
     kind: 'issueProjection',
     sources: [
@@ -72,6 +81,7 @@ defineReaction({
 defineReaction({
   id: 'housekeeping.issueUserState-deadline',
   description: 'Re-arm housekeeping when the saved reason changes.',
+  when: (change) => eligible(change, (row) => row.readAt != null),
   on: {
     kind: 'issueUserState',
     sources: [{ table: issueUserState, columns: [issueUserState.readAt] }],
@@ -83,6 +93,9 @@ defineReaction({
 defineReaction({
   id: 'housekeeping.session-deadline',
   description: 'Re-arm housekeeping when the saved reason changes.',
+  when: (change) => eligible(change, (row) =>
+    row.stoppedAt != null || (row.status !== 'live' && row.status !== 'starting'),
+  ),
   on: {
     kind: 'session',
     sources: [
@@ -105,6 +118,7 @@ defineReaction({
 defineReaction({
   id: 'housekeeping.sessionUserState-deadline',
   description: 'Re-arm housekeeping when the saved reason changes.',
+  when: (change) => eligible(change, (row) => row.readAt != null),
   on: {
     kind: 'sessionUserState',
     sources: [{ table: sessionUserState, columns: [sessionUserState.readAt] }],

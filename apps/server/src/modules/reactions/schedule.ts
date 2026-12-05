@@ -37,6 +37,7 @@ export interface ReactionTarget {
 /** Whether `reaction`'s filter takes `change`. */
 export function reactionMatches(reaction: Reaction, change: ReactionChange): boolean {
   if (!reaction.triggers.has(change.recordKind)) return false
+  if (reaction.when !== undefined && !reaction.when(change)) return false
   const filter = reaction.triggers.get(change.recordKind)
   if (filter === undefined) return true
   // A source that cannot tell which of its sources changed: run (at least once).
@@ -91,6 +92,7 @@ export async function scheduleReactions(
       recordId: row.entityId,
       op: row.op,
       seq: row.seq,
+      ...(row.value === undefined ? {} : { value: row.value }),
       ...(row.detail === undefined ? {} : { detail: row.detail }),
     }
     for (const reaction of candidates) {
