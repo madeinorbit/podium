@@ -90,9 +90,10 @@ const LOW_SELECTIVITY: ReadonlySet<string> = new Set([
   // every row: a search constrained by the workspace alone reads the whole table. Without
   // statistics SQLite takes it as selective (and SQLite does not carry the workspace into the
   // branches of an OR unless statistics say it pays), so the audit models it as what it is.
-  // `sync_feed` is keyed by the workspace alone (one row per workspace): there it is the key.
+  // `sync_feed` and `telegram_poll_state` are keyed by workspace alone (one row
+  // per workspace): on those tables it is the full primary key.
   ...[...WORKSPACE_TABLES]
-    .filter((table) => table !== 'sync_feed')
+    .filter((table) => table !== 'sync_feed' && table !== 'telegram_poll_state')
     .map((table) => `${table}.workspace_id`),
 ])
 

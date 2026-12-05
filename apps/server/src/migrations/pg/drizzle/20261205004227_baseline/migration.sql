@@ -1961,6 +1961,7 @@ CREATE TABLE "telegram_replies" (
 	"method" text COLLATE "C" NOT NULL,
 	"body_json" json NOT NULL,
 	"state" text COLLATE "C" DEFAULT 'pending' NOT NULL,
+	"dispatched_at" timestamp(3) with time zone,
 	CONSTRAINT "telegram_replies_pk" PRIMARY KEY("workspace_id","bot_id","update_id","ordinal")
 );
 --> statement-breakpoint
@@ -2409,7 +2410,10 @@ CREATE INDEX "idx_superagent_threads_owner" ON "superagent_threads" ("workspace_
 CREATE INDEX "idx_superagent_threads_running" ON "superagent_threads" ("workspace_id","turn_running");--> statement-breakpoint
 CREATE INDEX "idx_telegram_inbox_chat" ON "telegram_inbox" ("workspace_id","bot_id","chat_id","handled_at","update_id");--> statement-breakpoint
 CREATE INDEX "idx_telegram_inbox_pairing" ON "telegram_inbox" ("workspace_id","bot_id","received_at");--> statement-breakpoint
+CREATE INDEX "idx_telegram_inbox_retention" ON "telegram_inbox" ("workspace_id","handled_at","bot_id","update_id") WHERE "handled_at" IS NOT NULL;--> statement-breakpoint
+CREATE INDEX "idx_telegram_replies_sent" ON "telegram_replies" ("workspace_id","dispatched_at","bot_id","update_id","ordinal") WHERE "state" = 'sent' AND "dispatched_at" IS NOT NULL;--> statement-breakpoint
 CREATE INDEX "idx_telegram_setups_user" ON "telegram_setups" ("workspace_id","user_id");--> statement-breakpoint
+CREATE INDEX "idx_telegram_setups_expiry" ON "telegram_setups" ("workspace_id","expires_at","setup_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_costs_issue" ON "transcript_costs" ("workspace_id","issue_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_costs_session" ON "transcript_costs" ("workspace_id","session_id");--> statement-breakpoint
 CREATE INDEX "idx_transcript_text_segment" ON "transcript_text" ("workspace_id","machine_id","native_id","id");--> statement-breakpoint

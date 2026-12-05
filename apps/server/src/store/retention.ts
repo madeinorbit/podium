@@ -58,6 +58,16 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   machine_commands: pruned(
     'The machine-command removal job (modules/machine-commands/sweep-jobs.ts), due when the earliest ended command is 7 days old (MACHINE_COMMAND_RETENTION_MS), in batches; at most 500 wait per machine.',
   ),
+  telegram_inbox: pruned(
+    'The deadline-driven telegram.prune job: handled updates at seven days, at most 100 per run. Unhandled updates and inbox rows with pending or ambiguous replies are kept.',
+  ),
+  telegram_replies: pruned(
+    'The deadline-driven telegram.prune job: sent replies whose dispatch is seven days old, at most 100 per run. Pending and sending replies are kept with their inbox row.',
+  ),
+  telegram_setups: pruned(
+    'The deadline-driven telegram.prune job: pairing setups at their stored 24-hour expiry, at most 100 per run.',
+  ),
+  telegram_poll_state: bounded('One current bot and poll cursor per configured workspace.'),
   machine_command_heads: bounded('One row per machine that ever had a command.'),
   jobs: bounded(
     'The background job queue (POD-7291): one row per workspace, kind and key; a finished job leaves, a parked one stays until its reason is scheduled again.',

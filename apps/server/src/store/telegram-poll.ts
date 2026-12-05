@@ -1,16 +1,22 @@
 // workspace-scoped (POD-6959)
 import { createHash } from 'node:crypto'
 import type { TelegramClaimCode, UserId } from '@podium/model'
-import { and, asc, eq, gte, isNull, like, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, isNull, like, lte, sql } from 'drizzle-orm'
 import {
   TELEGRAM_DISPATCH,
   TELEGRAM_POLL,
+  TELEGRAM_PRUNE,
+  TELEGRAM_PRUNE_BATCH_ROWS,
   TELEGRAM_REPLIES,
+  TELEGRAM_RETENTION_MS,
   telegramChatJobKey,
 } from '../modules/messaging/telegram-job-refs'
 import { dialectOf } from './executor/dialect-prepared'
 import { afterCommit } from './executor/executor'
 import {
+  inListOf,
+  inListSize,
+  inListValues,
   inWorkspace,
   param,
   prepared,
@@ -19,6 +25,7 @@ import {
   WORKSPACE,
   type WorkspaceQueries,
 } from './executor/sync-drizzle'
+import { bareColumns, throughIndex } from './index-hints'
 import type { JobsRepository } from './jobs'
 
 export const telegramBotId = (token: string) =>
@@ -143,6 +150,7 @@ const insertReplies = preparedFamily((db, t, size: number) =>
         method: sql.placeholder(`method${i}`),
         bodyJson: sql.placeholder(`body${i}`),
         state: 'pending',
+        dispatchedAt: sql.placeholder('now'),
       })),
     )
     .onConflictDoNothing({
@@ -198,7 +206,7 @@ const replyState = prepared((db, t) =>
         eq(t.telegramReplies.state, param(t.telegramReplies.state, 'previous')),
       ),
     )
-    .returning({ ordinal: t.telegramReplies.ordinal })
+    .returning({ ordinal: t.telegramReplies.ordinal, dispatchedAt: t.telegramReplies.dispatchedAt })
     .prepare(),
 )
 const mintSetup = prepared((db, t) =>
@@ -276,6 +284,168 @@ const setupUpdates = prepared((db, t) =>
     )
     .orderBy(asc(t.telegramInbox.receivedAt))
     .limit(100)
+    .prepare(),
+)
+
+const pruneSentReplies = prepared((db, t) => {
+  const columns = bareColumns(t.telegramReplies)
+  return db
+    .select({
+      botId: columns.botId.as('bot_id'),
+      updateId: columns.updateId.as('update_id'),
+      ordinal: columns.ordinal.as('ordinal'),
+    })
+    .from(throughIndex(db, t.telegramReplies, 'idx_telegram_replies_sent'))
+    .where(
+      inWorkspace(
+        t.telegramReplies,
+        sql`${t.telegramReplies.state} = 'sent'`,
+        lte(t.telegramReplies.dispatchedAt, param(t.telegramReplies.dispatchedAt, 'cutoff')),
+      ),
+    )
+    .orderBy(
+      sql`${t.telegramReplies.dispatchedAt} ASC NULLS LAST`,
+      asc(t.telegramReplies.botId),
+      asc(t.telegramReplies.updateId),
+      asc(t.telegramReplies.ordinal),
+    )
+    .limit(sql.placeholder('batchSize'))
+    .prepare()
+})
+const pruneHandledInbox = prepared((db, t) => {
+  const columns = bareColumns(t.telegramInbox)
+  return db
+    .select({ botId: columns.botId.as('bot_id'), updateId: columns.updateId.as('update_id') })
+    .from(throughIndex(db, t.telegramInbox, 'idx_telegram_inbox_retention'))
+    .where(
+      inWorkspace(
+        t.telegramInbox,
+        lte(t.telegramInbox.handledAt, param(t.telegramInbox.handledAt, 'cutoff')),
+        isNull(
+          db
+            .select({ one: sql`1` })
+            .from(t.telegramReplies)
+            .where(
+              and(
+                sameWorkspace(t.telegramInbox, t.telegramReplies),
+                eq(t.telegramInbox.botId, t.telegramReplies.botId),
+                eq(t.telegramInbox.updateId, t.telegramReplies.updateId),
+              ),
+            )
+            .limit(1),
+        ),
+      ),
+    )
+    .orderBy(
+      sql`${t.telegramInbox.handledAt} ASC NULLS LAST`,
+      asc(t.telegramInbox.botId),
+      asc(t.telegramInbox.updateId),
+    )
+    .limit(sql.placeholder('batchSize'))
+    .prepare()
+})
+const pruneExpiredSetups = prepared((db, t) => {
+  return db
+    .select({ setupId: t.telegramSetups.setupId })
+    .from(t.telegramSetups)
+    .where(
+      inWorkspace(
+        t.telegramSetups,
+        lte(t.telegramSetups.expiresAt, param(t.telegramSetups.expiresAt, 'now')),
+      ),
+    )
+    .orderBy(asc(t.telegramSetups.expiresAt), asc(t.telegramSetups.setupId))
+    .limit(sql.placeholder('batchSize'))
+    .prepare()
+})
+// Select bounded keys, then delete those exact keys under the same workspace
+// write lock. A generic DELETE ... IN (SELECT ... LIMIT $n) can scan the whole
+// target on Postgres; a padded point-key list has a known, small cardinality.
+const deleteReplies = preparedFamily((db, t, size: number) =>
+  db
+    .delete(t.telegramReplies)
+    .where(
+      inWorkspace(
+        t.telegramReplies,
+        sql`(${t.telegramReplies.botId}, ${t.telegramReplies.updateId}, ${t.telegramReplies.ordinal}) IN (${sql.join(
+          Array.from(
+            { length: size },
+            (_, i) =>
+              sql`(${param(t.telegramReplies.botId, `bot${i}`)}, ${param(t.telegramReplies.updateId, `id${i}`)}, ${param(t.telegramReplies.ordinal, `ordinal${i}`)})`,
+          ),
+          sql`, `,
+        )})`,
+      ),
+    )
+    .prepare(),
+)
+const deleteInbox = preparedFamily((db, t, size: number) =>
+  db
+    .delete(t.telegramInbox)
+    .where(
+      inWorkspace(
+        t.telegramInbox,
+        sql`(${t.telegramInbox.botId}, ${t.telegramInbox.updateId}) IN (${sql.join(
+          Array.from(
+            { length: size },
+            (_, i) =>
+              sql`(${param(t.telegramInbox.botId, `bot${i}`)}, ${param(t.telegramInbox.updateId, `id${i}`)})`,
+          ),
+          sql`, `,
+        )})`,
+      ),
+    )
+    .prepare(),
+)
+const deleteSetups = preparedFamily((db, t, size: number) =>
+  db
+    .delete(t.telegramSetups)
+    .where(inWorkspace(t.telegramSetups, inListOf(t.telegramSetups.setupId, size)))
+    .prepare(),
+)
+const nextHandledRetention = prepared((db, t) => {
+  const columns = bareColumns(t.telegramInbox)
+  return db
+    .select({ at: columns.handledAt })
+    .from(throughIndex(db, t.telegramInbox, 'idx_telegram_inbox_retention'))
+    .where(
+      inWorkspace(
+        t.telegramInbox,
+        gt(t.telegramInbox.handledAt, param(t.telegramInbox.handledAt, 'cutoff')),
+      ),
+    )
+    .orderBy(sql`${t.telegramInbox.handledAt} ASC NULLS LAST`)
+    .limit(1)
+    .prepare()
+})
+const nextSentRetention = prepared((db, t) => {
+  const columns = bareColumns(t.telegramReplies)
+  return db
+    .select({ at: columns.dispatchedAt })
+    .from(throughIndex(db, t.telegramReplies, 'idx_telegram_replies_sent'))
+    .where(
+      inWorkspace(
+        t.telegramReplies,
+        sql`${t.telegramReplies.state} = 'sent'`,
+        gt(t.telegramReplies.dispatchedAt, param(t.telegramReplies.dispatchedAt, 'cutoff')),
+      ),
+    )
+    .orderBy(sql`${t.telegramReplies.dispatchedAt} ASC NULLS LAST`)
+    .limit(1)
+    .prepare()
+})
+const nextSetupExpiry = prepared((db, t) =>
+  db
+    .select({ at: t.telegramSetups.expiresAt })
+    .from(t.telegramSetups)
+    .where(
+      inWorkspace(
+        t.telegramSetups,
+        gt(t.telegramSetups.expiresAt, param(t.telegramSetups.expiresAt, 'now')),
+      ),
+    )
+    .orderBy(asc(t.telegramSetups.expiresAt))
+    .limit(1)
     .prepare(),
 )
 
@@ -377,23 +547,26 @@ export class TelegramPollRepository {
     replies: readonly TelegramReply[],
     now: string,
   ): Promise<void> {
-    const saved = await finishInbound(this.db).all({ ...row, now })
-    if (!saved.length) return
-    if (replies.length) {
-      const values: Record<string, unknown> = { botId: row.botId, updateId: row.updateId }
-      replies.forEach((reply, i) => {
-        Object.assign(values, {
-          [`method${i}`]: reply.method,
-          [`body${i}`]: JSON.stringify(reply.body),
+    await this.queries.createOrJoinTransaction(async () => {
+      const saved = await finishInbound(this.db).all({ ...row, now })
+      if (!saved.length) return
+      if (replies.length) {
+        const values: Record<string, unknown> = { botId: row.botId, updateId: row.updateId, now }
+        replies.forEach((reply, i) => {
+          Object.assign(values, {
+            [`method${i}`]: reply.method,
+            [`body${i}`]: JSON.stringify(reply.body),
+          })
         })
-      })
-      await insertReplies(this.db, replies.length).run(values)
-      await this.schedule(
-        TELEGRAM_REPLIES.kind,
-        TELEGRAM_REPLIES.lane,
-        telegramChatJobKey(row.botId, row.chatId),
-      )
-    }
+        await insertReplies(this.db, replies.length).run(values)
+        await this.schedule(
+          TELEGRAM_REPLIES.kind,
+          TELEGRAM_REPLIES.lane,
+          telegramChatJobKey(row.botId, row.chatId),
+        )
+      }
+      await this.schedulePrune(Date.parse(now) + TELEGRAM_RETENTION_MS)
+    })
   }
   async replies(botId: string, chatId: string, limit: number): Promise<TelegramReplyRow[]> {
     return (await pendingReplies(this.db).all({ botId, chatId, limit })).map((row) => ({
@@ -405,20 +578,25 @@ export class TelegramPollRepository {
     }))
   }
   async replyState(row: TelegramReplyRow, previous: string, next: string): Promise<boolean> {
-    return (
-      (
-        await replyState(this.db).all({
-          botId: row.botId,
-          updateId: row.updateId,
-          ordinal: row.ordinal,
-          previous,
-          state: next,
-        })
-      ).length > 0
-    )
+    return await this.queries.createOrJoinTransaction(async () => {
+      const saved = await replyState(this.db).all({
+        botId: row.botId,
+        updateId: row.updateId,
+        ordinal: row.ordinal,
+        previous,
+        state: next,
+      })
+      const sentAt = saved[0]?.dispatchedAt
+      if (sentAt && next === 'sent')
+        await this.schedulePrune(Date.parse(sentAt) + TELEGRAM_RETENTION_MS)
+      return saved.length > 0
+    })
   }
   async mint(setupId: string, botId: string, mint: TelegramClaimCode): Promise<void> {
-    await mintSetup(this.db).run({ setupId, botId, ...mint })
+    await this.queries.createOrJoinTransaction(async () => {
+      await mintSetup(this.db).run({ setupId, botId, ...mint })
+      await this.schedulePrune(Date.parse(mint.expiresAt))
+    })
   }
   async setup(setupId: string) {
     return await setupById(this.db).get({ setupId })
@@ -434,5 +612,97 @@ export class TelegramPollRepository {
     return (
       await setupUpdates(this.db).all({ botId, createdAt: mint.createdAt, code: `%${escaped}%` })
     ).map((row) => JSON.parse(row.updateJson))
+  }
+
+  /** Private rows only. The caller commits this bounded batch with its job's finish. */
+  async pruneBatch(cutoff: string, now: string, batchSize: number) {
+    if (!Number.isInteger(batchSize) || batchSize <= 0 || batchSize > TELEGRAM_PRUNE_BATCH_ROWS)
+      throw new RangeError(`batchSize must be an integer from 1 to ${TELEGRAM_PRUNE_BATCH_ROWS}`)
+    return await this.queries.createOrJoinTransaction(async () => {
+      const sent = await pruneSentReplies(this.db).all({ cutoff, batchSize })
+      let replies = 0
+      if (sent.length) {
+        const size = inListSize(sent.length)
+        const values = inListValues(
+          sent.map((r) => r.botId),
+          size,
+          'bot',
+        )
+        inListValues(
+          sent.map((r) => r.updateId),
+          size,
+          'id',
+          values,
+        )
+        inListValues(
+          sent.map((r) => r.ordinal),
+          size,
+          'ordinal',
+          values,
+        )
+        replies = Number((await deleteReplies(this.db, size).run(values)).changes)
+      }
+      // Dispatch reads only unhandled rows. Reply delivery needs the inbox join, so
+      // pending/sending replies (including ambiguous sends) keep their parent alive.
+      const handled = await pruneHandledInbox(this.db).all({ cutoff, batchSize })
+      let inbox = 0
+      if (handled.length) {
+        const size = inListSize(handled.length)
+        const values = inListValues(
+          handled.map((r) => r.botId),
+          size,
+          'bot',
+        )
+        inListValues(
+          handled.map((r) => r.updateId),
+          size,
+          'id',
+          values,
+        )
+        inbox = Number((await deleteInbox(this.db, size).run(values)).changes)
+      }
+      const expired = await pruneExpiredSetups(this.db).all({ now, batchSize })
+      const size = inListSize(expired.length)
+      const setups = size
+        ? Number(
+            (
+              await deleteSetups(this.db, size).run(
+                inListValues(
+                  expired.map((r) => r.setupId),
+                  size,
+                ),
+              )
+            ).changes,
+          )
+        : 0
+      return { replies, inbox, setups }
+    })
+  }
+
+  private async schedulePrune(dueAt: number): Promise<void> {
+    const result = await this.jobs.schedule(
+      {
+        workspace: this.db.context.workspaceId,
+        kind: TELEGRAM_PRUNE.kind,
+        lane: TELEGRAM_PRUNE.lane,
+        key: '',
+        payloadJson: null,
+        dueAt,
+      },
+      { onlyEarlier: true },
+    )
+    if (result.dueAt !== null) afterCommit(this.wake, 'Telegram retention wake-up')
+  }
+
+  /** After a partial batch, old eligible rows are gone; unfinished rows wait for a send to re-arm cleanup. */
+  async nextPruneAt(cutoff: string, now: string): Promise<number | undefined> {
+    const receipt = await nextHandledRetention(this.db).get({ cutoff })
+    const sent = await nextSentRetention(this.db).get({ cutoff })
+    const setup = await nextSetupExpiry(this.db).get({ now })
+    const deadlines: number[] = []
+    if (receipt?.at) deadlines.push(Date.parse(receipt.at) + TELEGRAM_RETENTION_MS)
+    if (sent?.at) deadlines.push(Date.parse(sent.at) + TELEGRAM_RETENTION_MS)
+    if (setup) deadlines.push(Date.parse(setup.at))
+    return deadlines.length ? Math.min(...deadlines) : undefined
   }
 }

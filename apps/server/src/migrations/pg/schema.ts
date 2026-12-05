@@ -4293,6 +4293,9 @@ export const telegramInbox = pgTable(
       table.updateId,
     ),
     index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
+    index('idx_telegram_inbox_retention')
+      .on(table.workspaceId, table.handledAt, table.botId, table.updateId)
+      .where(sql`"handled_at" IS NOT NULL`),
   ],
 )
 
@@ -4326,12 +4329,17 @@ export const telegramReplies = pgTable(
       .notNull()
       .default(sql`'pending'`)
       .$type<SqliteRow<'telegramReplies'>['state']>(),
+    dispatchedAt:
+      isoTimestamp('dispatched_at').$type<SqliteRow<'telegramReplies'>['dispatchedAt']>(),
   },
   (table) => [
     primaryKey({
       name: 'telegram_replies_pk',
       columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
     }),
+    index('idx_telegram_replies_sent')
+      .on(table.workspaceId, table.dispatchedAt, table.botId, table.updateId, table.ordinal)
+      .where(sql`"state" = 'sent' AND "dispatched_at" IS NOT NULL`),
   ],
 )
 
@@ -4355,6 +4363,7 @@ export const telegramSetups = pgTable(
   (table) => [
     primaryKey({ name: 'telegram_setups_pk', columns: [table.workspaceId, table.setupId] }),
     index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
+    index('idx_telegram_setups_expiry').on(table.workspaceId, table.expiresAt, table.setupId),
   ],
 )
 

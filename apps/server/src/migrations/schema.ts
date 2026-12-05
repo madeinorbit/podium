@@ -3721,6 +3721,9 @@ export const telegramInbox = sqliteTable(
       table.updateId,
     ),
     index('idx_telegram_inbox_pairing').on(table.workspaceId, table.botId, table.receivedAt),
+    index('idx_telegram_inbox_retention')
+      .on(table.workspaceId, table.handledAt, table.botId, table.updateId)
+      .where(sql`${table.handledAt} IS NOT NULL`),
   ],
 )
 
@@ -3739,6 +3742,7 @@ export const telegramSetups = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.setupId], name: 'telegram_setups_pk' }),
     index('idx_telegram_setups_user').on(table.workspaceId, table.userId),
+    index('idx_telegram_setups_expiry').on(table.workspaceId, table.expiresAt, table.setupId),
   ],
 )
 
@@ -3753,12 +3757,16 @@ export const telegramReplies = sqliteTable(
     method: text().notNull(),
     bodyJson: text('body_json').notNull(),
     state: text().notNull().default('pending'),
+    dispatchedAt: text('dispatched_at'),
   },
   (table) => [
     primaryKey({
       columns: [table.workspaceId, table.botId, table.updateId, table.ordinal],
       name: 'telegram_replies_pk',
     }),
+    index('idx_telegram_replies_sent')
+      .on(table.workspaceId, table.dispatchedAt, table.botId, table.updateId, table.ordinal)
+      .where(sql`${table.state} = 'sent' AND ${table.dispatchedAt} IS NOT NULL`),
   ],
 )
 
