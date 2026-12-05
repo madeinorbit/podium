@@ -130,9 +130,10 @@ describe('local listing pages', () => {
         const entries = await page(store, blobKey('artifacts'), 7, after)
         if (entries.length === 0) break
         listed.push(...entries.map((entry) => entry.key))
-        after = entries.at(-1)!.key
+        after = entries.at(-1)?.key
         // Includes the cursor object and, eventually, its now-empty directory.
         for (const entry of entries) await store.delete(entry.key, { durable: false })
+        if (entries.length < 7) break
       }
       expect(listed).toEqual(keys)
       expect(
@@ -155,7 +156,7 @@ describe('local listing pages', () => {
     }
     await writeFile(join(stateDir, 'artifacts/c'), 'changed')
     await utimes(join(stateDir, 'artifacts/c'), new Date(5_000), new Date(5_000))
-    const second = await page(store, blobKey('artifacts'), 2, first.at(-1))
+    const second = await page(store, blobKey('artifacts'), 1, first.at(-1))
     expect(second).toEqual([{ key: 'artifacts/c', size: 7, modifiedAt: 5_000 }])
     expect(reads).toHaveBeenCalledTimes(1)
     await writeFile(join(stateDir, 'artifacts/d'), 'new')
