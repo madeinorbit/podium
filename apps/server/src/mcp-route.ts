@@ -1,5 +1,5 @@
 import { createLogger } from '@podium/logger'
-import type { SessionId, ThreadId } from '@podium/model'
+import type { SessionId } from '@podium/model'
 import type { Context, Hono } from 'hono'
 import { CLIENT_ERROR_DIAGNOSTICS, failureForClient } from './client-error-diagnostics'
 
@@ -8,40 +8,15 @@ const log = createLogger('server:mcp')
 /** The header a session's tool mount sends its session tool token on (POD-7776). */
 export const MCP_SESSION_HEADER = 'x-podium-mcp-session'
 
-/**
- * The superagent's per-turn thread token header (issue #67).
- * LEGACY: part 3 of POD-7770's cut removes it, when the superagent's session is mounted with
- * the session tool token like any other session.
- */
-export const MCP_THREAD_HEADER = 'x-podium-mcp-thread'
+/** Every tool call names its authenticated session. */
+export type McpCaller = { readonly sessionId: SessionId }
 
-/**
- * WHO CALLS (POD-7776): every call the route lets through names its caller. A session's agent
- * is named by its session tool token; the superagent's per-turn mount still names its thread
- * (LEGACY: part 3 of POD-7770's cut removes the thread arm). There is no anonymous caller.
- */
-export type McpCaller =
-  | { readonly sessionId: SessionId; readonly threadId?: undefined }
-  | { readonly threadId: ThreadId; readonly sessionId?: undefined }
-
-/**
- * A provider of MCP tools shaped per superagent thread — implemented by SuperagentService and
- * the issue tools it bridges (issue #67). The route itself takes a {@link McpRouteProvider};
- * part 3 of POD-7770's cut maps a calling session to a thread inside the superagent module.
- */
+/** Tools generated from a shared command registry. */
 export interface McpToolProvider {
-  /** `threadId` (when the transport resolved one) lets the provider shape specs
-   *  per thread — e.g. advertise the `confirmed` gate param on start-capable
-   *  tools for concierge callers, so harness clients that validate args against
-   *  the advertised schema can actually pass the flag. */
-  mcpToolSpecs(
-    threadId?: ThreadId,
-  ):
+  mcpToolSpecs():
     | Promise<Array<{ name: string; description: string; inputSchema: unknown }>>
     | Array<{ name: string; description: string; inputSchema: unknown }>
-  /** `threadId` (when the transport resolved one) scopes the call to the
-   *  superagent thread it runs for — gate + session provenance (issue #67). */
-  callMcpTool(name: string, args: Record<string, unknown>, threadId?: ThreadId): Promise<string>
+  callMcpTool(name: string, args: Record<string, unknown>): Promise<string>
 }
 
 /**
@@ -90,8 +65,6 @@ export function registerMcpRoute(
   opts?: {
     /** The session a session tool token names (`SessionToolTokens.sessionOf`). */
     resolveSession?: (sessionToken: string) => Promise<SessionId | undefined>
-    /** LEGACY: part 3 of POD-7770's cut. The superagent thread a per-thread token names. */
-    resolveThread?: (threadToken: string) => ThreadId | undefined
     /** Whether a failed tool call's text carries its cause chain
      *  ({@link CLIENT_ERROR_DIAGNOSTICS}, the default). A fault answers with a
      *  generic sentence and a log reference either way (POD-7617); on, the
@@ -125,12 +98,6 @@ export function registerMcpRoute(
     if (sessionToken) {
       const sessionId = await opts?.resolveSession?.(sessionToken)
       return sessionId ? { sessionId } : undefined
-    }
-    // LEGACY: part 3 of POD-7770's cut removes the superagent's per-thread token.
-    const threadToken = header(MCP_THREAD_HEADER)
-    if (threadToken) {
-      const threadId = opts?.resolveThread?.(threadToken)
-      return threadId ? { threadId } : undefined
     }
     return undefined
   }

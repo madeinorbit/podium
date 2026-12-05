@@ -1,4 +1,4 @@
-import { asSessionId, asThreadId, type SessionId } from '@podium/model'
+import { asSessionId, type SessionId } from '@podium/model'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
 import { type McpCaller, type McpRouteProvider, registerMcpRoute } from './mcp-route'
@@ -133,13 +133,12 @@ describe('registerMcpRoute caller identity', () => {
         },
         callMcpTool: async (name, _args, caller) => {
           seen.push(caller)
-          return `ran ${name} as ${caller.sessionId ?? caller.threadId}`
+          return `ran ${name} as ${caller.sessionId}`
         },
       },
       TOKEN,
       {
         resolveSession,
-        resolveThread: (tok) => (tok === 'tok-1' ? asThreadId('concierge_abc') : undefined),
       },
     )
     const request = (method: string, headers: Record<string, string>) =>
@@ -167,13 +166,6 @@ describe('registerMcpRoute caller identity', () => {
     expect(body.result?.content?.[0]?.text).toBe('ran t as s1')
     await request('tools/list', { 'x-podium-mcp-session': SESSION_TOKEN })
     expect(seen).toEqual([{ sessionId: S1 }, { sessionId: S1 }])
-  })
-
-  it("resolves a known thread token (LEGACY, part 3 of POD-7770's cut)", async () => {
-    const { seen, call } = callerApp()
-    const body = await json(await call({ 'x-podium-mcp-thread': 'tok-1' }))
-    expect(body.result?.content?.[0]?.text).toBe('ran t as concierge_abc')
-    expect(seen).toEqual([{ threadId: 'concierge_abc' }])
   })
 
   it('refuses with 401 a call that names no known caller, and runs nothing', async () => {

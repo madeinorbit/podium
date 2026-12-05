@@ -145,7 +145,7 @@ describe('IssueToolProvider', () => {
   it('throws a clear error when no client is set', async () => {
     const p = new IssueToolProvider()
     await expect(p.callMcpTool('issue_ready', {})).rejects.toThrow(
-      /owned superagent thread|not ready|no client/i,
+      /authenticated command client/i,
     )
   })
 })
