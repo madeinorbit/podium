@@ -49,9 +49,11 @@ export const INSTALL_JOB_SCOPE = ''
 
 /**
  * Which runners take a row: `worker`, a background worker process; `machine-link`, a kind
- * flagged `needsMachineLink`, taken only on the main loop of a process with daemon links.
+ * flagged `needsMachineLink`, taken only on the main loop of a process with daemon links;
+ * `identity`, a kind flagged `needsIdentity`, taken only by the process that holds the
+ * workspace's identity seam (a separate identity database, POD-7947).
  */
-export type JobLane = 'worker' | 'machine-link'
+export type JobLane = 'worker' | 'machine-link' | 'identity'
 
 /** A payload larger than this is refused at schedule time: name large data instead. */
 export const JOB_PAYLOAD_MAX_BYTES = 16 * 1024
@@ -478,7 +480,8 @@ const dueScan = preparedGlobal((db, t) => {
 
 /**
  * THE DUE SCAN OF ONE WORKSPACE: as {@link dueScan}, for a runner that serves one workspace only
- * (lane `machine-link`: its process's modules and daemon links are one workspace's, POD-7886).
+ * (lane `machine-link`: its process's modules and daemon links are one workspace's, POD-7886;
+ * lane `identity`: its process's identity seam is one workspace's, POD-7947).
  * Rows of other workspaces never fill its bound, so they cannot starve it.
  */
 const dueScanOfWorkspace = preparedGlobal((db, t) => {

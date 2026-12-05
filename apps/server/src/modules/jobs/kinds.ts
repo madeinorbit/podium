@@ -19,9 +19,11 @@
  * and its line in `machine-link-allowlist.ts` names the task that removes the flag.
  */
 
+import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
+import type { JobLane } from '../../store/jobs'
 import { MACHINE_LINK_ALLOWLIST } from './machine-link-allowlist'
 
 /** A payload's shape: a zod schema fits. */
@@ -38,7 +40,7 @@ export const NO_PAYLOAD: JobPayloadSchema<undefined> = {
 /** What scheduling needs of a kind: its name, its lane and its payload's shape. */
 export interface JobKindRef<Payload = unknown> {
   readonly kind: string
-  readonly lane: 'worker' | 'machine-link'
+  readonly lane: JobLane
   readonly payload: JobPayloadSchema<Payload>
 }
 
@@ -65,6 +67,11 @@ export interface JobRunContext<Payload> {
    * which runs where the machine links are); `undefined` on lane `worker` (POD-7842, design D8).
    */
   readonly modules: RegistryModules | undefined
+  /**
+   * The workspace's identity on lane `identity` (a kind flagged `needsIdentity`, which runs in
+   * the process that holds the identity seam, POD-7947); `undefined` on every other lane.
+   */
+  readonly identity: WorkspaceIdentity | undefined
   readonly payload: Payload
   /** 1 on the first run; raised by every claim, crashes included. */
   readonly attempt: number
@@ -93,8 +100,8 @@ export interface JobKindDefinition<Payload = unknown> {
   /** `<feature>.<what>`, unique. */
   readonly kind: string
   readonly payload: JobPayloadSchema<Payload>
-  /** Checked when given (a {@link JobKindRef} spread in): follows `needsMachineLink`. */
-  readonly lane?: 'worker' | 'machine-link'
+  /** Checked when given (a {@link JobKindRef} spread in): follows the two flags below. */
+  readonly lane?: JobLane
   /** The bound on one run's work, which keeps its transactions short. */
   readonly maxItems: number
   /** How long a claim holds the row. A held kind renews it; any other finishes within it. */
@@ -121,6 +128,12 @@ export interface JobKindDefinition<Payload = unknown> {
    * line in `machine-link-allowlist.ts`.
    */
   readonly needsMachineLink?: { readonly removedBy: string }
+  /**
+   * The kind's work reads or writes a SEPARATE identity database through the workspace's
+   * identity seam (`ctx.identity`, POD-7947): it runs only in the process that holds the seam.
+   * Not temporary: with identity in a database of its own, only that process can reach it.
+   */
+  readonly needsIdentity?: true
   /** Run once. Return the outcome, unless `ctx.commit` already finished the row. */
   run(ctx: JobRunContext<Payload>): Promise<JobOutcome | undefined>
 }
@@ -132,7 +145,7 @@ export interface JobKind<Payload = unknown>
   readonly holdMs: number
   readonly retry: { readonly limit: number; readonly baseMs: number; readonly maxMs: number }
   readonly atLimit: 'park' | 'drop'
-  readonly lane: 'worker' | 'machine-link'
+  readonly lane: JobLane
 }
 
 /** A hold's default length: long enough for one bounded run, short enough to recover. */
@@ -163,9 +176,16 @@ export function createJobKinds(
       if (definition.recurring && definition.atLimit === 'drop') {
         throw new Error(`job kind '${definition.kind}' is recurring and so never drops`)
       }
+      if (definition.needsMachineLink && definition.needsIdentity) {
+        throw new Error(`job kind '${definition.kind}' cannot need both a machine link and identity`)
+      }
+      const lane: JobLane = definition.needsMachineLink
+        ? 'machine-link'
+        : definition.needsIdentity
+          ? 'identity'
+          : 'worker'
       if (definition.lane !== undefined) {
-        const expected = definition.needsMachineLink ? 'machine-link' : 'worker'
-        if (definition.lane !== expected) {
+        if (definition.lane !== lane) {
           throw new Error(`job kind '${definition.kind}' declares lane ${definition.lane}`)
         }
       }
@@ -193,7 +213,7 @@ export function createJobKinds(
           maxMs: definition.retry?.maxMs ?? DEFAULT_JOB_RETRY.maxMs,
         },
         atLimit: definition.atLimit ?? 'park',
-        lane: definition.needsMachineLink ? 'machine-link' : 'worker',
+        lane,
       }
       kinds.set(kind.kind, kind as JobKind)
       return kind

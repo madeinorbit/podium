@@ -28,7 +28,9 @@
  *
  * LANES. A background worker process runs lane `worker`. A process with daemon links runs lane
  * `machine-link` on its main loop, the kinds flagged `needsMachineLink`, one at a time, and the
- * runner measures how long each run blocks the loop against `loopBudgetMs`.
+ * runner measures how long each run blocks the loop against `loopBudgetMs`. The process that
+ * holds a workspace's identity seam over a separate identity database runs lane `identity`,
+ * the kinds flagged `needsIdentity`, with that seam as `ctx.identity` (POD-7947).
  *
  * ONE WORKSPACE ON LANE `machine-link` (POD-7886). A process's modules and daemon links serve the
  * one workspace it loaded, so a machine-link runner is bound to that workspace: its due scan
@@ -43,6 +45,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger, describeError } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import type { RegistryModules } from '../../relay'
@@ -126,9 +129,15 @@ export interface JobRunnerOptions {
    */
   readonly modules?: RegistryModules
   /**
+   * The workspace's identity seam, handed to a run on lane `identity` as `ctx.identity`
+   * (POD-7947). Required on that lane; no other lane hands one.
+   */
+  readonly identity?: WorkspaceIdentity
+  /**
    * The one workspace this runner serves: it scans, claims and runs only that workspace's rows.
    * Required on lane `machine-link`, whose runs reach the process's modules and daemon links,
-   * which are this workspace's only (POD-7886).
+   * which are this workspace's only (POD-7886), and on lane `identity`, whose runs reach the
+   * workspace's identity seam (POD-7947).
    */
   readonly workspace?: WorkspaceId
   readonly pollMs?: number
@@ -264,6 +273,20 @@ export class JobRunner {
     if (options.lane === 'machine-link' && !options.workspace) {
       // Its runs reach this process's modules and links: one workspace's (POD-7886).
       throw new Error('a machine-link job runner serves one workspace: pass `workspace`')
+    }
+    if (options.lane === 'identity') {
+      // Its runs reach one workspace's identity seam (POD-7947).
+      if (!options.identity || !options.workspace) {
+        throw new Error('an identity job runner serves one workspace: pass `identity` and `workspace`')
+      }
+      if (options.identity.workspaceId !== options.workspace) {
+        throw new Error(
+          `a job runner's identity serves workspace '${options.identity.workspaceId}', ` +
+            `not its own '${options.workspace}'`,
+        )
+      }
+    } else if (options.identity) {
+      throw new Error(`a job runner on lane ${options.lane} is handed no identity`)
     }
     if (options.modules && options.modules.workspaceId !== options.workspace) {
       // A run gets these modules: they must be the bound workspace's (POD-7886).
@@ -541,6 +564,7 @@ export class JobRunner {
         store,
         database: this.database,
         modules: this.lane === 'machine-link' ? this.options.modules : undefined,
+        identity: this.lane === 'identity' ? this.options.identity : undefined,
         payload: payload.data,
         attempt: hold.attempt,
         maxItems: kind.maxItems,
@@ -850,7 +874,9 @@ export class JobRunner {
           kind.lane === 'machine-link'
             ? `needsMachineLink (removed by ${kind.needsMachineLink?.removedBy}): runs only on ` +
               'the main loop of a process with daemon links'
-            : 'runs in a background worker',
+            : kind.lane === 'identity'
+              ? 'needsIdentity: runs only in the process that holds the identity seam'
+              : 'runs in a background worker',
       }))
     return {
       holder: this.holder,

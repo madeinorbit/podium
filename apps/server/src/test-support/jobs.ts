@@ -6,6 +6,7 @@
  * `jobRuns`).
  */
 
+import type { WorkspaceIdentity } from '@podium/identity'
 import type { WorkspaceId } from '@podium/model'
 import type { JobKinds } from '../modules/jobs/kinds'
 import { DEFAULT_LOOP_BUDGET_MS, JobRunner, type JobRunResult } from '../modules/jobs/runner'
@@ -20,6 +21,16 @@ export interface RunJobTarget {
   readonly key?: string
   /** Default: a runner of its own. */
   readonly holder?: string
+  /** Lane `identity`: the workspace's identity seam (POD-7947). */
+  readonly identity?: WorkspaceIdentity
+}
+
+/** What binds a runner of `lane` to the job's workspace (POD-7886, POD-7947). */
+function bound(lane: string, workspace: string, target: RunJobTarget) {
+  if (lane === 'machine-link') return { workspace: workspace as WorkspaceId }
+  if (lane !== 'identity') return {}
+  if (!target.identity) throw new Error(`job ${target.kind} runs on lane identity: pass identity`)
+  return { workspace: workspace as WorkspaceId, identity: target.identity }
 }
 
 /** A runner over `kinds` that never polls: tests call `runNow`. */
@@ -59,8 +70,8 @@ export async function runJobNow(
     database,
     kinds,
     lane: kind.lane,
-    // A machine-link runner serves one workspace: the job's (POD-7886).
-    ...(kind.lane === 'machine-link' ? { workspace: workspace as WorkspaceId } : {}),
+    // A machine-link or identity runner serves one workspace: the job's (POD-7886, POD-7947).
+    ...bound(kind.lane, workspace, target),
     holder: target.holder ?? `test-runner-${Math.random().toString(36).slice(2, 8)}`,
   })
   try {
@@ -143,6 +154,7 @@ export async function crashBetweenEffectAndFinish(
       store,
       database,
       modules: undefined,
+      identity: kind.lane === 'identity' ? target.identity : undefined,
       payload: parsed.data,
       attempt: claimed.attempt,
       maxItems: kind.maxItems,
@@ -169,7 +181,7 @@ export async function crashBetweenEffectAndFinish(
       database,
       kinds,
       lane: kind.lane,
-      ...(kind.lane === 'machine-link' ? { workspace: workspace as WorkspaceId } : {}),
+      ...bound(kind.lane, workspace, target),
       holder: 'takeover-runner',
     })
     const result = await takeover
