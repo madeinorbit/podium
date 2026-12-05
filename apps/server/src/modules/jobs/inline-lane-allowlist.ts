@@ -20,7 +20,7 @@ export const INLINE_LANE_ALLOWLIST: ReadonlyMap<JobLane, InlineLaneException> = 
   [
     'identity',
     {
-      removedBy: 'POD-7947-FOLLOWUP',
+      removedBy: 'POD-7954',
       reason:
         'a hosted root hands the identity seam to its server only; once podium-cloud composes the ' +
         "seam into its background worker's command (`startBackgroundWorker({ identity })` and " +
