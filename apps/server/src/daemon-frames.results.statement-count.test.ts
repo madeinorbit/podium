@@ -409,11 +409,13 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     // POD-7917: the notice's target has no delivery job yet, so the insert's coverage check
     // asks for one and the send upserts it: 20 -> 21. A target whose job is already due by the
     // send's deadline costs nothing more (delivery-job.test.ts).
-    await expectConstantStatements(approval, 21)
+    // 3074f7fd7a: seedMessageExpiry covers the workspace's expiry deadline outside this
+    // steady-state window: 21 -> 20. housekeeping.test.ts pins the first notice's expiry cost.
+    await expectConstantStatements(approval, 20)
   })
 
   it('approvalExecResult pin is armed', async () => {
-    await expectArmed(approval, 21, plantPerSession)
+    await expectArmed(approval, 20, plantPerSession)
   })
 
   it('sessionKillResult that confirms the kill', async () => {

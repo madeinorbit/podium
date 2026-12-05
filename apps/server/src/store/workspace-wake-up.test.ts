@@ -203,26 +203,29 @@ it('drains an in-flight send on close and drops the queued successor', async () 
 // 30dc2fa3d9 seeded job wake-ups during boot. Fake timers witness the store's
 // immediate before it can flush; Postgres connection setup needs real timers,
 // so the actual-boot witness is SQLite-only (the hub tests above run on both).
-it.runIf(engine === 'sqlite')('closes immediately after boot with no timer or publication', async () => {
-  vi.useFakeTimers()
-  let store: SessionStore | undefined
-  try {
-    store = await openTestStore(':memory:')
-    const hub = store.database.wakeUps
-    const send = vi.spyOn(
-      (hub as unknown as { options: { transport: { send: () => unknown } } }).options.transport,
-      'send',
-    )
-    expect(vi.getTimerCount()).toBeGreaterThan(0)
-    await store.close()
-    expect(vi.getTimerCount()).toBe(0)
-    await vi.runAllTimersAsync()
-    expect(send).not.toHaveBeenCalled()
-  } finally {
-    await store?.close()
-    vi.useRealTimers()
-  }
-})
+it.runIf(engine === 'sqlite')(
+  'closes immediately after boot with no timer or publication',
+  async () => {
+    vi.useFakeTimers()
+    let store: SessionStore | undefined
+    try {
+      store = await openTestStore(':memory:')
+      const hub = store.database.wakeUps
+      const send = vi.spyOn(
+        (hub as unknown as { options: { transport: { send: () => unknown } } }).options.transport,
+        'send',
+      )
+      expect(vi.getTimerCount()).toBeGreaterThan(0)
+      await store.close()
+      expect(vi.getTimerCount()).toBe(0)
+      await vi.runAllTimersAsync()
+      expect(send).not.toHaveBeenCalled()
+    } finally {
+      await store?.close()
+      vi.useRealTimers()
+    }
+  },
+)
 
 describe(`workspace wake-up (${ADAPTER.kind})`, () => {
   it('publishes a change-log append after its commit, never before', async () => {
