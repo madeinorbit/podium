@@ -1,6 +1,5 @@
 /** Every retained timer: a stable source name, its reason, and the task that owns removal.
  * Do not allow a whole file. The source guard rejects a new site even in an allowed file.
- * POD-7945 owns the orphan audit’s whole-pass work bound, not a timer exception.
  */
 export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reason: string }[] = [
   {

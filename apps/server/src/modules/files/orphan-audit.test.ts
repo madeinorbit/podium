@@ -21,7 +21,6 @@ import {
   asUserId,
   asWorkspaceId,
   type IssueId,
-  type IssuePanelArtifactWire,
   type MachineId,
 } from '@podium/model'
 import { type LakeSegment, PartedLake } from '@podium/sync'
@@ -41,7 +40,9 @@ import {
   ORPHAN_DELETE_FLOOR,
   ORPHAN_MIN_AGE_MS,
   OrphanAudit,
+  type OrphanAuditBatch,
   type OrphanAuditRecords,
+  type OrphanAuditState,
 } from './orphan-audit'
 
 const DAY = ORPHAN_MIN_AGE_MS
@@ -60,16 +61,7 @@ afterEach(async () => {
 
 /** The audit's records over one store, as the relay composes them. */
 function auditRecords(store: SessionStore, lake = true): OrphanAuditRecords {
-  return {
-    pendingUploads: store.pendingUploads,
-    artifactUploads: store.artifactUploads,
-    panelArtifacts: async (issueIds) =>
-      (await store.issues.panel.forIssues(
-        'issuePanelArtifact',
-        issueIds,
-      )) as IssuePanelArtifactWire[],
-    ...(lake ? { lake: store.conversations.mirror } : {}),
-  }
+  return { references: store.fileAudit, lake }
 }
 
 interface Fixture {
@@ -240,12 +232,6 @@ describe('the orphan audit', () => {
 
     const planned = await f.audit({ dryRun: true })
     expect(planned.dryRun).toBe(true)
-    expect(planned.plan.artifacts).toEqual([
-      'artifacts/iss_1/replaced/a.png',
-      'artifacts/iss_1/stray',
-      'artifacts/iss_gone/a1/x.md',
-      'artifacts/~mfrgg/a1/x.md',
-    ])
     expect(planned.roots.artifacts).toMatchObject({ orphans: 4, deleted: 0, refused: false })
     expect(f.keys()).toEqual(before)
 
@@ -306,6 +292,22 @@ describe('the orphan audit', () => {
     expect(report.roots['pending-uploads']).toMatchObject({ listed: 4, referenced: 1, deleted: 3 })
   })
 
+  it('keeps canonical encoded composer filenames through direct reference reads', async () => {
+    const f = await fixture()
+    const row = await f.pending.put({
+      ownerUserId: ALICE,
+      filename: 'review notes résumé.png',
+      mediaType: 'image/png',
+      bytes: new Uint8Array([1]),
+    })
+    const key = f.pending.fileKey(row)
+    expect(key).toContain('/~')
+    f.at(DAY + HOUR)
+    const report = await f.audit()
+    expect(report.roots['pending-uploads']).toMatchObject({ referenced: 1, deleted: 0 })
+    expect(f.keys()).toEqual([key])
+  })
+
   it('deletes lake parts past each incarnation’s cursor and leaves keys of other shapes alone', async () => {
     const f = await fixture()
     // Active incarnation 2 holds 25 bytes (parts 0-2); incarnation 1 was archived at 10 (part 0).
@@ -327,15 +329,7 @@ describe('the orphan audit', () => {
     await f.parts(seg('s1', 2), 5, 6)
 
     const planned = await f.audit({ dryRun: true })
-    expect(planned.plan.transcripts).toEqual([
-      f.lake.partKey(seg('ghost'), 0),
-      f.lake.partKey(seg('s1', 1), 1),
-      f.lake.partKey(seg('s1', 2), 3),
-      f.lake.partKey(seg('s1', 2), 4),
-      f.lake.partKey(seg('s1', 7), 0),
-      f.lake.partKey(seg('s2'), 1),
-      f.lake.partKey(seg('s2'), 2),
-    ])
+    expect(planned.roots.transcripts.orphans).toBe(7)
     expect(f.keys()).toHaveLength(14)
 
     const report = await f.audit()
@@ -470,13 +464,8 @@ describe('the orphan audit deletion ceiling', () => {
     f.at(DAY + HOUR)
     const before = f.keys()
     const empty: OrphanAuditRecords = {
-      pendingUploads: { page: async () => [] },
-      artifactUploads: { page: async () => [] },
-      panelArtifacts: async () => [],
-      lake: {
-        lakeConversionSegments: async () => [],
-        lakeConversionArchived: async () => [],
-      },
+      references: { referenced: async () => new Set() },
+      lake: true,
     }
 
     const report = await f.audit({ records: empty })
@@ -490,7 +479,6 @@ describe('the orphan audit deletion ceiling', () => {
         refused: true,
       })
       expect(report.roots[root].samples).toHaveLength(5)
-      expect(report.plan[root]).toHaveLength(30)
     }
     expect(report.roots.artifacts.samples[0]).toBe('artifacts/iss_1/kept0/a.png')
   })
@@ -548,69 +536,179 @@ describe('the orphan audit deletion ceiling', () => {
   })
 })
 
-/**
- * The audit's statements do not grow with the workspace (server-data rule 8):
- * one page of each upload table, one panel read for the issues the listing met,
- * one page of segments and one of archived incarnations.
- */
+/** Each production batch does one bounded, indexed reference statement. */
 describe('the orphan audit statement count', () => {
-  interface PinFixture {
-    store: SessionStore
-    audit: OrphanAudit
-    files: ReturnType<MemoryBlobStorage['forWorkspace']>
-  }
-
-  const pin = {
-    name: 'orphan audit of one workspace',
-    async setup(size: number): Promise<PinFixture> {
-      const f = await fixture()
-      for (let n = 1; n <= size; n++) {
-        const artifact: ArtifactId = asArtifactId(`a${n}`)
-        await f.issue(`iss_${n}`, [artifact])
-        await f.put(`artifacts/iss_${n}/${artifact}/a.png`)
-        await f.put(`artifacts/iss_${n}/orphan${n}/a.png`)
-        await f.segment(`s${n}`, P)
-        await f.parts(seg(`s${n}`), 0, 2)
-        await f.pending.put({
-          ownerUserId: ALICE,
-          filename: 'a.png',
-          mediaType: 'image/png',
-          bytes: new Uint8Array([n % 256]),
+  for (const [index, root] of ['artifacts', 'pending-uploads', 'transcripts'].entries()) {
+    const pin = {
+      name: `one ${root} count batch`,
+      async setup(size: number) {
+        const f = await fixture()
+        for (let n = 1; n <= size; n++) {
+          await f.issue(`iss_${n}`, [`a${n}`])
+          await f.put(`artifacts/iss_${n}/a${n}/a.png`)
+          await f.segment(`s${n}`, P)
+          await f.parts(seg(`s${n}`), 0, 1)
+          await f.pending.put({
+            ownerUserId: ALICE,
+            filename: 'a.png',
+            mediaType: 'image/png',
+            bytes: new Uint8Array([1]),
+          })
+        }
+        f.at(DAY + HOUR)
+        return f
+      },
+      target: (f: Fixture) => f.store,
+      run: async (f: Fixture) => {
+        const empty = () => ({
+          listed: 0,
+          young: 0,
+          referenced: 0,
+          foreign: 0,
+          orphans: 0,
+          deleted: 0,
+          refused: false,
+          samples: [],
         })
-      }
-      f.at(DAY + HOUR)
-      const audit = new OrphanAudit(f.files, SELF_HOSTED_WORKSPACE_ID, auditRecords(f.store), {
-        now: () => DAY + HOUR,
-        partBytes: P,
+        const state = {
+          version: 1 as const,
+          root: index,
+          phase: 'count' as const,
+          spent: 0,
+          cutoff: HOUR,
+          lake: true,
+          roots: { artifacts: empty(), 'pending-uploads': empty(), transcripts: empty() },
+        }
+        return await new OrphanAudit(f.files, f.store.workspaceId, auditRecords(f.store), {
+          partBytes: P,
+        }).runBatch(state, 100)
+      },
+      check(result: unknown, _f: Fixture, size: number) {
+        const batch = result as OrphanAuditBatch
+        expect(batch.report.roots[root as AuditedRoot]).toMatchObject({
+          listed: Math.min(size, 100),
+          referenced: Math.min(size, 100),
+          orphans: 0,
+        })
+      },
+    }
+    it(`${root}: one statement at 5 and 200 rows, at most 100 results`, async () => {
+      await expectConstantStatements(pin, 1)
+    })
+    it(`${root}: catches a per-key reference read`, async () => {
+      await expectArmed(pin, 1, (f) => {
+        const referenced = f.store.fileAudit.referenced.bind(f.store.fileAudit)
+        const spy = vi
+          .spyOn(f.store.fileAudit, 'referenced')
+          .mockImplementation(async (root, refs) => {
+            for (const _ of refs) await f.store.pendingUploads.get('missing')
+            return await referenced(root, refs)
+          })
+        return () => spy.mockRestore()
       })
-      return { store: f.store, audit, files: f.files }
-    },
-    target: (fixture: PinFixture) => fixture.store,
-    run: async (fixture: PinFixture) => await fixture.audit.run(),
-    check(result: unknown, _fixture: PinFixture, size: number) {
-      const report = result as Awaited<ReturnType<OrphanAudit['run']>>
-      // Half of each root is orphaned: deleted at 5 (the floor), refused at 200.
-      expect(report.roots.artifacts).toMatchObject({ referenced: size, orphans: size })
-      expect(report.roots.transcripts).toMatchObject({ referenced: size, orphans: size })
-      expect(report.roots['pending-uploads']).toMatchObject({ young: 0, referenced: size })
-    },
+    })
   }
+})
 
-  it('runs the same five statements at 5 and at 200 issues, segments and uploads', async () => {
-    await expectConstantStatements(pin, 5)
+describe('paged audit recovery and whole-root safety', () => {
+  it('counts the entire root before deleting a concentrated orphan page, with bounded durable state', async () => {
+    const f = await fixture()
+    await f.issue('iss_1', ['z-kept'])
+    for (let n = 0; n < 85; n++) await f.put(`artifacts/iss_1/z-kept/${n}`)
+    for (let n = 0; n < 15; n++) await f.put(`artifacts/iss_1/a-orphan/${n}`)
+    f.at(DAY + HOUR)
+    let state: OrphanAuditState | undefined
+    let finished: OrphanAuditBatch | undefined
+    let batches = 0
+    const list = f.files.list.bind(f.files)
+    const listing = vi.spyOn(f.files, 'list').mockImplementation(async function* (prefix, options) {
+      expect(options?.limit).toBe(10)
+      let returned = 0
+      for await (const entry of list(prefix, options)) {
+        returned++
+        yield entry
+      }
+      expect(returned).toBeLessThanOrEqual(10)
+    })
+    const deletion = vi.spyOn(f.files, 'delete')
+    for (;;) {
+      const before = deletion.mock.calls.length
+      const batch = await new OrphanAudit(f.files, f.store.workspaceId, auditRecords(f.store), {
+        now: () => DAY + HOUR,
+      }).runBatch(state, 10)
+      batches++
+      if (state?.root === 0 && state.phase === 'count') expect(deletion.mock.calls.length).toBe(0)
+      expect(deletion.mock.calls.length - before).toBeLessThanOrEqual(10)
+      if (!batch.state) {
+        finished = batch
+        break
+      }
+      const json = JSON.stringify(batch.state)
+      expect(Buffer.byteLength(json)).toBeLessThan(4_000)
+      state = JSON.parse(json) as OrphanAuditState
+      expect(batches).toBeLessThan(40)
+    }
+    expect(finished.report.roots.artifacts).toMatchObject({
+      listed: 100,
+      orphans: 15,
+      deleted: 15,
+      refused: false,
+    })
+    expect(batches).toBeGreaterThan(10)
+    expect(f.keys()).toHaveLength(85)
+    listing.mockRestore()
   })
 
-  it('fails when a per-row read is planted on its path', async () => {
-    await expectArmed(pin, 5, (fixture) => {
-      const page = fixture.store.pendingUploads.page.bind(fixture.store.pendingUploads)
-      const spy = vi
-        .spyOn(fixture.store.pendingUploads, 'page')
-        .mockImplementation(async (after, limit) => {
-          const rows = await page(after, limit)
-          for (const row of rows) await fixture.store.pendingUploads.get(row.id)
-          return rows
-        })
-      return () => spy.mockRestore()
+  it('rechecks references and age in the deletion pass and keeps the original cutoff', async () => {
+    const f = await fixture()
+    await f.put('artifacts/iss_1/a1/x')
+    await f.put('artifacts/iss_1/a2/x')
+    await f.put('artifacts/iss_1/a3/x')
+    f.at(DAY + HOUR)
+    const build = () =>
+      new OrphanAudit(f.files, f.store.workspaceId, auditRecords(f.store), {
+        now: () => DAY + HOUR,
+      })
+    const counted = await build().runBatch(undefined, 100)
+    expect(counted.state?.phase).toBe('delete')
+    await f.issue('iss_1', ['a1'])
+    await f.put('artifacts/iss_1/a2/x')
+    const deleted = await build().runBatch(counted.state, 100)
+    expect(deleted.report.roots.artifacts.deleted).toBe(1)
+    expect(f.keys()).toEqual(['artifacts/iss_1/a1/x', 'artifacts/iss_1/a2/x'])
+  })
+
+  it('never spends a reserved deletion allowance twice after a crash', async () => {
+    const f = await fixture()
+    await f.issue('iss_1', ['z-kept'])
+    for (let n = 0; n < 48; n++) await f.put(`artifacts/iss_1/z-kept/${n}`)
+    for (let n = 0; n < 12; n++) await f.put(`artifacts/iss_1/a-orphan/${n}`)
+    f.at(DAY + HOUR)
+    const build = () =>
+      new OrphanAudit(f.files, f.store.workspaceId, auditRecords(f.store), {
+        now: () => DAY + HOUR,
+      })
+    let state = (await build().runBatch(undefined, 100)).state!
+    let reserved: OrphanAuditState | undefined
+    const remove = f.files.delete.bind(f.files)
+    const crash = vi.spyOn(f.files, 'delete').mockImplementationOnce(async (key) => {
+      await remove(key)
+      throw new Error('died after delete')
     })
+    await expect(
+      build().runBatch(state, 5, undefined, async (saved) => {
+        reserved = saved
+      }),
+    ).rejects.toThrow('died after delete')
+    crash.mockRestore()
+    expect(reserved?.spent).toBe(5)
+    state = reserved!
+    for (let n = 0; n < 40; n++) {
+      const batch = await build().runBatch(state, 5)
+      if (!batch.state) break
+      state = batch.state
+    }
+    // One of the first five ran before death, then only the seven unspent deletes.
+    expect(f.keys().filter((key) => key.includes('a-orphan'))).toHaveLength(4)
   })
 })

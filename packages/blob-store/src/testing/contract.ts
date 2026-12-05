@@ -78,6 +78,26 @@ export function describeBlobStoreContract(
           await fixture.dispose?.()
         }
       }
+
+    it(
+      'resumes bounded pages by key after the cursor object was deleted',
+      withStore(async (store) => {
+        const keys = ['g/a/1', 'g/a/2', 'g/a-b', 'g/b/1', 'g/z'].map(blobKey).sort()
+        for (const key of keys) await store.put(key, bytes('x'))
+        const first = []
+        for await (const entry of store.list(blobKey('g'), { limit: 2 })) first.push(entry.key)
+        expect(first).toEqual(keys.slice(0, 2))
+        await store.delete(first[1]!)
+        const second = []
+        for await (const entry of store.list(blobKey('g'), { after: first[1], limit: 2 }))
+          second.push(entry.key)
+        expect(second).toEqual(keys.slice(2, 4))
+        const last = []
+        for await (const entry of store.list(blobKey('g'), { after: second[1], limit: 2 }))
+          last.push(entry.key)
+        expect(last).toEqual(keys.slice(4))
+      }),
+    )
     const k = blobKey
 
     it(

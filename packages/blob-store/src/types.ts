@@ -70,6 +70,12 @@ export interface BlobListEntry {
   modifiedAt: number
 }
 
+/** A resumable keyset page; a cursor still works after its object is deleted. */
+export interface BlobListOptions {
+  after?: BlobKey
+  limit?: number
+}
+
 export interface BlobStore {
   /**
    * Replace the object at `key` with `body`, atomically from a reader's point
@@ -87,7 +93,7 @@ export interface BlobStore {
    * S3's ListObjectsV2 returns). For sweeps, audits and conversion checks only;
    * no request path lists.
    */
-  list(prefix: BlobKey): AsyncIterable<BlobListEntry>
+  list(prefix: BlobKey, options?: BlobListOptions): AsyncIterable<BlobListEntry>
   /**
    * Replace `to` with the bytes of `from` (server-side on S3, a file copy on
    * disk). A missing `from` throws {@link BlobNotFound}.

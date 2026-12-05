@@ -106,6 +106,7 @@ import { CredentialsRepository, type VaultKeyCheck } from './store/credentials'
 import { provisionWorkspaceFeed, workspaceFeedIdentity } from './store/database'
 import { EffectsRepository } from './store/effects'
 import { EventsRepository } from './store/events'
+import { FileAuditRepository } from './store/file-audit'
 import type { QueryClient, StoreRefusal, WatchdogOptions } from './store/executor'
 import { runAtRoot } from './store/executor/context'
 import { dialectOf } from './store/executor/dialect-prepared'
@@ -1401,6 +1402,7 @@ export class SessionStore {
   readonly artifactUploads: ArtifactUploadsRepository
   /** Files picked in a composer (POD-6963 design 2.5): their records; the bytes are blobs. */
   readonly pendingUploads: PendingUploadsRepository
+  readonly fileAudit: FileAuditRepository
   /** Workspace-scoped occurrence receipts for outside effects. */
   readonly maintenance: MaintenanceRepository
   readonly housekeeping: HousekeepingRepository
@@ -1612,6 +1614,7 @@ export class SessionStore {
       async (at) =>
         await scheduleUploadExpiry(this.database, this.workspaceId, PENDING_UPLOAD_EXPIRY.kind, at),
     )
+    this.fileAudit = new FileAuditRepository(this.queries)
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {

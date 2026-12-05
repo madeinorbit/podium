@@ -48,6 +48,7 @@ import {
   type BlobGetResult,
   type BlobHead,
   type BlobListEntry,
+  type BlobListOptions,
   BlobNotFound,
   type BlobPutOptions,
   type BlobRange,
@@ -280,17 +281,20 @@ class S3BlobStore implements BlobStore {
     )
   }
 
-  async *list(prefix: BlobKey): AsyncIterable<BlobListEntry> {
+  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
     const under = `${this.name(prefix)}/`
     const sdk = await this.storage.sdk()
     let continuationToken: string | undefined
-    let previous: string | undefined
+    let previous = options.after === undefined ? undefined : this.name(options.after)
+    let remaining = options.limit ?? Number.POSITIVE_INFINITY
+    if (remaining <= 0) return
     do {
       const page = await sdk.client.send(
         new sdk.module.ListObjectsV2Command({
           Bucket: this.storage.bucket,
           Prefix: under,
-          MaxKeys: this.storage.listPageSize,
+          MaxKeys: Math.min(this.storage.listPageSize, remaining),
+          ...(options.after === undefined ? {} : { StartAfter: this.name(options.after) }),
           ...(continuationToken === undefined ? {} : { ContinuationToken: continuationToken }),
         }),
       )
@@ -314,6 +318,8 @@ class S3BlobStore implements BlobStore {
           size: entry.Size ?? 0,
           modifiedAt: entry.LastModified?.getTime() ?? Date.now(),
         }
+        remaining--
+        if (remaining <= 0) return
       }
       continuationToken = page.IsTruncated ? page.NextContinuationToken : undefined
     } while (continuationToken !== undefined)

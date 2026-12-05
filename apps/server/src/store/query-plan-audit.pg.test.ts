@@ -1280,6 +1280,7 @@ interface PlanNode {
   readonly 'Index Name'?: string
   readonly 'Index Cond'?: string
   readonly 'Recheck Cond'?: string
+  readonly Filter?: string
   readonly Strategy?: string
   readonly 'Sort Key'?: readonly string[]
   readonly 'Presorted Key'?: readonly string[]
@@ -1778,6 +1779,39 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
       console.log(
         `PLAN ${entry.key} [${String(entry.shape)}]\n${tree(entry.plan).join('\n')}\nFORCED\n${tree(forced).join('\n')}\nSQL ${entry.sql.slice(0, 900)}`,
       )
+    }
+  })
+
+  it('keeps file audit probes on full reference keys at every padded page size', async () => {
+    const probes = audited.filter((entry) =>
+      entry.key.includes('store/file-audit.ts:referencesAmong'),
+    )
+    expect(probes).toHaveLength(15)
+    for (const entry of probes) {
+      const label = `${entry.key} [${String(entry.shape)}]`
+      const forced = await explainForced(admin, entry.sql)
+      const keys: Record<string, readonly string[]> = {
+        artifact_uploads: ['workspace_id', 'issue_id', 'upload_id'],
+        issue_panel_artifacts: ['workspace_id', 'issue_id', 'artifact_id'],
+        pending_uploads: String(entry.shape).startsWith('artifacts|')
+          ? ['workspace_id', 'claimed_issue_id', 'claimed_artifact_id']
+          : ['workspace_id', 'id'],
+        conversation_segments: ['workspace_id', 'machine_id', 'native_id'],
+        conversation_segment_incarnations: ['workspace_id', 'machine_id', 'native_id'],
+      }
+      for (const plan of [entry.plan, forced]) {
+        expect(JSON.stringify(plan), label).not.toContain('"Node Type":"Hash Join"')
+        for (const node of nodesOf(plan)) {
+          const columns = keys[node['Relation Name'] ?? '']
+          if (!columns) continue
+          // A tiny table may cost less to scan. Even then its probe must keep
+          // the complete candidate identity, rather than hashing a workspace.
+          const condition = `${node['Index Cond'] ?? ''} ${node['Recheck Cond'] ?? ''} ${node.Filter ?? ''}`
+          for (const column of columns)
+            expect(condition, label).toMatch(new RegExp(`\\b${column}\\b`))
+        }
+      }
+      expect(JSON.stringify(forced), label).not.toContain('"Node Type":"Seq Scan"')
     }
   })
 

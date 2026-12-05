@@ -226,7 +226,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   issue_panel_artifacts: {
     json: 'value',
-    text: 'id issue_id path workspace_id',
+    text: 'id issue_id path artifact_id workspace_id',
   },
   issue_panel_deferred: {
     timestamp: 'added_at',

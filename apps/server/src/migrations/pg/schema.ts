@@ -533,6 +533,9 @@ export const conversationSegmentIncarnations = pgTable(
       name: 'conversation_segment_incarnations_pk',
       columns: [table.workspaceId, table.machineId, table.nativeId, table.sequence],
     }),
+    index('idx_conversation_incarnations_active')
+      .on(table.workspaceId, table.machineId, table.nativeId, table.sequence)
+      .where(sql`"retired_at" IS NULL`),
     index('conversation_segment_incarnations_native').on(
       table.workspaceId,
       table.machineId,
@@ -1155,6 +1158,7 @@ export const issuePanelArtifacts = pgTable(
     position: int8('position').notNull().$type<SqliteRow<'issuePanelArtifacts'>['position']>(),
     path: textC('path').notNull().$type<SqliteRow<'issuePanelArtifacts'>['path']>(),
     value: jsonText('value').notNull().$type<SqliteRow<'issuePanelArtifacts'>['value']>(),
+    artifactId: textC('artifact_id').$type<SqliteRow<'issuePanelArtifacts'>['artifactId']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'issuePanelArtifacts'>['workspaceId']>(),
@@ -1168,6 +1172,7 @@ export const issuePanelArtifacts = pgTable(
       table.id,
     ),
     uniqueIndex('idx_issue_panel_artifacts_path').on(table.workspaceId, table.issueId, table.path),
+    index('idx_issue_panel_artifacts_file').on(table.workspaceId, table.issueId, table.artifactId),
     foreignKey({
       name: 'fk_issue_panel_artifacts_issue_id_issues_id_fk',
       columns: [table.workspaceId, table.issueId],
@@ -2456,6 +2461,11 @@ export const pendingUploads = pgTable(
     primaryKey({ name: 'pending_uploads_pk', columns: [table.workspaceId, table.id] }),
     index('idx_pending_uploads_created').on(table.workspaceId, table.createdAt),
     index('idx_pending_uploads_claimed').on(table.workspaceId, table.claimedIssueId),
+    index('idx_pending_uploads_file').on(
+      table.workspaceId,
+      table.claimedIssueId,
+      table.claimedArtifactId,
+    ),
     check(
       'pending_uploads_claim_pair',
       sql`(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)`,

@@ -20,6 +20,7 @@ import {
   type BlobGetResult,
   type BlobHead,
   type BlobListEntry,
+  type BlobListOptions,
   BlobNotFound,
   type BlobPutOptions,
   type BlobRange,
@@ -115,10 +116,13 @@ class MemoryBlobStore implements BlobStore {
     this.bucket.objects.delete(this.name(key))
   }
 
-  async *list(prefix: BlobKey): AsyncIterable<BlobListEntry> {
+  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
     const under = `${this.name(prefix)}/`
+    let remaining = options.limit ?? Number.POSITIVE_INFINITY
     for (const name of this.bucket.names()) {
+      if (remaining <= 0) return
       if (!name.startsWith(under)) continue
+      if (options.after !== undefined && name <= this.name(options.after)) continue
       const object = this.bucket.objects.get(name)
       if (object === undefined) continue
       yield {
@@ -126,6 +130,7 @@ class MemoryBlobStore implements BlobStore {
         size: object.bytes.byteLength,
         modifiedAt: object.modifiedAt,
       }
+      remaining--
     }
   }
 

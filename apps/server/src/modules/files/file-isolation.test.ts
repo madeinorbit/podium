@@ -159,16 +159,7 @@ async function twoWorkspaces() {
       now: () => clock,
     })
     const lake = new PartedLake(files, id, { partBytes: P })
-    const records: OrphanAuditRecords = {
-      pendingUploads: store.pendingUploads,
-      artifactUploads: store.artifactUploads,
-      panelArtifacts: async (issueIds) =>
-        (await store.issues.panel.forIssues(
-          'issuePanelArtifact',
-          issueIds,
-        )) as IssuePanelArtifactWire[],
-      lake: store.conversations.mirror,
-    }
+    const records: OrphanAuditRecords = { references: store.fileAudit, lake: true }
 
     await store.issues.upsertIssue(
       scope,

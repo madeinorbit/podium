@@ -234,6 +234,20 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
   statements.push(
     readFileSync(join(SQLITE_DRIZZLE_DIR, quotaPrune, 'migration.sql'), 'utf8').trim(),
   )
+  const fileAuditName = sqliteNames.find((name) => name.endsWith('_paged-file-audit'))
+  if (fileAuditName) {
+    const audit = readFileSync(join(SQLITE_DRIZZLE_DIR, fileAuditName, 'migration.sql'), 'utf8')
+    const start = audit.indexOf('-- Stored-file discovery.')
+    // migration:new renders once before the author appends its data backfill.
+    if (start >= 0)
+      statements.push(
+        ...audit
+          .slice(start)
+          .split(STATEMENT_BREAKPOINT)
+          .map((text) => text.trim())
+          .filter(Boolean),
+      )
+  }
   // The key order and layout drizzle-kit's `generate` writes, so a later
   // `drizzle-kit generate --config drizzle.config.pg.ts` reads this as its own.
   const written = {

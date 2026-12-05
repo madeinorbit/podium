@@ -56,6 +56,7 @@ import {
   type BlobGetResult,
   type BlobHead,
   type BlobListEntry,
+  type BlobListOptions,
   BlobNotFound,
   type BlobPutOptions,
   type BlobRange,
@@ -247,8 +248,14 @@ class LocalBlobStore implements BlobStore {
     )
   }
 
-  async *list(prefix: BlobKey): AsyncIterable<BlobListEntry> {
-    yield* this.walk(blobKey(prefix), this.path(prefix))
+  async *list(prefix: BlobKey, options: BlobListOptions = {}): AsyncIterable<BlobListEntry> {
+    let remaining = options.limit ?? Number.POSITIVE_INFINITY
+    if (remaining <= 0) return
+    for await (const entry of this.walk(blobKey(prefix), this.path(prefix), options.after)) {
+      yield entry
+      remaining--
+      if (remaining <= 0) return
+    }
   }
 
   async copy(from: BlobKey, to: BlobKey, opts: BlobCopyOptions = {}): Promise<void> {
@@ -405,7 +412,7 @@ class LocalBlobStore implements BlobStore {
     }
   }
 
-  private async *walk(key: string, dir: string): AsyncGenerator<BlobListEntry> {
+  private async *walk(key: string, dir: string, after?: BlobKey): AsyncGenerator<BlobListEntry> {
     let entries: Dirent[]
     try {
       entries = await readdir(dir, { withFileTypes: true })
@@ -424,9 +431,13 @@ class LocalBlobStore implements BlobStore {
       const childKey = `${key}/${entry.name}`
       const childPath = join(dir, entry.name)
       if (entry.isDirectory()) {
-        yield* this.walk(childKey, childPath)
+        // Skip completed subtrees without walking or statting their files.
+        if (after !== undefined && `${childKey}/` <= after && !after.startsWith(`${childKey}/`))
+          continue
+        yield* this.walk(childKey, childPath, after)
         continue
       }
+      if (after !== undefined && childKey <= after) continue
       const stats = await this.statFile(childPath)
       if (stats !== undefined) {
         yield {

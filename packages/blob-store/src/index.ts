@@ -32,6 +32,7 @@ export {
   type BlobGetResult,
   type BlobHead,
   type BlobListEntry,
+  type BlobListOptions,
   BlobNotFound,
   type BlobPutOptions,
   type BlobRange,

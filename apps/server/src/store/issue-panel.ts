@@ -214,10 +214,15 @@ const artifactSave = prepared((db, t) =>
         position: sql.placeholder('position'),
         path: sql.placeholder('path'),
         value: sql.placeholder('value'),
+        artifactId: sql.placeholder('artifactId'),
       })
       .onConflictDoUpdate({
         target: [t.issuePanelArtifacts.workspaceId, t.issuePanelArtifacts.id],
-        set: { path: sql`excluded.path`, value: sql`excluded.value` },
+        set: {
+          path: sql`excluded.path`,
+          value: sql`excluded.value`,
+          artifactId: sql`excluded.artifact_id`,
+        },
       }),
   ).prepare(),
 )
@@ -578,6 +583,7 @@ export class IssuePanelRepository {
           position,
           path: r.path,
           value: JSON.stringify(value),
+          artifactId: r.artifactId ?? null,
         })
         break
       }

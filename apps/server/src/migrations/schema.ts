@@ -1806,6 +1806,9 @@ export const conversationSegmentIncarnations = sqliteTable(
     ...workspaceColumn(),
   },
   (table) => [
+    index('idx_conversation_incarnations_active')
+      .on(table.workspaceId, table.machineId, table.nativeId, table.sequence)
+      .where(sql`${table.retiredAt} IS NULL`),
     index('conversation_segment_incarnations_native').on(
       table.workspaceId,
       table.machineId,
@@ -4907,6 +4910,8 @@ export const issuePanelArtifacts = sqliteTable(
     position: integer().notNull(),
     path: text().notNull(),
     value: text().notNull(),
+    /** Direct stored-file reference, projected from value on every panel write. */
+    artifactId: text('artifact_id').$type<ArtifactId>(),
     ...workspaceColumn(),
   },
   (t) => [
@@ -4919,6 +4924,7 @@ export const issuePanelArtifacts = sqliteTable(
     }),
     index('idx_issue_panel_artifacts_order').on(t.workspaceId, t.issueId, t.position, t.id),
     uniqueIndex('idx_issue_panel_artifacts_path').on(t.workspaceId, t.issueId, t.path),
+    index('idx_issue_panel_artifacts_file').on(t.workspaceId, t.issueId, t.artifactId),
   ],
 )
 export const issuePanelDeferred = sqliteTable(
@@ -5024,6 +5030,7 @@ export const pendingUploads = sqliteTable(
     primaryKey({ columns: [t.workspaceId, t.id], name: 'pending_uploads_pk' }),
     index('idx_pending_uploads_created').on(t.workspaceId, t.createdAt),
     index('idx_pending_uploads_claimed').on(t.workspaceId, t.claimedIssueId),
+    index('idx_pending_uploads_file').on(t.workspaceId, t.claimedIssueId, t.claimedArtifactId),
     check(
       'pending_uploads_claim_pair',
       sql`(claimed_issue_id IS NULL) = (claimed_artifact_id IS NULL)`,

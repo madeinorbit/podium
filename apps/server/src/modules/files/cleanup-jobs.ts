@@ -1,9 +1,7 @@
 import { type BlobKey, joinKey } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
-import type { IssuePanelArtifactWire } from '@podium/model'
 import { pendingUploadKey } from '../issues/pending-uploads'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
-import { scheduleJob } from '../jobs/schedule'
 import {
   ARTIFACT_UPLOAD_EXPIRY,
   FILE_AUDIT_EVERY_MS,
@@ -12,7 +10,7 @@ import {
   UPLOAD_MAX_AGE_MS,
 } from './cleanup-refs'
 import { fileJobStorage, filePassFenced } from './job-storage'
-import { OrphanAudit } from './orphan-audit'
+import { ORPHAN_AUDIT_BATCH, OrphanAudit } from './orphan-audit'
 
 const log = createLogger('server:file-cleanup')
 const BATCH = 100
@@ -96,7 +94,7 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
   })
   const audit = registry.define({
     ...FILE_ORPHAN_AUDIT,
-    maxItems: BATCH,
+    maxItems: ORPHAN_AUDIT_BATCH,
     run: async (ctx) =>
       await filePass(ctx, async () => {
         const store = ctx.store
@@ -104,39 +102,35 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
         const deps = fileJobStorage(ctx.database)
         const files = deps.files.forWorkspace(store.workspaceId)
         const auditTranscripts =
-          typeof deps.auditTranscripts === 'function'
+          ctx.payload?.lake ??
+          (typeof deps.auditTranscripts === 'function'
             ? await deps.auditTranscripts(store)
-            : deps.auditTranscripts
-        // Exception approved by POD-6951: the existing whole-root safety ceiling needs a
-        // whole pass. POD-7945 bounds its listings, reference reads and deletions.
-        const report = await new OrphanAudit(
+            : deps.auditTranscripts)
+        const batch = await new OrphanAudit(
           files,
           store.workspaceId,
           {
-            pendingUploads: store.pendingUploads,
-            artifactUploads: store.artifactUploads,
-            panelArtifacts: async (issueIds) =>
-              (await store.issues.panel.forIssues(
-                'issuePanelArtifact',
-                issueIds,
-              )) as IssuePanelArtifactWire[],
-            ...(auditTranscripts ? { lake: store.conversations.mirror } : {}),
+            references: store.fileAudit,
+            lake: auditTranscripts,
           },
           { now },
-        ).run()
-        log.info('file orphan audit', { roots: report.roots })
+        ).runBatch(ctx.payload, ctx.maxItems, ctx.signal, async (payload) => {
+          await ctx.checkpoint(async () => await store.fileAudit.progress(payload))
+        })
+        const { report } = batch
+        if (!batch.state) log.info('file orphan audit', { roots: report.roots })
         const remaining = Object.values(report.roots).reduce(
           (n, root) => n + root.listed - root.deleted,
           0,
         )
-        return await ctx.commit(async () => {
-          if (remaining > 0)
-            await scheduleJob(ctx.database, FILE_ORPHAN_AUDIT, {
-              workspaceId: store.workspaceId,
-              payload: undefined,
-              due: { at: now() + FILE_AUDIT_EVERY_MS },
-            })
-        }, 'done')
+        return await ctx.commit(
+          async () => await store.fileAudit.progress(batch.state),
+          batch.state
+            ? 'more'
+            : remaining > 0 || ctx.payload?.written
+              ? { again: { at: now() + FILE_AUDIT_EVERY_MS } }
+              : 'done',
+        )
       }),
   })
   return { pending, artifact, audit }

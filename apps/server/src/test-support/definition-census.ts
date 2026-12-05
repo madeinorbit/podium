@@ -109,6 +109,12 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   string,
   readonly (string | number)[]
 >([
+  [
+    'apps/server/src/store/file-audit.ts:referencesAmong',
+    ['artifacts', 'pending-uploads', 'transcripts'].flatMap((root) =>
+      [1, 4, 16, 64, 128].map((size) => `${root}|${size}`),
+    ),
+  ],
   ['apps/server/src/store/pending-uploads.ts:deleteUploadBatch', SIZES],
   // The collection fetch (POD-7085): every shape the record declarations can ask.
   ['apps/server/src/store/collections.ts:collectionRows', auditedCollectionShapes()],

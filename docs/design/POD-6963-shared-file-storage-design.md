@@ -476,10 +476,28 @@ there too. Each root is planned whole before anything goes: a plan that would de
 than 20 percent of the keys listed under its root (and more than 10 keys) is refused, deletes
 nothing, is logged with sample keys and reported, so a reference read that came back empty or
 short (a bug, a restored older database) cannot empty a workspace; an override per root and a
-dry run exist for an operator command. Its reads are one page per upload table, one panel read per 500 issues met, and the
-lake conversion's two cursor pages, pinned by a statement-count test. All three jobs run in
-each server process, hourly sweeps and a daily audit an hour after boot, through
-`modules/files/file-jobs.ts`, the seam POD-6962's leases replace.
+dry run exist for an operator command.
+
+POD-7295 moved cleanup into the durable worker jobs. POD-7945 bounds each audit claim to
+100 listed keys and one indexed reference statement: a VALUES row per candidate drives exact
+seeks on the upload keys, the panel's direct `artifact_id`, the upload claim pair and the
+transcript incarnation keys. A partial index serves the active incarnation lookup without
+walking archived history. Local listings skip completed subtrees; S3 uses `StartAfter` and
+bounded `MaxKeys`.
+
+The audit makes two paged passes per root. The first counts the entire root to decide its
+ceiling; the second rechecks age and references and spends at most that approved count.
+Its job payload holds only cursors, counters and five short samples per root. A delete batch
+reserves its allowance in a guarded checkpoint before storage I/O, so a crash cannot spend
+the allowance again; interrupted deletes can wait for the next daily pass. Storage I/O stays
+outside write transactions. Each batch's statement count is pinned on SQLite and Postgres.
+
+The first stored-file put or copy creates the daily job before writing bytes. Later writes
+preserve an in-progress cursor and leave another pass owed, including between claims. A
+nonempty root re-arms daily; an empty audit retires when no write remains owed. Upgrade
+discovery seeds one audit for every existing workspace, including those with no surviving
+file-reference rows, and visits its roots through the same bounded pages. New empty
+workspaces create no recurring audit.
 
 ### 2.10 What stays out
 

@@ -49,7 +49,7 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close()
 })
 
-async function fixture(liveTime = false) {
+async function fixture(liveTime = false, auditTranscripts = false) {
   const store = await openTestStore(':memory:')
   stores.push(store)
   let time = Date.now()
@@ -65,9 +65,11 @@ async function fixture(liveTime = false) {
   const fence = new PortableStateFence()
   const bucket = new MemoryBucket({ now: () => clock() - UPLOAD_MAX_AGE_MS - 1 })
   const storage = new MemoryBlobStorage(bucket)
-  const files = bindFileJobStorage(store.database, storage, fence, false).forWorkspace(
+  const files = bindFileJobStorage(store.database, storage, fence, auditTranscripts).forWorkspace(
     store.workspaceId,
   )
+  // Model the workspace after its one-time, empty upgrade discovery.
+  await store.database.jobs.cancel(store.workspaceId, FILE_ORPHAN_AUDIT.kind, '')
   const identity = await buildIdentity({
     database: store.identityDatabase(),
     secret: 'test-identity-secret-with-no-production-use',
@@ -97,6 +99,23 @@ async function fixture(liveTime = false) {
       time += ms
     },
   }
+}
+
+/** Drive one daily cycle across its real, independently claimed batches. */
+async function finishAudit(
+  f: Awaited<ReturnType<typeof fixture>>,
+  workspace = f.store.workspaceId,
+) {
+  for (let n = 0; n < 30; n++) {
+    const row = await f.store.database.jobs.get(workspace, FILE_ORPHAN_AUDIT.kind, '')
+    if (!row?.payloadJson) return
+    const result = await runJobNow(f.store.database, f.kinds, {
+      kind: FILE_ORPHAN_AUDIT.kind,
+      workspace,
+    })
+    expect(result?.outcome).not.toBe('failed')
+  }
+  throw new Error('audit did not finish in its batch bound')
 }
 
 const refs = [
@@ -215,6 +234,9 @@ for (const ref of refs)
           expectWithinLoopBudget(result)
         }
       else {
+        // The first audit batch only counts. Crash the deletion batch so its
+        // durable reservation and storage effects are both exercised.
+        if (ref === FILE_ORPHAN_AUDIT) await runJobNow(store.database, f.kinds, target)
         const result = await crashBetweenEffectAndFinish(store.database, f.kinds, target)
         expect(result?.outcome).not.toBe('failed')
         expectWithinLoopBudget(result)
@@ -227,7 +249,10 @@ for (const ref of refs)
         expect(await store.pendingUploads.get(uploadId)).toBeUndefined()
       if (ref === ARTIFACT_UPLOAD_EXPIRY)
         expect(await store.artifactUploads.get(asIssueId('iss_expiry'), uploadId)).toBeUndefined()
-      if (ref === FILE_ORPHAN_AUDIT) expect(await f.files.head(orphanKey)).toBeUndefined()
+      if (ref === FILE_ORPHAN_AUDIT) {
+        await finishAudit(f)
+        expect(await f.files.head(orphanKey)).toBeUndefined()
+      }
       if (ref === IDENTITY_INVITATION_EXPIRY)
         expect(
           await invitationById(identity.runtime.db()).run({ id: 'expired-invitation' }),
@@ -315,6 +340,7 @@ it('only stored bytes create an audit row; a nonempty workspace re-arms daily', 
   })
   await f.files.put(pendingUploadKey({ id, entry: 'a' }), new Uint8Array([1]))
   await runJobNow(db, f.kinds, { kind: FILE_ORPHAN_AUDIT.kind, workspace: f.store.workspaceId })
+  await finishAudit(f)
   expect(
     (await db.jobs.get(f.store.workspaceId, FILE_ORPHAN_AUDIT.kind, ''))?.dueAt,
   ).toBeGreaterThanOrEqual(f.time() + UPLOAD_MAX_AGE_MS)
@@ -353,11 +379,22 @@ it('the audit reads transcript policy for its claimed workspace only when it run
       new Uint8Array([1]),
     )
   expect(visited).toEqual([])
-  for (const store of [off, on])
-    await runJobNow(off.database, kinds, {
-      kind: FILE_ORPHAN_AUDIT.kind,
-      workspace: store.workspaceId,
-    })
+  for (const store of [off, on]) {
+    for (let n = 0; n < 10; n++) {
+      expect(
+        (
+          await runJobNow(off.database, kinds, {
+            kind: FILE_ORPHAN_AUDIT.kind,
+            workspace: store.workspaceId,
+          })
+        )?.outcome,
+      ).not.toBe('failed')
+      if (
+        !(await off.database.jobs.get(store.workspaceId, FILE_ORPHAN_AUDIT.kind, ''))?.payloadJson
+      )
+        break
+    }
+  }
   expect(visited).toEqual([off.workspaceId, on.workspaceId])
   expect(await off.database.jobs.get(off.workspaceId, FILE_ORPHAN_AUDIT.kind, '')).toBeUndefined()
   expect(
@@ -629,4 +666,114 @@ it('Postgres starts no planner statistics timer and periodic refresh issues no s
   } finally {
     intervals.mockRestore()
   }
+})
+
+it('storage writes preserve the live cursor and leave a daily reason if they arrive behind it', async () => {
+  const f = await fixture()
+  const database = f.store.database
+  const target = { kind: FILE_ORPHAN_AUDIT.kind, workspace: f.store.workspaceId }
+  await f.files.put(blobKey('artifacts/iss_expiry/a/file'), new Uint8Array([1]))
+  await runJobNow(database, f.kinds, target)
+  const cursor = (await database.jobs.get(f.store.workspaceId, target.kind, ''))!.payloadJson
+  expect(cursor).not.toBeNull()
+  await f.files.put(blobKey('artifacts/iss_expiry/b/file'), new Uint8Array([1]))
+  expect((await database.jobs.get(f.store.workspaceId, target.kind, ''))!.payloadJson).toBe(cursor)
+  const claimed = await database.jobs.claim({
+    workspace: f.store.workspaceId,
+    kind: target.kind,
+    key: '',
+    lane: 'worker',
+    holder: 'writing-race',
+    holdMs: 1_000,
+  })
+  expect(claimed).toBeDefined()
+  await f.files.put(blobKey('artifacts/iss_expiry/c/file'), new Uint8Array([1]))
+  expect((await database.jobs.get(f.store.workspaceId, target.kind, ''))!.payloadJson).toBe(cursor)
+  await f.store.transact(async () => {
+    await f.store.fileAudit.progress(undefined)
+    await database.jobs.finish({ ...claimed!, holder: 'writing-race' }, { kind: 'done' })
+  })
+  const pending = await database.jobs.get(f.store.workspaceId, target.kind, '')
+  expect(pending?.payloadJson).toBeNull()
+  expect(pending?.dueAt).toBeGreaterThanOrEqual(f.time() + UPLOAD_MAX_AGE_MS - 1_000)
+})
+
+for (const phase of ['count', 'delete'] as const)
+  it(`the production audit ${phase} batch has fixed statements at 5 and 200 rows`, async () => {
+    const counts: number[] = []
+    for (const size of [5, 200]) {
+      const f = await fixture()
+      const store = f.store
+      const issue = asIssueId('iss_expiry')
+      // A claim protects all z-kept members without loading the issue's panel.
+      await store.pendingUploads.insert({
+        id: randomUUID(),
+        ownerUserId: OWNER,
+        filename: 'a',
+        entry: 'a',
+        mediaType: 'text/plain',
+        size: 1,
+        createdAt: f.time(),
+        claimed: { issueId: issue, artifactId: 'z-kept' as never },
+      })
+      for (let n = 0; n < size; n++)
+        await f.files.put(blobKey(`artifacts/${issue}/z-kept/${n}`), new Uint8Array([1]))
+      for (let n = 0; n < 5; n++)
+        await f.files.put(blobKey(`artifacts/${issue}/a-orphan/${n}`), new Uint8Array([1]))
+      const target = { kind: FILE_ORPHAN_AUDIT.kind, workspace: store.workspaceId }
+      if (phase === 'delete') {
+        for (let n = 0; n < 4; n++) {
+          expect((await runJobNow(store.database, f.kinds, target))?.outcome).not.toBe('failed')
+          const state = JSON.parse(
+            (await store.database.jobs.get(store.workspaceId, target.kind, ''))!.payloadJson!,
+          )
+          if (state.phase === 'delete') break
+        }
+      }
+      const current = await store.database.jobs.get(store.workspaceId, target.kind, '')
+      await store.database.jobs.schedule({
+        workspace: store.workspaceId,
+        kind: target.kind,
+        key: '',
+        lane: 'worker',
+        dueAt: 0,
+        payloadJson: current?.payloadJson ?? null,
+      })
+      const runner = new JobRunner({ database: store.database, kinds: f.kinds, lane: 'worker' })
+      const sample = await countStatements(store, () =>
+        runner.runNow(target.kind, store.workspaceId),
+      )
+      await runner.close(0)
+      expect(sample.result?.outcome).not.toBe('failed')
+      const referenceReads = [...sample.byQuery].filter(([sql]) => /from \(values/i.test(sql))
+      expect(referenceReads.reduce((n, [, count]) => n + count, 0)).toBe(1)
+      counts.push(sample.statements)
+      if (phase === 'delete') {
+        for (let n = 0; n < 5; n++)
+          expect(await f.files.head(blobKey(`artifacts/${issue}/a-orphan/${n}`))).toBeUndefined()
+      } else {
+        const state = JSON.parse(
+          (await store.database.jobs.get(store.workspaceId, target.kind, ''))!.payloadJson!,
+        )
+        expect(state.roots.artifacts.listed).toBe(Math.min(100, size + 5))
+      }
+    }
+    // Both engines: claim, reference read, progress and finish. Deletes also
+    // renew the hold and reserve their allowance before touching storage.
+    expect(counts).toEqual(phase === 'count' ? [4, 4] : [6, 6])
+  })
+
+it('a write between batches stays owed after later roots finish empty', async () => {
+  const f = await fixture(false, true)
+  const target = { kind: FILE_ORPHAN_AUDIT.kind, workspace: f.store.workspaceId }
+  await runJobNow(f.store.database, f.kinds, target)
+  const orphan = blobKey('artifacts/iss_expiry/behind-cursor/file')
+  await f.files.put(orphan, new Uint8Array([1]))
+  await finishAudit(f)
+  const next = await f.store.database.jobs.get(f.store.workspaceId, target.kind, '')
+  expect(next?.dueAt).toBeGreaterThanOrEqual(f.time() + UPLOAD_MAX_AGE_MS - 1_000)
+  expect(next?.payloadJson).toBeNull()
+  await runJobNow(f.store.database, f.kinds, target)
+  await finishAudit(f)
+  expect(await f.files.head(orphan)).toBeUndefined()
 })

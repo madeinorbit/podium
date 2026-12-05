@@ -310,7 +310,7 @@ export class PendingUploadsRepository {
 
   /**
    * One page of every upload in id order, after `after` ('' for the first): the
-   * orphan audit's reference set. The table holds about a day of uploads.
+   * conversion and administrative walks. The daily audit uses direct key seeks.
    */
   async page(after: string, limit: number): Promise<PendingUploadRow[]> {
     return (await uploadsAfter(this.db).all({ after, limit })).map(fromStored)

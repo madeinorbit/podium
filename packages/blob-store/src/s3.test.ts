@@ -87,6 +87,24 @@ describeBlobStoreContract('s3 (in-process fake)', async () => {
 })
 
 describe('s3 adapter', () => {
+  it('bounds provider listing pages and resumes directly after a deleted cursor', () =>
+    withFake(async (fake, storage) => {
+      const store = storage.forWorkspace(asWorkspaceId('ws'))
+      for (let n = 0; n < 20; n++)
+        await store.put(blobKey(`g/${String(n).padStart(2, '0')}`), bytes('x'))
+      const first = []
+      for await (const entry of store.list(blobKey('g'), { limit: 3 })) first.push(entry.key)
+      await store.delete(first[2]!)
+      const second = []
+      for await (const entry of store.list(blobKey('g'), { after: first[2], limit: 3 }))
+        second.push(entry.key)
+      expect(second).toEqual(['g/03', 'g/04', 'g/05'])
+      const lists = fake.requests.filter((r) => r.query['list-type'] === '2')
+      expect(lists).toHaveLength(2)
+      expect(lists.map((r) => r.query['max-keys'])).toEqual(['3', '3'])
+      expect(lists[1]?.query['start-after']).toBe('ws/g/02')
+    }))
+
   it('keeps each workspace under its own prefix in one bucket', () =>
     withFake(async (fake, storage) => {
       const a = storage.forWorkspace(asWorkspaceId('ws-a'))

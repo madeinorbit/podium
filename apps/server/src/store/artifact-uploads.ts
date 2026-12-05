@@ -260,7 +260,7 @@ export class ArtifactUploadsRepository {
 
   /**
    * One page of every upload in key order, after `after` (none for the first):
-   * the orphan audit's reference set. The table holds about a day of uploads.
+   * conversion and administrative walks. The daily audit uses direct key seeks.
    */
   async page(after: ArtifactUploadRef | undefined, limit: number): Promise<ArtifactUploadRef[]> {
     return await uploadsAfter(this.db).all({

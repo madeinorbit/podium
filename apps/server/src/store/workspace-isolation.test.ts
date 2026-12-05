@@ -1219,6 +1219,18 @@ const othersGroup: Group = {
         await store.pendingUploads.delete('pending-1')
       },
     },
+    fileAudit: {
+      read: async ({ store }) => ({
+        pending: [
+          ...(await store.fileAudit.referenced('pending-uploads', [
+            { id: 'pending-1', entry: 'a.png' },
+          ])),
+        ],
+        staged: [
+          ...(await store.fileAudit.referenced('artifacts', [{ issue: ISS1, upload: 'upload-1' }])),
+        ],
+      }),
+    },
   },
 }
 
