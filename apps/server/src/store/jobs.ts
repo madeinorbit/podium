@@ -43,6 +43,7 @@ import { dialectOf } from './executor/dialect-prepared'
 import type { GlobalQueries, GlobalTables, StoreDb, StoreDrizzle } from './executor/sync-drizzle'
 import { preparedGlobal } from './executor/sync-drizzle'
 import { bareColumns, throughIndex } from './index-hints'
+import { jobDatabaseNow as dbNow } from './job-clock'
 
 /** The `workspace_id` of an install-level job: the installation's own work. */
 export const INSTALL_JOB_SCOPE = ''
@@ -118,16 +119,6 @@ export interface ParkedJobs {
 }
 
 const P = (name: string) => sql.placeholder(name)
-
-/**
- * The database's clock in epoch milliseconds. One value per statement on both engines: SQLite's
- * `'now'` is fixed for a statement, Postgres's `statement_timestamp()` is the statement's start.
- */
-function dbNow(db: StoreDrizzle): SQL<number> {
-  return dialectOf(db) === 'pg'
-    ? sql<number>`(floor(extract(epoch from statement_timestamp()) * 1000))::bigint`
-    : sql<number>`CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)`
-}
 
 /** The smaller of two non-null values. */
 function least(db: StoreDrizzle, a: SQL | unknown, b: SQL | unknown): SQL {

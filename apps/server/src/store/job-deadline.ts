@@ -2,6 +2,7 @@
 import { type SQL, sql } from 'drizzle-orm'
 import { dialectOf } from './executor/dialect-prepared'
 import { type StoreDrizzle, type StoreTables, WORKSPACE } from './executor/sync-drizzle'
+import { jobDatabaseNow } from './job-clock'
 
 /**
  * Fold the point lookup into a producer's INSERT RETURNING (POD-7955). A saved
@@ -15,7 +16,7 @@ export function jobDeadlineNeeded(
   t: StoreTables,
   kind: string,
   key: string | SQL,
-  at: SQL,
+  at: SQL = jobDatabaseNow(db),
 ): SQL<number> {
   const j = t.jobs
   const deadline = sql`CAST(${at} AS bigint)`
