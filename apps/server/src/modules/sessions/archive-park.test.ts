@@ -103,7 +103,10 @@ describe('archive parks the session process [POD-108]', () => {
       archived: true,
     })
     await settleLocalRefresh(reg.sessionStore)
-    expect(gitCleanup).toHaveBeenCalledWith(sessionId)
+    // POD-7292: a completed NOTIFY send can precede this process's LISTEN delivery.
+    await vi.waitFor(() => expect(gitCleanup).toHaveBeenCalledWith(sessionId), {
+      timeout: 5_000,
+    })
 
     const m = await meta(reg, sessionId)
     expect(m?.archived).toBe(true)
@@ -256,7 +259,10 @@ describe('archive parks the session process [POD-108]', () => {
     await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
     await settleLocalRefresh(reg.sessionStore)
 
-    expect(gitCleanup).toHaveBeenCalledWith(sessionId)
+    // POD-7292: await the cleanup itself, including a notification still in transit.
+    await vi.waitFor(() => expect(gitCleanup).toHaveBeenCalledWith(sessionId), {
+      timeout: 5_000,
+    })
     expect(await meta(reg, sessionId)).toBeUndefined()
   })
 })
