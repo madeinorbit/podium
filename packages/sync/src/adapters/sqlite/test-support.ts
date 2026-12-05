@@ -221,7 +221,10 @@ function testQueriesOn(rootDb: FullTestDrizzle, workspaceId: string): TestSyncQu
         }),
       )
       // A refused write must not prevent the next queued operation from running.
-      testTransactionTails.set(rootDb, pending.catch(() => undefined))
+      testTransactionTails.set(
+        rootDb,
+        pending.catch(() => undefined),
+      )
       return await pending
     },
   }
