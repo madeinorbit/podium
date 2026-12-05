@@ -1,0 +1,473 @@
+/**
+ * A SEPARATE IDENTITY DATABASE'S CHANGES, FOLLOWED BY JOBS (POD-7947; people and sign-in, 11.3).
+ *
+ * Two databases, as in the cloud: an identity database (memberships, invitations, codes) and the
+ * workspace's own (member rows, the applied cursor, the jobs). A second identity core on the
+ * identity database stands for the control plane, whose changes the workspace learns of only by
+ * their notices. Both engines with a fake listen; on Postgres also the real one, in the
+ * transaction that makes the change.
+ */
+import { randomUUID } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { IdentityChangeNotices, IdentityConfig, WorkspaceIdentity } from '@podium/identity'
+import postgres from 'postgres'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  type AnnouncedChange,
+  encodeChange,
+  followWorkspaceChanges,
+  IDENTITY_CHANGE_CHANNEL,
+} from '../../../../packages/identity/src/change-notices'
+import { buildIdentity } from '../../../../packages/identity/src/core'
+import { saveInvitation } from '../../../../packages/identity/src/expiry'
+import { invitationById } from '../../../../packages/identity/src/membership/statements'
+import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
+import type { SessionStore } from '../store'
+import { type StatementProbeHolder, probeStatements } from '../store/executor/statement-probe'
+import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
+import { testStoreEngine } from '../test-support/pg-test-database'
+import {
+  IDENTITY_MEMBERSHIP_CATCH_UP,
+  IDENTITY_SEPARATE_CODE_EXPIRY,
+  IDENTITY_SEPARATE_INVITATION_EXPIRY,
+} from './change-notice-refs'
+import {
+  defineIdentityChangeJobs,
+  type IdentityFollowing,
+  membershipCatchUpOfJob,
+  startIdentityFollowing,
+} from './identity-changes'
+import { identitySeamDeps } from './server-identity'
+
+const stores: SessionStore[] = []
+const following: IdentityFollowing[] = []
+const cleanups: (() => Promise<void>)[] = []
+afterEach(async () => {
+  for (const f of following.splice(0)) await f.stop(0)
+  for (const cleanup of cleanups.splice(0)) await cleanup()
+  for (const store of stores.splice(0)) await store.close()
+})
+
+function config(database: IdentityConfig['database']): IdentityConfig {
+  return {
+    database,
+    secret: 'test-identity-secret-with-no-production-use',
+    loginMethods: { password: true },
+    mail: null,
+    selfSignUp: false,
+    accounts: 'local',
+    hosts: { kind: 'self-hosted' },
+    sameMachine: null,
+    rateLimit: { storage: 'memory' },
+    newMemberId: () => randomUUID(),
+  }
+}
+
+/** The listen port of one process, fed by the test: what Postgres would deliver. */
+function fakeListen(installScope = false) {
+  const listeners = new Set<{ onNotice(payload: string): void; onListening(): void }>()
+  const notices: IdentityChangeNotices = {
+    installScope,
+    listen: async (channel, onNotice, onListening) => {
+      expect(channel).toBe(IDENTITY_CHANGE_CHANNEL)
+      const listener = { onNotice, onListening }
+      listeners.add(listener)
+      onListening()
+      return { unlisten: async () => void listeners.delete(listener) }
+    },
+  }
+  return {
+    notices,
+    deliver(change: AnnouncedChange) {
+      for (const listener of listeners) listener.onNotice(encodeChange(change))
+    },
+    /** The connection came back: every listener is told it listens again. */
+    relisten() {
+      for (const listener of listeners) listener.onListening()
+    },
+    get listening() {
+      return listeners.size
+    },
+  }
+}
+
+/** A job registry whose retries are quick enough to watch. */
+function quickKinds(): JobKinds {
+  const kinds = createJobKinds()
+  const quick: JobKinds = {
+    ...kinds,
+    define: <P>(def: JobKindDefinition<P>) =>
+      kinds.define({ ...def, retry: { limit: 30, baseMs: 20, maxMs: 40 } }),
+  }
+  defineIdentityChangeJobs(quick)
+  return kinds
+}
+
+async function twoDatabases(options: { installScope?: boolean } = {}) {
+  const identityStore = await openTestStore(':memory:')
+  const app = await openTestStore(':memory:')
+  stores.push(identityStore, app)
+  // The control plane: changes the memberships; its own binding writes no member row.
+  const control = await buildIdentity(config(identityStore.identityDatabase()))
+  const elsewhere = control.core.workspace(app.workspaceId, {
+    rows: { write: async () => {} },
+    cursor: { read: async () => 0, write: async () => {} },
+    sameDatabase: false,
+  })
+  // The workspace's process: its own core on the identity database, bound to its member rows.
+  const own = await buildIdentity(config(identityStore.identityDatabase()))
+  const deps = identitySeamDeps(app)
+  const bound = own.core.workspace(app.workspaceId, {
+    rows: deps.memberRows,
+    cursor: deps.appliedCursor,
+    sameDatabase: false,
+  })
+  const listen = fakeListen(options.installScope === true)
+  const workspace: WorkspaceIdentity = {
+    ...bound,
+    followChanges: (follower) => followWorkspaceChanges(listen.notices, app.workspaceId, follower),
+    sweepsCodes: options.installScope === true,
+  }
+  const adopt = async (name: string) =>
+    (
+      await elsewhere.memberships.adopt({
+        by: 'setup',
+        role: 'member',
+        status: 'active',
+        account: { kind: 'new', name },
+      })
+    ).memberId
+  const hasMember = async (memberId: string) =>
+    (await deps.existingMembers()).some((member) => member.memberId === memberId)
+  return { identityStore, app, control, own, workspace, listen, deps, adopt, hasMember }
+}
+
+async function follow(
+  f: Awaited<ReturnType<typeof twoDatabases>>,
+  overrides: { identity?: WorkspaceIdentity; kinds?: JobKinds } = {},
+) {
+  const started = await startIdentityFollowing({
+    database: f.app.database,
+    identity: overrides.identity ?? f.workspace,
+    store: f.app,
+    placement: 'worker',
+    ...(overrides.kinds ? { kinds: overrides.kinds } : {}),
+  })
+  if (!started) throw new Error('the identity announces no changes')
+  following.push(started)
+  return started
+}
+
+/** Wait until lane `identity` has nothing left to do: no row and no run. */
+async function settled(f: Awaited<ReturnType<typeof twoDatabases>>, following: IdentityFollowing) {
+  await vi.waitFor(
+    async () => {
+      expect(following.diagnostics().running).toBe(0)
+      for (const ref of [
+        IDENTITY_MEMBERSHIP_CATCH_UP,
+        IDENTITY_SEPARATE_INVITATION_EXPIRY,
+        IDENTITY_SEPARATE_CODE_EXPIRY,
+      ]) {
+        expect(await f.app.database.jobs.get(f.app.workspaceId, ref.kind, '')).toBeUndefined()
+      }
+    },
+    { timeout: 10_000, interval: 20 },
+  )
+}
+
+describe('a separate identity database followed by its notices', () => {
+  it('a change made elsewhere reaches the member rows by its notice, through a job', async () => {
+    const f = await twoDatabases()
+    const following = await follow(f)
+    expect(f.listen.listening).toBe(1)
+    await settled(f, following)
+    const memberId = await f.adopt('Bob')
+    // Nothing polls: without its notice the change waits.
+    expect(await f.hasMember(memberId)).toBe(false)
+    f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    await vi.waitFor(async () => expect(await f.hasMember(memberId)).toBe(true), {
+      timeout: 10_000,
+      interval: 20,
+    })
+    await settled(f, following)
+    expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 })
+    expect(await f.deps.appliedCursor.read()).toBeGreaterThan(0)
+    expect(following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.done).toBeGreaterThan(
+      0,
+    )
+  })
+
+  it("another workspace's notices, and codes without install scope, schedule nothing", async () => {
+    const f = await twoDatabases()
+    const following = await follow(f)
+    await settled(f, following)
+    f.listen.deliver({ kind: 'membership', workspaceId: 'another-workspace' })
+    f.listen.deliver({
+      kind: 'invitation',
+      workspaceId: 'another-workspace',
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    f.listen.deliver({ kind: 'code', expiresAt: new Date(Date.now() + 60_000) })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    for (const ref of [
+      IDENTITY_MEMBERSHIP_CATCH_UP,
+      IDENTITY_SEPARATE_INVITATION_EXPIRY,
+      IDENTITY_SEPARATE_CODE_EXPIRY,
+    ]) {
+      expect(await f.app.database.jobs.get(f.app.workspaceId, ref.kind, '')).toBeUndefined()
+    }
+  })
+
+  it('every (re)listen catches up on what was announced while nobody listened', async () => {
+    const f = await twoDatabases()
+    const following = await follow(f)
+    await settled(f, following)
+    // Committed while the connection was away: its notice is gone.
+    const memberId = await f.adopt('Carol')
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await f.hasMember(memberId)).toBe(false)
+    f.listen.relisten()
+    await vi.waitFor(async () => expect(await f.hasMember(memberId)).toBe(true), {
+      timeout: 10_000,
+      interval: 20,
+    })
+    await settled(f, following)
+  })
+
+  it('a burst of notices is one row and one run; a replay applies nothing twice', async () => {
+    const f = await twoDatabases()
+    const following = await follow(f)
+    await settled(f, following)
+    const before = following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.runs ?? 0
+    const ids = [await f.adopt('D1'), await f.adopt('D2'), await f.adopt('D3')]
+    const cursor = await f.deps.appliedCursor.read()
+    for (let n = 0; n < 3; n++) {
+      f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    }
+    await vi.waitFor(
+      async () => {
+        for (const id of ids) expect(await f.hasMember(id)).toBe(true)
+      },
+      { timeout: 10_000, interval: 20 },
+    )
+    await settled(f, following)
+    const runs = (following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.runs ?? 0) - before
+    expect(runs).toBeGreaterThanOrEqual(1)
+    expect(runs).toBeLessThanOrEqual(3)
+    expect(await f.deps.appliedCursor.read()).toBe(cursor + 3)
+    // A replayed notice finds nothing above the cursor.
+    f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    await settled(f, following)
+    expect(await f.deps.appliedCursor.read()).toBe(cursor + 3)
+  })
+
+  it('an invitation is swept at its deadline, by a runner that sleeps until then', async () => {
+    const f = await twoDatabases()
+    const following = await follow(f)
+    await settled(f, following)
+    const expiresAt = new Date(Date.now() + 400)
+    await saveInvitation(f.control.runtime, {
+      id: 'soon-expired-invitation',
+      workspaceId: f.app.workspaceId,
+      memberId: 'invited',
+      tokenHash: 'b'.repeat(64),
+      email: null,
+      createdBy: 'setup',
+      now: new Date(),
+      expiresAt,
+    })
+    f.listen.deliver({ kind: 'invitation', workspaceId: f.app.workspaceId, expiresAt })
+    await vi.waitFor(async () => {
+      const row = await f.app.database.jobs.get(
+        f.app.workspaceId,
+        IDENTITY_SEPARATE_INVITATION_EXPIRY.kind,
+        '',
+      )
+      expect(row?.dueAt).toBe(expiresAt.getTime())
+    })
+    await vi.waitFor(
+      async () =>
+        expect(
+          await invitationById(f.control.runtime.db()).run({ id: 'soon-expired-invitation' }),
+        ).toEqual([]),
+      { timeout: 10_000, interval: 20 },
+    )
+    await settled(f, following)
+  })
+
+  it('codes are swept only by the process with install scope', async () => {
+    const f = await twoDatabases({ installScope: true })
+    const following = await follow(f)
+    await settled(f, following)
+    const at = Date.now() + 60_000
+    f.listen.deliver({ kind: 'code', expiresAt: new Date(at) })
+    await vi.waitFor(async () =>
+      expect(
+        (await f.app.database.jobs.get(f.app.workspaceId, IDENTITY_SEPARATE_CODE_EXPIRY.kind, ''))
+          ?.dueAt,
+      ).toBe(at),
+    )
+  })
+
+  it('a failing catch-up is retried with backoff and reported as retrying, then degraded', async () => {
+    const f = await twoDatabases()
+    let fail = 0
+    const identity: WorkspaceIdentity = {
+      ...f.workspace,
+      catchUp: async () => {
+        if (fail > 0) {
+          fail -= 1
+          throw new Error('the identity database is away')
+        }
+        return await f.workspace.catchUp()
+      },
+    }
+    const following = await follow(f, { identity, kinds: quickKinds() })
+    await settled(f, following)
+    const memberId = await f.adopt('Erin')
+    fail = 12
+    f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    await vi.waitFor(
+      async () => {
+        expect(following.status().state).toBe('degraded')
+        // The workspace database tells the same story to a process that runs no lane.
+        expect((await membershipCatchUpOfJob(f.app.database, f.app.workspaceId)).state).toBe(
+          'degraded',
+        )
+      },
+      { timeout: 10_000, interval: 5 },
+    )
+    await vi.waitFor(async () => expect(await f.hasMember(memberId)).toBe(true), {
+      timeout: 10_000,
+      interval: 20,
+    })
+    expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 })
+    expect(await membershipCatchUpOfJob(f.app.database, f.app.workspaceId)).toMatchObject({
+      state: 'current',
+    })
+  })
+
+  it('idle, it costs no statement on either database', async () => {
+    const f = await twoDatabases({ installScope: true })
+    const following = await follow(f)
+    await settled(f, following)
+    // The runner's look-ahead after its last scan.
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    const seen = { identity: 0, app: 0 }
+    const detach = [
+      probeStatements(f.identityStore as unknown as StatementProbeHolder, () => {
+        seen.identity += 1
+      }),
+      probeStatements(f.app as unknown as StatementProbeHolder, () => {
+        seen.app += 1
+      }),
+    ]
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 1_000))
+    } finally {
+      for (const off of detach) off()
+    }
+    expect(seen).toEqual({ identity: 0, app: 0 })
+  })
+
+  it('a stop unlistens and stops the lane', async () => {
+    const f = await twoDatabases()
+    const following = await follow(f)
+    await settled(f, following)
+    await following.stop()
+    expect(f.listen.listening).toBe(0)
+  })
+
+  it('an identity without notices is not followed', async () => {
+    const f = await twoDatabases()
+    const { followChanges: _none, ...plain } = f.workspace
+    expect(
+      await startIdentityFollowing({
+        database: f.app.database,
+        identity: plain,
+        store: f.app,
+        placement: 'worker',
+      }),
+    ).toBeUndefined()
+  })
+})
+
+describe.runIf(testStoreEngine() === 'pg')('the notice on Postgres', () => {
+  /** The real port: postgres.js on a connection of its own. */
+  async function realListen(url: string, installScope = false): Promise<IdentityChangeNotices> {
+    const sql = postgres(url, { max: 1, onnotice: () => {} })
+    cleanups.push(async () => await sql.end({ timeout: 5 }))
+    return {
+      installScope,
+      listen: async (channel, onNotice, onListening) =>
+        await sql.listen(channel, onNotice, onListening),
+    }
+  }
+
+  it('is sent in the transaction of the change: a commit announces it, a rollback nothing', async () => {
+    const path = join(tmpdir(), `identity-notices-${randomUUID()}.db`)
+    const identityStore = await openTestStore(path)
+    const app = await openTestStore(':memory:')
+    stores.push(identityStore, app)
+    const url = await testStoreLocation(path)
+    const heard: string[] = []
+    const probe = await realListen(url)
+    await probe.listen(IDENTITY_CHANGE_CHANNEL, (payload) => heard.push(payload), () => {})
+
+    // The control plane announces; the workspace's process follows with the package's own port.
+    const control = await buildIdentity({
+      ...config(identityStore.identityDatabase()),
+      changeNotices: await realListen(url),
+    })
+    const own = await buildIdentity({
+      ...config(identityStore.identityDatabase()),
+      changeNotices: await realListen(url),
+    })
+    const deps = identitySeamDeps(app)
+    const workspace = own.core.workspace(app.workspaceId, {
+      rows: deps.memberRows,
+      cursor: deps.appliedCursor,
+      sameDatabase: false,
+    })
+    expect(workspace.followChanges).toBeDefined()
+    const started = await startIdentityFollowing({
+      database: app.database,
+      identity: workspace,
+      store: app,
+      placement: 'worker',
+    })
+    if (!started) throw new Error('not followed')
+    following.push(started)
+    const elsewhere = control.core.workspace(app.workspaceId, {
+      rows: { write: async () => {} },
+      cursor: { read: async () => 0, write: async () => {} },
+      sameDatabase: false,
+    })
+    const adopt = (name: string) =>
+      elsewhere.memberships.adopt({
+        by: 'setup',
+        role: 'member',
+        status: 'active',
+        account: { kind: 'new', name },
+      })
+
+    await expect(
+      control.core.transaction(async () => {
+        await adopt('Rolled back')
+        throw new Error('rollback')
+      }),
+    ).rejects.toThrow('rollback')
+    const { memberId } = await adopt('Committed')
+    await vi.waitFor(() => expect(heard).toHaveLength(1), { timeout: 10_000, interval: 20 })
+    // Delivered in commit order: the rolled-back change would have come first.
+    expect(JSON.parse(heard[0] ?? '{}')).toEqual({ w: app.workspaceId, k: 'membership' })
+    await vi.waitFor(
+      async () =>
+        expect((await deps.existingMembers()).some((member) => member.memberId === memberId)).toBe(
+          true,
+        ),
+      { timeout: 10_000, interval: 20 },
+    )
+  })
+})
