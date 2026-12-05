@@ -83,9 +83,7 @@ describe('sessions.handoff: the input is composed, not restated', () => {
     // branding is compile-time, so a field swapped for a fresh `z.string()` is
     // byte-identical on the wire and passes every golden fixture.
     expect(sessionHandoffInput.shape.sessionId).toBe(SessionIdentity.shape.sessionId)
-    expect(sessionHandoffInput.shape.machineId).toBe(
-      SessionPlacement.shape.machineId.unwrap(),
-    )
+    expect(sessionHandoffInput.shape.machineId).toBe(SessionPlacement.shape.machineId.unwrap())
   })
 
   it('requires the target machine, where the session aggregate leaves it optional', () => {
@@ -118,7 +116,7 @@ describe('sessions.handoff: the input is composed, not restated', () => {
     expect(findCapabilitySnapshotKeys(sessionHandoffInput)).toEqual([])
   })
 
-  it("the audit can say YES, so its NO above means something", () => {
+  it('the audit can say YES, so its NO above means something', () => {
     // The instrument check. A detector that answered `[]` for everything would make
     // the assertion above vacuous, and it would look identical.
     const planted = sessionHandoffInput.extend({
@@ -175,7 +173,11 @@ describe('the D18.3 lint this contract is the first tenant of', () => {
     const innocent = {
       ...sessionHandoffContract,
       name: 'sessions.rename',
-      policy: { ...sessionHandoffContract.policy, resource: 'session' as const, machineVerb: undefined },
+      policy: {
+        ...sessionHandoffContract.policy,
+        resource: 'session' as const,
+        machineVerb: undefined,
+      },
       delivery: { ...sessionHandoffContract.delivery, class: 'offline-eligible' as const },
     }
     expect(classificationErrors(innocent as AnyCommandContract)).toEqual([])

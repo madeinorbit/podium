@@ -14,7 +14,6 @@
 
 /** A sender and the ids of its messages this pointer stands for. */
 export interface MailPointerSender {
-  /** The server's principal label (`issue:POD-13`, `superagent`, …). */
   from: string
   /** Message ids, in arrival order; empty for a legacy pointer. */
   ids: string[]

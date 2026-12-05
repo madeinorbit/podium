@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  type AgentPrincipal,
   asCapabilityRef,
   asDeviceId,
   asUserId,
-  type AgentPrincipal,
   type Principal,
   principalRoutingId,
 } from './principal'
@@ -11,9 +11,9 @@ import {
   asSubscriberId,
   controlEntityDelivery,
   entityRoutingKey,
+  PlaneRouter,
   parseEntityRoutingKey,
   parseRoomRoutingKey,
-  PlaneRouter,
   principalRoutingKey,
   principalRoutingKeyFromId,
   roomRoutingKey,
@@ -237,7 +237,7 @@ describe('ADR 7 Amendment 1 D13 — ONE routing primitive, parameterized by dura
   it('does not alias (identity, delegation) pairs that split differently', () => {
     // The classic unescaped-concat collision, and NOT hypothetical for this
     // brand: AgentIdentityId is shared with the attribution actor, where
-    // `'superagent:' + threadId` is a real mint. Unescaped, both of these are
+
     // 'agent:a:b:c'. An aliased routing key is an aliased AUDIENCE.
     const left: AgentPrincipal = { ...agentUnder('c'), agentIdentity: 'a:b' as never }
     const right: AgentPrincipal = { ...agentUnder('b:c'), agentIdentity: 'a' as never }

@@ -402,10 +402,7 @@ export const sessionStateInputs = {
  * THE canonical session-state contract list, dotted wire names — one place a
  * gate, an audit or a transport can ask "is this proc migrated?".
  */
-export const SESSION_STATE_COMMAND_TABLES = [
-  sessionStateCommands,
-  snoozeCommands,
-] as const
+export const SESSION_STATE_COMMAND_TABLES = [sessionStateCommands, snoozeCommands] as const
 
 /** Every `namespace.key` in the session-state class. */
 export function sessionStateCommandNames(): string[] {

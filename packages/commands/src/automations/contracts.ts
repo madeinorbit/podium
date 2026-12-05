@@ -277,7 +277,7 @@ const REAUTHORIZATION =
   'Re-authorized at every apply against the delegation resolved LIVE (ADR 9 D5 A1): the caller’s own ' +
   'scope intersected with its human’s CURRENT rights, never a capability frozen when the automation ' +
   'was written. AND AT EVERY FIRE, which is the half that matters here — a scheduled automation is ' +
-  'DELEGATED like the superagent (ADR 9 D8 S6), so it runs as its creator with that creator’s rights ' +
+  'Delegated (ADR 9 D8 S6), so it runs as its creator with that creator’s rights ' +
   'as they stand at the occurrence; disabling that account stops the automation by intersection, with ' +
   'no reaper to write and none to forget. A delegation that no longer resolves denies the write, and ' +
   'the denial is byte-identical to an unknown automation id (Amendment 1 D20.2).'
@@ -305,17 +305,6 @@ const AUTOMATION_DELIVERY: DeliveryPolicy = {
   applyTimeReauthorization: REAUTHORIZATION,
 }
 
-/**
- * Reviewed, and the two candidates are NAMED rather than the list being left
- * empty by default.
- *
- * `prompt` is the operator's own instruction text to an agent — private prose,
- * and the one field of an automation whose content is theirs rather than
- * structural. `repoPath` is an absolute filesystem path into their machine, the
- * same shape POD-383 redacted on `superagent.sendTurn`'s focus paths. Neither is a
- * credential; both leak the layout or the intent of a private tree if a log
- * captures them.
- */
 const AUTOMATION_REDACTION: RedactionPolicy = {
   reviewed: true,
   inputPaths: ['prompt', 'repoPath'],
@@ -405,7 +394,7 @@ const CREATES_AN_AUTOMATION = {
   note:
     'The automation is owned by the human the write is on behalf of — DECLARED, per the matrix row’s ' +
     '`inheritanceOnCreate: on-behalf-of-human`, and not inherited from any parent: a delegated ' +
-    'schedule’s ceiling IS its human (ADR 9 D8 S6), the same shape as a superagent thread. Each later ' +
+    'schedule’s ceiling IS its human (ADR 9 D8 S6). Each later ' +
     'OCCURRENCE mints an automation-typed issue, a session and a run row; a run inherits its ' +
     'definition, so all three land on the same human without a second declaration.',
 } as const

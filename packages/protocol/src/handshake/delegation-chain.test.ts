@@ -10,10 +10,7 @@ import {
 } from './delegation-chain'
 import { fakeDelegations } from './test-support'
 
-const link = (
-  ref: string,
-  over: Partial<Omit<DelegationLink, 'ref'>> = {},
-): DelegationLink => ({
+const link = (ref: string, over: Partial<Omit<DelegationLink, 'ref'>> = {}): DelegationLink => ({
   ref: asDelegationRef(ref),
   agentIdentity: asAgentIdentityId(over.agentIdentity ?? `agent-${ref}`),
   scope: over.scope ?? { kind: 'spawned-for', issueId: asIssueId('iss-1') },
@@ -97,14 +94,17 @@ describe('delegation chain resolution', () => {
       link('leaf', {
         delegatedBy: asDelegationRef('root'),
         rootUser: null,
-        scope: { kind: 'everything-human-can-see', justification: 'superagent' },
+        scope: { kind: 'everything-human-can-see', justification: 'scheduled-automation' },
       }),
     ])
     expect(result).toEqual({ ok: false, reason: 'widening-delegation' })
   })
 
-  it("allows a superagent's sub-agents to stay at the ceiling", () => {
-    const broad = { kind: 'everything-human-can-see', justification: 'superagent' } as const
+  it("allows an automation's sub-agents to stay at the ceiling", () => {
+    const broad = {
+      kind: 'everything-human-can-see',
+      justification: 'scheduled-automation',
+    } as const
     const result = resolve('leaf', [
       link('root', { scope: broad }),
       link('leaf', { delegatedBy: asDelegationRef('root'), rootUser: null, scope: broad }),
@@ -120,16 +120,12 @@ describe('the broad-scope exception is expressed as an exception', () => {
 
   it('broad scope cannot be reached by omission — it needs a justification', () => {
     // There is no way to spell a broad scope without naming why it is broad;
-    // `justification` is required by the type, and these are the only two values.
-    const superagent = {
-      kind: 'everything-human-can-see',
-      justification: 'superagent',
-    } as const
+    // `justification` is required by the type.
     const scheduled = {
       kind: 'everything-human-can-see',
       justification: 'scheduled-automation',
     } as const
-    expect([superagent, scheduled].every(isBroadDelegation)).toBe(true)
+    expect(isBroadDelegation(scheduled)).toBe(true)
   })
 
   it('widening is judged conservatively: an unbounded parent bounds nothing', () => {

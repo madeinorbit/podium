@@ -229,7 +229,9 @@ describe('run-scoped idempotency', () => {
     // ACCEPTED, so the check is the intersection it claims to be and not a
     // blanket requirement wearing a narrower name.
     expect(() => assertAdvanceIsDeliverable({ ...stepped, stepId: 's1' })).not.toThrow()
-    expect(() => assertAdvanceIsDeliverable({ ...stepped, mutationId: asMutationId('m1') })).not.toThrow()
+    expect(() =>
+      assertAdvanceIsDeliverable({ ...stepped, mutationId: asMutationId('m1') }),
+    ).not.toThrow()
     expect(() =>
       assertAdvanceIsDeliverable({ ...stepped, stepId: 's1', mutationId: asMutationId('m1') }),
     ).not.toThrow()
@@ -261,11 +263,19 @@ describe('run-scoped idempotency', () => {
     })
     expect(a).not.toBe(b)
     // …and to the COMMAND, so a skip and a retry replayed under one id differ.
-    const c = advanceIdempotencyKey({ contract: 'workflows.skip', runId: 'r1', mutationId: asMutationId('m') })
+    const c = advanceIdempotencyKey({
+      contract: 'workflows.skip',
+      runId: 'r1',
+      mutationId: asMutationId('m'),
+    })
     expect(c).not.toBe(a)
     // Same command, same run, same id — the one case that MUST collide.
     expect(
-      advanceIdempotencyKey({ contract: 'workflows.checkpoint', runId: 'r1', mutationId: asMutationId('m') }),
+      advanceIdempotencyKey({
+        contract: 'workflows.checkpoint',
+        runId: 'r1',
+        mutationId: asMutationId('m'),
+      }),
     ).toBe(a)
   })
 })

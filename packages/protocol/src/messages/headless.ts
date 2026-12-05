@@ -82,7 +82,7 @@ export const HeadlessTurnRequestMessage = z.object({
   ownerUserId: UserIdField.optional(),
   createdBy: Attribution.optional(),
   issueId: IssueIdField.optional(),
-  /** Superagent thread this turn belongs to (opaque to the daemon). */
+  /** Opaque turn grouping identifier, also used for shipping repairs. */
   threadId: ThreadIdField,
   agent: HarnessAgent,
   model: z.string().optional(),

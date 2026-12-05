@@ -102,12 +102,7 @@ describe('exposure is DEFAULT-CLOSED, and that is the only default', () => {
 })
 
 describe('the visibility-class split (§3.1.1 / §3.3)', () => {
-  const perUserState = [
-    'sessions.markRead',
-    'sessions.markUnread',
-    'snoozes.set',
-    'snoozes.clear',
-  ]
+  const perUserState = ['sessions.markRead', 'sessions.markUnread', 'snoozes.set', 'snoozes.clear']
   const ownedSession = [
     'sessions.rename',
     'sessions.setArchived',
@@ -165,7 +160,6 @@ describe('offline classes match POD-379’s outbox oracle exactly', () => {
     const eligible = contracts.filter((c) => c.def.offline === 'eligible').map((c) => c.name)
     expect(eligible.sort()).toEqual(OFFLINE_ELIGIBLE.sort())
   })
-
 })
 
 describe('redaction', () => {
@@ -287,9 +281,6 @@ describe('input schemas preserve the shipped router validation', () => {
   })
 
   it('every table namespace matches the tRPC router it replaces', () => {
-    expect(SESSION_STATE_COMMAND_TABLES.map((t) => t.namespace)).toEqual([
-      'sessions',
-      'snoozes',
-    ])
+    expect(SESSION_STATE_COMMAND_TABLES.map((t) => t.namespace)).toEqual(['sessions', 'snoozes'])
   })
 })

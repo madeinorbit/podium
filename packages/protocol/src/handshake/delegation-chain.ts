@@ -32,16 +32,15 @@ export interface SpawnedForScope {
 }
 
 /**
- * THE ONE EXCEPTION, and it has to say so. A superagent (readiness §3.1.6 S1)
- * and a scheduled automation (S6) are spawned for a PERSON, not for a task, so
- * their scope is everything their human can see. Modelled as its own tagged
+ * A scheduled automation is spawned for a person and its scope is everything
+ * its human can see. Modelled as its own tagged
  * member with a REQUIRED justification rather than as a wide `spawned-for`
  * scope, so "broad scope" can never be reached by leaving fields off — every
  * broad delegation names why it is one.
  */
 export interface HumanCeilingScope {
   readonly kind: 'everything-human-can-see'
-  readonly justification: 'superagent' | 'scheduled-automation'
+  readonly justification: 'scheduled-automation'
 }
 
 export type DelegationScope = SpawnedForScope | HumanCeilingScope
@@ -110,7 +109,7 @@ export type ChainFailure =
 export const delegationWidens = (parent: DelegationScope, child: DelegationScope): boolean => {
   if (isBroadDelegation(child)) {
     // Only a chain that is ALREADY at the human ceiling may stay there. A
-    // superagent's own sub-agents inherit the ceiling; a task agent's do not.
+    // An automation's sub-agents inherit the ceiling; a task agent's do not.
     return !isBroadDelegation(parent)
   }
   if (isBroadDelegation(parent)) return false

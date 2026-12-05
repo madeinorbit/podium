@@ -505,12 +505,6 @@ export type SessionBindingAdoptLaunchInstruction = z.infer<
   typeof SessionBindingAdoptLaunchInstruction
 >
 
-/**
- * THE HEADLESS ESTABLISH OF THE SUPERAGENT, and nothing else (POD-7758). Every other start of a
- * session's process is a `session.run` machine command (`session-run.ts`): the secret, the
- * instructions and the first prompt reach the daemon by its start material and its wish, never
- * in this frame, which therefore carries none of them.
- */
 export const SpawnMessage = z.object({
   type: z.literal('spawn'),
   sessionId: SessionIdField,

@@ -1,33 +1,6 @@
-/**
- * SENDER FOCUS: what the sending client app has on screen at the moment of a
- * send, and a session the person attached to that one message (POD-7777).
- *
- * Every chat send may carry it (`sessions.sendText`, `sessions.resumeAndSend`),
- * for every session: the server keeps it on the message only until the
- * message's context is composed, and hands it to the message context providers
- * then. It was the superagent's own turn input (`superagentUserFocus`) and
- * moved here, definition and all, when the ordinary message gained a place for
- * context; `superagentUserFocus` is this same object under its old name.
- */
 import { IssueIdField, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 
-/**
- * WHAT THE CLIENT SAYS THE USER IS LOOKING AT (#225). Moved from
- * `apps/server/src/modules/superagent/global.ts`, definition and all, rather
- * than restated: a second `z.object({…})` with the same keys is
- * byte-identical on the wire and therefore INVISIBLE to the golden fixtures
- * (POD-305). One instance exists, the contracts below reference it, and
- * `contracts.test.ts` asserts identity with `toBe` per arm. No re-export shim
- * was left in `global.ts` — every import site was repointed, which is the rule
- * POD-311 set when it absorbed the protocol contract sets.
- *
- * Ids only. The server resolves them to names and titles so a client cannot
- * dress them up — the reason `focusedSessionId` is `.max(128).pipe(...)` and
- * not a free string. The `.max(128)` before the shared brand is POD-362's
- * shape and is KEPT: a local `.brand()` here would be byte-identical and
- * invisible to every fixture.
- */
 export const senderScreenFocus = z.object({
   /** The web's top-level surface: 'workspace' | 'issues' | 'settings' | … */
   view: z.string().max(40).optional(),
@@ -63,12 +36,6 @@ export const senderScreenFocus = z.object({
 })
 export type SenderScreenFocus = z.infer<typeof senderScreenFocus>
 
-/**
- * The focus a chat send carries: the screen, plus ONE session the person
- * attached to this message. Attaching is an act done once (the superagent's
- * "Ask (BTW)"), not a fact of the screen, so it is a field of its own and is
- * never inferred from a session merely being on screen.
- */
 export const senderFocus = senderScreenFocus.extend({
   attachedSessionId: z.string().max(128).pipe(SessionIdField).optional(),
 })

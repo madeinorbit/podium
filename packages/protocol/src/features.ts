@@ -111,7 +111,7 @@ export const FEATURES = [
     id: 'shipwright',
     name: 'Shipwright',
     description:
-      'Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.',
+      'Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.',
     visibility: 'hidden',
   },
 ] as const satisfies readonly FeatureDefinition[]

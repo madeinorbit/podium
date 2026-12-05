@@ -40,9 +40,7 @@ describe('layout.set input is closed over isLayoutKey', () => {
 
   it('refuses an empty patch and a free-form key', () => {
     expect(layoutSetInput.safeParse({ values: {} }).success).toBe(false)
-    expect(layoutSetInput.safeParse({ values: { 'podium.view': 'workspace' } }).success).toBe(
-      false,
-    )
+    expect(layoutSetInput.safeParse({ values: { 'podium.view': 'workspace' } }).success).toBe(false)
     expect(layoutSetInput.safeParse({ values: { 'sidebar.width': 320 } }).success).toBe(false)
   })
 

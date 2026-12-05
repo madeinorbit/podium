@@ -29,6 +29,7 @@ import { buildCorpus, type WireFamily } from './__fixtures__/build'
 import { buildFeatureStateGolden, type FeatureStateGolden } from './__fixtures__/feature-state'
 import { GOLDEN } from './__fixtures__/golden/index'
 import { AGGREGATE_UNIONS, coveredSchemas } from './__fixtures__/registry'
+import { interactionLabelForWire } from './messages/interaction-label'
 
 /** The committed corpus, read through the generated static-import index rather
  *  than node:fs — `packages/protocol` is a leaf package with `types: []`, so the
@@ -111,12 +112,23 @@ describe('golden wire fixtures', () => {
       expect(failures).toEqual([])
     })
 
-    it('never rewrites a value it was given (wire transparency)', () => {
+    it('keeps values transparent except the rolling-upgrade answer label', () => {
       // The load-bearing assertion for POD-361/362/363. A branded schema that
       // transformed, normalized, or re-typed its input would land here, not in
       // a reviewer's judgement about whether the flip "looked mechanical".
       const rewritten = family.cases
-        .filter((c) => Object.keys(c.parseChanged).length > 0)
+        .filter((c) =>
+          Object.entries(c.parseChanged).some(
+            ([path, change]) =>
+              !(
+                (path.endsWith('.answeredBy') ||
+                  path === 'answeredBy' ||
+                  (path === '' && c.schema === 'InteractionAnsweredBy')) &&
+                change.wire === interactionLabelForWire('agent') &&
+                change.parsed === 'agent'
+              ),
+          ),
+        )
         .map((c) => `${c.schema}/${c.variant}: ${Object.keys(c.parseChanged).join(', ')}`)
       expect(rewritten, 'parse rewrote a wire value').toEqual([])
     })

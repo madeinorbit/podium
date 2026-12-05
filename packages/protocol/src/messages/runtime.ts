@@ -873,7 +873,7 @@ export const RuntimeSendRequestMessage = z.object({
   delivery: TurnDelivery,
   attachments: z.array(StagedAttachmentRef).optional(),
   // HEADLESS PER-TURN POLICY (POD-4386). All optional; absent means absent.
-  // Carried so superagent/shipwright turns can migrate off the legacy headless
+
   // port onto the driver-contract WS relay without losing per-turn tool, MCP,
   // permission, conversation or durable-identity semantics.
   //

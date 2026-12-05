@@ -39,8 +39,7 @@ const errorConsistency = {
   callerSuppliedTargetId: false,
   invisibleFailsAs: 'nonexistent',
   distinguishesUnauthorizedFromUnreachable: false,
-  note:
-    'The caller supplies an operation id; the target machine is derived from its durable details and checked without exposing invisible machines.',
+  note: 'The caller supplies an operation id; the target machine is derived from its durable details and checked without exposing invisible machines.',
 } as const
 
 export const operationsCancelContract = {

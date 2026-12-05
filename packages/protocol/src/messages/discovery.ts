@@ -135,7 +135,6 @@ export const DirOpResultMessage = z.object({
 })
 export type DirOpResultMessage = z.infer<typeof DirOpResultMessage>
 
-// Constrained git operations the superagent may run on a dev machine. An
 // allowlisted enum (not a shell string) — the daemon maps each op to a fixed
 // git invocation.
 export const RepoOp = z.enum([
@@ -220,10 +219,7 @@ export const RepoOpRequestMessage = z.object({
   cwd: z.string(),
   // op-specific extras (worktreeAdd: { path, branch }).
   args: z.record(z.string()).optional(),
-  /** Set when `cwd` came from a caller rather than a server record (the git
-   *  panel, file search, superagent tools): the registered repository the server
-   *  matched it to. The daemon refuses unless `cwd` resolves to that repository
-   *  or inside it, and runs git in the resolved folder (POD-7503). */
+
   repoRoot: z.string().optional(),
   /** With `repoRoot`: a linked worktree of that repository that lives outside it
    *  (the sibling `<repo>-<branch>` the assistant creates), from the server's own

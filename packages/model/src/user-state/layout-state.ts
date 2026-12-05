@@ -67,7 +67,7 @@ export const LAYOUT_EXACT_KEYS = [
   /** Right-dock / panel tab selection (`chat` | `files` | …). */
   'dockTab',
   /** Flight Deck column mode: open | folded. */
-  'flightDeck.mode',
+  'flightDeck.columnMode',
   /** Right panel tab when the dock is a separate surface (`issue` | `git` | …). */
   'rightPanel',
   /** Per-session terminal presentation: chat vs native map. */
@@ -145,7 +145,7 @@ export const LAYOUT_KEY_FROM_LEGACY: Readonly<Record<string, LayoutExactKey>> = 
   'tips.enabled': 'tips.enabled',
   'tips.firstSend': 'tips.firstSend',
   'podium.dockTab': 'dockTab',
-  'podium.flightDeck.mode': 'flightDeck.mode',
+  'podium.flightDeck.columnMode': 'flightDeck.columnMode',
   'podium.rightPanel': 'rightPanel',
   // panelMode is deliberately NOT listed as a string literal
   // here: `panel-mode-duality` (POD-329) forbids restating those storage-key

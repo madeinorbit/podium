@@ -86,7 +86,11 @@ describe('applyRedaction — the PRESERVATION half (POD-419: only the rebuild is
     const nested = [[1, 2], [3]]
     const payload = { value: 'sk-real', date, map, set, bytes, nested, unicode: 'héllo → ✓' }
 
-    const out = applyRedaction(policy({ inputPaths: ['value'] }), 'input', payload) as typeof payload
+    const out = applyRedaction(
+      policy({ inputPaths: ['value'] }),
+      'input',
+      payload,
+    ) as typeof payload
 
     expect(out.value).toBe(REDACTED)
     // BY REFERENCE — `toEqual` would pass against a `{}` rebuild for a Map and a

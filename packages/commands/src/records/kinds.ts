@@ -42,7 +42,6 @@ import {
   parsePinRowId,
   parseReadPositionRowId,
   parseSubscriptionRowId,
-  
   parseTabOrderRowId,
   parseUserEntityKey,
   parseUserPreferencesRowId,
@@ -59,11 +58,7 @@ import {
   SubscriptionOrigin,
   SubscriptionSourceKind,
   SubscriptionWire,
-  
-  
-  
   TabOrderWire,
-  ThreadIdField,
   UpdateChannel,
   USER_PREFERENCE_LEAVES,
   UserIdField,
@@ -746,22 +741,6 @@ export const EFFECT_RECORD = defineSyncedKind({
 })
 
 // ---------------------------------------------------------------------------
-// superagentThread (POD-6675, design POD-5620 §1.7)
-// ---------------------------------------------------------------------------
-
-const THREAD = ROW.superagentThreadFields
-
-/**
- * ONE SUPERAGENT THREAD, its owner's alone. The owner edits its title, archives
- * it, and picks its model and effort (cleared, `unset`, follows the superagent
- * settings role again); each is its own field, last writer wins. Everything
- * else is status the server writes: no client creates a thread by an edit (a
- * thread is made by the superagent's own commands, the global one by the
- * server), and `turnRunning` and `lastTurnFailure` follow the turns.
- */
-
-
-// ---------------------------------------------------------------------------
 // agentProfile, subscription, workflowBinding (POD-6676, ADR 12 D1; design
 // POD-5620 §1.9-1.11)
 // ---------------------------------------------------------------------------
@@ -1135,7 +1114,6 @@ export const SYNCED_KINDS: readonly SyncedKindDeclaration[] = [
   USER_PREFERENCES_RECORD,
   USER_READ_POSITION_RECORD,
   EFFECT_RECORD,
-  SUPERAGENT_THREAD_RECORD,
   AGENT_PROFILE_RECORD,
   SUBSCRIPTION_RECORD,
   WORKFLOW_BINDING_RECORD,

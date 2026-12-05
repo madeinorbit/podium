@@ -22,7 +22,7 @@ export {
 } from '@podium/model'
 
 // One-shot non-interactive harness run (`claude -p` / `codex exec` / `grok -p`) — the
-// harness-backed superagent/work-LLM path. Where the CLI supports it (claude,
+
 // codex) the run mounts Podium's MCP tools via `mcpConfig`.
 export const HarnessExecRequestMessage = z.object({
   type: z.literal('harnessExecRequest'),
@@ -33,8 +33,7 @@ export const HarnessExecRequestMessage = z.object({
   effort: z.string().optional(),
   prompt: z.string(),
   cwd: z.string().optional(),
-  /** Extra system prompt injected into the harness turn (the superagent's
-   *  orchestrator prompt) — natively where the CLI supports it, else prepended. */
+
   systemPrompt: z.string().optional(),
   /** MCP config JSON (Claude `--mcp-config`) giving the harness agent Podium's
    *  own orchestrator tools. The daemon writes it to a temp file per run. */
@@ -43,8 +42,7 @@ export const HarnessExecRequestMessage = z.object({
    *  in Claude's rule syntax. Superseded by `posture`. */
   // LEGACY(remove-after: 2027-02): pre-posture servers and daemons speak this; removing it drops them
   allowedTools: z.array(z.string()).optional(),
-  /** Kill budget for the CLI process, ms. Superagent turns pass a long budget
-   *  (multi-minute orchestration); absent = the daemon's 240s default. */
+
   timeoutMs: z.number().int().positive().optional(),
   /** The run's launch terms in Podium's words (POD-6858). Appended at the END:
    *  an older daemon strips it; an older server sends none and the run takes

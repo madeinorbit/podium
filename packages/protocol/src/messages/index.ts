@@ -24,8 +24,12 @@ export * from './headless'
 export * from './homes'
 export * from './host'
 export * from './installs'
+export {
+  interactionLabelForWire,
+  interactionsForWire,
+  interactionWireReplacer,
+} from './interaction-label'
 export * from './inventory'
-export { interactionLabelForWire } from './interaction-label'
 export * from './issues'
 export * from './local-link'
 export * from './logs'

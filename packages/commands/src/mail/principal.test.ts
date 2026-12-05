@@ -28,7 +28,6 @@ const ada = 'usr_ada' as UserId
 const bo = 'usr_bo' as UserId
 
 const human = (user: UserId | null): MailSenderPrincipal => ({ kind: 'operator', user })
-const superagent = (user: UserId | null): MailSenderPrincipal => ({ kind: 'superagent', user })
 const agent = (sessionId: string): MailSenderPrincipal => ({
   kind: 'agent',
   user: ada,
@@ -39,8 +38,7 @@ const system = (name: string): MailSenderPrincipal => ({ kind: 'system', user: n
 describe('who is a human', () => {
   it('a human principal is, and nothing else is', () => {
     expect(isHumanPrincipal(human(ada))).toBe(true)
-    // The three non-human kinds, so the predicate is not vacuously true.
-    expect(isHumanPrincipal(superagent(ada))).toBe(false)
+    // Both non-human kinds, so the predicate is not vacuously true.
     expect(isHumanPrincipal(agent('s1'))).toBe(false)
     expect(isHumanPrincipal(system('steward'))).toBe(false)
   })
@@ -59,8 +57,7 @@ describe('the unwrapped byte-faithful body belongs to a PERSON, not to a grade',
     expect(deliversUnwrapped(human(ada), 'question')).toBe(false)
   })
 
-  it('a superagent does NOT get it: "you, automated" is not you typing', () => {
-    expect(deliversUnwrapped(superagent(ada), 'message')).toBe(false)
+  it('an agent does not receive unwrapped mail', () => {
     expect(deliversUnwrapped(agent('s1'), 'message')).toBe(false)
   })
 })
@@ -81,10 +78,6 @@ describe('the wake-cooldown exemption attaches to a human and to the server', ()
     expect(exemptFromWakeCooldown(human(bo))).toBe(true)
   })
 
-  it('does NOT exempt the superagent — it is exactly the unattended loop the brakes exist for', () => {
-    expect(exemptFromWakeCooldown(superagent(ada))).toBe(false)
-  })
-
   it('does not exempt an agent', () => {
     expect(exemptFromWakeCooldown(agent('s1'))).toBe(false)
   })
@@ -95,14 +88,6 @@ describe('the wake-cooldown exemption attaches to a human and to the server', ()
 })
 
 describe('the brake bucket is re-keyed per user', () => {
-  it('two superagents on different humans get DIFFERENT buckets', () => {
-    // The defect this closes: one shared `superagent` bucket lets one person's
-    // superagent throttle another's — a cross-user denial of service with no
-    // error message, because a throttled wake looks exactly like a quiet one.
-    expect(senderBrakeKey(superagent(ada))).not.toBe(senderBrakeKey(superagent(bo)))
-    expect(senderBrakeKey(superagent(ada))).toBe(`superagent:${ada}`)
-  })
-
   it('two humans get DIFFERENT buckets', () => {
     expect(senderBrakeKey(human(ada))).not.toBe(senderBrakeKey(human(bo)))
   })
@@ -112,7 +97,6 @@ describe('the brake bucket is re-keyed per user', () => {
     // is byte-identical to the shipped one, so the cooldown behaves as it does
     // today rather than being silently re-partitioned.
     expect(senderBrakeKey(human(null))).toBe('operator')
-    expect(senderBrakeKey(superagent(null))).toBe('superagent')
   })
 
   it('leaves the kinds that were ALREADY per-principal alone', () => {
@@ -126,10 +110,6 @@ describe('an operator-ADDRESSED row resolves to a specific human', () => {
   it('comes back to the human whose thread it is', () => {
     expect(operatorAddressee(human(ada))).toBe(ada)
     expect(operatorAddressee(human(bo))).toBe(bo)
-  })
-
-  it('a superagent’s reply reaches ITS human, not a shared box', () => {
-    expect(operatorAddressee(superagent(ada))).toBe(ada)
   })
 
   it('a system job gets NO human — D21.2 forbids assigning it one', () => {
@@ -152,12 +132,7 @@ describe('the rendered label names a person', () => {
     expect(senderLabel(human(bo), displayName)).toBe('Bo')
   })
 
-  it('attributes a superagent to its person', () => {
-    expect(senderLabel(superagent(ada), displayName)).toBe("Ada's superagent")
-  })
-
   it('falls back to the role wording only when there is no person to name', () => {
     expect(senderLabel(human(null), displayName)).toBe('the operator')
-    expect(senderLabel(superagent(null), displayName)).toBe('the superagent')
   })
 })

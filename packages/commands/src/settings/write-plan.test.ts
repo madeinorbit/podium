@@ -47,7 +47,6 @@ describe('role harness deletion survives JSON', () => {
   it.each([
     'coding',
     'background',
-    'superagent',
     'shipwright',
   ])('encodes an absent %s harness as an explicit clear', (role) => {
     const previous = { roles: { [role]: { harness: 'claude-code' } } }

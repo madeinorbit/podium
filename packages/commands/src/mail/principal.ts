@@ -78,45 +78,9 @@ export const deliversUnwrapped = (sender: MailSenderPrincipal, kind: string): bo
  */
 export const AUTO_CONTINUE_SENDER = 'auto-continue'
 
-/**
- * Wake-cooldown exemption. The spawn budget has none: it applies to every sender.
- *
- * DECISION: the exemption attaches to **any human principal**, not only at admin
- * grade. The cooldown exists to stop an unattended loop — an agent re-waking a
- * peer every second. A person at a keyboard is not that failure mode, and a
- * member who has to wait out a ten-minute cooldown before messaging their own
- * agent twice would experience the brake as a bug. Admin grade governs what you
- * may reach (§3.2), not how fast you may type.
- *
- * AND TO THE SERVER'S OWN NOTICES (POD-4846). A system sender's wake is decided
- * by the server from a fact it has already deduplicated — the steward wakes a
- * parent once per child until the parent observes it — so it is not a loop
- * either. The cooldown's answer, clamping the wake to wait at send, would hold
- * that notice until a parked parent's next run: never, for a parent that parked
- * again inside the window.
- *
- * A superagent is NOT exempt: it is "you, automated" (readiness §3.1.6 S1) and is
- * exactly the unattended loop the cooldown was written for.
- */
 export const exemptFromWakeCooldown = (sender: MailSenderPrincipal): boolean =>
   isHumanPrincipal(sender) || sender.kind === 'system'
 
-/**
- * The brake bucket key.
- *
- * TODAY'S DEFECT, stated plainly: `senderKey` collapses every operator to the
- * string `operator` and every superagent to the string `superagent`. Under
- * readiness §3.1.6 S1 the superagent is PER USER, so one shared bucket lets one
- * person's superagent throttle another's — a cross-user denial of service with no
- * error message, because a throttled wake looks exactly like a quiet one.
- *
- * Re-keying by user fixes it. When no user is resolvable the key degenerates to
- * today's bare kind, which is behaviour-preserving in the single-user present and
- * is why this can land before the user table does.
- *
- * `agent` and `system` were already per-principal (session/issue id, job name)
- * and are unchanged — the collapse was specific to the two role-shaped kinds.
- */
 export function senderBrakeKey(sender: MailSenderPrincipal): string {
   switch (sender.kind) {
     case 'agent':
@@ -128,25 +92,6 @@ export function senderBrakeKey(sender: MailSenderPrincipal): string {
   }
 }
 
-/**
- * Which human's inbox an operator-ADDRESSED row belongs in.
- *
- * `toKind: 'operator'` rows queue for UI or superagent pickup, and `replyTarget`
- * falls back to kind `operator` for superagent, operator and system senders. Per
- * readiness §3.1.6 S3 attention routing is per-user by construction, so such a row
- * must resolve to a SPECIFIC human's inbox rather than one shared one.
- *
- * The rule, per sender kind:
- *  - a human's own thread comes back to that human;
- *  - a superagent is "you, automated", so its reply reaches ITS human (S1/S3);
- *  - a `system` job has no human (D21.2) and must not be given one — its
- *    operator-addressed rows stay in the shared instance box, which is correct
- *    rather than a fallback: nobody is accountable for a steward's notice, and
- *    assigning one would make the product lie (D21's rejected alternative).
- *
- * Returns `null` for "the shared box", which is also what every kind returns
- * before the user table lands — today's behaviour, preserved.
- */
 export const operatorAddressee = (sender: MailSenderPrincipal): UserId | null => {
   if (sender.kind === 'system') return null
   return sender.user

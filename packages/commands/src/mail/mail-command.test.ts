@@ -159,7 +159,7 @@ describe('countInboxNotes', () => {
     expect(
       countInboxNotes(
         'msg_1 issue:POD-2 -> session:s1\n  status: confirmed — …\n  captured=…\n' +
-          'msg_2 superagent -> session:s1\n  status: confirmed — …',
+          'msg_2 system -> session:s1\n  status: confirmed — …',
       ),
     ).toBe(2)
     expect(

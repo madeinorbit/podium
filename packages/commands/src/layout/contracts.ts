@@ -118,7 +118,7 @@ const LAYOUT_DELIVERY: DeliveryPolicy = {
     'ui-state as authority.',
   applyTimeReauthorization:
     'Re-authorized at every apply against the delegation resolved LIVE (ADR 9 D5 A1 / ADR 3 D8): ' +
-    'the OWNING USER is re-checked at drain. A principal who is no longer the key\'s user has the ' +
+    "the OWNING USER is re-checked at drain. A principal who is no longer the key's user has the " +
     'entry refused and dead-lettered rather than retried — a rights change is not transient ' +
     '(ADR 3 Amendment 1 D16).',
 }

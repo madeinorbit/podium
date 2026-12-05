@@ -38,7 +38,7 @@
  * lost write look identical.
  */
 
-import { ServerSecretKey, settingsTierForPath, type SettingsTier } from '@podium/model/browser'
+import { ServerSecretKey, type SettingsTier, settingsTierForPath } from '@podium/model/browser'
 import type { DeliveryClass } from '../contract'
 import {
   SETTINGS_WRITE_COMMAND_BY_TIER,

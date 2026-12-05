@@ -1,10 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { registryClassificationErrors } from '../contract'
-import {
-  OPERATION_CONTRACTS,
-  operationActionInput,
-  operationCancelInput,
-} from './contracts'
+import { OPERATION_CONTRACTS, operationActionInput, operationCancelInput } from './contracts'
 
 describe('operation command contracts', () => {
   it('classifies every generic mutation and keeps recovery admin/manage scoped', () => {
