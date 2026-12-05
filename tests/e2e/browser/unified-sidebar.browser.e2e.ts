@@ -47,7 +47,8 @@ test('sidebar New task configures and launches work through the composer', async
 
   const rowsBefore = await aside.getByTestId('unified-issue-row').count()
   await composer.getByTestId('cold-start-launch').click()
-  await expect.poll(() => aside.getByTestId('unified-issue-row').count(), { timeout: 30_000 })
+  await expect
+    .poll(() => aside.getByTestId('unified-issue-row').count(), { timeout: 30_000 })
     .toBeGreaterThan(rowsBefore)
   await expect(page.getByRole('button', { name: 'New panel', exact: true })).toBeVisible()
 
@@ -55,7 +56,9 @@ test('sidebar New task configures and launches work through the composer', async
   const title = `Browser task ${Date.now().toString(36)}`
   await composer.getByLabel('What do you want to work on?').fill(title)
   await composer.getByTestId('cold-start-launch').click()
-  await expect(aside.getByTestId('unified-issue-row').filter({ hasText: title })).toBeVisible({ timeout: 30_000 })
+  await expect(aside.getByTestId('unified-issue-row').filter({ hasText: title })).toBeVisible({
+    timeout: 30_000,
+  })
 })
 
 test('sidebar width is draggable via the right-edge handle and persists', async ({ page }) => {

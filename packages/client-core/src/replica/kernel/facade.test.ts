@@ -1509,6 +1509,41 @@ describe('an empty device’s first download (POD-7122)', () => {
     expect(issues).toHaveBeenCalledTimes(1)
   })
 
+  it('publishes the winning tab’s cache after an early cold publication loses its durable commit', () => {
+    const { cache, replica } = build()
+    replica.onKernelEvent({ type: 'posture', posture: 'bootstrapping', previous: 'cold' })
+    cache.cursor = { feedId: 'f', epoch: 'e', seq: 1 }
+    replica.onKernelEvent({ type: 'load-installed', cause: 'cold-start', snapshotSeq: 1 })
+    expect(replica.rows('issueProjections')).toEqual([])
+
+    // Another tab wins the cache generation. Conflict recovery replaces the
+    // mirror with its rows and emits a resume installation, not our commit.
+    cache.put('issueProjection', 'confirmed', issue('confirmed'), 1)
+    cache.loadingSince = null
+    const addressed = vi.fn()
+    replica.subscribeAddressedBatch!(addressed)
+    replica.onKernelEvent({
+      type: 'bootstrap-installed',
+      cause: 'resume',
+      snapshotSeq: 1,
+      entityCount: 1,
+      bufferedFramesApplied: 0,
+    })
+    expect(replica.rows('issueProjections').map((row) => row.id)).toEqual(['confirmed'])
+    expect(addressed).toHaveBeenCalledExactlyOnceWith({ type: 'replace', reason: 'bootstrap' })
+
+    cache.drop('issueProjection', 'confirmed')
+    replica.onKernelEvent({
+      type: 'bootstrap-installed',
+      cause: 'rescope',
+      snapshotSeq: 2,
+      entityCount: 0,
+      bufferedFramesApplied: 0,
+    })
+    expect(replica.rows('issueProjections')).toEqual([])
+    expect(addressed).toHaveBeenLastCalledWith({ type: 'replace', reason: 'rescope' })
+  })
+
   it('serves what a cold walk installed when it ends without its load', () => {
     const { cache, replica } = build()
     const addressed = vi.fn()

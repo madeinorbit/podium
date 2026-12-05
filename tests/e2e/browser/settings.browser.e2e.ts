@@ -1,5 +1,5 @@
-import { HttpBootstrapSource } from '@podium/client-core/sync-stream'
 import { expect, type Page, test } from '@playwright/test'
+import { HttpBootstrapSource } from '@podium/client-core/sync-stream'
 import { makeTrpc } from '../../../apps/web/src/app/trpc'
 import { nativeAccountId } from '../../../packages/runtime/src/settings'
 import { E2E_LONG_IDENTITY_EMAIL } from '../account-identity-fixture'

@@ -161,9 +161,9 @@ function fakeTransport(onWrite?: (dataBase64: string) => void): TerminalTranspor
  * mail policy, copied verbatim so this test does not reach back into
  * apps/daemon. The prime wire codec is the harness's own `boundaryHookResponse`.
  */
-export const MAIL_BLOCK_COOLDOWN_MS = 60_000
+const MAIL_BLOCK_COOLDOWN_MS = 60_000
 
-export interface MailContextSource {
+interface MailContextSource {
   pendingContext(sessionId: SessionId, signal?: AbortSignal): Promise<string | null>
 }
 
@@ -208,7 +208,7 @@ function mailBlockReason(unread: number, senders: string[]): string {
   )
 }
 
-export function createMailInjector(
+function createMailInjector(
   relay: (sessionId: SessionId) => Promise<{ ok: boolean; result?: unknown }>,
   now: () => number = Date.now,
 ): MailContextSource {
@@ -225,7 +225,7 @@ export function createMailInjector(
   }, now)
 }
 
-export function createAckReminderInjector(
+function createAckReminderInjector(
   relay: (sessionId: SessionId) => Promise<{ ok: boolean; result?: unknown }>,
   now: () => number = Date.now,
 ): MailContextSource {
@@ -252,7 +252,7 @@ export function createAckReminderInjector(
   }, now)
 }
 
-export function composeMailContext(...sources: MailContextSource[]): MailContextSource {
+function composeMailContext(...sources: MailContextSource[]): MailContextSource {
   const pending = new Map<SessionId, object>()
   return {
     async pendingContext(sessionId, signal) {

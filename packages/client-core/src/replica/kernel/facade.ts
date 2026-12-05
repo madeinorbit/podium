@@ -239,7 +239,7 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
    */
   let holding = false
   /** The held load was published at `load-installed`; its durable commit only moves the cursor. */
-  let opened = false
+  let opened: Extract<ReplicaEvent, { type: 'load-installed' }> | undefined
 
   function emptyDevice(): boolean {
     try {
@@ -806,20 +806,24 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
           // durable commit (`bootstrap-installed`) follows.
           if (holding) {
             sessionMarkersLoaded = true
-            opened = true
+            opened = event
             release(event.cause === 'rescope' ? 'rescope' : 'bootstrap')
             cursorMoved()
             return
           }
           revisitSessionMarkers(true)
           return
-        case 'bootstrap-installed':
-          if (opened && event.dropped === undefined) {
-            opened = false
+        case 'bootstrap-installed': {
+          const published = opened
+          opened = undefined
+          if (
+            published?.cause === event.cause &&
+            published.snapshotSeq === event.snapshotSeq &&
+            event.dropped === undefined
+          ) {
             cursorMoved()
             return
           }
-          opened = false
           // A held load that ends here publishes below, once.
           holding = false
           if (event.dropped !== undefined) {
@@ -835,6 +839,7 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
           touchAllKinds(event.cause === 'rescope' ? 'rescope' : 'bootstrap')
           cursorMoved()
           return
+        }
         case 'heal':
           if (event.rung !== 1 && !event.partial) revisitSessionMarkers(false)
           return

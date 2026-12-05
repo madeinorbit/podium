@@ -337,10 +337,16 @@ describe('kernel replica cross-tab feed share', () => {
       cause: 'rights-changed',
     })
     await vi.waitFor(() => {
-      expect(firstObserver.rows('issueProjections')).toEqual([])
-      expect(secondObserver.rows('issueProjections')).toEqual([])
       // Each tab pulled its own replacement: the follower's came off the relay.
       expect(snapshotsAfter).toBeGreaterThanOrEqual(2)
+      expect(
+        first?.store.viewFor(PRINCIPAL).cache.readRow('issueProjection', 'revoked-issue'),
+      ).toBeUndefined()
+      expect(
+        second?.store.viewFor(PRINCIPAL).cache.readRow('issueProjection', 'revoked-issue'),
+      ).toBeUndefined()
+      expect(firstObserver.rows('issueProjections')).toEqual([])
+      expect(secondObserver.rows('issueProjections')).toEqual([])
       expect(first?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
       expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
     })
