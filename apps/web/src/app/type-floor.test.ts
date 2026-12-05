@@ -53,6 +53,14 @@ const KNOWN_SUB_FLOOR = new Set<string>()
  */
 const SANCTIONED_SUB_FLOOR: Record<string, { sites: number; why: string }> = {
   'app/RightRail.tsx': { sites: 1, why: 'unread count badge inside a 16px circle' },
+  'features/concertmaster/dock/ConcertmasterRailCell.tsx': {
+    sites: 1,
+    why: 'open-ask count badge inside the rail cell, matching the unread count badge',
+  },
+  'features/chat/ContextUsageIndicator.tsx': {
+    sites: 11,
+    why: 'the compact context meter popup: quantities, accuracy annotations and measurement notes',
+  },
   'app/FlightDeckRows.tsx': {
     sites: 1,
     why: 'the relation-prefix mono annotation moved with the issue-note chip from FlightDeck',

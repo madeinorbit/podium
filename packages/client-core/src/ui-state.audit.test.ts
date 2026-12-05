@@ -128,7 +128,7 @@ describe('UI persistence ownership lint', () => {
       .map((path) => relative(ROOT, path))
       .sort()
     expect(writers).toEqual([
-      'apps/mobile/src/components/NewWorkButton.tsx',
+      'apps/mobile/src/screens/NewIssueScreen.tsx',
       'apps/web/src/features/setup/ColdStartComposer.tsx',
       'packages/client-core/src/launch-pick.ts',
     ])

@@ -18,6 +18,7 @@ const native = vi.hoisted(() => ({
 }))
 vi.mock('../client/hooks', () => ({ useHub: () => native.hub, useConnected: () => true }))
 vi.mock('../client/use-session-context', () => ({
+  useSessionContextOfflineMachine: () => undefined,
   useSessionContextGeometry: () => undefined,
   useSessionContextSpawnPending: () => false,
 }))

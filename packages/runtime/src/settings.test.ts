@@ -36,6 +36,7 @@ describe('settings harness choices', () => {
       'grok',
       'opencode',
       'cursor',
+      'antigravity',
     ])
     // `pi` is deliberately unoffered — adding it is a product decision, not a
     // registry sync — so the derived set must keep rejecting it.

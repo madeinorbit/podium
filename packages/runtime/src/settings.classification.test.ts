@@ -196,6 +196,7 @@ describe('the composed blob still parses exactly as before', () => {
           credentialAttention: true,
           credentialShared: false,
           harnessInstalls: true,
+          serverHealth: true,
         },
       },
       sidebar: { repoSort: 'lastUsed', repoOrder: [] },

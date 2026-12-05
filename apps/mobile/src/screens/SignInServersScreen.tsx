@@ -57,6 +57,7 @@ export function SignInServersScreen({ onCancel }: { onCancel(): void }) {
             accessibilityRole="button"
             accessibilityLabel={`Switch to ${row.name}`}
             accessibilityState={{ selected: row.id === profile.id, disabled: switching }}
+            aria-pressed={row.id === profile.id}
             disabled={switching}
             onPress={() => void choose(row.id)}
             style={styles.server}

@@ -48,6 +48,7 @@ vi.mock('react-native-safe-area-context', () => ({
 vi.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => native.reduceMotion }))
 vi.mock('../client/hooks', () => ({ useHub: () => native.hub, useConnected: () => true }))
 vi.mock('../client/use-session-context', () => ({
+  useSessionContextOfflineMachine: () => undefined,
   useSessionContextSession: () => undefined,
   useSessionContextGeometry: () => undefined,
   useSessionContextSpawnPending: () => false,

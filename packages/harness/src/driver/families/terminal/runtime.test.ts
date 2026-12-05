@@ -3657,10 +3657,11 @@ describe('observation translation', () => {
     // deliberately carries `turnEpoch` alone. Widening the contract so a test
     // could read it would be exposing an internal to make an assertion possible.
     // The fence's observable effect is the frame count asserted below — a fenced
-    // turn emits nothing — so nothing is lost by asking the surface that exists.
+    // turn emits nothing. State observations stay on the daemon (POD-7682), so
+    // they must not emit runtime frames either.
     expect(observed.observerGeneration).toBe(9)
     expect(observed.cursor.segmentId).toBe('seg')
-    expect(world.frames.filter((frame) => frame.type === 'runtimeEvent')).toHaveLength(3)
+    expect(world.frames.filter((frame) => frame.type === 'runtimeEvent')).toHaveLength(0)
 
     for (const phase of ['working', 'idle', 'working', 'idle'] as const) {
       world.runtime.observeState({
