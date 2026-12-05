@@ -19,6 +19,17 @@ export { startServer } from './server'
 export { startServerProcess } from './server-process'
 
 /**
+ * A background worker process (POD-7291), for a hosted root's own worker command: given the
+ * identity seam it also follows a separate identity database (POD-7947).
+ */
+export async function startBackgroundWorker(
+  ...args: Parameters<typeof import('./background-worker').startBackgroundWorker>
+): ReturnType<typeof import('./background-worker').startBackgroundWorker> {
+  const { startBackgroundWorker: start } = await import('./background-worker')
+  return await start(...args)
+}
+
+/**
  * The Sync process, loaded when it is started: only a Sync process builds the serving edge
  * (`gateway/feed-serving.ts`, `gateway/feed-tail.ts`), so no other role's process loads it
  * (POD-7769).

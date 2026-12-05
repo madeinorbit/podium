@@ -37,6 +37,8 @@ import { connectLifecycleChannel, withoutLifecycleChannel } from '@podium/runtim
 import { unsupervisedEnv } from '@podium/runtime/supervisor'
 import { captureServerBuildVersion } from './build-version'
 import type { HostMachine } from './host-machine'
+import type { IdentityFollowing } from './identity/identity-changes'
+import type { IdentitySeam } from './identity/server-identity'
 import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
 import { JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
@@ -83,11 +85,20 @@ export interface BackgroundWorkerOptions {
     auditTranscripts?: boolean
   }
   readonly runner?: Omit<JobRunnerOptions, 'database' | 'lane' | 'workspaceStore'>
+  /**
+   * A hosted root's identity seam for the boot workspace, the one it hands `startServer`
+   * (POD-7947). With it this worker follows the separate identity database's changes and runs
+   * lane `identity`; start the server with `backgroundWorker: { command, identity: 'in-worker' }`
+   * so it runs neither.
+   */
+  readonly identity?: IdentitySeam
 }
 
 export interface BackgroundWorker {
   readonly database: StoreDatabase
   readonly runner: JobRunner
+  /** Lane `identity` and its listen, when the worker was given an identity seam (POD-7947). */
+  readonly identity?: IdentityFollowing
   /** Stop taking jobs, let running ones settle within `boundMs`, close the store. */
   close(boundMs?: number): Promise<void>
 }
@@ -149,13 +160,42 @@ export async function startBackgroundWorker(
     workspaceStore: stores.store,
   })
   runner.start()
-  log.info('background worker running', { holder: runner.holder })
+  let identity: IdentityFollowing | undefined
+  if (options.identity) {
+    try {
+      const { openServerIdentity } = await import('./identity/server-identity')
+      const { startIdentityFollowing } = await import('./identity/identity-changes')
+      const store = await stores.store(options.bootWorkspace)
+      // Opening catches the member rows up before the lane takes over (section 11).
+      const opened = await openServerIdentity(store, {
+        workspaceId: options.bootWorkspace,
+        seam: options.identity,
+      })
+      identity = await startIdentityFollowing({
+        database,
+        identity: opened.workspace,
+        store,
+        placement: 'worker',
+      })
+    } catch (err) {
+      await runner.close(0)
+      await stores.flush()
+      await database.close()
+      throw err
+    }
+  }
+  log.info('background worker running', {
+    holder: runner.holder,
+    ...(identity ? { identityHolder: identity.diagnostics().holder } : {}),
+  })
   let closing: Promise<void> | undefined
   return {
     database,
     runner,
+    ...(identity ? { identity } : {}),
     close: (boundMs = BACKGROUND_WORKER_STOP_BOUND_MS) => {
       closing ??= (async () => {
+        await identity?.stop(boundMs)
         await runner.close(boundMs)
         await stores.flush()
         await database.close()

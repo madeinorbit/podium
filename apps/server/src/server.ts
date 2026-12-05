@@ -136,10 +136,7 @@ import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
 import { PairingManager } from './hub/pairing'
 import { MemberHasNoAccount, memberCredentials } from './identity/member-credentials'
 import { createMemberOfRequest, refusalAnswer } from './identity/member-of-request'
-import {
-  type MembershipCatchUpScheduler,
-  startMembershipCatchUp,
-} from './identity/membership-catch-up'
+import type { IdentityFollowing } from './identity/identity-changes'
 import { replicaBoundaryOf } from './identity/replica-boundary'
 import {
   type IdentitySeam,
@@ -700,8 +697,6 @@ export async function startServer(
      * member rows port exists only after the server has opened its store.
      */
     identity?: IdentitySeam
-    /** Fake only the membership timer; database and transport behavior stays real. */
-    membershipCatchUpSchedulerForTests?: MembershipCatchUpScheduler
     /**
      * Tests only: the ids of the members this server mints when it built its
      * own identity core, so a fixture's members have ids a test can name.
@@ -744,6 +739,12 @@ export async function startServer(
           readonly command: () => import('@podium/runtime/child-supervisor').ChildCommand
           /** No heartbeat for this long restarts the child (`ChildSupervisor`'s default). */
           readonly stallMs?: number
+          /**
+           * `in-worker`: the command's worker composes this server's identity seam
+           * (`startBackgroundWorker({ identity })`), so IT follows a separate identity database
+           * and runs lane `identity` (POD-7947); this process starts neither.
+           */
+          readonly identity?: 'in-worker'
         }
     /**
      * The Sync child (POD-7767). A process with no role list starts ONE and relays `/feed` to
@@ -1117,15 +1118,29 @@ export async function startServer(
     newMemberId: opts.newMemberIdForTests,
   })
   openedIdentity = identity
-  const membershipCatchUp =
-    !identity.local &&
-    identity.workspace.membershipStorage !== 'shared' &&
-    !recoveryOnly &&
-    !rehearsal &&
-    runs.worker
-      ? startMembershipCatchUp(identity.workspace, opts.membershipCatchUpSchedulerForTests)
-      : undefined
-  if (membershipCatchUp) started.add('worker.membershipCatchUp')
+  // A SEPARATE IDENTITY DATABASE'S CHANGES (POD-7947, section 11.3): its notices become jobs of
+  // lane `identity`, run where the seam is. The target is the background worker; a hosted root
+  // that composes the seam into its worker says so (`backgroundWorker.identity`). Until then this
+  // serving process runs the lane: a named, temporary exception (inline lane allowlist).
+  let identityFollowing: IdentityFollowing | undefined
+  const identityInWorker =
+    typeof opts.backgroundWorker === 'object' && opts.backgroundWorker.identity === 'in-worker'
+  if (!identity.local && !recoveryOnly && !rehearsal && runs.worker && !identityInWorker) {
+    const { startIdentityFollowing } = await import('./identity/identity-changes')
+    identityFollowing = await startIdentityFollowing({
+      database,
+      identity: identity.workspace,
+      store,
+      placement: runs.api || runs.machine ? 'inline' : 'worker',
+    })
+    if (identityFollowing) started.add('worker.identityChanges')
+    else if (identity.workspace.membershipStorage === 'separate') {
+      log.warn(
+        'the identity seam announces no changes: member rows follow only the changes made ' +
+          'through this server and those found at its start (changeNotices, section 11.3)',
+      )
+    }
+  }
   // LEGACY(remove-after: 2027-06): bootstrap and sweep pre-upgrade device sign-ins.
   // The sign-in carry-over (POD-6751) is built below, once the request
   // resolver exists; the same hourly timer sweeps its leftovers.
@@ -1140,25 +1155,6 @@ export async function startServer(
     }, IDENTITY_SWEEP_INTERVAL_MS)
     signInCarryOverSweep.unref?.()
     stopIdentitySweep = () => clearInterval(signInCarryOverSweep)
-  }
-  // Separate identity DB has no atomic expiry scheduling; source adapter is POD-7947.
-  // The local/shared store always supplies the transactional expiry port and starts none.
-  let stopExternalIdentitySweep = (): void => {}
-  if (
-    !identity.local &&
-    !identity.workspace.expiryScheduled &&
-    !recoveryOnly &&
-    !rehearsal &&
-    runs.worker
-  ) {
-    started.add('worker.externalIdentitySweep')
-    const externalIdentitySweep = setInterval(() => {
-      void identity.workspace.core
-        .sweep()
-        .catch((err) => log.warn('external identity sweep failed', { err }))
-    }, IDENTITY_SWEEP_INTERVAL_MS)
-    externalIdentitySweep.unref?.()
-    stopExternalIdentitySweep = () => clearInterval(externalIdentitySweep)
   }
   // IS SIGN-IN REQUIRED: one answer, the package's (section 5.5), read by the
   // status route, pairing, the tRPC `auth.*` procedures and the exposure
@@ -2135,7 +2131,19 @@ export async function startServer(
   // has no such person and no `/setup/*` route at all.
   if (capabilities.setupRoutes) app.use('/setup/*', cors())
   app.use('/readiness', cors())
-  registerReadinessRoute(app, readiness, membershipCatchUp?.status, {
+  const followedIdentity = identityFollowing
+  registerReadinessRoute(
+    app,
+    readiness,
+    followedIdentity
+      ? followedIdentity.status
+      : identityInWorker && identity.workspace.followChanges !== undefined
+        ? async () => {
+            const { membershipCatchUpOfJob } = await import('./identity/identity-changes')
+            return await membershipCatchUpOfJob(database, loadedWorkspaceId)
+          }
+        : undefined,
+    {
     setupPage: capabilities.setupRoutes,
   })
   if (capabilities.setupRoutes) {
@@ -3507,7 +3515,10 @@ export async function startServer(
             }
           : {}),
         jobs: () => ({
-          runners: jobRunners.map((runner) => runner.diagnostics()),
+          runners: [
+            ...jobRunners.map((runner) => runner.diagnostics()),
+            ...(identityFollowing ? [identityFollowing.diagnostics()] : []),
+          ],
           ...(backgroundWorkerChild ? { backgroundWorker: backgroundWorkerChild.status() } : {}),
         }),
         // Deterministic fast shutdown (POD-611): terminate WS intake, persist
@@ -3541,7 +3552,7 @@ export async function startServer(
               // inside persistence cannot grant it shutdown admission. Stop and
               // join it BEFORE store.close marks the scheduler as draining.
               await superagent.dispose()
-              await membershipCatchUp?.stop()
+              await identityFollowing?.stop()
               lakeConversionAbort.abort()
               tempSweepAbort.abort()
               await lakeConversionWork
@@ -3554,7 +3565,6 @@ export async function startServer(
               ['messaging.stop', () => messaging?.stop()],
               // A sweep that outlives the server would delete against a closed store.
               ['identity.stopSweep', stopIdentitySweep],
-              ['identity.stopExternalSweep', stopExternalIdentitySweep],
               ['serverMove.stopDeferredPromotionPoll', stopDeferredPromotionPoll],
               ['serverMove.stopDeferredSourceMovePoll', stopDeferredSourceMovePoll],
               // An armed refresh timer that outlives the server would resolve a

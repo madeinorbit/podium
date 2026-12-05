@@ -1,13 +1,14 @@
 import type { ServerReadiness } from '@podium/model'
 import type { Hono } from 'hono'
-import type { MembershipCatchUpStatus } from './identity/membership-catch-up'
+import type { MembershipCatchUpStatus } from './identity/identity-changes'
 
 /** Public, non-secret lifecycle status. This route stays independent from the
  * setup compatibility route so setup composition can evolve in its owner lane. */
 export function registerReadinessRoute(
   app: Hono,
   readiness: () => ServerReadiness,
-  membershipCatchUp?: () => MembershipCatchUpStatus,
+  /** Hosted with a separate identity database: how its changes are followed (POD-7947). */
+  membershipCatchUp?: () => MembershipCatchUpStatus | Promise<MembershipCatchUpStatus>,
   /** `setupPage: false` (a hosted server) leaves `/setup/mobile` out. Default: served. */
   opts: { setupPage?: boolean } = {},
 ): void {
@@ -22,10 +23,13 @@ export function registerReadinessRoute(
    * the body. The BODY IS UNTOUCHED, so every existing client reads exactly
    * what it read before; only the code now agrees with it.
    */
-  app.get('/readiness', (c) => {
+  app.get('/readiness', async (c) => {
     const status = readiness()
     return c.json(
-      { ...status, ...(membershipCatchUp ? { membershipCatchUp: membershipCatchUp() } : {}) },
+      {
+        ...status,
+        ...(membershipCatchUp ? { membershipCatchUp: await membershipCatchUp() } : {}),
+      },
       status.dataPlane === 'available' ? 200 : 503,
     )
   })

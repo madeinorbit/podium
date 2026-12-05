@@ -14,6 +14,8 @@ export async function loadServerJobKinds(): Promise<void> {
   await import('../credentials/expiry-job')
   await import('../files/cleanup-jobs')
   await import('../../identity/expiry-job')
+  // A separate identity database's changes and deadlines, lane `identity` (POD-7947).
+  await import('../../identity/identity-changes')
 
   // Telegram retention (POD-7904).
   await import('../messaging/telegram-retention-job')

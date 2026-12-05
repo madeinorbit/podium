@@ -60,6 +60,26 @@ export interface MembershipCatchUpStatus {
   maximumDelayMs: number
 }
 
+function statusOf(failures: number, owed = false): MembershipCatchUpStatus {
+  return {
+    state: failures >= 3 ? 'degraded' : failures > 0 || owed ? 'retrying' : 'current',
+    consecutiveFailures: failures,
+    maximumDelayMs: MEMBERSHIP_CATCH_UP_MAX_DELAY_MS,
+  }
+}
+
+/**
+ * The status as the workspace's catch-up job row tells it, for a process whose lane `identity`
+ * runs elsewhere (a background worker): one read by primary key. No row: nothing owed.
+ */
+export async function membershipCatchUpOfJob(
+  database: StoreDatabase,
+  workspaceId: string,
+): Promise<MembershipCatchUpStatus> {
+  const row = await database.jobs.get(workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, '')
+  return statusOf(row && row.lastError !== null ? row.attempt : 0)
+}
+
 function seamOf(ctx: { kind: string; identity: WorkspaceIdentity | undefined }) {
   if (!ctx.identity) throw new Error(`job ${ctx.kind} ran without the identity seam`)
   return ctx.identity
@@ -238,11 +258,7 @@ export async function startIdentityFollowing(
   }
   let stopping: Promise<void> | undefined
   return {
-    status: () => ({
-      state: failures >= 3 ? 'degraded' : failures > 0 || owed ? 'retrying' : 'current',
-      consecutiveFailures: failures,
-      maximumDelayMs: MEMBERSHIP_CATCH_UP_MAX_DELAY_MS,
-    }),
+    status: () => statusOf(failures, owed),
     diagnostics: () => runner.diagnostics(),
     recover,
     stop: (boundMs = 5_000) => {
