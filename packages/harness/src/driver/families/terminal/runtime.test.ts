@@ -3648,6 +3648,7 @@ describe('observation translation', () => {
     })
     const sessionId = session.binding.sessionId
     const before = await session.snapshot()
+    const beforeFrames = world.frames.length
     for (const transitionKind of ['snapshot', 'turn_opened', 'turn_terminal'] as const) {
       world.observe(sessionId, { transitionKind, turnEpoch: 100, observerGeneration: 9 })
     }
@@ -3656,12 +3657,17 @@ describe('observation translation', () => {
     // NOT `fencedTurnEpoch`: the fence is driver-internal and `SessionSnapshot`
     // deliberately carries `turnEpoch` alone. Widening the contract so a test
     // could read it would be exposing an internal to make an assertion possible.
-    // The fence's observable effect is the frame count asserted below — a fenced
-    // turn emits nothing. State observations stay on the daemon (POD-7682), so
-    // they must not emit runtime frames either.
+    // Poll-owned observations may emit state, but no lifecycle turn. Inspect
+    // this observation batch separately from the session's creation metadata.
     expect(observed.observerGeneration).toBe(9)
     expect(observed.cursor.segmentId).toBe('seg')
-    expect(world.frames.filter((frame) => frame.type === 'runtimeEvent')).toHaveLength(0)
+    expect(
+      world.frames.slice(beforeFrames).flatMap((frame) =>
+        frame.type === 'runtimeEvent' && (frame.event.t === 'state' || frame.event.t === 'turn')
+          ? [frame.event.t]
+          : [],
+      ),
+    ).toEqual(['state', 'state', 'state'])
 
     for (const phase of ['working', 'idle', 'working', 'idle'] as const) {
       world.runtime.observeState({

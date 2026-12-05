@@ -178,6 +178,10 @@ describe('shell type floor', () => {
    */
   const SANCTIONED_CSS_SURFACES: { prefix: RegExp; why: string }[] = [
     {
+      prefix: /^\.cm-dock-count$/,
+      why: 'the Concertmaster dock count badge inside a 16px pill',
+    },
+    {
       prefix: /^\.(hp-|health-popover)/,
       why: 'the quota / performance popover — a dense readout with its own 8.5–10px scale',
     },

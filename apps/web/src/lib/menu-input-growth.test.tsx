@@ -2,6 +2,7 @@ import '@podium/client-graph/synced-models'
 import type { SessionView } from '@podium/client-core/session-values'
 import { fixtureRoot } from '@podium/client-core/test-support/command-hooks'
 import { LOADING, MobxPool, type MobxPool as Pool } from '@podium/client-graph'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { headerEntities } from '@podium/client-graph/header-entities'
 import { liveFixture, seedFixtureMachines } from '@podium/client-graph/live-fixture'
 import { requireHere } from '@podium/client-graph/lookup'
@@ -117,10 +118,12 @@ function fixture(scale: number) {
     [`issue:${issueId}`, issue],
     ...[subject, ...hidden].map((row) => [`session:${row.sessionId}`, row] as const),
   ])
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, {
-    load: (kind, id) => payloads.get(`${kind}:${id}`),
-    schedule: () => () => {},
-  })
+  const pool = fullDevice(
+    new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, {
+      load: (kind, id) => payloads.get(`${kind}:${id}`),
+      schedule: () => () => {},
+    }),
+  )
   pool.apply({
     type: 'replace',
     rows: [

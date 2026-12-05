@@ -51,9 +51,10 @@ export class TranscriptSearchIndex {
     // Scan once per observed query, not into all possible 1/2/3-character
     // substrings. Older pages and streamed edits then touch only their IDs.
     // A snapshot has no lifetime in which to retain a query answer.
-    const watched = this.searchDemand.observe(normalized)
-    const matches =
-      (watched ? this.matchesByQuery.get(normalized) : undefined) ?? this.scan(normalized)
+    this.searchDemand.observe(normalized)
+    // Worker snapshots can read outside a reaction while the model still owns
+    // this query. Its membership is current and lives only until that reader leaves.
+    const matches = this.matchesByQuery.get(normalized) ?? this.scan(normalized)
     return [...matches].sort((a, b) => this.positionOf(a) - this.positionOf(b))
   }
 

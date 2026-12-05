@@ -1,5 +1,5 @@
-import '@/test-support/mock-pool-fixture'
 import '@/test-support/mock-core-store-handle'
+import '@/test-support/mock-pool-fixture'
 // @vitest-environment happy-dom
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'

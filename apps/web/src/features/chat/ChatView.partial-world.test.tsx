@@ -275,7 +275,7 @@ describe('an evicted open chat', () => {
 })
 
 describe('no chat payload carries attribution', () => {
-  it('sends only the message and its idempotency key', async () => {
+  it('sends the message, focus and idempotency key without attribution', async () => {
     storeDrafts = { s1: 'ship it' }
     act(() => {
       setFakeStore({})
@@ -295,7 +295,8 @@ describe('no chat payload carries attribution', () => {
 
     expect(sendText).toHaveBeenCalledTimes(1)
     const payload = sendText.mock.calls[0]?.[0] ?? {}
-    expect(Object.keys(payload).sort()).toEqual(['mutationId', 'sessionId', 'text'])
+    expect(Object.keys(payload).sort()).toEqual(['focus', 'mutationId', 'sessionId', 'text'])
+    expect(payload.focus).toEqual({ view: 'chat' })
     for (const forbidden of ['actor', 'actorId', 'owner', 'onBehalfOf', 'origin', 'userId']) {
       expect(payload).not.toHaveProperty(forbidden)
     }

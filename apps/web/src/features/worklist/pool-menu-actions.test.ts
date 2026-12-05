@@ -1,5 +1,6 @@
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { LOADING } from '@podium/client-graph'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { headerView } from '@podium/client-graph/header-views'
 import { MobxPool } from '@podium/client-graph/pool'
 import type { SliceIssue, SliceSession } from '@podium/client-graph/shared/slice-types'
@@ -32,7 +33,7 @@ it('resolves one sidebar menu with equal first/repeated row work at 1x/4x unrela
       createdAt: stamp,
       lastActiveAt: stamp,
     } satisfies SliceSession & { harnessHandoff: boolean }
-    const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+    const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }))
     pool.apply({
       type: 'replace',
       rows: [
@@ -125,7 +126,7 @@ it('keeps an addressed pending member in the sidebar menu until its payload sett
     createdAt: stamp,
     lastActiveAt: stamp,
   } satisfies SliceSession & { harnessHandoff: boolean }
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }))
   pool.apply({
     type: 'replace',
     rows: [

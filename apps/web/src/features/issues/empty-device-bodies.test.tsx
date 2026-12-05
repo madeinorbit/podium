@@ -231,14 +231,12 @@ it.each([
 ] as const)('%s shows quiet loading until the bodies arrive', async (_name, element) => {
   const mounted = await mountOnEmptyDevice(<div />, { world })
   act(() => mounted.view.rerender(providers(element)))
-  expect(
-    screen.getByRole('status', { name: 'Loading the issue panel' }).getAttribute('aria-busy'),
-  ).toBe('true')
-  expect(
-    screen.getByRole('status', { name: 'Loading the state line' }).getAttribute('aria-busy'),
-  ).toBe('true')
+  expect(screen.getByTestId('issue-loading-block').getAttribute('aria-busy')).toBe('true')
+  expect(screen.getByTestId('issue-section-content').getAttribute('aria-hidden')).toBe('true')
+  expect(screen.queryByRole('status', { name: 'Loading issue details' })).toBeNull()
   await mounted.untilIdle()
-  expect(screen.queryByRole('status', { name: 'Loading the issue panel' })).toBeNull()
+  expect(screen.getByTestId('issue-loading-block').getAttribute('aria-busy')).toBe('false')
+  expect(screen.getByTestId('issue-section-content').hasAttribute('inert')).toBe(false)
   expect(screen.getByText(FULL_BODIES.stateLine)).toBeTruthy()
 })
 

@@ -1,5 +1,5 @@
-import '@/test-support/mock-pool-fixture'
 import '@/test-support/mock-core-store-handle'
+import '@/test-support/mock-pool-fixture'
 // @vitest-environment happy-dom
 /**
  * PER-ENTRY PROGRESS IN THE WORKLIST (POD-516 round 3, left sidebar).

@@ -270,7 +270,7 @@ describe('FirstTaskActivation', () => {
     render(<FirstTaskActivation route="agent" onRouteChange={vi.fn()} onComplete={vi.fn()} />)
     const blocked = screen.getByRole('region', { name: 'Can’t install here' })
     expect(within(blocked).getByText('Codex')).toBeTruthy()
-    expect(within(blocked).getByText('Not supported on this platform')).toBeTruthy()
+    expect(within(blocked).getByText('Podium can’t install Codex on this machine.')).toBeTruthy()
     expect(screen.queryByRole('checkbox', { name: 'Install Codex' })).toBeNull()
     expect(harnessAction).not.toHaveBeenCalled()
   })

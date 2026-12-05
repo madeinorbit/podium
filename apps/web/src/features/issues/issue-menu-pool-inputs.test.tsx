@@ -1,5 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
 import { MobxPool } from '@podium/client-graph'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { headerEntities } from '@podium/client-graph/header-entities'
 import { asIssueId, asMachineId, asSessionId } from '@podium/model/browser'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -113,9 +114,11 @@ function open(scale: number) {
   })
   // Every row the device holds is in the pool (POD-7094): the members are in
   // memory, and the click reads only the selected task's own member.
-  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, {
-    schedule: () => () => {},
-  })
+  const pool = fullDevice(
+    new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, {
+      schedule: () => () => {},
+    }),
+  )
   pools.push(pool)
   pool.apply({
     type: 'replace',

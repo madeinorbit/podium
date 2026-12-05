@@ -14,6 +14,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { noticeFixture } from '../../../../tests/worklist/diagnostics/notice-fixture'
 import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
 import { createHeaderFixture } from '../../../web/test/header-fixture'
+import { markFirstRoute } from '../client/first-route'
 import type { MobilePool } from '../client/mobile-pool'
 import { WorkspaceSyncContext } from '../client/workspace-refresh'
 
@@ -236,6 +237,7 @@ async function mount({ boot = false, recovery = true } = {}) {
   storeStats.enable()
   storeStats.reset()
   const view = render(tree)
+  act(() => markFirstRoute())
   await waitFor(
     () => {
       expect(view.getByText('Synthetic plan')).toBeTruthy()

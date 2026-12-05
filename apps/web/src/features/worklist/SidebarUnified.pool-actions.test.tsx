@@ -20,6 +20,7 @@ import {
   workspaceKeyFor,
 } from '@podium/client-core/values'
 import { LOADING, type MobxPool } from '@podium/client-graph'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { liveFixture } from '@podium/client-graph/live-fixture'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
@@ -96,6 +97,7 @@ function Capture() {
   return pool ? <CaptureActions pool={pool} /> : null
 }
 function CaptureActions({ pool: owner }: { pool: MobxPool }) {
+  fullDevice(owner)
   actions = usePoolUnifiedWork(owner)
   return null
 }

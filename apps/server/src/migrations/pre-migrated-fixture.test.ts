@@ -111,6 +111,20 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
       (row) =>
         Object.fromEntries(
           Object.entries(row).map(([column, value]) => {
+            // Provisioning heals boot-job lanes on each independent boot. The
+            // update timestamp is a clock reading, while a migration's zero
+            // and every other job field must still compare exactly.
+            if (
+              table === 'jobs' &&
+              row.kind === 'housekeeping.projector-lag' &&
+              column === 'updated_at'
+            ) {
+              expect(typeof value).toBe('number')
+              expect(Number.isSafeInteger(value)).toBe(true)
+              expect(value).toBeGreaterThan(0)
+              expect(value).toBeLessThanOrEqual(Date.now())
+              return [column, '<boot-job-updated-at>']
+            }
             // Each independent boot mints its installation secrets. Validate
             // their shape before normalizing only generated identity values;
             // all other DML values and secret rows still compare byte for byte.
