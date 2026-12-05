@@ -106,7 +106,9 @@ export async function gotoWorkspace(page: Page): Promise<void> {
   // The composer may already be open for an empty project. Use its stable
   // launch boundary; its accessible name changes for retries and empty prompts.
   const launch = page.getByTestId('cold-start-launch').first()
-  if (!(await launch.isVisible())) {
+  if (await launch.isVisible()) {
+    await launch.click({ timeout: 30_000 })
+  } else {
     const firstRow = list.getByTestId('unified-issue-row').first()
     const rowVisible = await firstRow
       .waitFor({ state: 'visible', timeout: 15_000 })
@@ -116,9 +118,9 @@ export async function gotoWorkspace(page: Page): Promise<void> {
       await firstRow.locator('button.flex-1').first().click()
     } else {
       await list.getByTestId('new-task-button').click({ timeout: 15_000 })
+      await launch.click({ timeout: 30_000 })
     }
   }
-  if (await launch.isVisible()) await launch.click({ timeout: 30_000 })
   // Confirm the workspace loaded by waiting for the "New panel" button.
   await newPanelBtn.waitFor({ state: 'visible', timeout: 15_000 })
 }

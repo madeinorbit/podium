@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
-import { harnessEnv } from '../harness-env'
+import { harnessEnv, harnessScratchRepo } from '../harness-env'
 import { newSession, openHome } from './_harness'
 
 /**
@@ -40,9 +40,11 @@ test.skip(({ isMobile }) => isMobile, 'desktop chat surface (reading rail + find
 // would read as a product failure rather than a budget one.
 test.describe.configure({ timeout: 180_000 })
 
-const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url)).replace(/\/$/, '')
+// Linked lane worktrees are deliberately excluded by the launch picker. The
+// harness owns a real standalone repository with a committed README instead.
+const SESSION_CWD = harnessScratchRepo(Number(process.env.PORT ?? 8799))
 const claudeSlug = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, '-')
-const BUCKET = join(homedir(), '.claude', 'projects', claudeSlug(REPO_ROOT))
+const BUCKET = join(homedir(), '.claude', 'projects', claudeSlug(SESSION_CWD))
 const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks')
 const EVIDENCE_DIR = fileURLToPath(new URL('../../../.artifacts/POD-7970/chat/', import.meta.url))
 
@@ -68,7 +70,7 @@ async function bindTranscript(sessionId: string, transcriptPath: string): Promis
       hook_event_name: 'SessionStart',
       session_id: basename(transcriptPath, '.jsonl'),
       transcript_path: transcriptPath,
-      cwd: REPO_ROOT,
+      cwd: SESSION_CWD,
     }),
   })
   expect(res.ok).toBe(true)
@@ -134,10 +136,10 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   )
 
   await openHome(page)
-  await page.getByTestId('new-task-button').click()
+  await page
+    .getByRole('button', { name: `New task in ${basename(SESSION_CWD)}`, exact: true })
+    .click()
   const launchDeck = page.getByTestId('cold-start-deck')
-  await launchDeck.getByRole('button', { name: /^Project:/ }).click()
-  await page.getByRole('menuitem', { name: basename(REPO_ROOT), exact: true }).click()
   await launchDeck.getByRole('button', { name: 'Agent', exact: true }).click()
   await page.getByRole('menuitem', { name: /^Claude/ }).click()
   await launchDeck.getByTestId('cold-start-launch').click()
@@ -278,11 +280,11 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   // The same composer mounts the shared @ picker. Exercise the server-ranked
   // file source with a real pointer choice and verify it inserts the transcript's
   // existing backticked-path vocabulary.
-  await composer.fill('@ChatView')
-  const fileOption = page.getByRole('option', { name: /ChatView\.tsx/ }).first()
+  await composer.fill('@README')
+  const fileOption = page.getByRole('option', { name: /README\.md/ }).first()
   await expect(fileOption).toBeVisible({ timeout: 15_000 })
   await fileOption.click()
-  await expect(composer).toHaveValue(/`apps\/web\/src\/features\/chat\/ChatView\.tsx`/)
+  await expect(composer).toHaveValue(/`README\.md`/)
   await composer.fill('')
 
   // The real textarea grows and shrinks with its contents. Its animated height
