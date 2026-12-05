@@ -12299,11 +12299,6 @@
             "startScreen": "native",
             "seedCliTheme": true
           },
-          "superagent": {
-            "accountId": "",
-            "model": "auto",
-            "effort": "auto"
-          },
           "background": {
             "accountId": "",
             "model": "google/gemini-2.5-flash",
@@ -12347,7 +12342,7 @@
       },
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\",\"subagentModel\":\"auto\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"superagent\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\"},\"background\":{\"accountId\":\"\",\"model\":\"google/gemini-2.5-flash\",\"effort\":\"auto\"},\"shipwright\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\"}},\"sidebar\":{\"repoSort\":\"lastUsed\",\"repoOrder\":[]},\"autoContinue\":{\"enabled\":false,\"promptDismissed\":false},\"notifications\":{\"web\":true,\"ntfyTopic\":\"\",\"telegramChatId\":\"\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true}},\"credentialDefaults\":{},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"\",\"memory\":{\"enabled\":true,\"budgetTokens\":800}}"
+      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\",\"subagentModel\":\"auto\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"\",\"model\":\"google/gemini-2.5-flash\",\"effort\":\"auto\"},\"shipwright\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\"}},\"sidebar\":{\"repoSort\":\"lastUsed\",\"repoOrder\":[]},\"autoContinue\":{\"enabled\":false,\"promptDismissed\":false},\"notifications\":{\"web\":true,\"ntfyTopic\":\"\",\"telegramChatId\":\"\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":false,\"harnessInstalls\":true,\"serverHealth\":true}},\"credentialDefaults\":{},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"\",\"memory\":{\"enabled\":true,\"budgetTokens\":800}}"
     },
     {
       "schema": "PersonalPreferences",
@@ -12364,13 +12359,6 @@
             "subagentModel": "roles.coding.subagentModel",
             "startScreen": "native",
             "seedCliTheme": true
-          },
-          "superagent": {
-            "accountId": "roles.superagent.accountId",
-            "credentialId": "roles.superagent.credentialId",
-            "model": "roles.superagent.model",
-            "effort": "roles.superagent.effort",
-            "harness": "claude-code"
           },
           "background": {
             "accountId": "roles.background.accountId",
@@ -12422,7 +12410,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"roles.coding.accountId\",\"credentialId\":\"roles.coding.credentialId\",\"model\":\"roles.coding.model\",\"effort\":\"roles.coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"roles.coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"superagent\":{\"accountId\":\"roles.superagent.accountId\",\"credentialId\":\"roles.superagent.credentialId\",\"model\":\"roles.superagent.model\",\"effort\":\"roles.superagent.effort\",\"harness\":\"claude-code\"},\"background\":{\"accountId\":\"roles.background.accountId\",\"credentialId\":\"roles.background.credentialId\",\"model\":\"roles.background.model\",\"effort\":\"roles.background.effort\",\"harness\":\"claude-code\"},\"shipwright\":{\"accountId\":\"roles.shipwright.accountId\",\"credentialId\":\"roles.shipwright.credentialId\",\"model\":\"roles.shipwright.model\",\"effort\":\"roles.shipwright.effort\",\"harness\":\"claude-code\"}},\"sidebar\":{\"repoSort\":\"alphabetical\",\"repoOrder\":[\"sidebar.repoOrder[0]\"]},\"autoContinue\":{\"enabled\":true,\"promptDismissed\":true},\"notifications\":{\"web\":true,\"ntfyTopic\":\"notifications.ntfyTopic\",\"telegramChatId\":\"notifications.telegramChatId\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true}},\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"timeZone\",\"memory\":{\"enabled\":true,\"budgetTokens\":300}}"
+      "encoded": "{\"userId\":\"userId\",\"roles\":{\"coding\":{\"accountId\":\"roles.coding.accountId\",\"credentialId\":\"roles.coding.credentialId\",\"model\":\"roles.coding.model\",\"effort\":\"roles.coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"roles.coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"roles.background.accountId\",\"credentialId\":\"roles.background.credentialId\",\"model\":\"roles.background.model\",\"effort\":\"roles.background.effort\",\"harness\":\"claude-code\"},\"shipwright\":{\"accountId\":\"roles.shipwright.accountId\",\"credentialId\":\"roles.shipwright.credentialId\",\"model\":\"roles.shipwright.model\",\"effort\":\"roles.shipwright.effort\",\"harness\":\"claude-code\"}},\"sidebar\":{\"repoSort\":\"alphabetical\",\"repoOrder\":[\"sidebar.repoOrder[0]\"]},\"autoContinue\":{\"enabled\":true,\"promptDismissed\":true},\"notifications\":{\"web\":true,\"ntfyTopic\":\"notifications.ntfyTopic\",\"telegramChatId\":\"notifications.telegramChatId\",\"notices\":{\"mention\":true,\"credentialAttention\":true,\"credentialShared\":true,\"harnessInstalls\":true,\"serverHealth\":true}},\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster\":{\"activityLabels\":true},\"timeZone\":\"timeZone\",\"memory\":{\"enabled\":true,\"budgetTokens\":300}}"
     },
     {
       "schema": "PersonalPreferenceState",
@@ -13152,11 +13140,6 @@
           "startScreen": "native",
           "seedCliTheme": true
         },
-        "superagent": {
-          "accountId": "",
-          "model": "auto",
-          "effort": "auto"
-        },
         "background": {
           "accountId": "",
           "model": "google/gemini-2.5-flash",
@@ -13170,7 +13153,7 @@
       },
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"coding\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\",\"subagentModel\":\"auto\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"superagent\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\"},\"background\":{\"accountId\":\"\",\"model\":\"google/gemini-2.5-flash\",\"effort\":\"auto\"},\"shipwright\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\"}}"
+      "encoded": "{\"coding\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\",\"subagentModel\":\"auto\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"\",\"model\":\"google/gemini-2.5-flash\",\"effort\":\"auto\"},\"shipwright\":{\"accountId\":\"\",\"model\":\"auto\",\"effort\":\"auto\"}}"
     },
     {
       "schema": "Roles",
@@ -13185,13 +13168,6 @@
           "subagentModel": "coding.subagentModel",
           "startScreen": "native",
           "seedCliTheme": true
-        },
-        "superagent": {
-          "accountId": "superagent.accountId",
-          "credentialId": "superagent.credentialId",
-          "model": "superagent.model",
-          "effort": "superagent.effort",
-          "harness": "claude-code"
         },
         "background": {
           "accountId": "background.accountId",
@@ -13211,7 +13187,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"coding\":{\"accountId\":\"coding.accountId\",\"credentialId\":\"coding.credentialId\",\"model\":\"coding.model\",\"effort\":\"coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"superagent\":{\"accountId\":\"superagent.accountId\",\"credentialId\":\"superagent.credentialId\",\"model\":\"superagent.model\",\"effort\":\"superagent.effort\",\"harness\":\"claude-code\"},\"background\":{\"accountId\":\"background.accountId\",\"credentialId\":\"background.credentialId\",\"model\":\"background.model\",\"effort\":\"background.effort\",\"harness\":\"claude-code\"},\"shipwright\":{\"accountId\":\"shipwright.accountId\",\"credentialId\":\"shipwright.credentialId\",\"model\":\"shipwright.model\",\"effort\":\"shipwright.effort\",\"harness\":\"claude-code\"}}"
+      "encoded": "{\"coding\":{\"accountId\":\"coding.accountId\",\"credentialId\":\"coding.credentialId\",\"model\":\"coding.model\",\"effort\":\"coding.effort\",\"harness\":\"claude-code\",\"subagentModel\":\"coding.subagentModel\",\"startScreen\":\"native\",\"seedCliTheme\":true},\"background\":{\"accountId\":\"background.accountId\",\"credentialId\":\"background.credentialId\",\"model\":\"background.model\",\"effort\":\"background.effort\",\"harness\":\"claude-code\"},\"shipwright\":{\"accountId\":\"shipwright.accountId\",\"credentialId\":\"shipwright.credentialId\",\"model\":\"shipwright.model\",\"effort\":\"shipwright.effort\",\"harness\":\"claude-code\"}}"
     },
     {
       "schema": "RootIntegrationReceipt",
@@ -14358,8 +14334,8 @@
           "onBehalfOf": "namedBy.onBehalfOf"
         },
         "spawnedBy": {
-          "kind": "superagent",
-          "threadId": "spawnedBy.threadId"
+          "kind": "automation",
+          "id": "spawnedBy.id"
         },
         "refIssueId": "refIssueId",
         "refLetter": "refLetter",
@@ -14509,193 +14485,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"pi\",\"createdAt\":\"createdAt\",\"origin\":{\"kind\":\"resume\",\"conversationId\":\"origin.conversationId\"},\"headless\":false,\"cwd\":\"cwd\",\"machineId\":\"machineId\",\"issueId\":\"issueId\",\"model\":\"model\",\"effort\":\"effort\",\"accountId\":\"accountId\",\"durableLabel\":\"durableLabel\",\"agentProfileId\":\"agentProfileId\",\"requestedModel\":\"requestedModel\",\"requestedEffort\":\"requestedEffort\",\"title\":\"title\",\"name\":\"name\",\"nameSource\":\"agent\",\"namedBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"namedBy.actor.job\"},\"onBehalfOf\":\"namedBy.onBehalfOf\"},\"spawnedBy\":{\"kind\":\"superagent\",\"threadId\":\"spawnedBy.threadId\"},\"refIssueId\":\"refIssueId\",\"refLetter\":\"refLetter\",\"refDraft\":6,\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"status\":\"exited\",\"exitCode\":6,\"spawnFailure\":\"spawnFailure\",\"stoppedAt\":\"stoppedAt\",\"stopReason\":\"oom\",\"archived\":false,\"lastActiveAt\":\"lastActiveAt\",\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"lastResumedAt\":\"lastResumedAt\",\"workState\":\"icebox\",\"concertmaster\":false,\"workflowRunId\":\"workflowRunId\",\"workflowStepId\":\"workflowStepId\",\"deleted\":{\"at\":\"deleted.at\",\"source\":\"standalone\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"deleted.by.actor.job\"},\"onBehalfOf\":\"deleted.by.onBehalfOf\"},\"byIssueId\":\"deleted.byIssueId\"},\"owner\":\"owner\",\"visibility\":\"secret\",\"agentState\":{\"phase\":\"compacting\",\"since\":\"agentState.since\",\"workingMsTotal\":6,\"nativeSubagentCount\":6,\"nativeSubagents\":[{\"id\":\"agentState.nativeSubagents[0].id\",\"type\":\"agentState.nativeSubagents[0].type\"}],\"awaitingSubagents\":false,\"idle\":{\"kind\":\"interrupted\",\"summary\":\"agentState.idle.summary\"},\"need\":{\"kind\":\"permission\",\"summary\":\"agentState.need.summary\",\"ask\":{\"toolName\":\"agentState.need.ask.toolName\",\"detail\":\"agentState.need.ask.detail\",\"canAlwaysAllow\":false},\"interview\":{\"questions\":[{\"question\":\"agentState.need.interview.questions[0].question\",\"header\":\"agentState.need.interview.questions[0].header\",\"multiSelect\":false,\"options\":[{\"label\":\"agentState.need.interview.questions[0].options[0].label\",\"description\":\"agentState.need.interview.questions[0].options[0].description\",\"preview\":\"agentState.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"agentState.error.class\",\"retryable\":false,\"detail\":\"agentState.error.detail\"},\"compactingFrom\":{\"phase\":\"errored\",\"awaitingSubagents\":false,\"idle\":{\"kind\":\"interrupted\",\"summary\":\"agentState.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"permission\",\"summary\":\"agentState.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"agentState.compactingFrom.need.ask.toolName\",\"detail\":\"agentState.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":false},\"interview\":{\"questions\":[{\"question\":\"agentState.compactingFrom.need.interview.questions[0].question\",\"header\":\"agentState.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":false,\"options\":[{\"label\":\"agentState.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"agentState.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"agentState.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"agentState.compactingFrom.error.class\",\"retryable\":false,\"detail\":\"agentState.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"classifier\",\"stateConfidence\":1,\"stateObservedAt\":\"agentState.stateObservedAt\",\"turnStartedAt\":\"agentState.turnStartedAt\"},\"delegation\":{\"actor\":\"delegation.actor\",\"onBehalfOf\":\"delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"delegation.grantedScope.userId\"},\"parentBindingId\":\"delegation.parentBindingId\",\"revision\":6},\"createdBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"createdBy.actor.job\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
-    },
-    {
-      "schema": "SessionAggregate",
-      "variant": "full/arm6",
-      "wire": {
-        "sessionId": "sessionId",
-        "agentKind": "antigravity",
-        "createdAt": "createdAt",
-        "origin": {
-          "kind": "resume",
-          "conversationId": "origin.conversationId"
-        },
-        "headless": true,
-        "cwd": "cwd",
-        "machineId": "machineId",
-        "issueId": "issueId",
-        "model": "model",
-        "effort": "effort",
-        "accountId": "accountId",
-        "durableLabel": "durableLabel",
-        "agentProfileId": "agentProfileId",
-        "requestedModel": "requestedModel",
-        "requestedEffort": "requestedEffort",
-        "title": "title",
-        "name": "name",
-        "nameSource": "agent",
-        "namedBy": {
-          "actor": {
-            "kind": "system",
-            "job": "namedBy.actor.job"
-          },
-          "onBehalfOf": "namedBy.onBehalfOf"
-        },
-        "spawnedBy": {
-          "kind": "automation",
-          "id": "spawnedBy.id"
-        },
-        "refIssueId": "refIssueId",
-        "refLetter": "refLetter",
-        "refDraft": 7,
-        "resume": {
-          "kind": "resume.kind",
-          "value": "resume.value"
-        },
-        "status": "exited",
-        "exitCode": 7,
-        "spawnFailure": "spawnFailure",
-        "stoppedAt": "stoppedAt",
-        "stopReason": "oom",
-        "archived": true,
-        "lastActiveAt": "lastActiveAt",
-        "lastInputAt": "lastInputAt",
-        "lastOutputAt": "lastOutputAt",
-        "lastResumedAt": "lastResumedAt",
-        "workState": "icebox",
-        "concertmaster": true,
-        "workflowRunId": "workflowRunId",
-        "workflowStepId": "workflowStepId",
-        "deleted": {
-          "at": "deleted.at",
-          "source": "standalone",
-          "by": {
-            "actor": {
-              "kind": "system",
-              "job": "deleted.by.actor.job"
-            },
-            "onBehalfOf": "deleted.by.onBehalfOf"
-          },
-          "byIssueId": "deleted.byIssueId"
-        },
-        "owner": "owner",
-        "visibility": "secret",
-        "agentState": {
-          "phase": "ended",
-          "since": "agentState.since",
-          "workingMsTotal": 7,
-          "nativeSubagentCount": 7,
-          "nativeSubagents": [
-            {
-              "id": "agentState.nativeSubagents[0].id",
-              "type": "agentState.nativeSubagents[0].type"
-            }
-          ],
-          "awaitingSubagents": true,
-          "idle": {
-            "kind": "interrupted",
-            "summary": "agentState.idle.summary"
-          },
-          "need": {
-            "kind": "permission",
-            "summary": "agentState.need.summary",
-            "ask": {
-              "toolName": "agentState.need.ask.toolName",
-              "detail": "agentState.need.ask.detail",
-              "canAlwaysAllow": true
-            },
-            "interview": {
-              "questions": [
-                {
-                  "question": "agentState.need.interview.questions[0].question",
-                  "header": "agentState.need.interview.questions[0].header",
-                  "multiSelect": true,
-                  "options": [
-                    {
-                      "label": "agentState.need.interview.questions[0].options[0].label",
-                      "description": "agentState.need.interview.questions[0].options[0].description",
-                      "preview": "agentState.need.interview.questions[0].options[0].preview"
-                    }
-                  ]
-                }
-              ]
-            }
-          },
-          "error": {
-            "class": "agentState.error.class",
-            "retryable": true,
-            "detail": "agentState.error.detail"
-          },
-          "compactingFrom": {
-            "phase": "errored",
-            "awaitingSubagents": true,
-            "idle": {
-              "kind": "interrupted",
-              "summary": "agentState.compactingFrom.idle.summary"
-            },
-            "need": {
-              "kind": "permission",
-              "summary": "agentState.compactingFrom.need.summary",
-              "ask": {
-                "toolName": "agentState.compactingFrom.need.ask.toolName",
-                "detail": "agentState.compactingFrom.need.ask.detail",
-                "canAlwaysAllow": true
-              },
-              "interview": {
-                "questions": [
-                  {
-                    "question": "agentState.compactingFrom.need.interview.questions[0].question",
-                    "header": "agentState.compactingFrom.need.interview.questions[0].header",
-                    "multiSelect": true,
-                    "options": [
-                      {
-                        "label": "agentState.compactingFrom.need.interview.questions[0].options[0].label",
-                        "description": "agentState.compactingFrom.need.interview.questions[0].options[0].description",
-                        "preview": "agentState.compactingFrom.need.interview.questions[0].options[0].preview"
-                      }
-                    ]
-                  }
-                ]
-              }
-            },
-            "error": {
-              "class": "agentState.compactingFrom.error.class",
-              "retryable": true,
-              "detail": "agentState.compactingFrom.error.detail"
-            }
-          },
-          "observationGap": {
-            "reason": "transcript_disabled"
-          },
-          "stateSource": "classifier",
-          "stateConfidence": 1,
-          "stateObservedAt": "agentState.stateObservedAt",
-          "turnStartedAt": "agentState.turnStartedAt"
-        },
-        "delegation": {
-          "actor": "delegation.actor",
-          "onBehalfOf": "delegation.onBehalfOf",
-          "grantedScope": {
-            "kind": "self",
-            "userId": "delegation.grantedScope.userId"
-          },
-          "parentBindingId": "delegation.parentBindingId",
-          "revision": 7
-        },
-        "createdBy": {
-          "actor": {
-            "kind": "system",
-            "job": "createdBy.actor.job"
-          },
-          "onBehalfOf": "createdBy.onBehalfOf"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"antigravity\",\"createdAt\":\"createdAt\",\"origin\":{\"kind\":\"resume\",\"conversationId\":\"origin.conversationId\"},\"headless\":true,\"cwd\":\"cwd\",\"machineId\":\"machineId\",\"issueId\":\"issueId\",\"model\":\"model\",\"effort\":\"effort\",\"accountId\":\"accountId\",\"durableLabel\":\"durableLabel\",\"agentProfileId\":\"agentProfileId\",\"requestedModel\":\"requestedModel\",\"requestedEffort\":\"requestedEffort\",\"title\":\"title\",\"name\":\"name\",\"nameSource\":\"agent\",\"namedBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"namedBy.actor.job\"},\"onBehalfOf\":\"namedBy.onBehalfOf\"},\"spawnedBy\":{\"kind\":\"automation\",\"id\":\"spawnedBy.id\"},\"refIssueId\":\"refIssueId\",\"refLetter\":\"refLetter\",\"refDraft\":7,\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"status\":\"exited\",\"exitCode\":7,\"spawnFailure\":\"spawnFailure\",\"stoppedAt\":\"stoppedAt\",\"stopReason\":\"oom\",\"archived\":true,\"lastActiveAt\":\"lastActiveAt\",\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"lastResumedAt\":\"lastResumedAt\",\"workState\":\"icebox\",\"concertmaster\":true,\"workflowRunId\":\"workflowRunId\",\"workflowStepId\":\"workflowStepId\",\"deleted\":{\"at\":\"deleted.at\",\"source\":\"standalone\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"deleted.by.actor.job\"},\"onBehalfOf\":\"deleted.by.onBehalfOf\"},\"byIssueId\":\"deleted.byIssueId\"},\"owner\":\"owner\",\"visibility\":\"secret\",\"agentState\":{\"phase\":\"ended\",\"since\":\"agentState.since\",\"workingMsTotal\":7,\"nativeSubagentCount\":7,\"nativeSubagents\":[{\"id\":\"agentState.nativeSubagents[0].id\",\"type\":\"agentState.nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"interrupted\",\"summary\":\"agentState.idle.summary\"},\"need\":{\"kind\":\"permission\",\"summary\":\"agentState.need.summary\",\"ask\":{\"toolName\":\"agentState.need.ask.toolName\",\"detail\":\"agentState.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"agentState.need.interview.questions[0].question\",\"header\":\"agentState.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"agentState.need.interview.questions[0].options[0].label\",\"description\":\"agentState.need.interview.questions[0].options[0].description\",\"preview\":\"agentState.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"agentState.error.class\",\"retryable\":true,\"detail\":\"agentState.error.detail\"},\"compactingFrom\":{\"phase\":\"errored\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"interrupted\",\"summary\":\"agentState.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"permission\",\"summary\":\"agentState.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"agentState.compactingFrom.need.ask.toolName\",\"detail\":\"agentState.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"agentState.compactingFrom.need.interview.questions[0].question\",\"header\":\"agentState.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"agentState.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"agentState.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"agentState.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"agentState.compactingFrom.error.class\",\"retryable\":true,\"detail\":\"agentState.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"classifier\",\"stateConfidence\":1,\"stateObservedAt\":\"agentState.stateObservedAt\",\"turnStartedAt\":\"agentState.turnStartedAt\"},\"delegation\":{\"actor\":\"delegation.actor\",\"onBehalfOf\":\"delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"delegation.grantedScope.userId\"},\"parentBindingId\":\"delegation.parentBindingId\",\"revision\":7},\"createdBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"createdBy.actor.job\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"pi\",\"createdAt\":\"createdAt\",\"origin\":{\"kind\":\"resume\",\"conversationId\":\"origin.conversationId\"},\"headless\":false,\"cwd\":\"cwd\",\"machineId\":\"machineId\",\"issueId\":\"issueId\",\"model\":\"model\",\"effort\":\"effort\",\"accountId\":\"accountId\",\"durableLabel\":\"durableLabel\",\"agentProfileId\":\"agentProfileId\",\"requestedModel\":\"requestedModel\",\"requestedEffort\":\"requestedEffort\",\"title\":\"title\",\"name\":\"name\",\"nameSource\":\"agent\",\"namedBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"namedBy.actor.job\"},\"onBehalfOf\":\"namedBy.onBehalfOf\"},\"spawnedBy\":{\"kind\":\"automation\",\"id\":\"spawnedBy.id\"},\"refIssueId\":\"refIssueId\",\"refLetter\":\"refLetter\",\"refDraft\":6,\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"status\":\"exited\",\"exitCode\":6,\"spawnFailure\":\"spawnFailure\",\"stoppedAt\":\"stoppedAt\",\"stopReason\":\"oom\",\"archived\":false,\"lastActiveAt\":\"lastActiveAt\",\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"lastResumedAt\":\"lastResumedAt\",\"workState\":\"icebox\",\"concertmaster\":false,\"workflowRunId\":\"workflowRunId\",\"workflowStepId\":\"workflowStepId\",\"deleted\":{\"at\":\"deleted.at\",\"source\":\"standalone\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"deleted.by.actor.job\"},\"onBehalfOf\":\"deleted.by.onBehalfOf\"},\"byIssueId\":\"deleted.byIssueId\"},\"owner\":\"owner\",\"visibility\":\"secret\",\"agentState\":{\"phase\":\"compacting\",\"since\":\"agentState.since\",\"workingMsTotal\":6,\"nativeSubagentCount\":6,\"nativeSubagents\":[{\"id\":\"agentState.nativeSubagents[0].id\",\"type\":\"agentState.nativeSubagents[0].type\"}],\"awaitingSubagents\":false,\"idle\":{\"kind\":\"interrupted\",\"summary\":\"agentState.idle.summary\"},\"need\":{\"kind\":\"permission\",\"summary\":\"agentState.need.summary\",\"ask\":{\"toolName\":\"agentState.need.ask.toolName\",\"detail\":\"agentState.need.ask.detail\",\"canAlwaysAllow\":false},\"interview\":{\"questions\":[{\"question\":\"agentState.need.interview.questions[0].question\",\"header\":\"agentState.need.interview.questions[0].header\",\"multiSelect\":false,\"options\":[{\"label\":\"agentState.need.interview.questions[0].options[0].label\",\"description\":\"agentState.need.interview.questions[0].options[0].description\",\"preview\":\"agentState.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"agentState.error.class\",\"retryable\":false,\"detail\":\"agentState.error.detail\"},\"compactingFrom\":{\"phase\":\"errored\",\"awaitingSubagents\":false,\"idle\":{\"kind\":\"interrupted\",\"summary\":\"agentState.compactingFrom.idle.summary\"},\"need\":{\"kind\":\"permission\",\"summary\":\"agentState.compactingFrom.need.summary\",\"ask\":{\"toolName\":\"agentState.compactingFrom.need.ask.toolName\",\"detail\":\"agentState.compactingFrom.need.ask.detail\",\"canAlwaysAllow\":false},\"interview\":{\"questions\":[{\"question\":\"agentState.compactingFrom.need.interview.questions[0].question\",\"header\":\"agentState.compactingFrom.need.interview.questions[0].header\",\"multiSelect\":false,\"options\":[{\"label\":\"agentState.compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"agentState.compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"agentState.compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"agentState.compactingFrom.error.class\",\"retryable\":false,\"detail\":\"agentState.compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"classifier\",\"stateConfidence\":1,\"stateObservedAt\":\"agentState.stateObservedAt\",\"turnStartedAt\":\"agentState.turnStartedAt\"},\"delegation\":{\"actor\":\"delegation.actor\",\"onBehalfOf\":\"delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"delegation.grantedScope.userId\"},\"parentBindingId\":\"delegation.parentBindingId\",\"revision\":6},\"createdBy\":{\"actor\":{\"kind\":\"system\",\"job\":\"createdBy.actor.job\"},\"onBehalfOf\":\"createdBy.onBehalfOf\"}}"
     },
     {
       "schema": "SessionComposerDraft",
@@ -18203,20 +17993,6 @@
       "variant": "full/arm5",
       "wire": {
         "spawnedBy": {
-          "kind": "superagent",
-          "threadId": "spawnedBy.threadId"
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"spawnedBy\":{\"kind\":\"superagent\",\"threadId\":\"spawnedBy.threadId\"}}"
-    },
-    {
-      "schema": "SessionProvenance",
-      "variant": "full/arm6",
-      "wire": {
-        "spawnedBy": {
           "kind": "automation",
           "id": "spawnedBy.id"
         }
@@ -20657,18 +20433,6 @@
       "schema": "SpawnedByRef",
       "variant": "full/arm5",
       "wire": {
-        "kind": "superagent",
-        "threadId": "threadId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"kind\":\"superagent\",\"threadId\":\"threadId\"}"
-    },
-    {
-      "schema": "SpawnedByRef",
-      "variant": "full/arm6",
-      "wire": {
         "kind": "automation",
         "id": "id"
       },
@@ -20902,99 +20666,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"id\":\"id\",\"subscriberKind\":\"session\",\"subscriberId\":\"subscriberId\",\"event\":\"event\",\"sourceKind\":\"relationship\",\"sourceRef\":\"sourceRef\",\"deliverNudge\":true,\"deliverNotify\":true,\"origin\":\"default\",\"enabled\":true,\"createdAt\":\"createdAt\"}"
-    },
-    {
-      "schema": "SuperagentThreadKind",
-      "variant": "minimal",
-      "wire": "global",
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "\"global\""
-    },
-    {
-      "schema": "SuperagentThreadKind",
-      "variant": "full",
-      "wire": "global",
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "\"global\""
-    },
-    {
-      "schema": "SuperagentThreadWire",
-      "variant": "minimal",
-      "wire": {
-        "threadId": "threadId",
-        "ownerUserId": "ownerUserId",
-        "kind": "global",
-        "archived": true,
-        "resumable": true,
-        "turnRunning": true,
-        "lastTurnFailure": null,
-        "createdAt": "createdAt",
-        "updatedAt": "updatedAt"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"threadId\":\"threadId\",\"ownerUserId\":\"ownerUserId\",\"kind\":\"global\",\"archived\":true,\"resumable\":true,\"turnRunning\":true,\"lastTurnFailure\":null,\"createdAt\":\"createdAt\",\"updatedAt\":\"updatedAt\"}"
-    },
-    {
-      "schema": "SuperagentThreadWire",
-      "variant": "full",
-      "wire": {
-        "threadId": "threadId",
-        "ownerUserId": "ownerUserId",
-        "kind": "global",
-        "originSessionId": "originSessionId",
-        "repoPath": "repoPath",
-        "agentKind": "agentKind",
-        "podiumSessionId": "podiumSessionId",
-        "title": "title",
-        "archived": true,
-        "model": "model",
-        "effort": "effort",
-        "resumable": true,
-        "turnRunning": true,
-        "lastTurnFailure": {
-          "at": "lastTurnFailure.at",
-          "message": "lastTurnFailure.message",
-          "userText": "lastTurnFailure.userText"
-        },
-        "createdAt": "createdAt",
-        "updatedAt": "updatedAt"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"threadId\":\"threadId\",\"ownerUserId\":\"ownerUserId\",\"kind\":\"global\",\"originSessionId\":\"originSessionId\",\"repoPath\":\"repoPath\",\"agentKind\":\"agentKind\",\"podiumSessionId\":\"podiumSessionId\",\"title\":\"title\",\"archived\":true,\"model\":\"model\",\"effort\":\"effort\",\"resumable\":true,\"turnRunning\":true,\"lastTurnFailure\":{\"at\":\"lastTurnFailure.at\",\"message\":\"lastTurnFailure.message\",\"userText\":\"lastTurnFailure.userText\"},\"createdAt\":\"createdAt\",\"updatedAt\":\"updatedAt\"}"
-    },
-    {
-      "schema": "SuperagentTurnFailureWire",
-      "variant": "minimal",
-      "wire": {
-        "at": "at",
-        "message": "message",
-        "userText": null
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"at\":\"at\",\"message\":\"message\",\"userText\":null}"
-    },
-    {
-      "schema": "SuperagentTurnFailureWire",
-      "variant": "full",
-      "wire": {
-        "at": "at",
-        "message": "message",
-        "userText": "userText"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"at\":\"at\",\"message\":\"message\",\"userText\":\"userText\"}"
     },
     {
       "schema": "SyncedServiceReport",
@@ -22808,11 +22479,6 @@
         "roles.coding.subagentModel": "roles.coding.subagentModel",
         "roles.coding.startScreen": "native",
         "roles.coding.seedCliTheme": true,
-        "roles.superagent.accountId": "roles.superagent.accountId",
-        "roles.superagent.credentialId": "roles.superagent.credentialId",
-        "roles.superagent.model": "roles.superagent.model",
-        "roles.superagent.effort": "roles.superagent.effort",
-        "roles.superagent.harness": "claude-code",
         "roles.background.accountId": "roles.background.accountId",
         "roles.background.credentialId": "roles.background.credentialId",
         "roles.background.model": "roles.background.model",
@@ -22846,7 +22512,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"userId\":\"userId\",\"roles.coding.accountId\":\"roles.coding.accountId\",\"roles.coding.credentialId\":\"roles.coding.credentialId\",\"roles.coding.model\":\"roles.coding.model\",\"roles.coding.effort\":\"roles.coding.effort\",\"roles.coding.harness\":\"claude-code\",\"roles.coding.subagentModel\":\"roles.coding.subagentModel\",\"roles.coding.startScreen\":\"native\",\"roles.coding.seedCliTheme\":true,\"roles.superagent.accountId\":\"roles.superagent.accountId\",\"roles.superagent.credentialId\":\"roles.superagent.credentialId\",\"roles.superagent.model\":\"roles.superagent.model\",\"roles.superagent.effort\":\"roles.superagent.effort\",\"roles.superagent.harness\":\"claude-code\",\"roles.background.accountId\":\"roles.background.accountId\",\"roles.background.credentialId\":\"roles.background.credentialId\",\"roles.background.model\":\"roles.background.model\",\"roles.background.effort\":\"roles.background.effort\",\"roles.background.harness\":\"claude-code\",\"roles.shipwright.accountId\":\"roles.shipwright.accountId\",\"roles.shipwright.credentialId\":\"roles.shipwright.credentialId\",\"roles.shipwright.model\":\"roles.shipwright.model\",\"roles.shipwright.effort\":\"roles.shipwright.effort\",\"roles.shipwright.harness\":\"claude-code\",\"sidebar.repoSort\":\"alphabetical\",\"sidebar.repoOrder\":[\"sidebar.repoOrder[0]\"],\"autoContinue.enabled\":true,\"autoContinue.promptDismissed\":true,\"notifications.web\":true,\"notifications.ntfyTopic\":\"notifications.ntfyTopic\",\"notifications.telegramChatId\":\"notifications.telegramChatId\",\"notifications.notices.mention\":true,\"notifications.notices.credentialAttention\":true,\"notifications.notices.credentialShared\":true,\"notifications.notices.harnessInstalls\":true,\"notifications.notices.serverHealth\":true,\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster.activityLabels\":true,\"timeZone\":\"timeZone\",\"memory.enabled\":true,\"memory.budgetTokens\":300}"
+      "encoded": "{\"userId\":\"userId\",\"roles.coding.accountId\":\"roles.coding.accountId\",\"roles.coding.credentialId\":\"roles.coding.credentialId\",\"roles.coding.model\":\"roles.coding.model\",\"roles.coding.effort\":\"roles.coding.effort\",\"roles.coding.harness\":\"claude-code\",\"roles.coding.subagentModel\":\"roles.coding.subagentModel\",\"roles.coding.startScreen\":\"native\",\"roles.coding.seedCliTheme\":true,\"roles.background.accountId\":\"roles.background.accountId\",\"roles.background.credentialId\":\"roles.background.credentialId\",\"roles.background.model\":\"roles.background.model\",\"roles.background.effort\":\"roles.background.effort\",\"roles.background.harness\":\"claude-code\",\"roles.shipwright.accountId\":\"roles.shipwright.accountId\",\"roles.shipwright.credentialId\":\"roles.shipwright.credentialId\",\"roles.shipwright.model\":\"roles.shipwright.model\",\"roles.shipwright.effort\":\"roles.shipwright.effort\",\"roles.shipwright.harness\":\"claude-code\",\"sidebar.repoSort\":\"alphabetical\",\"sidebar.repoOrder\":[\"sidebar.repoOrder[0]\"],\"autoContinue.enabled\":true,\"autoContinue.promptDismissed\":true,\"notifications.web\":true,\"notifications.ntfyTopic\":\"notifications.ntfyTopic\",\"notifications.telegramChatId\":\"notifications.telegramChatId\",\"notifications.notices.mention\":true,\"notifications.notices.credentialAttention\":true,\"notifications.notices.credentialShared\":true,\"notifications.notices.harnessInstalls\":true,\"notifications.notices.serverHealth\":true,\"credentialDefaults\":{\"claude-code\":\"credentialDefaults.claude-code\"},\"concertmaster.activityLabels\":true,\"timeZone\":\"timeZone\",\"memory.enabled\":true,\"memory.budgetTokens\":300}"
     },
     {
       "schema": "UserRole",

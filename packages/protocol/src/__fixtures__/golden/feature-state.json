@@ -7214,7 +7214,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7234,7 +7234,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7254,7 +7254,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7274,7 +7274,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7294,7 +7294,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7314,7 +7314,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7334,7 +7334,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7354,7 +7354,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7374,7 +7374,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7394,7 +7394,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7414,7 +7414,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7434,7 +7434,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7454,7 +7454,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": true,
@@ -7474,7 +7474,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7494,7 +7494,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": true,
@@ -7514,7 +7514,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7534,7 +7534,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": true,
@@ -7554,7 +7554,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7574,7 +7574,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": true,
@@ -7594,7 +7594,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7614,7 +7614,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": true,
@@ -7634,7 +7634,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7654,7 +7654,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": true,
@@ -7674,7 +7674,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": true,
@@ -7694,7 +7694,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7714,7 +7714,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7734,7 +7734,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7754,7 +7754,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7774,7 +7774,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7794,7 +7794,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7814,7 +7814,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7834,7 +7834,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7854,7 +7854,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7874,7 +7874,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
@@ -7894,7 +7894,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": false,
         "enabled": false,
@@ -7914,7 +7914,7 @@
       "wire": {
         "id": "shipwright",
         "name": "Shipwright",
-        "description": "Show the Shipwright account picker in Superagent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
+        "description": "Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.",
         "visibility": "hidden",
         "listed": true,
         "enabled": false,
