@@ -41,7 +41,6 @@ async function tokens(
     issueStubFields?: readonly string[]
     workflowInstructionsDefault?: string
     evidenceSummaryDefault?: string
-    eventWindow?: number
     confirmedPerSession?: number
     noIssueWhere?: Where
     generations?: { kind: string; generation: number }[]
@@ -129,10 +128,6 @@ async function tokens(
     ...(await original<typeof import('../modules/effects/published-input')>()),
     EFFECT_PUBLISHED_INPUT: options.publicationRules ?? EFFECT_PUBLISHED_INPUT,
     SYSTEM_EFFECT_KINDS_OFF_FEED: options.systemOffFeed ?? SYSTEM_EFFECT_KINDS_OFF_FEED,
-  }))
-  vi.doMock('../modules/issue-events/feed', async (original) => ({
-    ...(await original<typeof import('../modules/issue-events/feed')>()),
-    FEED_WINDOW: options.eventWindow ?? 200,
   }))
   vi.doMock('../modules/message-feed/feed', async (original) => ({
     ...(await original<typeof import('../modules/message-feed/feed')>()),
@@ -257,7 +252,6 @@ describe('record kind code inputs', () => {
 
   it('changes only the affected window kind when its size changes', async () => {
     const before = await tokens()
-    expect(changedKinds(before, await tokens({ eventWindow: 201 }))).toEqual(['issueEvent'])
     expect(changedKinds(before, await tokens({ confirmedPerSession: 21 }))).toEqual(['message'])
   })
 

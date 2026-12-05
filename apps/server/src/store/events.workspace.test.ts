@@ -142,17 +142,6 @@ describe('the events repository reads only its own workspace', () => {
       expect(
         (await ev.listKindSubjectSinceWithPrior('issue.closed', iss(2), EARLIER)).map((e) => e.id),
       ).toEqual([own[1]])
-      const window = await ev.feedWindow({ limit: 50 })
-      onlyOwn(window, tag)
-      const windowIds = await ev.feedWindowIds({ limit: 50 })
-      expect(windowIds.map((r) => r.id).sort()).toEqual(window.map((e) => e.id).sort())
-      const allIds = [...seeded.a.events, ...seeded.b.events]
-      expect((await ev.feedWindowByIds(allIds, 50)).map((e) => e.id).sort()).toEqual(
-        window.map((e) => e.id).sort(),
-      )
-      const ofSubjects = await ev.feedWindowOfSubjects([iss(1), iss(2)], 50)
-      onlyOwn(ofSubjects, tag)
-      expect(ofSubjects.every((e) => own.includes(e.id))).toBe(true)
       expect(await ev.maxEventId()).toBe(Math.max(...own))
       expect(await ev.getStewardState(STEWARD_KEY)).toBe(`${tag}-value`)
     }

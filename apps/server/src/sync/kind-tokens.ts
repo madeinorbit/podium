@@ -5,7 +5,6 @@ import {
   AgentKind,
   DEFAULT_FLEET_UPDATE_CHANNEL,
   declaredRules,
-  FEED_EVENT_KINDS,
   instancePreferencesRecordOf,
   MAX_AGENT_PROFILE_CANDIDATES,
   RECORDS,
@@ -30,7 +29,7 @@ import {
   EFFECT_PUBLISHED_INPUT,
   SYSTEM_EFFECT_KINDS_OFF_FEED,
 } from '../modules/effects/published-input'
-import { FEED_WINDOW } from '../modules/issue-events/feed'
+
 import { CONFIRMED_PER_SESSION } from '../modules/message-feed/feed'
 import { OOM_ATTRIBUTION_WINDOW_MS } from '../modules/sessions/session-record'
 import { KIND_SALTS } from './kind-salts'
@@ -82,7 +81,7 @@ const codeInputs: Partial<Record<MetadataEntityKind, unknown>> = {
     completionGuidanceDefault: WorkflowStep.shape.completionGuidance.parse(undefined),
   },
   workflowRun: { profile: profileInputs, evidenceDefaults: WorkflowStepEvidence.parse({}) },
-  issueEvent: { window: FEED_WINDOW, kinds: FEED_EVENT_KINDS },
+
   message: { confirmedPerSession: CONFIRMED_PER_SESSION },
 }
 

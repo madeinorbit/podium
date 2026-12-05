@@ -305,6 +305,7 @@ describe('worker collection admission', () => {
         instances: [
           { collection: 'session.retired', part: 'main' },
           { collection: 'userReadPosition.all', part: 'main' },
+          { collection: 'issueEvent.all', part: 'main' },
           {
             collection: 'session.ofIssue',
             via: 'issueProjection.retired',

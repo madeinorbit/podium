@@ -32,7 +32,6 @@ export function testStoreRecords(
     now?: () => number
     effectExecutors?: RecordReads['effectExecutors']
     confirmedPerSession?: number
-    eventWindow?: number
   } = {},
 ): RecordSourcePort {
   return databaseRecords({
@@ -42,7 +41,6 @@ export function testStoreRecords(
     ...(opts.confirmedPerSession === undefined
       ? {}
       : { confirmedPerSession: opts.confirmedPerSession }),
-    ...(opts.eventWindow === undefined ? {} : { eventWindow: opts.eventWindow }),
   })
 }
 

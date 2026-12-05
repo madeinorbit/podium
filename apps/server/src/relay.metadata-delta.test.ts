@@ -90,15 +90,14 @@ describe('SessionRegistry metadata deltas', () => {
     })
     await flush(registry)
 
-    await expect.poll(() => deltas(subscriber.inbox.slice(before)).length).toBe(3)
+    await expect.poll(() => deltas(subscriber.inbox.slice(before)).length).toBe(2)
     const published = subscriber.inbox.slice(before)
     expect(published.some((m) => m.type === 'feedDelta')).toBe(true)
     expect(published.some((m) => String(m.type) === 'metadataDelta')).toBe(false)
     expect(published.some((m) => String(m.type) === 'issuesChanged')).toBe(false)
     const changes = deltas(published)
-    // Creating an issue also appends its event and user state.
+    // Creating an issue also publishes its user state.
     expect(changes.map((change) => change.entity).sort()).toEqual([
-      'issueEvent',
       'issueProjection',
       'issueUserState',
     ])
@@ -179,7 +178,7 @@ describe('SessionRegistry metadata deltas', () => {
     })
     await flush(registry)
     await expect
-      .poll(() => deltas(delta.inbox).filter((c) => c.entity === 'issueEvent').length)
+      .poll(() => deltas(delta.inbox).filter((c) => c.entity === 'issueProjection').length)
       .toBe(2)
     const batches = delta.inbox.filter((m) => m.type === 'feedDelta')
     expect(batches.length).toBeGreaterThan(0)

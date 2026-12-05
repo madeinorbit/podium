@@ -1,27 +1,10 @@
 // POD-6789: two model-table builds replace the stored-copy comparison; source queue and registry writes publish atomically. Pins measured at both fixture sizes on the agents VM.
-/**
- * CREATING A SESSION RUNS A FIXED NUMBER OF STATEMENTS [POD-6227, server-data
- * rule 8], whatever the number of sessions, issues and machines already on
- * the server: in process (`SessionsModule.createSession`, what every server
- * path ends in) and over tRPC (`sessions.create`, the client's door, with its
- * command envelope, idempotency and machine-use reads in front).
- *
- * Placement reads the machine list and the repo registry, both whole (one
- * read each; the registry is cached), and a new session gets its ref from a
- * per-repo or per-issue counter, never from a scan of the sessions it joins.
- *
- * Since POD-2156 an agent started in a known repo with no issue gets its own
- * draft task, so the tRPC create also creates an issue and records its
- * `issue.created` feed event. The feed keeps the newest FEED_WINDOW events and
- * each new one evicts the oldest once it is full, so the fixture fills the
- * window at every size: both sizes then pay the same one eviction.
- */
+
 import { asMachineId, firstAdminMemberId, type IssueId, type UserId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
-import { FEED_WINDOW } from './modules/issue-events/feed'
 
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
@@ -159,14 +142,6 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     await reg.machineCommands.settled()
     await completeRun(reg, store.hostMachine!.id, frames, await nextRunCommand(frames, sessionId))
     others.push(sessionId)
-  }
-  // Fill the issue-event feed window (see the header) with stage changes of
-  // the first issue, one feed event each: it starts in backlog, so each step
-  // alternates planning and backlog and always changes the stage.
-  for (let n = 0; n < FEED_WINDOW - size; n++) {
-    await reg.issues.crud.update(reg.issues.reports.store.serverWriter, issueId!, {
-      stage: n % 2 === 0 ? 'planning' : 'backlog',
-    })
   }
   const repos = new RepoRegistry(reg, reg.sessionStore)
 

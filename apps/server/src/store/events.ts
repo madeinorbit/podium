@@ -6,7 +6,7 @@
  * event-subscriptions design Phase B).
  */
 
-import { FEED_EVENT_KINDS, isFeedEventKind, type SessionId } from '@podium/model'
+import { type SessionId } from '@podium/model'
 import { ISSUE_EVENTS_DEFAULT_LIMIT, ProviderCursor } from '@podium/protocol'
 import { RuntimeEvent } from '@podium/protocol/daemon'
 import {
@@ -22,7 +22,6 @@ import {
   lt,
   lte,
   max,
-  ne,
   not,
   or,
   type SQL,
@@ -494,84 +493,11 @@ const eventsSince = preparedFamily((db, t, shape: string) => {
  * limit: the sort reads at most `limit` rows of each kind, never the log.
  * Two statements: whole rows, or ids and subjects.
  */
-function feedPage(db: StoreDrizzle, t: StoreTables, kind: string, i: number) {
-  return db
-    .select()
-    .from(t.podiumEvents)
-    .where(
-      inWorkspace(
-        t.podiumEvents,
-        eq(t.podiumEvents.kind, kind),
-        ne(t.podiumEvents.subject, ''),
-        lte(t.podiumEvents.id, param(t.podiumEvents.id, 'through')),
-      ),
-    )
-    .orderBy(desc(t.podiumEvents.id))
-    .limit(sql.placeholder('reach'))
-    .as(`feed${i}`)
-}
-
-const feedWindowRows = prepared((db, t) => {
-  const [first, ...rest] = FEED_EVENT_KINDS.map((kind, i) =>
-    db.select().from(feedPage(db, t, kind, i)),
-  )
-  let union = first!.$dynamic()
-  for (const next of rest) union = union.unionAll(next).$dynamic()
-  return union
-    .orderBy(desc(sql`id`))
-    .limit(sql.placeholder('limit'))
-    .offset(sql.placeholder('offset'))
-    .prepare()
-})
-
-const feedWindowIds = prepared((db, t) => {
-  const [first, ...rest] = FEED_EVENT_KINDS.map((kind, i) => {
-    const page = feedPage(db, t, kind, i)
-    return db.select({ id: page.id, subject: page.subject }).from(page)
-  })
-  let union = first!.$dynamic()
-  for (const next of rest) union = union.unionAll(next).$dynamic()
-  return union
-    .orderBy(desc(sql`id`))
-    .limit(sql.placeholder('limit'))
-    .offset(sql.placeholder('offset'))
-    .prepare()
-})
 
 /** Requested feed-kind rows still at or above the current window's floor. */
-const feedEventsOfIds = preparedFamily((db, t, size: number) =>
-  db
-    .select()
-    .from(t.podiumEvents)
-    .where(
-      inWorkspace(
-        t.podiumEvents,
-        inListOf(t.podiumEvents.id, size),
-        gte(t.podiumEvents.id, param(t.podiumEvents.id, 'floor')),
-        inArray(t.podiumEvents.kind, [...FEED_EVENT_KINDS]),
-        ne(t.podiumEvents.subject, ''),
-      ),
-    )
-    .prepare(),
-)
 
 /** The feed-kind events of these subjects at or above `floor` (the window's
  *  oldest), oldest first; keyed by the subject list's bucketed size. */
-const feedEventsOfSubjects = preparedFamily((db, t, size: number) =>
-  db
-    .select({ id: t.podiumEvents.id, subject: t.podiumEvents.subject })
-    .from(t.podiumEvents)
-    .where(
-      inWorkspace(
-        t.podiumEvents,
-        inArray(t.podiumEvents.kind, [...FEED_EVENT_KINDS]),
-        inListOf(t.podiumEvents.subject, size, 'subject'),
-        gte(t.podiumEvents.id, param(t.podiumEvents.id, 'floor')),
-      ),
-    )
-    .orderBy(asc(t.podiumEvents.id))
-    .prepare(),
-)
 
 const kindSubjectPrior = prepared((db, t) =>
   db
@@ -1266,8 +1192,7 @@ export class EventsRepository {
     // A feed-kind event moves the issue-event window, and a runtime event may
     // change its session's transcript flag: both are captured, and the append
     // runs as a change-log commit that appends them (POD-6920).
-    const logged =
-      (e.subject !== '' && isFeedEventKind(e.kind)) || e.kind === RUNTIME_EVENT_LOG_KIND
+    const logged = e.kind === RUNTIME_EVENT_LOG_KIND
     return await inChangeLogTransaction(
       logged ? this.logCommit : undefined,
       this.createOrJoinTransaction,
@@ -1470,84 +1395,6 @@ export class EventsRepository {
     const prior = await kindSubjectPrior(this.db).get({ kind, subject, since })
     const rows = await kindSubjectSince(this.db).all({ kind, subject, since })
     return [...(prior ? [rowToEvent(prior)] : []), ...rows.map(rowToEvent)]
-  }
-
-  /**
-   * The issue-event feed's window ({@link feedWindow}): the newest `limit`
-   * feed-kind events with a subject, at or below `through` (default: all),
-   * newest first. The window the feed carries is `limit = FEED_WINDOW`.
-   */
-  async feedWindow(opts: { limit: number; through?: number }): Promise<PodiumEventRecord[]> {
-    return (await feedWindowRows(this.db).all(this.feedWindowValues(opts))).map(rowToEvent)
-  }
-
-  /** {@link feedWindow}, ids and subjects only, skipping the newest `offset`. */
-  async feedWindowIds(opts: {
-    limit: number
-    through?: number
-    offset?: number
-  }): Promise<{ id: number; subject: string }[]> {
-    return await feedWindowIds(this.db).all(this.feedWindowValues(opts))
-  }
-
-  /** Only these events' payloads, provided the current feed window holds them. */
-  async feedWindowByIds(ids: readonly number[], windowSize: number): Promise<PodiumEventRecord[]> {
-    const unique = [...new Set(ids)]
-    if (unique.length === 0) return []
-    const [oldest] = await this.feedWindowIds({ limit: 1, offset: Math.max(windowSize - 1, 0) })
-    const floor = oldest?.id ?? 0
-    const out: PodiumEventRecord[] = []
-    for (let at = 0; at < unique.length; at += 500) {
-      const chunk = unique.slice(at, at + 500)
-      const size = inListSize(chunk.length)
-      for (const row of await feedEventsOfIds(this.db, size).all({
-        floor,
-        ...inListValues(chunk, size),
-      }))
-        out.push(rowToEvent(row))
-    }
-    return out
-  }
-
-  /**
-   * The events of these subjects that a window of `windowSize` holds, oldest
-   * first: the window's oldest id, then the subjects' feed-kind events from
-   * there up. Two reads whatever the size of the log.
-   */
-  async feedWindowOfSubjects(
-    subjects: readonly string[],
-    windowSize: number,
-  ): Promise<{ id: number; subject: string }[]> {
-    const unique = [...new Set(subjects)].filter((subject) => subject !== '')
-    if (unique.length === 0) return []
-    const [oldest] = await this.feedWindowIds({ limit: 1, offset: Math.max(windowSize - 1, 0) })
-    const floor = oldest?.id ?? 0
-    const out: { id: number; subject: string }[] = []
-    for (let at = 0; at < unique.length; at += 500) {
-      const chunk = unique.slice(at, at + 500)
-      const size = inListSize(chunk.length)
-      out.push(
-        ...(await feedEventsOfSubjects(this.db, size).all({
-          floor,
-          ...inListValues(chunk, size, 'subject'),
-        })),
-      )
-    }
-    return out.sort((a, b) => a.id - b.id)
-  }
-
-  private feedWindowValues(opts: {
-    limit: number
-    through?: number
-    offset?: number
-  }): Record<string, unknown> {
-    const offset = opts.offset ?? 0
-    return {
-      through: opts.through ?? Number.MAX_SAFE_INTEGER,
-      limit: opts.limit,
-      offset,
-      reach: opts.limit + offset,
-    }
   }
 
   /** The highest event id in the log (0 when empty) — the "now" mark for

@@ -23,7 +23,6 @@
 
 import {
   asWorkspaceId,
-  FEED_EVENT_KINDS,
   firstAdminMemberId,
   type IssueId,
   primeFirstAdminMember,
@@ -484,7 +483,7 @@ function overrides(
       return { key: two('settings', 'other') }
     case 'podium_events':
       return two(
-        { kind: FEED_EVENT_KINDS[0], subject: rowOf('issues', 'id'), payload: '{"t":"x"}' },
+        { kind: 'issue.created', subject: rowOf('issues', 'id'), payload: '{"t":"x"}' },
         {
           kind: RUNTIME_EVENT_LOG_KIND,
           subject: rowOf('sessions', 'id'),

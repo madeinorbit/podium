@@ -11,7 +11,7 @@ export async function expectRecordLogParity(
   store: SessionStore,
   ledger: Ledger,
   kind: MetadataEntityKind,
-  options: { eventWindow?: number; confirmedPerSession?: number } = {},
+  options: { confirmedPerSession?: number } = {},
 ): Promise<void> {
   const held = new Map<string, PublishedRow>()
   for (const change of (await ledger.changesSince(0)) ?? []) {

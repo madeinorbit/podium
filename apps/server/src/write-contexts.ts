@@ -119,8 +119,8 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "a machine's checkouts, from its daemon's scans, written only when one is created or removed or a branch is checked out (POD-6644)",
     kind: 'mirror',
   },
-  'feed.issueEvents': {
-    what: 'the curated issue-event feed, from every orchestrator event append',
+  'events.runtime': {
+    what: 'the session transcript flag, from stored runtime event appends',
     kind: 'mirror',
   },
   'feed.messages': {

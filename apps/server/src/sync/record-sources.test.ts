@@ -919,7 +919,6 @@ describe('record sources (POD-6920)', () => {
       'issuePanelDeferred',
       'issuePanelArtifact',
       'issuePanelState',
-      'issueEvent',
       'session',
       'sessionUserState',
       'pendingInteraction',

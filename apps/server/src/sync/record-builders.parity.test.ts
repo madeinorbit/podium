@@ -21,7 +21,6 @@ import {
   firstAdminMemberId,
   type IssueId,
   interactionRowId,
-  issueEventRowId,
   messageRecordRowId,
   RECORD_KINDS,
   recordOf,
@@ -62,7 +61,6 @@ const POPULATED = [
   'issueProjection',
   'issueDep',
   'issueUserState',
-  'issueEvent',
   'pendingInteraction',
   'message',
   'automation',
@@ -318,12 +316,10 @@ describe('record builders (POD-6763)', () => {
       // Retention takes the oldest events, issue events among them; the feed
       // lets them go (POD-6766: the window is the events that exist).
       await settle(reg)
-      const carriedBefore = (await loggedRows(store, 'issueEvent')).length
       await store.events.pruneEventBatch(
         await store.events.planEventPrune({ maxAgeDays: 3650, maxRows: 2 }),
       )
       await settle(reg)
-      expect((await loggedRows(store, 'issueEvent')).length).toBeLessThan(carriedBefore)
       // And a newer issue event arrives after the prune.
       await reg.issues.crud.create(writer, {
         repoPath: '/repo',
@@ -450,7 +446,6 @@ describe('record builders (POD-6763)', () => {
       // pruned, an ask that closed, a message in an older shape.
       store = await openTestStore(path, machineId)
       await installCaptureOracle(store)
-      const prunedEvent = issueEventRowId(999_999, 'POD-1')
       const closedAsk = interactionRowId(sessionId, 'ixn_closed')
       // The confirmed message: its delivery is over, so the rebooted registry's delivery
       // sweep never writes it again. An open one is dispatched by that sweep, which
@@ -460,12 +455,6 @@ describe('record builders (POD-6763)', () => {
       expect(current?.payload).toBeTruthy()
       await store.sync.appendChanges(
         [
-          {
-            entity: 'issueEvent',
-            entityId: prunedEvent,
-            op: 'upsert',
-            payload: JSON.stringify({ id: prunedEvent, eventId: 999_999, subject: 'POD-1' }),
-          },
           {
             entity: 'pendingInteraction',
             entityId: closedAsk,
@@ -487,26 +476,23 @@ describe('record builders (POD-6763)', () => {
       const reads = { store, effectExecutors: reg.modules.effects!.executors, now: Date.now }
       const results = await parityOf(store, reads)
       const windows = results.filter((result) =>
-        ['issueEvent', 'pendingInteraction', 'message'].includes(result.kind),
+        ['pendingInteraction', 'message'].includes(result.kind),
       )
       expect(
         windows
           .filter((result) => !atParity(result))
           .map((result) => result.kind)
           .sort(),
-      ).toEqual(['issueEvent', 'message', 'pendingInteraction'])
+      ).toEqual(['message', 'pendingInteraction'])
       // A generation-triggered reload replaces records from the tables. It does
       // not repair history or copy its stale values back into current state.
       const loaded = await loadRecords(reg, reads)
       const reloaded = await parityOf(store, reads, loaded)
       expect(reloaded.filter((result) => !atParity(result))).toEqual([])
-      expect(loaded.kinds.get('issueEvent')?.has(prunedEvent)).toBe(false)
       expect(loaded.kinds.get('pendingInteraction')?.has(closedAsk)).toBe(false)
       expect(
         JSON.parse(loaded.kinds.get('message')?.get(message)?.payload ?? '{}'),
       ).not.toHaveProperty('legacy')
-      const logged = (await loggedRows(store, 'issueEvent')).map((row) => row.entityId)
-      expect(logged).toContain(prunedEvent)
     } finally {
       await reg.dispose()
       await store.close()

@@ -42,12 +42,9 @@
 import {
   asMachineId,
   canonicalShippingDestination,
-  FEED_EVENT_KINDS,
   ISSUE_PANEL_KINDS,
   type IssueId,
   interactionRowId,
-  isFeedEventKind,
-  issueEventRowId,
   machineAccessRowId,
   messageRecordRowId,
   type SessionId,
@@ -98,7 +95,6 @@ import {
   workflows,
 } from '../migrations/schema'
 
-import { FEED_WINDOW } from '../modules/issue-events/feed'
 import { CONFIRMED_PER_SESSION } from '../modules/message-feed/feed'
 import { RUNTIME_EVENT_LOG_KIND } from '../store/runtime-event-kind'
 import type { RecordReads } from './record-builders'
@@ -240,54 +236,6 @@ function senderOf(actorKind: unknown, actorId: unknown, onBehalfOf: unknown): st
 // ---------------------------------------------------------------------------
 // The windowed kinds
 // ---------------------------------------------------------------------------
-
-/**
- * ISSUE EVENTS: the feed carries the newest `eventWindow` feed-kind events
- * with a subject. The window before the write is the newest of (the events
- * now, less the ones the write added, plus the ones it removed), so the
- * events that entered or left it follow from the window now and the captured
- * keys; an event the write changed is named when it is inside either. A
- * retention batch deleting events below the window names nothing.
- */
-async function issueEventIds(
-  changes: readonly SourceChange[],
-  reads: RecordReads,
-): Promise<string[]> {
-  const window = Math.max(reads.eventWindow ?? FEED_WINDOW, 1)
-  const feedKey = (key: readonly unknown[] | null) =>
-    key !== null && typeof key[1] === 'string' && isFeedEventKind(key[1]) && key[2] !== ''
-      ? { id: Number(key[0]), subject: str(key[2]) }
-      : null
-  const added = new Set<number>()
-  const removed: { id: number; subject: string }[] = []
-  const touched: { id: number; subject: string }[] = []
-  for (const change of changes) {
-    const was = feedKey(change.old)
-    const now = feedKey(change.new)
-    if (was) touched.push(was)
-    if (now) touched.push(now)
-    if (was && (!now || now.id !== was.id)) removed.push(was)
-    if (now && (!was || was.id !== now.id)) added.add(now.id)
-  }
-  if (touched.length === 0) return []
-  const current = await reads.store.events.feedWindowIds({ limit: window + changes.length })
-  const after = current.slice(0, window)
-  const before = [...current.filter((row) => !added.has(row.id)), ...removed]
-    .sort((a, b) => b.id - a.id)
-    .slice(0, window)
-  const afterIds = new Set(after.map((row) => row.id))
-  const beforeIds = new Set(before.map((row) => row.id))
-  const out: string[] = []
-  for (const row of after)
-    if (!beforeIds.has(row.id)) out.push(issueEventRowId(row.id, row.subject))
-  for (const row of before)
-    if (!afterIds.has(row.id)) out.push(issueEventRowId(row.id, row.subject))
-  for (const row of touched) {
-    if (afterIds.has(row.id) || beforeIds.has(row.id))
-      out.push(issueEventRowId(row.id, row.subject))
-  }
-  return unique(out)
-}
 
 /** The message key: id, to_id, actor_kind, actor_id, on_behalf_of,
  *  delivery_status, created_at. */
@@ -712,7 +660,6 @@ const machineContext = (ids: RecordSource['ids']): RecordSource =>
   })
 
 /** The feed event kinds, as an SQL list. */
-const FEED_KINDS_SQL = FEED_EVENT_KINDS.map((kind) => `'${kind.replaceAll("'", "''")}'`).join(', ')
 
 const panelTables = {
   issuePanelTodo: issuePanelTodos,
@@ -955,17 +902,7 @@ export const RECORD_SOURCES: RecordSources = {
   // Every fact about a person is a record, history included (POD-7745): a
   // forget is a remove from its owner's devices.
   memoryFact: ROW_RECORDS.memoryFact.sources,
-  issueEvent: [
-    via(
-      podiumEvents,
-      [podiumEvents.id, podiumEvents.kind, podiumEvents.subject],
-      'all',
-      issueEventIds,
-      {
-        rows: `{row}.${podiumEvents.kind.name} IN (${FEED_KINDS_SQL}) AND {row}.${podiumEvents.subject.name} <> ''`,
-      },
-    ),
-  ],
+
   pendingInteraction: [
     // An ask is on the feed while it is open: its answering takes it off,
     // and what is written to it afterwards reaches no record.

@@ -16,7 +16,6 @@ import {
   asSessionId,
   asUserId,
   firstAdminMemberId,
-  issueEventRowId,
   issueUserStateRowId,
   type UserId,
 } from '@podium/model'
@@ -187,7 +186,6 @@ function refsOf(): EntityRef[] {
     { entity: 'issueGitState', entityId: id },
     { entity: 'issueUserState', entityId: issueUserStateRowId(owner, asIssueId(id)) },
     { entity: 'issueUserState', entityId: issueUserStateRowId(other, asIssueId(id)) },
-    { entity: 'issueEvent', entityId: issueEventRowId(1, id) },
   ])
 }
 
@@ -197,9 +195,12 @@ async function recordValueOf(ref: EntityRef): Promise<unknown> {
     ref.entityId,
   ])
   if (built !== undefined) return built.value
-  return ref.entity === 'issueEvent'
-    ? { kind: 'issue.started', payload: { worktreePath: '/w', sessionId: 'ses_other' } }
-    : { id: ref.entityId, worktreePath: '/w', machineId: 'mach', coordinatorSessionId: 'ses_other' }
+  return {
+    id: ref.entityId,
+    worktreePath: '/w',
+    machineId: 'mach',
+    coordinatorSessionId: 'ses_other',
+  }
 }
 
 describe('the visibility pass over the narrow issue read (POD-7153)', () => {

@@ -207,7 +207,7 @@ function installStoreWriteHooks(
   // `store.events.appendEvent`, and every retention batch through `pruneEventBatch`. Each runs
   // this commit in its own transaction, which drains the change capture, so the issue-event
   // window and a session's transcript flag reach the feed from the write path (POD-6920).
-  store.events.setLogCommit(changeLogCommit(writes.system('feed.issueEvents')))
+  store.events.setLogCommit(changeLogCommit(writes.system('events.runtime')))
   // ONE HOOK ON THE ONE WRITE FUNNEL (POD-4764): every write to the messages table hands its
   // rows to the chat message feed inside its own transaction, so a person's messages and their
   // delivery status reach every device from the write path, whichever module moved them.

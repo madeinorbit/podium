@@ -35,7 +35,6 @@ import {
   isIssueBodyKind,
   isIssuePanelKind,
   issueDepId,
-  issueEventRowId,
   issueExecutionAccess,
   issueExecutionSessionIds,
   type MachineId,
@@ -43,7 +42,6 @@ import {
   parseConcertmasterEntryRowId,
   parseInteractionRowId,
   parseIssueDepId,
-  parseIssueEventRowId,
   parseIssueUserStateRowId,
   parseLayoutRowId,
   parseMachineAccessRowId,
@@ -58,7 +56,6 @@ import {
   parseWorkflowBindingRowId,
   shipLaneId,
   type UserId,
-  withoutHiddenEventFields,
   withoutHiddenExecutionFields,
 } from '@podium/model'
 import type { MetadataEntityKind } from '@podium/protocol'
@@ -79,7 +76,7 @@ import type {
   SessionRow,
   WorkflowVisibilityFacts,
 } from './hot-path-ports'
-import { FEED_WINDOW } from './modules/issue-events/feed'
+
 import { custodianFromEdges, executionPointersOf } from './modules/issues/execution-visibility'
 import { INSTANCE_EFFECT_KINDS } from './modules/operations/instance-effect-kinds'
 
@@ -166,11 +163,6 @@ type ShipLaneSubject = {
 
 type EffectSubject = {
   entity: 'effect'
-  entityId: string
-}
-
-type IssueEventSubject = {
-  entity: 'issueEvent'
   entityId: string
 }
 
@@ -347,9 +339,8 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
           // A curated issue event (POD-1772). `personal` and NOT a class of its
           // own: it is readable by exactly the audience of the issue it is about,
           // which is what `personal` + `mayRead` already spells.
-          entity === 'issueEvent' ||
           // A blocking ask (POD-2020). `personal` and not a class of its own, the
-          // same argument as `issueEvent` one line up: an ask is readable by
+
           // exactly the audience of the SESSION it blocks, which is what
           // `personal` + `mayRead` already spells.
           entity === 'pendingInteraction' ||
@@ -412,17 +403,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         if (ref.entity === 'issueDep') {
           const dep = parseIssueDepId(ref.entityId)
           return dep !== null && mayReadIssueFromSnapshot(userId, dep.fromId, prefetch)
-        }
-        if (ref.entity === 'issueEvent') {
-          try {
-            return mayReadIssueFromSnapshot(
-              userId,
-              parseIssueEventRowId(ref.entityId).subject,
-              prefetch,
-            )
-          } catch {
-            return false
-          }
         }
         if (ref.entity === 'shipOrder') {
           if (!prefetch.shipOrderIds.has(ref.entityId)) return false
@@ -599,28 +579,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
        */
       shapeFor: (userId, ref, value) => {
         if (!prefetch || value === null || typeof value !== 'object') return value
-        if (ref.entity === 'issueEvent') {
-          // A task event's payload by the same rule as the task's fields
-          // (POD-6291): `issue.started` names the worktree, `session_attached`
-          // a session. A session the pass did not read points at no person,
-          // so its id goes to the task's assignee alone.
-          let subject: string
-          try {
-            subject = parseIssueEventRowId(ref.entityId).subject
-          } catch {
-            return value
-          }
-          const row = prefetch.issues.get(subject)
-          if (!row) return value
-          const event = value as { kind?: unknown; payload?: unknown }
-          const kind = typeof event.kind === 'string' ? event.kind : ''
-          const payload = withoutHiddenEventFields(
-            kind,
-            event.payload,
-            issueExecutionAccess(userId, executionPointersOf(row), executionFactsOf(prefetch)),
-          )
-          return payload === event.payload ? value : { ...event, payload }
-        }
         if (ref.entity === 'issuePanelArtifact') {
           const parent = prefetch.panelParents.get(`${ref.entity}:${ref.entityId}`)
           const row = parent ? prefetch.issues.get(parent) : undefined
@@ -705,15 +663,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       } else if (ref.entity === 'issueDep') {
         const dep = parseIssueDepId(ref.entityId)
         if (dep !== null) issueIds.add(dep.fromId)
-      } else if (ref.entity === 'issueEvent') {
-        // Same prefetch as its subject issue: a bootstrap carrying a window of
-        // events must not become one `getIssue` per event (POD-1614's lesson,
-        // applied before the kind can repeat it).
-        try {
-          issueIds.add(parseIssueEventRowId(ref.entityId).subject)
-        } catch {
-          // Unparseable ids are refused by `mayRead`; nothing to prefetch.
-        }
       } else if (ref.entity === 'pendingInteraction') {
         // The subject session is in the id; `mayRead` asks the `session` arm's
         // question about it, which reads only what this pass prefetched.
@@ -989,7 +938,7 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
     const ordersByIssue = new Map<string, ShipOrderSubject[]>()
     const lanesByIssue = new Map<string, ShipLaneSubject[]>()
     const effectsByIssue = new Map<string, EffectSubject[]>()
-    const eventsByIssue = new Map<string, IssueEventSubject[]>()
+
     if (issueIds.length === 0) {
       return {
         sessionsByIssue,
@@ -997,22 +946,15 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
         ordersByIssue,
         lanesByIssue,
         effectsByIssue,
-        eventsByIssue,
       }
     }
     const wanted = new Set(issueIds)
-    const [sessionRows, depRows, orderIds, eventRows] = await Promise.all([
+    const [sessionRows, depRows, orderIds] = await Promise.all([
       store.sessions.findSessionsByIssueIds(issueIds.map((id) => asIssueId(id))),
       // The issues' edges, from the edge table (POD-6770).
       store.issues.depsFromIssues(issueIds),
       store.shipping.orderIdsForIssues(issueIds),
-      store.events.feedWindowOfSubjects(issueIds, FEED_WINDOW),
     ])
-    for (const row of eventRows) {
-      const subjects = eventsByIssue.get(row.subject) ?? []
-      subjects.push({ entity: 'issueEvent', entityId: issueEventRowId(row.id, row.subject) })
-      eventsByIssue.set(row.subject, subjects)
-    }
     for (const row of sessionRows) {
       if (row.issueId == null) continue
       const bucket = sessionsByIssue.get(row.issueId)
@@ -1084,7 +1026,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
       ordersByIssue,
       lanesByIssue,
       effectsByIssue,
-      eventsByIssue,
     }
   }
 
@@ -1373,7 +1314,6 @@ export function makeFeedVisibility(deps: FeedVisibilityDeps): FeedVisibility {
             // The issue's feed history rides its audience (POD-1772): a grant that
             // hands somebody the issue and none of its events would give them a
             // chat pane that starts at the moment they were let in.
-            ...(rows.eventsByIssue.get(ref.entityId) ?? []),
             ...(rows.ordersByIssue.get(ref.entityId) ?? []),
             // The lanes of its queued orders: a grant can make a lane readable and a
             // revoke can take the last readable order in it away (POD-4974 O2).

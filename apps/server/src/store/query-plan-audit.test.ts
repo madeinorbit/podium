@@ -374,18 +374,7 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     'apps/server/src/store/events.ts:eventsSince',
     "Reads events after the caller's cursor through the kind index and sorts that page.",
   ],
-  [
-    'apps/server/src/store/events.ts:feedWindowRows',
-    "The issue-event feed's window (POD-6766): one arm per feed kind reads that kind's newest `limit` events through the kind index and stops; the sort merges those few hundred rows, never the log.",
-  ],
-  [
-    'apps/server/src/store/events.ts:feedWindowIds',
-    "The issue-event feed's window, ids only (POD-6766): one arm per feed kind reads that kind's newest `limit` events through the kind index and stops; the sort merges those few hundred rows, never the log.",
-  ],
-  [
-    'apps/server/src/store/events.ts:feedEventsOfSubjects',
-    "The feed-window events of the issues in the IN list (POD-6766): read from the window's oldest id up, so bounded by the window, and sorted by id.",
-  ],
+
   [
     'apps/server/src/store/events.ts:eventsAboveId',
     "Counts the events above the row cap's guess through idx_podium_events_kind, named with INDEXED BY: a kind and a rowid per entry, never a table page, and the log is held to the cap (POD-7035).",

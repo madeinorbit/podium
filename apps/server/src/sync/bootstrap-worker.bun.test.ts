@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { gunzipSync, zstdDecompressSync } from 'node:zlib'
 import { HttpBootstrapSource, HttpDeltaSource } from '@podium/client-core/sync-stream'
-import { asIssueId, asMachineId, asSessionId, asUserId, issueEventRowId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, asUserId } from '@podium/model'
 import { InMemoryReplicaStore, Replica } from '@podium/sync/replica'
 import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
@@ -767,31 +767,6 @@ describe('snapshot delta producer', () => {
             payload: JSON.stringify({ id: 'shared', title: 'before' }),
           },
           { entity: 'issueProjection', entityId: 'shared', op: 'upsert', payload: '{}' },
-        ],
-        1,
-      )
-      // The window is read from the events table (POD-6766).
-      const storedEventId = await store.events.appendEvent({
-        ts: '2026-01-01T00:00:00.000Z',
-        kind: 'issue.created',
-        subject: 'shared',
-      })
-      const eventId = issueEventRowId(storedEventId, 'shared')
-      await store.sync.appendChanges(
-        [
-          {
-            entity: 'issueEvent',
-            entityId: eventId,
-            op: 'upsert',
-            payload: JSON.stringify({
-              id: eventId,
-              eventId: storedEventId,
-              subject: 'shared',
-              kind: 'created',
-              ts: '2026-01-01T00:00:00.000Z',
-              payload: {},
-            }),
-          },
         ],
         1,
       )

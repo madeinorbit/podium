@@ -195,44 +195,16 @@ describe('MU-13: what crosses owners, and what never does', () => {
     }
   })
 
-  it('a task event names the worktree only for the machine’s custodian, in the feed and the activity', async () => {
-    const aliceFeed = await (await f.as('alice')).feed()
-    const bobFeed = await (await f.as('bob')).feed()
-    try {
-      // As the start path logs it (`workflow.ts`, `issue.started`).
-      await f.handle.registry.issues.reports.store.emitEvent('issue.started', f.tasks.alice, {
-        seq: 1,
-        branch: 'issue/1-alice',
-        worktreePath: '/wt/alice-task',
-      })
-      const started = (feed: typeof bobFeed) =>
-        feed
-          .deltas()
-          .map(
-            (c) =>
-              c as unknown as {
-                entity: string
-                op: string
-                value: { kind: string; subject: string; payload: Record<string, unknown> }
-              },
-          )
-          .filter((c) => c.entity === 'issueEvent' && c.op === 'upsert')
-          .map((c) => c.value)
-          .find((e) => e.kind === 'issue.started' && e.subject === f.tasks.alice)
-      await aliceFeed.until(() => started(aliceFeed) !== undefined)
-      await bobFeed.until(() => started(bobFeed) !== undefined)
-      expect(started(aliceFeed)?.payload.worktreePath).toBe('/wt/alice-task')
-      expect(started(bobFeed)?.payload).not.toHaveProperty('worktreePath')
-      expect(started(bobFeed)?.payload.branch).toBe('issue/1-alice')
-
-      const activity = async (member: 'alice' | 'bob') =>
-        (await eventsAs(member, { subject: f.tasks.alice })).find((e) => e.kind === 'issue.started')
-      expect((await activity('alice'))?.payload.worktreePath).toBe('/wt/alice-task')
-      expect(JSON.stringify(await activity('bob'))).not.toContain('/wt/')
-    } finally {
-      aliceFeed.close()
-      bobFeed.close()
-    }
+  it('a task event names the worktree only for the machine’s custodian in its activity', async () => {
+    await f.handle.registry.issues.reports.store.emitEvent('issue.started', f.tasks.alice, {
+      seq: 1,
+      branch: 'issue/1-alice',
+      worktreePath: '/wt/alice-task',
+    })
+    const activity = async (member: 'alice' | 'bob') =>
+      (await eventsAs(member, { subject: f.tasks.alice })).find((e) => e.kind === 'issue.started')
+    expect((await activity('alice'))?.payload.worktreePath).toBe('/wt/alice-task')
+    expect(JSON.stringify(await activity('bob'))).not.toContain('/wt/')
   })
 
   it('an event about Alice’s session, with its working directory, reaches only Alice', async () => {
