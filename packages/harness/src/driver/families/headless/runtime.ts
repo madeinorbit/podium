@@ -157,8 +157,8 @@ import { HeadlessTurnFailure } from '../turn-error.js'
 import { headlessInstallation } from './invocation.js'
 import {
   acknowledgeHostedTurn,
-  type HostedTurnDeps,
   type HostedTurnDeadline,
+  type HostedTurnDeps,
   type HostedTurnInput,
   rearmHostedTurnDeadline,
   runHostedHeadlessTurn,
@@ -1291,12 +1291,14 @@ export function createHeadlessRuntime(
       // A refused send must not strand the adopted child without its guard.
       if (session.adoptedTurnDeadline) {
         await session.adoptedTurnDeadline.ready
-        if (!session.adoptedTurnDeadline.releaseFor({
-          sessionId: session.sessionId,
-          turnId,
-          requestDigest: input.requestDigest ?? '',
-          accountId: asAccountId(accountId),
-        }))
+        if (
+          !session.adoptedTurnDeadline.releaseFor({
+            sessionId: session.sessionId,
+            turnId,
+            requestDigest: input.requestDigest ?? '',
+            accountId: asAccountId(accountId),
+          })
+        )
           return {
             outcome: 'refused',
             refusal: refuse('invalid_value', 'running headless turn identity mismatch'),

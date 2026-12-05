@@ -277,7 +277,7 @@ describe('a hosted one-shot turn', () => {
     expect(start.cmd).toBe('/bin/sh')
     expect(start.args[0]).toBe('-c')
     expect(start.args[3]?.startsWith(TURN_MARKER_PREFIX)).toBe(true)
-    expect(parseTurnMarker(start.args[3]!)?.timeoutMs).toBeNull()
+    expect(parseTurnMarker(start.args[3] ?? '')?.timeoutMs).toBeNull()
     expect(start.retention).toEqual(HEADLESS_TURN_RETENTION)
     // The turn runs FOR its session, so its installation is recorded against
     // it (managed installs §6.2); it is not the session's engine.
@@ -530,7 +530,7 @@ describe('a hosted turn across a daemon restart (the ring, not a rerun)', () => 
     })
     await waitFor(() => fakes.starts.length === 1)
     await new Promise((resolve) => setTimeout(resolve, 100))
-    expect(parseTurnMarker(fakes.starts[0]!.args[3]!)).toMatchObject({
+    expect(parseTurnMarker(fakes.starts[0]?.args[3] ?? '')).toMatchObject({
       createdAt: clock,
       timeoutMs: 60_000,
     })

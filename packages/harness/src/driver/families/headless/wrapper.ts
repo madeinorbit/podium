@@ -103,7 +103,11 @@ export function parseTurnMarker(line: string): TurnMarker | undefined {
   if (!Number.isFinite(createdAt)) return undefined
   const pinned = parts[5]
   const timeoutMs = version === 'v2' ? (parts[6] === '-' ? null : Number(parts[6])) : undefined
-  if (timeoutMs !== undefined && timeoutMs !== null && (!Number.isFinite(timeoutMs) || timeoutMs <= 0))
+  if (
+    timeoutMs !== undefined &&
+    timeoutMs !== null &&
+    (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
+  )
     return undefined
   let instrumentation: TurnMarker['instrumentation']
   const encodedInstrumentation = parts[fields]

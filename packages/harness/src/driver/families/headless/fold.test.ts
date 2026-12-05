@@ -19,7 +19,11 @@ import {
 } from './wrapper.js'
 
 describe('the replayed turn budget', () => {
-  it.each([undefined, null, 60_000])('keeps budget %s distinct, with instrumentation', (timeoutMs) => {
+  it.each([
+    undefined,
+    null,
+    60_000,
+  ])('keeps budget %s distinct, with instrumentation', (timeoutMs) => {
     const marker = {
       phase: 'turn' as const,
       identityHash: 'turn-hash',
@@ -39,7 +43,13 @@ describe('the replayed turn budget', () => {
     })
   })
 
-  it.each(['NaN', 'Infinity', '-1', '0', ''])('refuses a malformed recorded budget: %s', (budget) => {
+  it.each([
+    'NaN',
+    'Infinity',
+    '-1',
+    '0',
+    '',
+  ])('refuses a malformed recorded budget: %s', (budget) => {
     expect(parseTurnMarker(`${TURN_MARKER_PREFIX} v2 turn hash 123 - ${budget}`)).toBeUndefined()
   })
 })
@@ -167,13 +177,10 @@ describe('headless turn progress from the host ring', () => {
     expect(events.at(-1)).toEqual({ kind: 'status', status: 'tool', label: 'Read' })
   })
 
-
   it('never reads a prefixed stderr line as output', () => {
     const events: HeadlessTurnEvent[] = []
     const parser = ringReader('codex-jsonl', (event) => events.push(event))
-    parser.push(
-      `${TURN_STDERR_PREFIX}{"type":"thread.started","thread_id":"from-stderr"}\n`,
-    )
+    parser.push(`${TURN_STDERR_PREFIX}{"type":"thread.started","thread_id":"from-stderr"}\n`)
     expect(events).toEqual([])
   })
 })

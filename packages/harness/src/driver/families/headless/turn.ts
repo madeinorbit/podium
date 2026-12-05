@@ -313,18 +313,23 @@ export function rearmHostedTurnDeadline(
     const first = await withTimeout(run.marker, MARKER_WAIT_MS, undefined)
     if (disposed) return
     marker = first?.marker
+    run.stopReading()
     if (!marker || marker.timeoutMs === null) {
       dispose()
       return
     }
     // LEGACY(remove-after: 2027-03): pre-budget markers get a fresh ten-minute adoption budget; removing this drops deadline recovery for those surviving turns.
-    const due = marker.timeoutMs === undefined ? adoptedAt + 600_000 : marker.createdAt + marker.timeoutMs
-    deadline = setTimeout(() => {
-      deadline = undefined
-      if (disposed) return
-      signalChild(found.attachment, SIGTERM)
-      killTimer = killAfterGrace(found.attachment, INTERRUPT_GRACE_MS, dispose)
-    }, Math.max(1, due - now()))
+    const due =
+      marker.timeoutMs === undefined ? adoptedAt + 600_000 : marker.createdAt + marker.timeoutMs
+    deadline = setTimeout(
+      () => {
+        deadline = undefined
+        if (disposed) return
+        signalChild(found.attachment, SIGTERM)
+        killTimer = killAfterGrace(found.attachment, INTERRUPT_GRACE_MS, dispose)
+      },
+      Math.max(1, due - now()),
+    )
     deadline.unref?.()
   })().catch((error: unknown) => {
     dispose()

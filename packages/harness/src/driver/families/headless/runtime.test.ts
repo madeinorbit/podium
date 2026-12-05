@@ -1602,9 +1602,9 @@ describe('an adopted headless child without another send', () => {
           phase: 'turn',
           identityHash: turnIdentityHash({
             sessionId,
-            turnId: input.id!,
-            requestDigest: input.requestDigest!,
-            accountId: asAccountId(input.accountId!),
+            turnId: input.id ?? '',
+            requestDigest: input.requestDigest ?? '',
+            accountId: asAccountId(input.accountId ?? ''),
           }),
           createdAt: Date.now() - (options.ageMs ?? 40_000),
           pinnedSessionId: 'pinned-orphan',
@@ -1689,7 +1689,10 @@ describe('an adopted headless child without another send', () => {
     expect(held.startEngine).not.toHaveBeenCalled()
   })
 
-  it.each(['invalid digest', 'different turn'])('keeps the guard after a refused send: %s', async (kind) => {
+  it.each([
+    'invalid digest',
+    'different turn',
+  ])('keeps the guard after a refused send: %s', async (kind) => {
     const { handle, held, sessionId } = await adopt({ budget: 60_000 })
     const input = makeTurn(sessionId, {
       accountId: 'native:grok:fp-1',
@@ -1719,7 +1722,10 @@ describe('an adopted headless child without another send', () => {
     expect(held.alive()).toBe(true)
   })
 
-  it.each(['unreadable marker', 'another writer'])('does not stop a child it cannot own: %s', async (kind) => {
+  it.each([
+    'unreadable marker',
+    'another writer',
+  ])('does not stop a child it cannot own: %s', async (kind) => {
     const { held } = await adopt({
       budget: 60_000,
       ...(kind === 'unreadable marker' ? { rawMarker: 'interactive output\n' } : { lease: false }),
