@@ -287,7 +287,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
   private pendingJobs = new Set<WakeUpKey>()
   private pendingEffects = new Set<WakeUpKey>()
   private pendingNotificationConfig = new Set<WakeUpKey>()
-  private flushScheduled = false
+  private flushImmediate: ReturnType<typeof setImmediate> | undefined
   private sending: Promise<void> | undefined
 
   constructor(private readonly options: WakeUpHubOptions) {
@@ -550,7 +550,7 @@ export class WakeUpHub implements WorkspaceWakeUps {
   /** Every published id has been handed to the transport and the sends have settled. */
   async settled(): Promise<void> {
     while (
-      this.flushScheduled ||
+      this.flushImmediate !== undefined ||
       this.sending !== undefined ||
       this.pending.size > 0 ||
       this.pendingNudges.size > 0 ||
@@ -569,6 +569,17 @@ export class WakeUpHub implements WorkspaceWakeUps {
     if (this.closed) return
     this.closed = true
     this.stopPolling()
+    // Signals carry no data; the next reader's log/job poll heals a dropped
+    // wake-up. Closing cancels queued sends and only drains one already in flight.
+    if (this.flushImmediate !== undefined) clearImmediate(this.flushImmediate)
+    this.flushImmediate = undefined
+    this.pending.clear()
+    this.pendingNudges.clear()
+    this.pendingMemberAccess.clear()
+    this.pendingVisibility.clear()
+    this.pendingJobs.clear()
+    this.pendingEffects.clear()
+    this.pendingNotificationConfig.clear()
     this.subscriptions.clear()
     this.nudgeListeners.clear()
     this.memberAccessListeners.clear()
@@ -719,15 +730,15 @@ export class WakeUpHub implements WorkspaceWakeUps {
   }
 
   private scheduleFlush(): void {
-    if (this.flushScheduled || this.sending !== undefined) return
-    this.flushScheduled = true
-    setImmediate(() => {
-      this.flushScheduled = false
+    if (this.closed || this.flushImmediate !== undefined || this.sending !== undefined) return
+    this.flushImmediate = setImmediate(() => {
+      this.flushImmediate = undefined
       this.flush()
     })
   }
 
   private flush(): void {
+    if (this.closed) return
     if (
       this.pending.size === 0 &&
       this.pendingNudges.size === 0 &&

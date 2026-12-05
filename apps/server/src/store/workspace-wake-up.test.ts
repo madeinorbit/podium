@@ -135,6 +135,95 @@ function counter() {
   }
 }
 
+it('cancels the pending flush on close without publishing or leaving an armed handle', async () => {
+  vi.useFakeTimers()
+  const send = vi.fn(async () => {})
+  const close = vi.fn(async () => {})
+  const hub = new WakeUpHub({
+    transport: { kind: ADAPTER.kind, listen() {}, send, close },
+    readHeads: async () => new Map<WorkspaceId, number>(),
+    pollIntervalMs: 0,
+  })
+  try {
+    const workspace = asWorkspaceId('boot-workspace')
+    const member = asUserId('member')
+    hub.publish(workspace)
+    hub.publishMachineNudge(workspace)
+    hub.publishMemberAccess(workspace, member)
+    hub.publishVisibility(workspace, member)
+    hub.publishJob(workspace)
+    hub.publishEffects(workspace, ['effect'])
+    hub.publishNotificationConfig(workspace)
+    expect(vi.getTimerCount()).toBe(1)
+    await hub.close()
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.runAllTimersAsync()
+    await hub.settled()
+    expect(send).not.toHaveBeenCalled()
+    expect(close).toHaveBeenCalledTimes(1)
+  } finally {
+    await hub.close()
+    vi.useRealTimers()
+  }
+})
+
+it('drains an in-flight send on close and drops the queued successor', async () => {
+  vi.useFakeTimers()
+  let release = () => {}
+  const sending = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const send = vi.fn(async () => await sending)
+  const close = vi.fn(async () => {})
+  const hub = new WakeUpHub({
+    transport: { kind: ADAPTER.kind, listen() {}, send, close },
+    readHeads: async () => new Map<WorkspaceId, number>(),
+    pollIntervalMs: 0,
+  })
+  try {
+    hub.publishJob('first')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(send).toHaveBeenCalledExactlyOnceWith(['first'], 'job')
+    hub.publishJob('second')
+    const closing = hub.close()
+    expect(close).not.toHaveBeenCalled()
+    release()
+    await closing
+    await vi.runAllTimersAsync()
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  } finally {
+    release()
+    await hub.close()
+    vi.useRealTimers()
+  }
+})
+
+// 30dc2fa3d9 seeded job wake-ups during boot. Fake timers witness the store's
+// immediate before it can flush; Postgres connection setup needs real timers,
+// so the actual-boot witness is SQLite-only (the hub tests above run on both).
+it.runIf(engine === 'sqlite')('closes immediately after boot with no timer or publication', async () => {
+  vi.useFakeTimers()
+  let store: SessionStore | undefined
+  try {
+    store = await openTestStore(':memory:')
+    const hub = store.database.wakeUps
+    const send = vi.spyOn(
+      (hub as unknown as { options: { transport: { send: () => unknown } } }).options.transport,
+      'send',
+    )
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    await store.close()
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.runAllTimersAsync()
+    expect(send).not.toHaveBeenCalled()
+  } finally {
+    await store?.close()
+    vi.useRealTimers()
+  }
+})
+
 describe(`workspace wake-up (${ADAPTER.kind})`, () => {
   it('publishes a change-log append after its commit, never before', async () => {
     const store = await storeWith(0)
