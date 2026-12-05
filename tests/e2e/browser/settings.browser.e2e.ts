@@ -1,3 +1,4 @@
+import { HttpBootstrapSource } from '@podium/client-core/sync-stream'
 import { expect, type Page, test } from '@playwright/test'
 import { makeTrpc } from '../../../apps/web/src/app/trpc'
 import { nativeAccountId } from '../../../packages/runtime/src/settings'
@@ -10,28 +11,37 @@ type Change = { entity: string; id: string; op: string; value?: Record<string, u
 interface SyncApi {
   sync: {
     submit: { mutate(input: unknown): Promise<{ outcome: string }> }
-    changesSince: {
-      query(input: { cursor: number | null }): Promise<{ kind: string; changes?: Change[] }>
-    }
   }
 }
 const sync = (trpc: Trpc) => (trpc as unknown as SyncApi).sync
 
-/** The newest value of every record this member can see, from the whole log
- *  (POD-6673, POD-6677): the preference records reach an app on the feed, and
- *  there is no settings read over HTTP any more. */
-async function records(trpc: Trpc): Promise<Change[]> {
-  const delta = await sync(trpc).changesSince.query({ cursor: 0 })
-  if (delta.kind !== 'delta')
-    throw new Error(`expected the whole log as a delta, got ${delta.kind}`)
+/** Read the two preference collections through the client's current transport. */
+async function records(): Promise<Change[]> {
+  const source = new HttpBootstrapSource({
+    origin: RELAY.replace(/^ws/, 'http'),
+    clientType: 'browser',
+    streamingFetch: { fetch },
+  })
   const latest = new Map<string, Change>()
-  for (const change of delta.changes ?? []) latest.set(`${change.entity}\n${change.id}`, change)
+  for await (const chunk of source.collections([
+    { collection: 'userPreferences.all', args: {} },
+    { collection: 'instancePreferences.all', args: {} },
+  ])) {
+    for (const change of chunk.changes) {
+      latest.set(`${change.entity}\n${change.entityId}`, {
+        entity: change.entity,
+        id: change.entityId,
+        op: change.op,
+        value: change.value as Record<string, unknown> | undefined,
+      })
+    }
+  }
   return [...latest.values()].filter((change) => change.op === 'upsert')
 }
 
 /** My personal settings record: the one `userPreferences` row I can see. */
-async function myPreferences(trpc: Trpc): Promise<Change> {
-  const mine = (await records(trpc)).filter((change) => change.entity === 'userPreferences')
+async function myPreferences(): Promise<Change> {
+  const mine = (await records()).filter((change) => change.entity === 'userPreferences')
   const [only] = mine
   if (mine.length !== 1 || only === undefined) {
     throw new Error(`expected my one settings record, saw ${mine.length}`)
@@ -40,8 +50,8 @@ async function myPreferences(trpc: Trpc): Promise<Change> {
 }
 
 /** The instance settings record, flat by leaf path. */
-async function instancePreferences(trpc: Trpc): Promise<Record<string, unknown>> {
-  const record = (await records(trpc)).find((change) => change.entity === 'instancePreferences')
+async function instancePreferences(): Promise<Record<string, unknown>> {
+  const record = (await records()).find((change) => change.entity === 'instancePreferences')
   if (!record?.value) throw new Error('the instance settings record is not on the log')
   return record.value
 }
@@ -65,7 +75,7 @@ async function edit(trpc: Trpc, command: string, id: string, values: Values): Pr
 
 /** Seed my personal settings (the `userPreferences` record). */
 async function setMyPreferences(trpc: Trpc, values: Values): Promise<void> {
-  await edit(trpc, 'records.userPreferences.edit', (await myPreferences(trpc)).id, values)
+  await edit(trpc, 'records.userPreferences.edit', (await myPreferences()).id, values)
 }
 
 test.skip(
@@ -109,7 +119,7 @@ function credentialsSection(page: Page) {
 }
 
 test('found-login identity labels render when available', async ({ page }) => {
-  const trpc = makeTrpc('http://localhost:8799')
+  const trpc = makeTrpc(RELAY.replace(/^ws/, 'http'))
   const accounts = await trpc.credentials.list.query()
   // The harness always seeds the long-identity login (POD-4730) — match that
   // address itself, never host state. A missing seed is a harness failure, so
@@ -144,7 +154,7 @@ test('found-login identity labels render when available', async ({ page }) => {
 })
 
 test('new sessions allows effort with automatic model selection', async ({ page }) => {
-  const trpc = makeTrpc('http://localhost:8799')
+  const trpc = makeTrpc(RELAY.replace(/^ws/, 'http'))
   await setMyPreferences(trpc, {
     'roles.coding.accountId': nativeAccountId('codex'),
     'roles.coding.model': 'auto',
@@ -163,12 +173,12 @@ test('new sessions allows effort with automatic model selection', async ({ page 
   await expect(page.getByText('Saved', { exact: true }).last()).toBeVisible({ timeout: 10_000 })
 
   await expect
-    .poll(async () => (await myPreferences(trpc)).value)
+    .poll(async () => (await myPreferences()).value)
     .toMatchObject({ 'roles.coding.model': 'auto', 'roles.coding.effort': 'xhigh' })
 })
 
 test('new sessions exposes and persists both Grok implementation models', async ({ page }) => {
-  const trpc = makeTrpc('http://localhost:8799')
+  const trpc = makeTrpc(RELAY.replace(/^ws/, 'http'))
   await setMyPreferences(trpc, {
     'roles.coding.accountId': nativeAccountId('grok'),
     'roles.coding.model': 'auto',
@@ -193,7 +203,7 @@ test('new sessions exposes and persists both Grok implementation models', async 
   await expect(page.getByText('Saved', { exact: true }).last()).toBeVisible({ timeout: 10_000 })
 
   await expect
-    .poll(async () => (await myPreferences(trpc)).value)
+    .poll(async () => (await myPreferences()).value)
     .toMatchObject({
       'roles.coding.accountId': nativeAccountId('grok'),
       'roles.coding.model': 'grok-composer-2.5-fast',
@@ -201,7 +211,7 @@ test('new sessions exposes and persists both Grok implementation models', async 
 })
 
 test('idle-session convergence target round-trips and renders', async ({ page }) => {
-  const trpc = makeTrpc('http://localhost:8799')
+  const trpc = makeTrpc(RELAY.replace(/^ws/, 'http'))
   // hibernation is an instance leaf: the `instancePreferences` record (POD-6677).
   // A null here is the value "no cap", not a reset.
   await edit(trpc, 'records.instancePreferences.edit', 'instance', {
@@ -221,6 +231,6 @@ test('idle-session convergence target round-trips and renders', async ({ page })
   await input.press('Enter')
   await expect(page.getByText('Saved', { exact: true })).toBeVisible()
   await expect
-    .poll(async () => (await instancePreferences(trpc))['hibernation.maxIdleSessions'])
+    .poll(async () => (await instancePreferences())['hibernation.maxIdleSessions'])
     .toBe(12)
 })

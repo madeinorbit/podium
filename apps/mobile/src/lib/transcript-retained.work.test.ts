@@ -69,7 +69,16 @@ it('bounds the canonical phone producer, observed rows and open Find at 1x/4x hi
       const move = await count('retainedPhone.cursor', () => runInAction(() => cursor.set(1)))
       expect(phone.search(query.get(), cursor.get()).total).toBe(1)
       expect(phone.row(items.at(-1)!.id)?.item.text).toBe('unique needle streamed')
-      samples.push({ scale, history: items.length, stream, incoming, older, coldSearch, search, cursor: move })
+      samples.push({
+        scale,
+        history: items.length,
+        stream,
+        incoming,
+        older,
+        coldSearch,
+        search,
+        cursor: move,
+      })
     } finally {
       stop()
       releaseReader()
@@ -78,7 +87,9 @@ it('bounds the canonical phone producer, observed rows and open Find at 1x/4x hi
     }
   }
   console.log('[transcript-retained-phone-work]', JSON.stringify(samples))
-  expect(samples[1]!.coldSearch.elements).toBeLessThanOrEqual(samples[0]!.coldSearch.elements * 4 + 20)
+  expect(samples[1]!.coldSearch.elements).toBeLessThanOrEqual(
+    samples[0]!.coldSearch.elements * 4 + 20,
+  )
   expect(samples[1]!.coldSearch.visits).toBeLessThanOrEqual(samples[0]!.coldSearch.visits * 4 + 40)
   for (const name of ['stream', 'incoming', 'older', 'search', 'cursor'] as const) {
     expect(samples[1]![name].elements).toBeLessThanOrEqual(samples[0]![name].elements + 20)

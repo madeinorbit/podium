@@ -117,7 +117,8 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
             if (
               table === 'jobs' &&
               row.kind === 'housekeeping.projector-lag' &&
-              column === 'updated_at'
+              column === 'updated_at' &&
+              value !== 0
             ) {
               expect(typeof value).toBe('number')
               expect(Number.isSafeInteger(value)).toBe(true)

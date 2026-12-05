@@ -3662,11 +3662,13 @@ describe('observation translation', () => {
     expect(observed.observerGeneration).toBe(9)
     expect(observed.cursor.segmentId).toBe('seg')
     expect(
-      world.frames.slice(beforeFrames).flatMap((frame) =>
-        frame.type === 'runtimeEvent' && (frame.event.t === 'state' || frame.event.t === 'turn')
-          ? [frame.event.t]
-          : [],
-      ),
+      world.frames
+        .slice(beforeFrames)
+        .flatMap((frame) =>
+          frame.type === 'runtimeEvent' && (frame.event.t === 'state' || frame.event.t === 'turn')
+            ? [frame.event.t]
+            : [],
+        ),
     ).toEqual(['state', 'state', 'state'])
 
     for (const phase of ['working', 'idle', 'working', 'idle'] as const) {
