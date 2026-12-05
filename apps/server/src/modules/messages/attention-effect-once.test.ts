@@ -22,8 +22,8 @@ import { seedMessage } from '../../test-support/seed-message'
 import {
   expectArmed,
   expectConstantStatements,
-  seedStewardPoll,
   type StatementPin,
+  seedStewardPoll,
 } from '../../test-support/statement-count'
 import type { IssueService } from '../issues/service'
 import { ATTENTION_CLAIM_TTL_MS, type MessageDeliveryDeps, MessageDeliveryService } from './service'

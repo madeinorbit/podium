@@ -140,32 +140,29 @@ it('coalesces expiry to one row and does not rewrite it for equal or later deadl
 
 // POD-7955 (68933acae6): the first enabled append owes one steward job insert;
 // a covered or disabled append owes none. The frame/attention pins seed coverage.
-it.each([undefined, false, true])(
-  'only schedules event work for an enabled steward without another policy statement (enabled=%s)',
-  async (enabled) => {
-    store = await openTestStore(':memory:')
-    const s = store
-    if (enabled !== undefined)
-      await s.settings.setSettings(normalizeSettings({ steward: { enabled } }))
-    expect((await s.settings.getSettings()).steward.enabled).toBe(enabled ?? true)
-    const policy = vi.spyOn(s.settings, 'getSettings')
-    const append = () =>
-      s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.policy', subject: '' })
-    try {
-      expect((await countStatements(s, append)).statements).toBe(enabled === false ? 1 : 2)
-      const job = await s.database.jobs.get(
-        s.workspaceId,
-        housekeepingJob('steward-poll').kind,
-        '',
-      )
-      expect(job !== undefined).toBe(enabled !== false)
-      expect((await countStatements(s, append)).statements).toBe(1)
-      expect(policy).not.toHaveBeenCalled()
-    } finally {
-      policy.mockRestore()
-    }
-  },
-)
+it.each([
+  undefined,
+  false,
+  true,
+])('only schedules event work for an enabled steward without another policy statement (enabled=%s)', async (enabled) => {
+  store = await openTestStore(':memory:')
+  const s = store
+  if (enabled !== undefined)
+    await s.settings.setSettings(normalizeSettings({ steward: { enabled } }))
+  expect((await s.settings.getSettings()).steward.enabled).toBe(enabled ?? true)
+  const policy = vi.spyOn(s.settings, 'getSettings')
+  const append = () =>
+    s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.policy', subject: '' })
+  try {
+    expect((await countStatements(s, append)).statements).toBe(enabled === false ? 1 : 2)
+    const job = await s.database.jobs.get(s.workspaceId, housekeepingJob('steward-poll').kind, '')
+    expect(job !== undefined).toBe(enabled !== false)
+    expect((await countStatements(s, append)).statements).toBe(1)
+    expect(policy).not.toHaveBeenCalled()
+  } finally {
+    policy.mockRestore()
+  }
+})
 
 it('reads the steward toggle from its own workspace and transaction, including rollback', async () => {
   const [a, b] = await openWorkspaceStores(['steward-a', 'steward-b'])

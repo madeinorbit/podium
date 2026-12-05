@@ -606,8 +606,7 @@
         "apps/server/src/store/workspace-wake-up.test.ts",
         "apps/server/src/store/written-columns.test.ts",
         "apps/server/src/sync/routes.test.ts",
-        "apps/server/src/telemetry.test.ts",
-        "apps/server/src/test-support/statement-count.test.ts"
+        "apps/server/src/telemetry.test.ts"
       ],
       "inputs": [
         "$TURBO_ROOT$/apps/daemon/src/**",
@@ -1703,7 +1702,6 @@
         "src/test-support/session-run.ts",
         "src/test-support/shipping-store-slice.ts",
         "src/test-support/stage-a-seam.ts",
-        "src/test-support/statement-count.test.ts",
         "src/test-support/statement-count.ts",
         "src/test-support/store-sql.ts",
         "src/test-support/test-identity.ts",
@@ -3775,6 +3773,7 @@
         "apps/server/src/sync/stored-observations.test.ts",
         "apps/server/src/system-notices.test.ts",
         "apps/server/src/test-support/effect-once.test.ts",
+        "apps/server/src/test-support/statement-count.test.ts",
         "apps/server/src/transcript-indexer.test.ts",
         "apps/server/src/trpc.test.ts",
         "apps/server/src/two-member-access-change.test.ts",
@@ -5113,6 +5112,7 @@
         "src/test-support/setup-enrollment-parent.ts",
         "src/test-support/stage-a-seam.ts",
         "src/test-support/statement-budget.ts",
+        "src/test-support/statement-count.test.ts",
         "src/test-support/statement-count.ts",
         "src/test-support/store-sql.ts",
         "src/test-support/test-identity.ts",

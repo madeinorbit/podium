@@ -29,9 +29,9 @@ import {
   expectConstantStatements,
   measureAtSizes,
   quietBackgroundWork,
-  seedStewardPoll,
   type StatementPin,
   type StatementTally,
+  seedStewardPoll,
   settledCommand,
   settledOperation,
 } from './test-support/statement-count'

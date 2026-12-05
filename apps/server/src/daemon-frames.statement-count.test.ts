@@ -20,9 +20,9 @@ import {
   expectConstantStatements,
   type PinnedCounts,
   quietBackgroundWork,
-  seedStewardPoll,
   type StatementPin,
   type StatementTally,
+  seedStewardPoll,
   settledCommand,
   settledOperation,
 } from './test-support/statement-count'
