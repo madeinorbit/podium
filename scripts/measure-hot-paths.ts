@@ -546,17 +546,14 @@ async function measureRoundTrips(latencyMs: number, repeat: number): Promise<Rou
   )
   const { appRouter } = await import('../apps/server/src/router')
   const { RepoRegistry } = await import('../apps/server/src/repo-registry')
-  const { SuperagentService } = await import('../apps/server/src/modules/superagent')
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const fixture = await buildFixture()
   const holder = fixture.store as unknown as StatementProbeHolder
   const owner = fixture.ownerUserId
   const repos = new RepoRegistry(fixture.registry, fixture.store)
-  const superagent = await SuperagentService.create(fixture.registry.modules, repos, fixture.store)
   const call = appRouter.createCaller({
     registry: fixture.registry,
     repos,
-    superagent,
     capability: {
       role: 'admin',
       scope: { kind: 'owned', userId: owner },

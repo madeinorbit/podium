@@ -186,7 +186,6 @@ const PRE_EXISTING_ARMS = new Set([
   'workflows',
   'issues',
   'messages',
-  'superagent',
   'fleet',
   'settings',
   'automations',

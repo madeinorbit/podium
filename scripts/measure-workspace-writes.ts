@@ -90,7 +90,6 @@ async function serverModules() {
   const { SessionRegistry } = await import('../apps/server/src/relay')
   const { appRouter } = await import('../apps/server/src/router')
   const { RepoRegistry } = await import('../apps/server/src/repo-registry')
-  const { SuperagentService } = await import('../apps/server/src/modules/superagent')
   const { userCommandPrincipal } = await import('../apps/server/src/command-principal')
   const { attachHostDaemon } = await import('../apps/server/src/test-support/host-daemon')
   const { NO_TARGET } = await import('../apps/server/src/modules/sync-write/registry')
@@ -105,7 +104,6 @@ async function serverModules() {
     SessionRegistry,
     appRouter,
     RepoRegistry,
-    SuperagentService,
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
@@ -125,7 +123,6 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
     SessionRegistry,
     appRouter,
     RepoRegistry,
-    SuperagentService,
     userCommandPrincipal,
     attachHostDaemon,
     NO_TARGET,
@@ -209,11 +206,9 @@ async function worker(config: Config, workerIndex: number): Promise<void> {
       await registry.shipping.reconcile()
       const owner = await model.firstAdminMemberId(store)
       const repos = new RepoRegistry(registry, store)
-      const superagent = await SuperagentService.create(registry.modules, repos, store)
       const call = appRouter.createCaller({
         registry,
         repos,
-        superagent,
         capability: {
           workspaceId: store.workspaceId,
           role: 'admin',

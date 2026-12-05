@@ -443,36 +443,6 @@ export interface LedgerEntry {
 
 const MIN_ARGUMENT = 180
 
-/**
- * The bounds the two behavioural kinds are held to.
- *
- * These are the only numbers in this file that could be accused of being
- * arbitrary, so they are calibrated against the tree rather than chosen.
- * Measured at the candidate (`--sizes`), counting only OWNED state and not
- * injected collaborators:
- *
- *   store/issues.ts, store/workflows.ts, machines/rpc.ts, crud, reads,
- *   workflows/service.ts, automations, server.ts .............  0 fields
- *   store/sessions.ts, settings/service.ts, steward.ts .......  1 field
- *   issues/service/core.ts, machines/service.ts ..............  4 fields
- *   superagent/service.ts ....................................  7 fields
- *   session-state/service.ts (the ledger's named exception) ..  10 fields
- *   messaging/service.ts .....................................  11 fields
- *   -------------------------------------------------------------------
- *   messages/service.ts ......................................  18 fields
- *
- * There is a clean gap between 11 and 18, and `messages/service.ts` — six
- * delivery timers, three target sets, a retry cursor and a spawn budget in one
- * object — is on the far side of it. `MAX_COUPLED_STATE` sits in that gap.
- *
- * A NOTE ON WHAT THESE BOUNDS DO NOT CATCH, so nobody reads a pass as more than
- * it is: `sessions/lifecycle.ts` owns only 3 fields and would clear the state
- * bound comfortably. Its problem is not hoarded state, it is that ninety-six
- * methods across six responsibilities hang off those three fields. No structural
- * bound in this file detects that; the WRITTEN ARGUMENT is what detects it,
- * because nobody can truthfully write "this module does one job" about it. The
- * predicates stop an accepted argument from rotting. They do not manufacture one.
- */
 const MAX_SURFACE_STATE = 2
 const MAX_COUPLED_STATE = 12
 /**
@@ -523,15 +493,7 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
     argument:
       'The total operational contract for every semantically asynchronous reaction, deliberately expressed as data rather than as prose beside a subscriber: each entry must choose its principal, replay mode and identity properties before it can exist, and `assertReactionRegistryTotal` re-checks that totality at runtime so a generated definition cannot bypass the compiler. The file is one row per reaction. Splitting the registry would split the totality check, which is the only thing making the contract exhaustive.',
   },
-  {
-    file: 'apps/server/src/modules/superagent/tools.ts',
-    kind: 'declaration-table',
-    budget: 1100,
-    review: 'POD-1385',
-    table: 'buildSuperagentTools',
-    argument:
-      'The orchestrator tool belt: one entry per tool, each a spec plus the implementation the MCP surface and the harness allowlist both read. It exports no class and owns no state; every tool is independently readable and independently removable, and the file length is the number of tools the superagent has. Grouping the tools into themed files would create several import sites for one allowlist that must stay exhaustive, which is the property `harnessAllowedTools` depends on.',
-  },
+
   {
     file: 'apps/server/src/modules/issues/registry.ts',
     kind: 'declaration-table',
@@ -721,23 +683,7 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
     argument:
       'REVIEWED AND ACCEPTED BY POD-355, preserved here rather than re-decided: the steward is the trigger/subscription engine over the event log, at 1080 physical and 701 code lines, and POD-355 measured it against the two nouns a proposal wanted to split out. Attention stays inside IssueService because extracting it would re-introduce a cross-service edge to read rows it owns locally; telemetry stays standalone because folding an 82-line leaf into this module would strictly reduce cohesion. POD-355 recorded the measurement that would overturn this — a direct dependency edge between any two of the three nouns, or a second consumer of attention — and neither exists. It holds one field, its poll timer.',
   },
-  {
-    file: 'apps/server/src/modules/superagent/service.ts',
-    kind: 'cohesive-owner',
-    budget: 1350,
-    review: 'POD-1385',
-    protectedState: [
-      'turnInFlight',
-      'dispatchedTurnIds',
-      'preparingInputs',
-      'mcpEndpoint',
-      'mcpTokenToThread',
-      'mcpThreadToToken',
-      'issueTools',
-    ],
-    argument:
-      'One superagent turn at a time, and the MCP identity that turn is reachable through. `turnInFlight`, `dispatchedTurnIds` and `preparingInputs` are a single-flight guard in three parts — admitting a turn, remembering it was dispatched, and holding its input while it is prepared — and a duplicate dispatch is the failure they exist to prevent, so they must be read and written together. `mcpTokenToThread` and `mcpThreadToToken` are two directions of one binding and must never disagree. Splitting either pair creates a window where a turn is in one map and not the other.',
-  },
+
   {
     file: 'apps/server/src/modules/sessions/session-state/service.ts',
     kind: 'cohesive-owner',
@@ -758,27 +704,7 @@ export const GOD_OBJECT_LEDGER: readonly LedgerEntry[] = [
     argument:
       'THE EXCEPTION THE PHASE 4 LEDGER ALREADY ACCEPTED BY NAME, recorded here in checkable form. POD-393: "one owner must hold the mutually coupled overlay cache, draft document/timers and priority dedupe cache; splitting those protected maps back across lifecycle/inbox siblings would recreate the god-object coupling." The ten fields are three coupled groups — the overlay cache, the draft document with its four write/inject timers and suppression window, and the priority dedupe cache — and the siblings reach none of them: they receive callbacks through explicit ports. 44 methods with a longest span of 40 lines, which is what a file of small operations over protected state looks like.',
   },
-  {
-    file: 'apps/server/src/modules/messaging/service.ts',
-    kind: 'cohesive-owner',
-    budget: 950,
-    review: 'POD-1385',
-    protectedState: [
-      'adapter',
-      'adapterKey',
-      'lastInboundRefByChat',
-      'queues',
-      'awaiting',
-      'dispatching',
-      'topicThreadByRef',
-      'topicRefByIssue',
-      'typingLeases',
-      'ambientTypingBySession',
-      'lastActivityByThreadRef',
-    ],
-    argument:
-      "The two-way chat bridge, whose eleven fields are one live connection's bookkeeping: the adapter and its key, the per-thread dispatch queues with their awaiting/dispatching guards, the two directions of the issue-topic binding, and the typing leases. The leases are the reason the pieces cannot separate — the superagent-turn path and the ambient working-signal path share one per-topic lease specifically so the two never double-fire, which only works while one object holds both. The topic maps are two directions of one binding and must not disagree.",
-  },
+
   {
     file: 'apps/server/src/modules/sessions/session.ts',
     kind: 'cohesive-owner',

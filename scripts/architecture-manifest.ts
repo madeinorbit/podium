@@ -1154,11 +1154,7 @@ export const RETIRED_MODULES: readonly RetiredModule[] = [
     home: '@podium/client-core/ui-state',
     retiredBy: 'POD-333',
   },
-  {
-    path: 'apps/web/src/features/superagent/derive-tray',
-    home: '@podium/client-core/values',
-    retiredBy: 'POD-333',
-  },
+
   {
     path: 'apps/web/src/features/terminal/ArrowSwipeKey',
     home: '@podium/terminal-client-react',

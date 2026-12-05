@@ -348,18 +348,6 @@ const isZodExpression = (node: ts.Node): boolean => {
  */
 const IDENTITY_PARTS = new Set(['resume', 'nativeId'])
 
-/**
- * EXTERNAL routing identifiers. They match the `*Id` shape but are **not Podium
- * entities**, so they are never branded and a key over them is owner C.
- *
- * A reviewer stated the principle better than the code did: *name shape alone
- * cannot distinguish a Podium entity id from an external routing id.*
- * `${botToken}\n${chatId}` is a Telegram delivery-target cache key — §0.3 named it
- * as the owner-C example while `mentionsIdentity` was simultaneously marking it B
- * off the `chatId` suffix, so the document contradicted its own ledger.
- *
- * `threadId` is deliberately ABSENT: a superagent thread IS a Podium entity.
- */
 const EXTERNAL_IDS = new Set([
   'chatId',
   'chat_id',
@@ -389,7 +377,6 @@ const ENTITY_TAGS = new Set([
   'session',
   'issue',
   'automation',
-  'superagent',
   'conversation',
   'subscription',
   'machine',
@@ -464,8 +451,7 @@ const taggedContext = (
 ): { label: string; role: 'construct' | 'reconstruct' } | undefined => {
   // Unwrap the expression wrappers a tagged identity is routinely written behind,
   // exactly as `usedAsKey` does. `spawnedBy: opts?.spawnedBy ?? `issue:${row.id}``
-  // (workflow.ts:166, :788) and `threadId ? `superagent:${threadId}` : 'superagent'`
-  // (superagent/tools.ts:94) are both construction sites whose direct parent is a
+
   // `??` or `?:` — stopping at the direct parent misses them.
   let current: ts.Node = node
   while (
@@ -488,8 +474,7 @@ const taggedContext = (
   if (ts.isReturnStatement(parent) || ts.isArrowFunction(parent)) {
     return { label: 'return', role: 'construct' }
   }
-  // `const spawnedBy = threadId ? \`superagent:${threadId}\` : 'superagent'`
-  // (superagent/tools.ts:94). Binding a tagged identity to a named local is a
+
   // construction site; `usedAsKey` only accepts it when the name ends in `Key`.
   if (ts.isVariableDeclaration(parent) && ts.isIdentifier(parent.name)) {
     return { label: parent.name.text, role: 'construct' }

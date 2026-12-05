@@ -1017,7 +1017,7 @@ describe('manifest-retired-path (POD-333)', () => {
     // `from '@/.../derive-tray'` in this file is indistinguishable from a real
     // import, and the rule correctly flagged its own test — the same known
     // limitation the harness axiom documents above.
-    const specifier = ['@/features/superagent', 'derive-tray'].join('/')
+    const specifier = ['@/features/files', 'file-panel-mode'].join('/')
     expect(
       findRetiredImports(
         'apps/web/src/app/AppShell.tsx',

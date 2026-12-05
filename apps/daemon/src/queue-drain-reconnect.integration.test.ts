@@ -2,13 +2,7 @@ import { EventEmitter } from 'node:events'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import {
-  actorAgent,
-  asAgentIdentityId,
-  asUserId,
-  type MachineId,
-  SOLE_USER_ID,
-} from '@podium/model'
+import { asUserId, type MachineId, SOLE_USER_ID } from '@podium/model'
 import { DAEMON_WIRE_VERSION, type PeerHelloReply } from '@podium/protocol'
 
 /**
@@ -192,12 +186,12 @@ describe('queue-drain abandonment across a daemon disconnect', () => {
       const sent = await registry.modules.messages.send(
         registry.modules.sessions.serverWriter,
         {
-          kind: 'superagent',
+          kind: 'system',
+          name: 'test-mail',
           attribution: {
-            actor: actorAgent(asAgentIdentityId('superagent')),
-            onBehalfOf: SINGLE_OPERATOR,
+            actor: { kind: 'system', job: 'test-mail' },
+            onBehalfOf: null,
           },
-          delegationRef: 'superagent',
         },
         {
           to: { kind: 'session', id: sessionId },

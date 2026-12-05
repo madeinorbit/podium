@@ -136,14 +136,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
         'Pin and tab-order writes persist personal records. issuePinChanged appends a durable issue event in the ambient transaction, not a process-owned install.',
     },
   ],
-  [
-    'apps/server/src/modules/superagent/thread-records.ts',
-    {
-      sites: 1,
-      disposition:
-        'The command persists a thread binding and captures that record; no live thread registry is installed.',
-    },
-  ],
+
   [
     'apps/server/src/modules/settings/service.ts',
     {

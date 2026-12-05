@@ -290,7 +290,6 @@ export const DURABLE_STORES: readonly DurableStore[] = [
       'A SERVER-OWNED PROCESS RECORD, not state anyone owns (POD-2097). One row is one long-running lifecycle job — an update now, a server move later — started by an explicit human click and reaching an outcome on its own. There is no owner to classify: `createdBy` records who asked, not who may see it, and the thing an operation is scoped to is the SERVER, which the ownership matrix does not model as a subject. It is also absent from the change feed by design: clients read it through `operations.active` / `operations.history` as the opaque JSON its frozen contract requires, because the web bundle rendering an update is routinely swapped mid-operation and must be able to display fields it has never heard of. Giving it a visibility class would be classifying a process as if it were a document.',
   },
 
-  // -- §8 Messaging & superagent --------------------------------------------
   { store: 'messages', kind: 'drizzle-table', row: 'messages-substrate' },
   {
     store: 'message_reads',
@@ -299,11 +298,7 @@ export const DURABLE_STORES: readonly DurableStore[] = [
     notEntityState:
       'PER-READER delivery bookkeeping (POD-1379): one `(message_id, session_id)` row saying that this SESSION has been shown that message, so the mailbox nag stops counting it. Deliberately not the `issue-message-read-at` class, which is a PERSON’s read marker keyed `(user_id, issue_message_id)` — the key here is a session, and a session is not a user: several agent sessions read one issue mailbox and each must be nagged independently, which is the bug that made this table exist (consuming `messages.status`, the ledger SHARED by every session on the issue, destroyed the unread state for all of them). It has no owner, no wire projection and no reader outside the counting predicate; it is the per-reader half of the `messages` delivery ledger, and it dies with the session whose id keys it.',
   },
-  { store: 'messaging_issue_topics', kind: 'drizzle-table', row: 'messaging-issue-topics' },
-  { store: 'superagent_threads', kind: 'drizzle-table', row: 'superagent-state' },
-  { store: 'superagent_messages', kind: 'drizzle-table', row: 'superagent-state' },
-  { store: 'superagent_queued_inputs', kind: 'drizzle-table', row: 'superagent-state' },
-  { store: 'superagent_pending_turns', kind: 'drizzle-table', row: 'superagent-state' },
+
   { store: 'recap_watermarks', kind: 'drizzle-table', row: 'recap-watermark' },
 
   // -- §9 Handoff ------------------------------------------------------------

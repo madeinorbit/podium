@@ -48,7 +48,6 @@ import {
   harnessVendorLiterals,
   loadFamilyAdapterMap,
   loadHarnessOwnAdapterCtx,
-  loadModelExportNames,
   SQL_COMPILER_SITES,
   STAGE_A_UNCONVERTED,
   sqlCompilerSiteProblems,
@@ -2302,7 +2301,7 @@ describe('harness-vendor-boundary (POD-4467)', () => {
         expect(entry.policy?.trim().length ?? 0, entry.file).toBeGreaterThan(0)
       }
     }
-    // The spec example stays policy: superagent harness order never moves.
+
     const defaults = HARNESS_BOUNDARY_ALLOWLIST.find(
       (e) => e.file === 'packages/runtime/src/harness-defaults.ts',
     )

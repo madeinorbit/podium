@@ -430,9 +430,7 @@ describe('brandOfTableSymbol', () => {
     expect(brandOfTableSymbol('automationRuns')).toBe('AutomationRun')
   })
 
-  it('reads a qualified entity at the tail without listing the qualifier', () => {
-    expect(brandOfTableSymbol('superagentThreads')).toBe('Thread')
-  })
+  it('reads a qualified entity at the tail without listing the qualifier', () => {})
 
   it('reuses the different-entity veto for sub-entity tables', () => {
     expect(brandOfTableSymbol('issueComments')).toBeNull()

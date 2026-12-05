@@ -1065,53 +1065,7 @@ export const CHECKS: AuditCheck[] = [
         pattern: /\bmods\(|\bsessionStore\b|\bctx\.registry\.modules\b|\bctx\.modules\b/,
       }),
   },
-  {
-    id: 'send-turn-duplicate',
-    title: 'superagent send / sendTurn duplicate procedure',
-    phase: 'POD-313',
-    unit: 'REDUNDANT alias: N procedures forwarding to superagent.sendTurn ⇒ N-1 counted (one is the real entry)',
-    collect: (ctx) => {
-      // THE ANCHOR FOLLOWED THE CODE (POD-383), and this comment says which of
-      // the two things happened, because POD-1180 exists for the case where they
-      // are confused. The DUPLICATE PROCEDURE genuinely VANISHED: `superagent.send`
-      // is deleted, not relocated, and no file in the repo declares it. The CALL
-      // ONTO THE SERVICE merely MOVED: `ctx.superagent.sendTurn(input)` in
-      // router.ts became `s.sendTurn(input)` in the joined table at
-      // modules/superagent/registry.ts, because the router is now derived from
-      // the contract table. A detector still scanning only router.ts would have
-      // read the move as a win — and its own guard below would have thrown, which
-      // is the guard working.
-      //
-      // So BOTH homes are scanned. Adding a second `sendTurn:`-shaped alias is
-      // counted wherever it is written: by hand in the router, or as a second key
-      // in the table (`send: { contract: …, handler: (s) => s.sendTurn(…) }`),
-      // which is the only place an alias could now come back. No `=>` in either
-      // anchor: it rides on formatting, and biome wraps the arrow onto its own
-      // line as soon as the arg list grows.
-      const sites = [
-        ...grep(ctx, {
-          roots: ['apps/server/src/router.ts'],
-          pattern: /ctx\.superagent\.sendTurn\(/,
-        }),
-        ...grep(ctx, {
-          roots: ['apps/server/src/modules/superagent/registry.ts'],
-          pattern: /\bs\.sendTurn\(/,
-        }),
-      ]
-      // A bare `sites.slice(1)` turns detector FAILURE into "0 = deleted, phase
-      // clear to close": if the anchor ever stops matching, [].slice(1) is []
-      // and POD-313 reads as done with both procedures intact. Zero matches
-      // means the anchor moved, not that the duplicate went away.
-      if (sites.length === 0)
-        throw new Error(
-          'send-turn-duplicate: neither anchor matched — `ctx.superagent.sendTurn(` in ' +
-            'apps/server/src/router.ts nor `s.sendTurn(` in ' +
-            'apps/server/src/modules/superagent/registry.ts. The detector is broken (or the ' +
-            'turn command moved again). Fix the check; do not record a phantom zero.',
-        )
-      return sites.slice(1)
-    },
-  },
+
   {
     id: 'durable-host-sync-async-twins',
     title: 'Sync/async durable-host twins',
@@ -1269,7 +1223,7 @@ export const CHECKS: AuditCheck[] = [
         // Measured at 9eea645d: the old unit reported 21 sites, of which 16 were
         // cross-workspace (deleted here) and 5 were local-sibling barrels
         // (apps/daemon/src/index.ts, apps/server/src/index.ts and its messaging
-        // and superagent module barrels, apps/web/src/lib/motion/index.ts). The
+
         // new unit reports exactly the 16. See the reconciliation entry in
         // docs/rearch-deletion-audit.md.
         const foreign = matches.filter((m) => !(m[1] ?? '').startsWith('.'))
@@ -1473,17 +1427,7 @@ export const CHECKS: AuditCheck[] = [
     collect: (ctx) =>
       grep(ctx, { roots: ['apps/mobile'], pattern: /^export interface MobileClientValue\b/ }),
   },
-  {
-    id: 'superagent-shadow-types',
-    title: 'Mobile superagent shadow types',
-    phase: 'POD-332',
-    unit: 'mobile-local re-declaration of a server superagent row',
-    collect: (ctx) =>
-      grep(ctx, {
-        roots: ['apps/mobile/src/client/trpc.ts'],
-        pattern: /^export interface Superagent\w+\b/,
-      }),
-  },
+
   {
     id: 'web-storage-keys',
     title: 'Stray localStorage keys',

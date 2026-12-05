@@ -54,14 +54,12 @@ import {
   type TerminalInstrumentationSections,
 } from '@podium/harness/driver/host'
 import { decodeCursor, encodeCursor, fileByteSource, readFileItems } from '@podium/harness/store'
-import { addSink, type LogRecord } from '@podium/logger'
-import {
-  type AgentKind,
-  type AgentRuntimeState,
-  asSessionId,
-  type ResumeRef,
-  type SessionId,
-  type TranscriptItem,
+import type {
+  AgentKind,
+  AgentRuntimeState,
+  ResumeRef,
+  SessionId,
+  TranscriptItem,
 } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
@@ -83,7 +81,6 @@ import {
   RECONCILE_CATCH_UP_LIMIT,
   stateEventForObservation,
   type TerminalHarnessProfile,
-  TerminalRecoveryRefusal,
   type TerminalRuntime,
   turnEventForObservation,
 } from './runtime.js'
@@ -4317,7 +4314,7 @@ describe('interactions', () => {
     {
       label: 'an agent answering on behalf of the session',
       principal: { kind: 'agent', ref: 'sess_1' },
-      answeredBy: 'superagent',
+      answeredBy: 'agent',
     },
     {
       label: 'a server job with no person behind it',

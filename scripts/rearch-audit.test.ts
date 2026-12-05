@@ -597,43 +597,12 @@ describe('inventory checks', () => {
     expect(sites.map((s) => s.text)).toEqual(['export function hostHasSession(l) {}'])
   })
 
-  it('send-turn-duplicate counts the redundant alias, not the real entry', () => {
-    const one = ctxOf({
-      'apps/server/src/router.ts': `sendTurn: t.procedure.mutation(({ ctx, input }) => ctx.superagent.sendTurn(input)),`,
-    })
-    expect(countOf(one, 'send-turn-duplicate')).toBe(0)
-
-    const two = ctxOf({
-      'apps/server/src/router.ts': [
-        `sendTurn: t.procedure.mutation(({ ctx, input }) => ctx.superagent.sendTurn(input)),`,
-        `send: t.procedure.mutation(({ ctx, input }) => ctx.superagent.sendTurn(input)),`,
-      ].join('\n'),
-    })
-    expect(countOf(two, 'send-turn-duplicate')).toBe(1)
-  })
-
   /**
    * POD-383 moved the surviving call into the joined table when the router
    * became derived. The detector must count an alias in its NEW home too —
    * otherwise re-adding `send:` as a second table key would read as zero, which
    * is the exact shape of failure POD-1180 records.
    */
-  it('send-turn-duplicate counts an alias re-added to the joined table', () => {
-    const derived = ctxOf({
-      'apps/server/src/modules/superagent/registry.ts': [
-        `  sendTurn: { contract: C.sendTurn, handler: (s: S, input: I) => s.sendTurn(input) },`,
-      ].join('\n'),
-    })
-    expect(countOf(derived, 'send-turn-duplicate')).toBe(0)
-
-    const aliased = ctxOf({
-      'apps/server/src/modules/superagent/registry.ts': [
-        `  sendTurn: { contract: C.sendTurn, handler: (s: S, input: I) => s.sendTurn(input) },`,
-        `  send: { contract: C.send, handler: (s: S, input: I) => s.sendTurn(input) },`,
-      ].join('\n'),
-    })
-    expect(countOf(aliased, 'send-turn-duplicate')).toBe(1)
-  })
 
   // REDEFINED at POD-305: the item counts hand-restated change-row FIELD LISTS,
   // not exported names. The old assertion here was that a schema and its
@@ -1118,7 +1087,7 @@ describe('against the live repo', () => {
       // protocol export and a module-private server table are still counted,
       // while the canonical manifest registry itself is deliberately excluded.
       'capability-tables',
-      // POD-383 deleted `superagent.send`, so ONE procedure now forwards to
+
       // `sendTurn` and N-1 is zero — the item's target state. It is safe to
       // exempt here, and only here, because this detector carries its OWN
       // anchor guard: `collect` THROWS when neither of its two homes matches
@@ -1224,14 +1193,13 @@ describe('against the live repo', () => {
       'static-systemd-units',
       // POD-332 put the mobile screens on the shared store and the published
       // slices, which deleted the 55-field adapter interface these two watch:
-      // `MobileClientValue` and the two mobile-local superagent row types.
+
       // Exempt on the SAME terms as everything above and no looser — the
-      // 'the two POD-332 detectors still bind' suite below runs BOTH patterns
+      // 'the POD-332 detector still binds' suite below runs BOTH patterns
       // end-to-end over planted controls (a re-declared interface, a re-declared
-      // `SuperagentThread`) and asserts they FIRE, so a widened root, a broken
+
       // anchor or a typo'd pattern reds instead of reading as a deletion.
       'mobile-client-value',
-      'superagent-shadow-types',
     ])
     for (const r of results) {
       if (ZERO_BY_DESIGN.has(r.id)) continue
@@ -1350,19 +1318,11 @@ describe('against the live repo', () => {
  * indistinguishable from a zero from a finished deletion. That is the whole
  * reason an exemption here has to come with a control.
  */
-describe('the two POD-332 detectors still bind', () => {
+describe('the POD-332 detector still binds', () => {
   const deleted = {
     'apps/mobile/src/client/MobileClientProvider.tsx': [
       'export interface MobileClientValue {',
       '  sessions: SessionMeta[]',
-      '}',
-    ].join('\n'),
-    'apps/mobile/src/client/trpc.ts': [
-      'export interface SuperagentThread {',
-      "  kind: 'global' | 'btw' | 'concierge'",
-      '}',
-      'export interface SuperagentMessage {',
-      '  id: number',
       '}',
     ].join('\n'),
   }
@@ -1375,19 +1335,13 @@ describe('the two POD-332 detectors still bind', () => {
     expect(sites[0]?.file).toBe('apps/mobile/src/client/MobileClientProvider.tsx')
   })
 
-  it('superagent-shadow-types FIRES on both re-declared row types', () => {
-    const check = CHECKS.find((c) => c.id === 'superagent-shadow-types')
-    expect(check).toBeDefined()
-    expect(check?.collect(ctxOf(deleted)) ?? []).toHaveLength(2)
-  })
-
   it('and both report ZERO over a tree that does not carry them — the delivered state', () => {
     // The negative, stated separately: together with the two positives above,
     // zero on the live repo means "gone", not "the detector stopped looking".
     const clean = ctxOf({
       'apps/mobile/src/client/hooks.ts': 'export function useMobileStore() { return null }',
     })
-    for (const id of ['mobile-client-value', 'superagent-shadow-types']) {
+    for (const id of ['mobile-client-value']) {
       expect(CHECKS.find((c) => c.id === id)?.collect(clean) ?? [], id).toHaveLength(0)
     }
   })

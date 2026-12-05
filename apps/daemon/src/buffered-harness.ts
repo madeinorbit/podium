@@ -154,11 +154,6 @@ export function defaultRunChild(
   return pending.then(({ stdout }) => ({ stdout }))
 }
 
-/**
- * Stage a run's MCP config: owner-only and created fresh (POD-7887). It holds the
- * server-wide token and the superagent's thread token, and it lives in the shared
- * temp folder, where the default mode would let any user on the machine read it.
- */
 export function writeMcpConfigFile(path: string, data: string): void {
   writeFileSync(path, data, { mode: 0o600, flag: 'wx' })
 }

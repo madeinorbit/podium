@@ -15,7 +15,6 @@ import { execRepoOpCommand } from '../repo-op-exec'
 import { checkRepoOpRoot } from '../repo-root-check'
 import type { ControlHandlers, DaemonContext } from './context'
 
-/** Allowlisted git operations for the superagent — each op is a fixed argv. */
 async function runRepoOp(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'repoOpRequest' }>,
@@ -107,16 +106,6 @@ async function runRepoOp(
   }
 }
 
-/** One-shot `claude -p` / `codex exec` / `grok -p` for the harness-backed superagent.
- *
- * COMPATIBILITY WIRE (POD-4304, F09): the frame is registered but has no
- * in-tree initiator — an older peer can still send it, and dynamic callers
- * were not measured, so absence of a caller is not a removal verdict. The
- * semantics live in `../buffered-harness.js` (manifest-bound argv, 240s
- * default, 4MiB cap, stdin prompt, MCP temp file, truthful ok/output); this
- * adapter only narrows the context (homeDir + harness runtime, no runtime
- * handles per POD-4301) and preserves the old-peer result shape.
- */
 async function runHarnessExec(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'harnessExecRequest' }>,

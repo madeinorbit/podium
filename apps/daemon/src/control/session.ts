@@ -46,7 +46,6 @@ import {
 } from '@podium/model'
 import {
   type DurableAttachment,
-  type DurableProcess,
   type DurableReattach,
   durableProcessFor,
   WriterLeaseRefusedError,
@@ -151,25 +150,6 @@ const nativeClientHolder = (sessionId: SessionId): string => `podium-native:${se
  */
 const TRANSIENT_ATTACH_REFUSALS: ReadonlySet<RefusalReason> = new Set(['busy', 'needs_user'])
 
-/**
- * How many transient refusals one Native request may spend.
- *
- * The retry is armed by a STATE CHANGE, not a timer, so this bound is not about
- * pacing — it is what stops a session flapping between idle and working from
- * re-attempting the handoff forever. Leaving Native clears the count (see the
- * release arm below), so the user's own toggle is always a fresh start.
- *
- * THE CAP IS SCOPED TO THE HAZARD IT NAMES, and getting that wrong is the one
- * regression this fix shipped and had to take back. Answered asks were charged
- * against the same three, and codex's own driver says answering an approval is
- * the moment a turn RESUMES — so every answered-triggered attach is refused
- * `busy` and cost an attempt. A three-approval turn is ordinary, and it emptied
- * the budget BEFORE the idle frame that would have succeeded: the user was left
- * exactly where this issue started, on a path the pre-fix daemon handled. So an
- * answered ask ATTEMPTS WITHOUT SPENDING (`spendBudget: false`), and only state
- * frames are rationed. Answered events cannot flap — each one is a real human,
- * policy or superagent action, bounded by the asks in the turn.
- */
 const NATIVE_ATTACH_RETRY_LIMIT = 3
 
 /**
@@ -231,38 +211,6 @@ export function nativeClientStateObserved(
   reconcileNativeClientTerminal(ctx, sessionId)
 }
 
-/**
- * THE OTHER HALF OF THE TRIGGER SURFACE (POD-2489): an ask that just got answered.
- *
- * Opening Native to answer a prompt is the most natural thing a person does with
- * the native TUI, and it is exactly the request codex refuses — `needs_user`,
- * because an unanswered ask blocks the single-writer handoff. State frames alone
- * get there LATE rather than never: the phase while the ask is open IS
- * `needs_user`, which the observer drops, and `closeAsk()` folds the phase
- * without emitting a state event — so the attach used to wait for the turn that
- * the answer restarted to finish. In the narrow POD-2494 case, a turn that ENDS
- * with an ask still open, it never got there at all.
- *
- * THE CAUSAL STREAM CARRIES WHAT THE STATE STREAM DROPPED. `closeAsk()` does emit
- * `{t:'interaction', ev:'answered'}`, and that event crosses the same outbound
- * sink as the state frames — so the fact was always there, just not in the frame
- * the other tap reads. Hanging the re-arm off the event rather than off the
- * daemon's own `answer` verb also covers the answers the daemon never issued: a
- * policy or the superagent resolving an ask clears the block just as well.
- *
- * IT DOES NOT SPEND THE RETRY BUDGET, and that is not a detail — see
- * {@link NATIVE_ATTACH_RETRY_LIMIT}. Answering an approval RESUMES the turn, so
- * this attach is usually refused `busy`; and `closeAsk()` emits `answered`
- * before its own "another ask is still open" return, so answering one of two
- * fires here while the session is still blocked on the other. Charged, an
- * ordinary three-approval turn emptied the budget before the idle frame that
- * would have worked.
- *
- * THE GUARD IS LOAD-BEARING, not a fast path: without an owed retry this
- * session never asked for Native, and the reconcile would take its RELEASE arm —
- * closing a client terminal and dropping a lease for every answered ask on every
- * server session.
- */
 export function nativeClientInteractionAnswered(ctx: DaemonContext, sessionId: SessionId): void {
   if (ctx.sessions.get(sessionId)?.nativeRetryCount === undefined) return
   reconcileNativeClientTerminal(ctx, sessionId, { spendBudget: false })
@@ -3385,7 +3333,6 @@ export const sessionHandlers: Pick<
   | 'sessionOpenUrlCallback'
   | 'sessionOpenUrlDismiss'
 > = {
-  // The headless establish of the superagent, the last sender of a `spawn` frame (POD-7758):
   // it carries no secret, no instructions and no first prompt. Every other start is a
   // `session.run` command.
   spawn: (ctx, msg) => startSessionProcess(ctx, msg),

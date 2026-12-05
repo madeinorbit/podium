@@ -904,7 +904,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
   'apps/server/src/store/notices.ts#NoticesRepository.query': {
     kind: 'opaque',
-    why: "The notices repository's own write callback, handed to its write funnel (write) [POD-6881]; every caller's query is declared in the same file and is checked there, exactly as SuperagentRepository.query is.",
+    why: "The notices repository's own write callback, handed to its write funnel (write) [POD-6881]; every caller's query is declared in the same file and is checked there, exactly as EffectsRepository.query is.",
   },
   'apps/server/src/store/notices.ts#NoticeFeedCapture.NoticeFeedCapture': {
     kind: 'contained',
@@ -922,23 +922,13 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: "POD-7674's worktree-free comment reaches NoticeService.emitNotice: the notice row and feed change join the comment's transaction, and external push is registered with afterCommit. Rollback removes the notice and prevents the push.",
   },
-  'apps/server/src/store/superagent.ts#SuperagentRepository.query': {
-    kind: 'opaque',
-    why: "The superagent repository's own thread write callback, handed to its write funnel (writeThreads) [POD-6675]; every caller's query is declared in the same file and is checked there, exactly as EffectsRepository.query is.",
-  },
-  'apps/server/src/store/superagent.ts#SuperagentThreadFeedCapture.SuperagentThreadFeedCapture': {
-    kind: 'contained',
-    why: "The superagent thread record feed's capture [POD-6675]: it appends the written rows' superagentThread changes to the change log through Ledger.commit, which joins this same transaction and defers subscriber delivery past the outermost commit. A rollback takes the appended changes with it and nothing outside the process saw them.",
-  },
+
   'apps/server/src/store/settings.ts#InstancePreferencesFeedCapture.InstancePreferencesFeedCapture':
     {
       kind: 'contained',
       why: "The instance settings record feed's capture [POD-6677]: it appends the written blob's instancePreferences change to the change log through Ledger.commit, which joins this same transaction and defers subscriber delivery past the outermost commit. A rollback takes the appended change with it and nothing outside the process saw it.",
     },
-  'apps/server/src/modules/superagent/thread-records.ts#ThreadRecordDeps.threads': {
-    kind: 'contained',
-    why: "The superagent repository's thread read and spec write for an owner's generic edit [POD-6675]: composition binds it to SuperagentRepository, whose statements join the entry point's transaction and whose feed capture appends the record's change in the same unit, so a rollback takes both with it and nothing outside the process saw them.",
-  },
+
   'apps/server/src/store/messages.ts#MessagesRepository.fail': {
     kind: 'opaque',
     why: "The status move a failure runs beside its sender's notice [POD-4778], handed to the repository's own failWith; every such move is declared in the same file, through its write funnel, and is checked there, exactly as MessagesRepository.query is.",

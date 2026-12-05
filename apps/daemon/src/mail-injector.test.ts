@@ -2,22 +2,27 @@ import { respondToMailBoundary } from '@podium/harness/driver/host'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
-  composeResponders,
   createAckReminderInjector as ackPolicy,
-  createMailInjector as mailPolicy,
+  composeResponders,
   MAIL_BLOCK_COOLDOWN_MS,
+  createMailInjector as mailPolicy,
 } from './mail-injector'
-
 
 const createMailInjector = (...args: Parameters<typeof mailPolicy>) => {
   const source = mailPolicy(...args)
-  return { ...source, respondTo: (id: Parameters<typeof respondToMailBoundary>[1], payload: unknown) =>
-    respondToMailBoundary(source.pendingContext, id, payload) }
+  return {
+    ...source,
+    respondTo: (id: Parameters<typeof respondToMailBoundary>[1], payload: unknown) =>
+      respondToMailBoundary(source.pendingContext, id, payload),
+  }
 }
 const createAckReminderInjector = (...args: Parameters<typeof ackPolicy>) => {
   const source = ackPolicy(...args)
-  return { ...source, respondTo: (id: Parameters<typeof respondToMailBoundary>[1], payload: unknown) =>
-    respondToMailBoundary(source.pendingContext, id, payload) }
+  return {
+    ...source,
+    respondTo: (id: Parameters<typeof respondToMailBoundary>[1], payload: unknown) =>
+      respondToMailBoundary(source.pendingContext, id, payload),
+  }
 }
 
 const unreadRelay = (unread: number) => async () => ({ ok: true, result: { unread } })
@@ -25,7 +30,10 @@ const unreadRelay = (unread: number) => async () => ({ ok: true, result: { unrea
 describe('mail injector', () => {
   it('blocks on Stop when the issue has unread mail', async () => {
     const inj = createMailInjector(unreadRelay(2))
-    const body = await inj.respondTo(asSessionId('s1'), { hook_event_name: 'Stop', stop_hook_active: false })
+    const body = await inj.respondTo(asSessionId('s1'), {
+      hook_event_name: 'Stop',
+      stop_hook_active: false,
+    })
     const parsed = JSON.parse(body ?? 'null')
     expect(parsed.decision).toBe('block')
     expect(parsed.reason).toContain('podium issue mail inbox')
@@ -46,11 +54,11 @@ describe('mail injector', () => {
   it('coalesces senders into the pointer when the server supplies them (#237)', async () => {
     const inj = createMailInjector(async () => ({
       ok: true,
-      result: { unread: 2, senders: ['issue:#212', 'superagent'] },
+      result: { unread: 2, senders: ['issue:#212', 'system'] },
     }))
     const body = await inj.respondTo(asSessionId('s1'), { hook_event_name: 'Stop' })
     const parsed = JSON.parse(body ?? 'null')
-    expect(parsed.reason).toContain('2 message(s) from issue:#212, superagent')
+    expect(parsed.reason).toContain('2 message(s) from issue:#212, system')
     expect(parsed.reason).toContain('podium issue mail inbox')
   })
 
@@ -83,9 +91,12 @@ describe('mail injector', () => {
       }).respondTo(asSessionId('s1'), { hook_event_name: 'Stop' }),
     ).toBeNull()
     expect(
-      await createMailInjector(async () => ({ ok: true, result: 'nope' })).respondTo(asSessionId('s1'), {
-        hook_event_name: 'Stop',
-      }),
+      await createMailInjector(async () => ({ ok: true, result: 'nope' })).respondTo(
+        asSessionId('s1'),
+        {
+          hook_event_name: 'Stop',
+        },
+      ),
     ).toBeNull()
   })
 
@@ -104,7 +115,9 @@ describe('mail injector', () => {
   it('ignores non-Stop events and junk payloads', async () => {
     const inj = createMailInjector(unreadRelay(3))
     expect(await inj.respondTo(asSessionId('s1'), { hook_event_name: 'SessionStart' })).toBeNull()
-    expect(await inj.respondTo(asSessionId('s1'), { hook_event_name: 'UserPromptSubmit' })).toBeNull()
+    expect(
+      await inj.respondTo(asSessionId('s1'), { hook_event_name: 'UserPromptSubmit' }),
+    ).toBeNull()
     expect(await inj.respondTo(asSessionId('s1'), null)).toBeNull()
     expect(await inj.respondTo(asSessionId('s1'), 'garbage')).toBeNull()
   })
@@ -130,9 +143,14 @@ describe('composeResponders', () => {
     const composed = composeResponders(
       (_sessionId, _payload, signal) => {
         expect(signal).toBe(controller.signal)
-        return new Promise<string | null>((resolve) => { finish = resolve })
+        return new Promise<string | null>((resolve) => {
+          finish = resolve
+        })
       },
-      async () => { reminders++; return 'persisted reminder' },
+      async () => {
+        reminders++
+        return 'persisted reminder'
+      },
     )
     const response = composed(asSessionId('deadline'), {}, controller.signal)
     controller.abort()
@@ -158,7 +176,7 @@ describe('ack reminder injector (#237)', () => {
     const inj = createAckReminderInjector(
       reminders([
         { id: 'msg_1', from: 'issue:#212', body: 'do x' },
-        { id: 'msg_2', from: 'superagent', body: 'do y' },
+        { id: 'msg_2', from: 'system', body: 'do y' },
       ]),
     )
     const body = await inj.respondTo(asSessionId('s1'), { hook_event_name: 'Stop' })
