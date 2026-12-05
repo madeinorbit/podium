@@ -88,7 +88,11 @@ function answeringRepoScans(reg: SessionRegistry): ControlSend {
 }
 
 async function fixture(size: number, followEffects = false): Promise<Fixture> {
-  const store = await openTestStore(':memory:')
+  // Keep the real signal-driven effect feed, without its unrelated 3 s healing
+  // poll (one head read plus the refresh it starts) landing in a counted window.
+  const store = await openTestStore(':memory:', undefined, {
+    wakeUp: { pollIntervalMs: 0 },
+  })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   // The quota warmup starts at 30 s; its unanswered daemon request times out 20 s
   // later and reads the machine custodian even for an empty sample (POD-6300).
