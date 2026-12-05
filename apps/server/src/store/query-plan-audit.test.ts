@@ -1316,6 +1316,14 @@ describe('POD-6148 — every repository query is served by an index', () => {
  * below `PLANNER_STATISTICS_ROW_FLOOR`; from the floor up they stay.
  */
 describe('POD-6223 — statistics of tables analysed while tiny', () => {
+  const STATISTICS_SORTS = new Map([
+    [
+      'apps/server/src/store/telegram-poll.ts:pendingReplies',
+      'Large-table statistics sort one bot/chat\'s pending replies by update_id and ordinal ' +
+        '(POD-7296), while the default plan reads them in order. Sending empties this live ' +
+        'reply queue, and the state predicate excludes sent reply history. Only its sort is accepted.',
+    ],
+  ])
   /** Every index as ANALYZE describes it on a table of `rows` rows. */
   const analysedAt =
     (rows: number) =>
@@ -1330,7 +1338,12 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const { audited } = auditDefinitions(keyed)
     return audited
-      .filter((entry) => entry.findings.length > 0 && explanation(entry) === undefined)
+      .filter(
+        (entry) =>
+          entry.findings.length > 0 &&
+          explanation(entry) === undefined &&
+          !(STATISTICS_SORTS.has(entry.key) && entry.findings.every((f) => f.kind === 'sort')),
+      )
       .map((entry) => `${entry.key} [${String(entry.shape ?? '')}]`)
   }
 
@@ -1383,6 +1396,14 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
     // id order.
     writeStatistics(database, analysedAt(1_000_000))
     expect(unexplained()).toEqual([])
+    // Keep statistics-only explanations live, and limit them to sorts, never scans.
+    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+    const sortKeys = new Set(
+      auditDefinitions(keyed).audited
+        .filter((entry) => entry.findings.length > 0 && entry.findings.every((f) => f.kind === 'sort'))
+        .map((entry) => entry.key),
+    )
+    expect([...STATISTICS_SORTS.keys()].filter((key) => !sortKeys.has(key))).toEqual([])
     writeStatistics(database, analysedAt(PLANNER_STATISTICS_ROW_FLOOR))
     expect(unexplained()).toEqual([])
   })

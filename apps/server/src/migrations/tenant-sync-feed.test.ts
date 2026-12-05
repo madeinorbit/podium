@@ -47,13 +47,16 @@ describe('tenant feed migration', () => {
         // removing draft sync reloads them a third time. Credentials also reload
         // notices, and Concertmaster initializes its new record kind.
         const bumps: Record<string, number> = {
-          session: 3,
-          sessionUserState: 3,
-          message: 3,
+          // The later draft-sync removal repair reloads these kinds once more (POD-7916).
+          session: 4,
+          sessionUserState: 4,
+          message: 4,
           inboxNotice: 1,
           concertmasterEntry: 1,
           // Person memory initializes its new record kind (POD-7745).
           memoryFact: 1,
+          // Paged file audit changes artifact records from disk paths to file ids (POD-7945).
+          issuePanelArtifact: 1,
         }
         const expected: Record<string, unknown>[] = generations.map((r) => ({
           ...r,

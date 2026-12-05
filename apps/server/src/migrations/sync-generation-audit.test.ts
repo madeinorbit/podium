@@ -78,6 +78,9 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261204191821_session-stopping':
+    'adds nullable sessions.stopping_json and its partial index without a backfill (POD-7880); ' +
+    'an existing session has no stopping value before or after the migration, so no record changes',
   '20261204074941_runtime-board-fast-forward':
     'moves an internal projection cursor and writes its private workspace_meta receipt; ' +
     'neither value is part of instancePreferences or any other synced record',

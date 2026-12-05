@@ -36,6 +36,14 @@ const BASELINE = {
 /** The line a migration that writes a watched table carries. */
 const REACTIONS_LINE = /^--\s*reactions:/im
 
+/** Frozen migrations that write a watched table without changing its watched record. */
+const UNWATCHED_WRITES = new Map([
+  // POD-7763 writes only a private data_migration receipt in workspace_meta, not the
+  // settings blob that instancePreferences (and its policy reaction) reads. The other
+  // write moves an internal projector cursor, which no synced record reads.
+  ['20261204074941_runtime-board-fast-forward', new Set(['workspace_meta'])],
+])
+
 /** The tables a migration's SQL inserts into, updates or deletes from. */
 function writtenTables(sql: string): Set<string> {
   const tables = new Set<string>()
@@ -72,7 +80,9 @@ function missingReactionsLine(
   const out: { name: string; tables: string[] }[] = []
   for (const migration of migrations) {
     if (migration.name <= baseline) continue
-    const tables = [...writtenTables(migration.sql)].filter((table) => watched.has(table)).sort()
+    const tables = [...writtenTables(migration.sql)]
+      .filter((table) => watched.has(table) && !UNWATCHED_WRITES.get(migration.name)?.has(table))
+      .sort()
     if (tables.length > 0 && !REACTIONS_LINE.test(migration.sql)) {
       out.push({ name: migration.name, tables })
     }
@@ -84,6 +94,16 @@ describe('migrations that write a table a reaction watches', () => {
   it('each baseline is a migration of its chain', () => {
     expect(DRIZZLE_MIGRATIONS.some((m) => m.name === BASELINE.sqlite)).toBe(true)
     expect(PG_MIGRATIONS.some((m) => m.name === BASELINE.pg)).toBe(true)
+  })
+
+  it('keeps the private cursor-repair receipt exemption tied to its frozen writes', () => {
+    const migration = DRIZZLE_MIGRATIONS.find((m) => UNWATCHED_WRITES.has(m.name))
+    expect(migration).toBeDefined()
+    expect([...writtenTables(migration!.sql)].sort()).toEqual([
+      'runtime_event_projection_cursors',
+      'workspace_meta',
+    ])
+    expect(migration!.sql).toContain("'data_migration:runtime-board-fast-forward-v1'")
   })
 
   it.each([

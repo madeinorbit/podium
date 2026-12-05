@@ -255,7 +255,12 @@ describe('a normal in-order install', () => {
     const logs = captureLogs()
     try {
       runDrizzleMigrations(db, ordered)
-      expect(logs.records).toEqual([])
+      // The cursor fast-forward migration reports a healthy install at info level
+      // (POD-7763). The migration-order guard and a schema repair must still be silent.
+      expect(logs.at('warn')).toEqual([])
+      expect(logs.at('error')).toEqual([])
+      expect(logs.records.filter((record) => record.msg !==
+        'runtime board cursor was not stuck; no runtime events skipped')).toEqual([])
       expect(columns(db, 'client_sessions')).toContain('label')
       // The repair is a no-op on a healthy schema: it reports nothing repaired.
       expect(applySchemaRepairs(db)).toEqual([])

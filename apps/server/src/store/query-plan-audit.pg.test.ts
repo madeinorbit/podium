@@ -154,6 +154,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['offers', 'At most one live offer per session, removed when cleared.'],
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
+  ['telegram_poll_state', 'One bot polling cursor per workspace (POD-7296), keyed by workspace alone.'],
   [
     'runtime_event_projection_cursors',
     'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
@@ -192,6 +193,36 @@ const MIN_MAX_SEEK =
   "entry at that end of the workspace's index range (a Limit 1 over the index), so it reads " +
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
+  [
+    'apps/server/src/store/housekeeping.ts:expireQueued',
+    'Expires one session\'s transient inbox through a cutoff, oldest queue_order first (POD-7293). ' +
+      'Postgres scans and sorts queued_messages, a small live queue emptied by delivery or expiry; ' +
+      'the LIMIT caps deletions and capture, and no delivered message history is read.',
+  ],
+  [
+    'apps/server/src/store/housekeeping.ts:explicitExpiry',
+    'Sorts only stored messages with an explicit expiry through the due cutoff (POD-7293). ' +
+      'These are the undelivered queue, emptied by delivery or expiry; delivered history is excluded. ' +
+      'The page limit caps the returned victims, not the sort.',
+  ],
+  [
+    'apps/server/src/store/housekeeping.ts:implicitExpiry',
+    'Sorts only stored wait messages without an explicit expiry, through their age cutoff ' +
+      '(POD-7293): the undelivered queue, emptied by delivery or expiry, excluding delivered history. ' +
+      'The page limit caps the returned victims, not the sort.',
+  ],
+  [
+    'apps/server/src/store/housekeeping.ts:nextExplicitExpiry',
+    'Orders only the stored delivery queue with an explicit expiry to find its next deadline ' +
+      '(POD-7293). Delivery or expiry empties that queue; delivered history is excluded. ' +
+      'LIMIT 1 bounds the result, while the accepted sort covers the live queue.',
+  ],
+  [
+    'apps/server/src/store/housekeeping.ts:nextImplicitExpiry',
+    'Orders only the stored wait queue without an explicit expiry to find its next age deadline ' +
+      '(POD-7293). Delivery or expiry empties that queue; delivered history is excluded. ' +
+      'LIMIT 1 bounds the result, while the accepted sort covers the live queue.',
+  ],
   [
     'apps/server/src/store/pending-uploads.ts:oldestUpload',
     'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix returns one entry whatever the upload backlog.',
