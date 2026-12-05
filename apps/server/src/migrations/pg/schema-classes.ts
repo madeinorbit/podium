@@ -27,7 +27,7 @@
  *    writer is `JSON.stringify` (issues.blocked_by, offers.actions, …), including the
  *    shipping documents, which have no rows there yet but are written and read only as
  *    JSON. A column holding JSON in some rows and plain text in others (meta.value,
- *    user_layout.value, applied_mutations.result, superagent_messages.content, and so
+ *    user_layout.value, applied_mutations.result, and so
  *    workspace_meta.value, which is filled from meta.value) is `text`: `json` would refuse
  *    the plain values.
  *  - `text`: the rest.

@@ -560,8 +560,10 @@ describe('record sources (POD-6920)', () => {
   // record bytes on Postgres are held by record-payloads.pg.test.ts (POD-7118).
   describe('one-row generation (POD-7091)', { skip: testStoreEngine() === 'pg' }, () => {
     const after = serverRecordBuilders()
-    const kinds = Object.keys(frozen.records) as (keyof typeof frozen.records &
-      keyof typeof ROW_RECORDS)[]
+    // Keep the historical bytes intact while replaying only kinds still published.
+    const kinds = (
+      Object.keys(frozen.records) as (keyof typeof frozen.records & keyof typeof ROW_RECORDS)[]
+    ).filter((kind) => Object.hasOwn(ROW_RECORDS, kind))
     // Declared after the oracle was frozen (POD-6881): it was never a hand-written row
     // builder to compare against; `store/notices.test.ts` and the isolation test cover it.
     // `concertmasterEntry` too (POD-7211): its service test and the isolation test cover it.
@@ -704,10 +706,9 @@ describe('record sources (POD-6920)', () => {
       primeFirstAdminMember(await firstAdminMemberId(corpus.store))
       try {
         const db = (store as unknown as { queries: { rootDb: StoreDrizzle } }).queries.rootDb
-        const tables = Object.entries(frozen.tables) as [
-          string,
-          Record<string, string | number | null>[],
-        ][]
+        const tables = (
+          Object.entries(frozen.tables) as [string, Record<string, string | number | null>[]][]
+        ).filter(([table]) => TABLE_COLUMNS.has(replayedTable(table)))
         await seedRows(store, async () => {
           // The captured inputs are in parent-first order. Deferral also
           // allows self-referencing rows to be replayed in their stored order.
@@ -862,9 +863,14 @@ describe('record sources (POD-6920)', () => {
       ).toEqual(
         withTranscriptFirstItem(
           withoutCheckpointTurnState(
-            frozen.triggers.map((text) =>
-              text.replace(DRAFT_SYNC_ENGINE_WATCHED, '').replace(...PUBLISHED_ACTIVITY_WATCHED),
-            ),
+            frozen.triggers
+              .filter((text) => {
+                const kind = /sync_capture__([^_]+)__/.exec(text)?.[1]
+                return kind !== undefined && Object.hasOwn(ROW_RECORDS, kind)
+              })
+              .map((text) =>
+                text.replace(DRAFT_SYNC_ENGINE_WATCHED, '').replace(...PUBLISHED_ACTIVITY_WATCHED),
+              ),
           ).map(leaseFromCheckpoint),
         ),
       )

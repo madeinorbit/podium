@@ -12,12 +12,18 @@
  */
 
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
+import { getTableName, is } from 'drizzle-orm'
+import { SQLiteTable } from 'drizzle-orm/sqlite-core'
 import { describe, expect, it } from 'vitest'
 import { runDrizzleMigrations } from '.'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
+import * as schema from './schema'
 
 const THIS = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_query-plan-indexes'))
 const BEFORE = DRIZZLE_MIGRATIONS.slice(0, THIS)
+const CURRENT_TABLES = new Set(
+  Object.values(schema).flatMap((value) => (is(value, SQLiteTable) ? [getTableName(value)] : [])),
+)
 
 /** Every index the migration creates: table, columns, and the partial condition if any. */
 const ADDED: Record<string, { table: string; columns: string[]; where?: string }> = {
@@ -141,6 +147,8 @@ function indexShape(
 /** `keyed`: at the head, where the keys migration (POD-7024) put workspace_id in front of each. */
 function expectMigrated(db: SqlDatabase, keyed = false): void {
   for (const [name, expected] of Object.entries(ADDED)) {
+    // Historical migrations prove their original indexes; a retired table has none at head.
+    if (keyed && !CURRENT_TABLES.has(expected.table)) continue
     const columns = keyed ? ['workspace_id', ...expected.columns] : expected.columns
     expect(indexShape(db, name), name).toEqual({ ...expected, columns })
   }
