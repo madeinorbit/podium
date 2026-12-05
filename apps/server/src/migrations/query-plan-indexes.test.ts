@@ -21,7 +21,7 @@ import * as schema from './schema'
 
 const THIS = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_query-plan-indexes'))
 const BEFORE = DRIZZLE_MIGRATIONS.slice(0, THIS)
-const CURRENT_TABLES = new Set(
+const CURRENT_TABLES = new Set<string>(
   Object.values(schema).flatMap((value) => (is(value, SQLiteTable) ? [getTableName(value)] : [])),
 )
 
