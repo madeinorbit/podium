@@ -44,7 +44,6 @@ if (initialCheckpoint.busy) throw new Error('fixture checkpoint busy before meas
 const feed = makeFeedVisibility({
   store,
   audiencesFor: async (_kind, ids) => new Map(ids.map((id) => [id, []])),
-  issueEventSubjects: () => [],
   authorizationRevision: () => 0,
 })
 const authority = new Authority({

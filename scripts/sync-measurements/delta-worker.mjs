@@ -19,7 +19,7 @@ const { Hono } = require('hono')
 const store = await openTestStore(dbPath)
 const feed = makeFeedVisibility({ store,
   audiencesFor: (kind, ids) => store.grants.visibilityAudiencesFor(kind, ids),
-  authorizationRevision: () => store.grants.visibilityRevision(), issueEventSubjects: () => [] })
+  authorizationRevision: () => store.grants.visibilityRevision() })
 const authority = new Authority({ store: store.sync, now: Date.now, transact: fn => store.transact(fn),
   visibility: new GrantEdgeVisibilityPolicy(feed.state, new NoDelegationsGranted()), anchors: feed.anchors })
 const worker = new SyncWorkerClient({ dbPath })
