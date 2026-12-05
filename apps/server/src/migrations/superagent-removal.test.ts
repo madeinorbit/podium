@@ -28,7 +28,7 @@ const DROPPED = [
 function insert(db: SqlDatabase, table: string, row: Record<string, unknown>): void {
   const keys = Object.keys(row)
   db.prepare(
-    `INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
+    `INSERT ${table === 'sync_feed' || table === 'sync_kind' ? 'OR REPLACE ' : ''}INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`,
   ).run(...(Object.values(row) as never[]))
 }
 
