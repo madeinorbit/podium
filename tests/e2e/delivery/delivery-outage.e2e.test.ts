@@ -97,16 +97,6 @@ const KNOWN: Record<string, Known> = {
     may: ['status-lies', 'stuck', 'lost', ...SCREEN_ECHO],
     until: 'POD-4777',
   },
-  // command-plane.ts sendHandler: a session whose machine is `reconnecting`
-  // dead-letters the send ("not sent — machine unreachable") instead of storing
-  // and forwarding it. When the send beats the server's own notice that the
-  // daemon died, it is instead forwarded into the dead link and left
-  // `dispatched` for good.
-  'daemon-crash-before': {
-    must: [['lost', 'stuck']],
-    may: SCREEN_ECHO,
-    until: 'POD-4775 (server stores and forwards, never decides on machine state) / POD-4777',
-  },
 }
 
 const CLEAN: Known = { must: [], until: "nothing — this scenario is clean on today's base" }
@@ -411,6 +401,10 @@ describe('message delivery under real failures', { retry: 0 }, () => {
       const stored = phone.send(session, 'sent while the daemon was dead')
       await waitAnswered(world, 'phone', session, stored.id)
       await world.daemon.restart()
+      // The agent never took a prompt before the kill, so it posted no hook and
+      // wrote no transcript. The restarted daemon must still read it as at its
+      // prompt and type the stored message (POD-7961), not leave it queued.
+      await waitTyped(world, stored.id)
       await judge(world, 'daemon-crash-before', [delivered(stored.id, session)])
     } finally {
       await world.close()

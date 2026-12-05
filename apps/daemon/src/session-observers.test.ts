@@ -1045,6 +1045,91 @@ describe('Claude causal daemon emission', () => {
     }
   })
 
+  it('holds an adopted Claude that never took a prompt idle after a daemon restart [POD-7961]', () => {
+    // A daemon killed before anything was typed: the CLI posted no hook and
+    // wrote no transcript, so the lease names no native id. The restarted
+    // daemon adopts it through `reattach`; a message sent meanwhile waited in
+    // its queue for an `idle` only its own delivery could produce.
+    const sent: ObserverFrame[] = []
+    const observers = createSessionObservers({
+      ...recordInto(sent),
+      onTranscriptDirty: vi.fn(),
+      cwdTracker: { onHookCwd: vi.fn(async () => {}) },
+    })
+    const sessionId = asSessionId('podium-adopted-fresh')
+    try {
+      observers.initSessionObservers(
+        {
+          type: 'reattach',
+          sessionId,
+          durableLabel: 'podium-podium-adopted-fresh',
+          agentKind: 'claude-code',
+          cwd: '/repo',
+          lastKnownGeometry: G,
+          observationGeneration: 2,
+          observationBindingVersion: 1,
+          observationProviderSessionId: null,
+        },
+        { onFrame: () => () => {} } as never,
+        claudeProvider(),
+        { seedOnFrame: false },
+      )
+      expect(observers.trackedState(sessionId)?.phase).toBe('idle')
+      // Local to this daemon: the lease's bootstrap stays the first real hook's.
+      expect(
+        sent.filter(
+          (message) => message.type === 'driverState' || message.type === 'driverObservation',
+        ),
+      ).toEqual([])
+    } finally {
+      observers.clearSession(sessionId)
+    }
+  })
+
+  it('holds an adopted Claude with a native id but no transcript yet idle [POD-7961]', async () => {
+    // The real CLI reports its native id at boot (SessionStart) but writes its
+    // conversation file only at the first prompt. Adopted after a daemon
+    // restart, the native-id lookup finds nothing and no hook comes until
+    // something is typed.
+    const home = await mkdtemp(join(tmpdir(), 'podium-claude-adopted-empty-'))
+    const cwd = join(home, 'repo')
+    await mkdir(join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-')), {
+      recursive: true,
+    })
+    const sent: ObserverFrame[] = []
+    const observers = createSessionObservers({
+      ...recordInto(sent),
+      onTranscriptDirty: vi.fn(),
+      cwdTracker: { onHookCwd: vi.fn(async () => {}) },
+      homeDir: home,
+    })
+    const sessionId = asSessionId('podium-adopted-empty')
+    try {
+      observers.initSessionObservers(
+        {
+          type: 'reattach',
+          sessionId,
+          durableLabel: 'podium-podium-adopted-empty',
+          agentKind: 'claude-code',
+          cwd,
+          lastKnownGeometry: G,
+          resume: { kind: 'claude-session', value: 'claude-never-prompted' },
+          observationGeneration: 2,
+          observationBindingVersion: 1,
+          observationProviderSessionId: 'claude-never-prompted',
+        },
+        { onFrame: () => () => {} } as never,
+        claudeProvider(),
+        { seedOnFrame: false },
+      )
+      await vi.waitFor(() => expect(observers.trackedState(sessionId)?.phase).toBe('idle'))
+      expect(sent.filter((message) => message.type === 'driverObservation')).toEqual([])
+    } finally {
+      observers.clearSession(sessionId)
+      await rm(home, { recursive: true, force: true })
+    }
+  })
+
   it('holds a fresh Codex spawn idle until its lazy rollout binds [POD-2253]', () => {
     // Codex writes no rollout until the first prompt, so a first prompt queued
     // with a chat upload waited for an `idle` only its own delivery could produce.
@@ -1075,6 +1160,46 @@ describe('Claude causal daemon emission', () => {
       expect(sent.filter((message) => message.type === 'driverState')).toEqual([])
     } finally {
       observers.clearSession(sessionId)
+    }
+  })
+
+  it('holds an adopted Codex that never took a prompt idle after a daemon restart [POD-7961]', async () => {
+    // A daemon killed before anything was typed into a fresh Codex: no rollout
+    // on disk and no native id. The restarted daemon adopts it through
+    // `reattach`, and the rollout it would bind to appears only at the first
+    // prompt, which the queue types only into `idle`.
+    const home = await mkdtemp(join(tmpdir(), 'podium-codex-adopted-fresh-'))
+    const sent: ObserverFrame[] = []
+    const observers = createSessionObservers({
+      ...recordInto(sent),
+      onTranscriptDirty: vi.fn(),
+      cwdTracker: { onHookCwd: vi.fn(async () => {}) },
+      homeDir: home,
+    })
+    const sessionId = asSessionId('podium-adopted-fresh-codex')
+    try {
+      observers.initSessionObservers(
+        {
+          type: 'reattach',
+          sessionId,
+          durableLabel: 'podium-podium-adopted-fresh-codex',
+          agentKind: 'codex',
+          cwd: join(home, 'repo'),
+          lastKnownGeometry: G,
+          createdAtMs: Date.now() - 60_000,
+          observationGeneration: 2,
+          observationBindingVersion: 1,
+          observationProviderSessionId: null,
+        },
+        { onFrame: () => () => {} } as never,
+        agentStateProviderFor('codex'),
+        { seedOnFrame: false },
+      )
+      await vi.waitFor(() => expect(observers.trackedState(sessionId)?.phase).toBe('idle'))
+      expect(sent.filter((message) => message.type === 'driverState')).toEqual([])
+    } finally {
+      observers.clearSession(sessionId)
+      await rm(home, { recursive: true, force: true })
     }
   })
 

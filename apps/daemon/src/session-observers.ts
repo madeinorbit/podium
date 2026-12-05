@@ -399,6 +399,20 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   /** What a fresh Claude spawn is assumed to be before its first hook — read
    *  by `trackedState` only, never folded into the tracker (POD-4663). */
   const freshBootIdle = new Map<SessionId, AgentRuntimeState>()
+  /** Assume a CLI that never took a prompt is at its prompt, for THIS daemon
+   *  only, while its tracker still knows nothing (POD-4663, POD-2253, POD-7961). */
+  const holdBootIdle = (sessionId: SessionId): void => {
+    const tracker = trackers.get(sessionId)
+    if (tracker?.state.phase !== 'unknown') return
+    freshBootIdle.set(
+      sessionId,
+      reduceAgentState(
+        tracker.state,
+        withStateChannelEvent({ kind: 'session_started' }, 'classifier'),
+        new Date().toISOString(),
+      ),
+    )
+  }
   const pendingBindingHooks = new Map<string, Map<string, unknown>>()
   /**
    * THE OBSERVER'S SECOND LOOKS (POD-7681): an unchanged live poll of a session's transcript at
@@ -2071,15 +2085,25 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             // Nothing on disk to bootstrap from: fall back to the first real
             // hook, exactly as if the lookup had never held them.
             const held = claudeStarting.get(msg.sessionId) ?? []
-            if (held.length === 0) claudeStarting.delete(msg.sessionId)
-            else void startClaudeCausal(msg.sessionId, held[0])
+            if (held.length > 0) {
+              void startClaudeCausal(msg.sessionId, held[0])
+              return
+            }
+            claudeStarting.delete(msg.sessionId)
+            // NO TRANSCRIPT YET MEANS NO PROMPT YET (POD-7961). Claude writes its
+            // conversation file at the first prompt, so a CLI that reported its
+            // native id at boot but never took a prompt has nothing to find, and
+            // posts no hook until something is typed. Adopted after a daemon
+            // restart, it would read `unknown` until its own first delivery,
+            // which the queue never types. Held as for a fresh spawn below.
+            holdBootIdle(msg.sessionId)
           })
       } else if (
         adapter.capabilities.observationProtocol === 'claude-causal' &&
         observationLease !== undefined &&
         observationLease.providerSessionId === null &&
         observationLease.acceptedCheckpoint === null &&
-        msg.type === 'spawn' &&
+        (msg.type === 'spawn' || msg.type === 'reattach') &&
         !msg.resume
       ) {
         // A FRESH SPAWN HAS NOTHING TO BOOTSTRAP FROM, AND IS AT ITS PROMPT
@@ -2096,21 +2120,24 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         // `unknown`, so the observer's first state is still a transition INTO
         // idle — debounced — and not an immediate idle beat for the composer's
         // injection gate at the instant a prompt is submitted.
-        const tracker = trackers.get(msg.sessionId)
-        if (tracker && tracker.state.phase === 'unknown') {
-          freshBootIdle.set(
-            msg.sessionId,
-            reduceAgentState(
-              tracker.state,
-              withStateChannelEvent({ kind: 'session_started' }, 'classifier'),
-              new Date().toISOString(),
-            ),
-          )
-        }
+        //
+        // A DAEMON RESTART ADOPTS SUCH A CLI THE SAME WAY (POD-7961). A reattach
+        // whose lease names no native id and holds no checkpoint is a process
+        // that no hook ever came from, so nothing reported it taking a prompt:
+        // the same CLI at the same prompt, now behind `reattach`. Without the
+        // hold, a message sent while the daemon was down waited in the new
+        // daemon's queue for an `idle` that only its own delivery could produce.
+        // If the old daemon typed a prompt whose hook died with it, the CLI may
+        // be busy: it queues what is typed mid-turn, and its next hook replaces
+        // this reading.
+        holdBootIdle(msg.sessionId)
       } else if (
         adapter.capabilities.observationProtocol === 'codex-exact' &&
-        msg.type === 'spawn' &&
-        !msg.resume
+        !msg.resume &&
+        (msg.type === 'spawn' ||
+          (msg.type === 'reattach' &&
+            (observationLease?.providerSessionId ?? null) === null &&
+            (observationLease?.acceptedCheckpoint ?? null) === null))
       ) {
         // THE SAME DEADLOCK FOR A FRESH CODEX (POD-2253). Codex writes its
         // rollout lazily, at the first prompt, so its observer stays unbound and
@@ -2118,17 +2145,11 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         // rides the durable queue (one with a chat upload, POD-2148) waited for
         // an `idle` only its own delivery could produce. Held beside the
         // tracker as for Claude: the rollout's first state replaces it.
-        const tracker = trackers.get(msg.sessionId)
-        if (tracker && tracker.state.phase === 'unknown') {
-          freshBootIdle.set(
-            msg.sessionId,
-            reduceAgentState(
-              tracker.state,
-              withStateChannelEvent({ kind: 'session_started' }, 'classifier'),
-              new Date().toISOString(),
-            ),
-          )
-        }
+        //
+        // A daemon restart adopts a never-prompted Codex the same way
+        // (POD-7961): no native id, no checkpoint, no rollout to discover. A
+        // rollout the boot seed does find replaces the hold.
+        holdBootIdle(msg.sessionId)
       }
     }
     // Causal leases (Claude, Grok) skip this: their observers seed idle
