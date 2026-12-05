@@ -83,6 +83,7 @@ export class LinkProxy {
   private mode: LinkMode = 'pass'
   private delayMs = 0
   private readonly drops: DropRule[] = []
+  private stallTrigger: Pick<DropRule, 'dir' | 'match'> | undefined
   private readonly pairs = new Set<Pair>()
   private accepted = 0
 
@@ -143,16 +144,25 @@ export class LinkProxy {
   }
 
   cut(): void {
+    this.stallTrigger = undefined
     this.mode = 'cut'
     for (const pair of this.pairs) this.kill(pair)
   }
 
   stall(): void {
+    this.stallTrigger = undefined
     if (this.mode === 'pass') this.mode = 'stall'
+  }
+
+  /** Begin a full stall at a matching frame, holding that frame too. Earlier
+   *  traffic keeps flowing so outstanding receipts can release the FIFO. */
+  stallWhen(dir: LinkDirection, match: (frame: LinkFrame) => boolean): void {
+    this.stallTrigger = { dir, match }
   }
 
   /** Back to a working link. After a stall, held frames go out in order. */
   restore(): void {
+    this.stallTrigger = undefined
     const wasStalled = this.mode === 'stall'
     this.mode = 'pass'
     if (!wasStalled) return
@@ -184,6 +194,7 @@ export class LinkProxy {
   }
 
   async close(): Promise<void> {
+    this.stallTrigger = undefined
     this.mode = 'cut'
     for (const pair of this.pairs) this.kill(pair)
     this.wss.close()
@@ -240,6 +251,15 @@ export class LinkProxy {
     released = false,
   ): void {
     if (pair.dead) return
+    const trigger = this.stallTrigger
+    if (
+      !released &&
+      this.mode === 'pass' &&
+      trigger?.dir === dir &&
+      trigger.match({ dir, conn: pair.conn, at: Date.now(), ...describeFrame(data, isBinary) })
+    ) {
+      this.stall()
+    }
     if (this.mode === 'stall' && !released) {
       pair.held.push({ dir, data, isBinary })
       return

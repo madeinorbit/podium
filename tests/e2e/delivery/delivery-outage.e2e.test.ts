@@ -253,20 +253,27 @@ describe('message delivery under real failures', { retry: 0 }, () => {
       const session = only(world.sessionIds, 'session')
       const phone = world.device('phone')
       world.setTurnMs(session, 6_000)
-      // Typed, but the agent shows no sign of it for 3 s: its proof reaches the
-      // daemon while the server is dead.
-      world.setHookDelayMs(session, 3_000)
+      // Keep the first hook and transcript after the crash. A timed delay can
+      // expire during setup, so it cannot establish this fault ordering.
+      world.setProofHeld(session, true)
       const typed = phone.send(session, 'typed just before the server died')
       await waitTyped(world, typed.id)
-      world.setHookDelayMs(session, 0)
       const held = phone.send(session, 'held by the daemon behind a working turn')
       await waitCarried(world, held.id)
-      // The server awaits the daemon's receipt before answering this send.
-      // Let that answer release the phone's FIFO outbox before stalling its
-      // link; otherwise the held receipt can block the next send entirely.
+      // Release the phone's FIFO before queuing the next send. That answer can
+      // precede the daemon's receipt; the stall trigger below orders that boundary.
       await held.settled
-      world.link.stall()
-      const queued = phone.send(session, 'forwarded into the stalled link, never arrived')
+      // Older rows can be retried after an unanswered forward. Let their
+      // receipts pass until the target reaches the proxy, then stall both directions.
+      const queuedLabel = 'forwarded into the stalled link, never arrived'
+      world.link.stallWhen(
+        'down',
+        (frame) =>
+          frame.type === 'runtimeDurableSendRequest' &&
+          typeof frame.body?.text === 'string' &&
+          frame.body.text.endsWith(queuedLabel),
+      )
+      const queued = phone.send(session, queuedLabel)
       // The server has handed it on: the stall holds its frame.
       await waitFor(
         () =>
@@ -277,7 +284,9 @@ describe('message delivery under real failures', { retry: 0 }, () => {
         'the queued message forwarded into the stalled link',
         () => world.logs(),
       )
+      expect(world.hookAccepted(session, 'UserPromptSubmit')).toBe(false)
       await world.server.crash()
+      world.setProofHeld(session, false)
       // The process can exit before the proxy observes its socket closing.
       // `connected` is already false while closing; wait for held frames to
       // be discarded too, so restore cannot deliver the dead connection's bytes.

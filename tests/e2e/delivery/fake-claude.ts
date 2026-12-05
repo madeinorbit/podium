@@ -29,13 +29,16 @@
  *   PODIUM_TEST_DELIVERY_HOOK_PORT the daemon's fixed hook ingest port
  *   PODIUM_TEST_DELIVERY_HOME      the throwaway home holding `.claude/`
  *
- * Two per-session control files, each a bare number re-read at every submit:
+ * Two per-session timing controls, each a bare number re-read at every submit:
  *  - `<recordDir>/<podiumSessionId>.turn-ms` — how long each turn "works", so a
  *    lane can keep an agent busy while messages queue behind it;
  *  - `<recordDir>/<podiumSessionId>.hook-delay-ms` — how long after the submit
  *    the agent shows ANY sign of having taken it (hook and transcript entry
  *    alike). That gap is the one window in which nobody but the agent knows the
  *    prompt was typed: a daemon killed inside it is the ambiguous case.
+ * A third control, `<recordDir>/<podiumSessionId>.hold-proof`, holds hooks and
+ * transcript entries while the file exists, so setup can release proof after
+ * a fault without depending on a timer beating work in other processes.
  */
 export const FAKE_CLAUDE_SOURCE = String.raw`
 const fs = require('node:fs')
@@ -65,6 +68,7 @@ const transcriptPath = path.join(projectDir, nativeId + '.jsonl')
 const recordPath = path.join(dir, podiumSessionId + '.jsonl')
 const turnMsPath = path.join(dir, podiumSessionId + '.turn-ms')
 const hookDelayPath = path.join(dir, podiumSessionId + '.hook-delay-ms')
+const holdProofPath = path.join(dir, podiumSessionId + '.hold-proof')
 
 function durableAppend(file, line) {
   const fd = fs.openSync(file, 'a')
@@ -126,6 +130,9 @@ async function runTurns() {
   working = true
   while (turns.length > 0) {
     const prompt = turns.shift()
+    while (fs.existsSync(holdProofPath)) {
+      await new Promise((resolve) => setTimeout(resolve, 25))
+    }
     const hookDelay = control(hookDelayPath, 0)
     if (hookDelay > 0) await new Promise((resolve) => setTimeout(resolve, hookDelay))
     await hook('UserPromptSubmit', { prompt })

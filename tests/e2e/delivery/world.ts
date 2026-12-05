@@ -424,6 +424,13 @@ export class DeliveryWorld {
     writeFileSync(join(this.recordDir, `${sessionId}.hook-delay-ms`), String(ms))
   }
 
+  /** Hold the agent's hooks and transcript until the scenario releases them. */
+  setProofHeld(sessionId: SessionId, held: boolean): void {
+    const file = join(this.recordDir, `${sessionId}.hold-proof`)
+    if (held) writeFileSync(file, '')
+    else rmSync(file, { force: true })
+  }
+
   private records(sessionId: string): SubmitRecord[] {
     const file = join(this.recordDir, `${sessionId}.jsonl`)
     if (!existsSync(file)) return []
