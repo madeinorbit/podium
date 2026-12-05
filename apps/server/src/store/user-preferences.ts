@@ -203,6 +203,7 @@ export class UserPreferencesRepository {
     const rows = await preferencesOfUser(this.db).all({ userId })
     const out = new Map<string, unknown>()
     for (const row of rows) {
+      if (!isPersonalPreferenceKey(row.key)) continue
       try {
         out.set(row.key, JSON.parse(row.value))
       } catch {
@@ -216,6 +217,7 @@ export class UserPreferencesRepository {
    *  it. `undefined` is the ABSENCE answer and is never a stored value — the
    *  column is NOT NULL and holds JSON, so a stored `null` reads back as `null`. */
   async get(userId: UserId, key: string): Promise<unknown> {
+    if (!isPersonalPreferenceKey(key)) return undefined
     const row = await preferenceValue(this.db).get({ userId, key })
     if (!row) return undefined
     try {

@@ -206,6 +206,18 @@ describe('absence is the row being absent', () => {
     expect(loaded.sidebar.repoSort).toBe('alphabetical')
   })
 
+  it('ignores old rows for a removed role without hiding current preferences', async () => {
+    await seedPreference(ALICE, 'roles.retired.harness', '"codex"')
+    await prefs.set(ALICE, 'roles.background.model', 'saved-model', AT)
+    expect(await prefs.get(ALICE, 'roles.retired.harness')).toBeUndefined()
+    expect((await prefs.getFor(ALICE)).has('roles.retired.harness')).toBe(false)
+    expect(await prefs.recordFor(ALICE)).toEqual({
+      userId: ALICE,
+      'roles.background.model': 'saved-model',
+    })
+    expect((await settings.getSettingsFor(ALICE)).roles.background.model).toBe('saved-model')
+  })
+
   it('a legacy blob harness null does not discard the rest of the stored settings', async () => {
     await seedSliceRow(slice, (db, t) =>
       db
