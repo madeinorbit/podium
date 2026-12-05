@@ -51,7 +51,7 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
   await page.getByTitle('Collapse Flight Deck').click()
   const folded = page.getByRole('complementary', { name: 'Folded Flight Deck' })
   await expect(folded).toBeVisible()
-  expect(Math.round((await folded.boundingBox())?.width ?? 0)).toBe(44)
+  await expect.poll(async () => Math.round((await folded.boundingBox())?.width ?? 0)).toBe(44)
 
   await page.getByRole('button', { name: 'Open flight deck', exact: true }).click()
   await expect(page.locator('[data-flight-deck-shell="open"]')).toBeVisible()

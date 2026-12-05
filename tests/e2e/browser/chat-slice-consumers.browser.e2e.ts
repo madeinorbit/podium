@@ -4,7 +4,7 @@ import { basename, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { harnessEnv } from '../harness-env'
-import { newSession, openApp } from './_harness'
+import { newSession, openHome } from './_harness'
 
 /**
  * POD-405 — REAL-CLICK VERIFICATION OF THE REFACTORED CHAT SURFACE.
@@ -44,7 +44,7 @@ const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url)).replace(/
 const claudeSlug = (cwd: string): string => cwd.replace(/[^a-zA-Z0-9]/g, '-')
 const BUCKET = join(homedir(), '.claude', 'projects', claudeSlug(REPO_ROOT))
 const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks')
-const EVIDENCE_DIR = fileURLToPath(new URL('../../../docs/design/POD-624/', import.meta.url))
+const EVIDENCE_DIR = fileURLToPath(new URL('../../../.artifacts/POD-7970/chat/', import.meta.url))
 
 /** Bind a keyecho Claude pane to a fixture through the daemon's real hook ingest. */
 async function bindTranscript(sessionId: string, transcriptPath: string): Promise<void> {
@@ -133,7 +133,15 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
     'utf8',
   )
 
-  await openApp(page)
+  await openHome(page)
+  await page.getByTestId('new-task-button').click()
+  const launchDeck = page.getByTestId('cold-start-deck')
+  await launchDeck.getByRole('button', { name: /^Project:/ }).click()
+  await page.getByRole('menuitem', { name: basename(REPO_ROOT), exact: true }).click()
+  await launchDeck.getByRole('button', { name: 'Agent', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Claude/ }).click()
+  await launchDeck.getByTestId('cold-start-launch').click()
+  await expect(page.getByRole('button', { name: 'New panel', exact: true })).toBeVisible()
   await newSession(page, 'Claude')
   const activeId = await page
     .locator('[data-panel-resident][data-session]:visible')
@@ -169,11 +177,10 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   expect(await transcriptWorker?.evaluate(() => typeof self.onmessage)).toBe('function')
 
   // ---- 1. TRANSCRIPT SEARCH ------------------------------------------------
-  // Search is intentionally absent at rest: POD-376 reclaimed the permanent
-  // header row and moved the unchanged search model behind the platform find
-  // shortcut. Drive that real keyboard boundary before addressing the field.
+  // Find is closed at rest. The reading rail owns its button; the platform
+  // find chord belongs to the task filter (POD-1093).
   await expect(page.locator('input[placeholder="Find in transcript…"]:visible')).toHaveCount(0)
-  await page.keyboard.press('Control+f')
+  await page.getByRole('button', { name: 'Find in transcript', exact: true }).click()
   const search = page.getByRole('textbox', { name: 'Find in transcript' }).locator('visible=true')
   await expect(search).toBeVisible()
   await search.fill('the needle')
@@ -244,7 +251,8 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
     .locator('textarea[placeholder="Message the agent…"]')
     .locator('visible=true')
   await expect(composer).toBeVisible()
-  const send = page.getByTitle('Send (Enter)').locator('visible=true')
+  const well = composer.locator('xpath=ancestor::*[contains(@class, "chat-composer-well")]')
+  const send = well.getByRole('button', { name: 'Send', exact: true })
   await expect(send).toBeDisabled()
   await expect(send).not.toHaveClass(/btn-primary-rim/)
   await mkdir(EVIDENCE_DIR, { recursive: true })
@@ -256,10 +264,16 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   // A real hover + click proves the message action crosses the feed/composer
   // boundary without shifting the row or replacing an existing draft.
   const answerRow = rowFor('SLICE_ANSWER_THREE done')
+  await composer.fill('Existing draft')
   await answerRow.hover()
-  await answerRow.getByRole('button', { name: 'Quote in composer' }).click()
-  await expect(composer).toHaveValue('> SLICE_ANSWER_THREE done\n\n')
+  await answerRow.getByRole('button', { name: 'Add to chat', exact: true }).click()
+  const quote = well.locator('.quote-token')
+  await expect(quote).toHaveCount(1)
+  await expect(quote).toContainText('SLICE_ANSWER_THREE')
+  await expect(quote).not.toHaveAttribute('data-orphan', 'true')
+  await expect(composer).toHaveValue(/Existing draft/)
   await composer.fill('')
+  await expect(quote).toHaveCount(0)
 
   // The same composer mounts the shared @ picker. Exercise the server-ranked
   // file source with a real pointer choice and verify it inserts the transcript's
@@ -316,7 +330,7 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
 
   // own ChatView with its own mic, and a page-wide `.first()` would dictate into
   // the wrong draft — and pass while doing it.
-  const actions = composer.locator('xpath=..')
+  const actions = well
   const mic = actions.locator('button[title="Voice input"]')
   await expect(mic).toBeVisible()
   await mic.click()

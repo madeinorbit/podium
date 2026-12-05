@@ -59,8 +59,6 @@ export async function openHome(page: Page): Promise<void> {
       },
     ])
   }
-  // Phone user agents get the web shell at `/` directly since #58 — no cookie
-  // opt-out needed; `?server`/`?e2e` survive the load.
   await page.goto(`/?server=${RELAY}&e2e=1`)
   // Wait for the app to finish its cold-start load. The loading screen shows
   // "Loading Podium…" — wait until that is GONE (i.e. the .app-loading element
@@ -83,17 +81,9 @@ export async function openApp(page: Page): Promise<void> {
 }
 
 /**
- * The app lands on the home view; these specs exercise the workspace. The work
- * list is work-centric: it only lists rows for worktrees/issues that already
- * have work. Click the top work row when one exists (reopening the workspace
- * the most recent sessions live in — same tab-order key); on a fresh empty
- * state the only path into a workspace is spawning, so click the
- * `New <Agent> in <Repo>` split button (optimistic spawn navigates
- * immediately).
- *
- * Desktop renders that list in an always-present <aside>. Mobile renders the
- * same rows as its home view (#227), reached via the header's Work button — so
- * both layouts take the same path, differing only in where the rows live.
+ * Enter the current task's workspace from the work list, or launch a draft
+ * through the task composer when the list is empty. The panel control is the
+ * workspace's ready boundary. Phone browser proofs address Expo routes directly.
  */
 export async function gotoWorkspace(page: Page): Promise<void> {
   // If the "New panel" button is already visible we're already in the workspace.

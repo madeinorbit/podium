@@ -736,7 +736,10 @@ function LiveProvider({ children }: { children: ReactNode }) {
         config.httpOrigin,
         bearer,
         expireLiveCredential,
-        workspaceSelectorOf({ workspaceId: config.workspaceId, workspaceSlug: config.workspaceSlug }),
+        workspaceSelectorOf({
+          workspaceId: config.workspaceId,
+          workspaceSlug: config.workspaceSlug,
+        }),
       ),
     [bearer, config.httpOrigin, config.workspaceId, config.workspaceSlug, expireLiveCredential],
   )

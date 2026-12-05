@@ -106,6 +106,20 @@ const visibleCanvasProbe = (page: Page): Promise<{ hasCanvas: boolean; probe: st
     return { hasCanvas: !!canvas, probe: canvas?.dataset.revealProbe ?? null }
   })
 
+const terminalEvents = (page: Page, sessionId: string): Promise<string[]> =>
+  page.evaluate((sessionId) => {
+    type DiagnosticsWindow = Window & {
+      __podiumTerminalDiagnostics?: {
+        snapshot(id?: string): Array<{ event: string }>
+      }
+    }
+    return (
+      (window as DiagnosticsWindow).__podiumTerminalDiagnostics
+        ?.snapshot(sessionId)
+        .map((entry) => entry.event) ?? []
+    )
+  }, sessionId)
+
 test('same-viewport reveal repaints without swapping the WebGL canvas', async ({ page }) => {
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1400, height: 900 })
@@ -132,24 +146,13 @@ test('same-viewport reveal repaints without swapping the WebGL canvas', async ({
   expect(mine, 'new tabs include the tagged session').toContain(tagged.sessionId)
   const a = tagged.sessionId
   if (!a) throw new Error('tagged session id was unavailable')
+  const beforeEvents = (await terminalEvents(page, a)).length
   await clickTab(page, a)
-  await page.waitForTimeout(1200)
+  await expect
+    .poll(async () => (await terminalEvents(page, a)).slice(beforeEvents))
+    .toEqual(expect.arrayContaining(['reveal:start', 'renderer:recovered']))
 
   const after = await visibleCanvasProbe(page)
   expect(after.hasCanvas, 'revealed terminal still has a WebGL canvas').toBe(true)
   expect(after.probe, 'the same canvas survived reveal').toBe('A')
-  const events = await page.evaluate((sessionId) => {
-    type DiagnosticsWindow = Window & {
-      __podiumTerminalDiagnostics?: {
-        snapshot(id?: string): Array<{ event: string }>
-      }
-    }
-    return (
-      (window as DiagnosticsWindow).__podiumTerminalDiagnostics
-        ?.snapshot(sessionId)
-        .map((entry) => entry.event) ?? []
-    )
-  }, a)
-  expect(events).toContain('reveal:recover-renderer')
-  expect(events).toContain('renderer:recovered')
 })

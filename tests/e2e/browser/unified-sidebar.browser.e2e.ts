@@ -110,19 +110,33 @@ test('fleets fold in the Flight Deck and unattached sessions stay out of the sid
 
   const stamp = Date.now().toString(36)
   const parentTitle = `Fleet hierarchy ${stamp}`
+  const branchTitle = `Fleet branch ${stamp}`
   const childTitle = `Fleet child ${stamp}`
   const parent = await rpc<{ id: string }>(request, 'issues.create', {
     repoPath,
     title: parentTitle,
     startNow: true,
-    agentKind: 'claude-code',
+    defaultAgent: 'claude-code',
+    defaultModel: 'auto',
+    defaultEffort: 'auto',
+  })
+  const container = await rpc<{ id: string }>(request, 'issues.create', {
+    repoPath,
+    title: branchTitle,
+    parentId: parent.id,
+    startNow: false,
+    defaultAgent: 'claude-code',
+    defaultModel: 'auto',
+    defaultEffort: 'auto',
   })
   await rpc<{ id: string }>(request, 'issues.create', {
     repoPath,
     title: childTitle,
-    parentId: parent.id,
+    parentId: container.id,
     startNow: true,
-    agentKind: 'claude-code',
+    defaultAgent: 'claude-code',
+    defaultModel: 'auto',
+    defaultEffort: 'auto',
   })
 
   await expect
@@ -165,21 +179,23 @@ test('fleets fold in the Flight Deck and unattached sessions stay out of the sid
   const parentRow = aside.getByTestId('unified-issue-row').filter({ hasText: parentTitle }).first()
   await expect(parentRow).toBeVisible({ timeout: 30_000 })
   // The calm sidebar draws one flat mission row. The Flight Deck owns its
-  // task hierarchy, session roster and disclosures (POD-2074).
+  // task hierarchy, session roster and disclosures (POD-2074). The mission
+  // root is its header; the nested branch is the foldable task strip.
   await expect(parentRow.getByTestId('issue-fleet-summary')).toHaveCount(0)
   await expect(parentRow.getByTestId('started-by-children')).toHaveCount(0)
+  await expect(aside.getByText(branchTitle)).toHaveCount(0)
   await expect(aside.getByText(childTitle)).toHaveCount(0)
   await parentRow.locator('button.flex-1').first().click()
   await expandFlightDeckIfFolded(page)
   const deck = page.getByTestId('flight-deck-scroller')
-  const branch = deck.locator(`[data-flight-issue="${parent.id}"]`)
+  const branch = deck.locator(`[data-flight-issue="${container.id}"]`)
   await expect(branch).toBeVisible({ timeout: 30_000 })
-  const expand = branch.getByRole('button', { name: `Expand ${parentTitle}`, exact: true })
+  const expand = branch.getByRole('button', { name: `Expand ${branchTitle}`, exact: true })
   if (await expand.isVisible()) await expand.click()
   await expect(deck.getByText(childTitle, { exact: true })).toBeVisible()
-  await branch.getByRole('button', { name: `Collapse ${parentTitle}`, exact: true }).click()
+  await branch.getByRole('button', { name: `Collapse ${branchTitle}`, exact: true }).click()
   await expect(deck.getByText(childTitle, { exact: true })).toBeHidden()
-  await branch.getByRole('button', { name: `Expand ${parentTitle}`, exact: true }).click()
+  await branch.getByRole('button', { name: `Expand ${branchTitle}`, exact: true }).click()
   await expect(deck.getByText(childTitle, { exact: true })).toBeVisible()
 
   await expect(aside.getByText(`Abandoned session sentinel ${stamp}`)).toHaveCount(0)
