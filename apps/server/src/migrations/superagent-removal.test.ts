@@ -236,6 +236,11 @@ it('upgrades 0.4.0 without feature storage and preserves sessions, direct attach
       'concertmaster_entries',
       'podium_events',
     ].map((table) => [table, rows(db, table)] as const)
+    // Apply the other landed upgrades before comparing the removal's session rows:
+    // they legitimately add activity fields and remove old terminal-proof columns.
+    const removal = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_remove-superagent'))
+    expect(removal).toBeGreaterThan(0)
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, removal))
     const ordinary = db
       .prepare("SELECT * FROM sessions WHERE id IN ('ordinary', 'shipping') ORDER BY id")
       .all()
