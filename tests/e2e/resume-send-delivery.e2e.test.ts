@@ -14,7 +14,15 @@
  * UserPromptSubmit/Stop around each turn.
  */
 
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, firstAdminMemberId } from '@podium/model'
@@ -124,13 +132,22 @@ async function startWorld(prefix: string) {
       fetch(`http://127.0.0.1:${daemon.hookPort}/hooks/${sessionId}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ session_id: nativeId, transcript_path: transcriptPath, cwd: tmp, ...payload }),
+        body: JSON.stringify({
+          session_id: nativeId,
+          transcript_path: transcriptPath,
+          cwd: tmp,
+          ...payload,
+        }),
       }),
     row: async (sessionId: string) => {
       const current = sessions.sessions.get(sessionId as never)
       if (current?.spawnFailure) throw new Error(`spawn refused: ${current.spawnFailure}`)
       return current
     },
+    /** The stored row's status: the record for a session the server no longer holds in memory,
+     *  which since 3c548b8a84 is every session that does not run (a parked one included). */
+    storedStatus: async (sessionId: string): Promise<string | undefined> =>
+      (await srv.registry.sessionStore.sessions.loadSession(sessionId as never))?.status,
     /** The durable queue's count for the session: the session holds no mirror
      *  of it (POD-6155). */
     queued: async (sessionId: string): Promise<number> =>
@@ -176,13 +193,24 @@ describe('e2e: a send to an ended claude-code session', () => {
     const world = await startWorld('podium-resume-send-')
     const { sessions, row, typed, postHook } = world
     try {
-      const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: world.tmp })
-      await waitFor(async () => (await row(sessionId))?.status === 'live', 15_000, 'first launch live')
+      const { sessionId } = await sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: world.tmp,
+      })
+      await waitFor(
+        async () => (await row(sessionId))?.status === 'live',
+        15_000,
+        'first launch live',
+      )
 
       // One ordinary turn, so the session is idle with a resume ref — the state
       // the tester ended it from.
       const firstText = 'first turn before the end'
-      const first = sessions.receiptSend('now', { writer: sessions.serverWriter, sessionId, text: firstText })
+      const first = sessions.receiptSend('now', {
+        writer: sessions.serverWriter,
+        sessionId,
+        text: firstText,
+      })
       await waitFor(() => typed().includes(firstText), 20_000, 'first turn typed')
       await postHook(sessionId, { hook_event_name: 'UserPromptSubmit', prompt: firstText })
       world.transcriptTurn(firstText, 'ok')
@@ -203,12 +231,20 @@ describe('e2e: a send to an ended claude-code session', () => {
       // ---- End session ------------------------------------------------------
       const ended = await sessions.hibernateSession({ sessionId })
       expect(ended.ok, JSON.stringify(ended)).toBe(true)
-      await waitFor(async () => (await row(sessionId))?.status === 'hibernated', 15_000, 'hibernated')
+      await waitFor(
+        async () => (await world.storedStatus(sessionId)) === 'hibernated',
+        15_000,
+        'hibernated',
+      )
       world.clearTyped()
 
       // ---- the phone send wakes it ------------------------------------------
       const phoneText = 'phone message after the end'
-      const sent = sessions.receiptSend('wake', { writer: sessions.serverWriter, sessionId, text: phoneText })
+      const sent = sessions.receiptSend('wake', {
+        writer: sessions.serverWriter,
+        sessionId,
+        text: phoneText,
+      })
       // It is held as a durable row first — the count the last step waits to
       // clear. Typing does not clear it: only the transcript's record of the
       // prompt does (POD-4819), and the resumed CLI may well have been typed
@@ -226,7 +262,12 @@ describe('e2e: a send to an ended claude-code session', () => {
       // side of the same fault: the resumed process's events are admitted only
       // once its observer generation has a bootstrap (the
       // `replacement-requires-bootstrap` rejection the tester logged).
-      await expectTypedAndCleared(world, sessionId, phoneText, 'the phone message typed into the resumed CLI')
+      await expectTypedAndCleared(
+        world,
+        sessionId,
+        phoneText,
+        'the phone message typed into the resumed CLI',
+      )
       await sent
     } finally {
       await world.close()
@@ -241,11 +282,23 @@ describe('e2e: a send to an ended claude-code session', () => {
     const world = await startWorld('podium-fresh-send-')
     const { sessions, row, typed } = world
     try {
-      const { sessionId } = await sessions.createSession({ agentKind: 'claude-code', cwd: world.tmp })
-      await waitFor(async () => (await row(sessionId))?.status === 'live', 15_000, 'fresh launch live')
+      const { sessionId } = await sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: world.tmp,
+      })
+      await waitFor(
+        async () => (await row(sessionId))?.status === 'live',
+        15_000,
+        'fresh launch live',
+      )
       const text = 'first message into a fresh session'
       const sent = sessions.receiptSend('queue', { writer: sessions.serverWriter, sessionId, text })
-      await expectTypedAndCleared(world, sessionId, text, 'the first message typed into the fresh CLI')
+      await expectTypedAndCleared(
+        world,
+        sessionId,
+        text,
+        'the first message typed into the fresh CLI',
+      )
       await sent
     } finally {
       await world.close()

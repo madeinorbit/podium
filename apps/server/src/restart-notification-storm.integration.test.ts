@@ -8,13 +8,18 @@ import type { AgentObservation, ObservationProvider, ServerMessage } from '@podi
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { normalizeSettings } from '@podium/runtime'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createJobKinds } from './modules/jobs/kinds'
+import { ATTENTION_PUSH } from './modules/notify/attention-push'
+import { defineAttentionPushJob } from './modules/notify/attention-push-job'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachTestClient } from './test-support/client-transport'
 import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { runJobNow } from './test-support/jobs'
 import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
+import { runStarted } from './test-support/session-run'
 
 type RestartKind = 'daemon-only' | 'server-only' | 'server-and-daemon'
 
@@ -135,6 +140,28 @@ describe('isolated restart notification-storm acceptance', () => {
         { instanceId: 'default' },
       )
       registry.bus.on('notification.telegramRequested', telegramRequest)
+      // External attention pushes run as a background job in the worker, not in the serving
+      // process (b12a031f1a): a state write schedules one per session and the worker sends it.
+      const kinds = createJobKinds()
+      const pushJob = defineAttentionPushJob(kinds, { ntfy, telegram }, async (_store, request) => {
+        telegramRequest(request)
+      })
+      /** The worker's turn: run the session's push job if a state write scheduled one. */
+      const runScheduledPushes = async (): Promise<void> => {
+        for (const sessionId of [parentId, childId]) {
+          const pending = await store.database.jobs.get(
+            store.workspaceId,
+            ATTENTION_PUSH.kind,
+            sessionId,
+          )
+          if (!pending) continue
+          await runJobNow(store.database, kinds, {
+            kind: pushJob.kind,
+            workspace: store.workspaceId,
+            key: sessionId,
+          })
+        }
+      }
       const controls: ControlMessage[] = []
       const bindKnownSessions = async () => {
         for (const session of await store.sessions.loadSessions())
@@ -207,6 +234,11 @@ describe('isolated restart notification-storm acceptance', () => {
         cwd: join(root, 'child'),
         spawnedBy: `session:${parentId}`,
       })
+      // A session's first start is a `session.run` command handed over after the create returns
+      // (POD-7758): the observer lease is allocated at that hand-over, so wait for both runs to
+      // reach their process start before binding.
+      await runStarted(registry, parentId)
+      await runStarted(registry, childId)
       await bindKnownSessions()
       await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
         type: 'sessionResumeRef',
@@ -284,6 +316,7 @@ describe('isolated restart notification-storm acceptance', () => {
       ).toBe(originalRecency)
       // The first report of the frozen errored state is the only one the server ever sees: what
       // it caused is the baseline the restarts below must not add to.
+      await runScheduledPushes()
       const baseline = {
         ntfy: ntfy.mock.calls.length,
         telegram: telegramRequest.mock.calls.length,
@@ -376,6 +409,7 @@ describe('isolated restart notification-storm acceptance', () => {
       // assertions below see every row the restarts could have produced.
       await store.events.settleGroupedAppends()
       await registry.runStewardTick()
+      await runScheduledPushes()
 
       expect(bootstrapSnapshots).toHaveLength(6)
       expect(new Set(bootstrapSnapshots.map((entry) => entry.generation)).size).toBe(6)
@@ -438,6 +472,7 @@ describe('isolated restart notification-storm acceptance', () => {
       await store.events.settleGroupedAppends()
       await registry.runStewardTick()
       await registry.runStewardTick()
+      await runScheduledPushes()
 
       const phaseEvents = await store.events.listEventsSince(0, { kinds: ['session.phase'] })
       expect(phaseEvents.map((event) => (event.payload as { phase: string }).phase)).toEqual([
@@ -486,6 +521,7 @@ describe('isolated restart notification-storm acceptance', () => {
       expect(bootstrapAcks.at(-1)?.result).toBe('rejected')
       await store.events.settleGroupedAppends()
       await registry.runStewardTick()
+      await runScheduledPushes()
       expect(ntfy).toHaveBeenCalledTimes(effectsBeforeFinalRestart.ntfy)
       expect(telegram).toHaveBeenCalledTimes(effectsBeforeFinalRestart.telegram)
       expect(web.filter((message) => message.type === 'attentionEvent')).toHaveLength(
