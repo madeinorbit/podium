@@ -389,7 +389,9 @@ export class JobRunner {
         },
         (error) => {
           log.warn('job next-due read failed', { holder: this.holder, err: error })
-          if (sleeping === this.sleeps && !this.closing && !this.scanning) this.armPoll(delay)
+          // The database is away: look again soon rather than at the cap.
+          const soon = Math.min(delay, DEFAULT_JOB_POLL_MS * 10)
+          if (sleeping === this.sleeps && !this.closing && !this.scanning) this.armPoll(soon)
         },
       )
       return

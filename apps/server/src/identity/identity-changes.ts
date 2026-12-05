@@ -50,8 +50,11 @@ const log = createLogger('server:identity-changes')
  * notice and one job run; a failed run is retried from one second on, doubling.
  */
 export const MEMBERSHIP_CATCH_UP_MAX_DELAY_MS = 15_000
-/** The longest the identity runner sleeps with nothing due: a backstop for a lost wake-up. */
-export const IDENTITY_JOB_SLEEP_CAP_MS = 10 * 60_000
+/**
+ * The longest the identity runner sleeps: a backstop for a lost wake-up, and the bound a timer
+ * needs. While the workspace database is away it looks again after 30 seconds instead.
+ */
+export const IDENTITY_JOB_SLEEP_CAP_MS = 60 * 60_000
 
 /** `/readiness`'s `membershipCatchUp` (section 11.3). */
 export interface MembershipCatchUpStatus {

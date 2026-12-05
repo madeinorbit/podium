@@ -1225,7 +1225,7 @@ A change made elsewhere reaches the workspace by its notice: removal from the or
 
 When Postgres cannot be reached, catch-up fails and is retried with the job's backoff, and the delay lasts as long as the outage. During it no request can be resolved either (device sign-ins are in Postgres), so nobody enters; work that members already had running continues with the rights they had. After three failed runs in a row the server reports the state on `/readiness` and in its log. Whether running work should also stop is a product question (section 17, question 4).
 
-Cost while idle: no statement on either database. The listen is one idle connection to Postgres per process that holds a seam.
+Cost while idle: no statement on Postgres, and on the workspace database at most one due-row scan and one next-due read an hour per process (a backstop for a lost wake-up). The listen is one idle connection to Postgres per process that holds a seam. The old timer cost each workspace two reads every 10 seconds, one of them on Postgres.
 
 Where it runs: the target is the background worker, given the seam (`startBackgroundWorker({ identity })`, the server started with `backgroundWorker: { command, identity: 'in-worker' }`). A hosted root that hands the seam to its server only runs it in that serving process, a named temporary exception (`modules/jobs/inline-lane-allowlist.ts`). One-time codes belong to no workspace: only the process whose `changeNotices.installScope` is set sweeps them, and a deployment sets it on at most one.
 
