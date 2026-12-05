@@ -5,7 +5,6 @@ import {
   HarnessId,
   isBuiltinHarnessKind,
 } from '@podium/protocol'
-import { SUPERAGENT_HARNESS_PRIORITY } from '@podium/runtime'
 import { describe, expect, it } from 'vitest'
 import { declinedContext } from './context-types.js'
 import { testAccount, testHarnessContext } from './driver/testing/harness-context.js'
@@ -779,12 +778,7 @@ describe('open HarnessId vs closed BuiltinHarnessKind (POD-303)', () => {
     for (const kind of HARNESS_KINDS) expect(manifestFor(kind)).toBe(AGENT_MANIFESTS[kind])
   })
 
-  it('resolves every superagent policy pick through the registry (4.2)', () => {
-    // The ORDER is product policy (packages/runtime/src/harness-defaults.ts)
-    // and stays there; validity is the registry's answer. An entry with no
-    // manifest would seed a role no machine can run.
-    for (const harness of SUPERAGENT_HARNESS_PRIORITY) expect(manifestFor(harness)).toBeDefined()
-  })
+  
 
   it('accepts a minimal manifest — launch and discovery only — and degrades the rest', () => {
     // POD-303's incremental completeness, exercised. The real assertion is that

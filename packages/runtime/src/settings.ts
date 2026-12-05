@@ -169,19 +169,6 @@ export type SessionDefaults = z.infer<typeof SessionDefaults>
 export const ApiProvider = z.enum(['openrouter', 'anthropic', 'openai', 'codex'])
 export type ApiProvider = z.infer<typeof ApiProvider>
 
-/**
- * How an LLM-powered Podium feature (superagent, background work-LLM) runs.
- * Flat rather than a discriminated union so the settings form can hold both
- * halves' values while the user toggles `kind`.
- *
- * - `harness`: drive a coding-agent CLI with that CLI's local login/provider
- *   account. Usage can count against plan limits or API billing depending on the
- *   selected harness and account configuration.
- * - `api`: call a provider over HTTP. OpenRouter/Anthropic/OpenAI use an API key;
- *   `codex` instead reuses the local ChatGPT login (`~/.codex/auth.json`, no key),
- *   talking to the Codex backend's Responses API — covered by plan limits, and
- *   unlike the old `codex exec` harness it gets the full tool belt.
- */
 export const LlmBackend = z.object({
   kind: z.enum(['harness', 'api']).default('api'),
   harnessAgent: HarnessAgent.default(DEFAULT_HARNESS_AGENT),
@@ -200,7 +187,7 @@ export type LlmBackend = z.infer<typeof LlmBackend>
 // The unified model: settings store one RoleBackend per role, keyed by account.
 // NATIVE accounts (a CLI's own login) are what the runtime wires; MANAGED
 // (credential injection + oauth rotation) ships behind a "Coming soon" flag.
-// `normalizeSettings` migrates the legacy sessionDefaults/superagent/workLlm
+
 // blobs onto `roles`; `resolveRole` is the single read path every consumer uses.
 
 /** Who owns the credential: the machine's own CLI login (observe-only) vs a
@@ -289,8 +276,6 @@ const NotificationSettings = z.object({
  * disagree in either direction.
  */
 export const PodiumSettings = z.object({
-  /** Every LLM/agent role on one unified shape (SP-6454 B3). Migrated from the
-   *  legacy sessionDefaults/superagent/workLlm fields by `normalizeSettings`. */
   roles: Roles.default({}),
   /** Provider API keys. Stored plaintext in the self-hosted SQLite — same trust
    *  domain as the shell the agents already run in. `server-secrets`: never
@@ -337,14 +322,6 @@ export type PodiumSettings = z.infer<typeof PodiumSettings>
 
 export const DEFAULT_SETTINGS: PodiumSettings = PodiumSettings.parse({})
 
-/**
- * The old Codex "harness" backend shelled out to a bare, tool-less `codex exec`
- * — chat-only and prone to hanging, so it was folded onto the ChatGPT Responses
- * API. That stays true for the workLlm (a pure completion consumer). The
- * SUPERAGENT codex harness is back (issue #84): it now mounts Podium's MCP
- * tools per-invocation (declared by its harness manifest), so a saved codex-harness
- * superagent choice is honored, not migrated away.
- */
 const LEGACY_HARNESS_MIGRATIONS: Partial<
   Record<HarnessAgent, (backend: LlmBackend) => LlmBackend>
 > = {
@@ -364,15 +341,8 @@ function migrateCodexHarness(b: LlmBackend): LlmBackend {
   return LEGACY_HARNESS_MIGRATIONS[b.harnessAgent]?.(b) ?? b
 }
 
-/** Legacy → unified: derive a RoleBackend from an old LlmBackend. A harness
- *  backend → its native account, with `harness` set to force harness execution
- *  (this is how a codex-harness superagent stays a harness, vs a codex-api
- *  backend that runs the Responses API — both share the native codex login).
- *  `collapseCodexHarness` folds a codex *harness* onto the codex api path, which
- *  the workLlm (a chat-only completion consumer) does but the superagent doesn't
- *  (issue #84: codex mounts MCP as a superagent harness). */
-function backendToRole(b: LlmBackend, collapseCodexHarness: boolean): Partial<RoleBackend> {
-  const mb = collapseCodexHarness ? migrateCodexHarness(b) : b
+function backendToRole(b: LlmBackend): Partial<RoleBackend> {
+  const mb = migrateCodexHarness(b)
   if (mb.kind === 'harness') {
     return {
       accountId: nativeAccountId(mb.harnessAgent),
@@ -386,15 +356,9 @@ function backendToRole(b: LlmBackend, collapseCodexHarness: boolean): Partial<Ro
   return { accountId, model: mb.model, effort: mb.harnessEffort }
 }
 
-/** One-time migration of the legacy three-config blob (sessionDefaults /
- *  superagent / workLlm) onto `roles`. Returns undefined when there's nothing to
- *  migrate — a fresh blob (defaults apply) or one that already has `roles`. */
 function migrateRoles(raw: Record<string, unknown>): Roles | undefined {
   if (raw.roles !== undefined) return undefined
-  if (
-    raw.sessionDefaults === undefined &&
-    raw.workLlm === undefined
-  ) {
+  if (raw.sessionDefaults === undefined && raw.workLlm === undefined) {
     return undefined
   }
   const sd = SessionDefaults.parse(raw.sessionDefaults ?? {})
@@ -407,7 +371,7 @@ function migrateRoles(raw: Record<string, unknown>): Roles | undefined {
       startScreen: sd.startScreen,
     },
     ...(raw.workLlm !== undefined
-      ? { background: backendToRole(LlmBackend.parse(raw.workLlm), true) }
+      ? { background: backendToRole(LlmBackend.parse(raw.workLlm)) }
       : {}),
   })
 }

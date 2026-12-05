@@ -11,7 +11,6 @@ import {
   resolveRole,
   resolveSpawnDefaults,
   shouldPromptAutoContinue,
-  superagentHarnessAgent,
 } from './settings'
 
 describe('settings harness choices', () => {
@@ -23,12 +22,10 @@ describe('settings harness choices', () => {
 
     const s = normalizeSettings({
       sessionDefaults: { agent: 'grok' },
-      superagent: { kind: 'harness', harnessAgent: 'grok' },
     })
 
     expect(s.roles.coding.accountId).toBe(nativeAccountId('grok'))
     expect(resolveRole(s, 'coding')).toMatchObject({ execution: 'harness', harness: 'grok' })
-    expect(resolveRole(s, 'superagent')).toMatchObject({ execution: 'harness', harness: 'grok' })
   })
 
   it('derives AgentChoice from the closed set: auto plus the offered harnesses (4.2)', () => {
@@ -50,16 +47,15 @@ describe('settings harness choices', () => {
 describe('optional role harness persistence', () => {
   it('an absent harness survives a JSON round trip', () => {
     const settings = normalizeSettings({
-      roles: { superagent: { accountId: nativeAccountId('codex'), model: 'saved-model' } },
+      roles: { shipwright: { accountId: nativeAccountId('codex'), model: 'saved-model' } },
     })
     const saved = JSON.parse(JSON.stringify(settings))
-    expect(saved.roles.superagent).not.toHaveProperty('harness')
-    expect(normalizeSettings(saved).roles.superagent).toEqual(settings.roles.superagent)
+    expect(saved.roles.shipwright).not.toHaveProperty('harness')
+    expect(normalizeSettings(saved).roles.shipwright).toEqual(settings.roles.shipwright)
   })
 
   it.each([
     'coding',
-    'superagent',
     'background',
     'shipwright',
   ] as const)('reads an older %s harness null as absent without losing other settings', (role) => {
@@ -79,7 +75,7 @@ describe('optional role harness persistence', () => {
 
   it('still rejects a non-null invalid harness', () => {
     expect(() =>
-      normalizeSettings({ roles: { superagent: { harness: 'invalid-harness' } } }),
+      normalizeSettings({ roles: { shipwright: { harness: 'invalid-harness' } } }),
     ).toThrow()
   })
 })
@@ -249,7 +245,7 @@ describe('normalizeSettings — idle-session target', () => {
 })
 
 describe('normalizeSettings — legacy → roles migration', () => {
-  it('migrates the real live blob shape (superagent+workLlm on codex api, coding claude-code)', () => {
+  it('migrates the background Codex API and coding Claude Code settings', () => {
     const s = normalizeSettings({
       sessionDefaults: {
         agent: 'claude-code',
@@ -258,27 +254,15 @@ describe('normalizeSettings — legacy → roles migration', () => {
         effort: 'auto',
         startScreen: 'native',
       },
-      superagent: { kind: 'api', provider: 'codex', model: 'gpt-5.5' },
       workLlm: { kind: 'api', provider: 'codex', model: 'gpt-5.4-mini' },
     })
     expect(s.roles.coding).toMatchObject({
       accountId: nativeAccountId('claude-code'),
       model: 'auto',
     })
-    // The superagent is always harness-backed; the one-shot background role keeps
-    // using the Codex Responses API.
-    expect(s.roles.superagent).toMatchObject({
-      accountId: nativeAccountId('codex'),
-      model: 'gpt-5.5',
-    })
     expect(s.roles.background).toMatchObject({
       accountId: nativeAccountId('codex'),
       model: 'gpt-5.4-mini',
-    })
-    expect(resolveRole(s, 'superagent')).toMatchObject({
-      execution: 'harness',
-      harness: 'codex',
-      model: 'gpt-5.5',
     })
     expect(resolveRole(s, 'background')).toMatchObject({
       execution: 'api',
@@ -288,7 +272,7 @@ describe('normalizeSettings — legacy → roles migration', () => {
   })
 
   it('is idempotent — a blob already on `roles` is left as-is', () => {
-    const once = normalizeSettings({ superagent: { kind: 'harness', harnessAgent: 'grok' } })
+    const once = normalizeSettings({ workLlm: { kind: 'harness', harnessAgent: 'grok' } })
     const twice = normalizeSettings(once)
     expect(twice.roles).toEqual(once.roles)
   })
@@ -312,7 +296,7 @@ describe('normalizeSettings — sidebar defaults', () => {
   it('fills in sidebar defaults for old blobs without sidebar key', () => {
     const s = normalizeSettings({
       sessionDefaults: { agent: 'auto' },
-      superagent: { kind: 'api', provider: 'anthropic' },
+      workLlm: { kind: 'api', provider: 'anthropic' },
     })
     expect(s.sidebar.repoSort).toBe('lastUsed')
     expect(s.sidebar.repoOrder).toEqual([])
@@ -320,15 +304,6 @@ describe('normalizeSettings — sidebar defaults', () => {
 })
 
 describe('normalizeSettings — Codex harness migration into roles', () => {
-  it('keeps a saved Codex harness superagent as a native codex account (MCP, issue #84)', () => {
-    const s = normalizeSettings({
-      superagent: { kind: 'harness', harnessAgent: 'codex', harnessModel: 'auto' },
-    })
-    expect(s.roles.superagent.accountId).toBe(nativeAccountId('codex'))
-    // A codex HARNESS superagent runs codex (not the Responses API fallback).
-    expect(superagentHarnessAgent(s)).toBe('codex')
-  })
-
   it('migrates a codex-harness work LLM to the codex api account (chat-only consumer)', () => {
     const s = normalizeSettings({ workLlm: { kind: 'harness', harnessAgent: 'codex' } })
     expect(s.roles.background.accountId).toBe(nativeAccountId('codex'))
@@ -343,62 +318,6 @@ describe('normalizeSettings — Codex harness migration into roles', () => {
       workLlm: { kind: 'harness', harnessAgent: 'codex', harnessModel: 'gpt-5.4' },
     })
     expect(s.roles.background.model).toBe('gpt-5.4')
-  })
-
-  it('maps a Claude Code harness superagent to the native claude-code account', () => {
-    const s = normalizeSettings({ superagent: { kind: 'harness', harnessAgent: 'claude-code' } })
-    expect(s.roles.superagent.accountId).toBe(nativeAccountId('claude-code'))
-    expect(resolveRole(s, 'superagent')).toMatchObject({
-      execution: 'harness',
-      harness: 'claude-code',
-    })
-  })
-
-  it('maps an anthropic api backend to a managed account', () => {
-    const s = normalizeSettings({
-      superagent: { kind: 'api', provider: 'anthropic', model: 'claude-x' },
-    })
-    expect(s.roles.superagent.accountId).toBe(managedAccountId('anthropic'))
-    expect(s.roles.superagent.model).toBe('claude-x')
-  })
-})
-
-describe('superagentHarnessAgent (issue #84)', () => {
-  it('follows an explicit harness choice', () => {
-    const s = normalizeSettings({ superagent: { kind: 'harness', harnessAgent: 'codex' } })
-    expect(superagentHarnessAgent(s)).toBe('codex')
-  })
-  it('treats a native Codex account as the Codex harness without a discriminator', () => {
-    const s = normalizeSettings({
-      roles: {
-        coding: { accountId: nativeAccountId('grok') },
-        superagent: {
-          accountId: nativeAccountId('codex'),
-          model: 'gpt-5.5',
-          effort: 'high',
-        },
-      },
-    })
-    expect(resolveRole(s, 'superagent')).toMatchObject({
-      execution: 'harness',
-      harness: 'codex',
-      model: 'gpt-5.5',
-      effort: 'high',
-    })
-    expect(superagentHarnessAgent(s)).toBe('codex')
-  })
-  it('falls back to sessionDefaults.agent for api-kind settings', () => {
-    const s = normalizeSettings({
-      superagent: { kind: 'api', provider: 'openrouter' },
-      sessionDefaults: { agent: 'grok' },
-    })
-    expect(superagentHarnessAgent(s)).toBe('grok')
-  })
-  it("resolves 'auto' (and fresh defaults) to claude-code", () => {
-    expect(superagentHarnessAgent(normalizeSettings({}))).toBe('claude-code')
-    expect(superagentHarnessAgent(normalizeSettings({ sessionDefaults: { agent: 'auto' } }))).toBe(
-      'claude-code',
-    )
   })
 })
 
