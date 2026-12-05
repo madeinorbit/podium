@@ -209,6 +209,12 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/sessions.ts:sessionsStopping',
+    'Walks the partial index idx_sessions_stopping, which holds only sessions with an open ' +
+      'access stop (POD-7880): a few during member removal or credential withdrawal, none ' +
+      'otherwise. The access-stop hold cache fills once per workspace, without reading session history.',
+  ],
+  [
     'apps/server/src/store/pending-uploads.ts:oldestUpload',
     'A covering-index seek to the first created_at entry of one workspace, LIMIT 1. The workspace-only prefix is not a walk of its backlog; it returns one entry whatever the upload count.',
   ],

@@ -269,6 +269,7 @@ describe('workspace table manifest', () => {
       '__drizzle_migrations',
       'jobs',
       'member_invites',
+      'member_window_presence',
       'meta',
       'schema_version',
       'server_secrets',

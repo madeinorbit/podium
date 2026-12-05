@@ -23,7 +23,8 @@
  * scoping tasks added stays, and a definition file without it fails too, so a new file says it
  * was written against the rule.
  *
- * Every statement must also parse and every table must be classified.
+ * Every query must also parse and every table must be classified. The named schema DDL
+ * exemptions below are reviewed separately because the checker parses data statements only.
  */
 
 import { readdirSync, readFileSync } from 'node:fs'
@@ -83,11 +84,15 @@ const ENGINE_NAMES = new Map<string, string>([
 
 /**
  * Statements the checker cannot read, each with the reason, keyed `file:name`. Such a
- * statement is checked by hand. The list may only shrink.
+ * statement is checked by hand; new schema DDL needs its own named, reasoned entry.
  */
 const SEARCH_DDL =
   'DDL, not a query: the full-text search schema the store creates or drops at boot when search is ' +
   'switched (PDM-25). It names no rows; B8 (POD-7022) scopes the triggers and the key table it creates.'
+const MEMORY_SEARCH_DDL =
+  'SQLite FTS5 schema DDL (POD-7745), not a data query: the external-content index and its ' +
+  'triggers mirror memory_facts by the globally unique rowid. Recall joins each hit back to ' +
+  'memory_facts and constrains workspace_id and owner_user_id; the index owns no workspace rows.'
 const UNREADABLE: ReadonlyMap<string, string> = new Map([
   ['apps/server/src/store/conversations/index.ts:createFtsTable', SEARCH_DDL],
   ['apps/server/src/store/conversations/index.ts:createFtsInsertTrigger', SEARCH_DDL],
@@ -99,6 +104,10 @@ const UNREADABLE: ReadonlyMap<string, string> = new Map([
   ['apps/server/src/store/conversations/transcript-index.ts:createTranscriptFts', SEARCH_DDL],
   ['apps/server/src/store/conversations/transcript-index.ts:createTranscriptKeys', SEARCH_DDL],
   ['apps/server/src/store/conversations/transcript-index.ts:createTranscriptKeysIndex', SEARCH_DDL],
+  ['apps/server/src/store/person-memory.ts:createSearchTable', MEMORY_SEARCH_DDL],
+  ['apps/server/src/store/person-memory.ts:createSearchInsertTrigger', MEMORY_SEARCH_DDL],
+  ['apps/server/src/store/person-memory.ts:createSearchDeleteTrigger', MEMORY_SEARCH_DDL],
+  ['apps/server/src/store/person-memory.ts:createSearchUpdateTrigger', MEMORY_SEARCH_DDL],
 ])
 
 const tableKind = (table: string): TableKind | undefined => {

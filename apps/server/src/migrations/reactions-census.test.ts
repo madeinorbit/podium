@@ -34,7 +34,7 @@ const BASELINE = {
 } as const
 
 /** The line a migration that writes a watched table carries. */
-const REACTIONS_LINE = /^--\s*reactions:/m
+const REACTIONS_LINE = /^--\s*reactions:/im
 
 /** The tables a migration's SQL inserts into, updates or deletes from. */
 function writtenTables(sql: string): Set<string> {

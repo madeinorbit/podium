@@ -11,6 +11,7 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { settleLocalRefresh } from '../../test-support/local-refresh'
 import { openTestStore } from '../../test-support/open-test-store'
 import { openParkCommands } from '../../test-support/park-commands'
 import { runStarted } from '../../test-support/session-run'
@@ -92,11 +93,16 @@ describe('archive parks the session process [POD-108]', () => {
     )
     expect((await meta(reg, sessionId))?.status).toBe('live')
 
+    // POD-7843: the local feed only rechecks attribution this process actually holds.
+    await reg.modules.issues.gitWorkflow.recordSessionGitActivity(sessionId, {
+      touched: ['README.md'],
+    })
     const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
     await reg.modules.sessions.setArchived(reg.modules.sessions.serverWriter, {
       sessionId,
       archived: true,
     })
+    await settleLocalRefresh(reg.sessionStore)
     expect(gitCleanup).toHaveBeenCalledWith(sessionId)
 
     const m = await meta(reg, sessionId)
@@ -242,9 +248,13 @@ describe('archive parks the session process [POD-108]', () => {
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
+    await reg.modules.issues.gitWorkflow.recordSessionGitActivity(sessionId, {
+      touched: ['README.md'],
+    })
     const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
 
     await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId })
+    await settleLocalRefresh(reg.sessionStore)
 
     expect(gitCleanup).toHaveBeenCalledWith(sessionId)
     expect(await meta(reg, sessionId)).toBeUndefined()

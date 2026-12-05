@@ -358,6 +358,7 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
         'delivery',
         'attachments_json',
         'retract_requested_at',
+        'failure_reported_at',
       ])
       expect(projection('upstream_outbox')).toEqual(['mutation_id', 'proc', 'queued_at'])
     })
@@ -600,6 +601,7 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
           delivery: 'interrupt',
           attachmentsJson: '[{"id":"a1"}]',
           retractRequestedAt: null,
+          failureReportedAt: null,
         },
       ])
     })

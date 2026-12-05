@@ -48,6 +48,13 @@ const SPLIT = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_workspace-me
 const keysOf = (patterns: readonly KeyPattern[]): string[] =>
   patterns.map((p) => ('key' in p ? p.key : `${p.prefix}example`))
 
+// Session tool tokens arrived after the frozen split (POD-7776). That secret did not
+// exist at the split; a look-ahead fixture key stays in server_secrets like any unknown key.
+const SECRETS_AFTER_SPLIT = ['sessionTools.tokenKey']
+const WORKSPACE_SECRETS_AT_SPLIT = keysOf(WORKSPACE_SECRET_KEYS).filter(
+  (key) => !SECRETS_AFTER_SPLIT.includes(key),
+)
+
 /** Keys no list names: they stay where they are. The lookalikes miss a family by one character. */
 const UNLISTED_META = ['some.future.key', 'model_catalogX', 'setup_enrollment', 'data_migrationX:a']
 const UNLISTED_SECRETS = ['some.future.secret', 'native-login-transfer']
@@ -130,10 +137,10 @@ describe('meta and secrets split', () => {
     )
   })
 
-  it("moves every workspace secret to workspace_secrets under 'local', with its value and rotation time", () => {
+  it("moves every workspace secret known at the split to workspace_secrets under 'local', with its value and rotation time", () => {
     expect(rowsOf(db, 'workspace_secrets')).toEqual(
       sorted(
-        keysOf(WORKSPACE_SECRET_KEYS).map((key) => ({
+        WORKSPACE_SECRETS_AT_SPLIT.map((key) => ({
           workspace_id: 'local',
           key,
           value: seededValue(key),
@@ -154,7 +161,7 @@ describe('meta and secrets split', () => {
     )
     expect(rowsOf(db, 'server_secrets')).toEqual(
       sorted(
-        [...keysOf(INSTALL_SECRET_KEYS), ...UNLISTED_SECRETS].map((key) => ({
+        [...keysOf(INSTALL_SECRET_KEYS), ...UNLISTED_SECRETS, ...SECRETS_AFTER_SPLIT].map((key) => ({
           key,
           value: seededValue(key),
           updated_at: SECRET_UPDATED_AT,

@@ -42,16 +42,16 @@ beforeEach(async () => {
   store = await openTestStore(':memory:')
   database = store.database
   kinds = createJobKinds(new Map([['test.flagged', 'POD-0000']]))
-  // Provisioning now seeds real retention jobs. This registry tests synthetic kinds only;
-  // keep the provisioned rows out of its due scan without removing the provisioning.
-  for (const name of [
-    'event-log-prune',
-    'change-log-prune',
-    'maintenance-commands-prune',
-    'applied-mutations-prune',
-    'projector-lag',
+  // Provisioning and migrations seed retention and one-time file-discovery jobs. This
+  // registry tests synthetic kinds only; postpone those rows outside its due scan.
+  for (const kind of [
+    'housekeeping.event-log-prune',
+    'housekeeping.change-log-prune',
+    'housekeeping.maintenance-commands-prune',
+    'housekeeping.applied-mutations-prune',
+    'housekeeping.projector-lag',
+    'files.orphan-audit',
   ]) {
-    const kind = `housekeeping.${name}`
     const row = await database.jobs.claim({
       workspace: store.workspaceId,
       kind,

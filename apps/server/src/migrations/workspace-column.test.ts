@@ -66,6 +66,14 @@ const CREATED_AFTER_M1 = new Set([
   // Created already keyed by workspace: person memory (POD-7745).
   'memory_facts',
   'memory_fact_evidence',
+  // Created already keyed by workspace: message side-effect and hop counters (POD-7911).
+  'message_spawn_budgets',
+  'session_message_hops',
+  // Created already keyed by workspace: durable Telegram polling (POD-7296).
+  'telegram_inbox',
+  'telegram_poll_state',
+  'telegram_replies',
+  'telegram_setups',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

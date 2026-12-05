@@ -106,9 +106,10 @@ type LowSelectivity = number | 'mostly-null'
 /** The workspace column: one value in every row of a self-hosted install. */
 const WORKSPACE_COLUMN = 'workspace_id'
 
-/** Is `table.column` one most rows share? `sync_feed` is keyed by the workspace alone. */
+/** Is `table.column` one most rows share? These two tables are keyed by workspace alone. */
 function isLowSelectivity(table: string, column: string): boolean {
-  if (column === WORKSPACE_COLUMN) return table !== 'sync_feed'
+  if (column === WORKSPACE_COLUMN)
+    return table !== 'sync_feed' && table !== 'telegram_poll_state'
   return LOW_SELECTIVITY.has(`${table}.${column}`)
 }
 
