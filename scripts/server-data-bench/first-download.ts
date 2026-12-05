@@ -63,7 +63,7 @@ const REAL_ROWS = {
   issue_git_states: 671,
   issue_deps: 6931,
   session_user_state: 1903,
-  user_read_position: 1,
+
   checkouts: 590,
   pins: 65,
   /** Alive (2,808: input about 120 B, result about 1.5 KB) and deleted (10,021). */
@@ -504,11 +504,6 @@ function seedSideTables(
     )
     for (const id of some(sessionIds, REAL_ROWS.session_user_state))
       sessionState.run(owner, id, at())
-    const read = db.prepare(
-      'INSERT INTO user_read_position (user_id, stream_id, last_event_id, seen_at, updated_at) VALUES (?, ?, ?, ?, ?)',
-    )
-    for (let i = 0; i < REAL_ROWS.user_read_position; i++)
-      read.run(owner, `issue:${issueIds[i % issueIds.length]}`, Math.floor(r() * 1e6), at(), at())
     const checkout = db.prepare(
       `INSERT INTO checkouts (machine_id, path, root, kind, repo_id, branch, origin_url, updated_at)
        SELECT ?, ?, ?, ?, repo_id, ?, NULL, ? FROM repos WHERE path = ?`,

@@ -177,14 +177,7 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
         'Only parked-session offer set/clear use these commits and have no resident object to mutate. Resident sessions use the repository write and baseline-fold mechanism.',
     },
   ],
-  [
-    'apps/server/src/modules/read-position/service.ts',
-    {
-      sites: 1,
-      disposition:
-        'The cursor advance and captured read-position record commit together; no in-memory cursor copy exists.',
-    },
-  ],
+
   [
     'apps/server/src/modules/messages/writer.ts',
     {
