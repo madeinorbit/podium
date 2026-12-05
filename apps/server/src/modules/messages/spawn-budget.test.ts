@@ -63,7 +63,6 @@ async function open(
     store,
     arbiter: new NotificationArbiter(store.notificationFacts, now),
     close: async () => {
-      fixture.service.dispose()
       await store.close()
     },
   }
@@ -271,7 +270,6 @@ describe('the spawn budget and message claim are durable', () => {
         const brakes = new DeliveryBrakes({
           messages: h.store.messages,
           now: () => SPAWN_AT,
-          onCooldownElapsed: () => {},
         })
         return { ...h, brakes }
       },
@@ -285,7 +283,6 @@ describe('the spawn budget and message claim are durable', () => {
         ])
       },
       teardown: async (h) => {
-        h.brakes.dispose()
         await h.close()
       },
     }

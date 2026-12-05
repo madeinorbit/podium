@@ -702,7 +702,7 @@ describe('the operator principal class (A6)', () => {
       { to, body: '4', lifecycle: 'wake' },
     )
     const before = h.pushes.length
-    await h.svc.sweep()
+    await h.runDelivery()
     expect(h.pushes.length).toBeGreaterThan(before)
     expect((await h.svc.message(queuedWake.message.id))!.deliveryStatus).toBe('stored')
   })
@@ -747,7 +747,7 @@ describe('the operator principal class (A6)', () => {
     expect(r).toMatchObject({ ok: true, queued: true, disposition: 'queued' })
     expect(h.pushes).toEqual([])
     h.advance(WAKE_COOLDOWN_MS * 10)
-    await h.svc.sweep()
+    await h.runDelivery()
     expect(h.pushes).toEqual([])
     expect((await h.svc.message(r.message.id))!.deliveryStatus).toBe('stored')
     // An inbox read does NOT consume an operator-addressed row either.

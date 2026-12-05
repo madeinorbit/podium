@@ -19,7 +19,9 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 
 import { asIssueId, asThreadId, type IssueId, type SessionId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { seedMessage } from './test-support/seed-message'
+import { seedRows } from './test-support/seed-rows'
 import {
   MEMBERS,
   type MemberName,
@@ -27,7 +29,6 @@ import {
   startTwoMemberInstance,
   type TwoMemberInstance,
 } from './test-support/two-member-instance'
-import { seedRows } from './test-support/seed-rows'
 
 let f: TwoMemberInstance
 
@@ -229,14 +230,18 @@ describe('archiving a shared task archives only the archiver’s own sessions', 
     const bobs = await sessionOn('bob', task.id, 'bob-nunatak-atlas')
     await (await trpc('alice')).issues.close.mutate({ id: task.id } as never)
     // Alice read it after its last activity; ten days later it is due.
-    await seedRows(f.handle.registry.sessionStore, async () => await f.handle.registry.sessionStore.issues.setIssueUserState(
-      fixtureWriteScope(),
-      MEMBERS.alice.id,
-      asIssueId(task.id),
-      {
-        readAt: new Date(Date.now() + 1000).toISOString(),
-      },
-    ))
+    await seedRows(
+      f.handle.registry.sessionStore,
+      async () =>
+        await f.handle.registry.sessionStore.issues.setIssueUserState(
+          fixtureWriteScope(),
+          MEMBERS.alice.id,
+          asIssueId(task.id),
+          {
+            readAt: new Date(Date.now() + 1000).toISOString(),
+          },
+        ),
+    )
     const later = Date.now() + 10 * 86_400_000
     const swept = await f.handle.registry.issues.attention.sweepAutoArchive(later)
     expect(swept.map((w) => w.id)).toContain(task.id)
@@ -311,7 +316,7 @@ describe('a session’s unread-mail pointer counts only mail that would reach it
       .agent(alices, { machineId: f.machines.alice })
       .cli(['mail', 'send', String(task.seq), '--body', 'tarn-mail-from-alice'])
     expect(sent).toContain('QUEUED')
-    await f.handle.registry.modules.messages.sweep()
+    await runRegistryDeliveryJobs(f.handle.registry, 'all')
     const messageId = /\(([^)\s]+)\)/.exec(sent)?.[1]
     expect(messageId).toBeDefined()
     expect(await f.handle.registry.sessionStore.messages.getMessage(messageId!)).toMatchObject({

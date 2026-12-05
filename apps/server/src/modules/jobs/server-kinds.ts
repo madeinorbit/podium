@@ -23,4 +23,7 @@ export async function loadServerJobKinds(): Promise<void> {
 
   // Queued input retry (POD-7916).
   await import('../sessions/queued-input-job')
+
+  // Message delivery (POD-7917).
+  await import('../messages/delivery-job')
 }

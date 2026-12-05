@@ -285,10 +285,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "Sorts one issue's labels: the join reads only that issue's issue_labels rows, a handful per issue.",
   ],
   [
-    'apps/server/src/store/messages.ts:queuedPage',
-    'Sorts only undelivered rows: the delivery_status IN list selects the pending queue, which empties as messages are delivered.',
-  ],
-  [
     'apps/server/src/store/messages.ts:latestPendingOperator',
     'Sorts only undelivered rows: the delivery_status IN list selects the pending queue, which empties as messages are delivered.',
   ],
@@ -1732,8 +1728,8 @@ describe('POD-7034 — every statement under the operator statistics', () => {
     // The mail records route takes at most MAIL_RECORDS_MAX_IDS (100) items.
     ['apps/server/src/store/messages.ts:attachmentMessagesOfItems', 128],
     // PENDING_PAGES_MAX_TARGETS (256) targets a page.
-    ['apps/server/src/store/messages.ts:pendingPages', 256],
-    ['apps/server/src/store/messages.ts:pendingTargetsAmong', 256],
+    ['apps/server/src/store/messages.ts:waitingPages', 256],
+    ['apps/server/src/store/messages.ts:waitingTargetsAmong', 256],
     // The change log's insert chunk (100 rows).
     ['packages/sync/src/adapters/sqlite/sync-repository.ts:insertChangeRows', 128],
   ])

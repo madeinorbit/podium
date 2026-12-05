@@ -54,10 +54,6 @@ export interface FeedVisibilityStore {
     'pathsOfMachines' | 'rootPathsOfMachines' | 'reachOfMachines' | 'lostOfMachines'
   >
 }
-export type DeliveryMessages = Pick<
-  SessionStore['messages'],
-  'countQueued' | 'listQueuedPage' | 'pendingForPages' | 'pendingTargets'
->
 
 export type { EffectAudience } from './store/effects'
 export type { MemberAccessChange } from './store/users'

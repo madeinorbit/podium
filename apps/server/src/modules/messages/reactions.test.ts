@@ -1,9 +1,8 @@
 import { asThreadId, firstAdminMemberId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { composeLedger } from '../../ledger-composition'
-import type { RegistryModules } from '../../relay'
-import type { MessageRow, SessionStore } from '../../store'
+import type { SessionStore } from '../../store'
 import { expectWithinLoopBudget, runJobTwice } from '../../test-support/jobs'
 import {
   applyMailMove,
@@ -12,6 +11,7 @@ import {
   MAIL_MOVE_SESSION,
   seedMailMove,
 } from '../../test-support/mail-move'
+import { deliveryJobs, runDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectReactionsSettle, scheduledReactions } from '../../test-support/reactions'
 import { seedMessage } from '../../test-support/seed-message'
@@ -30,22 +30,10 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close()
 })
 
-/** Scheduling checks run the real reaction with an available link and an empty mail sweep. */
+/** Scheduling checks run the real reaction, as the background worker does: no modules. */
 async function settle(store: SessionStore) {
   const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
-  const kind = messagesRecheckAfterMove.jobKind
-  kinds.define({
-    ...kind,
-    run: async (ctx) =>
-      await kind.run({
-        ...ctx,
-        modules: {
-          workspaceId: store.workspaceId,
-          machines: { onlineMachineIds: () => [store.hostMachine!.id] },
-          messages: { sweep: async () => {} },
-        } as RegistryModules,
-      }),
-  })
+  kinds.define(messagesRecheckAfterMove.jobKind)
   return await expectReactionsSettle(store, { kinds })
 }
 
@@ -68,7 +56,6 @@ async function world(watching = true) {
     reactions.define({
       ...messagesRecheckAfterMove,
       maxItems: messagesRecheckAfterMove.jobKind.maxItems,
-      needsMachineLink: { removedBy: 'POD-7917' },
       run: messagesRecheckAfterMove.jobKind.run,
     })
   }
@@ -81,9 +68,9 @@ async function world(watching = true) {
 }
 
 describe('waiting mail after a move', () => {
-  it('the move reaction run twice leaves the same mail rows and stays within the loop budget', async () => {
+  it('the move reaction run twice leaves the same job rows, touches no mail and stays within the loop budget', async () => {
     const h = await mailHarness({ omitSpawnOnWake: true })
-    const issue = await h.createIssue({ title: 'Repeat move sweep' })
+    const issue = await h.createIssue({ title: 'Repeat move recheck' })
     h.put({ sessionId: MAIL_MOVE_SESSION, issueId: issue.id, status: 'live', phase: 'idle' })
     h.transport.queued = true
     try {
@@ -112,23 +99,7 @@ describe('waiting mail after a move', () => {
       })
       const reaction = messagesRecheckAfterMove.jobKind
       const kinds = createJobKinds(MACHINE_LINK_ALLOWLIST)
-      const snapshots: (MessageRow | null)[] = []
-      const sweep = vi.spyOn(h.svc, 'sweep')
-      kinds.define({
-        ...reaction,
-        run: async (ctx) => {
-          const result = await reaction.run({
-            ...ctx,
-            modules: {
-              workspaceId: h.store.workspaceId,
-              messages: h.svc,
-              machines: { onlineMachineIds: () => [h.store.hostMachine!.id] },
-            } as RegistryModules,
-          })
-          snapshots.push(await h.store.messages.getMessage('reaction-mail'))
-          return result
-        },
-      })
+      kinds.define(reaction)
       await scheduleJob(h.store.database, reaction, {
         workspaceId: h.store.workspaceId,
         payload: {
@@ -139,102 +110,73 @@ describe('waiting mail after a move', () => {
           depth: 0,
         },
       })
+      const startedAt = Date.now()
       const results = await runJobTwice(h.store.database, kinds, {
         kind: reaction.kind,
         workspace: h.store.workspaceId,
       })
-      expect(sweep).toHaveBeenCalledTimes(2)
       expect(results.map((result) => result?.outcome)).toEqual(['done', 'done'])
-      expect(snapshots[0]?.deliveryStatus).toBe('dispatched')
-      expect(snapshots[1]).toEqual(snapshots[0])
-      expect(h.pushes).toHaveLength(1)
       for (const result of results) expectWithinLoopBudget(result)
-      console.info(
-        'mail move sweep maxLoopBlockMs',
-        results.map((result) => result?.maxLoopBlockMs),
+      // Rows only: the mail still waits, and its target has one delivery job, due now.
+      expect((await h.store.messages.getMessage('reaction-mail'))?.deliveryStatus).toBe('stored')
+      expect(h.pushes).toHaveLength(0)
+      const jobs = await deliveryJobs(h.store)
+      expect(jobs.map((job) => job.key)).toEqual([`issue:${issue.id}`])
+      expect(jobs[0]!.dueAt).toBeLessThanOrEqual(Date.now())
+      expect(jobs[0]!.dueAt).toBeGreaterThanOrEqual(startedAt - 1_000)
+      // The delivery job hands it on.
+      await runDeliveryJobs(h.store, h.svc)
+      expect((await h.store.messages.getMessage('reaction-mail'))?.deliveryStatus).toBe(
+        'dispatched',
       )
+      expect(h.pushes).toHaveLength(1)
     } finally {
-      h.svc.dispose()
       await h.store.close()
     }
   })
 
-  it('is declared once on the machine-link lane with the removal task', () => {
+  it('is declared once on lane worker; only the delivery job keeps an allowlist line', () => {
     expect(serverReactions.all()).toContain(messagesRecheckAfterMove)
     expect(messagesRecheckAfterMove.key).toBe('workspace')
-    expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'machine-link', maxItems: 1 })
-    expect(MACHINE_LINK_ALLOWLIST.get(messagesRecheckAfterMove.jobKind.kind)).toBe('POD-7917')
+    expect(messagesRecheckAfterMove.jobKind).toMatchObject({ lane: 'worker', maxItems: 1 })
+    expect(messagesRecheckAfterMove.jobKind.needsMachineLink).toBeUndefined()
+    expect(MACHINE_LINK_ALLOWLIST.has(messagesRecheckAfterMove.jobKind.kind)).toBe(false)
+    expect([...MACHINE_LINK_ALLOWLIST].filter(([kind]) => kind.includes('messages'))).toEqual([
+      ['messages.deliver', 'POD-7344'],
+    ])
   })
 
-  it('keeps the sweep pending without a local link, and finishes when no machine is enrolled', async () => {
+  it('runs without modules: every target with waiting mail gets its delivery job', async () => {
     const store = await world()
-    let sweeps = 0
     const kind = messagesRecheckAfterMove.jobKind
-    const modules = {
+    const outcome = await kind.run({
+      kind: kind.kind,
+      key: '',
       workspaceId: store.workspaceId,
-      machines: { onlineMachineIds: () => [] },
-      messages: {
-        sweep: async () => {
-          sweeps++
-        },
+      store,
+      database: store.database,
+      modules: undefined,
+      identity: undefined,
+      payload: {
+        recordKind: 'session',
+        recordId: MAIL_MOVE_SESSION,
+        seq: 1,
+        op: 'upsert',
+        depth: 0,
       },
-    } as unknown as RegistryModules
-    const run = async (attempt: number) =>
-      await kind.run({
-        kind: kind.kind,
-        key: '',
-        workspaceId: store.workspaceId,
-        store,
-        database: store.database,
-        modules,
-        identity: undefined,
-        payload: {
-          recordKind: 'session',
-          recordId: MAIL_MOVE_SESSION,
-          seq: 1,
-          op: 'upsert',
-          depth: 0,
-        },
-        attempt,
-        maxItems: 1,
-        signal: new AbortController().signal,
-        checkpoint: async (write) => await write(),
-        commit: async () => {
-          throw new Error('the sweep does not write through ctx.commit')
-        },
-      })
-    expect(await run(1)).toEqual({ again: { delayMs: 1_000 } })
-    expect(await run(2)).toEqual({ again: { delayMs: 1_000 } })
-    expect(await run(100)).toEqual({ again: { delayMs: 1_000 } })
-    expect(sweeps).toBe(0)
-    const empty = await openTestStore(':memory:', null)
-    stores.push(empty)
-    expect(await empty.machines.listMachines()).toEqual([])
-    expect(
-      await kind.run({
-        kind: kind.kind,
-        key: '',
-        workspaceId: empty.workspaceId,
-        store: empty,
-        database: empty.database,
-        modules,
-        identity: undefined,
-        payload: {
-          recordKind: 'session',
-          recordId: MAIL_MOVE_SESSION,
-          seq: 1,
-          op: 'upsert',
-          depth: 0,
-        },
-        attempt: 1,
-        maxItems: 1,
-        signal: new AbortController().signal,
-        checkpoint: async (write) => await write(),
-        commit: async () => {
-          throw new Error('no write needed')
-        },
-      }),
-    ).toBe('done')
+      attempt: 1,
+      maxItems: 1,
+      signal: new AbortController().signal,
+      checkpoint: async (write) => await write(),
+      commit: async () => {
+        throw new Error('the reaction schedules through the store, not ctx.commit')
+      },
+    })
+    expect(outcome).toBe('done')
+    const jobs = await deliveryJobs(store)
+    expect(jobs.map((job) => job.key)).toEqual([`issue:${MAIL_MOVE_A}`])
+    // Due now: the insert's safety net (30 s ahead) was moved forward.
+    expect(jobs[0]!.dueAt).toBeLessThanOrEqual(Date.now())
   })
 
   it.each(['session', 'cwd', 'worktree'] as const)('schedules from a raw %s move', async (kind) => {
@@ -246,7 +188,7 @@ describe('waiting mail after a move', () => {
     }
     await applyMailMove(store, { kind })
     expect(await scheduledReactions(store)).toMatchObject([
-      { kind: 'reaction.messages.recheck-after-move', key: '', lane: 'machine-link' },
+      { kind: 'reaction.messages.recheck-after-move', key: '', lane: 'worker' },
     ])
     expect(await settle(store)).toHaveLength(1)
   })
@@ -292,7 +234,7 @@ describe('waiting mail after a move', () => {
     expect(await scheduledReactions(store)).toEqual([])
   })
 
-  it('a rollback rolls the pending sweep back with the move', async () => {
+  it('a rollback rolls the pending recheck back with the move', async () => {
     const store = await world()
     await expect(
       store.transact(async () => {

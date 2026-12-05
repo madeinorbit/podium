@@ -22,6 +22,7 @@ import {
   SHARED_MACHINE_ACCOUNT_WARNING,
 } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import {
   MEMBERS,
   type MemberName,
@@ -391,7 +392,7 @@ describe('task mail is published collaboration, never input into another personâ
 
     const sent = await alices.cli(['mail', 'send', String(task.seq), '--body', 'nunatak-mail-1'])
     expect(sent).toContain('QUEUED')
-    await f.handle.registry.modules.messages.sweep()
+    await runRegistryDeliveryJobs(f.handle.registry, 'all')
     expect(await deliveryOf(sent)).toMatchObject({ deliveryStatus: 'stored', deliveredTo: null })
     await new Promise((resolve) => setTimeout(resolve, 200))
     expect(reached('bob', 'nunatak-mail-1')).toBe(false)
@@ -414,7 +415,7 @@ describe('task mail is published collaboration, never input into another personâ
     ])
 
     const sent = await alices.cli(['mail', 'send', String(task.seq), '--body', 'tarn-mail-1'])
-    await f.handle.registry.modules.messages.sweep()
+    await runRegistryDeliveryJobs(f.handle.registry, 'all')
     expect((await deliveryOf(sent))?.deliveredTo).toBe(bobs.sessionId)
   })
 })
@@ -428,7 +429,7 @@ describe('MU-21: Bobâ€™s edits, comments and mentions create no effect under Ali
     for (const body of ['esker-mail-one', 'esker-mail-two']) {
       const sent = await bobs.cli(['mail', 'send', String(task.seq), '--body', body])
       expect(sent).toContain('QUEUED')
-      await f.handle.registry.modules.messages.sweep()
+      await runRegistryDeliveryJobs(f.handle.registry, 'all')
       expect(await deliveryOf(sent)).toMatchObject({ deliveryStatus: 'stored', deliveredTo: null })
     }
     await new Promise((resolve) => setTimeout(resolve, 200))

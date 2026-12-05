@@ -22,12 +22,13 @@ import WebSocket from 'ws'
 import type { AppRouter } from '../router'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import type { CoreAttentionPushOp } from './core-test-attention-push'
+import type { CoreDeliveryOp } from './core-test-delivery'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
+import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
 import type { CoreShippingOp } from './core-test-shipping'
-import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -37,7 +38,8 @@ export type CoreMailMoveOp =
   | { op: 'seed'; machineId: string; inferred?: boolean }
   | { op: 'move'; move: MailMove }
   | { op: 'attempts' }
-  | { op: 'sweep' }
+  /** Run every `messages.deliver` row once in this process (POD-7917). */
+  | { op: 'deliver' }
   | { op: 'state' }
 
 /** One step of a guard's effect-once scenario inside a Core (POD-7911, `effect-once-scenarios.ts`). */
@@ -50,6 +52,7 @@ export interface CoreMailMoveAttempt {
   readonly messageId: string
   readonly pid: number
   readonly at: number
+  /** The reaction or job kind whose run attempted it (`messages.deliver`), or null. */
   readonly reaction: string | null
 }
 
@@ -184,10 +187,12 @@ export type CoreSessionOp =
   | { op: 'queuedWake'; action: 'queue' | 'state'; holdAfterCommit?: boolean }
   /** The queued input retry (POD-7916): see `core-test-queued-input.ts`. */
   | { op: 'queuedInput'; input: CoreQueuedInputOp }
+  /** The message delivery job (POD-7917): see `core-test-delivery.ts`. */
+  | { op: 'delivery'; input: CoreDeliveryOp }
   /** Lock-mail atomicity and recovery through the production services (POD-7852). */
   | {
       op: 'lockMail'
-      action: 'prepare' | 'grant' | 'rows' | 'sweep'
+      action: 'prepare' | 'grant' | 'rows' | 'deliver'
       issueId: string
       name: string
       holdAfterCommit?: boolean

@@ -14,6 +14,7 @@ import { failureNoticeId } from './message-ids'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { openTestStore } from './test-support/open-test-store'
 import { seedMessage } from './test-support/seed-message'
 
@@ -346,8 +347,7 @@ describe('a deleted issue takes the messages still waiting for it (POD-4817)', (
       status: 'stored',
     })
 
-    await registry.modules.messages.sweep()
-    await registry.modules.messages.flushDeliveryTriggers()
+    await runRegistryDeliveryJobs(registry, 'all')
 
     expect(await statusOf(store, late)).toBe('failed')
     expect((await noticeOf(store, late))?.body).toContain('was deleted. Do not wait for a reply.')

@@ -617,7 +617,7 @@ describe('queued projections for a principal', () => {
     expect(await messages.queuedPositionForSession(READER, 'done')).toBeUndefined()
   })
 
-  it('pendingForPages pages each target forward by its own keyset', async () => {
+  it('waitingForPages pages each target forward by its own keyset', async () => {
     for (const id of ['a', 'b', 'c', 'd']) await add({ id, createdAt: at(10 + 'abcd'.indexOf(id)) })
     await add({ id: 'other-1', toId: 'iss_other', createdAt: at(10) })
     await add({ id: 'other-2', toId: 'iss_other', createdAt: at(11) })
@@ -625,14 +625,14 @@ describe('queued projections for a principal', () => {
     const other = { kind: 'issue' as const, id: 'iss_other' }
     const nobody = { kind: 'session' as const, id: 'sess_nobody' }
 
-    const first = await messages.pendingForPages([{ to }, { to: other }, { to: nobody }], 2)
+    const first = await messages.waitingForPages([{ to }, { to: other }, { to: nobody }], 2)
     expect(first.map((page) => page.map((m) => m.id))).toEqual([
       ['a', 'b'],
       ['other-1', 'other-2'],
       [],
     ])
 
-    const next = await messages.pendingForPages(
+    const next = await messages.waitingForPages(
       [
         { to, after: { createdAt: at(11), id: 'b' } },
         { to: other, after: { createdAt: at(10), id: 'other-1' } },
@@ -642,18 +642,18 @@ describe('queued projections for a principal', () => {
     expect(next.map((page) => page.map((m) => m.id))).toEqual([['c', 'd'], ['other-2']])
   })
 
-  it('pendingForPages reads more targets than one statement holds', async () => {
+  it('waitingForPages reads more targets than one statement holds', async () => {
     const targets = Array.from({ length: 300 }, (_, i) => ({
       kind: 'issue' as const,
       id: `iss_${i}`,
     }))
     for (const [i, target] of targets.entries())
       await add({ id: `m-${i}`, toId: target.id, createdAt: at(100 + i) })
-    const pages = await messages.pendingForPages(targets.map((to) => ({ to })))
+    const pages = await messages.waitingForPages(targets.map((to) => ({ to })))
     expect(pages.map((page) => page.map((m) => m.id))).toEqual(targets.map((_, i) => [`m-${i}`]))
   })
 
-  it('pendingTargets answers each target from its pending rows alone', async () => {
+  it('waitingTargets answers each target from its pending rows alone', async () => {
     await add({ id: 'held', createdAt: T[1] })
     await add({ id: 'old', toId: 'iss_history', createdAt: T[1] })
     await messages.markDelivered(fixtureWriteScope(), 'old', null, T[2])
@@ -662,13 +662,13 @@ describe('queued projections for a principal', () => {
       { kind: 'issue' as const, id: 'iss_history' },
       { kind: 'session' as const, id: 'sess_nobody' },
     ]
-    expect(await messages.pendingTargets(targets)).toEqual([true, false, false])
+    expect(await messages.waitingTargets(targets)).toEqual([true, false, false])
 
     // More targets than one statement holds.
     const many = Array.from({ length: 300 }, (_, i) => ({ kind: 'issue' as const, id: `iss_${i}` }))
     for (const [i, target] of many.entries())
       if (i % 2 === 1) await add({ id: `m-${i}`, toId: target.id, createdAt: at(100 + i) })
-    expect(await messages.pendingTargets(many)).toEqual(many.map((_, i) => i % 2 === 1))
+    expect(await messages.waitingTargets(many)).toEqual(many.map((_, i) => i % 2 === 1))
   })
 
   it('latestPendingOperatorForSession breaks a same-tick tie by rowid on SQLite, by id on Postgres', async () => {
@@ -724,11 +724,27 @@ describe('queued projections for a principal', () => {
     ])
   })
 
-  it('countQueued counts the whole substrate, across principals', async () => {
-    await add({ id: 'm1' })
-    await add({ id: 'm2', toKind: 'session', toId: String(READER) })
+  it('waitingAddressKinds answers from the stored rows alone, by address kind', async () => {
+    expect(await messages.waitingAddressKinds()).toEqual({ session: false, issue: false })
     await add({ id: 'm3', deliveryStatus: 'confirmed', deliveredAt: T[1] })
-    expect(await messages.countQueued()).toBe(2)
+    expect(await messages.waitingAddressKinds()).toEqual({ session: false, issue: false })
+    await add({ id: 'm1' })
+    expect(await messages.waitingAddressKinds()).toEqual({ session: false, issue: true })
+    await add({ id: 'm2', toKind: 'session', toId: String(READER) })
+    expect(await messages.waitingAddressKinds()).toEqual({ session: true, issue: true })
+  })
+
+  it('waitingAddressPage pages the stored rows with a target, in delivery order', async () => {
+    await add({ id: 'm1', createdAt: T[1] })
+    await add({ id: 'm2', toKind: 'session', toId: String(READER), createdAt: T[2] })
+    await add({ id: 'm3', deliveryStatus: 'confirmed', deliveredAt: T[1], createdAt: T[1] })
+    await add({ id: 'm4', toKind: 'operator', toId: null, createdAt: T[1] })
+    const first = await messages.waitingAddressPage({ limit: 1 })
+    expect(first.map((row) => [row.id, row.toKind])).toEqual([['m1', 'issue']])
+    const next = await messages.waitingAddressPage({ after: first[0]!, limit: 5 })
+    expect(next.map((row) => [row.id, row.toKind, row.toId])).toEqual([
+      ['m2', 'session', String(READER)],
+    ])
   })
 })
 

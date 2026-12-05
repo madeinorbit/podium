@@ -184,7 +184,7 @@ export const REACTIONS = [
     },
     idempotency: { key: 'message id', duplicatePolicy: 'deduplicate' },
     ordering: 'Per-session FIFO after the observed state transition.',
-    retry: 'Delivery sweep is the retry backstop; dead letters belong to messaging.',
+    retry: "The target's delivery job is the retry backstop; dead letters belong to messaging.",
     failureOwner: 'message delivery service',
     observability: {
       registry: true,
@@ -206,7 +206,7 @@ export const REACTIONS = [
     },
     idempotency: { key: 'message id + transcript frame', duplicatePolicy: 'deduplicate' },
     ordering: 'Transcript item order for one session.',
-    retry: 'The next transcript delta or delivery sweep retries reconciliation.',
+    retry: "The next transcript delta or the target's delivery job retries reconciliation.",
     failureOwner: 'message delivery service',
     observability: {
       registry: true,

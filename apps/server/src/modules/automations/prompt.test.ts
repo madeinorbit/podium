@@ -152,7 +152,7 @@ describe('an automation prompt', () => {
     await sender(h)(prompt({ resume: true }))
     h.sessions.splice(0, h.sessions.length)
     h.transport.ok = true
-    await h.svc.sweep()
+    await h.runDelivery()
 
     const id = automationPromptMessageId('run_1', asSessionId('s1'))
     expect((await h.svc.message(id))?.deliveryStatus).toBe('failed')

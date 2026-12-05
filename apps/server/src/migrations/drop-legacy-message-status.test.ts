@@ -292,7 +292,6 @@ describe('the drop-legacy-message-status migration', () => {
     await repo.listLedger({ issueId: issue })
     await repo.queuedPositionForSession(session, 'held')
     await repo.latestPendingOperatorForSession(session)
-    await repo.countQueued()
     for (const to of recipients) {
       await repo.listMessagesFor(to)
       await repo.listPendingSenders(to)
@@ -300,18 +299,21 @@ describe('the drop-legacy-message-status migration', () => {
       await repo.countPending(to)
       await repo.alreadyCommunicated('iss_from', to, '2026-07-01T00:00:00.000Z')
     }
-    await repo.pendingForPages(
+    await repo.waitingForPages(
       recipients.flatMap((to) =>
         to.kind === 'operator' ? [] : [{ to: { kind: to.kind, id: to.id } }],
       ),
+    )
+    await repo.waitingTargets(
+      recipients.flatMap((to) => (to.kind === 'operator' ? [] : [{ kind: to.kind, id: to.id }])),
     )
     await repo.pendingSummaryForSession(issue, session)
     await repo.countPendingForSession(issue, session)
     await repo.listPendingSendersForSession(issue, session)
     await repo.listOpenBoundTo([session], issue)
     await repo.listOpenChat()
-    await repo.listQueued()
-    await repo.listQueuedPage()
+    await repo.waitingAddressPage({ limit: 500 })
+    await repo.waitingAddressPage({ after: { createdAt: '', id: '' }, limit: 500 })
     await repo.listDeliveredUnacked(session, '2026-07-21T00:00:00.000Z')
     await repo.listSettleNotifiable(session, '2026-07-21T00:00:00.000Z')
 

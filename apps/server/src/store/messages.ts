@@ -84,6 +84,8 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { moveStatus } from './guarded-move'
+import { throughIndex } from './index-hints'
+import { jobDatabaseNow } from './job-clock'
 import { jobDeadlineNeeded } from './job-deadline'
 import type { MessageRow, MessageToKind } from './types'
 
@@ -158,6 +160,15 @@ const notOnItsWay = (t: StoreTables, handedToSession: boolean): SQL =>
 /** Not ended: held, on its way, or lost track of. */
 const pending = (t: StoreTables): SQL => inArray(t.messages.deliveryStatus, [...MESSAGE_PENDING])
 
+/** A row the server still holds: never handed on, so a delivery pass may still
+ *  try it (POD-7917). Every other pending status is on its way, and a pass
+ *  never pushes it again. */
+const waiting = (t: StoreTables): SQL => eq(t.messages.deliveryStatus, 'stored')
+
+/** A row addressed to a delivery target: a session or an issue, never the
+ *  operator, who has no target and is never tried. */
+const toATarget = (t: StoreTables): SQL => inArray(t.messages.toKind, ['session', 'issue'])
+
 /**
  * CONFIRMED INTO `sessionId`, read through `idx_messages_delivered_to_time` (POD-5941).
  *
@@ -221,6 +232,31 @@ export interface PendingMessageSummary {
 /** The change-log commit a message write runs in its own transaction once it
  *  changed rows: it drains the database's change capture (POD-6920). */
 export type MessageFeedCapture = ChangeLogCommit
+
+/** A delivery target as the store names it: a session or an issue (POD-7917). */
+export interface MessageDeliveryTarget {
+  readonly kind: 'session' | 'issue'
+  readonly id: string
+}
+
+/** When a delivery job is due: epoch ms (the database's clock) or a delay from now. */
+export type MessageDeliveryDue = { readonly at: number } | { readonly delayMs: number }
+
+/** What {@link MessagesRepository.setDeliveryJobs} installs. */
+/**
+ * How far ahead a new row schedules its target's delivery job (POD-7917, design 8): far enough
+ * that the send's own attempt has handed it on and the run finds nothing, near enough to finish a
+ * send whose process died after the commit. The insert asks whether the target's row is already
+ * due by then, by the database's clock, and schedules only when it is not.
+ */
+export const DELIVERY_SAFETY_NET_DELAY_MS = 30_000
+
+export interface MessageDeliveryJobs {
+  /** A row to `target` was inserted: in its insert transaction. */
+  inserted(target: MessageDeliveryTarget): Promise<void>
+  /** Schedule each target's job, due as given, in one statement. */
+  schedule(targets: readonly MessageDeliveryTarget[], due: MessageDeliveryDue): Promise<void>
+}
 
 /** One `messages` row as the schema types it, before mapping. */
 type MessageSelect = typeof messagesTable.$inferSelect
@@ -398,6 +434,15 @@ const insertMessage = preparedFamily((db, t, shape: string) =>
           '',
           sql`${sql.placeholder('expiryDeadline')}`,
         ),
+        // The target's messages.deliver row, due by the safety net's deadline (POD-7917); a
+        // NULL key and delay (no target, or no delivery jobs installed) never ask for one.
+        deliveryNeeded: jobDeadlineNeeded(
+          db,
+          t,
+          'messages.deliver',
+          sql`${sql.placeholder('deliveryKey')}`,
+          sql`${jobDatabaseNow(db)} + CAST(${sql.placeholder('deliveryDelayMs')} AS bigint)`,
+        ),
       }),
   ).prepare(),
 )
@@ -560,10 +605,13 @@ const queuedAheadOf = prepared((db, t) =>
     .prepare(),
 )
 
-/** Most targets one {@link pendingPages} statement reads. Under SQLite's limit
+/** Most targets one {@link waitingPages} statement reads. Under SQLite's limit
  *  of 500 terms in one compound SELECT; a larger set is split into several
  *  statements, one per this many targets [POD-6174]. */
 const PENDING_PAGES_MAX_TARGETS = 256
+
+/** Waiting rows one page of {@link MessagesRepository.scheduleEveryWaitingTarget} reads. */
+const WAITING_ADDRESS_PAGE = 500
 
 /** The cursor of a target with none: it sorts before every row, so the arm
  *  pages from the start. One shape for both cases keeps the family keyed by
@@ -573,7 +621,7 @@ const FROM_START: MessagePageCursor = { createdAt: '', id: '' }
 /**
  * ONE PAGE OF EACH OF `size` TARGETS, IN ONE STATEMENT [POD-6174].
  *
- * One arm per target, each a keyset page of that recipient's pending rows
+ * One arm per target, each a keyset page of that recipient's waiting rows
  * with its own cursor and LIMIT, joined by `UNION ALL`. A window function over all the targets
  * would be one arm, but it reads every pending row of every target before
  * cutting each to the limit, and a held issue can have thousands; each arm
@@ -582,7 +630,7 @@ const FROM_START: MessagePageCursor = { createdAt: '', id: '' }
  * LIMIT only on the whole. Arm `i` reads the `toKind{i}`, `toId{i}`,
  * `afterCreatedAt{i}` and `afterId{i}` placeholders; `limit` is shared.
  */
-const pendingPages = preparedFamily((db, t, size: number) => {
+const waitingPages = preparedFamily((db, t, size: number) => {
   const arm = (i: number) =>
     db.select().from(
       db
@@ -593,7 +641,7 @@ const pendingPages = preparedFamily((db, t, size: number) => {
             t.messages,
             eq(t.messages.toKind, param(t.messages.toKind, `toKind${i}`)),
             eq(t.messages.toId, param(t.messages.toId, `toId${i}`)),
-            pending(t),
+            waiting(t),
             or(
               gt(t.messages.createdAt, param(t.messages.createdAt, `afterCreatedAt${i}`)),
               and(
@@ -613,17 +661,20 @@ const pendingPages = preparedFamily((db, t, size: number) => {
 })
 
 /**
- * WHICH OF `size` TARGETS HAVE A PENDING ROW, IN ONE STATEMENT [POD-6219].
+ * WHICH OF `size` TARGETS HAVE A WAITING ROW, IN ONE STATEMENT [POD-6219, POD-7917].
  *
  * The targets are a VALUES list (`toKind{i}`, `toId{i}` placeholders) and each
- * is kept when a pending row EXISTS for it: one covering
+ * is kept when a `stored` row EXISTS for it: one covering
  * `idx_messages_recipient_delivery` seek per target, with no subquery per
  * target. Measured on the bench template (polaris, 2026-10-17): 5 µs for 2
  * targets and 13 µs for 16, where a UNION ALL of LIMIT 1 subqueries took 35 µs
- * for 2 and a page read ({@link pendingPages}) 72 µs for 1, empty. Postgres
+ * for 2 and a page read ({@link waitingPages}) 72 µs for 1, empty. Postgres
  * names VALUES columns `column1`, `column2` as SQLite does.
+ *
+ * Only `stored`: a row on its way is never pushed again, so a target that holds
+ * only such rows needs no delivery job.
  */
-const pendingTargetsAmong = preparedFamily((db, t, size: number) => {
+const waitingTargetsAmong = preparedFamily((db, t, size: number) => {
   const rows = sql.join(
     Array.from(
       { length: size },
@@ -646,11 +697,70 @@ const pendingTargetsAmong = preparedFamily((db, t, size: number) => {
               t.messages,
               eq(t.messages.toKind, toKind),
               eq(t.messages.toId, toId),
-              pending(t),
+              waiting(t),
             ),
           ),
       ),
     )
+    .prepare()
+})
+
+/**
+ * WHETHER ANY ROW WAITS FOR A SESSION, AND FOR AN ISSUE: ONE STATEMENT (POD-7917).
+ *
+ * The gate of a local-refresh pass: with no waiting row it reads nothing more.
+ * Each EXISTS walks `idx_messages_delivery_order` over the `stored` rows only (a
+ * transient set: a row leaves it when it is handed on, expires or ends) and
+ * stops at the first one addressed to that kind.
+ */
+const waitingAddressKinds = prepared((db, t) => {
+  // The first waiting row of each address kind in delivery order: the (workspace, stored) range
+  // of idx_messages_delivery_order, in its own order, stops at the first row of the kind. Named
+  // on SQLite, where the recipient index also leads with the address kind and would walk every
+  // message ever sent to that kind; Postgres takes the same index for the order. Each column has
+  // its own name: unnamed, both are the same, and a driver that returns rows by column name
+  // answers one for both.
+  const firstTo = (kind: 'session' | 'issue') =>
+    db
+      .select({ one: sql`1` })
+      .from(throughIndex(db, t.messages, 'idx_messages_delivery_order'))
+      .where(
+        inWorkspace(t.messages, waiting(t), sql`${t.messages.toKind} = ${sql.raw(`'${kind}'`)}`),
+      )
+      // By time alone: the index's own order on both engines (Postgres sorts `id` in another
+      // collation than the index's), and which of two rows of one instant comes first does not
+      // matter to whether one waits.
+      .orderBy(asc(t.messages.createdAt))
+      .limit(1)
+  return db
+    .select({
+      session: sql<number | null>`(${firstTo('session')})`.as('session_waits'),
+      issue: sql<number | null>`(${firstTo('issue')})`.as('issue_waits'),
+    })
+    .from(sql`(select 1) as "one"`)
+    .prepare()
+})
+
+/**
+ * ONE PAGE OF WAITING ROWS IN DELIVERY ORDER, ADDRESSES ONLY (POD-7917): the
+ * walk that schedules the delivery job of every target with a waiting row.
+ * `idx_messages_delivery_order` reads the `stored` rows only, from the cursor;
+ * each row's address is read by its key. Keyed by whether a cursor is given.
+ */
+const waitingAddressPage = preparedFamily((db, t, from: 'start' | 'after') => {
+  const where: SQL[] = [waiting(t), toATarget(t), isNotNull(t.messages.toId)]
+  if (from === 'after') where.push(afterCursor(t))
+  return db
+    .select({
+      toKind: t.messages.toKind,
+      toId: t.messages.toId,
+      createdAt: t.messages.createdAt,
+      id: t.messages.id,
+    })
+    .from(t.messages)
+    .where(inWorkspace(t.messages, ...where))
+    .orderBy(...DELIVERY_ORDER(t))
+    .limit(sql.placeholder('limit'))
     .prepare()
 })
 
@@ -849,14 +959,6 @@ const pendingCountOf = preparedFamily((db, t, slice: PendingSlice) =>
           : and(...addressedTo(t, slice), pending(t)),
       ),
     )
-    .prepare(),
-)
-
-const queuedCount = prepared((db, t) =>
-  db
-    .select({ n: count() })
-    .from(t.messages)
-    .where(inWorkspace(t.messages, pending(t)))
     .prepare(),
 )
 
@@ -1324,7 +1426,7 @@ const CHAT_TAIL_MAX_SESSIONS = 256
  * inside each write, so it must not grow with a session's history. One arm
  * per session, each walking `idx_messages_recipient_time` newest first and
  * stopping at its LIMIT, joined by `UNION ALL` (the LIMIT sits in a subquery,
- * as in {@link pendingPages}). Keyed `live|<size>` (only sessions that are
+ * as in {@link waitingPages}). Keyed `live|<size>` (only sessions that are
  * live conversations: not exited, archived or deleted) or `any|<size>`.
  */
 const confirmedChatTail = preparedFamily((db, t, key: string) => {
@@ -1368,19 +1470,6 @@ const confirmedChatTail = preparedFamily((db, t, key: string) => {
   let union = arm(0).$dynamic()
   for (let i = 1; i < size; i++) union = union.unionAll(arm(i)).$dynamic()
   return union.prepare()
-})
-
-/** Keyed by whether a cursor is given. */
-const queuedPage = preparedFamily((db, t, from: 'start' | 'after') => {
-  const where: SQL[] = [pending(t)]
-  if (from === 'after') where.push(afterCursor(t))
-  return db
-    .select()
-    .from(t.messages)
-    .where(inWorkspace(t.messages, ...where))
-    .orderBy(...DELIVERY_ORDER(t))
-    .limit(sql.placeholder('limit'))
-    .prepare()
 })
 
 const upsertWakeCooldown = prepared((db, t) =>
@@ -1641,10 +1730,33 @@ export class MessagesRepository {
   /** The chat feed's capture, run inside every write's transaction [POD-4764]. */
   private feedCapture: MessageFeedCapture | undefined
   private expiryScheduled: ((message: MessageRow) => Promise<void>) | undefined
+  private deliveryJobs: MessageDeliveryJobs | undefined
 
   /** Rows without a device record still owe expiry, in their insert transaction. */
   setExpiryScheduled(schedule: (message: MessageRow) => Promise<void>): void {
     this.expiryScheduled = schedule
+  }
+
+  /**
+   * THE DELIVERY JOB'S SCHEDULING (POD-7917), installed by the store, which knows
+   * the database and the workspace. A new row with a target schedules its
+   * target's job in its insert transaction (the safety net behind the send's own
+   * attempt), and a trigger names the targets to try through
+   * {@link scheduleDelivery}.
+   */
+  setDeliveryJobs(jobs: MessageDeliveryJobs): void {
+    this.deliveryJobs = jobs
+  }
+
+  /** Schedule the delivery job of each target, in the caller's transaction when
+   *  one is open: one statement, none for no target. */
+  async scheduleDelivery(
+    targets: readonly MessageDeliveryTarget[],
+    due: MessageDeliveryDue,
+  ): Promise<void> {
+    if (targets.length === 0) return
+    if (!this.deliveryJobs) throw new Error('the message store has no delivery job scheduling')
+    await this.deliveryJobs.schedule(targets, due)
   }
 
   constructor(queries: WorkspaceQueries) {
@@ -1752,13 +1864,23 @@ export class MessagesRepository {
     const { changes } = await this.write(
       scope,
       async () => {
+        // The target's delivery job (POD-7917): its row covers this send when it is due by the
+        // safety net's deadline, and then the send schedules nothing (POD-7955's check).
+        const target =
+          this.deliveryJobs !== undefined && m.toKind !== 'operator' && m.toId
+            ? { kind: m.toKind, id: m.toId }
+            : undefined
         const inserted = await insertMessage(this.db, shapeOf(values)).all({
           ...values,
           expiryDeadline:
             this.expiryScheduled === undefined ? null : (messageExpiryDeadline(m) ?? null),
+          deliveryKey: target === undefined ? null : `${target.kind}:${target.id}`,
+          deliveryDelayMs: target === undefined ? null : DELIVERY_SAFETY_NET_DELAY_MS,
         })
         if (inserted[0]?.expiryNeeded) await this.expiryScheduled?.(m)
-        return inserted.map(({ expiryNeeded: _, ...row }) => row)
+        if (target !== undefined && inserted[0]?.deliveryNeeded)
+          await this.deliveryJobs?.inserted(target)
+        return inserted.map(({ expiryNeeded: _, deliveryNeeded: __, ...row }) => row)
       },
       'upsert',
     )
@@ -1869,12 +1991,12 @@ export class MessagesRepository {
   }
 
   /**
-   * Whether each target has a pending row, in one statement per
-   * {@link PENDING_PAGES_MAX_TARGETS} targets [POD-6219]: `result[i]` answers
-   * `targets[i]`. The delivery flush asks it before reading pages, so a
-   * target with nothing pending costs one covering-index seek.
+   * Whether each target has a waiting (`stored`) row, in one statement per
+   * {@link PENDING_PAGES_MAX_TARGETS} targets [POD-6219, POD-7917]: `result[i]`
+   * answers `targets[i]`. A delivery trigger asks it before scheduling, so a
+   * target with nothing waiting costs one covering-index seek and no write.
    */
-  async pendingTargets(
+  async waitingTargets(
     targets: readonly { kind: MessageToKind; id: string }[],
   ): Promise<boolean[]> {
     const hits = new Set<string>()
@@ -1888,19 +2010,76 @@ export class MessagesRepository {
         values[`toKind${i}`] = chunk[i]?.kind ?? ''
         values[`toId${i}`] = chunk[i]?.id ?? ''
       }
-      for (const row of await pendingTargetsAmong(this.db, size).all(values))
+      for (const row of await waitingTargetsAmong(this.db, size).all(values))
         hits.add(keyOf(row.toKind, row.toId))
     }
     return targets.map((to) => hits.has(keyOf(to.kind, to.id)))
   }
 
+  /** Whether any row waits for a session, and for an issue: one statement (POD-7917). */
+  async waitingAddressKinds(): Promise<{ session: boolean; issue: boolean }> {
+    const row = await waitingAddressKinds(this.db).get()
+    return { session: Boolean(row?.session), issue: Boolean(row?.issue) }
+  }
+
   /**
-   * One bounded keyset page of pending rows for EACH target, in one statement
+   * One keyset page of waiting rows addressed to a session or an issue, in
+   * delivery order, as addresses and cursors (POD-7917): the walk over every
+   * target that has a waiting row. One statement.
+   */
+  async waitingAddressPage(opts: {
+    after?: MessagePageCursor
+    limit: number
+  }): Promise<{ toKind: 'session' | 'issue'; toId: string; createdAt: string; id: string }[]> {
+    const rows = await waitingAddressPage(this.db, opts.after ? 'after' : 'start').all({
+      ...(opts.after ? afterCursorValues(opts.after) : {}),
+      limit: boundedLimit(opts.limit, 500, 2000),
+    })
+    return rows.map((row) => ({
+      toKind: row.toKind as 'session' | 'issue',
+      toId: row.toId ?? '',
+      createdAt: row.createdAt,
+      id: row.id,
+    }))
+  }
+
+  /**
+   * SCHEDULE THE DELIVERY JOB OF EVERY TARGET WITH A WAITING ROW, DUE NOW (POD-7917,
+   * design POD-7834 D9): the waiting rows in delivery order, a page at a time, and
+   * each page's targets not seen on an earlier page in one schedule. At most two
+   * statements a page. Answers `false` when `stop` ended the walk before its last
+   * page (the caller runs it again), `true` when every page was scheduled.
+   */
+  async scheduleEveryWaitingTarget(
+    opts: { pageSize?: number; stop?: () => boolean } = {},
+  ): Promise<boolean> {
+    const limit = opts.pageSize ?? WAITING_ADDRESS_PAGE
+    const seen = new Set<string>()
+    let after: MessagePageCursor | undefined
+    for (;;) {
+      const page = await this.waitingAddressPage({ ...(after ? { after } : {}), limit })
+      const fresh: MessageDeliveryTarget[] = []
+      for (const row of page) {
+        const key = `${row.toKind}:${row.toId}`
+        if (seen.has(key)) continue
+        seen.add(key)
+        fresh.push({ kind: row.toKind, id: row.toId })
+      }
+      await this.scheduleDelivery(fresh, { delayMs: 0 })
+      const last = page.at(-1)
+      if (page.length < limit || !last) return true
+      if (opts.stop?.()) return false
+      after = { createdAt: last.createdAt, id: last.id }
+    }
+  }
+
+  /**
+   * One bounded keyset page of waiting (`stored`) rows for EACH target, in one statement
    * per {@link PENDING_PAGES_MAX_TARGETS} targets [POD-6174]. `pages[i]` is
    * `targets[i]`'s pending rows after its cursor (from the start without
    * one), oldest first, at most `limit`. The targets must be distinct.
    */
-  async pendingForPages(
+  async waitingForPages(
     targets: readonly { to: { kind: MessageToKind; id: string }; after?: MessagePageCursor }[],
     limit?: number,
   ): Promise<MessageRow[][]> {
@@ -1919,7 +2098,7 @@ export class MessagesRepository {
         values[`afterCreatedAt${i}`] = after.createdAt
         values[`afterId${i}`] = after.id
       }
-      for (const row of await pendingPages(this.db, size).all(values)) {
+      for (const row of await waitingPages(this.db, size).all(values)) {
         const message = mapMessage(row)
         const key = keyOf(message.toKind, message.toId)
         const page = byTarget.get(key)
@@ -1952,11 +2131,6 @@ export class MessagesRepository {
   /** Count and group one queued slice in one statement for the inbox nag. */
   async pendingSummary(to: MessagePrincipalRef): Promise<PendingMessageSummary> {
     return await this.pendingSummaryOf(addressShape(to), addressValues(to))
-  }
-
-  async countQueued(): Promise<number> {
-    const row = await queuedCount(this.db).get()
-    return Number(row?.n ?? 0)
   }
 
   async countPending(to: MessagePrincipalRef): Promise<number> {
@@ -2597,23 +2771,6 @@ export class MessagesRepository {
       }
     }
     return out
-  }
-
-  /** Every pending row, oldest first — the slow sweep's retry set. */
-  async listQueued(limit = 500): Promise<MessageRow[]> {
-    return await this.listQueuedPage({ limit })
-  }
-
-  /** One bounded keyset page of the global pending delivery set. */
-  async listQueuedPage(
-    opts: { after?: MessagePageCursor; limit?: number } = {},
-  ): Promise<MessageRow[]> {
-    return (
-      await queuedPage(this.db, opts.after ? 'after' : 'start').all({
-        ...(opts.after ? afterCursorValues(opts.after) : {}),
-        limit: boundedLimit(opts.limit, 500, 2000),
-      })
-    ).map(mapMessage)
   }
 
   /** Persist a keyed wake attempt before its external side effect. */

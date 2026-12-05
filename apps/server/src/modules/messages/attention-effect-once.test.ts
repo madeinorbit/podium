@@ -85,7 +85,6 @@ async function open(path?: string, fault = new TransactionFault(), now: () => st
       try {
         expect(notifiedInSpans, 'notifications follow the outermost commit').not.toContain(true)
       } finally {
-        svc.dispose()
         await store.close()
       }
     },

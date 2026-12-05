@@ -55,7 +55,6 @@ function message(id: string): MessageRow {
 async function seed(registry: SessionRegistry, { machineId }: { machineId: MachineId }) {
   // The test fires each delivery itself. Background eligibility passes must not
   // take the seeded rows before the two-process helper releases its triggers.
-  registry.modules.messages.dispose()
   const store = registry.sessionStore
   const owner = await store.users.earliestAdmin()
   if (!owner) throw new Error('wake fixture needs an administrator')
@@ -111,7 +110,6 @@ async function seed(registry: SessionRegistry, { machineId }: { machineId: Machi
 
 /** Count from saved input rows: each distinct message can enqueue its own row. */
 const count = async (registry: SessionRegistry) => {
-  registry.modules.messages.dispose()
   return (await registry.sessionStore.sync.listQueuedMessages(WAKE_TARGET)).length
 }
 

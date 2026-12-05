@@ -91,14 +91,15 @@ import type { NotificationFactsRepository } from '../../store/notification-facts
 import { NotificationArbiter } from '../../store/notification-facts'
 import { outsideWriteProvenance } from '../../write-provenance'
 import type { IssueService } from '../issues/service'
+import type { JobOutcome } from '../jobs/kinds'
 import type { SessionFacts } from '../sessions/facts'
 import type { InboxPrincipalReference, QueuedRetract } from '../sessions/inbox'
-import { DeliveryBrakes, SPAWN_BUDGET_PER_DAY } from './brakes'
+import { DeliveryBrakes, SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
 import type { MessageContextRegistry } from './context-providers'
+import { DELIVERY_RECHECK_MS, requestMessageDelivery } from './delivery-job-schedule'
 import { MessageMailbox } from './mailbox'
 import { MailRefusal } from './refusal'
 import { deliveredByAJob, INLINE_BODY_MAX, MessageRenderer, principalOfRow } from './render'
-import { type DeliveryRunner, DeliveryScheduler, type MessageDeliveryStats } from './scheduler'
 import type { MessageSender, MessageSendInput, MessageSendResult, SendDisposition } from './types'
 import { SUPERAGENT_AGENT_IDENTITY } from './types'
 import { commitMessages, type MessageWriter } from './writer'
@@ -118,6 +119,15 @@ import { cursorOf, DELIVERY_TARGET_PAGE_LIMIT, type DeliveryTarget } from './tar
 
 /** Chain depth past which lifecycle clamps to wait (brake 3). */
 export const HOP_LIMIT = 5
+/** The outcome reason of a spawn refused by today's spawn budget (brake 2): its row waits for
+ *  the next UTC day, when the budget is new (POD-7917). */
+const SPAWN_BUDGET_EXHAUSTED = 'spawn budget exhausted'
+
+/** The start of the UTC day after `ms` (epoch milliseconds). */
+function nextUtcDay(ms: number): number {
+  const day = new Date(ms)
+  return Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate() + 1)
+}
 export const ATTENTION_CLAIM_TTL_MS = 7 * 24 * 60 * 60 * 1000
 /** A crashed spawn attempt holds its message for at most ten minutes. */
 export const SPAWN_CLAIM_TTL_MS = 10 * 60_000
@@ -190,7 +200,7 @@ interface DeliveryOutcome {
  * so the next row reads the members again, as it did before. Handing a row to
  * a live session's queue, holding it or failing it leaves them as they were.
  * A session change made elsewhere while the pass runs queues its issue again
- * (`onSessionEligibilityChanged`), so the next pass decides with it, as it
+ * (`onSessionsEligibilityChanged`), so the next pass decides with it, as it
  * would for a row attempted just before the change. A pass is one snapshot of
  * rows, so nothing is kept past it.
  */
@@ -708,34 +718,16 @@ export class MessageDeliveryService {
    *  a narrowing of this service's own. */
   private readonly render: MessageRenderer
   /** Containment brakes 1 (wake cooldown) and 2 (spawn budget) — POD-1397.
-   *  Owns their state and their timers outright; this service supplies only the
-   *  keys it is the one able to resolve, and disposes it. */
+   *  This service supplies only the keys it is the one able to resolve. WHEN a
+   *  waiting row is tried is the background job `messages.deliver` (POD-7917). */
   private readonly brakes: DeliveryBrakes
-  /** WHEN a delivery is attempted — the coalesced trigger queue, the boot
-   *  reconcile walk and the slow retry backstop, with the eleven fields that
-   *  answer for them and all three of their timers (POD-1397). */
-  private readonly scheduler: DeliveryScheduler
-  /** Folders of unbound sessions whose change is queued and whose issue the
-   *  next flush names, all in one read (POD-6219). Emptied by every flush. */
-  private readonly foldersToResolve = new Set<string>()
   /** The PULL path: replies, acks, inbox reads, dismissals and the bounded
    *  waits a sender uses to learn what became of its send (POD-1397). */
   private readonly mailbox: MessageMailbox
 
   constructor(private readonly deps: MessageDeliveryDeps) {
     this.notificationArbiter = new NotificationArbiter(deps.notificationFacts, deps.now)
-    this.brakes = new DeliveryBrakes({
-      messages: deps.messages,
-      now: deps.now,
-      onCooldownElapsed: async (targets) => {
-        for (const target of targets) this.queueDeliveryTarget(target)
-      },
-    })
-    this.scheduler = new DeliveryScheduler({
-      messages: deps.messages,
-      now: deps.now,
-      runner: this.deliveryRunner(),
-    })
+    this.brakes = new DeliveryBrakes({ messages: deps.messages, now: deps.now })
     this.mailbox = new MessageMailbox({
       messages: deps.messages,
       issues: deps.issues,
@@ -776,42 +768,64 @@ export class MessageDeliveryService {
   }
 
   /**
-   * DELIVERY ELIGIBILITY AFTER A SESSION OR ISSUE CHANGE.
+   * DELIVERY ELIGIBILITY AFTER SAVED SESSION CHANGES (POD-7843, POD-7917).
    *
-   * A change can make pending mail deliverable (or move it to another member),
-   * so it queues the session principal and the issue it resolves to now.
-   * A queue reads nothing (POD-6219): the flush names the issue of
-   * every unbound session queued since the last one in one folder read and
-   * asks which of the targets have mail in one more, so a burst of session
-   * changes with no mail costs two statements, not up to three per change.
+   * A change can make waiting mail deliverable (or move it to another member).
+   * The local refresh calls this ONCE per pass with the pass's sessions (in
+   * every serving process, whichever process saved them): each session is a
+   * target, and so is the issue it resolves to now. The targets that have a
+   * waiting row get their delivery job, due now ({@link requestMessageDelivery}).
    *
-   * Moves also schedule the declared mail re-check reaction, which sweeps all
-   * waiting mail, including the targets left behind. No routing copy or
-   * previous values are needed (POD-7848).
+   * It costs one read when nothing waits in the workspace, whatever the number
+   * of sessions ({@link MessagesRepository.waitingAddressKinds}); the folder of an
+   * unbound session is read only when mail waits for an issue. Moves also save
+   * the reaction `messages.recheck-after-move`, which schedules every target
+   * with waiting mail, including the targets left behind (POD-7848).
    */
-  async onSessionEligibilityChanged(sessionId: SessionId, changed?: SessionMeta): Promise<void> {
-    const session = changed ?? (await this.deps.sessions.sessionById(sessionId))
-    this.queueDeliveryTarget({ kind: 'session', id: sessionId })
-    if (session?.issueId) this.queueDeliveryTarget({ kind: 'issue', id: session.issueId })
-    else if (session) this.foldersToResolve.add(session.cwd)
-  }
-
-  async onIssueEligibilityChanged(issueId: IssueId): Promise<void> {
-    await this.onIssuesEligibilityChanged([issueId])
+  async onSessionsEligibilityChanged(
+    changed: readonly { sessionId: SessionId; session?: SessionMeta }[],
+  ): Promise<void> {
+    if (changed.length === 0) return
+    const kinds = await this.deps.messages.waitingAddressKinds()
+    if (!kinds.session && !kinds.issue) return
+    const targets: DeliveryTarget[] = []
+    const unbound: SessionMeta[] = []
+    for (const { sessionId, session: given } of changed) {
+      if (kinds.session) targets.push({ kind: 'session', id: sessionId })
+      if (!kinds.issue) continue
+      const session = given ?? (await this.deps.sessions.sessionById(sessionId))
+      if (session?.issueId) targets.push({ kind: 'issue', id: session.issueId })
+      else if (session) unbound.push(session)
+    }
+    if (unbound.length > 0) {
+      // The issues their folders belong to, in one indexed read; none when it fails.
+      let owners = new Map<string, IssueId | null>()
+      try {
+        owners = await this.deps.issues.reports.issuesForCwds([
+          ...new Set(unbound.map((session) => session.cwd)),
+        ])
+      } catch {}
+      for (const owner of owners.values()) if (owner) targets.push({ kind: 'issue', id: owner })
+    }
+    await requestMessageDelivery(this.deps.messages, targets)
   }
 
   /**
-   * Issue changes revisit its current members, each with the issue it resolves
-   * to now. A new nested worktree also revisits the issue owning its parent
-   * folder. The move reaction sweeps waiting mail for former members.
+   * Issue changes revisit the issue and its current members, each with the
+   * issue it resolves to now. A new nested worktree also revisits the issue
+   * owning its parent folder. One call per local-refresh pass, one read when
+   * nothing waits; the move reaction schedules the former members' mail.
    */
   async onIssuesEligibilityChanged(issueIds: readonly string[]): Promise<void> {
     const changed = new Set(issueIds)
     if (changed.size === 0) return
+    const kinds = await this.deps.messages.waitingAddressKinds()
+    if (!kinds.session && !kinds.issue) return
+    const targets: DeliveryTarget[] = []
     const candidates = new Map<SessionId, SessionFacts>()
     const parents = new Map<string, string>()
     for (const issueId of changed) {
-      this.queueDeliveryTarget({ kind: 'issue', id: issueId })
+      targets.push({ kind: 'issue', id: issueId })
       const issue = await this.deps.issues.reports.getMeta(issueId)
       const worktreePath = issue?.worktreePath ?? null
       for (const session of await this.deps.sessions.readSessionFactsByIssue(
@@ -823,78 +837,148 @@ export class MessageDeliveryService {
       const parent = worktreePath ? parentFolder(worktreePath) : null
       if (parent) parents.set(issueId, parent)
     }
-    const owners = await this.issuesForSessions([...candidates.values()])
-    // The issues that owned the new worktrees' folders before: one read.
-    const formerOwners = new Set<IssueId>()
-    if (parents.size > 0) {
-      let byFolder = new Map<string, IssueId | null>()
-      try {
-        byFolder = await this.deps.issues.reports.issuesForCwds([...new Set(parents.values())])
-      } catch {}
-      for (const parent of parents.values()) {
-        const owner = byFolder.get(parent)
-        if (owner) formerOwners.add(asIssueId(owner))
+    for (const session of candidates.values())
+      targets.push({ kind: 'session', id: session.sessionId })
+    if (kinds.issue) {
+      const owners = await this.issuesForSessions([...candidates.values()])
+      for (const issueId of owners.values())
+        if (issueId && !changed.has(issueId)) targets.push({ kind: 'issue', id: issueId })
+      // The issues that owned the new worktrees' folders before: one read.
+      if (parents.size > 0) {
+        let byFolder = new Map<string, IssueId | null>()
+        try {
+          byFolder = await this.deps.issues.reports.issuesForCwds([...new Set(parents.values())])
+        } catch {}
+        for (const parent of parents.values()) {
+          const owner = byFolder.get(parent)
+          if (owner && !changed.has(owner)) targets.push({ kind: 'issue', id: owner })
+        }
       }
     }
-    for (const session of candidates.values()) {
-      this.queueDeliveryTarget({ kind: 'session', id: session.sessionId })
-      const issueId = owners.get(session.sessionId)
-      if (issueId && !changed.has(issueId)) this.queueDeliveryTarget({ kind: 'issue', id: issueId })
-    }
-    for (const issueId of formerOwners) {
-      if (!changed.has(issueId)) this.queueDeliveryTarget({ kind: 'issue', id: issueId })
-    }
+    await requestMessageDelivery(
+      this.deps.messages,
+      targets.filter((target) => kinds[target.kind]),
+    )
   }
 
   /**
-   * The delivery reasoning the scheduler calls back through. Built once, in the
-   * constructor: the scheduler decides WHEN, these methods decide WHAT, and
-   * neither reaches into the other's state.
+   * ONE RUN OF THE DELIVERY JOB OF `target` (POD-7917; `delivery-job.ts`).
+   *
+   * Reads the target's waiting rows a page at a time, in delivery order, and
+   * runs the delivery pass over each page, unchanged. Then reads back which of
+   * the page's rows still wait and answers when the job is due again:
+   *  - none waits: `done`;
+   *  - a row waits behind a wake cooldown: at the end of its window;
+   *  - a row waits because today's spawn budget is used up: at the start of the
+   *    next UTC day;
+   *  - any other row: after {@link DELIVERY_RECHECK_MS};
+   * the earliest of these. `signal` stops the walk between pages (`more`: the
+   * next run starts at the first page again).
+   *
+   * Every effect of a hand-on is safe to repeat (the queued row's id is the
+   * message's, the status moves, the wake, the spawn and the alarm are claims),
+   * so a run that dies in the middle is simply run again by the job system.
    */
-  private deliveryRunner(): DeliveryRunner {
-    return {
-      targetOf: (message) => this.deliveryTargetOf(message),
-      nowMs: () => this.nowMs(),
-      deferredTargets: async () => await this.issuesOfQueuedFolders(),
-      // One operation of its own (a drained queue serves many senders): the
-      // target issues are read once, together, and each attempt's own read of
-      // its issue is answered from the operation's memo (POD-6158).
-      attemptPass: async (messages, failed) =>
-        await withOwnOperation(async () => {
-          await this.deps.issues.reports.preloadIssues(
-            messages.flatMap((message) =>
-              message.toKind === 'issue' && message.toId ? [message.toId] : [],
-            ),
-          )
-          // The keys and cooldown snapshot live only for this pass [POD-6174].
-          const { keys: wakeKeys, cooldowns } = await this.wakeKeysOf(messages)
-          const members = new PassIssueMembers()
-          // A row the cooldown held back had its retry armed by the check itself;
-          // only the attempted ones are read back afterwards.
-          const attempted: MessageRow[] = []
-          for (const message of messages) {
-            try {
-              if (
-                !(await this.prepareQueuedAttemptSafely(
-                  message,
-                  wakeKeys.get(message.id),
-                  cooldowns,
-                ))
-              )
-                continue
-              attempted.push(message)
-              await this.attemptDelivery(this.deps.writers.delivery, message, {
-                viaSweep: true,
-                members,
-                cooldowns,
-              })
-            } catch (error) {
-              failed(message, error)
-            }
-          }
-          await this.scheduleQueuedWakeRetries(attempted, cooldowns)
-        }),
+  async deliverTarget(
+    target: DeliveryTarget,
+    opts: { pageSize?: number; signal?: AbortSignal } = {},
+  ): Promise<JobOutcome> {
+    const limit = opts.pageSize ?? DELIVERY_TARGET_PAGE_LIMIT
+    let again: number | undefined
+    let after: MessagePageCursor | undefined
+    for (;;) {
+      const [page = []] = await this.deps.messages.waitingForPages(
+        [{ to: target, ...(after ? { after } : {}) }],
+        limit,
+      )
+      if (page.length > 0) {
+        const at = await this.attemptPass(page)
+        if (at !== undefined) again = again === undefined ? at : Math.min(again, at)
+      }
+      const last = page.at(-1)
+      if (page.length < limit || !last) break
+      if (opts.signal?.aborted) return 'more'
+      after = cursorOf(last)
     }
+    if (again === undefined) return 'done'
+    // A delay, not a time: the times above are this service's clock, and a job's `at` is
+    // compared with the database's.
+    return { again: { delayMs: Math.max(0, again - this.nowMs()) } }
+  }
+
+  /**
+   * One delivery pass over a finite snapshot of rows, attempted in order, and
+   * when the rows that still wait may be tried again (epoch ms), or `undefined`
+   * when none waits. Takes NO session listing [POD-1653]: delivery resolves each
+   * recipient through the narrow by-id / by-issue reads. One operation of its
+   * own (a drained queue serves many senders): the target issues are read once,
+   * together, and each attempt's own read of its issue is answered from the
+   * operation's memo (POD-6158). A row whose attempt throws is logged and the
+   * pass goes on; it still waits.
+   */
+  private async attemptPass(messages: readonly MessageRow[]): Promise<number | undefined> {
+    return await withOwnOperation(async () => {
+      await this.deps.issues.reports.preloadIssues(
+        messages.flatMap((message) =>
+          message.toKind === 'issue' && message.toId ? [message.toId] : [],
+        ),
+      )
+      // The keys and cooldown snapshot live only for this pass [POD-6174].
+      const { keys: wakeKeys, cooldowns } = await this.wakeKeysOf(messages)
+      const members = new PassIssueMembers()
+      const budgetHeld = new Set<string>()
+      for (const message of messages) {
+        try {
+          if (
+            !(await this.prepareQueuedAttemptSafely(message, wakeKeys.get(message.id), cooldowns))
+          )
+            continue
+          const outcome = await this.attemptDelivery(this.deps.writers.delivery, message, {
+            viaSweep: true,
+            members,
+            cooldowns,
+          })
+          if (outcome.reason === SPAWN_BUDGET_EXHAUSTED) budgetHeld.add(message.id)
+        } catch (error) {
+          log.warn('a message delivery attempt failed; the row waits for its next run', {
+            err: error,
+            messageId: message.id,
+          })
+        }
+      }
+      return await this.againAt(messages, cooldowns, budgetHeld)
+    })
+  }
+
+  /**
+   * WHEN THE ROWS OF A PASS THAT STILL WAIT ARE TRIED AGAIN (design D9): one read
+   * of the rows (which still wait), and for a held wake its cooldown's time
+   * (read in the same batch as the pass's, POD-6174). `undefined`: none waits.
+   */
+  private async againAt(
+    messages: readonly MessageRow[],
+    primed: Map<string, number>,
+    budgetHeld: ReadonlySet<string>,
+  ): Promise<number | undefined> {
+    const stored = (await this.deps.messages.getMessages(messages.map((m) => m.id))).filter(
+      (message) => message.deliveryStatus === 'stored' && message.toKind !== 'operator',
+    )
+    if (stored.length === 0) return undefined
+    const now = this.nowMs()
+    // Each row by its own reason: the end of its wake's cooldown, the next UTC day
+    // for a spawn the day's budget refused, else the blind re-check. The earliest wins.
+    let at = Number.POSITIVE_INFINITY
+    // Won claims update this operation's memo. Lost claims forget their key,
+    // so only their winning timestamp needs another read, still batched.
+    const { keys, cooldowns } = await this.wakeKeysOf(stored, primed)
+    for (const current of stored) {
+      const key = keys.get(current.id)
+      if (key !== undefined && (await this.brakes.isWakeHot(key, cooldowns)))
+        at = Math.min(at, (cooldowns.get(key) ?? now) + WAKE_COOLDOWN_MS)
+      else if (budgetHeld.has(current.id)) at = Math.min(at, nextUtcDay(now))
+      else at = Math.min(at, now + DELIVERY_RECHECK_MS)
+    }
+    return at
   }
 
   /** The keys and one batched snapshot for this pass's checks and retry times. */
@@ -914,54 +998,6 @@ export class MessageDeliveryService {
     return { keys, cooldowns }
   }
 
-  /** Begin a bounded startup walk. The session→issue before-state is this
-   *  service's to restore; the walk itself is the scheduler's. */
-  async reconcileQueued(): Promise<void> {
-    // The walk queues the target of every pending row, page by page; there is
-    // no routing before-state to restore (POD-6160), so nothing else to do.
-    if (await this.scheduler.queueIsEmpty()) return
-    await this.scheduler.reconcile()
-  }
-
-  /** Deterministic test/shutdown seam for one bounded coalesced turn. */
-  async flushDeliveryTriggers(): Promise<void> {
-    await this.scheduler.flushDeliveryTriggers()
-  }
-
-  /** Slow delivery backstop. */
-  async sweep(): Promise<void> {
-    await this.scheduler.sweep()
-  }
-
-  deliveryStats(): MessageDeliveryStats {
-    return this.scheduler.deliveryStats()
-  }
-
-  dispose(): void {
-    this.scheduler.dispose()
-    this.brakes.dispose()
-    this.foldersToResolve.clear()
-  }
-
-  private queueDeliveryTarget(target: DeliveryTarget): void {
-    this.scheduler.queueDeliveryTarget(target)
-  }
-
-  /** The issues the folders of the queued unbound sessions belong to, in one
-   *  indexed read; none when the read fails, as {@link issueForSession}. */
-  private async issuesOfQueuedFolders(): Promise<DeliveryTarget[]> {
-    if (this.foldersToResolve.size === 0) return []
-    const folders = [...this.foldersToResolve]
-    this.foldersToResolve.clear()
-    let owners = new Map<string, IssueId | null>()
-    try {
-      owners = await this.deps.issues.reports.issuesForCwds(folders)
-    } catch {}
-    const issueIds = new Set<IssueId>()
-    for (const owner of owners.values()) if (owner) issueIds.add(asIssueId(owner))
-    return [...issueIds].map((id) => ({ kind: 'issue' as const, id }))
-  }
-
   private async prepareQueuedAttemptSafely(
     message: MessageRow,
     wakeKey?: string,
@@ -970,7 +1006,10 @@ export class MessageDeliveryService {
     try {
       return await this.prepareQueuedAttempt(message, wakeKey, cooldowns)
     } catch (error) {
-      this.scheduler.recordTriggerFailure(`prepare message ${message.id}`, error)
+      log.warn('a waiting message could not be prepared for delivery', {
+        err: error,
+        messageId: message.id,
+      })
       return false
     }
   }
@@ -1274,7 +1313,6 @@ export class MessageDeliveryService {
     const outcome = await this.attemptDelivery(writer, message, { cooldowns })
     const position =
       outcome.position ?? (outcome.queued ? await this.queuePositionForMessage(message) : undefined)
-    await this.scheduleQueuedWakeRetry(message, cooldowns)
     return {
       message: (await this.deps.messages.getMessage(id)) ?? message,
       ...outcome,
@@ -1359,7 +1397,7 @@ export class MessageDeliveryService {
    * The answer is the stored message and where it stands now. A row still
    * `stored` and never handed on is a send whose first attempt stopped between
    * the store and the delivery (a crash, a lost connection): the repeat finishes
-   * it, exactly as the delivery sweep would. Every later status is reported as
+   * it, exactly as the target's delivery job would. Every later status is reported as
    * it is; nothing is handed on a second time.
    */
   private async answerRepeat(
@@ -1376,7 +1414,6 @@ export class MessageDeliveryService {
       const position =
         outcome.position ??
         (outcome.queued ? await this.queuePositionForMessage(stored) : undefined)
-      await this.scheduleQueuedWakeRetry(stored, cooldowns)
       return {
         message: (await this.deps.messages.getMessage(stored.id)) ?? stored,
         ...outcome,
@@ -1458,7 +1495,6 @@ export class MessageDeliveryService {
       const position =
         outcome.position ??
         (outcome.queued ? await this.queuePositionForMessage(message) : undefined)
-      await this.scheduleQueuedWakeRetry(message, cooldowns)
       return { ...outcome, ...(position !== undefined ? { position } : {}) }
     } catch (error) {
       log.warn('message delivery after commit failed; the stored row waits for the next pass', {
@@ -2076,7 +2112,7 @@ export class MessageDeliveryService {
    * parent — the one who needs the child to have its task — in the same write.
    * It is stored ALREADY handed to the child, in one transaction: the child's
    * queue is the one delivery it has, and a held row would be pushed a second
-   * time by the delivery sweep. A repeat (a retried start) stores nothing new.
+   * time by the target's delivery job. A repeat (a retried start) stores nothing new.
    */
   async recordSpawnPrompt(
     writer: MessageWriter,
@@ -2561,7 +2597,7 @@ export class MessageDeliveryService {
         message,
         `spawn budget exhausted for issue ${key} (${SPAWN_BUDGET_PER_DAY}/day); message stays queued`,
       )
-      return { ok: true, queued: true, reason: 'spawn budget exhausted', disposition: 'held' }
+      return { ok: true, queued: true, reason: SPAWN_BUDGET_EXHAUSTED, disposition: 'held' }
     }
     // A spawn attempt IS a wake. A losing wake claim releases the message's
     // spawn claim, while the already committed budget unit stays spent.
@@ -2623,44 +2659,10 @@ export class MessageDeliveryService {
     if (checksWakeCooldown(message)) {
       const key = wakeKey ?? (await this.wakeKeyOfRow(message))
       const primed = cooldowns ?? (await this.brakes.primeWakeCooldowns([key]))
-      if (await this.brakes.isWakeHot(key, primed)) {
-        this.scheduleWakeRetry(key, message, primed.get(key) ?? 0)
-        return false
-      }
+      // Held by the cooldown: the job is due again at the end of its window.
+      if (await this.brakes.isWakeHot(key, primed)) return false
     }
     return true
-  }
-
-  /** If an attempted wake is still stored (not handed on), arm its next allowed
-   *  attempt. Successful queue/spawn paths dispatch it and need no timer. */
-  private async scheduleQueuedWakeRetry(
-    message: MessageRow,
-    cooldowns?: Map<string, number>,
-  ): Promise<void> {
-    await this.scheduleQueuedWakeRetries([message], cooldowns)
-  }
-
-  /** {@link scheduleQueuedWakeRetry} for a whole delivery pass: the rows that
-   *  are still stored are read back in one read, not one per row [POD-6174]. */
-  private async scheduleQueuedWakeRetries(
-    messages: readonly MessageRow[],
-    primed?: Map<string, number>,
-  ): Promise<void> {
-    const ids = messages.filter(checksWakeCooldown).map((message) => message.id)
-    if (ids.length === 0) return
-    const stored = (await this.deps.messages.getMessages(ids)).filter(
-      (message) => message.deliveryStatus === 'stored',
-    )
-    // Won claims update this operation's memo. Lost claims forget their key,
-    // so only their winning timestamp needs another read, still batched.
-    const { keys, cooldowns } = await this.wakeKeysOf(stored, primed)
-    for (const current of stored) {
-      const key = keys.get(current.id)
-      if (key === undefined) continue
-      if (await this.brakes.isWakeHot(key, cooldowns)) {
-        this.scheduleWakeRetry(key, current, cooldowns.get(key) ?? 0)
-      }
-    }
   }
 
   // ---- acks & reads (#237 phase 3) ----
@@ -3030,14 +3032,6 @@ export class MessageDeliveryService {
         : undefined
     const issueKey = m.toKind === 'issue' ? m.toId : await this.issueForSession(target)
     return `${this.senderKeyOfRow(m)}|${issueKey ?? m.toId ?? ''}`
-  }
-
-  /** Arm the brake's retry for this row's durable target. Resolving the row to
-   *  a target is this service's job; arming the timer is the brake's. */
-  private scheduleWakeRetry(key: string, message: MessageRow, attemptedAt: number): void {
-    const target = this.deliveryTargetOf(message)
-    if (!target) return
-    this.brakes.scheduleWakeRetry(key, target, attemptedAt)
   }
 
   private async claimWake(
@@ -3608,9 +3602,8 @@ export class MessageDeliveryService {
     try {
       await this.attemptDelivery(writer, notice)
     } catch (error) {
+      // Its insert scheduled its target's delivery job (POD-7917): that job tries it again.
       log.warn('failure notice left for the delivery path', { err: error, messageId: notice.id })
-      const target = this.deliveryTargetOf(notice)
-      if (target) this.queueDeliveryTarget(target)
     }
   }
 

@@ -1,6 +1,7 @@
 import { coreTestRecurringTimer } from './core-test-recurring-timers'
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import './core-test-telegram-api'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 import { addSink, createConsoleSink } from '@podium/logger'
@@ -18,6 +19,7 @@ import { z } from 'zod'
 import { backgroundWorkerCommand } from '../background-worker'
 import { composedLedgerOf } from '../ledger-composition'
 import { jobKinds } from '../modules/jobs/kinds'
+import { JobRunner } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
 import { localRefreshOf } from '../modules/local-refresh'
 import {
@@ -27,6 +29,7 @@ import {
   getMachineCommand,
 } from '../modules/machine-commands'
 import { machineSettingsRegistry } from '../modules/machine-settings'
+import { MESSAGE_DELIVERY_JOB } from '../modules/messages/delivery-job-schedule'
 import { MessageDeliveryService } from '../modules/messages/service'
 import { currentReaction } from '../modules/reactions/depth'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -43,12 +46,13 @@ import type {
   CoreTestCommand,
   CoreTestReply,
 } from './core-test-cluster'
+import { coreDeliveryRuns, coreTestDelivery } from './core-test-delivery'
 import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
-import { coreTestShipping } from './core-test-shipping'
 import { coreTestQueuedInput } from './core-test-queued-input'
+import { coreTestShipping } from './core-test-shipping'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -68,6 +72,7 @@ import {
   MAIL_MOVE_SESSION,
   seedMailMove,
 } from './mail-move'
+import { runRegistryDeliveryJobs } from './message-delivery-jobs'
 import { QUEUED_WAKE_ROW, queuedWakeState, queueWake } from './queued-wake'
 import { quotaSample } from './quota-history'
 import { coreSessionFollowUp } from './session-follow-ups'
@@ -84,16 +89,62 @@ if (process.env.PODIUM_CORE_TEST_MACHINE_SETTINGS === '1')
 // The tests' background job kinds (POD-7291), as a feature defines its own before the boot.
 defineCoreTestJobKinds()
 
-// Test-only observation of the real per-message attempt, including startup and reaction runs.
-// The original method still resolves current members and applies the production mail policy.
+// Test-only observation of the real per-message attempt, including delivery job and reaction
+// runs. The original method still resolves current members and applies the production mail
+// policy. A run of the delivery job (POD-7917) is marked by its own async scope.
 const mailMoveAttempts: CoreMailMoveAttempt[] = []
+const deliveryJobRun = new AsyncLocalStorage<string>()
 const deliveryPrototype = MessageDeliveryService.prototype as unknown as {
   attemptDelivery(writer: unknown, message: MessageRow, options?: unknown): Promise<unknown>
+  deliverTarget(target: unknown, options?: unknown): Promise<unknown>
+}
+const deliverTarget = deliveryPrototype.deliverTarget
+// The runs and attempts going on now, and the stop's stage and closing runners, named in the
+// log when a stop outlasts 3 s.
+const deliveryInFlight = new Map<object, string>()
+let stopStage = 'not stopping'
+const runnerClose = JobRunner.prototype.close
+JobRunner.prototype.close = function (this: JobRunner, boundMs?: number) {
+  const mark = {}
+  const active = [
+    ...((this as unknown as { active: Set<{ hold: { kind: string; key: string } }> }).active ?? []),
+  ]
+  deliveryInFlight.set(
+    mark,
+    `closing runner ${this.holder} with ${active.map((run) => `${run.hold.kind}/${run.hold.key}`).join(', ') || 'no runs'}`,
+  )
+  return runnerClose.call(this, boundMs).finally(() => deliveryInFlight.delete(mark))
+}
+deliveryPrototype.deliverTarget = async function (target, options) {
+  const start = Date.now()
+  const mark = {}
+  deliveryInFlight.set(
+    mark,
+    `run ${(target as { kind: string }).kind}:${(target as { id: string }).id} since ${start}`,
+  )
+  try {
+    return await deliveryJobRun.run(MESSAGE_DELIVERY_JOB.kind, () =>
+      deliverTarget.call(this, target, options),
+    )
+  } finally {
+    const { kind, id } = target as { kind: string; id: string }
+    coreDeliveryRuns.push({ key: `${kind}:${id}`, pid: process.pid, start, end: Date.now() })
+    deliveryInFlight.delete(mark)
+  }
 }
 const attemptDelivery = deliveryPrototype.attemptDelivery
 deliveryPrototype.attemptDelivery = async function (writer, message, options) {
-  const reaction = currentReaction()?.reaction ?? null
-  const result = await attemptDelivery.call(this, writer, message, options)
+  // The job's own scope first: a run started from a wake-up inside a reaction carries that
+  // reaction's scope too.
+  const reaction = deliveryJobRun.getStore() ?? currentReaction()?.reaction ?? null
+  const mark = {}
+  deliveryInFlight.set(
+    mark,
+    `attempt ${message.id} to ${message.toKind}:${message.toId} (${message.deliveryStatus}) since ${Date.now()}`,
+  )
+  const result = await attemptDelivery
+    .call(this, writer, message, options)
+    .finally(() => deliveryInFlight.delete(mark))
   if (message.id === MAIL_MOVE_MESSAGE) {
     mailMoveAttempts.push({ messageId: message.id, pid: process.pid, at: Date.now(), reaction })
   }
@@ -170,6 +221,7 @@ const attentionPush =
 const server = await startingServer
 const store = server.registry.sessionStore
 const queuedInput = coreTestQueuedInput(server.registry)
+const delivery = coreTestDelivery(server.registry)
 // THE SERVER'S OWN TOOL MOUNT, as a feature mounts it (POD-7901): the deployment's `/mcp` URL
 // with the session's tool token, nothing when this process knows no URL.
 if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
@@ -209,11 +261,11 @@ let stopWatching: (() => void) | undefined
 // service's method at call time, so wrapping the instance's method records every call.
 const eligibilityChecked: string[] = []
 const messagesService = server.registry.modules.messages
-const onSessionEligibilityChanged =
-  messagesService.onSessionEligibilityChanged.bind(messagesService)
-messagesService.onSessionEligibilityChanged = async (sessionId, changed) => {
-  eligibilityChecked.push(sessionId)
-  await onSessionEligibilityChanged(sessionId, changed)
+const onSessionsEligibilityChanged =
+  messagesService.onSessionsEligibilityChanged.bind(messagesService)
+messagesService.onSessionsEligibilityChanged = async (changed) => {
+  for (const { sessionId } of changed) eligibilityChecked.push(sessionId)
+  await onSessionsEligibilityChanged(changed)
 }
 // What this process's local refresh told a session listener since the test registered it: the
 // ids, or `all` when the feed lost track (POD-7944).
@@ -339,6 +391,7 @@ process.on('message', (command: CoreTestCommand) => {
         return null
       }
       if (command.op === 'queuedInput') return await queuedInput(command.input)
+      if (command.op === 'delivery') return await delivery(command.input)
       if (command.op === 'lockMail') {
         const locks = server.registry.modules.locks
         const input = { repoPath: '/core-test', name: command.name }
@@ -386,7 +439,7 @@ process.on('message', (command: CoreTestCommand) => {
           }
           return await locks.release(holder, input)
         }
-        if (command.action === 'sweep') await server.registry.modules.messages.sweep()
+        if (command.action === 'deliver') await runRegistryDeliveryJobs(server.registry, 'all')
         const issue = await store.issues.getIssue(asIssueId(command.issueId))
         const repoId = await store.repos.resolveRepoIdForPath(input.repoPath, issue?.machineId)
         return {
@@ -719,8 +772,8 @@ process.on('message', (command: CoreTestCommand) => {
       await applyMailMove(store, command.move)
       return null
     }
-    if (command.op === 'sweep') {
-      await server.registry.modules.messages.sweep()
+    if (command.op === 'deliver') {
+      await runRegistryDeliveryJobs(server.registry, 'all')
       return null
     }
     if (command.op === 'attempts') return mailMoveAttempts
@@ -874,9 +927,19 @@ process.on('message', (command: CoreTestCommand) => {
     )
 })
 process.once('SIGTERM', () => {
+  globalThis
+    .setTimeout(() => {
+      console.error(
+        `delivery still going 3 s into the stop (${stopStage}): ${[...deliveryInFlight.values()].join('; ')}`,
+      )
+    }, 3_000)
+    .unref()
   void (async () => {
+    stopStage = 'effects'
     await effects?.close()
+    stopStage = 'memory refresh'
     ;(await memoryRefresh)?.close()
+    stopStage = 'server'
     await server.close()
   })().then(
     () => process.exit(0),

@@ -74,8 +74,8 @@ export function automationPromptSender(deps: {
         body: prompt.text,
       },
     )
-    // Stored is accepted: a push the transport refused leaves the row for the
-    // delivery sweep. Only a prompt that ended undelivered is the run's failure.
+    // Stored is accepted: a push the transport refused leaves the row for its
+    // target's delivery job. Only a prompt that ended undelivered is the run's failure.
     return r.disposition === 'dead_letter'
       ? { ok: false, ...(r.reason ? { reason: r.reason } : {}) }
       : { ok: true }

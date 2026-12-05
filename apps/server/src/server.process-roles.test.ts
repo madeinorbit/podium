@@ -27,9 +27,6 @@ const priorEnv = {
 
 const ALL: readonly ServerProcessRole[] = ['api', 'machine', 'worker']
 
-/** The registry's periodic sweeps (relay.ts): created only with the worker role. */
-const REGISTRY_SWEEPS = ['messageSweep'] as const
-
 describe('server process roles', () => {
   let stateDir: string
   let handle: Awaited<ReturnType<typeof startServer>> | undefined
@@ -127,11 +124,6 @@ describe('server process roles', () => {
     }
   }
 
-  function registrySweeps(server: NonNullable<typeof handle>): Record<string, boolean> {
-    const fields = server.registry as unknown as Record<string, unknown>
-    return Object.fromEntries(REGISTRY_SWEEPS.map((name) => [name, fields[name] !== undefined]))
-  }
-
   it('runs every role when none is named: the self-hosted default, its background jobs in one child', async () => {
     // The child is what a server with no role list starts outside a test runner (POD-7291).
     const server = await boot(undefined, { backgroundWorker: STUB_CHILD })
@@ -169,7 +161,8 @@ describe('server process roles', () => {
       (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
     ).toBeUndefined()
     expect(server.started()).not.toContain('worker.identityChanges')
-    expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
+    // No role keeps a message sweep: waiting mail is the `messages.deliver` job's (POD-7917).
+    expect((server.registry as unknown as Record<string, unknown>).messageSweep).toBeUndefined()
   })
 
   it('api alone serves the HTTP app and starts no socket plane and no background work', async () => {
@@ -184,7 +177,6 @@ describe('server process roles', () => {
     expectOnlyRoles(server, ['api'])
     expect(server.localDaemonLink).toBeUndefined()
     expect(server.registry.backgroundWork).toBe(false)
-    expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => false))
   })
 
   it('machine alone accepts /client, /daemon and /machine, refuses /feed, and answers no HTTP route but /health', async () => {
@@ -205,7 +197,6 @@ describe('server process roles', () => {
     // The in-process daemon link is a daemon link: the machine role's.
     expect(server.localDaemonLink).toBeDefined()
     expect(server.registry.backgroundWork).toBe(false)
-    expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => false))
   })
 
   it('worker alone runs the sweeps and background jobs behind a loopback-only listener', async () => {
@@ -242,7 +233,8 @@ describe('server process roles', () => {
       (server.registry as unknown as Record<string, unknown>).pendingUploadSweep,
     ).toBeUndefined()
     expect(server.started()).not.toContain('worker.identityChanges')
-    expect(Object.values(registrySweeps(server))).toEqual(REGISTRY_SWEEPS.map(() => true))
+    // No role keeps a message sweep: waiting mail is the `messages.deliver` job's (POD-7917).
+    expect((server.registry as unknown as Record<string, unknown>).messageSweep).toBeUndefined()
   })
 
   it('reads PODIUM_SERVER_ROLES when the root names none; an explicit list wins', async () => {

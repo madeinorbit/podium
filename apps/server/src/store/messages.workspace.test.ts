@@ -126,12 +126,12 @@ describe('the messages repository reads only its own workspace', () => {
       )
       expect(await m.queuedPositionForSession(sid(1), mid(2))).toBe(1)
       expect(
-        await m.pendingTargets([
+        await m.waitingTargets([
           { kind: 'issue', id: iss(1) },
           { kind: 'issue', id: iss(2) },
         ]),
       ).toEqual([true, false])
-      const pages = await m.pendingForPages([
+      const pages = await m.waitingForPages([
         { to: { kind: 'issue', id: iss(1) } },
         { to: { kind: 'issue', id: iss(2) } },
       ])
@@ -159,10 +159,10 @@ describe('the messages repository reads only its own workspace', () => {
       })
       expect(await m.countPending({ kind: 'operator' })).toBe(1)
       expect(await m.countPending({ kind: 'issue', id: iss(1) })).toBe(1)
-      const queued = await m.listQueued()
-      expect(ids(queued, tag)).toEqual(own(1, 2, 4, 5))
-      expect(await m.countQueued()).toBe(queued.length)
-      expect(ids(await m.listQueuedPage({ limit: 10 }), tag)).toEqual(own(1, 2, 4, 5))
+      // The waiting rows with a target (POD-7917): stored, to a session or an issue.
+      const waiting = await m.waitingAddressPage({ limit: 10 })
+      expect(waiting.map((row) => row.id).sort()).toEqual(own(1, 2))
+      expect(await m.waitingAddressKinds()).toEqual({ session: true, issue: true })
       expect([...(await m.existingMessageIds(candidates))].sort()).toEqual(
         [...own(1, 2, 3, 4, 5), onlyMessage(tag)].sort(),
       )

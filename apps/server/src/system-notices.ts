@@ -101,7 +101,8 @@ export function autoContinueSender(
 /**
  * Save a job's notice in its cause's transaction, without a relay or delivery attempt.
  * The background worker and the serving process use the same message and mailbox stores;
- * the delivery sweep finds the stored row, and retries cannot commit it without the cause.
+ * the row's insert schedules its target's delivery job, which hands it on; retries cannot
+ * commit it without the cause.
  */
 export async function saveSystemIssueNotice(
   store: SessionStore,

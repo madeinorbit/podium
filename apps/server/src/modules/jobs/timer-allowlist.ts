@@ -3,11 +3,6 @@
  */
 export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reason: string }[] = [
   {
-    file: 'relay.ts',
-    name: 'SessionRegistry.constructor:this.messageSweep',
-    reason: 'owned by POD-7917: message delivery retry backstop.',
-  },
-  {
     file: 'auto-continue.ts',
     name: 'AutoContinueController.tick:loop.timer',
     reason: 'owned by POD-7676: session continuation moves to its machine.',
@@ -156,26 +151,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     file: 'modules/jobs/runner.ts',
     name: 'startLoopProbe:timer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
-  },
-  {
-    file: 'modules/messages/brakes.ts',
-    name: 'DeliveryBrakes.scheduleWakeRetry:timer',
-    reason: 'owned by POD-7914 and POD-7917: cooldown wake of a message delivery.',
-  },
-  {
-    file: 'modules/messages/scheduler.ts',
-    name: 'DeliveryScheduler.scheduleDeliveryFlush:this.deliveryTriggerTimer',
-    reason: 'owned by POD-7917: message delivery paging and retries.',
-  },
-  {
-    file: 'modules/messages/scheduler.ts',
-    name: 'DeliveryScheduler.runReconcilePage:this.reconcileTimer',
-    reason: 'owned by POD-7917: message delivery paging and retries.',
-  },
-  {
-    file: 'modules/messages/scheduler.ts',
-    name: 'DeliveryScheduler.runRetryBackstopPage:this.retryBackstopTimer',
-    reason: 'owned by POD-7917: message delivery paging and retries.',
   },
   {
     file: 'modules/local-refresh/index.ts',

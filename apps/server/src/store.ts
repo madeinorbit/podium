@@ -93,6 +93,7 @@ import { syncServerTables } from './migrations/sync-server-tables'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
 import { Vault } from './modules/credentials/vault'
 import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
+import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -1586,6 +1587,8 @@ export class SessionStore {
           deadline,
         )
     })
+    // Every waiting row has its target's delivery job (POD-7917).
+    this.messages.setDeliveryJobs(messageDeliveryJobs(this.database, this.workspaceId))
     this.readWatermarks = new ReadWatermarksRepository(this.queries)
     this.machineSettingState = new MachineSettingStateRepository(this.queries)
     this.machineCommands = new MachineCommandsRepository(this.queries)

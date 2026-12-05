@@ -7,7 +7,6 @@
 import { asThreadId } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { describe, expect, it } from 'vitest'
-import { DeliveryScheduler } from '../modules/messages/scheduler'
 import { type MessageStoreSlice, openMessageStoreSlice } from '../test-support/message-store-slice'
 import { expectConstantStatements, type StatementPin } from '../test-support/statement-count'
 import type { MessageRow } from './types'
@@ -62,12 +61,12 @@ const pin = (
 })
 
 describe('message delivery: pinned statement counts at 5 and 200 queued messages', () => {
-  it('pendingForPages: one keyset page of every target', async () => {
+  it('waitingForPages: one keyset page of every target', async () => {
     await expectConstantStatements(
       pin(
-        'pendingForPages',
+        'waitingForPages',
         (store, size) =>
-          store.undrained.messages.pendingForPages(
+          store.undrained.messages.waitingForPages(
             [
               { kind: 'issue' as const, id: 'iss_busy' },
               ...Array.from({ length: size }, (_, i) => ({
@@ -87,12 +86,12 @@ describe('message delivery: pinned statement counts at 5 and 200 queued messages
     )
   })
 
-  it('pendingTargets: one check of every target', async () => {
+  it('waitingTargets: one check of every target', async () => {
     await expectConstantStatements(
       pin(
-        'pendingTargets',
+        'waitingTargets',
         (store, size) =>
-          store.undrained.messages.pendingTargets([
+          store.undrained.messages.waitingTargets([
             { kind: 'issue' as const, id: 'iss_busy' },
             ...Array.from({ length: size }, (_, i) => ({ kind: 'issue' as const, id: `iss_${i}` })),
             { kind: 'session' as const, id: 'sess_nobody' },
@@ -104,69 +103,56 @@ describe('message delivery: pinned statement counts at 5 and 200 queued messages
     )
   })
 
-  it('listQueuedPage: one keyset page of the whole queue', async () => {
+  it('waitingAddressPage: one keyset page of the addresses of every waiting row', async () => {
     await expectConstantStatements(
       pin(
-        'listQueuedPage',
-        (store) => store.undrained.messages.listQueuedPage({ limit: 2000 }),
+        'waitingAddressPage',
+        (store) => store.undrained.messages.waitingAddressPage({ limit: 2000 }),
         (rows, size) => expect(rows).toHaveLength(size * 2),
       ),
       1,
     )
   })
 
-  it('countQueued: one count', async () => {
+  it('waitingAddressKinds: one read, whatever waits', async () => {
     await expectConstantStatements(
       pin(
-        'countQueued',
-        (store) => store.undrained.messages.countQueued(),
-        (n, size) => expect(n).toBe(size * 2),
+        'waitingAddressKinds',
+        (store) => store.undrained.messages.waitingAddressKinds(),
+        (kinds) => expect(kinds).toEqual({ session: false, issue: true }),
       ),
       1,
     )
   })
 
-  // A trigger reads nothing (pinned in pending-count-parity.test.ts,
-  // POD-6219); the targets are queued in setup, so this counts the coalesced
-  // flush alone: one check of which targets have mail, one read of their pages.
-  it('delivery flush: one check and one read for every waiting target', async () => {
-    await expectConstantStatements<{
-      store: MessageStoreSlice
-      scheduler: DeliveryScheduler
-      attempted: string[]
-    }>(
+  // Every target with a waiting row gets its delivery job (POD-7917): one page read and one
+  // schedule a page. Both sizes fit one page of 500 here; the schedule is recorded, not written,
+  // so this counts the page read alone (the write is pinned in delivery-job.test.ts).
+  it('scheduleEveryWaitingTarget: one read a page, each target scheduled once', async () => {
+    await expectConstantStatements<{ store: MessageStoreSlice; scheduled: string[] }>(
       {
-        name: 'flushDeliveryTriggers',
+        name: 'scheduleEveryWaitingTarget',
         setup: async (size) => {
           const store = await fixture(size)
-          const attempted: string[] = []
-          const scheduler = new DeliveryScheduler({
-            messages: store.undrained.messages,
-            now: () => '2026-10-15T01:00:00.000Z',
-            runner: {
-              targetOf: (row) => ({ kind: 'issue', id: row.toId ?? '' }),
-              attemptPass: (rows) => void attempted.push(...rows.map((row) => row.id)),
-              nowMs: () => 0,
+          const scheduled: string[] = []
+          store.undrained.messages.setDeliveryJobs({
+            inserted: async () => {},
+            schedule: async (targets) => {
+              scheduled.push(...targets.map((target) => `${target.kind}:${target.id}`))
             },
           })
-          scheduler.queueDeliveryTarget({ kind: 'issue', id: 'iss_busy' })
-          for (let i = 0; i < size; i++)
-            scheduler.queueDeliveryTarget({ kind: 'issue', id: `iss_${i}` })
-          return { store, scheduler, attempted }
+          return { store, scheduled }
         },
         target: ({ store }) => store.probeTarget,
-        run: async ({ scheduler, attempted }) => {
-          await scheduler.flushDeliveryTriggers()
-          // At 200 the busy target's page is full, so it is queued again for its next page.
-          const requeued = scheduler.deliveryStats().pendingTargetCount
-          scheduler.dispose()
-          return { attempted: attempted.length, requeued }
+        run: async ({ store, scheduled }) => {
+          const finished = await store.undrained.messages.scheduleEveryWaitingTarget()
+          return { finished, scheduled: new Set(scheduled).size, calls: scheduled.length }
         },
         check: (result, _fixture, size) =>
-          expect(result).toEqual({ attempted: size * 2, requeued: size === 200 ? 1 : 0 }),
+          expect(result).toEqual({ finished: true, scheduled: size + 1, calls: size + 1 }),
         teardown: async ({ store }) => await store.close(),
       },
-      2,
+      1,
     )
   })
 })

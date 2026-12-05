@@ -50,7 +50,6 @@ import { feedPrincipalOf } from './gateway/client-principal'
 import { CredentialHealth } from './modules/credentials/health'
 import { cancelMachineCommand } from './modules/machine-commands'
 import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
-import { MessageDeliveryService } from './modules/messages/service'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
 import { dispatchSessionCommand } from './modules/sessions/command-plane'
 import { SessionRuntimeGateway } from './modules/sessions/runtime-gateway'
@@ -8264,7 +8263,6 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
         registry.sessionStore.hostMachine!.id,
         bind(sessionId),
       )
-      await registry.modules.messages.flushDeliveryTriggers()
       await vi.advanceTimersByTimeAsync(15_000)
 
       // One fresh write, ever. Anything after it is the same row, as a recovery.
@@ -8440,33 +8438,6 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       await registry.dispose()
       vi.useRealTimers()
     }
-  })
-
-  describe('message startup recovery isolation [POD-842]', () => {
-    it('keeps registry boot alive when the recovery job throws', async () => {
-      const reconcile = vi
-        .spyOn(MessageDeliveryService.prototype, 'reconcileQueued')
-        .mockImplementationOnce(async () => {
-          throw new Error('corrupt recovery row')
-        })
-      const logs = captureLogs()
-      let registry: SessionRegistry | undefined
-      try {
-        const creating = SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-        await expect(creating).resolves.toBeInstanceOf(SessionRegistry)
-        registry = await creating
-        expect(logs.at('warn')).toContainEqual(
-          expect.objectContaining({
-            msg: expect.stringContaining('queued message startup recovery failed'),
-            err: expect.objectContaining({ name: 'Error' }),
-          }),
-        )
-      } finally {
-        await registry?.dispose()
-        reconcile.mockRestore()
-        logs.restore()
-      }
-    })
   })
 })
 

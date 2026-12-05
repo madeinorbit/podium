@@ -1,12 +1,22 @@
-/** The mail re-check is saved with the move and runs where the machine link is (POD-7848). */
+/**
+ * The mail re-check is saved with the move (POD-7848). Its reaction touches rows only and runs in
+ * the background worker; it schedules the delivery job `messages.deliver` of every target with
+ * waiting mail, which runs where the message service is, on the machine-link lane (POD-7917).
+ */
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import postgres from 'postgres'
 import { type CoreMailMoveAttempt, startCoreTestCluster } from './test-support/core-test-cluster'
-import { MAIL_MOVE_JOB, MAIL_MOVE_MESSAGE, MAIL_MOVE_SESSION } from './test-support/mail-move'
+import {
+  MAIL_MOVE_A,
+  MAIL_MOVE_JOB,
+  MAIL_MOVE_MESSAGE,
+  MAIL_MOVE_SESSION,
+} from './test-support/mail-move'
 
 const REACTION = 'reaction.messages.recheck-after-move'
+const DELIVER = 'messages.deliver'
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
 async function until<T>(
@@ -26,8 +36,16 @@ async function until<T>(
 const attempts = async (cluster: Cluster, index: number) =>
   (await cluster.mailMove(index, { op: 'attempts' })) as CoreMailMoveAttempt[]
 
-const reactionAttempts = async (cluster: Cluster, index: number) =>
-  (await attempts(cluster, index)).filter((attempt) => attempt.reaction === REACTION)
+/** The attempts of both processes: a competing process 1 can take a due job first. */
+const bothAttempts = async (cluster: Cluster) =>
+  (await attempts(cluster, 0)).length + (await attempts(cluster, 1)).length
+
+/** The attempts a run of the delivery job made in process `index`. */
+const deliveryAttempts = async (cluster: Cluster, index: number) =>
+  (await attempts(cluster, index)).filter((attempt) => attempt.reaction === DELIVER)
+
+const runsOf = (state: Awaited<ReturnType<Cluster['jobDiagnostics']>>, kind: string) =>
+  state.runners.reduce((sum, runner) => sum + (runner.kinds[kind]?.runs ?? 0), 0)
 
 /** Whether a connection other than the probe's holds a transaction open (a write lock on SQLite). */
 async function transactionOpen(cluster: Cluster, engine: 'sqlite' | 'pg'): Promise<boolean> {
@@ -95,6 +113,13 @@ async function fixture(
       0: 'api,machine,worker',
       1: worker ? 'worker' : competing ? 'api,machine,worker' : 'api',
     },
+    // Lane `worker` runs the reaction: in the worker-only process 1 when there is one (process 0
+    // runs none then), else in process 0; a competing process 1 runs one of its own too.
+    backgroundWorker: worker
+      ? { 0: 'off' }
+      : competing
+        ? { 0: 'inline', 1: 'inline' }
+        : { 0: 'inline' },
     wakeUpPollMs: 60_000,
     jobPollMs: 50,
   })
@@ -102,12 +127,37 @@ async function fixture(
     const daemon = await cluster.enrollDaemon(0)
     const socket = await cluster.connectDaemon(0, daemon)
     await cluster.mailMove(1, { op: 'seed', machineId: daemon.machineId, inferred })
-    await cluster.mailMove(0, { op: 'sweep' })
+    await cluster.mailMove(0, { op: 'deliver' })
     expect(await cluster.mailMove(0, { op: 'state' })).toMatchObject({
       members: [MAIL_MOVE_SESSION],
       message: { id: MAIL_MOVE_MESSAGE, deliveryStatus: 'stored' },
     })
-    expect((await attempts(cluster, 0)).length).toBeGreaterThan(0)
+    expect(await bothAttempts(cluster)).toBeGreaterThan(0)
+    // Quiet before the move: the seed's own triggers made the old issue's job due now, and a
+    // runner may still be on it. Wait until no runner holds it and it is due only at the
+    // 30-minute re-check, so every later attempt is the move's.
+    // The daemon's connect saves its sessions too, which tries the mail again: quiet means no
+    // new attempt for a second as well.
+    let seen = -1
+    let since = Date.now()
+    await until(
+      'the old issue job to be quiet',
+      async () => {
+        const count = await bothAttempts(cluster)
+        if (count !== seen) {
+          seen = count
+          since = Date.now()
+        }
+        const row = await cluster.jobRow(0, DELIVER, `issue:${MAIL_MOVE_A}`)
+        return row &&
+          row.holder === null &&
+          (row.dueAt ?? 0) > Date.now() + 60_000 &&
+          Date.now() - since > 1_000
+          ? true
+          : undefined
+      },
+      15_000,
+    )
     return { cluster, daemon, socket }
   } catch (error) {
     await cluster.close()
@@ -121,7 +171,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       test(`${engine}: ${kind} move in ${worker ? 'a worker job' : 'a process without a machine link'} rechecks the old mail within 2 s`, async () => {
         const { cluster, socket } = await fixture(engine, worker, kind !== 'session')
         try {
-          const before = (await reactionAttempts(cluster, 0)).length
+          const before = (await deliveryAttempts(cluster, 0)).length
           const movedAt = Date.now()
           if (worker) {
             await cluster.scheduleTestJob(1, {
@@ -132,9 +182,25 @@ for (const engine of ['sqlite', 'pg'] as const) {
           } else {
             await cluster.mailMove(1, { op: 'move', move: { kind } })
           }
-          const retried = await until('mail retried by the machine-link process', async () => {
-            const rows = await reactionAttempts(cluster, 0)
+          const retried = await until('mail retried by the delivery job', async () => {
+            const rows = await deliveryAttempts(cluster, 0)
             return rows.length > before ? rows[before] : undefined
+          }).catch(async (cause: unknown) => {
+            throw new Error(
+              JSON.stringify({
+                job: await cluster.jobRow(0, DELIVER, `issue:${MAIL_MOVE_A}`),
+                reaction: await cluster.jobRow(1, REACTION, ''),
+                here: await cluster.jobDiagnostics(0),
+                writer: await cluster.jobDiagnostics(1),
+                state: await cluster
+                  .mailMove(1, { op: 'state' })
+                  .then((state) => (state as { members?: unknown }).members),
+                attempts: await attempts(cluster, 0),
+                now: Date.now(),
+                movedAt,
+              }),
+              { cause },
+            )
           })
           expect(retried.at - movedAt).toBeLessThan(2_000)
           expect(retried.pid).toBe(cluster.route(0).pid)
@@ -146,16 +212,31 @@ for (const engine of ['sqlite', 'pg'] as const) {
             const [mark] = await cluster.jobRuns(1)
             expect(mark).toMatchObject({ key: 'move-mail', pid: cluster.route(1).pid })
           }
+          // The reaction runs in lane `worker`: in the worker-only process when there is one,
+          // which has no modules, so it touched rows only. Its run is counted after it ends.
+          await until(
+            'the reaction run to be counted',
+            async () =>
+              runsOf(await cluster.jobDiagnostics(worker ? 1 : 0), REACTION) > 0 ? true : undefined,
+            5_000,
+          )
           const here = await cluster.jobDiagnostics(0)
-          expect(here.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0)).toBe(true)
           const writer = await cluster.jobDiagnostics(1)
+          expect(runsOf(worker ? writer : here, REACTION)).toBeGreaterThan(0)
+          if (worker) expect(runsOf(here, REACTION)).toBe(0)
+          // The delivery job runs where the message service is: the machine-link lane.
+          expect(runsOf(here, DELIVER)).toBeGreaterThan(0)
+          expect(runsOf(writer, DELIVER)).toBe(0)
+          // A worker-only process shows the flagged kind as not taken (POD-7291 criterion 12).
           if (worker)
             expect(
-              writer.runners.every((runner) => (runner.kinds[REACTION]?.runs ?? 0) === 0),
+              writer.runners.some((runner) =>
+                runner.notTakenHere.some(
+                  (entry) => entry.kind === DELIVER && entry.reason.includes('POD-7344'),
+                ),
+              ),
             ).toBe(true)
-          // The writer's ordinary eligibility refresh can inspect mail too. The saved
-          // reaction itself must run on the link holder.
-          expect(await reactionAttempts(cluster, 1)).toEqual([])
+          expect(await deliveryAttempts(cluster, 1)).toEqual([])
         } finally {
           socket.terminate()
           await cluster.close()
@@ -164,35 +245,25 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }
   }
 
-  test(`${engine}: a competing machine-link process without workspace links keeps the sweep pending`, async () => {
+  test(`${engine}: a machine-link process without a link of the workspace runs the delivery job, with no wait for a link`, async () => {
     const { cluster, socket } = await fixture(engine, false, false, true)
     let frozen: number | undefined
     try {
-      const before = (await reactionAttempts(cluster, 0)).length
       frozen = await freeze(cluster, engine, 0)
+      const movedAt = Date.now()
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
-      await until(
-        'the linkless process handed the reaction back twice',
-        async () => {
-          const state = await cluster.jobDiagnostics(1)
-          return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) >= 2)
-            ? true
-            : undefined
-        },
+      // Design 3 of POD-7917: no "wait for a link" rule. The linkless process takes the job at
+      // once and runs the pass itself (the holder forwards what it queues, POD-7852).
+      const retried = await until(
+        'the linkless process ran the delivery job',
+        async () => (await deliveryAttempts(cluster, 1))[0],
         3_000,
       )
-      expect(await reactionAttempts(cluster, 1)).toEqual([])
-      expect((await cluster.jobRow(1, REACTION, ''))?.dueAt).toBeGreaterThan(Date.now() + 750)
-      // Hand the retained row to the link holder without testing claim-race fairness here.
-      await cluster.stop(1)
-      thaw(frozen)
-      await until(
-        'the machine-link holder retried the retained mail',
-        async () => {
-          return (await reactionAttempts(cluster, 0)).length > before ? true : undefined
-        },
-        7_000,
-      )
+      expect(retried.pid).toBe(cluster.route(1).pid)
+      expect(retried.at - movedAt).toBeLessThan(2_000)
+      expect(await cluster.mailMove(1, { op: 'state' })).toMatchObject({
+        message: { deliveryStatus: 'stored' },
+      })
     } finally {
       thaw(frozen)
       socket.terminate()
@@ -200,11 +271,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }
   }, 120_000)
 
-  test(`${engine}: the pending recheck survives the machine-link process dying after the commit`, async () => {
+  test(`${engine}: the pending recheck survives the worker process dying after the commit`, async () => {
     const { cluster, daemon, socket } = await fixture(engine, false, false)
     let frozen: number | undefined
     try {
-      // Stop the loop before committing, so the saved reaction cannot run before the crash.
+      // Stop process 0 (the only lane `worker`) before committing, so the saved reaction cannot
+      // run before the crash.
       frozen = await freeze(cluster, engine, 0)
       await cluster.mailMove(1, { op: 'move', move: { kind: 'session' } })
       expect(await cluster.jobRow(1, REACTION, '')).not.toBeNull()
@@ -215,17 +287,17 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const resumed = await cluster.connectDaemon(0, daemon)
       try {
         await until(
-          'the persisted reaction ran after restart',
+          'the persisted reaction ran after restart and its delivery job tried the mail',
           async () => {
             const state = await cluster.jobDiagnostics(0)
-            return state.runners.some((runner) => (runner.kinds[REACTION]?.runs ?? 0) > 0) &&
-              (await cluster.jobRow(1, REACTION, '')) === null
+            return runsOf(state, REACTION) > 0 &&
+              (await cluster.jobRow(1, REACTION, '')) === null &&
+              (await deliveryAttempts(cluster, 0)).length > 0
               ? true
               : undefined
           },
           10_000,
         )
-        expect((await reactionAttempts(cluster, 0)).length).toBeGreaterThan(0)
         expect(await cluster.jobRow(1, REACTION, '')).toBeNull()
         expect(await cluster.mailMove(1, { op: 'state' })).toMatchObject({
           members: [],

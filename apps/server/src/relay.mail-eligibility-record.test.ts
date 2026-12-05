@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type LocalRefreshChange, localRefreshOf } from './modules/local-refresh'
 import { SessionRegistry } from './relay'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { runRegistryDeliveryJobs } from './test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 
 const WORKTREE = '/repo/.worktrees/target'
@@ -57,7 +58,7 @@ async function heldIssueMail() {
     { kind: 'operator' },
     { to: { kind: 'issue', id: issue.id }, body: 'held until the issue owns the worktree' },
   )
-  await reg.modules.messages.flushDeliveryTriggers()
+  await runRegistryDeliveryJobs(reg)
   // Held: the issue has no member yet, so nothing went to the session.
   expect(durableSends(daemon, sessionId)).toEqual([])
 
@@ -92,7 +93,7 @@ describe('mail eligibility triggers on the normalized issue record (POD-4971)', 
       }),
     )
     await vi.waitFor(async () => {
-      await reg.modules.messages.flushDeliveryTriggers()
+      await runRegistryDeliveryJobs(reg)
       expect(durableSends(daemon, sessionId).map((send) => send.rowId)).toEqual([sent.message.id])
     })
   })

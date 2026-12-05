@@ -203,7 +203,7 @@ describe('a queued send is re-authorized at the drain, not at accept', () => {
     // Access is revoked BETWEEN accept and drain.
     revoked = true
     h.put({ sessionId: asSessionId('sTarget'), issueId: target.id, phase: 'idle' })
-    await h.svc.sweep()
+    await h.runDelivery()
 
     const after = await h.svc.message(r.message.id)
     // REJECTED at apply: never applied…
@@ -264,7 +264,7 @@ describe('a queued send is re-authorized at the drain, not at accept', () => {
       { to: { kind: 'issue', id: target.id }, body: 'work please' },
     )
     h.put({ sessionId: asSessionId('sTarget'), issueId: target.id, phase: 'idle' })
-    await h.svc.sweep()
+    await h.runDelivery()
     expect((await h.svc.message(r.message.id))?.deliveryStatus).not.toBe('failed')
     expect(h.pushes.filter((p) => p.sessionId === 'sTarget').length).toBeGreaterThan(0)
   })
@@ -315,7 +315,7 @@ describe('an ASYNC ceiling still refuses at apply — the promise is awaited, no
     // to the target's session and mirrored to its legacy mailbox.
     const allowed = await send('legitimate')
     h.put({ sessionId: asSessionId('sTarget'), issueId: target.id, phase: 'idle' })
-    await h.svc.sweep()
+    await h.runDelivery()
     expect((await h.svc.message(allowed.message.id))?.deliveryStatus).not.toBe('failed')
     expect(await h.store.issues.getIssueMessage(allowed.message.id)).not.toBeNull()
     expect(h.pushes.filter((p) => p.sessionId === 'sTarget').length).toBeGreaterThan(0)
@@ -326,7 +326,7 @@ describe('an ASYNC ceiling still refuses at apply — the promise is awaited, no
     hidden.push(target.id)
     const pushesBefore = h.pushes.filter((p) => p.sessionId === 'sTarget').length
     const denied = await send('beyond the ceiling')
-    await h.svc.sweep()
+    await h.runDelivery()
     expect((await h.svc.message(denied.message.id))?.deliveryStatus).toBe('failed')
     expect(await h.store.issues.getIssueMessage(denied.message.id)).toBeNull()
     expect((await h.store.issues.listIssueMessages(target.id)).map((m) => m.body)).toEqual([

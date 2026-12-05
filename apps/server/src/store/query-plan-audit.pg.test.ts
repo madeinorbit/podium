@@ -298,10 +298,6 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "Walks the partial index idx_messages_open_chat (named with INDEXED BY) in its order: a person's chat messages not yet settled or not yet seen, never the confirmed history. The plan is asserted below.",
   ],
   [
-    'apps/server/src/store/messages.ts:queuedPage',
-    'Sorts only undelivered rows: the delivery_status IN list selects the pending queue, which empties as messages are delivered.',
-  ],
-  [
     'apps/server/src/store/conversations/index.ts:searchConversations [fts|any]',
     'Sorts the full-text matches, which the FTS index found.',
   ],
@@ -759,6 +755,23 @@ const WS_LITERAL = `'${SELF_HOSTED_WORKSPACE_ID}'`
 /** Keyed `file:name [shape]`. Each is proven by the INDEXED BY test below. */
 const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
   [
+    'apps/server/src/store/messages.ts:waitingAddressKinds [undefined]',
+    {
+      // Mail to sessions, issues and members (the seed's kinds are none of them), handed-on mail
+      // the history and the waiting rows a few, of every kind.
+      reshape: [
+        `UPDATE messages SET to_kind = CASE WHEN substr(right(id, 3), 1, 1) IN ('0', '1', '2', '3', '4') THEN 'session' WHEN substr(right(id, 3), 1, 1) IN ('5', '6', '7') THEN 'issue' ELSE 'user' END`,
+        `UPDATE messages SET delivery_status = 'confirmed' WHERE right(id, 2) <> '00'`,
+        `UPDATE messages SET delivery_status = 'stored' WHERE right(id, 2) = '00'`,
+      ],
+      analyze: ['messages'],
+      // The workspace, 'stored' and the limit of one, for each address kind.
+      values: [WS_LITERAL, `'stored'`, '1', WS_LITERAL, `'stored'`, '1'],
+      reason:
+        'Which address kinds have waiting mail (POD-7917): the gate of a delivery trigger, the first waiting row of each kind. On the seed every status is as common as the next, and the generic plan ranges idx_messages_recipient_delivery by the address kind. Where handed-on mail is the history and the stored rows a few, Postgres reads the (workspace, stored) range of idx_messages_delivery_order in its order, as SQLite is told to: it stops at the first waiting row of the kind.',
+    },
+  ],
+  [
     'apps/server/src/store/machine-commands.ts:waitingCounts [undefined]',
     {
       // Ended commands are the history; the waiting ones, a few of each machine.
@@ -977,6 +990,24 @@ const RECENT_RANGE =
   "A collection's recent records (POD-7085): those after a cutoff of the last N days. The generic plan cannot know the cutoff and takes a third of the rows as recent; for a real one, the newest few, Postgres reads the time index."
 
 const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, PlannerChoice>([
+  [
+    'apps/server/src/store/messages.ts:waitingAddressKinds',
+    {
+      // Mail to sessions, issues and members (the seed's kinds are none of them), handed-on mail
+      // the history and the waiting rows a few, of every kind.
+      reshape: [
+        `UPDATE messages SET to_kind = CASE WHEN substr(right(id, 3), 1, 1) IN ('0', '1', '2', '3', '4') THEN 'session' WHEN substr(right(id, 3), 1, 1) IN ('5', '6', '7') THEN 'issue' ELSE 'user' END`,
+        `UPDATE messages SET delivery_status = 'confirmed' WHERE right(id, 2) <> '00'`,
+        `UPDATE messages SET delivery_status = 'stored' WHERE right(id, 2) = '00'`,
+      ],
+      analyze: ['messages'],
+      // The workspace, 'stored' and the limit of one, for each address kind.
+      values: [WS_LITERAL, `'stored'`, '1', WS_LITERAL, `'stored'`, '1'],
+      reads: 'idx_messages_delivery_order',
+      reason:
+        'Which address kinds have waiting mail (POD-7917): the gate of a delivery trigger, the first waiting row of each kind. On the seed every status is as common as the next, and the generic plan ranges idx_messages_recipient_delivery by the address kind. Where handed-on mail is the history and the stored rows a few, Postgres reads the (workspace, stored) range of idx_messages_delivery_order in its order, as SQLite is told to: it stops at the first waiting row of the kind.',
+    },
+  ],
   [
     'apps/server/src/store/credentials.ts:livePlacementsOfOwner',
     {

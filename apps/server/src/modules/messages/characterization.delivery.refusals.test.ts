@@ -109,7 +109,7 @@ describe('an interrupt is the interrupt mode of one durable row (POD-4795)', () 
     })
     expect(await transitions(h, 'message.delivered', id)).toHaveLength(1)
     // The sweep never pushes a handed-on row again: the row IS the delivery.
-    await h.svc.sweep()
+    await h.runDelivery()
     expect(h.pushes).toHaveLength(1)
   })
 
@@ -121,7 +121,7 @@ describe('an interrupt is the interrupt mode of one durable row (POD-4795)', () 
 
     expect((await h.svc.message(id))!.deliveryStatus).toBe('unknown')
     expect(await notices(h)).toEqual([])
-    await h.svc.sweep()
+    await h.runDelivery()
     expect(h.pushes).toHaveLength(1)
 
     // A later settlement still lands on it.

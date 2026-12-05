@@ -150,10 +150,9 @@ const sendAs = (
 
 const ID = 'msg_00000000-0000-4000-8000-000000007777'
 
-/** The session runs again: its waiting mail is handed on (the bind path). */
+/** The session runs again: its waiting mail is handed on by a run of its delivery job (POD-7917). */
 async function handOn(svc: MessageDeliveryService): Promise<void> {
-  await svc.onSessionEligibilityChanged(S1)
-  await svc.flushDeliveryTriggers()
+  await svc.deliverTarget({ kind: 'session', id: S1 })
 }
 
 describe('the message context registry', () => {
@@ -386,7 +385,6 @@ describe('when the providers run', () => {
         text: expect.stringContaining('notice from its cause'),
       })
     } finally {
-      svc.dispose()
       await store.close()
     }
   })

@@ -45,7 +45,7 @@ describe("a person's initial prompt", () => {
     // The person's own bubble on the chat feed.
     expect(row && messageRecordOf(row)).toMatchObject({ id, senderUserId: owner })
     // The start path queues the prompt itself; the sweep never pushes it again.
-    await h.svc.sweep()
+    await h.runDelivery()
     expect(h.pushes).toHaveLength(0)
   })
 

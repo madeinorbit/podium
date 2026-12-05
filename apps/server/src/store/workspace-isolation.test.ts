@@ -360,7 +360,7 @@ const messagesGroup: Group = {
       read: async ({ store: { messages: m } }) => ({
         one: await m.getMessage(messages.mid(1)),
         operator: await m.listMessagesFor({ kind: 'operator' }),
-        queued: await m.listQueued(),
+        waiting: await m.waitingAddressPage({ limit: 500 }),
         ledger: await m.listLedger({ issueId: messages.iss(1), sessionId: messages.sid(1) }),
         receipts: [...(await m.readReceipts(messages.sid(1), [messages.mid(1), messages.mid(5)]))],
         cooldown: await m.getWakeCooldown(messages.COOLDOWN),

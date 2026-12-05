@@ -245,7 +245,6 @@ import { MessageGate } from './modules/messages/gate'
 import { principalMailPolicy } from './modules/messages/handlers/context'
 import { QueuedMessageApply } from './modules/messages/queued-apply'
 import { MailRefusal } from './modules/messages/refusal'
-import { DELIVERY_RETRY_BACKSTOP_MS } from './modules/messages/scheduler'
 import { MessageDeliveryService } from './modules/messages/service'
 import { makeSpawnOnWake } from './modules/messages/spawn'
 import type { MessageWriter } from './modules/messages/writer'
@@ -887,8 +886,6 @@ export class SessionRegistry {
   /** People's chat messages on the feed, resolved during async registry hydration. */
   /** Boot and inventory-triggered personal backend seeding. */
   private readonly superagentDefaults: SuperagentDefaultSeeder
-  /** Message delivery slow sweep (#237). */
-  private readonly messageSweep: ReturnType<typeof setInterval> | undefined
   /** Stops the delivery eligibility's local refresh (POD-7843). */
   private offEligibilityRefresh: (() => void) | undefined
   /** Stops the parking facts' local refresh after saved routing changes. */
@@ -978,19 +975,8 @@ export class SessionRegistry {
       await this.modules.issues.recoverLegacyMembership()
     }
     bootStage('issues catch-up', stageStarted)
-    stageStarted = performance.now()
-    // One durable queued-row pass repairs events missed while the server was down
-    // and restores one-shot wake-cooldown deadlines.
-    if (!this.recoveryOnly) {
-      try {
-        await this.modules.messages.reconcileQueued()
-      } catch (error) {
-        log.warn('queued message startup recovery failed — the retry backstop remains active', {
-          err: error,
-        })
-      }
-    }
-    bootStage('queued messages recovery', stageStarted)
+    // No walk of waiting messages at start (POD-7917): every waiting row has its target's
+    // delivery job in the jobs table, and the runner takes the due ones after a restart.
     // A fresh install can hold model rows before its first append; a load at
     // head 0 cannot carry them (seq 0 is the cold-start cursor, ADR 2 D12).
     if (!this.recoveryOnly && !rehearseBoot) await this.store.sync.raiseEmptyHead()
@@ -3817,14 +3803,15 @@ export class SessionRegistry {
     // SAVED IT (POD-7843, a local refresh): the feed reads which records changed after the
     // workspace wake-up and this re-reads them. Session changes cover bind/live, resume-ref,
     // attachment/CWD and draft changes; issue changes cover worktree/archive/close and machine
-    // placement. Both queue targets into the scheduler's coalescing map. A queued-input
-    // insert also changes its session record: the process holding that machine's daemon
-    // drains the durable inbox, even when another process already dispatched the mail.
+    // placement. Each pass makes ONE call per kind, and the targets with a waiting message get
+    // their delivery job, due now (POD-7917): every serving process hears the same change, and
+    // the job key makes it one row. A queued-input insert also changes its session record: the
+    // process holding that machine's daemon drains the durable inbox, even when another process
+    // already dispatched the mail.
     //
-    // ISSUE CHANGES GO IN ONE BATCH (POD-1597): per issue, the recompute walks the issue's
-    // members, so they are handed over together, after the sessions of the same pass.
-    // When the feed lost track (`all`), the delivery sweep runs once and the queued input retry
-    // is due now (POD-7916): they re-check waiting messages and re-arm already queued inputs.
+    // When the feed lost track (`all`), every target with a waiting message gets its delivery
+    // job, due now, and the queued input retry is due now (POD-7916): they re-check waiting
+    // messages and re-arm already queued inputs.
     //
     // A PASS THAT ENDED EARLY ON A RUNNING SESSION schedules the queued input retry a minute
     // ahead (POD-7916, design POD-7834 D10): nothing about an idle session may change to start
@@ -3836,8 +3823,10 @@ export class SessionRegistry {
       async (change) => {
         if ('all' in change) {
           if (change.kind === 'session') {
-            log.info('the local refresh lost track of the change log; queued input retry due now')
-            await messagesSvc.sweep()
+            log.info(
+              'the local refresh lost track of the change log; delivery jobs and queued input retry due now',
+            )
+            await this.store.messages.scheduleEveryWaitingTarget()
             await scheduleQueuedInputRetry(this.store, 0)
           }
           return
@@ -3851,9 +3840,14 @@ export class SessionRegistry {
         const found = new Map(
           (await sessionsSvc.sessionsById(ids)).map((session) => [session.sessionId, session]),
         )
+        await messagesSvc.onSessionsEligibilityChanged(
+          ids.map((sessionId) => {
+            const session = found.get(sessionId)
+            return session ? { sessionId, session } : { sessionId }
+          }),
+        )
         for (const id of ids) {
           const session = found.get(id)
-          await messagesSvc.onSessionEligibilityChanged(id, session)
           if (session?.machineId && machines.hasDaemon(session.machineId))
             await sessionsSvc.inbox.drain(id, { onEarlyEnd: retryQueuedInputLater })
         }
@@ -5885,14 +5879,6 @@ export class SessionRegistry {
       if (reset !== true) await sessionsSvc.inbox.onTranscriptDelta(sessionId, items)
       await messagesSvc.onTranscriptDelta(sessionId, items)
     })
-    this.messageSweep = backgroundDisabled
-      ? undefined
-      : setInterval(() => {
-          void messagesSvc.sweep().catch((err: unknown) => {
-            log.warn('message delivery sweep failed', { err })
-          })
-        }, DELIVERY_RETRY_BACKSTOP_MS)
-    this.messageSweep?.unref?.()
     // Reads through the same fan-out `quota.summary` serves, so the sampler adds
     // no new path to the daemons — only a clock behind the one that exists.
     // A recorded window belongs to the reporting machine's custodian (POD-6300).
@@ -6287,14 +6273,12 @@ export class SessionRegistry {
     this.accountQuota.dispose()
     this.accountUsage.dispose()
     this.quotaBackfill.dispose()
-    clearInterval(this.messageSweep)
     this.offEligibilityRefresh?.()
     this.offParkingFactsRefresh?.()
     this.accessStopHolds?.stop()
     for (const off of this.offMemoryRefreshes) off()
     await this.gitRefWatchRefresh.close()
     await localRefreshOf(this.store).settled()
-    this.modules.messages.dispose()
     this.modules.machines.dispose()
     this.shipping.dispose()
     // Also drains any coalesced session broadcast + pending delta batch (the

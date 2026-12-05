@@ -25,10 +25,11 @@ import {
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MessageRow, SessionStore } from '../../store'
+import { deliveryJob } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
 import { expectConstantStatements } from '../../test-support/statement-count'
-import { DeliveryScheduler } from './scheduler'
+import { requestMessageDelivery } from './delivery-job-schedule'
 
 const stores: SessionStore[] = []
 afterEach(async () => {
@@ -216,10 +217,10 @@ describe('pending counts come from SQL', () => {
     await expectCounts(store, targets, seeded)
   })
 
-  it('a delivery trigger reads nothing, however much mail is pending', async () => {
+  it('a delivery trigger costs one read and one job write, however much mail is pending', async () => {
     await expectConstantStatements(
       {
-        name: 'queueDeliveryTarget',
+        name: 'requestMessageDelivery',
         setup: async (size) => {
           const store = await openTestStore(':memory:')
           stores.push(store)
@@ -228,22 +229,19 @@ describe('pending counts come from SQL', () => {
               store.messages,
               message(`pending-${i}`, 'issue', 'iss_busy', 'stored'),
             )
-          const scheduler = new DeliveryScheduler({
-            messages: store.messages,
-            now: () => at,
-            runner: { targetOf: () => null, nowMs: () => 0, attemptPass: () => {} },
-          })
-          return { store, scheduler }
+          return { store }
         },
         target: (f) => f.store,
         run: async (f) => {
-          f.scheduler.queueDeliveryTarget({ kind: 'issue', id: 'iss_busy' })
-          return f.scheduler.deliveryStats()
+          await requestMessageDelivery(f.store.messages, [{ kind: 'issue', id: 'iss_busy' }])
         },
-        check: (stats) => expect(stats).toMatchObject({ pendingTargetCount: 1 }),
-        teardown: (f) => f.scheduler.dispose(),
+        // The target's one job row, due now (POD-7917), read after the counted run.
+        check: async (_result, f) =>
+          expect(
+            (await deliveryJob(f.store, { kind: 'issue', id: 'iss_busy' }))?.dueAt,
+          ).toBeLessThanOrEqual(Date.now()),
       },
-      0,
+      2,
     )
   })
 })

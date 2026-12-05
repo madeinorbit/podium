@@ -1310,7 +1310,7 @@ export class SessionInbox {
     }
     const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
     // ONE LEDGER INTENT, ONE PHYSICAL ROW (POD-1703). A ledger row that cannot
-    // confirm itself is re-pushed by the delivery sweep, and this used to mint a
+    // confirm itself is re-pushed by its delivery job, and this used to mint a
     // fresh queue id for each pass — so the agent was typed the same text three
     // times over five minutes while the FIRST copy was still sitting in the
     // queue, unread. The row already here is the delivery; re-arm the drain in

@@ -653,6 +653,10 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/store/messages.ts#MessageDeliveryJobs.inserted': {
+    kind: 'contained',
+    why: "The send's safety net (POD-7917): the message store's insert hook schedules the target's messages.deliver job row 30 s ahead through jobs.schedule in the insert transaction, so a rollback discards it; a job due later publishes no wake-up, and the runners' poll finds it.",
+  },
   'apps/server/src/store/credentials.ts#CredentialsRepository.expiryChanged': {
     kind: 'contained',
     why: 'The workspace-store hook schedules or cancels the credential expiry row in the credential write transaction; rollback discards the job and its worker wake-up waits for the outer commit.',

@@ -1,13 +1,12 @@
 /**
- * A coalesced delivery flush, through the real delivery service, runs a fixed
- * number of statements however many messages and targets are waiting
- * [POD-6174, server-data rule 8]. It used to read one page per target, the
- * issue report of each issue-addressed row and a wake cooldown per row.
- *
- * Since issue rows come from the database (POD-6158) the pass reads every
- * target issue once, together, before its attempts; that is the third
- * statement of the held case and the fourth of the wake case. The first is the
- * check of which triggered targets have mail at all (POD-6219).
+ * One run of a target's delivery job (`messages.deliver`, POD-7917), through the
+ * real delivery service, runs a fixed number of statements however many other
+ * targets have waiting mail [POD-6174, server-data rule 8]: one page read of the
+ * target's waiting rows, the target issues read once together (POD-6158), the
+ * wake cooldowns in one batch, and one read back of the page's rows to decide
+ * when the job is due again. The check of which targets have mail (POD-6219)
+ * moved out of the pass into the trigger (`requestMessageDelivery`), which is
+ * pinned here too: one read when nothing waits, whatever the number of changes.
  *
  * A pass reads the members of each issue it attempts once, not once per
  * queued row (POD-6229), nor its sender's account (POD-6231): pinned at the
@@ -33,11 +32,14 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { MessageRow, SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { deliveryJobs } from '../../test-support/message-delivery-jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { SuperagentService } from '../superagent'
+import { WAKE_COOLDOWN_MS } from './brakes'
 import { type MailHarness, mailHarness } from './characterization-support'
-import type { MessageDeliveryDeps, MessageDeliveryService } from './service'
+import { DELIVERY_RECHECK_MS } from './delivery-job-schedule'
+import type { MessageDeliveryDeps } from './service'
 
 const SENDER = asSessionId('sFrom')
 /** Measured on the polaris VM (POD-6231): 13. Now 12: the session owner check
@@ -45,7 +47,12 @@ const SENDER = asSessionId('sFrom')
  *  statement), because session grants are inert and the owner is the whole
  *  answer (design §4.1; a30edff62f, POD-6283). Now 11: an in-process session
  *  read no longer asks for the earliest admin first (POD-7597). */
-const PASS_STATEMENTS = 11
+/** POD-7917: 7, one job run alone. Base bee90500c1 counted the trigger and its flush together
+ *  (11): the trigger's own reads, the issue's report and its sessions twice, are no longer in the
+ *  run (-3); the flush's folder read of unbound sessions is gone (-1); the check of which targets
+ *  have mail moved to the trigger (-1); the read back of the page's rows, which decides when the
+ *  job is due again, is new (+1). */
+const PASS_STATEMENTS = 7
 
 const row = (
   id: string,
@@ -82,20 +89,10 @@ interface Fixture {
   issueIds: IssueId[]
 }
 
-/** These pins drive one explicit flush. A zero-delay flush can otherwise run
- *  during the fixture's awaited Postgres reads and consume part of its batch. */
-function flushExplicitly(service: MessageDeliveryService): void {
-  const { scheduler } = service as unknown as {
-    scheduler: { scheduleDeliveryFlush(): void }
-  }
-  vi.spyOn(scheduler, 'scheduleDeliveryFlush').mockImplementation(() => {})
-}
-
 /** `size` open issues with no session, one stored `lifecycle` message to each,
- *  every target queued for the next flush. */
+ *  every target's delivery job due now. */
 async function heldMail(size: number, lifecycle: MessageRow['lifecycle']): Promise<Fixture> {
   const h = await mailHarness()
-  flushExplicitly(h.svc)
   const issueIds: IssueId[] = []
   for (let i = 0; i < size; i++) {
     const { id } = await h.createIssue({ title: `target ${i}` })
@@ -112,52 +109,85 @@ async function heldMail(size: number, lifecycle: MessageRow['lifecycle']): Promi
   return { h, issueIds }
 }
 
-const flush = async ({ h }: Fixture) => {
-  const queued = h.svc.deliveryStats().pendingTargetCount
-  await h.svc.flushDeliveryTriggers()
-  return { queued, pushes: h.pushes.length }
+/** The first target's job run: its page of one row, held. */
+const runFirst = async ({ h, issueIds }: Fixture) => {
+  const outcome = await h.svc.deliverTarget({ kind: 'issue', id: issueIds[0]! })
+  return { outcome, pushes: h.pushes.length }
 }
 
 const teardown = async ({ h }: Fixture) => {
-  h.svc.dispose()
   await h.store.close()
 }
 
-describe('delivery flush through the service: pinned statement counts at 5 and 200 targets', () => {
-  it('held issue mail: one check, one read of every page', async () => {
+describe('one run of a delivery job: pinned statement counts at 5 and 200 waiting targets', () => {
+  it('held issue mail: one page read, one read of the issues, one read back', async () => {
     await expectConstantStatements<Fixture>(
       {
-        name: 'flushDeliveryTriggers (held)',
+        name: 'deliverTarget (held)',
         setup: async (size) => await heldMail(size, 'wait'),
         target: ({ h }) => h.store,
-        run: flush,
+        run: runFirst,
         check: async (result, { h, issueIds }, size) => {
-          expect(result).toEqual({ queued: size, pushes: 0 })
-          // Still held: an issue with no session keeps its mail for the next one.
+          // Still held: an issue with no session keeps its mail; the job is due again in 30 min.
+          expect(result).toEqual({
+            outcome: { again: { delayMs: DELIVERY_RECHECK_MS } },
+            pushes: 0,
+          })
           expect((await h.svc.message('m-0'))?.deliveryStatus).toBe('stored')
           expect(issueIds).toHaveLength(size)
         },
         teardown,
       },
+      // POD-7917: the check of which targets have mail moved to the trigger (-1); the read back
+      // of the page's rows now decides when the job is due again for every row (+1): 3.
       3,
     )
   })
 
-  it('wake mail inside a cold cooldown: one check, one read of the pages, one of the cooldowns', async () => {
+  it('wake mail inside a cold cooldown: the page, the issues, the cooldowns, the read back', async () => {
     await expectConstantStatements<Fixture>(
       {
-        name: 'flushDeliveryTriggers (wake, cooling down)',
+        name: 'deliverTarget (wake, cooling down)',
         setup: async (size) => await heldMail(size, 'wake'),
         target: ({ h }) => h.store,
-        run: flush,
-        check: async (result, { h }, size) => {
-          // Nothing woke and nothing spawned: every key is still cooling down.
-          expect(result).toEqual({ queued: size, pushes: 0 })
+        run: runFirst,
+        check: async (result, { h }) => {
+          // Nothing woke and nothing spawned: the key is still cooling down, and the job is due
+          // again at the end of its window (woken at 11:59, the harness clock reads 12:00).
+          expect(result).toEqual({
+            outcome: { again: { delayMs: WAKE_COOLDOWN_MS - 60_000 } },
+            pushes: 0,
+          })
           expect(h.wakeSpawns).toHaveLength(0)
-          expect((await h.svc.message(`m-${size - 1}`))?.deliveryStatus).toBe('stored')
+          expect((await h.svc.message('m-0'))?.deliveryStatus).toBe('stored')
         },
         teardown,
       },
+      // POD-7917: the check moved to the trigger (-1), the read back is new (+1): 4.
+      4,
+    )
+  })
+
+  it('the trigger: one read and one job write for every changed issue with mail', async () => {
+    await expectConstantStatements<Fixture>(
+      {
+        name: 'onIssuesEligibilityChanged (no sessions, every issue with mail)',
+        setup: async (size) => await heldMail(size, 'wait'),
+        target: ({ h }) => h.store,
+        run: async ({ h, issueIds }) => {
+          await h.svc.onIssuesEligibilityChanged([issueIds[0]!])
+        },
+        // Read after the counted run: the issue's one job, due now.
+        check: async (_result, { h, issueIds }) => {
+          const jobs = await deliveryJobs(h.store)
+          expect(jobs.map((job) => job.key)).toContain(`issue:${issueIds[0]}`)
+          const job = jobs.find((row) => row.key === `issue:${issueIds[0]}`)
+          expect(job?.dueAt).toBeLessThanOrEqual(Date.now())
+        },
+        teardown,
+      },
+      // Which address kinds have waiting mail, the issue's report (its sessions come from the
+      // harness's fixture, no statement), which targets have mail, the job upsert: 4.
       4,
     )
   })
@@ -190,7 +220,6 @@ describe('onWakeUnavailable', () => {
       )
       expect(flagged).toEqual(['handed'])
     } finally {
-      h.svc.dispose()
       await h.store.close()
     }
   })
@@ -205,7 +234,6 @@ interface ChangedSessions {
  *  and half only in a folder under it, and one message to the first. */
 async function changedSessions(size: number): Promise<ChangedSessions> {
   const h = await mailHarness()
-  flushExplicitly(h.svc)
   const { id } = await h.createIssue({ title: 'workspace' })
   await h.setWorktree(id, '/repo/.worktrees/workspace')
   const sessions = h.put(
@@ -226,35 +254,84 @@ async function changedSessions(size: number): Promise<ChangedSessions> {
 }
 
 describe('session changes: pinned statement counts at 5 and 200 sessions [POD-6219]', () => {
-  // What the relay's change-log handler does for a batch of session upserts:
-  // one eligibility change per session, then the coalesced flush. Each change
-  // used to count its session's and its issue's pending mail and look up the
-  // issue of an unattached session's folder (2.5 statements a change here).
-  // Now: the folder read, the check of which targets have mail and the page
-  // read of the one that has, then the delivery's own three (the earliest admin,
-  // one statement for its row since POD-6218, the dispatch stamp and its event).
-  it('a burst of changes: one folder read, one check and one page read, then the one delivery', async () => {
+  // What the relay's local refresh does for a batch of session upserts: ONE call for the pass's
+  // sessions (POD-7917). It reads which address kinds have waiting mail, which targets have
+  // mail, and schedules the job of the one that has: three statements, however many sessions
+  // changed. The issues of the unattached sessions' folders are read only when mail to an issue
+  // waits (here none does). Before: 11 for the change and its flush together (the folder read,
+  // the check, the page read and the whole hand-on), in every serving process.
+  it('a burst of changes: one gate, one check and one job write', async () => {
     await expectConstantStatements<ChangedSessions>(
       {
-        name: 'onSessionEligibilityChanged x size + flushDeliveryTriggers',
+        name: 'onSessionsEligibilityChanged (size sessions)',
         setup: changedSessions,
         target: ({ h }) => h.store,
         run: async ({ h, sessions }) => {
-          for (const session of sessions)
-            await h.svc.onSessionEligibilityChanged(session.sessionId, session)
-          await h.svc.flushDeliveryTriggers()
-          return h.pushes.map((push) => push.sessionId)
+          await h.svc.onSessionsEligibilityChanged(
+            sessions.map((session) => ({ sessionId: session.sessionId, session })),
+          )
         },
-        // The change reached the one message: it went to s0.
-        check: (pushes) => expect(pushes).toEqual(['s0']),
+        // The change reached the one target with mail: s0's job is due now (read after the
+        // counted run).
+        check: async (_result, { h }) =>
+          expect(
+            (await deliveryJobs(h.store)).map((job) => [job.key, job.dueAt! <= Date.now()]),
+          ).toEqual([['session:s0', true]]),
         teardown: async ({ h }) => {
-          h.svc.dispose()
           await h.store.close()
         },
       },
-      // POD-6920: derived change capture (no build before the write; one drain after it): 6 -> 8.
-      // POD-7913: the hand-off also writes the saved turn hop: 8 -> 9.
-      9,
+      3,
+    )
+  })
+
+  it('then the one job run hands the message on', async () => {
+    await expectConstantStatements<ChangedSessions>(
+      {
+        name: 'deliverTarget (session s0)',
+        setup: changedSessions,
+        target: ({ h }) => h.store,
+        run: async ({ h }) => {
+          const outcome = await h.svc.deliverTarget({ kind: 'session', id: 's0' })
+          return { outcome, pushes: h.pushes.map((push) => push.sessionId) }
+        },
+        check: (result) => expect(result).toEqual({ outcome: 'done', pushes: ['s0'] }),
+        teardown: async ({ h }) => {
+          await h.store.close()
+        },
+      },
+      // The page read, the hand-on's eight (as on the base: POD-6920 capture, POD-7913 saved
+      // turn hop, and the two statements every podium_events insert costs today, a housekeeping
+      // deadline's settings read and its job upsert, the same on bee90500c1) and the read back
+      // of the page (POD-7917). The old flush's folder read and check moved to the trigger above.
+      10,
+    )
+  })
+
+  it('no waiting mail: one read and no write, for any number of sessions', async () => {
+    await expectConstantStatements<ChangedSessions>(
+      {
+        name: 'onSessionsEligibilityChanged (nothing waits)',
+        setup: async (size) => {
+          const f = await changedSessions(size)
+          await f.h.store.messages.markCancelled(fixtureWriteScope(), 'm-session')
+          return f
+        },
+        target: ({ h }) => h.store,
+        run: async ({ h, sessions }) => {
+          await h.svc.onSessionsEligibilityChanged(
+            sessions.map((session) => ({ sessionId: session.sessionId, session })),
+          )
+        },
+        check: async (_result, { h }) =>
+          expect((await deliveryJobs(h.store)).filter((job) => job.dueAt! <= Date.now())).toEqual(
+            [],
+          ),
+        teardown: async ({ h }) => {
+          await h.store.close()
+        },
+      },
+      1,
     )
   })
 })
@@ -284,7 +361,6 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
   await quietBackgroundWork(reg)
-  flushExplicitly(reg.modules.messages)
   const issue = await reg.issues.crud.create(reg.issues.reports.store.serverWriter, {
     repoPath: '/repo',
     title: 'Mail',
@@ -328,8 +404,11 @@ const releaseHeld = async (f: HeldIssueMail) => {
 }
 
 const stillHeld = async (f: HeldIssueMail, size: number) => {
-  const held = await f.store.messages.listQueuedPage({ limit: 1000 })
-  expect(held.filter((m) => m.toKind === 'issue' && m.toId === f.issueId)).toHaveLength(size)
+  const [held = []] = await f.store.messages.waitingForPages(
+    [{ to: { kind: 'issue', id: f.issueId } }],
+    1000,
+  )
+  expect(held).toHaveLength(size)
 }
 
 describe('a pass over held issue mail: pinned statement counts at 5 and 150 held messages [POD-6229]', () => {
@@ -345,13 +424,12 @@ describe('a pass over held issue mail: pinned statement counts at 5 and 150 held
   it('the pass itself: the members of the issue and the sender read once (POD-6231)', async () => {
     await expectConstantStatements<HeldIssueMail>(
       {
-        name: 'onIssueEligibilityChanged + flushDeliveryTriggers (held issue mail)',
+        name: 'deliverTarget (held issue mail)',
         sizes: [5, 150],
         setup: heldIssueMail,
         target: (f) => f.store,
         run: async (f) => {
-          await f.reg.modules.messages.onIssueEligibilityChanged(f.issueId)
-          await f.reg.modules.messages.flushDeliveryTriggers()
+          await f.reg.modules.messages.deliverTarget({ kind: 'issue', id: f.issueId })
         },
         check: async (_result, f, size) => await stillHeld(f, size),
         teardown: releaseHeld,
@@ -386,16 +464,13 @@ describe("a pass's member lists [POD-6229]", () => {
         )
       }
       const reads = memberReads(h)
-      await h.svc.onIssueEligibilityChanged(id)
-      await h.svc.flushDeliveryTriggers()
+      await h.svc.deliverTarget({ kind: 'issue', id })
       expect(reads).toHaveBeenCalledTimes(1)
       expect(h.pushes).toHaveLength(0)
       // Only the pass shares: a second one reads afresh.
-      await h.svc.onIssueEligibilityChanged(id)
-      await h.svc.flushDeliveryTriggers()
+      await h.svc.deliverTarget({ kind: 'issue', id })
       expect(reads).toHaveBeenCalledTimes(2)
     } finally {
-      h.svc.dispose()
       await h.store.close()
     }
   })
@@ -424,8 +499,7 @@ describe("a pass's member lists [POD-6229]", () => {
         row('after', id, 'wait', '2026-07-20T11:00:01.000Z'),
       )
       const reads = memberReads(h)
-      await h.svc.onIssueEligibilityChanged(id)
-      await h.svc.flushDeliveryTriggers()
+      await h.svc.deliverTarget({ kind: 'issue', id })
       // The wait row went to the running session; with the list read before
       // the wake it would have been held for a session still parked.
       expect(
@@ -439,7 +513,6 @@ describe("a pass's member lists [POD-6229]", () => {
       ])
       expect(reads).toHaveBeenCalledTimes(2)
     } finally {
-      h.svc.dispose()
       await h.store.close()
     }
   })

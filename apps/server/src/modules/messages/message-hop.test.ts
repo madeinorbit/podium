@@ -63,9 +63,8 @@ async function markedCase(mark: HopMark) {
       expect(hop).toBe(hopMessage().hop)
       return 1
     },
-    close: async (svc: MessageDeliveryService) => svc.dispose(),
+    close: async (_svc: MessageDeliveryService) => {},
     dispose: async () => {
-      h.svc.dispose()
       await h.store.close()
     },
   }
@@ -88,24 +87,19 @@ describe('saved message turn hop', () => {
         const from = hop % 2 === 0 ? a : b
         const to = hop % 2 === 0 ? b : a
         const svc = restart(h)
-        try {
-          const sent = await svc.send(
-            messageTestWriter(h.store),
-            { kind: 'agent', sessionId: from, issueId: issue.id },
-            { to: { kind: 'session', id: to }, body: `hop ${hop}`, lifecycle: 'wake' },
-          )
-          expect(sent.message.hop).toBe(hop)
-          expect(sent.message.lifecycle).toBe(hop > HOP_LIMIT ? 'wait' : 'wake')
-          if (hop > HOP_LIMIT)
-            expect(sent.message.clampedFrom).toContain(`hop limit (depth ${hop} > ${HOP_LIMIT})`)
-          // A handed-on row supplies the other agent's next turn's context.
-          expect(await h.store.messages.turnHopOf(to)).toBe(hop)
-        } finally {
-          svc.dispose()
-        }
+        const sent = await svc.send(
+          messageTestWriter(h.store),
+          { kind: 'agent', sessionId: from, issueId: issue.id },
+          { to: { kind: 'session', id: to }, body: `hop ${hop}`, lifecycle: 'wake' },
+        )
+        expect(sent.message.hop).toBe(hop)
+        expect(sent.message.lifecycle).toBe(hop > HOP_LIMIT ? 'wait' : 'wake')
+        if (hop > HOP_LIMIT)
+          expect(sent.message.clampedFrom).toContain(`hop limit (depth ${hop} > ${HOP_LIMIT})`)
+        // A handed-on row supplies the other agent's next turn's context.
+        expect(await h.store.messages.turnHopOf(to)).toBe(hop)
       }
     } finally {
-      h.svc.dispose()
       await h.store.close()
     }
   })
@@ -144,7 +138,6 @@ describe('saved message turn hop', () => {
         expect(hopOnly(newer).statements).toBe(0)
         expect(await h.store.messages.turnHopOf(HOP_SESSION)).toBe(4)
       } finally {
-        h.svc.dispose()
         await h.store.close()
       }
     })
@@ -171,7 +164,6 @@ describe('saved message turn hop', () => {
           check: async (_result, h) =>
             expect(await h.store.messages.turnHopOf(HOP_SESSION)).toBe(2),
           teardown: async (h) => {
-            h.svc.dispose()
             await h.store.close()
           },
         },
@@ -208,7 +200,6 @@ describe('saved message turn hop', () => {
         check: async (result) =>
           expect((result as { message: { hop: number } }).message.hop).toBe(3),
         teardown: async (h) => {
-          h.svc.dispose()
           await h.store.close()
         },
       },

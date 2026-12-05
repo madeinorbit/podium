@@ -10,24 +10,21 @@
  *
  * WHAT THIS OWNS, and what it deliberately does not:
  *
- *  - It owns `wakeCooldownTimers` outright. No
- *    other module holds a reference to any of them; the timers in particular
- *    never leave, which is why {@link DeliveryBrakes.dispose} can promise the
- *    process is clear of them.
+ *  - It holds no state: the cooldown is a row per key (`message_wake_cooldowns`,
+ *    claimed by a guarded write, POD-7914) and the budget a counter row per
+ *    issue and day (POD-7915).
  *  - It does NOT derive brake keys. A wake key is `sender|target-issue`, and
  *    resolving a session target to its issue is the delivery service's job —
  *    it holds the session→issue map. Re-deriving the key here would let the
  *    key the cooldown WRITES drift from the key the send path CHECKS, and the
  *    two are compared: an asymmetric key silently disables the brake instead of
  *    failing. Keys arrive as parameters.
- *  - It does NOT queue deliveries. When a cooldown elapses the targets that
- *    were waiting on it are handed back through `onCooldownElapsed`, and the
- *    scheduler decides what to do with them.
+ *  - It does NOT decide when a held row is tried again. The delivery job of
+ *    the row's target is due again at the end of the window (POD-7917).
  */
 
 import type { IssueId } from '@podium/model'
 import type { MessagesRepository } from '../../store/messages'
-import { type DeliveryTarget, deliveryTargetKey } from './targets'
 
 /** One wake per (sender, target-issue) per this window (brake 1). */
 export const WAKE_COOLDOWN_MS = 10 * 60_000
@@ -44,21 +41,9 @@ export interface DeliveryBrakeDeps {
     'getWakeCooldown' | 'getWakeCooldowns' | 'claimWakeCooldown' | 'takeSpawnBudget'
   >
   now(): string
-  /** A cooldown expired: these targets were waiting on it and may be retried
-   *  now. Called from a timer, so it must not throw. */
-  onCooldownElapsed(targets: readonly DeliveryTarget[]): void
 }
 
 export class DeliveryBrakes {
-  /** One restart-recoverable wake-cooldown timer per sender+target brake key. */
-  private readonly wakeCooldownTimers = new Map<
-    string,
-    {
-      deadline: number
-      timer: ReturnType<typeof setTimeout>
-      targets: Map<string, DeliveryTarget>
-    }
-  >()
   constructor(private readonly deps: DeliveryBrakeDeps) {}
 
   private nowMs(): number {
@@ -89,32 +74,6 @@ export class DeliveryBrakes {
     return primed
   }
 
-  /** Arm one timer for every queued target sharing a sender+issue cooldown key.
-   *  The caller passes the durable row's time, so reconcileQueued() restores
-   *  the same deadline after restart. */
-  scheduleWakeRetry(key: string, target: DeliveryTarget, attemptedAt: number): void {
-    const deadline = attemptedAt + WAKE_COOLDOWN_MS
-    const existing = this.wakeCooldownTimers.get(key)
-    if (existing && existing.deadline === deadline) {
-      existing.targets.set(deliveryTargetKey(target), target)
-      return
-    }
-    if (existing) clearTimeout(existing.timer)
-    const targets = existing?.targets ?? new Map<string, DeliveryTarget>()
-    targets.set(deliveryTargetKey(target), target)
-    const timer = setTimeout(
-      () => {
-        const pending = this.wakeCooldownTimers.get(key)
-        if (!pending || pending.deadline !== deadline) return
-        this.wakeCooldownTimers.delete(key)
-        this.deps.onCooldownElapsed([...pending.targets.values()])
-      },
-      Math.max(1, deadline - this.nowMs()),
-    )
-    timer.unref?.()
-    this.wakeCooldownTimers.set(key, { deadline, timer, targets })
-  }
-
   /** Only the caller whose guarded write commits may queueText/spawn. The
    *  attempt remains charged if that later wake fails, as before. */
   async claimWake(key: string, primed?: Map<string, number>): Promise<boolean> {
@@ -139,16 +98,5 @@ export class DeliveryBrakes {
     const day = this.deps.now().slice(0, 10)
     const count = await this.deps.messages.takeSpawnBudget(key, day, SPAWN_BUDGET_PER_DAY)
     return { ok: count !== null, count: count ?? SPAWN_BUDGET_PER_DAY }
-  }
-
-  /**
-   * Every timer this owner armed, cleared. The service's `dispose()` calls
-   * this; nothing else can, because nothing else holds the map. A brake timer
-   * that outlives the service would call back into a disposed scheduler ten
-   * minutes after shutdown — the shape POD-1390 found in session memory.
-   */
-  dispose(): void {
-    for (const pending of this.wakeCooldownTimers.values()) clearTimeout(pending.timer)
-    this.wakeCooldownTimers.clear()
   }
 }

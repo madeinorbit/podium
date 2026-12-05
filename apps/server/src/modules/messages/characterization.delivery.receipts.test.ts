@@ -137,7 +137,7 @@ describe('flag-on delivery: an unconfirmed row is unknown, never a retry (R2)', 
       target,
       "the agent's machine did not answer the forward in time",
     )
-    await h.svc.sweep()
+    await h.runDelivery()
 
     expect(await h.svc.message(r.id)).toMatchObject({ deliveryStatus: after, held })
     expect((await h.events(['message.unknown'])).length - transitionsBefore).toBe(
@@ -162,8 +162,8 @@ describe('flag-on delivery: an unconfirmed row is unknown, never a retry (R2)', 
     // THE RETRY STORM THIS FORBIDS. If `unknown` were treated as a failure,
     // every sweep tick would re-push a message the agent may well have received
     // — worst on a slow agent, which is the likeliest producer of the outcome.
-    await h.svc.sweep()
-    await h.svc.sweep()
+    await h.runDelivery()
+    await h.runDelivery()
     expect(h.pushes).toHaveLength(afterSend)
   })
 

@@ -18,6 +18,7 @@ import { daemonObserver } from './test-support/daemon-observer'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { runJobNow } from './test-support/jobs'
 import { reportAnyToServer, reportToServer } from './test-support/machine-reports'
+import { pendingMessages } from './test-support/message-delivery-jobs'
 import { openTestStore } from './test-support/open-test-store'
 import { runStarted } from './test-support/session-run'
 
@@ -109,7 +110,7 @@ async function durableCounts(
     ))
       ? 1
       : 0,
-    queuedParentNudges: (await store.messages.listQueued()).filter(
+    queuedParentNudges: (await pendingMessages(store)).filter(
       (message) => message.fromKind === 'system' && message.body.includes(childId),
     ).length,
   }

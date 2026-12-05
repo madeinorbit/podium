@@ -51,7 +51,7 @@ export function noticeMessageId(factKey: string, sessionId: SessionId, eventId: 
  * added.
  *
  * Stored is the answer. Once `send` returns, the notice is durable and its fate
- * is the row's: a push the transport refused is re-tried by the delivery sweep,
+ * is the row's: a push the transport refused is re-tried by its delivery job,
  * and a notice to a session that no longer exists fails on its own row. A
  * system sender is told of no failure (there is nobody to tell). Only a send
  * that throws before the row is stored leaves the fact unclaimed for the held

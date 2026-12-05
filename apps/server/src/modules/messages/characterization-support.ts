@@ -43,6 +43,7 @@ import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
+import { runDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { metaAsFacts, sessionReadPorts } from '../../test-support/session-facts'
@@ -209,6 +210,9 @@ export interface MailHarness {
   issues: IssueService
   svc: MessageDeliveryService
   gate: MessageGate
+  /** Run every delivery job row once (POD-7917): what the safety net, a cooldown's end and
+   *  the 30-minute re-check run later. `due` runs only the rows a trigger made due now. */
+  runDelivery(which?: 'due' | 'all'): Promise<void>
   /** Live session inventory — mutate in place to change delivery-time state. */
   sessions: SessionMeta[]
   /** Every push at the transport seam, in order, bodies verbatim. */
@@ -529,6 +533,9 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
     issues,
     svc,
     gate,
+    runDelivery: async (which = 'all') => {
+      await runDeliveryJobs(store, svc, { which })
+    },
     sessions,
     pushes,
     /** Every receipt the driver answered with, in order (POD-1761 W4). */

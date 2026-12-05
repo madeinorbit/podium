@@ -587,7 +587,7 @@ describe('the queued-send rejection is live through the COMPOSED pair, not just 
     // drain — the one mutation this scenario is about.
     hidden.push(target.id)
     h.put({ sessionId: asSessionId('sTarget'), issueId: target.id, phase: 'idle' })
-    await h.svc.sweep()
+    await h.runDelivery()
 
     // Never applied…
     expect((await h.svc.message(accepted.id))?.deliveryStatus).toBe('failed')
@@ -618,7 +618,7 @@ describe('the queued-send rejection is live through the COMPOSED pair, not just 
       },
     )) as { id: string; disposition: string }
     h.put({ sessionId: asSessionId('sTarget'), issueId: target.id, phase: 'idle' })
-    await h.svc.sweep()
+    await h.runDelivery()
 
     expect((await h.svc.message(accepted.id))?.deliveryStatus).not.toBe('failed')
     expect(h.pushes.filter((p) => p.sessionId === 'sTarget').length).toBeGreaterThan(0)

@@ -119,7 +119,7 @@ describe('steward notices travel as messages', () => {
     // undeliverable: a failure found after the send is the one that tells a
     // sender — and a system sender has nobody to tell (POD-4778).
     h.sessions.splice(0, h.sessions.length)
-    await h.svc.sweep()
+    await h.runDelivery()
 
     expect((await h.svc.message(id))?.deliveryStatus).toBe('failed')
     expect(await h.svc.message(failureNoticeId(id))).toBeNull()

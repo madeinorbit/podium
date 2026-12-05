@@ -363,7 +363,6 @@ describe('upgrade rehearsal', () => {
       'planner statistics',
       'sessions recovery',
       'issues catch-up',
-      'queued messages recovery',
       'setup enrollment',
       'machines updates adoption',
       'listen',

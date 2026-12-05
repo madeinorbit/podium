@@ -691,7 +691,7 @@ describe('characterization: duplicate delivery is impossible by timer (D7)', () 
     expect(h.pushes).toHaveLength(1)
     for (let i = 0; i < 4; i++) {
       h.advance(LONG_AFTER_MS + 1)
-      await h.svc.sweep()
+      await h.runDelivery()
     }
     expect(h.pushes).toHaveLength(1)
     expect(await kinds(h)).not.toContain('message.requeued')
@@ -718,7 +718,7 @@ describe('characterization: duplicate delivery is impossible by timer (D7)', () 
     // A pointer is confirmed by an inbox READ, never by echo, and is never
     // re-pushed however long the sweep runs.
     h.advance(LONG_AFTER_MS * 5)
-    await h.svc.sweep()
+    await h.runDelivery()
     expect(h.pushes).toHaveLength(2)
   })
 })

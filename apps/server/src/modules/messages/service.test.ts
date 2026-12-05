@@ -23,6 +23,16 @@ import type { IssueRow, MessageRow, SessionStore } from '../../store'
 import { NotificationArbiter } from '../../store/notification-facts'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { captureLogs } from '../../test-support/capture-logs'
+import {
+  DELIVERY_KIND,
+  deliveryJob,
+  deliveryJobKinds,
+  deliveryJobs,
+  messagesWithoutDeliveryJob,
+  pendingMessages,
+  runDeliveryJob,
+  runDeliveryJobs,
+} from '../../test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedMessage } from '../../test-support/seed-message'
@@ -30,6 +40,7 @@ import { metasAsFacts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
 import type { QueuedRetract } from '../sessions/inbox'
 import { SPAWN_BUDGET_PER_DAY, WAKE_COOLDOWN_MS } from './brakes'
+import { DELIVERY_RECHECK_MS } from './delivery-job-schedule'
 import { MessageGate } from './gate'
 import { MailAccess } from './handlers/context'
 import { INLINE_BODY_MAX, sanitizeBody, TURN_CLOSE_RULE } from './render'
@@ -350,6 +361,7 @@ async function harness(sessions: SessionMeta[] = [], opts?: HarnessOpts) {
     now: opts?.now ?? (() => '2026-07-13T00:00:00.000Z'),
     programVersion: opts?.programVersion,
   })
+  storeOfService.set(svc, store)
   return {
     store,
     svc,
@@ -361,6 +373,26 @@ async function harness(sessions: SessionMeta[] = [], opts?: HarnessOpts) {
     narrowCalls,
     issueGetLists,
   }
+}
+
+/** The store each harness's service writes, so a test runs its delivery jobs (POD-7917). */
+const storeOfService = new WeakMap<MessageDeliveryService, SessionStore>()
+
+function storeOf(svc: MessageDeliveryService): SessionStore {
+  const store = storeOfService.get(svc)
+  if (!store) throw new Error('this service was not built by the harness')
+  return store
+}
+
+/** The delivery jobs a trigger made due now, run once each (what the runner does next). */
+async function runDueDelivery(svc: MessageDeliveryService) {
+  return await runDeliveryJobs(storeOf(svc), svc)
+}
+
+/** Every delivery job, run once each: what the safety net, a cooldown's end and the
+ *  30-minute re-check run later. */
+async function runAllDelivery(svc: MessageDeliveryService) {
+  return await runDeliveryJobs(storeOf(svc), svc, { which: 'all' })
 }
 
 const IDLE = { phase: 'idle', since: 't', nativeSubagentCount: 0 } as SessionMeta['agentState']
@@ -1908,8 +1940,8 @@ describe('delivery table (state × urgency × lifecycle)', () => {
       sent.message.id,
       new Date().toISOString(),
     )
-    await svc.onSessionEligibilityChanged(asSessionId('s1'))
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await runDueDelivery(svc)
     expect(queueText).toHaveBeenCalledTimes(1)
     expect((await store.messages.getMessage(sent.message.id))?.deliveryStatus).toBe('cancelled')
   })
@@ -2198,8 +2230,10 @@ describe('containment brakes', () => {
       clampedFrom: null,
       remindedAt: null,
     })
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), sessions[0]!)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([
+      { sessionId: asSessionId('s1'), session: sessions[0]! },
+    ])
+    await runDueDelivery(svc)
     // Pushed toward s1's turn (sets the hop context); queued until confirmed.
     expect((await store.messages.getMessage('msg_deep'))!.deliveryStatus).toBe('dispatched')
     expect((await store.messages.getMessage('msg_deep'))!.injectedAt).not.toBeNull()
@@ -2243,8 +2277,8 @@ describe('pointer renderings', () => {
     expect(r2.message.deliveryStatus).toBe('stored')
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
     live.push(s)
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     expect(queued.map((q) => q.text.includes('one') || q.text.includes('two'))).toEqual([
       true,
       true,
@@ -2253,8 +2287,8 @@ describe('pointer renderings', () => {
     expect((await store.messages.getMessage(r1.message.id))!.deliveryStatus).toBe('dispatched')
     expect((await store.messages.getMessage(r1.message.id))!.injectedAt).not.toBeNull()
     // A further eligibility change must NOT re-nudge (the POD-279 storm).
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     expect(queued).toHaveLength(2)
     // Reading the inbox confirms them too (read = the pull-path delivery).
     await svc.readInbox(w, [{ kind: 'issue', id: ISSUE.id }], { consume: asSessionId('s1') })
@@ -2283,8 +2317,8 @@ describe('pointer renderings', () => {
     )
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
     live.push(s)
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     expect(queued[0]!.text).toContain('short note')
     expect(queued[0]!.text).toContain(`[podium message ${r.message.id}`)
   })
@@ -2331,7 +2365,7 @@ describe('pointer renderings', () => {
   })
 })
 
-describe('server-owned delivery retry backstop', () => {
+describe('the delivery job re-runs waiting rows (POD-7917)', () => {
   it('does not expire queued rows because calendar ownership belongs to the janitor', async () => {
     let clock = '2026-07-13T00:00:00.000Z'
     const { svc, store } = await harness([], { now: () => clock })
@@ -2342,7 +2376,7 @@ describe('server-owned delivery retry backstop', () => {
     )
     expect(r.message.deliveryStatus).toBe('stored')
     clock = '2026-07-13T02:00:00.000Z'
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('stored')
     const events = await store.events.listEventsSince(0, { kinds: ['message.expired'] })
     expect(events.some((e) => e.subject === r.message.id)).toBe(false)
@@ -2363,9 +2397,9 @@ describe('server-owned delivery retry backstop', () => {
     )
     expect(r.message.deliveryStatus).toBe('stored')
     sessions[0] = session({ sessionId: asSessionId('s1') }) // came back live
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(queued).toHaveLength(1)
-    // The sweep pushed it; the echo confirms delivered.
+    // The delivery job pushed it; the echo confirms delivered.
     await echo(svc, asSessionId('s1'), r.message.id)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('confirmed')
   })
@@ -2379,7 +2413,7 @@ describe('server-owned delivery retry backstop', () => {
   // so no number of queued rows produces a reader-scoped projection. This
   // asserts ZERO, and it is the assertion that scales — "once per pass" was
   // still O(pages) across a paged reconcile over a 5.5k-row backlog.
-  it('builds no full session pass during a sweep, however many rows are queued', async () => {
+  it('builds no full session pass during a delivery run, however many rows wait', async () => {
     const { svc, listCalls, narrowCalls } = await harness([])
     for (let i = 0; i < 5; i++) {
       const r = await svc.send(
@@ -2391,7 +2425,7 @@ describe('server-owned delivery retry backstop', () => {
     }
     listCalls.n = 0
     narrowCalls.byIssue = 0
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(listCalls.n).toBe(0)
     // ...and it did do the work: the rows were resolved by the narrow read.
     expect(narrowCalls.byIssue).toBeGreaterThan(0)
@@ -2410,7 +2444,7 @@ describe('server-owned delivery retry backstop', () => {
         )
       }
       listCalls.n = 0
-      await svc.sweep()
+      await runAllDelivery(svc)
       return listCalls.n
     }
     expect(await cost(50)).toBe(await cost(5))
@@ -2460,7 +2494,7 @@ describe('server-owned delivery retry backstop', () => {
       )
     }
     issueGetLists.length = 0
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(issueGetLists).toHaveLength(3)
     for (const list of issueGetLists) expect(list).toBeUndefined()
   })
@@ -2483,7 +2517,7 @@ describe('server-owned delivery retry backstop', () => {
       { to: { kind: 'issue', id: ISSUE.id }, body: 'young', lifecycle: 'wait' },
     )
     clock = '2026-07-21T00:00:00.000Z' // old is now 8d, young 3d
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect((await store.messages.getMessage(old.message.id))!.deliveryStatus).toBe('stored')
     expect((await store.messages.getMessage(young.message.id))!.deliveryStatus).toBe('stored')
     const events = await store.events.listEventsSince(0, { kinds: ['message.expired'] })
@@ -2507,7 +2541,7 @@ describe('server-owned delivery retry backstop', () => {
       },
     )
     clock = '2026-07-21T00:00:00.000Z' // 8d old, but explicitly expires in August
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('stored')
   })
 })
@@ -2841,13 +2875,13 @@ describe('stop-hook single reminder (pendingReminders)', () => {
 
 describe('steward deterministic fallback (systemAckFallback)', () => {
   const systemNotices = async (store: Awaited<ReturnType<typeof harness>>['store']) => {
-    const all = (await store.messages.listQueued(100))
+    const all = (await pendingMessages(store, 100))
       .concat(
         await store.messages.listMessagesFor({ kind: 'session', id: asSessionId('sX') }),
         await store.messages.listMessagesFor({ kind: 'operator' }),
       )
       .filter((m) => m.kind === 'notification' && m.fromKind === 'system')
-    // A delivered notice can surface in both listQueued and listMessagesFor — dedupe by id.
+    // A delivered notice can surface in both pendingMessages and listMessagesFor — dedupe by id.
     return [...new Map(all.map((m) => [m.id, m])).values()]
   }
 
@@ -3024,9 +3058,9 @@ describe('steward deterministic fallback (systemAckFallback)', () => {
         body: 'did it',
       },
     )
-    const before = (await store.messages.listQueued(100)).length
+    const before = (await pendingMessages(store, 100)).length
     await svc.systemAckFallback(w, asSessionId('s1'), { outcome: 'finished' })
-    expect((await store.messages.listQueued(100)).length).toBe(before) // nothing synthesized
+    expect((await pendingMessages(store, 100)).length).toBe(before) // nothing synthesized
   })
 
   it('[POD-835] a SEMANTIC reply (a substantive non-ack message in the thread) clears the nag', async () => {
@@ -3387,8 +3421,8 @@ describe('substrate body sanitizer (PTY bracketed-paste escape)', () => {
   })
 })
 
-describe('sweep cooldown key for session-addressed wakes', () => {
-  it('an unresumable session wake is not re-attempted every sweep (no budget burn / attention spam)', async () => {
+describe('cooldown key for session-addressed wakes', () => {
+  it('an unresumable session wake is not re-attempted every delivery run (no budget burn / attention spam)', async () => {
     let clock = Date.parse('2026-07-13T00:00:00.000Z')
     const spawnAttempts: string[] = []
     const sessions = [
@@ -3416,7 +3450,7 @@ describe('sweep cooldown key for session-addressed wakes', () => {
     // (session target resolves to its issue) so nothing re-fires.
     for (let i = 0; i < 5; i++) {
       clock += 60_000
-      await svc.sweep()
+      await runAllDelivery(svc)
     }
     expect(spawnAttempts).toHaveLength(1)
     expect(attention).toHaveLength(1)
@@ -3710,8 +3744,8 @@ describe('synchronous send disposition [POD-834 §04b]', () => {
     // The issue's NEXT session appears (an eligibility change) → it delivers.
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
     live.push(s)
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     expect(queued).toHaveLength(1)
     await echo(svc, asSessionId('s1'), r.message.id)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('confirmed')
@@ -3742,7 +3776,7 @@ describe('synchronous send disposition [POD-834 §04b]', () => {
     )
     expect(r.disposition).toBe('held')
     archivedIds.add(ISSUE.id) // the target issue is archived out from under it
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('failed')
     // The sender (session sX) gets exactly one steward notice about the failure.
     const notices = (
@@ -3830,8 +3864,8 @@ describe('delivered = the agent saw it, via transcript echo [POD-834 §04d]', ()
     // It still delivers legitimately once a session picks it up and echoes.
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
     live.push(s)
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     await echo(svc, asSessionId('s1'), r.message.id)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('confirmed')
     expect((await store.messages.getMessage(r.message.id))!.deliveredTo).toBe('s1')
@@ -3858,7 +3892,7 @@ describe('delivered = the agent saw it, via transcript echo [POD-834 §04d]', ()
     // The original is now delivered, so the sweep will never re-inject it.
     expect((await store.messages.getMessage(orig.message.id))!.deliveryStatus).toBe('confirmed')
     sent.length = 0
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(sent).toHaveLength(0)
   })
 
@@ -3879,7 +3913,7 @@ describe('delivered = the agent saw it, via transcript echo [POD-834 §04d]', ()
     expect(queued).toHaveLength(1)
     for (let i = 0; i < 5; i++) {
       clock += 10 * 60_000
-      await svc.sweep()
+      await runAllDelivery(svc)
     }
     expect(queued).toHaveLength(1)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
@@ -3916,7 +3950,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     clock += LONG_AFTER_MS + 1_000
     await store.messages.clearTurnHop(asSessionId('s1'))
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(queued).toHaveLength(1) // and nothing re-pushes it
     await applied(svc, asSessionId('s1'), r.message.id)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('confirmed')
@@ -3941,8 +3975,8 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     )
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
     live.push(s)
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     expect(queued).toHaveLength(2)
     expect((await store.messages.getMessage(r1.message.id))!.deliveryStatus).toBe('dispatched')
     // A turn boundary must NOT flip them delivered: the server does not know
@@ -3981,8 +4015,8 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     expect(r.message.urgency).toBe('next-turn') // peer cap allows it; not silently clamped to fyi
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
     live.push(s)
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), s)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: s }])
+    await runDueDelivery(svc)
     expect(queued).toHaveLength(1)
     expect(queued[0]!.text).not.toContain('xxxx') // the body never entered the transcript
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
@@ -3991,7 +4025,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     await store.messages.clearTurnHop(s.sessionId)
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('dispatched')
     // ... and the sweep must not nudge again past the echo window.
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(queued).toHaveLength(1)
     await svc.readInbox(w, [{ kind: 'issue', id: ISSUE.id }], { consume: asSessionId('s1') })
     expect((await store.messages.getMessage(r.message.id))!.deliveryStatus).toBe('confirmed')
@@ -4405,7 +4439,7 @@ describe('best-effort acks/notifications [POD-853]', () => {
     // Past the echo window the sweep must NEVER re-inject it (the unbounded loop).
     clock += LONG_AFTER_MS + 1_000
     queued.length = 0
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(queued).toHaveLength(0)
   })
 
@@ -4436,7 +4470,7 @@ describe('best-effort acks/notifications [POD-853]', () => {
     // Past the echo window the sweep must not resurrect it.
     clock += LONG_AFTER_MS + 1_000
     queued.length = 0
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(queued).toHaveLength(0)
   })
 
@@ -4552,8 +4586,8 @@ describe('event-driven delivery eligibility [POD-842]', () => {
 
     // Binding live is an eligibility change, not a reason to send it again.
     sessions[0] = session({ sessionId: asSessionId('s1'), status: 'live', issueId: ISSUE.id })
-    await svc.onSessionEligibilityChanged(asSessionId('s1'))
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await runDueDelivery(svc)
     expect(queued).toHaveLength(1)
   })
 
@@ -4591,8 +4625,8 @@ describe('event-driven delivery eligibility [POD-842]', () => {
       issueId: ISSUE.id,
       resume: { kind: 'claude', value: 'native-1' },
     })
-    await svc.onSessionEligibilityChanged(asSessionId('s1'))
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await runDueDelivery(svc)
 
     expect(queued).toHaveLength(2)
   })
@@ -4608,20 +4642,25 @@ describe('event-driven delivery eligibility [POD-842]', () => {
     expect(result.disposition).toBe('held')
 
     sessions.push(session({ sessionId: asSessionId('s1'), issueId: ISSUE.id }))
-    await svc.onSessionEligibilityChanged(asSessionId('s1'))
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await runDueDelivery(svc)
 
     expect(queued).toHaveLength(1)
     expect(queued[0]!.text).toContain('membership changed')
   })
 
-  it('reconciles queued rows once at startup without waiting for an idle edge', async () => {
+  it("a restart walks nothing: the waiting row's own delivery job hands it on (POD-7917)", async () => {
     const first = await harness([])
-    await first.svc.send(
+    const sent = await first.svc.send(
       w,
       { kind: 'agent', issueId: asIssueId(SENDER_ISSUE.id), sessionId: asSessionId('sender') },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'survived restart' },
     )
+    // The send's insert scheduled its target's job, as the safety net behind its own attempt.
+    const job = await deliveryJob(first.store, { kind: 'issue', id: ISSUE.id })
+    expect(job?.payloadJson).toBe(JSON.stringify({ kind: 'issue', id: ISSUE.id }))
+    expect(job?.dueAt).toBeGreaterThan(Date.now() + 20_000)
+    expect(await messagesWithoutDeliveryJob(first.store)).toEqual([])
 
     const recovered = await harness(
       [session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })],
@@ -4629,127 +4668,126 @@ describe('event-driven delivery eligibility [POD-842]', () => {
         store: first.store,
       },
     )
-    await recovered.svc.reconcileQueued()
+    expect(recovered.queued).toHaveLength(0)
+    await runAllDelivery(recovered.svc)
 
     expect(recovered.queued).toHaveLength(1)
     expect(recovered.queued[0]!.text).toContain('survived restart')
+    expect((await first.store.messages.getMessage(sent.message.id))?.deliveryStatus).not.toBe(
+      'stored',
+    )
+    // Nothing waits any more: the run removed its row.
+    expect(await deliveryJobs(first.store)).toEqual([])
   })
 
-  it('recovers a queued wake with a one-shot trigger when its durable cooldown expires', async () => {
-    vi.useFakeTimers()
-    try {
-      let clock = Date.parse('2026-07-13T00:00:00.000Z')
-      let transportReady = false
-      const sessions = [
-        session({
-          sessionId: asSessionId('s1'),
-          status: 'hibernated',
-          agentState: undefined,
-          issueId: ISSUE.id,
-          resume: { kind: 'claude', value: 'native-1' },
-        }),
-      ]
-      const first = await harness(sessions, {
-        now: () => new Date(clock).toISOString(),
-        queueText: async () =>
-          transportReady ? { ok: true, queued: true } : { ok: false, reason: 'offline' },
-      })
-      await first.svc.send(
-        w,
-        { kind: 'superagent' },
-        {
-          to: { kind: 'session', id: asSessionId('s1') },
-          body: 'after cooldown',
-          urgency: 'next-turn',
-          lifecycle: 'wake',
-        },
-      )
-      expect(first.queued).toHaveLength(1)
-      first.svc.dispose()
+  it('a wake held by its cooldown is due again at the end of the window, across a restart', async () => {
+    let clock = Date.parse('2026-07-13T00:00:00.000Z')
+    const sessions = [
+      session({
+        sessionId: asSessionId('s1'),
+        status: 'hibernated',
+        agentState: undefined,
+        issueId: ISSUE.id,
+        resume: { kind: 'claude', value: 'native-1' },
+      }),
+    ]
+    let transportReady = false
+    const first = await harness(sessions, {
+      now: () => new Date(clock).toISOString(),
+      queueText: async () =>
+        transportReady ? { ok: true, queued: true } : { ok: false, reason: 'offline' },
+    })
+    await first.svc.send(
+      w,
+      { kind: 'superagent' },
+      {
+        to: { kind: 'session', id: asSessionId('s1') },
+        body: 'after cooldown',
+        urgency: 'next-turn',
+        lifecycle: 'wake',
+      },
+    )
+    expect(first.queued).toHaveLength(1)
 
-      // Fresh service, same durable rows: startup reconcile must restore the
-      // remaining cooldown as a one-shot timer rather than waiting for a sweep.
-      transportReady = true
-      const recovered = await harness(sessions, {
-        store: first.store,
-        now: () => new Date(clock).toISOString(),
-        queueText: async () => ({ ok: true, queued: true }),
-      })
-      await recovered.svc.reconcileQueued()
-      expect(recovered.queued).toHaveLength(0)
+    // Fresh service, same rows: the job's run finds the wake held and is due again when the
+    // window ends, by the saved cooldown row (no timer anywhere).
+    transportReady = true
+    clock += 4 * 60_000
+    const recovered = await harness(sessions, {
+      store: first.store,
+      now: () => new Date(clock).toISOString(),
+      queueText: async () => ({ ok: true, queued: true }),
+    })
+    const before = Date.now()
+    const [run] = await runAllDelivery(recovered.svc)
+    expect(run?.outcome).toBe('again')
+    expect(recovered.queued).toHaveLength(0)
+    const due = (await deliveryJob(first.store, { kind: 'session', id: 's1' }))?.dueAt ?? 0
+    // Six minutes of the window are left.
+    expect(due - before).toBeGreaterThan(WAKE_COOLDOWN_MS - 4 * 60_000 - 5_000)
+    expect(due - Date.now()).toBeLessThanOrEqual(WAKE_COOLDOWN_MS - 4 * 60_000)
 
-      clock += WAKE_COOLDOWN_MS + 1
-      await vi.advanceTimersByTimeAsync(WAKE_COOLDOWN_MS + 1)
-      await recovered.svc.flushDeliveryTriggers()
-
-      expect(recovered.queued).toHaveLength(1)
-      recovered.svc.dispose()
-    } finally {
-      vi.useRealTimers()
-    }
+    clock += WAKE_COOLDOWN_MS
+    await runAllDelivery(recovered.svc)
+    expect(recovered.queued).toHaveLength(1)
+    expect(await deliveryJobs(first.store)).toEqual([])
   })
 
-  it('dispose() leaves NO armed timer — every owner is disposed, not just the service', async () => {
-    // POD-1390's defect class: SessionRegistry.dispose() never touched
-    // modules.memory, so memory-owned work resolved ten seconds after the
-    // SQLite handle closed. POD-1397 created three fresh places to drop that —
-    // the brakes and the scheduler are separate owners now and each arms its
-    // own timers — and nothing asserted dispose() reaches them. A dropped
-    // delegation leaves a wake cooldown or a retry page firing into a service
-    // whose store is shut.
-    //
-    // getTimerCount() is the witness rather than a per-timer assertion, because
-    // it also fires for a timer some future owner adds without a disposer,
-    // which is exactly how this defect arrives.
-    vi.useFakeTimers()
-    try {
-      const clock = Date.parse('2026-07-13T00:00:00.000Z')
-      const sessions = [
-        session({
-          sessionId: asSessionId('s1'),
-          status: 'hibernated',
-          agentState: undefined,
-          issueId: ISSUE.id,
-          resume: { kind: 'claude', value: 'native-1' },
-        }),
-      ]
-      const first = await harness(sessions, {
-        now: () => new Date(clock).toISOString(),
-        queueText: async () => ({ ok: false, reason: 'offline' }),
-      })
-      await first.svc.send(
-        w,
-        { kind: 'superagent' },
-        {
-          to: { kind: 'session', id: asSessionId('s1') },
-          body: 'after cooldown',
-          urgency: 'next-turn',
-          lifecycle: 'wake',
+  it('a row held by the used-up spawn budget is due again at the start of the next UTC day', async () => {
+    const clock = Date.parse('2026-07-13T18:00:00.000Z')
+    const spawns: string[] = []
+    const { svc, store } = await harness([], {
+      now: () => new Date(clock).toISOString(),
+      spawnOnWake: {
+        spawn: async ({ message }) => {
+          spawns.push(message.id)
+          return { ok: true, sessionId: asSessionId(`spawned-${spawns.length}`) }
         },
-      )
-      first.svc.dispose()
+      },
+    })
+    // Today's budget of the issue is spent already.
+    for (let i = 0; i < SPAWN_BUDGET_PER_DAY; i++) await svc.takeSpawnBudget(ISSUE.id)
+    const over = await svc.send(
+      w,
+      { kind: 'operator' },
+      { to: { kind: 'issue', id: ISSUE.id }, body: 'tomorrow', lifecycle: 'wake' },
+    )
+    expect(over.message.deliveryStatus).toBe('stored')
+    expect(spawns).toHaveLength(0)
+    const before = Date.now()
+    const [run] = await runAllDelivery(svc)
+    expect(run?.outcome).toBe('again')
+    const due = (await deliveryJob(store, { kind: 'issue', id: ISSUE.id }))?.dueAt ?? 0
+    // Six hours to the next UTC day, by the service's clock, not 30 minutes.
+    expect(due - before).toBeGreaterThan(6 * 60 * 60_000 - 5_000)
+    expect(due - Date.now()).toBeLessThanOrEqual(6 * 60 * 60_000)
+  })
 
-      const recovered = await harness(sessions, {
-        store: first.store,
-        now: () => new Date(clock).toISOString(),
-        queueText: async () => ({ ok: true, queued: true }),
-      })
-      // The cooldown is still hot, so the row stays queued and the BRAKE arms a
-      // one-shot retry timer for the moment it expires.
-      await recovered.svc.reconcileQueued()
-      const afterBrake = vi.getTimerCount()
-      expect(afterBrake).toBeGreaterThan(0)
-      // A fresh eligibility trigger arms the SCHEDULER's coalescing flush on top
-      // of it, so both owners hold a timer and dropping either delegation is
-      // caught below rather than masked by the other.
-      await recovered.svc.onSessionEligibilityChanged(asSessionId('s1'))
-      expect(vi.getTimerCount()).toBeGreaterThan(afterBrake)
-
-      recovered.svc.dispose()
-      expect(vi.getTimerCount()).toBe(0)
-    } finally {
-      vi.useRealTimers()
-    }
+  it('any other waiting row is due again after 30 minutes, not before', async () => {
+    const sessions = [session({ sessionId: asSessionId('s1'), status: 'hibernated' })]
+    const { svc, store } = await harness(sessions)
+    await svc.send(
+      w,
+      { kind: 'superagent' },
+      {
+        to: { kind: 'session', id: asSessionId('s1') },
+        body: 'later',
+        urgency: 'next-turn',
+        lifecycle: 'wait',
+      },
+    )
+    const before = Date.now()
+    const [run] = await runAllDelivery(svc)
+    expect(run?.outcome).toBe('again')
+    const due = (await deliveryJob(store, { kind: 'session', id: 's1' }))?.dueAt ?? 0
+    expect(due - before).toBeGreaterThan(DELIVERY_RECHECK_MS - 5_000)
+    expect(due - Date.now()).toBeLessThanOrEqual(DELIVERY_RECHECK_MS)
+    // A trigger brings it forward.
+    sessions[0] = session({ sessionId: asSessionId('s1') })
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: sessions[0] }])
+    expect(
+      (await deliveryJob(store, { kind: 'session', id: 's1' }))?.dueAt ?? Infinity,
+    ).toBeLessThanOrEqual(Date.now())
   })
 
   it('coalesces duplicate eligibility triggers into one delivery attempt', async () => {
@@ -4762,10 +4800,10 @@ describe('event-driven delivery eligibility [POD-842]', () => {
     )
     sessions.push(session({ sessionId: asSessionId('s1'), issueId: ISSUE.id }))
 
-    await svc.onSessionEligibilityChanged(asSessionId('s1'))
-    await svc.onSessionEligibilityChanged(asSessionId('s1'))
-    await svc.onIssueEligibilityChanged(ISSUE.id)
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await svc.onIssuesEligibilityChanged([ISSUE.id])
+    await runDueDelivery(svc)
 
     expect(queued).toHaveLength(1)
   })
@@ -4808,184 +4846,211 @@ function queuedDeliveryRow(
 }
 
 describe('event-driven delivery review boundaries [POD-842]', () => {
-  it('continues the bounded backstop past 100 permanently ineligible rows', async () => {
-    vi.useFakeTimers()
-    try {
-      const { store, svc, queued } = await harness([
-        session({ sessionId: asSessionId('deliverable') }),
-      ])
-      for (let i = 0; i < 100; i += 1) {
-        await seedMessage(
-          store.messages,
-          queuedDeliveryRow(
-            `msg_operator_${String(i).padStart(3, '0')}`,
-            { kind: 'operator', id: null },
-            `2026-07-13T00:00:00.${String(i).padStart(3, '0')}Z`,
-          ),
-        )
-      }
+  it('operator rows have no delivery job and never hold a target back', async () => {
+    const { store, svc, queued } = await harness([
+      session({ sessionId: asSessionId('deliverable') }),
+    ])
+    for (let i = 0; i < 100; i += 1) {
       await seedMessage(
         store.messages,
         queuedDeliveryRow(
-          'msg_newer_deliverable',
-          { kind: 'session', id: 'deliverable' },
-          '2026-07-13T00:00:01.000Z',
+          `msg_operator_${String(i).padStart(3, '0')}`,
+          { kind: 'operator', id: null },
+          `2026-07-13T00:00:00.${String(i).padStart(3, '0')}Z`,
         ),
       )
-
-      await svc.sweep()
-      expect(queued).toHaveLength(0)
-      await vi.runAllTimersAsync()
-      await svc.flushDeliveryTriggers()
-
-      expect(queued).toHaveLength(1)
-      expect(queued[0]?.text).toContain('msg_newer_deliverable')
-      svc.dispose()
-    } finally {
-      vi.useRealTimers()
     }
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow(
+        'msg_newer_deliverable',
+        { kind: 'session', id: 'deliverable' },
+        '2026-07-13T00:00:01.000Z',
+      ),
+    )
+    expect((await deliveryJobs(store)).map((row) => row.key)).toEqual(['session:deliverable'])
+
+    await runAllDelivery(svc)
+
+    expect(queued).toHaveLength(1)
+    expect(queued[0]?.text).toContain('msg_newer_deliverable')
   })
 
-  it('continues a target scan past 200 awaiting-confirmation rows', async () => {
-    vi.useFakeTimers()
-    try {
-      const { store, svc, queued } = await harness([session({ sessionId: asSessionId('s1') })])
-      for (let i = 0; i < 201; i += 1) {
-        await seedMessage(
-          store.messages,
-          queuedDeliveryRow(
-            `msg_awaiting_${String(i).padStart(3, '0')}`,
-            { kind: 'session', id: asSessionId('s1') },
-            `2026-07-13T00:00:00.${String(i).padStart(3, '0')}Z`,
-            {
-              urgency: 'fyi',
-              injectedAt: '2026-07-13T00:00:00.000Z',
-              deliveredTo: asSessionId('s1'),
-            },
-          ),
-        )
-        await store.messages.markDispatched(
-          fixtureWriteScope(),
+  it('reads only waiting rows: 201 rows awaiting confirmation hold nothing back', async () => {
+    const { store, svc, queued } = await harness([session({ sessionId: asSessionId('s1') })])
+    for (let i = 0; i < 201; i += 1) {
+      await seedMessage(
+        store.messages,
+        queuedDeliveryRow(
           `msg_awaiting_${String(i).padStart(3, '0')}`,
-          asSessionId('s1'),
-          '2026-07-13T00:00:00.000Z',
-        )
-      }
+          { kind: 'session', id: asSessionId('s1') },
+          `2026-07-13T00:00:00.${String(i).padStart(3, '0')}Z`,
+          {
+            urgency: 'fyi',
+            injectedAt: '2026-07-13T00:00:00.000Z',
+            deliveredTo: asSessionId('s1'),
+          },
+        ),
+      )
+      await store.messages.markDispatched(
+        fixtureWriteScope(),
+        `msg_awaiting_${String(i).padStart(3, '0')}`,
+        asSessionId('s1'),
+        '2026-07-13T00:00:00.000Z',
+      )
+    }
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow(
+        'msg_after_awaiting',
+        { kind: 'session', id: asSessionId('s1') },
+        '2026-07-13T00:00:01.000Z',
+      ),
+    )
+
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    const [run] = await runDueDelivery(svc)
+
+    expect(run?.outcome).toBe('done')
+    expect(queued).toHaveLength(1)
+    expect(queued[0]?.text).toContain('msg_after_awaiting')
+  })
+
+  it('walks a target past a full page of rows held by the cooldown, in one run', async () => {
+    const clock = Date.parse('2026-07-13T00:00:00.000Z')
+    const sessions = [
+      session({
+        sessionId: asSessionId('s1'),
+        status: 'hibernated',
+        agentState: undefined,
+        issueId: ISSUE.id,
+        resume: { kind: 'claude', value: 'native-1' },
+      }),
+    ]
+    const { store, svc, queued } = await harness(sessions, {
+      now: () => new Date(clock).toISOString(),
+      queueText: async () => ({ ok: true, queued: true }),
+    })
+    // The sender woke this issue a minute ago: every wake of its page is held.
+    await store.messages.recordWakeCooldown('superagent|iss_a', '2026-07-12T23:59:00.000Z')
+    for (let i = 0; i < 4; i += 1) {
       await seedMessage(
         store.messages,
         queuedDeliveryRow(
-          'msg_after_awaiting',
+          `msg_held_${i}`,
           { kind: 'session', id: asSessionId('s1') },
-          '2026-07-13T00:00:01.000Z',
-        ),
-      )
-
-      await svc.onSessionEligibilityChanged(asSessionId('s1'))
-      await svc.flushDeliveryTriggers()
-      expect(queued).toHaveLength(0)
-      await vi.runAllTimersAsync()
-      await svc.flushDeliveryTriggers()
-
-      expect(queued).toHaveLength(1)
-      expect(queued[0]?.text).toContain('msg_after_awaiting')
-      svc.dispose()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('enumerates more than 2000 distinct restart targets in bounded turns', async () => {
-    vi.useFakeTimers()
-    try {
-      const { store, svc } = await harness([])
-      for (let i = 0; i < 2001; i += 1) {
-        await seedMessage(
-          store.messages,
-          queuedDeliveryRow(
-            `msg_restart_${String(i).padStart(4, '0')}`,
-            { kind: 'issue', id: `iss_missing_${String(i).padStart(4, '0')}` },
-            '2026-07-13T00:00:00.000Z',
-          ),
-        )
-      }
-
-      await svc.reconcileQueued()
-      await vi.runAllTimersAsync()
-      await svc.flushDeliveryTriggers()
-
-      expect((await store.messages.getMessage('msg_restart_2000'))?.deliveryStatus).toBe('failed')
-      svc.dispose()
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('persists an old failed wake attempt across restart despite 500 unrelated wakes', async () => {
-    vi.useFakeTimers()
-    try {
-      let clock = Date.parse('2026-07-13T00:00:00.000Z')
-      const sessions = [
-        session({
-          sessionId: asSessionId('s1'),
-          status: 'hibernated',
-          agentState: undefined,
-          issueId: ISSUE.id,
-          resume: { kind: 'claude', value: 'native-1' },
-        }),
-      ]
-      const first = await harness(sessions, {
-        now: () => new Date(clock).toISOString(),
-        queueText: async () => ({ ok: false, reason: 'offline' }),
-      })
-      for (let i = 0; i < 501; i += 1) {
-        await seedMessage(
-          first.store.messages,
-          queuedDeliveryRow(
-            `msg_unrelated_wake_${String(i).padStart(3, '0')}`,
-            { kind: 'session', id: `unrelated_${i}` },
-            `2026-07-12T23:59:59.${String(i).padStart(3, '0')}Z`,
-            {
-              lifecycle: 'wake',
-              deliveryStatus: 'confirmed',
-              deliveredAt: '2026-07-13T00:00:00.000Z',
-            },
-          ),
-        )
-      }
-      await seedMessage(
-        first.store.messages,
-        queuedDeliveryRow(
-          'msg_old_failed_wake',
-          { kind: 'session', id: asSessionId('s1') },
-          '2026-01-01T00:00:00.000Z',
+          `2026-07-13T00:00:00.00${i}Z`,
           { lifecycle: 'wake' },
         ),
       )
-
-      await first.svc.onSessionEligibilityChanged(asSessionId('s1'))
-      await first.svc.flushDeliveryTriggers()
-      expect(first.queued).toHaveLength(1)
-      expect(await first.store.messages.getWakeCooldown('superagent|iss_a')).toBe(
-        '2026-07-13T00:00:00.000Z',
-      )
-      first.svc.dispose()
-
-      const recovered = await harness(sessions, {
-        store: first.store,
-        now: () => new Date(clock).toISOString(),
-        queueText: async () => ({ ok: true, queued: true }),
-      })
-      await recovered.svc.reconcileQueued()
-      expect(recovered.queued).toHaveLength(0)
-
-      clock += WAKE_COOLDOWN_MS
-      await vi.advanceTimersByTimeAsync(WAKE_COOLDOWN_MS)
-      await recovered.svc.flushDeliveryTriggers()
-      expect(recovered.queued).toHaveLength(1)
-      recovered.svc.dispose()
-    } finally {
-      vi.useRealTimers()
     }
+    // Behind the held page: a wake from the operator, which the sender's cooldown does not hold
+    // (a wait row would stay held for a parked session's next run, whatever the walk does).
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow(
+        'msg_behind',
+        { kind: 'session', id: asSessionId('s1') },
+        '2026-07-13T00:00:01.000Z',
+        { fromKind: 'operator', urgency: 'next-turn', lifecycle: 'wake' },
+      ),
+    )
+    const kinds = deliveryJobKinds(svc, { maxItems: 2 })
+    const run = await runDeliveryJob(store, svc, { kind: 'session', id: 's1' }, kinds)
+    expect(run?.outcome).toBe('again')
+    expect(queued.map((q) => q.text).join('')).toContain('msg_behind')
+    expect(queued.map((q) => q.text).join('')).not.toContain('msg_held_0')
+  })
+
+  it('every target with a waiting row gets its job, a page at a time (2001 targets)', async () => {
+    const { store, svc } = await harness([])
+    for (let i = 0; i < 2001; i += 1) {
+      await seedMessage(
+        store.messages,
+        queuedDeliveryRow(
+          `msg_restart_${String(i).padStart(4, '0')}`,
+          { kind: 'issue', id: `iss_missing_${String(i).padStart(4, '0')}` },
+          '2026-07-13T00:00:00.000Z',
+        ),
+      )
+    }
+    // As a database from before the job: waiting rows, no job rows.
+    for (const row of await store.database.jobs.ofKind(store.workspaceId, DELIVERY_KIND, 5_000))
+      await store.database.jobs.cancel(store.workspaceId, DELIVERY_KIND, row.key)
+    expect((await messagesWithoutDeliveryJob(store)).length).toBe(2001)
+
+    const walk = async () => await store.messages.scheduleEveryWaitingTarget({ pageSize: 500 })
+    if (queryAttributionEnabled) {
+      // Five pages: a read and a schedule each.
+      expect((await statementBudget(walk)).statements).toBeLessThanOrEqual(10)
+    } else await walk()
+    expect(await messagesWithoutDeliveryJob(store)).toEqual([])
+    expect((await store.database.jobs.ofKind(store.workspaceId, DELIVERY_KIND, 5_000)).length).toBe(
+      2001,
+    )
+    await runDeliveryJob(store, svc, { kind: 'issue', id: 'iss_missing_2000' })
+    expect((await store.messages.getMessage('msg_restart_2000'))?.deliveryStatus).toBe('failed')
+  })
+
+  it('a wake held across a restart behind 500 unrelated wakes is tried at its window end', async () => {
+    let clock = Date.parse('2026-07-13T00:00:00.000Z')
+    const sessions = [
+      session({
+        sessionId: asSessionId('s1'),
+        status: 'hibernated',
+        agentState: undefined,
+        issueId: ISSUE.id,
+        resume: { kind: 'claude', value: 'native-1' },
+      }),
+    ]
+    const first = await harness(sessions, {
+      now: () => new Date(clock).toISOString(),
+      queueText: async () => ({ ok: false, reason: 'offline' }),
+    })
+    for (let i = 0; i < 501; i += 1) {
+      await seedMessage(
+        first.store.messages,
+        queuedDeliveryRow(
+          `msg_unrelated_wake_${String(i).padStart(3, '0')}`,
+          { kind: 'session', id: `unrelated_${i}` },
+          `2026-07-12T23:59:59.${String(i).padStart(3, '0')}Z`,
+          {
+            lifecycle: 'wake',
+            deliveryStatus: 'confirmed',
+            deliveredAt: '2026-07-13T00:00:00.000Z',
+          },
+        ),
+      )
+    }
+    await seedMessage(
+      first.store.messages,
+      queuedDeliveryRow(
+        'msg_old_failed_wake',
+        { kind: 'session', id: asSessionId('s1') },
+        '2026-01-01T00:00:00.000Z',
+        { lifecycle: 'wake' },
+      ),
+    )
+
+    await first.svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
+    await runDueDelivery(first.svc)
+    expect(first.queued).toHaveLength(1)
+    expect(await first.store.messages.getWakeCooldown('superagent|iss_a')).toBe(
+      '2026-07-13T00:00:00.000Z',
+    )
+
+    const recovered = await harness(sessions, {
+      store: first.store,
+      now: () => new Date(clock).toISOString(),
+      queueText: async () => ({ ok: true, queued: true }),
+    })
+    const [held] = await runAllDelivery(recovered.svc)
+    expect(held?.outcome).toBe('again')
+    expect(recovered.queued).toHaveLength(0)
+
+    clock += WAKE_COOLDOWN_MS
+    await runAllDelivery(recovered.svc)
+    expect(recovered.queued).toHaveLength(1)
   })
 
   for (const transition of [
@@ -5047,8 +5112,10 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       const { svc, queued } = await harness(sessions, {
         coordinatorByIssue: new Map([[ISSUE.id, 'moving']]),
       })
-      await svc.onSessionEligibilityChanged(asSessionId('moving'), sessions[0])
-      await svc.flushDeliveryTriggers()
+      await svc.onSessionsEligibilityChanged([
+        { sessionId: asSessionId('moving'), session: sessions[0] },
+      ])
+      await runDueDelivery(svc)
       await svc.send(
         w,
         { kind: 'agent', issueId: asIssueId(SENDER_ISSUE.id), sessionId: asSessionId('sender') },
@@ -5057,10 +5124,12 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       expect(queued).toHaveLength(0)
 
       const changed = transition.apply(sessions)
-      // The move reaction runs the sweep, which includes the former target.
-      await svc.sweep()
-      await svc.onSessionEligibilityChanged(asSessionId('moving'), changed)
-      await svc.flushDeliveryTriggers()
+      // The move reaction schedules every waiting target, the former one too.
+      await runAllDelivery(svc)
+      await svc.onSessionsEligibilityChanged([
+        { sessionId: asSessionId('moving'), session: changed },
+      ])
+      await runDueDelivery(svc)
 
       expect(queued).toHaveLength(1)
       expect(queued[0]?.sessionId).toBe('remaining')
@@ -5081,8 +5150,8 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     const { svc, queued } = await harness(sessions, {
       issueForCwd: (cwd) => issueForCwd(cwd),
     })
-    await svc.onSessionEligibilityChanged(asSessionId('s1'), sessions[0])
-    await svc.flushDeliveryTriggers()
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: sessions[0] }])
+    await runDueDelivery(svc)
     await svc.send(
       w,
       { kind: 'superagent' },
@@ -5096,8 +5165,8 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       issueId: undefined,
       cwd: ISSUE.worktreePath,
     })
-    await svc.onIssueEligibilityChanged(ISSUE.id)
-    await svc.flushDeliveryTriggers()
+    await svc.onIssuesEligibilityChanged([ISSUE.id])
+    await runDueDelivery(svc)
 
     expect(queued).toHaveLength(1)
     expect(queued[0]?.text).toContain('session after rehome')
@@ -5129,14 +5198,14 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
         { to: { kind: 'session', id: asSessionId('s3') }, body: 'session mail' },
       )
       recompute(svc)
-      await svc.flushDeliveryTriggers()
+      await runDueDelivery(svc)
       return queued.map(
         (s) => `${s.sessionId}:${s.text.includes('issue mail') ? 'issue' : 'session'}`,
       )
     }
 
     const perChange = await drive((svc) => {
-      for (const id of batchIds) svc.onIssueEligibilityChanged(id)
+      for (const id of batchIds) svc.onIssuesEligibilityChanged([id])
     })
     const batched = await drive((svc) => {
       svc.onIssuesEligibilityChanged(batchIds)
@@ -5146,29 +5215,63 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     expect(batched.length).toBeGreaterThan(0)
   })
 
-  it('names the issues of 200 changed sessions in one folder read at the flush, without fleet reads', async () => {
+  it('names the issues of 200 changed sessions in one folder read, and schedules one row', async () => {
     const sessions = Array.from({ length: 200 }, (_, i) =>
-      session({ sessionId: asSessionId(`changed_${i}`), cwd: ISSUE.worktreePath }),
+      session({
+        sessionId: asSessionId(`changed_${i}`),
+        cwd: ISSUE.worktreePath,
+        status: 'hibernated',
+      }),
     )
-    const { svc, listCalls } = await harness(sessions)
+    const { svc, store, listCalls } = await harness(sessions)
+    await svc.send(
+      w,
+      { kind: 'superagent' },
+      { to: { kind: 'issue', id: ISSUE.id }, body: 'held issue mail', lifecycle: 'wait' },
+    )
     const reports = (svc as unknown as { deps: { issues: IssueService } }).deps.issues.reports
     const one = vi.spyOn(reports, 'issueForCwd')
     const many = vi.spyOn(reports, 'issuesForCwds')
     const before = listCalls.n
-    const run = async () => {
-      for (const s of sessions) await svc.onSessionEligibilityChanged(s.sessionId, s)
-    }
-    // A change reads nothing (POD-6219): it used to count the session's and
-    // its issue's pending mail and look up the issue of its folder.
-    if (queryAttributionEnabled) expect((await statementBudget(run)).statements).toBe(0)
-    else await run()
-    expect(svc.deliveryStats().pendingTargetCount).toBe(200)
-    await svc.flushDeliveryTriggers()
+    // One call for the whole local-refresh pass, as the relay makes it.
+    await svc.onSessionsEligibilityChanged(
+      sessions.map((s) => ({ sessionId: s.sessionId, session: s })),
+    )
     expect(one).not.toHaveBeenCalled()
     expect(many).toHaveBeenCalledTimes(1)
     expect([...many.mock.calls[0]![0]]).toEqual([ISSUE.worktreePath])
-    expect(svc.deliveryStats().pendingTargetCount).toBe(0)
+    // Two hundred triggers, one row, due now.
+    const rows = await deliveryJobs(store)
+    expect(rows.map((row) => row.key)).toEqual([`issue:${ISSUE.id}`])
+    expect(rows[0]!.dueAt).toBeLessThanOrEqual(Date.now())
     expect(listCalls.n).toBe(before)
+  })
+
+  it('a pass over many sessions and issues with no waiting mail is exactly one read', async () => {
+    const sessions = Array.from({ length: 50 }, (_, i) =>
+      session({ sessionId: asSessionId(`quiet_${i}`), cwd: ISSUE.worktreePath }),
+    )
+    const { svc, store } = await harness(sessions)
+    const reports = (svc as unknown as { deps: { issues: IssueService } }).deps.issues.reports
+    const many = vi.spyOn(reports, 'issuesForCwds')
+    const pass = async () => {
+      await svc.onSessionsEligibilityChanged(
+        sessions.map((s) => ({ sessionId: s.sessionId, session: s })),
+      )
+    }
+    const issues = async () => {
+      await svc.onIssuesEligibilityChanged([ISSUE.id, SENDER_ISSUE.id])
+    }
+    if (queryAttributionEnabled) {
+      // The one read is the gate: does anything wait, for a session or an issue? No write.
+      expect((await statementBudget(pass)).statements).toBe(1)
+      expect((await statementBudget(issues)).statements).toBe(1)
+    } else {
+      await pass()
+      await issues()
+    }
+    expect(many).not.toHaveBeenCalled()
+    expect(await deliveryJobs(store)).toEqual([])
   })
 
   it('issue changes visit only members and explicit attachment beats cwd', async () => {
@@ -5183,8 +5286,17 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
         session({ sessionId: asSessionId(`unrelated_${i}`), cwd: '/unrelated' }),
       ),
     ]
-    const { svc, listCalls } = await harness(sessions)
-    await svc.reconcileQueued()
+    const { svc, store, listCalls } = await harness(sessions)
+    // Waiting issue mail, so the change looks at the issue's members' issues at all. Saved
+    // without an attempt: a send would hand it to the live member at once.
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow(
+        'msg_issue_wait',
+        { kind: 'issue', id: ISSUE.id },
+        '2026-07-13T00:00:00.000Z',
+      ),
+    )
     const owners = vi.spyOn(
       svc as unknown as {
         issuesForSessions: (s: readonly SessionMeta[]) => Promise<Map<string, string | null>>
@@ -5192,7 +5304,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       'issuesForSessions',
     )
     const before = listCalls.n
-    await svc.onIssueEligibilityChanged(ISSUE.id)
+    await svc.onIssuesEligibilityChanged([ISSUE.id])
     // One resolution of the members together; the explicitly attached session
     // on the same path is not a member, and nothing walks the fleet.
     expect(owners).toHaveBeenCalledTimes(1)
@@ -5205,7 +5317,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     const sessions = [
       session({ sessionId: asSessionId('nested'), cwd: `${ISSUE.worktreePath}/nested/src` }),
     ]
-    const { svc, listCalls } = await harness(sessions, {
+    const { svc, store, listCalls } = await harness(sessions, {
       issueForCwd: () => (nested ? SENDER_ISSUE.id : ISSUE.id),
     })
     const issues = (svc as unknown as { deps: { issues: IssueService } }).deps.issues
@@ -5218,24 +5330,31 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
           : null
         : row
     })
-    await svc.reconcileQueued()
+    // Waiting mail of both kinds, so the change names its targets at all.
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow('msg_nested_s', { kind: 'session', id: 'nested' }, '2026-07-13T00:00:00Z'),
+    )
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow('msg_nested_i', { kind: 'issue', id: ISSUE.id }, '2026-07-13T00:00:01Z'),
+    )
     const queuedTargets: string[] = []
-    vi.spyOn(
-      svc as unknown as { queueDeliveryTarget: (t: { kind: string; id: string }) => Promise<void> },
-      'queueDeliveryTarget',
-    ).mockImplementation(async (target) => {
-      queuedTargets.push(`${target.kind}:${target.id}`)
+    const waitingTargets = store.messages.waitingTargets.bind(store.messages)
+    vi.spyOn(store.messages, 'waitingTargets').mockImplementation(async (targets) => {
+      for (const target of targets) queuedTargets.push(`${target.kind}:${target.id}`)
+      return await waitingTargets(targets)
     })
     const before = listCalls.n
     // Creation: the session under the new nested worktree is revisited, with
     // its new issue, and the issue that owned its folder before.
     nested = true
-    await svc.onIssueEligibilityChanged(SENDER_ISSUE.id)
+    await svc.onIssuesEligibilityChanged([SENDER_ISSUE.id])
     expect(queuedTargets).toEqual(
       expect.arrayContaining(['issue:' + SENDER_ISSUE.id, 'session:nested']),
     )
-    // Deletion queues the issue itself. Waiting mail for former members is
-    // covered by the move reaction's sweep, without a previous path.
+    // Deletion names the issue itself. Waiting mail for former members is
+    // covered by the move reaction, which schedules every waiting target.
     queuedTargets.length = 0
     nested = false
     await svc.onIssuesEligibilityChanged([SENDER_ISSUE.id])
@@ -5275,8 +5394,8 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
   })
 })
 
-describe('delivery trigger isolation and observability [POD-842]', () => {
-  it('does not issue per-principal counts on an empty-queue startup', async () => {
+describe('delivery job isolation [POD-842, POD-7917]', () => {
+  it('an idle workspace has no delivery job row and its sessions cost no count', async () => {
     const sessions = Array.from({ length: 588 }, (_, i) =>
       session({
         sessionId: `startup_${i}`,
@@ -5284,16 +5403,16 @@ describe('delivery trigger isolation and observability [POD-842]', () => {
         cwd: ISSUE.worktreePath,
       }),
     )
-    const { store, svc } = await harness(sessions)
+    const { store } = await harness(sessions)
     const countPending = vi.spyOn(store.messages, 'countPending')
 
-    await svc.reconcileQueued()
+    expect(await store.messages.scheduleEveryWaitingTarget()).toBe(true)
 
     expect(countPending).toHaveBeenCalledTimes(0)
-    svc.dispose()
+    expect(await deliveryJobs(store)).toEqual([])
   })
 
-  it('continues startup recovery after one target transport throws', async () => {
+  it('one target whose transport throws holds no other target back', async () => {
     const sessions = [
       session({ sessionId: asSessionId('bad') }),
       session({ sessionId: asSessionId('good') }),
@@ -5321,16 +5440,12 @@ describe('delivery trigger isolation and observability [POD-842]', () => {
       ),
     )
 
-    await expect(svc.reconcileQueued()).resolves.toBeUndefined()
+    const runs = await runAllDelivery(svc)
     expect((await store.messages.getMessage('msg_good_startup'))?.injectedAt).not.toBeNull()
-    expect(svc.deliveryStats()).toMatchObject({
-      pendingTargetCount: 0,
-      triggerFailures: 1,
-    })
-    // The startup walk queues each pending target once: nothing coalesces
-    // (POD-6160; it used to queue every session first to seed a routing copy).
-    expect(svc.deliveryStats().coalescedTriggerCount).toBe(0)
-    svc.dispose()
+    // The failing target stays waiting and its row stays, due again.
+    expect((await store.messages.getMessage('msg_bad_startup'))?.deliveryStatus).toBe('stored')
+    expect(runs.map((run) => run.outcome).sort()).toEqual(['again', 'done'])
+    expect((await deliveryJobs(store)).map((row) => row.key)).toEqual(['session:bad'])
   })
 })
 
@@ -5366,8 +5481,8 @@ describe('duplicate delivery of a queue-parked message [POD-1703]', () => {
     // window expired and the sweep typed the person's own message again, every
     // 90 seconds, until the cap.
     clock += LONG_AFTER_MS * 6
-    await svc.sweep()
-    await svc.sweep()
+    await runAllDelivery(svc)
+    await runAllDelivery(svc)
 
     expect(queued).toHaveLength(1)
     expect(sent).toHaveLength(0)
@@ -5399,7 +5514,7 @@ describe('duplicate delivery of a queue-parked message [POD-1703]', () => {
     queuedSourceIds.add(r.message.id)
 
     clock += LONG_AFTER_MS * 4
-    await svc.sweep()
+    await runAllDelivery(svc)
 
     // The drain owns the row until it settles it; a second copy would be typed
     // behind the first and would survive a cancellation meant to remove both.
@@ -5413,7 +5528,7 @@ describe('duplicate delivery of a queue-parked message [POD-1703]', () => {
     // settles it, and nothing re-pushes on a timer [POD-4661].
     queuedSourceIds.delete(r.message.id)
     clock += LONG_AFTER_MS + 1_000
-    await svc.sweep()
+    await runAllDelivery(svc)
     expect(queued).toHaveLength(1)
     expect(
       await store.events.listEventsSince(0, { kinds: ['message.requeued'], subject: r.message.id }),
@@ -5778,10 +5893,12 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
           sessions.findIndex((s) => s.sessionId === 's1'),
           1,
         )
-        await h.svc.sweep()
+        await runAllDelivery(h.svc)
         return id
       },
-      repeat: async (h) => await h.svc.sweep(),
+      repeat: async (h) => {
+        await runAllDelivery(h.svc)
+      },
       body: [
         'to session s1 was not delivered: that session has ended.',
         'Nobody else holds that conversation; do not wait for a reply.',
@@ -5795,10 +5912,12 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
       fail: async (h, sessions) => {
         const id = await sendTo(h, asSessionId('s1'))
         sessions[1] = { ...sessions[1]!, archived: true }
-        await h.svc.sweep()
+        await runAllDelivery(h.svc)
         return id
       },
-      repeat: async (h) => await h.svc.sweep(),
+      repeat: async (h) => {
+        await runAllDelivery(h.svc)
+      },
       body: [
         'that session has ended.',
         `Send to #${ISSUE.seq} (\`podium issue mail send #${ISSUE.seq} …\`) to reach whoever works it now.`,
@@ -5819,11 +5938,13 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
           archived: true,
         })
         deletedIds.add(ISSUE.id)
-        await h.svc.sweep()
+        await runAllDelivery(h.svc)
         deletedIds.delete(ISSUE.id)
         return id
       },
-      repeat: async (h) => await h.svc.sweep(),
+      repeat: async (h) => {
+        await runAllDelivery(h.svc)
+      },
       body: [
         'that session has ended. Nobody else holds that conversation; do not wait for a reply.',
       ],
@@ -5837,11 +5958,13 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
           deliveryStatus: 'stored',
         })
         deletedIds.add(ISSUE.id)
-        await h.svc.sweep()
+        await runAllDelivery(h.svc)
         deletedIds.delete(ISSUE.id)
         return r.message.id
       },
-      repeat: async (h) => await h.svc.sweep(),
+      repeat: async (h) => {
+        await runAllDelivery(h.svc)
+      },
       body: [
         `to #${ISSUE.seq} was not delivered: #${ISSUE.seq} was deleted. Do not wait for a reply.`,
       ],
@@ -5853,10 +5976,12 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
         archivedIds.delete(ISSUE.id)
         const r = await h.svc.send(w, from, { to: { kind: 'issue', id: ISSUE.id }, body: 'ping' })
         archivedIds.add(ISSUE.id)
-        await h.svc.sweep()
+        await runAllDelivery(h.svc)
         return r.message.id
       },
-      repeat: async (h) => await h.svc.sweep(),
+      repeat: async (h) => {
+        await runAllDelivery(h.svc)
+      },
       body: [
         `to #${ISSUE.seq} was not delivered: #${ISSUE.seq} is finished. Do not wait for a reply.`,
       ],
@@ -5947,7 +6072,6 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
           : { ok: true, queued: true },
     })
     const id = await outcome.fail(h1, sessions)
-    h1.svc.dispose()
     expect((await h1.store.messages.getMessage(failureNoticeId(id)))?.deliveryStatus).toBe('stored')
 
     expect((await h1.store.messages.getMessage(id))?.deliveryStatus).toBe('failed')
@@ -5957,17 +6081,13 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
     for (const words of outcome.body) expect(stored[0]!.body).toContain(words)
 
     // Restarted: the same failure reported again adds nothing, and the stored
-    // notice is delivered by the ordinary startup walk.
+    // notice is delivered by its own delivery job.
     const h2 = await harness(sessions, { ...outcome.opts, store: h1.store })
     await outcome.repeat(h2, id)
-    await h2.svc.reconcileQueued()
-    await h2.svc.flushDeliveryTriggers()
-    h2.svc.dispose()
+    await runAllDelivery(h2.svc)
     // Restarted again: nothing is pushed twice.
     const h3 = await harness(sessions, { ...outcome.opts, store: h1.store })
-    await h3.svc.reconcileQueued()
-    await h3.svc.flushDeliveryTriggers()
-    h3.svc.dispose()
+    await runAllDelivery(h3.svc)
 
     const delivered = [...h2.queued, ...h3.queued].filter(
       (q) => q.sourceMessageId === failureNoticeId(id),
@@ -6085,7 +6205,7 @@ describe('an undelivered message tells its sender once, across restarts (POD-477
       deliveredTo: 'child',
     })
     // The delivery sweep never pushes it a second time beside the queued prompt.
-    await h.svc.sweep()
+    await runAllDelivery(h.svc)
     expect(h.queued).toEqual([])
     // A retried start stores nothing new.
     expect(

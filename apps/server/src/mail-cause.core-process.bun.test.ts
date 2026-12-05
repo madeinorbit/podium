@@ -41,7 +41,7 @@ const lockMail = (
   cluster: Cluster,
   index: number,
   input: { issueId: string; name: string },
-  action: 'prepare' | 'grant' | 'rows' | 'sweep',
+  action: 'prepare' | 'grant' | 'rows' | 'deliver',
   holdAfterCommit = false,
 ) => cluster.session(index, { op: 'lockMail', action, ...input, holdAfterCommit })
 
@@ -75,9 +75,9 @@ async function delivered(
     )
   } catch (cause) {
     const before = await lockMail(cluster, index, recipient, 'rows')
-    const afterSweep = await lockMail(cluster, index, recipient, 'sweep')
+    const afterDeliver = await lockMail(cluster, index, recipient, 'deliver')
     const session = await cluster.session(index, { op: 'messages', sessionId })
-    throw new Error(JSON.stringify({ before, afterSweep, session, frames }), { cause })
+    throw new Error(JSON.stringify({ before, afterDeliver, session, frames }), { cause })
   }
 }
 
@@ -132,7 +132,7 @@ async function attach(
 }
 
 test.skipIf(process.platform === 'win32')(
-  'a committed lock mail survives SIGKILL before delivery and the sweep delivers it after restart',
+  'a committed lock mail survives SIGKILL before delivery and its delivery job hands it on after restart',
   async () => {
     const cluster = await startCoreTestCluster('sqlite', { sqliteProcesses: 1 })
     try {
@@ -148,8 +148,9 @@ test.skipIf(process.platform === 'win32')(
       ])
       const connected = await attach(cluster, 0, recipient)
       try {
-        await lockMail(cluster, 0, recipient, 'sweep')
-        await delivered(cluster, 0, recipient, connected)
+        // No walk at start and no sweep (POD-7917): the row's delivery job, saved with it,
+        // hands it on (due at once on the session's bind, at the latest 30 s after the insert).
+        await delivered(cluster, 0, recipient, connected, 45_000)
         expect(((await lockMail(cluster, 0, recipient, 'rows')) as Rows).mails[0]?.id).toBe(
           before.mails[0]?.id,
         )

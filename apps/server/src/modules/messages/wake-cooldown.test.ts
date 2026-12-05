@@ -8,7 +8,8 @@ import {
 } from '../../test-support/effect-once'
 import { messageTestWriter } from '../../test-support/message-writer'
 import { countStatements } from '../../test-support/statement-count'
-import { DeliveryBrakes, WAKE_COOLDOWN_MS } from './brakes'
+import type { DeliveryBrakes } from './brakes'
+import { WAKE_COOLDOWN_MS } from './brakes'
 import { type MailHarness, mailHarness } from './characterization-support'
 import { type MessageDeliveryDeps, MessageDeliveryService } from './service'
 
@@ -88,9 +89,8 @@ async function fixture(spawn = false) {
       expect(await h.store.messages.getWakeCooldown(key)).toBe(effects === 0 ? null : h.now())
       return effects
     },
-    close: async (svc: MessageDeliveryService) => svc.dispose(),
+    close: async (_svc: MessageDeliveryService) => {},
     dispose: async () => {
-      h.svc.dispose()
       await h.store.close()
     },
   }
@@ -146,8 +146,6 @@ describe('wake cooldown claim', () => {
         expect((await target.h.events([EFFECT])).length).toBe(1)
       } finally {
         spy.mockRestore()
-        a.dispose()
-        b.dispose()
         await target.dispose()
       }
     })
@@ -165,8 +163,6 @@ describe('wake cooldown claim', () => {
       expect(sent.message.clampedFrom).toContain('wake cooldown')
       expect((await target.h.events([EFFECT])).length).toBe(1)
     } finally {
-      a.dispose()
-      b.dispose()
       await target.dispose()
     }
   })
@@ -188,7 +184,6 @@ describe('wake cooldown claim', () => {
       expect((await target.h.events([EFFECT])).length).toBe(4)
     } finally {
       claim.mockRestore()
-      svc.dispose()
       await target.dispose()
     }
   })
@@ -228,7 +223,6 @@ it('one read and one claim cover a resume that falls back to spawn', async () =>
     expect(counts).toEqual({ reads: 1, writes: 1 })
     expect(h.wakeSpawns).toHaveLength(1)
   } finally {
-    h.svc.dispose()
     await h.store.close()
   }
 })
@@ -242,31 +236,6 @@ it('a failed spawn keeps its single cooldown read and claim for retry scheduling
       writes: 1,
     })
   } finally {
-    svc.dispose()
     await target.dispose()
-  }
-})
-
-it('a retry timer uses the caller’s durable timestamp', async () => {
-  const h = await mailHarness()
-  const elapsed = vi.fn()
-  const brakes = new DeliveryBrakes({
-    messages: h.store.messages,
-    now: h.now,
-    onCooldownElapsed: elapsed,
-  })
-  vi.useFakeTimers()
-  try {
-    const last = Date.parse(h.now()) - WAKE_COOLDOWN_MS + 50
-    brakes.scheduleWakeRetry('sender|issue', { kind: 'session', id: TARGET }, last)
-    await vi.advanceTimersByTimeAsync(49)
-    expect(elapsed).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(1)
-    expect(elapsed).toHaveBeenCalledWith([{ kind: 'session', id: TARGET }])
-  } finally {
-    brakes.dispose()
-    vi.useRealTimers()
-    h.svc.dispose()
-    await h.store.close()
   }
 })

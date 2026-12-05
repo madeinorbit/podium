@@ -445,7 +445,7 @@ describe('oracle: queued sends re-authorize at drain', () => {
 
       revoked = true
       h.put({ sessionId: asSessionId('target-agent'), issueId: target.id, phase: 'idle' })
-      await h.svc.sweep()
+      await h.runDelivery()
 
       expect((await h.svc.message(sent.message.id))?.deliveryStatus).toBe('failed')
       expect(h.pushes.filter((push) => push.sessionId === 'target-agent')).toEqual([])

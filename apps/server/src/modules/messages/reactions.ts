@@ -3,7 +3,7 @@ import { defineReaction } from '../reactions/define'
 
 export const messagesRecheckAfterMove = defineReaction({
   id: 'messages.recheck-after-move',
-  description: 'A session or an issue worktree moved: look at all waiting mail again.',
+  description: 'A session or an issue worktree moved: try all waiting mail again.',
   on: [
     {
       kind: 'session',
@@ -22,21 +22,14 @@ export const messagesRecheckAfterMove = defineReaction({
   ],
   key: 'workspace',
   maxItems: 1,
-  needsMachineLink: { removedBy: 'POD-7917' },
+  // Rows only (POD-7917): every target with waiting mail gets its delivery job, due now, in
+  // pages of two statements. The jobs run where the message service is; this needs only the
+  // store, so it runs in the background worker. A run stopped between pages starts again.
   run: async (ctx) => {
     if (!ctx.store) throw new Error(`${ctx.kind} requires a workspace`)
-    const modules = ctx.modules
-    if (!modules) return { again: { delayMs: 1_000 } }
-    // Until the Machine service lease (POD-7344), a machine-link-capable process may have no
-    // links for this workspace. Keep the saved sweep for a process that can hand the mail on.
-    // There is no persisted online fact; an enrolled, non-revoked machine may be elsewhere.
-    if (!modules.machines.onlineMachineIds().length) {
-      const enrolled = await ctx.store.machines.listMachines()
-      if (!enrolled.some((machine) => machine.revokedAt === null && machine.supersededBy === null))
-        return 'done'
-      return { again: { delayMs: 1_000 } }
-    }
-    await modules.messages.sweep()
-    return 'done'
+    const finished = await ctx.store.messages.scheduleEveryWaitingTarget({
+      stop: () => ctx.signal.aborted,
+    })
+    return finished ? 'done' : 'more'
   },
 })
