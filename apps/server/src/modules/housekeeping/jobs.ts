@@ -312,7 +312,7 @@ export async function runHousekeeping(
       deep: false,
     })
     if (await store.maintenance.getCommand('connect-scan', runKey)) return 'done'
-    await work.connectScan(machine.id)
+    await work.connectScan(machine.id, ctx.signal)
     return await ctx.commit(
       async () =>
         await store.maintenance.recordCommand(

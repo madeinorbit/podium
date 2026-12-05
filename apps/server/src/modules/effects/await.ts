@@ -24,13 +24,17 @@ export interface EffectAwaitDeps {
 
 const settled = (status: EffectStatus): boolean => isEffectFinished(status) || status === 'unknown'
 
-/** The record once it has settled, or as it stands when `timeoutMs` runs out. */
+/**
+ * The record once it has settled, or as it stands when `timeoutMs` runs out.
+ * Aborting stops only the wait.
+ */
 export async function awaitEffectSettled(
   deps: EffectAwaitDeps,
   id: string,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<EffectRow | undefined> {
-  return await awaitEffect(deps, id, (row) => settled(row.status), timeoutMs)
+  return await awaitEffect(deps, id, (row) => settled(row.status), timeoutMs, signal)
 }
 
 /**
@@ -44,7 +48,9 @@ export async function awaitEffect(
   id: string,
   reached: (row: EffectRow) => boolean,
   timeoutMs: number,
+  signal?: AbortSignal,
 ): Promise<EffectRow | undefined> {
+  signal?.throwIfAborted()
   const { repo, localRefresh } = deps
   const done = (row: EffectRow) => reached(row) || settled(row.status)
   let resolveReached: (row: EffectRow) => void = () => undefined
@@ -57,16 +63,24 @@ export async function awaitEffect(
     if (row !== undefined && done(row)) resolveReached(row)
   })
   let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
   try {
-    const now = await repo.get(id)
+    const aborted = new Promise<never>((_resolve, reject) => {
+      onAbort = () => reject(signal?.reason)
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+    signal?.throwIfAborted()
+    const read = () => Promise.race([repo.get(id), aborted])
+    const now = await read()
     if (now === undefined || done(now)) return now
     const timedOut = new Promise<'timeout'>((resolve) => {
       timer = setTimeout(() => resolve('timeout'), timeoutMs)
     })
-    const first = await Promise.race([reachedRow, timedOut])
-    return first === 'timeout' ? await repo.get(id) : first
+    const first = await Promise.race([reachedRow, timedOut, aborted])
+    return first === 'timeout' ? await read() : first
   } finally {
     unsubscribe()
     if (timer !== undefined) clearTimeout(timer)
+    if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
   }
 }

@@ -146,6 +146,72 @@ describe('batched effect refresh', () => {
 })
 
 describe('waiting for an effect through local refresh', () => {
+  it('refuses an already aborted wait before subscribing or reading', async () => {
+    const refresh = refreshPort()
+    const repo = { get: vi.fn(async () => undefined) }
+    const on = vi.spyOn(refresh, 'on')
+    const abort = new AbortController()
+    const reason = new Error('stopping')
+    abort.abort(reason)
+    await expect(
+      awaitEffectSettled({ repo, localRefresh: refresh }, 'eff_wait', 60_000, abort.signal),
+    ).rejects.toBe(reason)
+    expect(on).not.toHaveBeenCalled()
+    expect(repo.get).not.toHaveBeenCalled()
+  })
+
+  it('aborts while the first read is pending and unsubscribes', async () => {
+    const refresh = refreshPort()
+    let finishRead: (row: undefined) => void = () => {}
+    const repo = {
+      get: vi.fn(
+        () =>
+          new Promise<undefined>((resolve) => {
+            finishRead = resolve
+          }),
+      ),
+    }
+    const abort = new AbortController()
+    const reason = new Error('stopping during a read')
+    const waiting = awaitEffectSettled(
+      { repo, localRefresh: refresh },
+      'eff_wait',
+      60_000,
+      abort.signal,
+    )
+    const stopped = expect(waiting).rejects.toBe(reason)
+    abort.abort(reason)
+    await stopped
+    expect(refresh.off).toHaveBeenCalledOnce()
+    finishRead(undefined)
+  })
+
+  it('aborts a pending effect wait and clears its timer, subscription and abort listener', async () => {
+    vi.useFakeTimers()
+    const refresh = refreshPort()
+    const row = { id: 'eff_wait', status: 'running' } as EffectRow
+    const repo = { get: vi.fn(async () => row) }
+    const abort = new AbortController()
+    const remove = vi.spyOn(abort.signal, 'removeEventListener')
+    const reason = new Error('stopping during a scan')
+    const waiting = awaitEffectSettled(
+      { repo, localRefresh: refresh },
+      row.id,
+      60_000,
+      abort.signal,
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(1)
+    const stopped = expect(waiting).rejects.toBe(reason)
+    abort.abort(reason)
+    await stopped
+    expect(refresh.off).toHaveBeenCalledOnce()
+    expect(remove).toHaveBeenCalledWith('abort', expect.any(Function))
+    expect(vi.getTimerCount()).toBe(0)
+    await refresh.emit({ kind: 'effect', ids: [row.id] })
+    expect(repo.get).toHaveBeenCalledTimes(1)
+  })
+
   it('subscribes before reading, filters ids, re-reads on all and unsubscribes at settlement', async () => {
     const refresh = refreshPort()
     let row = { id: 'eff_wait', status: 'running' } as EffectRow

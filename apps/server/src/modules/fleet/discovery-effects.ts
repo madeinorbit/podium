@@ -327,12 +327,14 @@ export const newMachineEffectId = (): string => mintDeviceId('eff_')
 /**
  * The server's own machine scan (the connect-scan job), as an effect
  * record with no caller behind it. Joins the same scan when one already runs
- * there. Answers once the record has settled.
+ * there. Answers once the record has settled. Aborting leaves the effect for a later waiter.
  */
 export async function connectScanThroughEffect(
   modules: RegistryModules,
   machineId: MachineId,
+  signal?: AbortSignal,
 ): Promise<void> {
+  signal?.throwIfAborted()
   const effects = modules.effects
   if (effects === undefined) throw new Error('connect scan: no effects module')
   const target = { kind: 'machine', id: machineId } as const
@@ -350,7 +352,7 @@ export async function connectScanThroughEffect(
             job: 'repo-discovery.connect-scan',
           })
         ).id
-  const settled = await effects.awaitSettled(id, MACHINE_SCAN_WAIT_MS)
+  const settled = await effects.awaitSettled(id, MACHINE_SCAN_WAIT_MS, signal)
   if (settled?.status === 'failed' || settled?.status === 'unknown') {
     throw new Error(`connect scan of ${machineId}: ${settled.error?.message ?? settled.status}`)
   }

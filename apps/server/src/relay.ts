@@ -528,7 +528,11 @@ export interface EffectsModule {
   readonly runner: EffectsRunner
   /** One record as the Authority holds it now, tombstones included. */
   get(id: string): Promise<EffectRow | undefined>
-  awaitSettled(id: string, timeoutMs: number): ReturnType<typeof awaitEffectSettled>
+  awaitSettled(
+    id: string,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): ReturnType<typeof awaitEffectSettled>
   /** One kind's newest record on a target that is still running, or that succeeded. */
   newestOnTarget: EffectsRepository['newestOnTarget']
   /**
@@ -5519,11 +5523,12 @@ export class SessionRegistry {
         executors: effectExecutors,
         runner: this.effectsRunner,
         get: async (id) => await this.store.effects.get(id),
-        awaitSettled: async (id, timeoutMs) =>
+        awaitSettled: async (id, timeoutMs, signal) =>
           await awaitEffectSettled(
             { repo: this.store.effects, localRefresh: localRefreshOf(this.store) },
             id,
             timeoutMs,
+            signal,
           ),
         newestOnTarget: async (kind, target, phase) =>
           await this.store.effects.newestOnTarget(kind, target, phase),

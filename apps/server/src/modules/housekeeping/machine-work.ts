@@ -7,7 +7,7 @@ export interface MachineHousekeeping {
   readonly modules: RegistryModules
   readonly localMachineId?: MachineId
   stewardTick(): Promise<void>
-  connectScan(machineId: MachineId): Promise<void>
+  connectScan(machineId: MachineId, signal: AbortSignal): Promise<void>
 }
 const adapters = new WeakMap<SessionStore, MachineHousekeeping>()
 export function registerMachineHousekeeping(store: SessionStore, work: MachineHousekeeping): void {

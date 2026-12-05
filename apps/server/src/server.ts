@@ -1993,7 +1993,8 @@ export async function startServer(
     modules: registry.modules,
     ...(hostMachine ? { localMachineId: hostMachine.id } : {}),
     stewardTick: async () => await registry.runStewardTick(),
-    connectScan: async (machineId) => await connectScanThroughEffect(registry.modules, machineId),
+    connectScan: async (machineId, signal) =>
+      await connectScanThroughEffect(registry.modules, machineId, signal),
   })
   // The setup UI fetches /setup/config from the desktop webview, whose origin (tauri://localhost)
   // differs from the local server — same cross-origin case as /trpc. Without CORS the fetch is
