@@ -421,6 +421,22 @@ const advanceProjectionCursor = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * POD-7955 (68933acae6) removed the policy read on every append. Keep the
+ * disabled steward quiet in the same statement as its deadline check. Missing
+ * settings retain StewardPolicy's enabled-by-default behavior.
+ */
+function stewardPollNeeded(db: StoreDrizzle, t: StoreTables): SQL<number> {
+  const disabled =
+    dialectOf(db) === 'pg'
+      ? sql`(CAST(${t.workspaceMeta.value} AS jsonb) -> 'steward' -> 'enabled') = 'false'::jsonb`
+      : sql`json_type(${t.workspaceMeta.value}, '$.steward.enabled') = 'false'`
+  return sql<number>`CASE WHEN NOT EXISTS (
+    SELECT 1 FROM ${t.workspaceMeta}
+    WHERE ${inWorkspace(t.workspaceMeta, eq(t.workspaceMeta.key, 'settings'), disabled)}
+  ) THEN ${jobDeadlineNeeded(db, t, 'housekeeping.steward-poll', '')} ELSE 0 END`.mapWith(Number)
+}
+
 const insertEvent = prepared((db, t) =>
   captureWrite(
     db
@@ -436,7 +452,7 @@ const insertEvent = prepared((db, t) =>
       // The new id by RETURNING, on both engines: Postgres has no last insert rowid.
       .returning({
         id: t.podiumEvents.id,
-        stewardPollNeeded: jobDeadlineNeeded(db, t, 'housekeeping.steward-poll', ''),
+        stewardPollNeeded: stewardPollNeeded(db, t),
       }),
   ).prepare(),
 )

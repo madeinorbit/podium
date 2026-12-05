@@ -22,7 +22,9 @@
  */
 
 import { expect } from 'vitest'
+import { scheduleHousekeeping } from '../modules/housekeeping/schedule'
 import { type LocalRefreshStore, localRefreshOf } from '../modules/local-refresh'
+import type { SessionStore } from '../store'
 import {
   type OperationScope,
   observeOperations,
@@ -314,6 +316,16 @@ export async function expectArmed<Fixture>(
   await expect(expectConstantStatements(planted, expected, engine)).rejects.toThrow(
     new RegExp(`statements at ${smallSize} rows, \\d+ at ${largeSize}\\n`),
   )
+}
+
+/**
+ * POD-7955 (68933acae6): measure steady-state event appends with the steward
+ * enabled and its first wake already covered. The separate first-wake budget
+ * (one job insert, then none when covered or disabled) lives in store/housekeeping.test.ts.
+ */
+export async function seedStewardPoll(store: SessionStore): Promise<void> {
+  await scheduleHousekeeping(store.database, store.workspaceId, 'steward-poll')
+  await store.database.wakeUps.settled()
 }
 
 /**

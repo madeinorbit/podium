@@ -47,7 +47,6 @@ const TEST_MACHINE = asMachineId('machine-under-test')
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { userCommandPrincipal } from './command-principal'
 import { feedPrincipalOf } from './gateway/client-principal'
-import { CredentialHealth } from './modules/credentials/health'
 import { cancelMachineCommand } from './modules/machine-commands'
 import { REPO_ROOT_UNCHECKED } from './modules/machines/refused-send'
 import { sessionCommandCtx } from './modules/sessions/command-ctx'
@@ -101,8 +100,9 @@ it('serves after hydration while recovery passes run, then drains them before di
   const passes = [
     vi.spyOn(SessionRuntimeGateway.prototype, 'replayBoardProjection').mockReturnValue(held),
     vi.spyOn(ShippingService.prototype, 'reconcile').mockReturnValue(held),
-    vi.spyOn(CredentialHealth.prototype, 'checkExpiry').mockReturnValue(held),
   ]
+  // 4746fde13f moved credential expiry to a worker job; only the
+  // runtime-board and shipping recovery passes remain owned by this registry.
   const store = await openTestStore(':memory:')
   let registry: SessionRegistry | undefined
   let failure: unknown

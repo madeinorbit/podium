@@ -20,6 +20,7 @@ import {
   expectConstantStatements,
   type PinnedCounts,
   quietBackgroundWork,
+  seedStewardPoll,
   type StatementPin,
   type StatementTally,
   settledCommand,
@@ -128,6 +129,7 @@ interface Fixture {
 /** `size` bound codex sessions; on the app-server contract driver when `contract`. */
 async function fixture(size: number, contract = false): Promise<Fixture> {
   const store = await openTestStore(':memory:')
+  await seedStewardPoll(store)
   // Pin one inbound frame, with no unrelated timer-driven ledger/queue/file
   // sweeps. On a remote engine those can otherwise overlap the counted window.
   const reg = await SessionRegistry.create(store, undefined, {

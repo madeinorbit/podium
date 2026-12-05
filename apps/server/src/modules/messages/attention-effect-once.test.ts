@@ -22,6 +22,7 @@ import { seedMessage } from '../../test-support/seed-message'
 import {
   expectArmed,
   expectConstantStatements,
+  seedStewardPoll,
   type StatementPin,
 } from '../../test-support/statement-count'
 import type { IssueService } from '../issues/service'
@@ -253,6 +254,7 @@ function attentionPin(loses: boolean): StatementPin<Instance> {
     name: `needsAttention ${loses ? 'loses' : 'wins'}`,
     setup: async (size) => {
       const h = await open()
+      await seedStewardPoll(h.store)
       for (let i = 0; i < size; i++) {
         await h.store.notificationFacts.claim({
           factKey: `unrelated:${i}`,

@@ -1063,6 +1063,15 @@ const othersGroup: Group = {
   ws: sessions.WS,
   seed: async (store, tag) => {
     await store.sessions.upsertSession(sessions.scope, sessions.session(tag, 1))
+    // POD-7916 (d64ca03fec): queued-input reads must not see the other
+    // workspace's exclusive session or machine, even beside the shared ids.
+    await store.sessions.upsertSession(
+      sessions.scope,
+      sessions.session(tag, 2, {
+        id: sessions.only(tag),
+        machineId: asMachineId(`only-${tag}`),
+      }),
+    )
     await store.issues.upsertIssue(issues.scope, issues.issue(tag, 1))
     await store.settings.setSettings(
       normalizeSettings({ gitWorkflow: { defaultParentBranch: `release-${tag}` } }),
@@ -1111,6 +1120,12 @@ const othersGroup: Group = {
       sessionId: S1,
       text: `${tag} queued`,
       queuedAt: 1,
+    })
+    await store.sync.enqueueMessage({
+      id: `queued-only-${tag}`,
+      sessionId: sessions.only(tag),
+      text: `${tag} exclusive queued`,
+      queuedAt: 2,
     })
     await store.artifactUploads.begin({
       issueId: ISS1,
@@ -1200,6 +1215,16 @@ const othersGroup: Group = {
         await store.sync.recordAccessMoves(new Map([['u-1', 5]]))
         await store.sync.raiseRecordingStart(9)
       },
+    },
+    queuedInput: {
+      read: async ({ store, tag }) => ({
+        machines: await store.queuedInput.machinesWaiting('', 10),
+        sharedMachine: await store.queuedInput.sessionsWaitingOn(MACHINE),
+        ownMachine: await store.queuedInput.sessionsWaitingOn(asMachineId(`only-${tag}`)),
+        otherMachine: await store.queuedInput.sessionsWaitingOn(
+          asMachineId(`only-${sessions.other(tag)}`),
+        ),
+      }),
     },
     artifactUploads: {
       read: async ({ store }) => ({

@@ -1,4 +1,5 @@
 import { asMachineId, asSessionId } from '@podium/model'
+import { normalizeSettings } from '@podium/runtime'
 import { afterEach, expect, it, vi } from 'vitest'
 import { composedLedgerOf, recordWritingStores } from '../ledger-composition'
 import { defineHousekeepingJobs } from '../modules/housekeeping/jobs'
@@ -135,6 +136,59 @@ it('coalesces expiry to one row and does not rewrite it for equal or later deadl
   await scheduleHousekeeping(s.database, s.workspaceId, 'message-expiry', '', 5_000)
   expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(5_000)
   expect((await s.database.jobs.ofKind(s.workspaceId, kind)).length).toBe(1)
+})
+
+// POD-7955 (68933acae6): the first enabled append owes one steward job insert;
+// a covered or disabled append owes none. The frame/attention pins seed coverage.
+it.each([undefined, false, true])(
+  'only schedules event work for an enabled steward without another policy statement (enabled=%s)',
+  async (enabled) => {
+    store = await openTestStore(':memory:')
+    const s = store
+    if (enabled !== undefined)
+      await s.settings.setSettings(normalizeSettings({ steward: { enabled } }))
+    expect((await s.settings.getSettings()).steward.enabled).toBe(enabled ?? true)
+    const policy = vi.spyOn(s.settings, 'getSettings')
+    const append = () =>
+      s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.policy', subject: '' })
+    try {
+      expect((await countStatements(s, append)).statements).toBe(enabled === false ? 1 : 2)
+      const job = await s.database.jobs.get(
+        s.workspaceId,
+        housekeepingJob('steward-poll').kind,
+        '',
+      )
+      expect(job !== undefined).toBe(enabled !== false)
+      expect((await countStatements(s, append)).statements).toBe(1)
+      expect(policy).not.toHaveBeenCalled()
+    } finally {
+      policy.mockRestore()
+    }
+  },
+)
+
+it('reads the steward toggle from its own workspace and transaction, including rollback', async () => {
+  const [a, b] = await openWorkspaceStores(['steward-a', 'steward-b'])
+  store = a
+  for (const s of [a, b])
+    await s.settings.setSettings(normalizeSettings({ steward: { enabled: false } }))
+  const append = (s: SessionStore) =>
+    s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.policy', subject: '' })
+  const kind = housekeepingJob('steward-poll').kind
+  const rollback = new Error('roll back the steward toggle and its job')
+  await expect(
+    a.transact(async () => {
+      await a.settings.setSettings(normalizeSettings({ steward: { enabled: true } }))
+      expect((await countStatements(a, () => append(a))).statements).toBe(2)
+      throw rollback
+    }),
+  ).rejects.toBe(rollback)
+  expect(await a.database.jobs.get(a.workspaceId, kind, '')).toBeUndefined()
+  expect((await countStatements(a, () => append(a))).statements).toBe(1)
+  await a.settings.setSettings(normalizeSettings({ steward: { enabled: true } }))
+  expect((await countStatements(a, () => append(a))).statements).toBe(2)
+  expect((await countStatements(b, () => append(b))).statements).toBe(1)
+  expect(await b.database.jobs.get(b.workspaceId, kind, '')).toBeUndefined()
 })
 
 it('appends covered events without policy reads or housekeeping statements, including while held', async () => {
