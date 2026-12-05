@@ -205,6 +205,7 @@ import { createRecoveryReadiness } from './recovery-readiness'
 import { localRepoOp } from './repo-op-exec'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
 import { driverTiming } from './runtime/driver-timing'
+import { seedRuntimeHistory } from './runtime/history-seed'
 import {
   daemonRuntimeHost,
   dialEngineSocket,
@@ -299,6 +300,8 @@ export interface DaemonHostRuntime {
   ): { convergedVersion?: string }
   /** The server link ended (see `DaemonConnectionDeps.onLinkLost`). */
   linkLost(): void
+  /** Re-seed the transcripts that lost lines while no link was up (`onTranscriptGaps`). */
+  reseedTranscripts(sessionIds: readonly string[]): void
   /**
    * Pick every held session up again (POD-7684): once, at daemon start, with or without a link.
    * Resolves when every recovery has settled.
@@ -2462,6 +2465,23 @@ export async function createDaemonHostRuntime(args: {
     desktops.disconnectStreams()
   }
 
+  /**
+   * A TRANSCRIPT THE OUTAGE CUT (POD-7956): its newest window as a reset delta, the re-seed a
+   * server-ordered reattach makes, paced by the same gate. Only the sessions that lost a delta.
+   */
+  const reseedTranscripts = (sessionIds: readonly string[]): void => {
+    for (const id of sessionIds) {
+      const sessionId = asSessionId(id)
+      void ctx.tailSeedGate(async () => {
+        try {
+          await seedRuntimeHistory(ctx, sessionId)
+        } catch (err) {
+          log.warn('transcript re-seed after an outage failed', { err, sessionId })
+        }
+      }, ctx.outputScheduler.priorityOf(sessionId))
+    }
+  }
+
   const startConnectedServices = (): void => {
     if (!kickedOff) {
       kickedOff = true
@@ -2578,6 +2598,7 @@ export async function createDaemonHostRuntime(args: {
     portableState: portableStateFence,
     connected,
     linkLost,
+    reseedTranscripts,
     recoverHeldSessions: async () => {
       await heldSessions?.recoverAll()
     },

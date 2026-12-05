@@ -215,6 +215,13 @@ export interface DaemonConnectionDeps {
    * here, so nothing runs for the server while there is no server to hear it.
    */
   readonly onLinkLost?: () => void
+  /**
+   * THE TRANSCRIPT LINES THE OUTAGE TOOK (POD-7956). A `transcriptDelta` sent while no link is
+   * up is dropped, and nothing re-sends it: since POD-7684 a reconnect brings no per-session
+   * reattach, whose re-seed used to cover the gap. Once a link is up again this names every
+   * session that lost one, once, so the host re-seeds just those from their history.
+   */
+  readonly onTranscriptGaps?: (sessionIds: readonly string[]) => void
   readonly openSocket?: (url: string) => SocketLike
   /**
    * Fetch for the Podium Connect locator read and the candidates' locate
@@ -395,6 +402,8 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     string,
     Extract<DaemonMessage, { type: 'machineDiagnostic' }>
   >()
+  /** Sessions whose transcript lost a delta while no link was up (`onTranscriptGaps`). */
+  const transcriptGaps = new Set<string>()
   let resolveStart!: () => void
   let rejectStart!: (error: Error) => void
   const ready = new Promise<void>((resolve, reject) => {
@@ -979,6 +988,11 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     pendingHarnessVersions.clear()
     replayQueueDrainReports()
     replayRuntimeEvents()
+    if (transcriptGaps.size > 0) {
+      const gaps = [...transcriptGaps]
+      transcriptGaps.clear()
+      deps.onTranscriptGaps?.(gaps)
+    }
     resolveStart()
   }
 
@@ -1645,8 +1659,12 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         if (!isQueueDrainReport && msg.type !== 'runtimeEvent') quiescedFrames.push(msg)
         return
       }
-      if (socket && invalidSockets.has(socket)) return
+      if (socket && invalidSockets.has(socket)) {
+        if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
+        return
+      }
       if (state !== 'connected') {
+        if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
         if (msg.type === 'machineHarnessVersion') pendingHarnessVersions.set(msg.harness, msg)
         if (msg.type === 'machineDiagnostic') {
           pendingDiagnostics.set(msg.code + '\0' + (msg.observedVersion ?? ''), msg)

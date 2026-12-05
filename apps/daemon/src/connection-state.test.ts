@@ -622,6 +622,7 @@ function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identi
   const onConnected = vi.fn()
   const onTerminal = vi.fn()
   const onLinkLost = vi.fn()
+  const onTranscriptGaps = vi.fn()
   const state = createDaemonConnection({
     options: { serverUrl: 'ws://server', identityDir, reconnectTimers: timers },
     build: buildReport(process.env, undefined),
@@ -634,13 +635,14 @@ function remoteConnection(sockets: FakeSocket[], timers: ReconnectTimers, identi
     onConnected,
     onTerminal,
     onLinkLost,
+    onTranscriptGaps,
     openSocket: () => {
       const active = sockets[socketIndex++]
       if (!active) throw new Error('test exhausted its fake sockets')
       return active
     },
   })
-  return { state, onConnected, onTerminal, onLinkLost }
+  return { state, onConnected, onTerminal, onLinkLost, onTranscriptGaps }
 }
 
 function remoteHarness() {
@@ -1237,6 +1239,42 @@ it('reports each established link lost once, before the reconnect, and never a f
   // A deliberate close ends the link too, and only once.
   await state.close()
   expect(onLinkLost).toHaveBeenCalledTimes(2)
+})
+
+it('names each session whose transcript lost a delta in an outage once the link is back (POD-7956)', async () => {
+  const sockets = [new FakeSocket(), new FakeSocket(), new FakeSocket()]
+  const harness = timerHarness()
+  const { state, onTranscriptGaps } = remoteConnection(sockets, harness.timers)
+  const delta = (sessionId: string): DaemonMessage =>
+    ({ type: 'transcriptDelta', sessionId, items: [] }) as unknown as DaemonMessage
+
+  const started = state.start()
+  sockets[0]?.emit('open')
+  sockets[0]?.message(ok)
+  await started
+  // Sent over a live link: nothing is owed.
+  state.send(delta('sent'))
+
+  sockets[0]?.emit('close')
+  expect(state.state).toBe('backoff')
+  state.send(delta('cut-a'))
+  state.send(delta('cut-b'))
+  state.send(delta('cut-a'))
+  expect(onTranscriptGaps).not.toHaveBeenCalled()
+
+  // A dial that never connects carries nothing.
+  harness.runNext(500)
+  sockets[1]?.emit('open')
+  sockets[1]?.emit('close')
+  expect(onTranscriptGaps).not.toHaveBeenCalled()
+
+  harness.runNext(1_000)
+  sockets[2]?.emit('open')
+  sockets[2]?.message(ok)
+  expect(state.state).toBe('connected')
+  expect(onTranscriptGaps).toHaveBeenCalledTimes(1)
+  expect(onTranscriptGaps).toHaveBeenCalledWith(['cut-a', 'cut-b'])
+  await state.close()
 })
 
 it('keeps the daemon boot identity when the live source changes before reconnect', async () => {
