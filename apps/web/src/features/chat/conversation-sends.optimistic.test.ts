@@ -103,7 +103,6 @@ function opts(
       agentState: { phase, since },
       ...(offer ? { offer: { message: 'Choose', actions: [], ...offer } } : {}),
     },
-    headlessTurn: { sendTurn: vi.fn(async () => false), interrupt: vi.fn(async () => {}) },
     canInterrupt: false,
     latestOperatorPrompt: null,
     pinToBottom: () => {},
