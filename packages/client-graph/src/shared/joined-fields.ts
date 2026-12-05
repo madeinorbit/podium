@@ -21,7 +21,8 @@ export function joinedFields(entity: string, row: Row, fields: readonly string[]
   for (const field of fields) {
     const inputs = joinInputs(entity, field)
     // repoPath answers '' even when the optional repoId itself is absent.
-    if (!inputs || (field !== 'repoPath' && !inputs.some(key => Object.hasOwn(row, key)))) continue
+    if (!inputs || (field !== 'repoPath' && !inputs.some((key) => Object.hasOwn(row, key))))
+      continue
     Object.defineProperty(out, field, {
       enumerable: true,
       get() {

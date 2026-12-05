@@ -67,12 +67,17 @@ it('files a normalized issue without a repository through the live worklist reac
   // IssueProjection omits an unset repoId. issueInput also removes repoPath,
   // which is derived from the repo companion rather than stored on the issue.
   const issue = {
-    id: 'unscoped', seq: 1, title: 'Unscoped task', stage: 'in_progress',
-    audience: 'human', createdAt: '2026-10-01', updatedAt: '2026-10-01',
+    id: 'unscoped',
+    seq: 1,
+    title: 'Unscoped task',
+    stage: 'in_progress',
+    audience: 'human',
+    createdAt: '2026-10-01',
+    updatedAt: '2026-10-01',
   }
   f.put('issueProjections', issue.id, issue)
   const errors: unknown[] = []
-  const stopErrors = onReactionError(error => errors.push(error))
+  const stopErrors = onReactionError((error) => errors.push(error))
   const handle = createWorklistPool(
     f.source.source,
     fixedLocals({ selectedIssueId: null, coarseNow: Date.parse('2026-10-08') }).source,

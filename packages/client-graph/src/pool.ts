@@ -807,12 +807,12 @@ export class MobxPool {
     // A record a view looked up keeps its hold while it is read (POD-7158).
     if (absent === 'load' && (core === 'issue' || core === 'session'))
       this.collections.keepRecord(core, id)
+    // An unset repoId is omitted on the wire. That issue still needs the
+    // derived repoPath's empty answer rather than a missing path field.
     if (
       (core === 'session' || core === 'issue') &&
       (core === 'session'
         ? 'machineId' in server || 'refRepoId' in server || 'handoffTargetMachineId' in server
-        // An unset repoId is omitted on the wire. That issue still needs the
-        // derived repoPath's empty answer rather than a missing path field.
         : 'repoId' in server || !('repoPath' in server))
     ) {
       let view = this.joinedRows.get(server)
