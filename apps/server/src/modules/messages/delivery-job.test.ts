@@ -137,6 +137,43 @@ describe('the safety net behind a send (design 8)', () => {
     })
   })
 
+  it('a send whose target job is already due by the deadline schedules nothing (POD-7955)', async () => {
+    await withHarness(async (h) => {
+      const issue = await h.createIssue({ title: 'Covered' })
+      const id = asIssueId(issue.id)
+      const jobWrites = (queries: Iterable<string>) =>
+        [...queries].filter((query) => /^\s*insert into "jobs"/i.test(query))
+      // The first row of the target: its job is missing, so the insert asks for one.
+      const first = await countStatements(h.store, async () =>
+        seedMessage(h.store.messages, row('covered-1', id, at(1))),
+      )
+      expect(jobWrites(first.byQuery.keys())).toHaveLength(1)
+      const due = (await deliveryJob(h.store, { kind: 'issue', id }))?.dueAt ?? 0
+      // The next one: the row is due by this send's own deadline, so not one statement more.
+      const second = await countStatements(h.store, async () =>
+        seedMessage(h.store.messages, row('covered-2', id, at(2))),
+      )
+      expect(jobWrites(second.byQuery.keys())).toEqual([])
+      expect(second.statements).toBe(first.statements - 1)
+      expect((await deliveryJob(h.store, { kind: 'issue', id }))?.dueAt).toBe(due)
+      // A run that leaves the rows waiting is due again in 30 minutes: past the deadline, so the
+      // next send brings it back to 30 s.
+      const ran = await runJobNow(h.store.database, deliveryJobKinds(h.svc), {
+        kind: DELIVERY_KIND,
+        workspace: h.store.workspaceId,
+        key: deliveryTargetKey({ kind: 'issue', id }),
+      })
+      expect(ran?.outcome).toBe('again')
+      const third = await countStatements(h.store, async () =>
+        seedMessage(h.store.messages, row('covered-3', id, at(3))),
+      )
+      expect(jobWrites(third.byQuery.keys())).toHaveLength(1)
+      expect((await deliveryJob(h.store, { kind: 'issue', id }))?.dueAt).toBeLessThanOrEqual(
+        Date.now() + DELIVERY_SAFETY_NET_MS + 1_000,
+      )
+    })
+  })
+
   it('a row whose process died before its own attempt is handed on by the job', async () => {
     await withHarness(async (h) => {
       // Saved without an attempt, as after a crash between the commit and the hand-on.
