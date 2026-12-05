@@ -3,6 +3,7 @@
 -- concertmaster, generic headless sessions and direct Telegram attachments remain.
 -- Only headless sessions with the retired provenance are feature-owned. Ordinary
 -- children survive with generic provenance; every lookup includes the workspace.
+-- reactions: none, because retired session satellites are removed explicitly below; surviving rows only lose retired metadata, and the feed epoch/generations force fresh projections.
 -- The feed epoch changes so old device caches replace their removed record kinds.
 -- All surviving kinds reload after the data rewrites; the feed head never rewinds.
 DELETE FROM session_observation_rebinds WHERE EXISTS (SELECT 1 FROM sessions AS s WHERE s.workspace_id = session_observation_rebinds.workspace_id AND s.id = session_observation_rebinds.session_id AND s.headless = 1 AND (s.spawned_by = 'superagent' OR s.spawned_by GLOB 'superagent:*'));

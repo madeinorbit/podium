@@ -429,7 +429,7 @@ describe('the CLEAR happens, and takes exactly the personal leaves', () => {
       expect(JSON.parse(row.value), `${key} arrived at the original boundary`).toEqual(SEEDED[key])
     }
     const prefs = livePreferences(db)
-    const removed: readonly string[] = REMOVED_ROLE_KEYS
+    const retired: readonly string[] = RETIRED_PERSONAL_KEYS
     for (const key of LIFTED_KEYS) {
       const segments = key.split('.')
       let cursor: unknown = blob
@@ -440,7 +440,7 @@ describe('the CLEAR happens, and takes exactly the personal leaves', () => {
       expect(
         await prefs.get(firstAdminMemberId(), key),
         `${key} should be in user_preferences`,
-      ).toEqual(removed.includes(key) ? undefined : SEEDED[key])
+      ).toEqual(retired.includes(key) ? undefined : SEEDED[key])
     }
   })
 })

@@ -8,6 +8,9 @@ import { runDrizzleMigrations } from './index'
 import { syncServerTables } from './sync-server-tables'
 
 const cut = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_tenant-sync-feed'))
+// The later feature contraction deliberately rotates identity and generations. This proof
+// pins the original identity-preserving chain; its reset has a separate released-upgrade proof.
+const removal = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_remove-superagent'))
 describe('tenant feed migration', () => {
   for (const retained of [0, 3, 5])
     it(`preserves identity, generations and the high-water mark with ${retained} retained rows`, async () => {
@@ -39,7 +42,8 @@ describe('tenant feed migration', () => {
         expect(db.prepare('SELECT * FROM sync_kind ORDER BY kind').all()).toEqual(
           generations.map((r) => ({ ...r, tenant_id: 'local' })),
         )
-        runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+        expect(removal).toBeGreaterThan(cut)
+        runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, removal))
         expect(db.prepare('SELECT * FROM changes ORDER BY seq').all()).toEqual(
           before.map((r) => ({ ...r, workspace_id: 'local' })),
         )
