@@ -185,13 +185,21 @@ it('keeps already-due steward deadlines, including a pending run saved by anothe
   const kind = housekeepingJob('steward-poll').kind
   const due = 1_000
   await scheduleHousekeeping(s.database, s.workspaceId, 'steward-poll', '', due)
-  const append = () => s.events.appendEvent({
-    ts: new Date().toISOString(), kind: 'test.deadline', subject: '',
-  })
+  const append = () =>
+    s.events.appendEvent({
+      ts: new Date().toISOString(),
+      kind: 'test.deadline',
+      subject: '',
+    })
   expect((await countStatements(s, append)).statements).toBe(1)
   expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(due)
   const hold = await s.database.jobs.claim({
-    workspace: s.workspaceId, kind, key: '', lane: 'machine-link', holder: 'other-worker', holdMs: 60_000,
+    workspace: s.workspaceId,
+    kind,
+    key: '',
+    lane: 'machine-link',
+    holder: 'other-worker',
+    holdMs: 60_000,
   })
   if (!hold) throw new Error('the due steward job must be claimable')
   await scheduleHousekeeping(s.database, s.workspaceId, 'steward-poll', '', due)
