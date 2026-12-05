@@ -22,6 +22,7 @@ test('Expo opens on Work and keeps decisions in their source context', async ({ 
     page.getByRole('tab', { name: 'Pulse, capacity and usage', exact: true }),
   ).toBeVisible()
   await expect(page.getByRole('button', { name: 'Tray', exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('podium-launch-overlay')).toHaveCount(0, { timeout: 30_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-work-home.png'), fullPage: true })
 
   await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
