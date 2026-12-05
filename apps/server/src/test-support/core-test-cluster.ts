@@ -26,6 +26,7 @@ import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
+import type { CoreShippingOp } from './core-test-shipping'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -253,6 +254,7 @@ export type CoreTestCommand =
   | ({ type: 'job'; id: number } & CoreJobOp)
   | ({ type: 'effect'; id: number } & CoreEffectOp)
   | ({ type: 'gitWatch'; id: number } & CoreGitWatchOp)
+  | ({ type: 'shipping'; id: number } & CoreShippingOp)
   /** A Sync process's executed statements (POD-7766), keyed by their SQL; `reset` starts over. */
   | { type: 'syncStatements'; id: number; reset: boolean }
   /** A write through a Sync process's own store connection, which must fail (POD-7766). */
@@ -281,6 +283,7 @@ export type CoreTestReply =
   | { type: 'jobDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectDone'; id: number; value?: unknown; error?: string }
   | { type: 'gitWatchDone'; id: number; value?: unknown; error?: string }
+  | { type: 'shippingDone'; id: number; value?: unknown; error?: string }
   | { type: 'syncStatementsDone'; id: number; value: string[] }
   | { type: 'syncWriteDone'; id: number; error?: string }
   | { type: 'pruneLogDone'; id: number; deleted: number }
@@ -777,6 +780,20 @@ function spawnCore(
         20_000,
       )
       child.send({ type: 'gitWatch', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
+    async shipping(op: CoreShippingOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'shippingDone' }> =>
+          reply.type === 'shippingDone' && reply.id === id,
+        () => describe('running a shipping operation'),
+        20_000,
+      )
+      child.send({ type: 'shipping', id, ...op } satisfies CoreTestCommand)
       const done = await reply
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
@@ -1300,6 +1317,10 @@ export async function startCoreTestCluster(
     },
     async gitWatch(index: number, op: CoreGitWatchOp): Promise<unknown> {
       return await coreAt(index).gitWatch(op)
+    },
+    /** Seed, admit or read a ship order in process `index` (POD-7921). */
+    async shipping(index: number, op: CoreShippingOp): Promise<unknown> {
+      return await coreAt(index).shipping(op)
     },
     /** Real mail fixture and move writes, without announcing any routing event (POD-7848). */
     async mailMove(index: number, op: CoreMailMoveOp): Promise<unknown> {

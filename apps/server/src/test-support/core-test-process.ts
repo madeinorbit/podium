@@ -47,6 +47,7 @@ import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
+import { coreTestShipping } from './core-test-shipping'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -182,6 +183,7 @@ if (process.env.PODIUM_CORE_TEST_SERVER_MOUNT === '1') {
   })
 }
 const gitWatch = coreTestGitWatch(server.registry)
+const shipping = coreTestShipping(server.registry)
 let memoryRefresh: ReturnType<typeof coreTestMemoryRefresh> | undefined
 const effectMode = process.env.PODIUM_CORE_TEST_EFFECTS
 const effects =
@@ -882,6 +884,20 @@ process.send({
   workspaceId: store.workspaceId,
   ...(cookie ? { cookie } : {}),
 } satisfies CoreTestReply)
+
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'shipping') return
+  void shipping(command).then(
+    (value) =>
+      process.send?.({ type: 'shippingDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'shippingDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
 
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'gitWatch') return
