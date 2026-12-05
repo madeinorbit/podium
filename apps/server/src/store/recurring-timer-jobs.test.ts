@@ -343,7 +343,7 @@ it('the audit reads transcript policy for its claimed workspace only when it run
     new PortableStateFence(),
     async (store) => {
       visited.push(store.workspaceId)
-      return (await store.settings.getSettings()).transcripts.mirror
+      return (await store.settings.getSettings()).transcripts.mirror === true
     },
   )
   for (const store of [off, on])
