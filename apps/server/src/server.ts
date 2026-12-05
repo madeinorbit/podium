@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { asMachineId, asUserId, controlPlaneAvailable } from '@podium/model'
+import { asMachineId, asUserId, controlPlaneAvailable, MOBILE_WEB_RELOAD_PATH } from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -2420,6 +2420,7 @@ export async function startServer(
   if (mobileWebDir) {
     registerWebStatic(app, mobileWebDir, {
       basePath: '/mobile',
+      networkEntryPath: MOBILE_WEB_RELOAD_PATH,
       lazy: true,
       crossOriginIsolated: true,
       // The phone's worker controls `/mobile` itself, for an offline reload (POD-7179).

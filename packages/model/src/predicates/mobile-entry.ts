@@ -23,6 +23,9 @@
  * rule.
  */
 
+/** Network entry excluded by both the desktop and phone worker navigation rules. */
+export const MOBILE_WEB_RELOAD_PATH = '/mobile-reload'
+
 /** Query parameter that suppresses the phone redirect for one navigation. */
 export const DESKTOP_PARAM = 'desktop'
 

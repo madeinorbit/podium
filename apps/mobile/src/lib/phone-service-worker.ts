@@ -32,9 +32,11 @@ import {
   startReloadHandshake,
 } from '@podium/client-core/service-worker'
 import { createLogger } from '@podium/logger'
+import { freshPhoneBuildUrl } from './phone-reload-route'
 
 export const PHONE_SERVICE_WORKER_URL = '/mobile/sw.js'
 export const PHONE_SERVICE_WORKER_SCOPE = '/mobile'
+const WORKER_CLEANUP_BUDGET_MS = 1_000
 
 const swLog = createLogger('mobile:sw')
 const reloadLog = createLogger('mobile:reload')
@@ -43,7 +45,7 @@ type Container = NonNullable<ReturnType<typeof serviceWorkerContainer>>
 
 export interface PhoneServiceWorkerEnv {
   container: Container | undefined
-  location: Pick<Location, 'pathname' | 'reload'>
+  location: Pick<Location, 'href' | 'pathname' | 'reload' | 'replace'>
   /** A development build registers nothing. */
   dev: boolean
   /** Register now (the document has loaded) or once it has. */
@@ -72,9 +74,18 @@ let registered: Promise<ServiceWorkerRegistration | undefined> | undefined
 export function reloadOnce(
   location: Pick<Location, 'reload'> | undefined = browserEnv()?.location,
 ) {
-  if (reloading || !location) return
+  if (location) navigateOnce(() => location.reload())
+}
+
+function navigateOnce(navigate: () => void): void {
+  if (reloading) return
   reloading = true
-  location.reload()
+  try {
+    navigate()
+  } catch (error) {
+    reloading = false
+    throw error
+  }
 }
 
 /** Register the phone's worker. Idempotent; resolves undefined when none is registered. */
@@ -129,9 +140,9 @@ export function registerPhoneServiceWorker(
 
 /**
  * Take the build the server now serves: the shared handshake swaps the waiting
- * worker in and reloads. A page no worker serves just reloads. A handoff that
- * fails or stalls unregisters the phone's worker and reloads from the network,
- * where the next load registers the current build's worker.
+ * worker in and reloads. A page no worker serves just reloads. If the handoff
+ * stalls, use the network entry: the old worker can keep serving stale HTML
+ * while its registration is busy, even after the handshake times out.
  */
 export async function refreshPhoneBuild(
   env: PhoneServiceWorkerEnv | undefined = browserEnv(),
@@ -142,20 +153,45 @@ export async function refreshPhoneBuild(
     reloadOnce(location)
     return undefined
   }
-  const registration = (await registered) ?? null
+  // The handshake already bounds discovery. Waiting for the startup register()
+  // promise first would let a busy browser stall before that timer even starts.
   return await startReloadHandshake({
     log: reloadLog,
     serviceWorker: container,
     trigger: 'panel',
-    registration,
-    waitingWorker: registration?.waiting,
     reload: () => reloadOnce(location),
-    recover: async () => {
-      const current = registration ?? (await container.getRegistration(PHONE_SERVICE_WORKER_SCOPE))
-      await current?.unregister().catch(() => false)
-      reloadOnce(location)
-    },
+    recover: () => recoverPhoneBuild(container, location),
   })
+}
+
+async function recoverPhoneBuild(
+  container: Container,
+  location: PhoneServiceWorkerEnv['location'],
+): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let expired = false
+  const unregister = async () => {
+    const current = await container.getRegistration(PHONE_SERVICE_WORKER_SCOPE)
+    // getRegistration can return the desktop worker if no phone worker exists.
+    if (!expired && current && new URL(current.scope).pathname === PHONE_SERVICE_WORKER_SCOPE)
+      await current.unregister()
+  }
+  try {
+    await Promise.race([
+      unregister(),
+      new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          expired = true
+          resolve()
+        }, WORKER_CLEANUP_BUDGET_MS)
+      }),
+    ])
+  } catch (error) {
+    reloadLog.warn('phone worker cleanup failed', { err: error })
+  } finally {
+    clearTimeout(timer)
+  }
+  navigateOnce(() => location.replace(freshPhoneBuildUrl(location.href)))
 }
 
 /** Tests only: forget the registration and the reload latch. */

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
 import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from 'node:zlib'
+import { MOBILE_WEB_RELOAD_PATH } from '@podium/model'
 import { Hono } from 'hono'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
@@ -312,6 +313,33 @@ describe('registerWebStatic', () => {
       expect(worker.headers.get('Cross-Origin-Embedder-Policy')).toBe('credentialless')
       for (const path of ['/mobile', '/mobile/app.js']) {
         expect((await app.request(path)).headers.get('Service-Worker-Allowed'), path).toBeNull()
+      }
+    } finally {
+      rmSync(mobile, { recursive: true, force: true })
+    }
+  })
+
+  it('serves the current isolated Mobile Web shell at the network-only reload entry', async () => {
+    const mobile = mkdtempSync(join(tmpdir(), 'podium-mobile-reload-'))
+    try {
+      const index = join(mobile, 'index.html')
+      const app = new Hono()
+      registerMobileRouting(app, { expoMobilePresent: () => true })
+      registerWebStatic(app, mobile, {
+        basePath: '/mobile',
+        networkEntryPath: MOBILE_WEB_RELOAD_PATH,
+        crossOriginIsolated: true,
+        lazy: true,
+      })
+      for (const version of ['old', 'new']) {
+        const body = `<!doctype html><title>${version}</title>`
+        writeFileSync(index, body)
+        const res = await app.request(MOBILE_WEB_RELOAD_PATH)
+        expect(res.status).toBe(200)
+        expect(await res.text()).toBe(body)
+        expect(res.headers.get('Cache-Control')).toBe('no-store')
+        expect(res.headers.get('Cross-Origin-Opener-Policy')).toBe('same-origin')
+        expect(res.headers.get('Cross-Origin-Embedder-Policy')).toBe('credentialless')
       }
     } finally {
       rmSync(mobile, { recursive: true, force: true })
