@@ -383,6 +383,11 @@ serves it (POD-7769). A write in any process (a command, a background job, a mac
 reaches client apps through the database: the Sync process follows the log, woken by the
 workspace's wake-up signal and a poll.
 
+A browser holds one `/feed` socket per signed-in person, however many tabs are open (POD-7889):
+one tab leads and passes what it receives to the others; each tab keeps its own `/client`. When
+the leading tab closes, another takes over. A page served over plain HTTP from an address other
+than `localhost` has no Web Locks, so there every tab opens its own `/feed`.
+
 ### What a hosted deployment changes for the Sync process (POD-7766)
 
 Until POD-7766 the role `sync` named what `machine` names now. A deployment that
