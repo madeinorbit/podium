@@ -732,7 +732,12 @@ function LiveProvider({ children }: { children: ReactNode }) {
   )
   const trpc = useMemo(
     () =>
-      makeMobileTrpc(config.httpOrigin, bearer, expireLiveCredential, workspaceSelectorOf(config)),
+      makeMobileTrpc(
+        config.httpOrigin,
+        bearer,
+        expireLiveCredential,
+        workspaceSelectorOf({ workspaceId: config.workspaceId, workspaceSlug: config.workspaceSlug }),
+      ),
     [bearer, config.httpOrigin, config.workspaceId, config.workspaceSlug, expireLiveCredential],
   )
   const inheritedAuthStatus = useAuthStatus()
