@@ -1319,7 +1319,7 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
   const STATISTICS_SORTS = new Map([
     [
       'apps/server/src/store/telegram-poll.ts:pendingReplies',
-      'Large-table statistics sort one bot/chat\'s pending replies by update_id and ordinal ' +
+      "Large-table statistics sort one bot/chat's pending replies by update_id and ordinal " +
         '(POD-7296), while the default plan reads them in order. Sending empties this live ' +
         'reply queue, and the state predicate excludes sent reply history. Only its sort is accepted.',
     ],
@@ -1399,8 +1399,10 @@ describe('POD-6223 — statistics of tables analysed while tiny', () => {
     // Keep statistics-only explanations live, and limit them to sorts, never scans.
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const sortKeys = new Set(
-      auditDefinitions(keyed).audited
-        .filter((entry) => entry.findings.length > 0 && entry.findings.every((f) => f.kind === 'sort'))
+      auditDefinitions(keyed)
+        .audited.filter(
+          (entry) => entry.findings.length > 0 && entry.findings.every((f) => f.kind === 'sort'),
+        )
         .map((entry) => entry.key),
     )
     expect([...STATISTICS_SORTS.keys()].filter((key) => !sortKeys.has(key))).toEqual([])

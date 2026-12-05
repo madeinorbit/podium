@@ -276,6 +276,7 @@
     "apps/server/src/modules/sessions/access-stop-holds.test.ts": "The input holds of open access stops (POD-7880): the stopping column, its partial index read and local refresh must hold on both store engines.",
     "apps/server/src/modules/sessions/activity-history.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/archive-park.after-commit.test.ts": "A park and its machine command are one transaction (POD-7756, acceptance 2): its rollback and restart cases must hold on Postgres too.",
+    "apps/server/src/modules/sessions/archive-park.test.ts": "Archive and removal park the process and clear held git attribution through the local refresh feed (POD-7934); these lifecycle boundaries must hold on both engines.",
     "apps/server/src/modules/sessions/board-projection.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/concurrency-history.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/daemon-projection.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

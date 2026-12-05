@@ -108,8 +108,7 @@ const WORKSPACE_COLUMN = 'workspace_id'
 
 /** Is `table.column` one most rows share? These two tables are keyed by workspace alone. */
 function isLowSelectivity(table: string, column: string): boolean {
-  if (column === WORKSPACE_COLUMN)
-    return table !== 'sync_feed' && table !== 'telegram_poll_state'
+  if (column === WORKSPACE_COLUMN) return table !== 'sync_feed' && table !== 'telegram_poll_state'
   return LOW_SELECTIVITY.has(`${table}.${column}`)
 }
 
@@ -154,7 +153,10 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['offers', 'At most one live offer per session, removed when cleared.'],
   ['sync_kind', 'One generation row per record kind per workspace: a few dozen.'],
   ['sync_feed', 'One row per workspace.'],
-  ['telegram_poll_state', 'One bot polling cursor per workspace (POD-7296), keyed by workspace alone.'],
+  [
+    'telegram_poll_state',
+    'One bot polling cursor per workspace (POD-7296), keyed by workspace alone.',
+  ],
   [
     'runtime_event_projection_cursors',
     'One cursor per projector (store/retention.ts): read whole by the projector-lag watch (POD-7765).',
@@ -195,7 +197,7 @@ const MIN_MAX_SEEK =
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
     'apps/server/src/store/housekeeping.ts:expireQueued',
-    'Expires one session\'s transient inbox through a cutoff, oldest queue_order first (POD-7293). ' +
+    "Expires one session's transient inbox through a cutoff, oldest queue_order first (POD-7293). " +
       'Postgres scans and sorts queued_messages, a small live queue emptied by delivery or expiry; ' +
       'the LIMIT caps deletions and capture, and no delivered message history is read.',
   ],

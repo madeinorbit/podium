@@ -136,7 +136,7 @@ describe('migrations that write a table a reaction watches', () => {
         [
           {
             name: later,
-            sql: "-- reactions: none, the title is not watched\nUPDATE sessions SET title = 'x';",
+            sql: "-- Reactions: none, the title is not watched\nUPDATE sessions SET title = 'x';",
           },
         ],
         '20000101000000_old',

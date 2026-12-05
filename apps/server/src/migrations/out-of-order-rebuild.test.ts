@@ -180,12 +180,19 @@ describe('late rebuild rollback', () => {
     const db = mainTrackingDb()
     try {
       const before = tableColumns(db)
-      expect(() => runDrizzleMigrations(db, [
-        ...ordered,
-        { name: '20990101000000_refuse-upgrade', sql: 'SELECT missing_column FROM client_sessions;' },
-      ])).toThrow()
+      expect(() =>
+        runDrizzleMigrations(db, [
+          ...ordered,
+          {
+            name: '20990101000000_refuse-upgrade',
+            sql: 'SELECT missing_column FROM client_sessions;',
+          },
+        ]),
+      ).toThrow()
       expect(tableColumns(db)).toEqual(before)
-      expect(db.prepare('SELECT name FROM __drizzle_migrations WHERE name = ?').get(REBUILD)).toBeUndefined()
+      expect(
+        db.prepare('SELECT name FROM __drizzle_migrations WHERE name = ?').get(REBUILD),
+      ).toBeUndefined()
     } finally {
       db.close()
     }
@@ -259,8 +266,12 @@ describe('a normal in-order install', () => {
       // (POD-7763). The migration-order guard and a schema repair must still be silent.
       expect(logs.at('warn')).toEqual([])
       expect(logs.at('error')).toEqual([])
-      expect(logs.records.filter((record) => record.msg !==
-        'runtime board cursor was not stuck; no runtime events skipped')).toEqual([])
+      expect(
+        logs.records.filter(
+          (record) =>
+            record.msg !== 'runtime board cursor was not stuck; no runtime events skipped',
+        ),
+      ).toEqual([])
       expect(columns(db, 'client_sessions')).toContain('label')
       // The repair is a no-op on a healthy schema: it reports nothing repaired.
       expect(applySchemaRepairs(db)).toEqual([])

@@ -161,11 +161,13 @@ describe('meta and secrets split', () => {
     )
     expect(rowsOf(db, 'server_secrets')).toEqual(
       sorted(
-        [...keysOf(INSTALL_SECRET_KEYS), ...UNLISTED_SECRETS, ...SECRETS_AFTER_SPLIT].map((key) => ({
-          key,
-          value: seededValue(key),
-          updated_at: SECRET_UPDATED_AT,
-        })),
+        [...keysOf(INSTALL_SECRET_KEYS), ...UNLISTED_SECRETS, ...SECRETS_AFTER_SPLIT].map(
+          (key) => ({
+            key,
+            value: seededValue(key),
+            updated_at: SECRET_UPDATED_AT,
+          }),
+        ),
       ),
     )
   })
