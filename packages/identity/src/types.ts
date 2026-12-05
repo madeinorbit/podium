@@ -85,6 +85,48 @@ export interface IdentityConfig {
    */
   handOverCode?: () => string
   now?: () => Date
+  /**
+   * A separate identity database (the cloud's): announce every change a workspace database
+   * must follow, inside the transaction that makes it (section 11.3). Postgres only. Absent:
+   * nothing is announced, and a binding with `sameDatabase: false` follows only the changes
+   * made through it and those it finds when it opens.
+   */
+  changeNotices?: IdentityChangeNotices
+}
+
+/** How a separate identity database announces its changes (section 11.3). */
+export interface IdentityChangeNotices {
+  /**
+   * Listen on `channel` over a connection of its own, never a pooler's in transaction mode.
+   * `onListening` runs every time the listen (re)succeeds; postgres.js `sql.listen` is this
+   * function. Resolves once it listens for the first time.
+   */
+  listen(
+    channel: string,
+    onNotice: (payload: string) => void,
+    onListening: () => void,
+  ): Promise<{ unlisten(): Promise<void> }>
+  /**
+   * This process cleans the install-wide one-time codes. At most one process of a deployment
+   * should: every one that does sweeps when any code expires.
+   */
+  installScope?: boolean
+}
+
+/** A change a workspace database follows (section 11.3). */
+export type IdentityChange =
+  /** A membership of the workspace changed: catch up. */
+  | { kind: 'membership' }
+  /** An invitation of the workspace was created: sweep it once it expires. */
+  | { kind: 'invitation'; expiresAt: Date }
+  /** A one-time code was created: sweep it once it expires (install scope only). */
+  | { kind: 'code'; expiresAt: Date }
+
+/** Receives the changes of one workspace, as `WorkspaceIdentity.followChanges` hands them on. */
+export interface IdentityChangeFollower {
+  changed(change: IdentityChange): void
+  /** Listening (again). A notice sent while nobody listened is gone: catch up on everything. */
+  listening(): void
 }
 
 export type HostPolicy =
@@ -167,8 +209,14 @@ export interface IdentityCore {
 export interface WorkspaceIdentity {
   /** Whether memberships and application member rows commit in the same database. */
   readonly membershipStorage?: 'shared' | 'separate'
-  /** True when expiry creation saves a cleanup job in its own transaction. */
-  readonly expiryScheduled?: boolean
+  /**
+   * Present when the core announces its changes (`changeNotices`) and the member rows are in
+   * another database: hands the follower every change of this workspace (and every code, when
+   * `sweepsCodes`) committed by any process, and says when it listens (again).
+   */
+  followChanges?(follower: IdentityChangeFollower): Promise<{ stop(): Promise<void> }>
+  /** This process cleans the install-wide one-time codes (`changeNotices.installScope`). */
+  readonly sweepsCodes?: boolean
   readonly workspaceId: string
   readonly core: IdentityCore
   resolve(request: Request, facts: ConnectionFacts): Promise<Resolution>
@@ -185,6 +233,14 @@ export interface WorkspaceIdentity {
   revokeDeviceSignInsByKind(kind: DeviceKind): Promise<string[]>
   /** Hosted only: apply every membership change this workspace has not applied yet (section 11). */
   catchUp(): Promise<{ applied: number }>
+  /**
+   * Deletes up to `limit` expired invitations of this workspace, or expired one-time codes, in
+   * the identity database. `next`: when the earliest one left expires (epoch ms).
+   */
+  sweepExpired(
+    what: 'invitations' | 'codes',
+    options: { now: Date; limit: number },
+  ): Promise<{ removed: number; next?: number }>
 }
 
 /**

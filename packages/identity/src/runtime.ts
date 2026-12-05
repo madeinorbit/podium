@@ -13,6 +13,7 @@ import type { BetterAuthOptions } from 'better-auth'
 import { betterAuth } from 'better-auth/minimal'
 import { bearer } from 'better-auth/plugins/bearer'
 import { hashedSessionTokens, type LibraryAdapter } from './hashed-session-tokens'
+import { type AnnouncedChange, announceChange } from './change-notices'
 import { accountMailLink } from './mail-links'
 import { pgIdentityTables } from './schema/pg'
 import { sqliteIdentityTables } from './schema/sqlite'
@@ -126,6 +127,11 @@ export interface Runtime {
   /** Listeners for a change of an account's name, picture or email (memberships subscribe). */
   readonly accountChanged: Array<(accountId: string) => Promise<void>>
   /**
+   * Inside the transaction that makes it: tells the database port of a new deadline
+   * (`expiryCreated`) and, with `changeNotices`, announces the change (section 11.3).
+   */
+  changed(change: AnnouncedChange): Promise<void>
+  /**
    * With `accounts: 'local'`, may this account sign in? Set by the memberships
    * module: only an account with an active membership may. Undefined with
    * `accounts: 'shared'`, where an account outlives its memberships.
@@ -142,6 +148,10 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
   const tables: IdentityTables = dialect === 'sqlite' ? sqliteIdentityTables : pgIdentityTables
   registerHandle(root, tables, dialect)
   const now = config.now ?? (() => new Date())
+  if (config.changeNotices && dialect !== 'pg') {
+    // Nothing else carries a notice from one process's commit to another process.
+    throw new Error('identity: change notices need a Postgres identity database')
+  }
 
   // ---- the transaction -----------------------------------------------------
 
@@ -628,6 +638,18 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       return typeof generated === 'string' ? generated : crypto.randomUUID()
     },
     accountChanged: [],
+    async changed(change) {
+      const handle = scope.getStore()?.db
+      // A deadline or notice outside its reason's transaction could outlive a rollback.
+      if (!handle) throw new Error(`identity: a ${change.kind} change outside its transaction`)
+      if (change.kind !== 'membership') {
+        await config.database.expiryCreated?.({
+          ...(change.kind === 'invitation' ? { workspaceId: change.workspaceId } : {}),
+          expiresAt: change.expiresAt,
+        })
+      }
+      if (config.changeNotices) await announceChange(handle, change)
+    },
     signInGate: undefined,
   }
   return runtime

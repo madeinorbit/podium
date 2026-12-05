@@ -13,7 +13,7 @@ export async function saveCode(
 ) {
   await runtime.transaction(async () => {
     await insertCode(runtime.db()).run(input)
-    await runtime.config.database.expiryCreated?.({ expiresAt: input.expiresAt })
+    await runtime.changed({ kind: 'code', expiresAt: input.expiresAt })
   })
 }
 
@@ -23,7 +23,8 @@ export async function saveInvitation(
 ) {
   await runtime.transaction(async () => {
     await insertInvitation(runtime.db()).run(input)
-    await runtime.config.database.expiryCreated?.({
+    await runtime.changed({
+      kind: 'invitation',
       workspaceId: input.workspaceId,
       expiresAt: input.expiresAt,
     })

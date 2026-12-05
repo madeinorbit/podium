@@ -168,6 +168,8 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
     // The latest membership alone cannot retain an intervening removal or
     // disable. Its replay record commits and rolls back with the membership.
     await insertMembershipEvent(db).run(row)
+    // A workspace database elsewhere follows it from the notice (section 11.3).
+    await runtime.changed({ kind: 'membership', workspaceId: facts.workspaceId })
     const workspace = bound.get(facts.workspaceId)
     if (workspace?.binding.sameDatabase) {
       // The member row changes in the transaction that changed the membership.

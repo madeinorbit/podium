@@ -205,7 +205,7 @@ export function oneTimeCodeOperations(
           sourceSignInId: source.id,
           expiresAt,
         })
-        if (bound) await runtime.config.database.expiryCreated?.({ expiresAt })
+        if (bound) await runtime.changed({ kind: 'code', expiresAt })
         return bound ? { code, expiresAt } : 'ended'
       })
     },
