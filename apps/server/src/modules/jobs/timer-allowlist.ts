@@ -160,7 +160,7 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   },
   {
     file: 'modules/jobs/runner.ts',
-    name: 'JobRunner.schedulePoll:this.pollTimer',
+    name: 'JobRunner.armPoll:this.pollTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',
   },
   {

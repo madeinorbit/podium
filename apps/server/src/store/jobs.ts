@@ -509,6 +509,23 @@ const dueScanOfWorkspace = preparedGlobal((db, t) => {
     .prepare()
 })
 
+/**
+ * WHEN THE NEXT ROW OF ONE WORKSPACE'S LANE IS DUE (POD-7947): the earliest `due_at` of the lane's
+ * rows of the workspace (a held row's is the end of its hold; a parked row has none), and the
+ * database's clock. A runner that sleeps until its next due row reads this once after a scan
+ * that left it idle, through the primary key's workspace prefix.
+ */
+const nextDueOfWorkspace = preparedGlobal((db, t) =>
+  db
+    .select({
+      dueAt: sql<number | null>`MIN(${j(t).dueAt})`.mapWith((v) => (v === null ? null : Number(v))),
+      now: sql<number>`${dbNow(db)}`.mapWith(Number),
+    })
+    .from(j(t))
+    .where(and(eq(j(t).workspaceId, P('workspace')), eq(j(t).lane, P('lane'))))
+    .prepare(),
+)
+
 /** The parked rows per kind, through their partial index (diagnostics, on demand). */
 const parkedByKind = preparedGlobal((db, t) => {
   const c = bareColumns(j(t))
@@ -684,6 +701,15 @@ export class JobsRepository {
       dueAt: r.dueAt ?? 0,
       now: r.now,
     }))
+  }
+
+  /**
+   * When the next row of `workspace` on `lane` is due, by the database's clock, with that clock
+   * (POD-7947); `dueAt` is null when the lane holds no row of the workspace that will come due.
+   */
+  async nextDue(lane: JobLane, workspace: string): Promise<{ dueAt: number | null; now: number }> {
+    const [row] = await nextDueOfWorkspace(this.db).all({ lane, workspace })
+    return { dueAt: row?.dueAt ?? null, now: row?.now ?? 0 }
   }
 
   /** Take the row for `holder`; `undefined` when another took it or it is not due. */

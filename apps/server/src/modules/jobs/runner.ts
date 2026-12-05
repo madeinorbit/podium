@@ -141,6 +141,13 @@ export interface JobRunnerOptions {
    */
   readonly workspace?: WorkspaceId
   readonly pollMs?: number
+  /**
+   * A runner bound to one `workspace` only (POD-7947): instead of polling every `pollMs`, sleep
+   * until that workspace's next due row of this lane (one read after a scan that left the runner
+   * idle) or a job wake-up of that workspace; `pollMs` only caps the sleep. With no row at all, an
+   * idle runner issues no statement until a wake-up or the cap.
+   */
+  readonly sleepUntilDue?: boolean
   readonly scanLimit?: number
   readonly concurrency?: number
   /** Runs of held kinds at once, beside `concurrency` (POD-7905). */
@@ -260,6 +267,8 @@ export class JobRunner {
   private scanning: Promise<void> | undefined
   private rescan = false
   private pollTimer: ReturnType<typeof setTimeout> | undefined
+  /** Raised by every look-ahead, so an older one's answer arms nothing. */
+  private sleeps = 0
   private summaryTimer: ReturnType<typeof setInterval> | undefined
   private unsubscribe: (() => void) | undefined
   private started = false
@@ -307,13 +316,21 @@ export class JobRunner {
     }
     this.loopBudgetMs = options.loopBudgetMs ?? DEFAULT_LOOP_BUDGET_MS
     this.random = options.random ?? Math.random
+    if (options.sleepUntilDue && !options.workspace) {
+      throw new Error('only a job runner bound to one workspace sleeps until its next due row')
+    }
   }
 
   /** Start polling and listening for job wake-ups. */
   start(): void {
     if (this.started || this.closing) return
     this.started = true
-    this.unsubscribe = this.database.wakeUps.subscribeJobs(() => this.kick())
+    this.unsubscribe = this.database.wakeUps.subscribeJobs((workspace) => {
+      // A sleeping runner wakes for its own workspace only (`undefined`: the transport came back).
+      if (!this.options.sleepUntilDue || workspace === undefined || workspace === this.workspace) {
+        this.kick()
+      }
+    })
     this.summaryTimer = setInterval(() => this.logSummary(), SUMMARY_MS)
     this.summaryTimer.unref?.()
     this.kick()
@@ -359,6 +376,27 @@ export class JobRunner {
     if (this.pollTimer) clearTimeout(this.pollTimer)
     // A fifth either way, so many runners do not poll in step.
     const delay = Math.round(this.pollMs * (0.8 + this.random() * 0.4))
+    if (this.options.sleepUntilDue && this.workspace !== undefined) {
+      // A run in progress kicks a scan when it ends; only an idle runner looks ahead.
+      if (this.active.size > 0) return
+      const sleeping = ++this.sleeps
+      void this.database.jobs.nextDue(this.lane, this.workspace).then(
+        ({ dueAt, now }) => {
+          if (sleeping !== this.sleeps || this.closing || this.scanning) return
+          this.armPoll(dueAt === null ? delay : Math.max(0, Math.min(delay, dueAt - now)))
+        },
+        (error) => {
+          log.warn('job next-due read failed', { holder: this.holder, err: error })
+          if (sleeping === this.sleeps && !this.closing && !this.scanning) this.armPoll(delay)
+        },
+      )
+      return
+    }
+    this.armPoll(delay)
+  }
+
+  private armPoll(delay: number): void {
+    if (this.pollTimer) clearTimeout(this.pollTimer)
     this.pollTimer = setTimeout(() => {
       this.pollTimer = undefined
       this.kick()
