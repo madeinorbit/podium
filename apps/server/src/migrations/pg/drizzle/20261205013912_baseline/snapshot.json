@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "3fbeb9c9-99d5-4950-8aa9-7fea5fc9b151",
+  "id": "6bcf16d8-8823-4932-85a2-1e79485ba169",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -6438,6 +6438,19 @@
       "generated": null,
       "identity": null,
       "name": "value",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "issue_panel_artifacts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "artifact_id",
       "entityType": "columns",
       "schema": "public",
       "table": "issue_panel_artifacts"
@@ -21292,6 +21305,48 @@
         }
       ],
       "isUnique": false,
+      "where": "\"retired_at\" IS NULL",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_conversation_incarnations_active",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "conversation_segment_incarnations"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "machine_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "native_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "sequence",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
       "where": null,
       "with": "",
       "method": "btree",
@@ -22620,6 +22675,41 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_issue_panel_artifacts_path",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "issue_panel_artifacts"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "issue_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "artifact_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_issue_panel_artifacts_file",
       "entityType": "indexes",
       "schema": "public",
       "table": "issue_panel_artifacts"
@@ -24979,6 +25069,41 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_pending_uploads_claimed",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "pending_uploads"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "claimed_issue_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "claimed_artifact_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_pending_uploads_file",
       "entityType": "indexes",
       "schema": "public",
       "table": "pending_uploads"

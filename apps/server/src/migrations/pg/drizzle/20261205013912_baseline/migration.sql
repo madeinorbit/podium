@@ -604,6 +604,7 @@ CREATE TABLE "issue_panel_artifacts" (
 	"position" bigint NOT NULL,
 	"path" text COLLATE "C" NOT NULL,
 	"value" json NOT NULL,
+	"artifact_id" text COLLATE "C",
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "issue_panel_artifacts_pk" PRIMARY KEY("workspace_id","id")
 );
@@ -2225,6 +2226,7 @@ CREATE INDEX "idx_client_sessions_expires" ON "client_sessions" ("workspace_id",
 CREATE INDEX "idx_client_sessions_label" ON "client_sessions" ("workspace_id","label");--> statement-breakpoint
 CREATE INDEX "idx_concertmaster_entries_session" ON "concertmaster_entries" ("workspace_id","session_id","id");--> statement-breakpoint
 CREATE UNIQUE INDEX "concertmaster_entries_ask_number" ON "concertmaster_entries" ("workspace_id","session_id","number");--> statement-breakpoint
+CREATE INDEX "idx_conversation_incarnations_active" ON "conversation_segment_incarnations" ("workspace_id","machine_id","native_id","sequence") WHERE "retired_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "conversation_segment_incarnations_native" ON "conversation_segment_incarnations" ("workspace_id","machine_id","native_id","sequence");--> statement-breakpoint
 CREATE INDEX "conversation_segments_podium" ON "conversation_segments" ("workspace_id","podium_id","seq_in_conv");--> statement-breakpoint
 CREATE INDEX "conversation_segments_path" ON "conversation_segments" ("workspace_id","path");--> statement-breakpoint
@@ -2269,6 +2271,7 @@ CREATE INDEX "idx_issue_labels_label_id" ON "issue_labels" ("workspace_id","labe
 CREATE INDEX "idx_issue_messages_issue_time" ON "issue_messages" ("workspace_id","issue_id","created_at","id");--> statement-breakpoint
 CREATE INDEX "idx_issue_panel_artifacts_order" ON "issue_panel_artifacts" ("workspace_id","issue_id","position","id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_issue_panel_artifacts_path" ON "issue_panel_artifacts" ("workspace_id","issue_id","path");--> statement-breakpoint
+CREATE INDEX "idx_issue_panel_artifacts_file" ON "issue_panel_artifacts" ("workspace_id","issue_id","artifact_id");--> statement-breakpoint
 CREATE INDEX "idx_issue_panel_deferred_order" ON "issue_panel_deferred" ("workspace_id","issue_id","position","id");--> statement-breakpoint
 CREATE INDEX "idx_issue_panel_todos_order" ON "issue_panel_todos" ("workspace_id","issue_id","position","id");--> statement-breakpoint
 CREATE INDEX "idx_issue_text_revisions_issue_field" ON "issue_text_revisions" ("workspace_id","issue_id","field","id");--> statement-breakpoint
@@ -2335,6 +2338,7 @@ CREATE INDEX "idx_pending_interactions_open" ON "pending_interactions" ("workspa
 CREATE UNIQUE INDEX "idx_pending_interactions_fingerprint" ON "pending_interactions" ("workspace_id","session_id","fingerprint") WHERE status = 'asked';--> statement-breakpoint
 CREATE INDEX "idx_pending_uploads_created" ON "pending_uploads" ("workspace_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_pending_uploads_claimed" ON "pending_uploads" ("workspace_id","claimed_issue_id");--> statement-breakpoint
+CREATE INDEX "idx_pending_uploads_file" ON "pending_uploads" ("workspace_id","claimed_issue_id","claimed_artifact_id");--> statement-breakpoint
 CREATE INDEX "idx_pins_target" ON "pins" ("workspace_id","kind","id");--> statement-breakpoint
 CREATE INDEX "idx_podium_events_repo" ON "podium_events" ("workspace_id","repo_path");--> statement-breakpoint
 CREATE INDEX "idx_podium_events_kind" ON "podium_events" ("workspace_id","kind");--> statement-breakpoint
@@ -2566,4 +2570,10 @@ INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated
 SELECT DISTINCT workspace_id, 'quota-history.prune', '', 'worker', 0, 0, 0
 FROM quota_windows
 WHERE true
-ON CONFLICT DO NOTHING;
+ON CONFLICT DO NOTHING;--> statement-breakpoint
+-- Stored-file discovery. Run ONCE for every existing workspace, including those
+-- with no surviving file-reference rows. The job lists each storage root in
+-- bounded pages and retires when empty; later writes create their own daily row.
+INSERT INTO jobs (workspace_id, kind, job_key, lane, due_at, created_at, updated_at)
+SELECT workspace_id, 'files.orphan-audit', '', 'worker', 0, 0, 0
+FROM sync_feed WHERE true ON CONFLICT (workspace_id, kind, job_key) DO NOTHING;
