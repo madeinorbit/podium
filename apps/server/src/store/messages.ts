@@ -31,6 +31,7 @@ import {
   type SessionId,
   type TranscriptItemRef,
 } from '@podium/model'
+import { MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
 import {
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
@@ -83,6 +84,7 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { moveStatus } from './guarded-move'
+import { jobDeadlineNeeded } from './job-deadline'
 import type { MessageRow, MessageToKind } from './types'
 
 /** Bodies past this many characters render as a pointer, not inline
@@ -222,6 +224,14 @@ export type MessageFeedCapture = ChangeLogCommit
 
 /** One `messages` row as the schema types it, before mapping. */
 type MessageSelect = typeof messagesTable.$inferSelect
+
+export function messageExpiryDeadline(message: MessageRow): number | undefined {
+  return message.expiresAt !== null
+    ? Date.parse(message.expiresAt)
+    : message.lifecycle === 'wait'
+      ? Date.parse(message.createdAt) + MESSAGE_WAIT_TTL_MS
+      : undefined
+}
 
 function storedActor(r: MessageSelect): ActorRef | null {
   const kind = r.actorKind
@@ -379,7 +389,15 @@ const insertMessage = preparedFamily((db, t, shape: string) =>
         workspaceId: WORKSPACE,
       } as unknown as typeof messagesTable.$inferInsert)
       .onConflictDoNothing({ target: [t.messages.workspaceId, t.messages.id] })
-      .returning(),
+      .returning({
+        ...getColumns(t.messages),
+        expiryNeeded: jobDeadlineNeeded(
+          t,
+          'housekeeping.message-expiry',
+          '',
+          sql`${sql.placeholder('expiryDeadline')}`,
+        ),
+      }),
   ).prepare(),
 )
 
@@ -1733,9 +1751,12 @@ export class MessagesRepository {
     const { changes } = await this.write(
       scope,
       async () => {
-        const inserted = await insertMessage(this.db, shapeOf(values)).all(values)
-        if (inserted.length) await this.expiryScheduled?.(m)
-        return inserted
+        const inserted = await insertMessage(this.db, shapeOf(values)).all({
+          ...values,
+          expiryDeadline: messageExpiryDeadline(m) ?? null,
+        })
+        if (inserted[0]?.expiryNeeded) await this.expiryScheduled?.(m)
+        return inserted.map(({ expiryNeeded: _, ...row }) => row)
       },
       'upsert',
     )

@@ -2028,6 +2028,26 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     }
   })
 
+  it('checks housekeeping coverage in producer inserts through the complete job key', async () => {
+    const keys = [
+      'apps/server/src/store/events.ts:insertEvent',
+      'apps/server/src/store/messages.ts:insertMessage',
+      'packages/sync/src/adapters/sqlite/sync-repository.ts:insertQueued',
+    ]
+    const entries = audited.filter((entry) => keys.includes(entry.key))
+    expect(new Set(entries.map((entry) => entry.key))).toEqual(new Set(keys))
+    for (const entry of entries) {
+      // The generic seed is small. Require the exact indexed plan independently of costing.
+      const plan = await explainForced(admin, entry.sql)
+      const jobs = nodesOf(plan).filter((node) => node['Relation Name'] === 'jobs')
+      expect(jobs.length, entry.key).toBeGreaterThan(0)
+      for (const node of jobs) {
+        expect(node['Index Name'], entry.key).toBe('jobs_pk')
+        expect(node['Index Cond'], entry.key).toMatch(/workspace_id.*kind.*job_key/)
+      }
+    }
+  })
+
   it('reads every asking collection shape through idx_sessions_asking', () => {
     const asking = audited.filter(
       (entry) =>

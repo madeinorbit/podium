@@ -12,6 +12,10 @@
  */
 
 import type { SyncServerTables } from '@podium/sync'
+import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
+import { sql } from 'drizzle-orm'
+import { storeTables } from '../store/executor/sync-drizzle'
+import { jobDeadlineNeeded } from '../store/job-deadline'
 import { captureWrite } from '../sync/capture-pg'
 import { queuedMessages, upstreamOutbox } from './schema'
 
@@ -20,4 +24,11 @@ export const syncServerTables: SyncServerTables = {
   queuedMessages,
   upstreamOutbox,
   captureWrite: (write) => captureWrite(write),
+  queueDeadlineNeeded: (db) =>
+    jobDeadlineNeeded(
+      storeTables(db),
+      'housekeeping.queued-messages-expiry',
+      sql`${sql.placeholder('sessionId')}`,
+      sql`${sql.placeholder('queuedAt')} + ${QUEUED_MESSAGE_MAX_AGE_MS}`,
+    ),
 }

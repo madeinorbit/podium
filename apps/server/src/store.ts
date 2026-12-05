@@ -65,7 +65,7 @@ import { join } from 'node:path'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import { asMachineId, type MachineId, type WorkspaceId } from '@podium/model'
-import { MESSAGE_WAIT_TTL_MS, QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
+import { QUEUED_MESSAGE_MAX_AGE_MS } from '@podium/protocol'
 import { stateDir } from '@podium/runtime/config'
 import { resolveInstanceId } from '@podium/runtime/instance'
 import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
@@ -157,7 +157,7 @@ import { MachineSettingStateRepository } from './store/machine-setting-state'
 import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
 import { MaintenanceRepository } from './store/maintenance'
 import { MemberWindowPresenceRepository } from './store/member-window-presence'
-import { MessagesRepository } from './store/messages'
+import { messageExpiryDeadline, MessagesRepository } from './store/messages'
 import { MessagingSessionAttachmentsRepository } from './store/messaging-session-attachments'
 import { MessagingTopicsRepository } from './store/messaging-topics'
 import { NativeLoginsRepository } from './store/native-logins'
@@ -1576,12 +1576,7 @@ export class SessionStore {
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
     this.messages.setExpiryScheduled(async (message) => {
-      const deadline =
-        message.expiresAt !== null
-          ? Date.parse(message.expiresAt)
-          : message.lifecycle === 'wait'
-            ? Date.parse(message.createdAt) + MESSAGE_WAIT_TTL_MS
-            : undefined
+      const deadline = messageExpiryDeadline(message)
       if (deadline !== undefined)
         await scheduleHousekeeping(
           this.database,
@@ -1622,8 +1617,7 @@ export class SessionStore {
     this.maintenance = new MaintenanceRepository(this.queries)
     this.housekeeping = new HousekeepingRepository(this.queries)
     this.events.setEventAppended(async () => {
-      if ((await this.settings.getSettings()).steward.enabled)
-        await scheduleHousekeeping(this.database, this.workspaceId, 'steward-poll')
+      await scheduleHousekeeping(this.database, this.workspaceId, 'steward-poll')
     })
     this.automations = new AutomationsRepository(this.queries)
     this.effects = new EffectsRepository(this.queries, (ids) =>

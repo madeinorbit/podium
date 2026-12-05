@@ -16,6 +16,7 @@ import { runJobTwice } from '../test-support/jobs'
 import { openTestStore } from '../test-support/open-test-store'
 import { seedMessage } from '../test-support/seed-message'
 import { seedRows } from '../test-support/seed-rows'
+import { countStatements } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 
 let store: SessionStore | undefined
@@ -135,6 +136,125 @@ it('coalesces expiry to one row and does not rewrite it for equal or later deadl
   expect((await s.database.jobs.ofKind(s.workspaceId, kind)).length).toBe(1)
 })
 
+it('appends covered events without policy reads or housekeeping statements, including while held', async () => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const kind = housekeepingJob('steward-poll').kind
+  const append = () =>
+    s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.deadline', subject: '' })
+  const policy = vi.spyOn(s.settings, 'getSettings')
+  const schedule = vi.spyOn(s.database.jobs, 'schedule')
+  try {
+    await append()
+    expect(schedule).toHaveBeenCalledTimes(1)
+    const covered = await countStatements(s, async () => {
+      await append()
+      await append()
+    })
+    expect(covered.statements).toBe(2)
+    expect(schedule).toHaveBeenCalledTimes(1)
+    const hold = await s.database.jobs.claim({
+      workspace: s.workspaceId,
+      kind,
+      key: '',
+      lane: 'machine-link',
+      holder: 'other-worker',
+      holdMs: 60_000,
+    })
+    expect(hold).toBeDefined()
+    // The running handler may already have read its input. Save one pending run.
+    await append()
+    expect(schedule).toHaveBeenCalledTimes(2)
+    expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.pendingDueAt).toBe(0)
+    const pending = await countStatements(s, append)
+    expect(pending.statements).toBe(1)
+    expect(schedule).toHaveBeenCalledTimes(2)
+    await s.database.jobs.finish({ ...hold!, holder: 'other-worker' }, { kind: 'done' })
+    expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(0)
+    expect(policy).not.toHaveBeenCalled()
+  } finally {
+    policy.mockRestore()
+    schedule.mockRestore()
+  }
+})
+
+it.each(['park', 'done'] as const)('re-arms events after another worker finishes with %s', async (finish) => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const kind = housekeepingJob('steward-poll').kind
+  const append = () =>
+    s.events.appendEvent({ ts: new Date().toISOString(), kind: 'test.deadline', subject: '' })
+  await append()
+  const hold = await s.database.jobs.claim({
+    workspace: s.workspaceId, kind, key: '', lane: 'machine-link', holder: 'other-worker', holdMs: 60_000,
+  })
+  expect(hold).toBeDefined()
+  await s.database.jobs.finish({ ...hold!, holder: 'other-worker' },
+    finish === 'park' ? { kind: 'park', lastError: 'parked by other worker' } : { kind: 'done' })
+  const inactive = await s.database.jobs.get(s.workspaceId, kind, '')
+  if (finish === 'park') expect(inactive?.parkedAt).not.toBeNull()
+  else expect(inactive).toBeUndefined()
+  await append()
+  const active = await s.database.jobs.get(s.workspaceId, kind, '')
+  expect(active?.dueAt).toBe(0)
+  expect(active?.parkedAt).toBeNull()
+  expect(active?.attempt).toBe(0)
+})
+
+it('only schedules a message when it introduces an uncovered earlier deadline', async () => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const kind = housekeepingJob('message-expiry').kind
+  const at = Date.now() - 10_000
+  const add = (id: string, deadline: number) => seedRows(s, async () => {
+    await seedMessage(s.messages, expiryMessage(id, new Date(deadline).toISOString()))
+  })
+  await add('first', at)
+  const schedule = vi.spyOn(s.database.jobs, 'schedule')
+  try {
+    await add('equal', at)
+    await add('later', at + 1_000)
+    expect(schedule).not.toHaveBeenCalled()
+    await add('earlier', at - 1_000)
+    expect(schedule).toHaveBeenCalledTimes(1)
+    expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(at - 1_000)
+    await expect(s.transact(async () => {
+      await add('rolled-back', at - 3_000)
+      throw new Error('rollback earlier deadline')
+    })).rejects.toThrow('rollback earlier deadline')
+    await add('earlier-after-rollback', at - 2_000)
+    expect(schedule).toHaveBeenCalledTimes(3)
+    expect((await s.database.jobs.get(s.workspaceId, kind, ''))?.dueAt).toBe(at - 2_000)
+  } finally {
+    schedule.mockRestore()
+  }
+})
+
+it.each(['park', 'done'] as const)('cleans a write after another worker finishes expiry with %s', async (finish) => {
+  store = await openTestStore(':memory:')
+  const s = store
+  const kind = housekeepingJob('message-expiry').kind
+  await seedHousekeepingMessage(s, 'first')
+  const hold = await s.database.jobs.claim({
+    workspace: s.workspaceId, kind, key: '', lane: 'worker', holder: 'other-worker', holdMs: 60_000,
+  })
+  expect(hold).toBeDefined()
+  await s.database.jobs.finish({ ...hold!, holder: 'other-worker' },
+    finish === 'park' ? { kind: 'park', lastError: 'parked by other worker' } : { kind: 'done' })
+  await seedHousekeepingMessage(s, 'after-finish')
+  const active = await s.database.jobs.get(s.workspaceId, kind, '')
+  expect(active?.dueAt).toBe(Date.parse(expiryMessage('after-finish').expiresAt!))
+  expect(active?.parkedAt).toBeNull()
+  const run = runner(s)
+  try {
+    expect((await run.runNow(kind, s.workspaceId))?.error).toBeUndefined()
+    expect((await s.messages.getMessage('after-finish'))?.deliveryStatus).toBe('expired')
+    expect(await s.database.jobs.get(s.workspaceId, kind, '')).toBeUndefined()
+  } finally {
+    await run.close(0)
+  }
+})
+
 it('commits connect scans with enrollment and reconnect, including when no device record changed', async () => {
   store = await openTestStore(':memory:')
   const s = store
@@ -245,10 +365,13 @@ it('schedules orphan queue retention in its insert transaction and drains at mos
     }),
   ).rejects.toThrow('rollback reason')
   expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeUndefined()
+  const schedule = vi.spyOn(s.database.jobs, 'schedule')
   await s.transact(async () => {
     for (let n = 0; n < 253; n++)
       await s.sync.enqueueMessage({ id: `queue-${n}`, sessionId, text: 'old', queuedAt: n })
   })
+  expect(schedule.mock.calls.filter(([row]) => row.kind === kind)).toHaveLength(1)
+  schedule.mockRestore()
   expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeDefined()
   const run = runner(s)
   try {
@@ -258,6 +381,11 @@ it('schedules orphan queue retention in its insert transaction and drains at mos
       expect((await s.sync.listQueuedMessages(sessionId)).length).toBe(remaining)
     }
     expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeUndefined()
+    // The worker removed the row. A later write must not reuse stale coverage.
+    await s.sync.enqueueMessage({ id: 'after-drain', sessionId, text: 'old', queuedAt: 0 })
+    expect(await s.database.jobs.get(s.workspaceId, kind, sessionId)).toBeDefined()
+    expect((await run.runNow(kind, s.workspaceId, sessionId))?.error).toBeUndefined()
+    expect(await s.sync.listQueuedMessages(sessionId)).toEqual([])
   } finally {
     await run.close(0)
   }

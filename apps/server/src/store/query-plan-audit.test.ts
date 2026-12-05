@@ -1032,6 +1032,25 @@ describe('POD-6148 — every repository query is served by an index', () => {
     ])
   })
 
+  it('checks housekeeping coverage in producer inserts through the complete job key', () => {
+    const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
+    const keys = [
+      'apps/server/src/store/events.ts:insertEvent',
+      'apps/server/src/store/messages.ts:insertMessage',
+      'packages/sync/src/adapters/sqlite/sync-repository.ts:insertQueued',
+    ]
+    const entries = auditDefinitions(keyed).audited.filter((entry) => keys.includes(entry.key))
+    expect(new Set(entries.map((entry) => entry.key))).toEqual(new Set(keys))
+    for (const entry of entries) {
+      expect(entry.plan, entry.key).toContainEqual(
+        expect.stringMatching(
+          /^SEARCH jobs USING (?:INDEX \S+|PRIMARY KEY) \(workspace_id=\? AND kind=\? AND job_key=\?\)/,
+        ),
+      )
+      expect(entry.findings, entry.key).toEqual([])
+    }
+  })
+
   it('bounds quota retention through the reset index and deletes selected window keys without a table scan', () => {
     const { keyed } = keyedDefinitions(trackedSources(SOURCE), SOURCE)
     const entries = auditDefinitions(keyed).audited.filter((entry) =>

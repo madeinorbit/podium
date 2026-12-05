@@ -28,7 +28,9 @@
  */
 
 import type { MutationId, SessionId } from '@podium/model'
+import type { SQL } from 'drizzle-orm'
 import type { AnySQLiteColumn, SQLiteColumn, SQLiteTable } from 'drizzle-orm/sqlite-core'
+import type { StoreDrizzle } from './store-queries'
 
 /** `queued_messages` — the session inbox (spec docs/spec/outbox-write-path.md). */
 export type QueuedMessagesTable = SQLiteTable & {
@@ -81,4 +83,6 @@ export interface SyncServerTables {
   readonly queuedMessages: QueuedMessagesTable
   readonly upstreamOutbox: UpstreamOutboxTable
   readonly captureWrite: CaptureWrite
+  /** Fold the server's cleanup coverage check into the queue insert (POD-7955). */
+  readonly queueDeadlineNeeded?: (db: StoreDrizzle) => SQL<number>
 }

@@ -646,6 +646,7 @@ function serverTableQueries(
   queued: QueuedMessagesTable,
   upstream: UpstreamOutboxTable,
   captureWrite: CaptureWrite,
+  queueDeadlineNeeded: SyncServerTables['queueDeadlineNeeded'],
 ) {
   /** The columns a queued row is answered with: by the session's list and by its claim. */
   const queuedAnswer = {
@@ -696,6 +697,7 @@ function serverTableQueries(
         }),
       )
         .onConflictDoNothing()
+        .returning({ deadlineNeeded: queueDeadlineNeeded?.(db) ?? sql<number>`1` })
         .prepare(),
     ),
 
@@ -992,6 +994,7 @@ export class SyncRepository {
       tables.queuedMessages,
       tables.upstreamOutbox,
       tables.captureWrite,
+      tables.queueDeadlineNeeded,
     )
   }
 
@@ -1337,7 +1340,7 @@ export class SyncRepository {
     // agrees with the shipped DDL, which is what `schema.test.ts` pins. Printed
     // to confirm, rather than reasoned from the builder.
     return await this.writeQueue(async () => {
-      const r = await this.serverTables.insertQueued(this.db).run({
+      const [inserted] = await this.serverTables.insertQueued(this.db).all({
         id: row.id,
         sessionId: row.sessionId,
         text: row.text,
@@ -1353,9 +1356,9 @@ export class SyncRepository {
         delivery: row.delivery ?? 'when-ready',
         attachmentsJson: row.attachmentsJson ?? null,
       })
-      const inserted = Number(r.changes) > 0
-      if (inserted) await this.queueDeadlineScheduled?.(row.sessionId, row.queuedAt)
-      return inserted
+      if (inserted?.deadlineNeeded)
+        await this.queueDeadlineScheduled?.(row.sessionId, row.queuedAt)
+      return inserted !== undefined
     })
   }
 

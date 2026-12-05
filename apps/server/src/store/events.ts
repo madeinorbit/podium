@@ -53,6 +53,7 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { bareColumns, throughIndex } from './index-hints'
+import { jobDeadlineNeeded } from './job-deadline'
 import { RUNTIME_EVENT_LOG_KIND } from './runtime-event-kind'
 import type { Subscription } from './types'
 
@@ -433,7 +434,10 @@ const insertEvent = prepared((db, t) =>
         payload: sql.placeholder('payload'),
       })
       // The new id by RETURNING, on both engines: Postgres has no last insert rowid.
-      .returning({ id: t.podiumEvents.id }),
+      .returning({
+        id: t.podiumEvents.id,
+        stewardPollNeeded: jobDeadlineNeeded(t, 'housekeeping.steward-poll', '', sql`0`),
+      }),
   ).prepare(),
 )
 
@@ -1259,7 +1263,7 @@ export class EventsRepository {
         })
         if (inserted === undefined) throw new Error('podium event insert returned no row')
         const id = Number(inserted.id)
-        await this.eventAppended?.()
+        if (inserted.stewardPollNeeded) await this.eventAppended?.()
         return id
       },
     )
