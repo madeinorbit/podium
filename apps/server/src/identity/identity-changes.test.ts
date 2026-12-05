@@ -150,6 +150,7 @@ async function twoDatabases(options: { installScope?: boolean } = {}) {
     identityStore,
     app,
     control,
+    elsewhere,
     own,
     workspace,
     listen,
@@ -256,6 +257,89 @@ describe('a separate identity database followed by its notices', () => {
       interval: 20,
     })
     await settled(f, following)
+  })
+
+  it('a dropped listen makes the catch-up job due, and its run applies the missed revocation', async () => {
+    const f = await twoDatabases()
+    // Each run of the catch-up waits here until the test has read the job row.
+    let gate: { reached: () => void; open: Promise<void> } | undefined
+    const identity: WorkspaceIdentity = {
+      ...f.workspace,
+      catchUp: async () => {
+        if (gate) {
+          gate.reached()
+          await gate.open
+        }
+        return await f.workspace.catchUp()
+      },
+    }
+    const following = await follow(f, { identity })
+    await settled(f, following)
+    // Alice is the admin; Bob is invited and accepts, and both reach the member rows.
+    const aliceId = await f.adoptAdmin('Alice')
+    const issued = await f.elsewhere.memberships.invite({
+      actor: { memberId: aliceId },
+      role: 'member',
+    })
+    const { memberId: bobId } = await f.elsewhere.memberships.accept({
+      token: issued.invitation.token,
+      account: { kind: 'new', name: 'Bob' },
+    })
+    f.listen.deliver({ kind: 'membership', workspaceId: f.app.workspaceId })
+    await vi.waitFor(async () => expect(await f.hasMember(bobId)).toBe(true), {
+      timeout: 10_000,
+      interval: 20,
+    })
+    await settled(f, following)
+    const enabled = async () =>
+      (await f.deps.existingMembers()).find((member) => member.memberId === bobId)?.disabled ===
+      false
+
+    // The connection is away: Bob is disabled elsewhere, and its notice reaches nobody.
+    const before = await f.applied()
+    await f.elsewhere.memberships.disable({ actor: { memberId: aliceId }, memberId: bobId })
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(await enabled()).toBe(true)
+    expect(
+      await f.app.database.jobs.get(f.app.workspaceId, IDENTITY_MEMBERSHIP_CATCH_UP.kind, ''),
+    ).toBeUndefined()
+
+    // It comes back: the catch-up job is due at once, and the identity runner takes it. Read at
+    // the start of its run, before the run has applied anything (a held row's due time is its
+    // hold's deadline, so the holder is what says it was due and taken).
+    let reached = () => {}
+    let open = () => {}
+    const atGate = new Promise<void>((resolve) => {
+      reached = resolve
+    })
+    gate = {
+      reached,
+      open: new Promise<void>((resolve) => {
+        open = resolve
+      }),
+    }
+    f.listen.relisten()
+    await atGate
+    const due = await f.app.database.jobs.get(
+      f.app.workspaceId,
+      IDENTITY_MEMBERSHIP_CATCH_UP.kind,
+      '',
+    )
+    expect(due).toBeDefined()
+    expect(due!.holder).toBe(following.diagnostics().holder)
+    expect(await enabled()).toBe(true)
+    expect(await f.applied()).toBe(before)
+
+    // Its run applies the revocation the notice never brought.
+    gate = undefined
+    open()
+    await vi.waitFor(async () => expect(await enabled()).toBe(false), {
+      timeout: 10_000,
+      interval: 20,
+    })
+    expect(await f.applied()).toBeGreaterThan(before)
+    await settled(f, following)
+    expect(following.status()).toMatchObject({ state: 'current', consecutiveFailures: 0 })
   })
 
   it('a burst of notices is one row and one run; a replay applies nothing twice', async () => {
