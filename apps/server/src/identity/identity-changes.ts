@@ -166,7 +166,9 @@ export async function startIdentityFollowing(
   if (options.placement === 'inline') {
     const exception = INLINE_LANE_ALLOWLIST.get('identity')
     if (!exception) {
-      throw new Error('lane identity runs in a serving process only by its inline lane allowlist line')
+      throw new Error(
+        'lane identity runs in a serving process only by its inline lane allowlist line',
+      )
     }
     log.info('lane identity runs in this serving process (temporary)', {
       removedBy: exception.removedBy,
@@ -174,7 +176,9 @@ export async function startIdentityFollowing(
   }
   const workspaceId = identity.workspaceId as WorkspaceId
   if (store.workspaceId !== workspaceId) {
-    throw new Error(`the identity of ${workspaceId} cannot follow on the store of ${store.workspaceId}`)
+    throw new Error(
+      `the identity of ${workspaceId} cannot follow on the store of ${store.workspaceId}`,
+    )
   }
   let failures = 0
   // A schedule failed: until a recovery succeeds, a notice may have been lost.

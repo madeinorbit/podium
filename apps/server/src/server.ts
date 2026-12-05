@@ -134,9 +134,9 @@ import { hostSignIns } from './host-sign-ins'
 import { isAllowedHttpOrigin, podiumCors } from './http-cors'
 import { httpsSignInWarning, registerHttpsRequiredPage } from './https-required'
 import { PairingManager } from './hub/pairing'
+import type { IdentityFollowing } from './identity/identity-changes'
 import { MemberHasNoAccount, memberCredentials } from './identity/member-credentials'
 import { createMemberOfRequest, refusalAnswer } from './identity/member-of-request'
-import type { IdentityFollowing } from './identity/identity-changes'
 import { replicaBoundaryOf } from './identity/replica-boundary'
 import {
   type IdentitySeam,
@@ -2144,8 +2144,9 @@ export async function startServer(
           }
         : undefined,
     {
-    setupPage: capabilities.setupRoutes,
-  })
+      setupPage: capabilities.setupRoutes,
+    },
+  )
   if (capabilities.setupRoutes) {
     registerSetupRoute(app, {
       readiness,

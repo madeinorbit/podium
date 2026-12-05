@@ -24,7 +24,7 @@ import { saveInvitation } from '../../../../packages/identity/src/expiry'
 import { invitationById } from '../../../../packages/identity/src/membership/statements'
 import { createJobKinds, type JobKindDefinition, type JobKinds } from '../modules/jobs/kinds'
 import type { SessionStore } from '../store'
-import { type StatementProbeHolder, probeStatements } from '../store/executor/statement-probe'
+import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import { openTestStore, testStoreLocation } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import {
@@ -252,7 +252,8 @@ describe('a separate identity database followed by its notices', () => {
       { timeout: 10_000, interval: 20 },
     )
     await settled(f, following)
-    const runs = (following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.runs ?? 0) - before
+    const runs =
+      (following.diagnostics().kinds[IDENTITY_MEMBERSHIP_CATCH_UP.kind]?.runs ?? 0) - before
     expect(runs).toBeGreaterThanOrEqual(1)
     expect(runs).toBeLessThanOrEqual(3)
     expect(await f.deps.appliedCursor.read()).toBe(cursor + 3)
@@ -413,7 +414,11 @@ describe.runIf(testStoreEngine() === 'pg')('the notice on Postgres', () => {
     const url = await testStoreLocation(path)
     const heard: string[] = []
     const probe = await realListen(url)
-    await probe.listen(IDENTITY_CHANGE_CHANNEL, (payload) => heard.push(payload), () => {})
+    await probe.listen(
+      IDENTITY_CHANGE_CHANNEL,
+      (payload) => heard.push(payload),
+      () => {},
+    )
 
     // The control plane announces; the workspace's process follows with the package's own port.
     const control = await buildIdentity({

@@ -288,7 +288,9 @@ export class JobRunner {
     if (options.lane === 'identity') {
       // Its runs reach one workspace's identity seam (POD-7947).
       if (!options.identity || !options.workspace) {
-        throw new Error('an identity job runner serves one workspace: pass `identity` and `workspace`')
+        throw new Error(
+          'an identity job runner serves one workspace: pass `identity` and `workspace`',
+        )
       }
       if (options.identity.workspaceId !== options.workspace) {
         throw new Error(
@@ -387,8 +389,7 @@ export class JobRunner {
           if (sleeping !== this.sleeps || this.closing || this.scanning) return
           // A row already due that the scan left (a kind this build does not know, a hold of
           // another runner) is looked at again after an ordinary poll, never in a tight loop.
-          const wait =
-            dueAt === null ? delay : dueAt > now ? dueAt - now : DEFAULT_JOB_POLL_MS
+          const wait = dueAt === null ? delay : dueAt > now ? dueAt - now : DEFAULT_JOB_POLL_MS
           this.armPoll(Math.min(delay, wait))
         },
         (error) => {

@@ -177,7 +177,9 @@ export function createJobKinds(
         throw new Error(`job kind '${definition.kind}' is recurring and so never drops`)
       }
       if (definition.needsMachineLink && definition.needsIdentity) {
-        throw new Error(`job kind '${definition.kind}' cannot need both a machine link and identity`)
+        throw new Error(
+          `job kind '${definition.kind}' cannot need both a machine link and identity`,
+        )
       }
       const lane: JobLane = definition.needsMachineLink
         ? 'machine-link'
