@@ -10,11 +10,7 @@ import { z } from 'zod'
 import { createJobKinds, type JobKinds, NO_PAYLOAD } from '../modules/jobs/kinds'
 import { JobRunner, type JobRunResult } from '../modules/jobs/runner'
 import { scheduleJob } from '../modules/jobs/schedule'
-import {
-  currentReaction,
-  type ReactionScope,
-  runInsideReaction,
-} from '../modules/reactions/depth'
+import { currentReaction, type ReactionScope, runInsideReaction } from '../modules/reactions/depth'
 import type { RegistryModules } from '../relay'
 import type { SessionStore, StoreDatabase } from '../store'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../test-support/jobs'
@@ -904,74 +900,75 @@ describe('held runs have their own pool (POD-7905)', () => {
 })
 
 describe('the runner', () => {
-  it.each(['wake-up', 'poll', 'runNow'] as const)(
-    'clears the triggering reaction scope for a job started via %s',
-    async (entry) => {
-      const seen: (ReactionScope | undefined)[] = []
-      const results: JobRunResult[] = []
-      const trigger: ReactionScope = { reaction: 'reaction.test.trigger', depth: 8, braked: 0 }
-      const kind = kinds.define({
-        kind: 'test.scope',
-        payload: NO_PAYLOAD,
-        maxItems: 1,
-        run: async (ctx) => {
+  it.each([
+    'wake-up',
+    'poll',
+    'runNow',
+  ] as const)('clears the triggering reaction scope for a job started via %s', async (entry) => {
+    const seen: (ReactionScope | undefined)[] = []
+    const results: JobRunResult[] = []
+    const trigger: ReactionScope = { reaction: 'reaction.test.trigger', depth: 8, braked: 0 }
+    const kind = kinds.define({
+      kind: 'test.scope',
+      payload: NO_PAYLOAD,
+      maxItems: 1,
+      run: async (ctx) => {
+        seen.push(currentReaction())
+        await sleep(0)
+        seen.push(currentReaction())
+        return await ctx.commit(async () => {
           seen.push(currentReaction())
-          await sleep(0)
-          seen.push(currentReaction())
-          return await ctx.commit(async () => {
-            seen.push(currentReaction())
-          }, 'done')
-        },
-      })
-      let scanned = false
-      const runner = new JobRunner({
-        database,
-        kinds,
-        lane: 'worker',
-        pollMs: 60_000,
-        afterScan: () => {
-          scanned = true
-        },
-        onRun: (result) => {
-          seen.push(currentReaction())
-          results.push(result)
-        },
-      })
-      try {
-        if (entry === 'wake-up') {
-          runner.start()
-          await vi.waitFor(() => expect(scanned).toBe(true))
-        }
-        await runInsideReaction(trigger, async () => {
-          await database.jobs.schedule({
-            workspace: store.workspaceId,
-            kind: kind.kind,
-            key: '',
-            lane: kind.lane,
-            dueAt: 0,
-            payloadJson: null,
-          })
-          if (entry === 'wake-up') {
-            // Deliver locally under the trigger on both engines, without a transport hop
-            // that could lose its async context before the runner sees the wake-up.
-            database.wakeUps.receive(store.workspaceId, 'job')
-          } else if (entry === 'poll') {
-            await runner.pollOnce()
-          } else {
-            await runner.runNow(kind.kind, store.workspaceId)
-          }
-          await vi.waitFor(() => expect(results).toHaveLength(1))
-          expect(currentReaction()).toBe(trigger)
-        })
-        expect(seen).toEqual([undefined, undefined, undefined, undefined])
-        expect(results[0]?.outcome).toBe('done')
-        expect(trigger.braked).toBe(0)
-        expect(currentReaction()).toBeUndefined()
-      } finally {
-        await runner.close(0)
+        }, 'done')
+      },
+    })
+    let scanned = false
+    const runner = new JobRunner({
+      database,
+      kinds,
+      lane: 'worker',
+      pollMs: 60_000,
+      afterScan: () => {
+        scanned = true
+      },
+      onRun: (result) => {
+        seen.push(currentReaction())
+        results.push(result)
+      },
+    })
+    try {
+      if (entry === 'wake-up') {
+        runner.start()
+        await vi.waitFor(() => expect(scanned).toBe(true))
       }
-    },
-  )
+      await runInsideReaction(trigger, async () => {
+        await database.jobs.schedule({
+          workspace: store.workspaceId,
+          kind: kind.kind,
+          key: '',
+          lane: kind.lane,
+          dueAt: 0,
+          payloadJson: null,
+        })
+        if (entry === 'wake-up') {
+          // Deliver locally under the trigger on both engines, without a transport hop
+          // that could lose its async context before the runner sees the wake-up.
+          database.wakeUps.receive(store.workspaceId, 'job')
+        } else if (entry === 'poll') {
+          await runner.pollOnce()
+        } else {
+          await runner.runNow(kind.kind, store.workspaceId)
+        }
+        await vi.waitFor(() => expect(results).toHaveLength(1))
+        expect(currentReaction()).toBe(trigger)
+      })
+      expect(seen).toEqual([undefined, undefined, undefined, undefined])
+      expect(results[0]?.outcome).toBe('done')
+      expect(trigger.braked).toBe(0)
+      expect(currentReaction()).toBeUndefined()
+    } finally {
+      await runner.close(0)
+    }
+  })
 
   it('opens a reaction job scope of its own and clears it before reporting the run', async () => {
     const seen: (ReactionScope | undefined)[] = []

@@ -62,7 +62,12 @@ import {
   type JobLane,
   type ParkedJobs,
 } from '../../store/jobs'
-import { isReactionKind, type ReactionScope, runInsideReaction } from '../reactions/depth'
+import {
+  isReactionKind,
+  type ReactionScope,
+  runInsideReaction,
+  runOutsideReaction,
+} from '../reactions/depth'
 import { backoffMs, type JobKind, type JobKinds, type JobOutcome, jobKinds } from './kinds'
 
 const log = createLogger('server:jobs')
@@ -526,14 +531,18 @@ export class JobRunner {
       hold,
       held,
       abort,
-      settled: this.run(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
-        this.active.delete(run)
-        if (held) this.activeHeld -= 1
-        this.record(r)
-        resolveResult(r)
-        // There may be more due, or this run left work for itself.
-        if (this.started) this.kick()
-      }),
+      // An in-process wake-up can arrive inside a reaction. Neither this run nor its
+      // settlement belongs to it; a reaction job opens its own handler scope in run().
+      settled: runOutsideReaction(() =>
+        this.run(kind, claimed, hold, abort, claimRequestedAt).then((r) => {
+          this.active.delete(run)
+          if (held) this.activeHeld -= 1
+          this.record(r)
+          resolveResult(r)
+          // There may be more due, or this run left work for itself.
+          if (this.started) this.kick()
+        }),
+      ),
     }
     this.active.add(run)
     if (held) this.activeHeld += 1

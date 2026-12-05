@@ -40,6 +40,11 @@ export function runInsideReaction<T>(scope: ReactionScope, fn: () => Promise<T>)
   return storage.run(scope, fn)
 }
 
+/** Start independent work without inheriting the caller's reaction scope. */
+export function runOutsideReaction<T>(fn: () => T): T {
+  return storage.exit(fn)
+}
+
 /** The reaction whose handler is running in this async context, if any. */
 export function currentReaction(): ReactionScope | undefined {
   return storage.getStore()
