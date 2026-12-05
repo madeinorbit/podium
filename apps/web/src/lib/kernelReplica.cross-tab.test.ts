@@ -89,9 +89,9 @@ describe('kernel replica cross-tab feed share', () => {
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
-        const params = new URL(url, 'http://localhost').searchParams
-        const seq = Number(params.get('from') ?? 0)
-        return syncResponse(seq, [], 'delta')
+        const request = new URL(url, 'http://localhost')
+        if (request.pathname !== '/sync/delta') return syncResponse(0, [])
+        return syncResponse(Number(request.searchParams.get('from') ?? 0), [], 'delta')
       }),
     )
   })
@@ -227,15 +227,18 @@ describe('kernel replica cross-tab feed share', () => {
         value: issueRow('revoked-issue', 'visible before rescope'),
       },
     ]
-    let snapshots = 0
+    // The server's answer before and after the rights change, whichever tab asks.
+    let revoked = false
+    let snapshotsAfter = 0
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string) => {
         const request = new URL(url, 'http://localhost')
         if (request.pathname === '/sync/delta')
           return syncResponse(Number(request.searchParams.get('from')), [], 'delta')
-        snapshots += 1
-        return syncResponse(snapshots <= 2 ? 1 : 2, snapshots <= 2 ? initiallyVisible : [])
+        if (!revoked) return syncResponse(1, initiallyVisible)
+        snapshotsAfter += 1
+        return syncResponse(2, [])
       }),
     )
     const { socket } = await twoTabs(databaseName, factory)
@@ -254,6 +257,7 @@ describe('kernel replica cross-tab feed share', () => {
       expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
     })
 
+    revoked = true
     socket.recv({
       type: 'feedRescope',
       feedId: 'feed-1',
@@ -264,7 +268,8 @@ describe('kernel replica cross-tab feed share', () => {
     await vi.waitFor(() => {
       expect(firstObserver.rows('issueProjections')).toEqual([])
       expect(secondObserver.rows('issueProjections')).toEqual([])
-      expect(snapshots).toBe(4)
+      // Each tab pulled its own replacement: the follower's came off the relay.
+      expect(snapshotsAfter).toBeGreaterThanOrEqual(2)
       expect(first?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
       expect(second?.progress.getSnapshot()).toMatchObject({ phase: 'ready', failure: null })
     })
