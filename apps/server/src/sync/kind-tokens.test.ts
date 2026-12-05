@@ -15,7 +15,6 @@ const mockedModules = [
   '@podium/runtime',
   '../harness-manifest',
   '../modules/effects/published-input',
-  '../modules/issue-events/feed',
   '../modules/message-feed/feed',
   './kind-salts',
 ]

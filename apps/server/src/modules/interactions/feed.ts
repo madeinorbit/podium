@@ -4,10 +4,9 @@
  * property of the data path.
  *
  * ---------------------------------------------------------------------------
- * WHY THERE IS NO WINDOW HERE (unlike `issue-events/feed.ts`)
+ * WHY THERE IS NO WINDOW HERE
  * ---------------------------------------------------------------------------
- * The event log is unbounded and needed a bounded publish window. Open asks are
- * not: an installation has a handful at any moment, because an open ask means a
+ * Open asks are bounded: an installation has a handful at any moment, because an open ask means a
  * session is BLOCKED and a blocked session is a thing somebody is about to
  * resolve. What is unbounded is the RESOLVED history, and the answer to that is
  * the same one the durable table uses — a resolved row leaves the feed, and the
