@@ -57,6 +57,8 @@ export interface TurnMarker {
   phase: TurnPhase
   identityHash: string
   createdAt: number
+  /** Undefined: an older marker did not record the budget. Null: explicitly unbounded. */
+  timeoutMs?: number | null
   /** UNBRANDED BY DECISION: a provider/harness-native session id. */
   pinnedSessionId?: string
   /** Mechanism-owned resources, retained across local detach. No capabilities
@@ -77,11 +79,12 @@ export function turnIdentityHash(identity: HostedTurnIdentity): string {
 export function encodeTurnMarker(marker: TurnMarker): string {
   return [
     TURN_MARKER_PREFIX,
-    'v1',
+    marker.timeoutMs === undefined ? 'v1' : 'v2',
     marker.phase,
     marker.identityHash,
     String(marker.createdAt),
     marker.pinnedSessionId ?? '-',
+    ...(marker.timeoutMs === undefined ? [] : [String(marker.timeoutMs ?? '-')]),
     ...(marker.instrumentation
       ? [Buffer.from(JSON.stringify(marker.instrumentation)).toString('base64url')]
       : []),
@@ -90,17 +93,23 @@ export function encodeTurnMarker(marker: TurnMarker): string {
 
 export function parseTurnMarker(line: string): TurnMarker | undefined {
   const parts = line.trim().split(' ')
-  if (parts[0] !== TURN_MARKER_PREFIX || parts[1] !== 'v1' || ![6, 7].includes(parts.length))
+  const version = parts[1]
+  const fields = version === 'v1' ? 6 : version === 'v2' ? 7 : 0
+  if (parts[0] !== TURN_MARKER_PREFIX || !fields || ![fields, fields + 1].includes(parts.length))
     return undefined
   const phase = parts[2]
   if (phase !== 'alloc' && phase !== 'turn') return undefined
   const createdAt = Number(parts[4])
   if (!Number.isFinite(createdAt)) return undefined
   const pinned = parts[5]
+  const timeoutMs = version === 'v2' ? (parts[6] === '-' ? null : Number(parts[6])) : undefined
+  if (timeoutMs !== undefined && timeoutMs !== null && (!Number.isFinite(timeoutMs) || timeoutMs <= 0))
+    return undefined
   let instrumentation: TurnMarker['instrumentation']
-  if (parts[6]) {
+  const encodedInstrumentation = parts[fields]
+  if (encodedInstrumentation) {
     try {
-      const value = JSON.parse(Buffer.from(parts[6], 'base64url').toString('utf8'))
+      const value = JSON.parse(Buffer.from(encodedInstrumentation, 'base64url').toString('utf8'))
       if (
         typeof value.callbackId !== 'string' ||
         !value.callbackId ||
@@ -116,6 +125,7 @@ export function parseTurnMarker(line: string): TurnMarker | undefined {
     phase,
     identityHash: parts[3] as string,
     createdAt,
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
     ...(pinned && pinned !== '-' ? { pinnedSessionId: pinned } : {}),
     ...(instrumentation ? { instrumentation } : {}),
   }

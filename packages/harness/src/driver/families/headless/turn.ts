@@ -244,6 +244,103 @@ function exitCodeOf(exit: { code: number; signal: number }): number {
   return exit.signal ? 128 + exit.signal : exit.code
 }
 
+function signalChild(attachment: EngineAttachment, signum: number): void {
+  try {
+    attachment.connection.signal(signum)
+  } catch {
+    // Already gone.
+  }
+}
+
+/** The same escalation for an active turn and an adopted turn awaiting a send. */
+function killAfterGrace(
+  attachment: EngineAttachment,
+  graceMs: number,
+  afterKill: () => void,
+): ReturnType<typeof setTimeout> {
+  const timer = setTimeout(() => {
+    signalChild(attachment, SIGKILL)
+    afterKill()
+  }, graceMs)
+  timer.unref?.()
+  return timer
+}
+
+export interface HostedTurnDeadline {
+  readonly ready: Promise<void>
+  /** Hand this writer to its own turn only; a different live turn keeps its deadline. */
+  releaseFor(identity: HostedTurnIdentity): boolean
+  /** Release this generation's guard without killing the surviving child. */
+  dispose(): void
+}
+
+/**
+ * Adoption may never be followed by a send (the server can have lost the row). Read only the
+ * one-shot marker and re-arm its deadline now, without reconstructing a prompt or running a
+ * turn. A later send releases this writer before doing the normal identity-checked replay.
+ * Unreadable rings are left alone: they do not prove this is a one-shot child.
+ */
+export function rearmHostedTurnDeadline(
+  deps: Pick<HostedTurnDeps, 'owner' | 'now'>,
+  label: string,
+): HostedTurnDeadline {
+  const now = deps.now ?? Date.now
+  const adoptedAt = now()
+  let disposed = false
+  let exited = false
+  let marker: TurnMarker | undefined
+  let run: ObservedRun | undefined
+  let deadline: ReturnType<typeof setTimeout> | undefined
+  let killTimer: ReturnType<typeof setTimeout> | undefined
+  const dispose = (): void => {
+    disposed = true
+    if (deadline) clearTimeout(deadline)
+    if (killTimer) clearTimeout(killTimer)
+    run?.dispose()
+  }
+  const ready = (async () => {
+    const found = await replayLabel(deps.owner, label)
+    if (!found) return
+    run = found.run
+    if (disposed || !(await found.attachment.ready).lease) {
+      dispose()
+      return
+    }
+    void run.exited.then(() => {
+      exited = true
+      dispose()
+    })
+    const first = await withTimeout(run.marker, MARKER_WAIT_MS, undefined)
+    if (disposed) return
+    marker = first?.marker
+    if (!marker || marker.timeoutMs === null) {
+      dispose()
+      return
+    }
+    // LEGACY(remove-after: 2027-03): pre-budget markers get a fresh ten-minute adoption budget; removing this drops deadline recovery for those surviving turns.
+    const due = marker.timeoutMs === undefined ? adoptedAt + 600_000 : marker.createdAt + marker.timeoutMs
+    deadline = setTimeout(() => {
+      deadline = undefined
+      if (disposed) return
+      signalChild(found.attachment, SIGTERM)
+      killTimer = killAfterGrace(found.attachment, INTERRUPT_GRACE_MS, dispose)
+    }, Math.max(1, due - now()))
+    deadline.unref?.()
+  })().catch((error: unknown) => {
+    dispose()
+    throw error
+  })
+  return {
+    ready,
+    releaseFor(identity) {
+      if (!exited && marker && marker.identityHash !== turnIdentityHash(identity)) return false
+      dispose()
+      return true
+    },
+    dispose,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // The turn
 // ---------------------------------------------------------------------------
@@ -375,24 +472,12 @@ export function runHostedHeadlessTurn(
     // probe has not ruled out; `main` stops the child itself once the start
     // returns and finds the turn already settled.
     if (!conn) return
-    if (!polite) {
-      try {
-        conn.connection.signal(SIGTERM)
-      } catch {
-        // Already gone.
-      }
-    }
+    if (!polite) signalChild(conn, SIGTERM)
     if (killTimer) return
-    killTimer = setTimeout(() => {
-      try {
-        conn.connection.signal(SIGKILL)
-      } catch {
-        // Already gone.
-      }
+    killTimer = killAfterGrace(conn, graceMs, () => {
       killTimer = undefined
       detach()
-    }, graceMs)
-    killTimer.unref?.()
+    })
     void current?.exited.then(() => {
       if (killTimer) clearTimeout(killTimer)
       killTimer = undefined
@@ -452,6 +537,7 @@ export function runHostedHeadlessTurn(
         phase,
         identityHash,
         createdAt,
+        timeoutMs: timeoutMs ?? null,
         ...(invocation.pinnedSessionId ? { pinnedSessionId: invocation.pinnedSessionId } : {}),
         ...(resources ? { instrumentation: resources } : {}),
       },

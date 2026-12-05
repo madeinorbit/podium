@@ -10,7 +10,39 @@ import { describe, expect, it } from 'vitest'
 import type { HarnessHeadless } from '../../../manifest.js'
 import { createHeadlessProgressReader, foldHeadlessOutcome } from './fold.js'
 import { HeadlessTurnError } from './types.js'
-import { createTurnLineSplitter, encodeTurnMarker, TURN_STDERR_PREFIX } from './wrapper.js'
+import {
+  createTurnLineSplitter,
+  encodeTurnMarker,
+  parseTurnMarker,
+  TURN_MARKER_PREFIX,
+  TURN_STDERR_PREFIX,
+} from './wrapper.js'
+
+describe('the replayed turn budget', () => {
+  it.each([undefined, null, 60_000])('keeps budget %s distinct, with instrumentation', (timeoutMs) => {
+    const marker = {
+      phase: 'turn' as const,
+      identityHash: 'turn-hash',
+      createdAt: 123,
+      pinnedSessionId: 'native-session',
+      instrumentation: { callbackId: 'callback', file: '/tmp/observer-config' },
+      ...(timeoutMs !== undefined ? { timeoutMs } : {}),
+    }
+    expect(parseTurnMarker(encodeTurnMarker(marker))).toEqual(marker)
+  })
+
+  it('reads legacy markers without treating their missing budget as explicitly unbounded', () => {
+    expect(parseTurnMarker(`${TURN_MARKER_PREFIX} v1 turn old-hash 123 -`)).toEqual({
+      phase: 'turn',
+      identityHash: 'old-hash',
+      createdAt: 123,
+    })
+  })
+
+  it.each(['NaN', 'Infinity', '-1', '0', ''])('refuses a malformed recorded budget: %s', (budget) => {
+    expect(parseTurnMarker(`${TURN_MARKER_PREFIX} v2 turn hash 123 - ${budget}`)).toBeUndefined()
+  })
+})
 
 /** The host ring as a turn sees it: marker first, then the child's bytes in
  *  arbitrary chunks. `push(chunk, flush)` mirrors the old journal parser. */

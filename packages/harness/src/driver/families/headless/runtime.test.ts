@@ -39,7 +39,7 @@ import {
   testTurnPosturePort,
 } from '../../testing/harness-context.js'
 import type { AttachmentRef } from '../../turns.js'
-import type { EngineProcessOwner } from '../engine-supervision.js'
+import type { EngineAttachment, EngineProcessOwner } from '../engine-supervision.js'
 import { composeHeadlessInvocation } from './invocation.js'
 import {
   assertNativeHeadlessAccount,
@@ -58,6 +58,7 @@ import type {
   HeadlessTurnSpec,
   HostedTurnIdentity,
 } from './types.js'
+import { encodeTurnMarker, turnIdentityHash } from './wrapper.js'
 
 /** The session entries the driver binds its handles onto (POD-4512/4610):
  *  the harness's stand-in slots, same compare-and-release rule as the daemon's. */
@@ -457,6 +458,7 @@ function digestFor(input: {
   resumeValue?: string
   sessionUuid?: string
   structuredPermissions?: true
+  timeoutMs?: number
 }): string {
   return createHash('sha256')
     .update(
@@ -474,6 +476,7 @@ function digestFor(input: {
         ...(input.structuredPermissions !== undefined
           ? { structuredPermissions: input.structuredPermissions }
           : {}),
+        ...(input.timeoutMs !== undefined ? { timeoutMs: input.timeoutMs } : {}),
         turnId: input.turnId,
         sessionId: input.sessionId,
         accountId: input.accountId,
@@ -497,6 +500,7 @@ function makeTurn(
     resumeValue?: string
     sessionUuid?: string
     structuredPermissions?: true
+    timeoutMs?: number
     attachments?: AttachmentRef[]
     digest?: string
     posture?: SessionPosture
@@ -526,6 +530,7 @@ function makeTurn(
       ...(fields.structuredPermissions !== undefined
         ? { structuredPermissions: fields.structuredPermissions }
         : {}),
+      ...(fields.timeoutMs !== undefined ? { timeoutMs: fields.timeoutMs } : {}),
     })
   return {
     id: turnId,
@@ -562,6 +567,7 @@ function makeTurn(
     ...(fields.mcpConfig !== undefined ? { mcpConfig: fields.mcpConfig } : {}),
     ...(fields.resumeValue !== undefined ? { resumeValue: fields.resumeValue } : {}),
     ...(fields.sessionUuid !== undefined ? { sessionUuid: fields.sessionUuid } : {}),
+    ...(fields.timeoutMs !== undefined ? { timeoutMs: fields.timeoutMs } : {}),
   }
 }
 
@@ -1501,6 +1507,228 @@ describe('headless turn endings', () => {
 // ---------------------------------------------------------------------------
 // History, resume, adopt, ack
 // ---------------------------------------------------------------------------
+
+/** A surviving host, with ring replay and an exclusive writer, but no real processes. */
+function heldTurnOwner(marker: string, leaseAvailable = true) {
+  const signals: number[] = []
+  const leases: boolean[] = []
+  const readers = new Set<{
+    attachment: EngineAttachment
+    data: Set<(seq: bigint, data: Buffer) => void>
+    exit: Set<(code: number, signal: number) => void>
+  }>()
+  let writer: EngineAttachment | undefined
+  let alive = true
+  const finish = (output = '', signal = 0): void => {
+    alive = false
+    for (const reader of [...readers]) {
+      if (output)
+        for (const cb of reader.data) cb(BigInt(Buffer.byteLength(marker)), Buffer.from(output))
+      for (const cb of reader.exit) cb(0, signal)
+    }
+  }
+  const startEngine = vi.fn(async () => {
+    throw new Error('an adopted turn must never be started again')
+  })
+  const owner: EngineProcessOwner = {
+    startEngine,
+    reattachEngine: async () => {
+      const lease = leaseAvailable && !writer
+      leases.push(lease)
+      const data = new Set<(seq: bigint, data: Buffer) => void>()
+      const exit = new Set<(code: number, signal: number) => void>()
+      const attachment: EngineAttachment = {
+        ready: Promise.resolve({ lease }),
+        connection: {
+          onData(cb) {
+            data.add(cb)
+            void Promise.resolve().then(() => {
+              if (data.has(cb)) cb(0n, Buffer.from(marker))
+            })
+            return () => data.delete(cb)
+          },
+          onExit(cb) {
+            exit.add(cb)
+            return () => exit.delete(cb)
+          },
+          signal(signum) {
+            if (attachment !== writer || !alive) return
+            signals.push(signum)
+            if (signum === 9) finish('', signum)
+          },
+        },
+        dispose() {
+          data.clear()
+          exit.clear()
+          readers.delete(reader)
+          if (writer === attachment) writer = undefined
+        },
+      }
+      const reader = { attachment, data, exit }
+      readers.add(reader)
+      if (lease) writer = attachment
+      return { attachment }
+    },
+    engineAlive: async () => alive,
+    destroyEngine: vi.fn(async () => {}),
+  }
+  return { owner, signals, leases, startEngine, finish, alive: () => alive }
+}
+
+describe('an adopted headless child without another send', () => {
+  const runtimes: HeadlessRuntime[] = []
+  afterEach(() => {
+    for (const runtime of runtimes.splice(0)) runtime.dispose()
+    vi.useRealTimers()
+  })
+
+  async function adopt(options: {
+    budget: number | null | undefined
+    ageMs?: number
+    rawMarker?: string
+    lease?: boolean
+  }) {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(1_000_000)
+    const sessionId = asSessionId('headless-orphan')
+    const input = makeTurn(sessionId, {
+      accountId: 'native:grok:fp-1',
+      sessionUuid: 'pinned-orphan',
+      ...(typeof options.budget === 'number' ? { timeoutMs: options.budget } : {}),
+    })
+    const held = heldTurnOwner(
+      options.rawMarker ??
+        `${encodeTurnMarker({
+          phase: 'turn',
+          identityHash: turnIdentityHash({
+            sessionId,
+            turnId: input.id!,
+            requestDigest: input.requestDigest!,
+            accountId: asAccountId(input.accountId!),
+          }),
+          createdAt: Date.now() - (options.ageMs ?? 40_000),
+          pinnedSessionId: 'pinned-orphan',
+          ...(options.budget !== undefined ? { timeoutMs: options.budget } : {}),
+        })}\n`,
+      options.lease,
+    )
+    const { host } = makeRuntime()
+    host.engines = () => held.owner
+    host.now = () => Date.now()
+    const runtime = createHeadlessRuntime(host, testSessions())
+    runtimes.push(runtime)
+    const handle = await runtime.adopt({
+      sessionId,
+      driver: 'headless',
+      family: 'server',
+      harness: 'grok',
+      workdir: '/repo',
+      resume: null,
+      process: { key: `podium-${sessionId}` },
+      bindingVersion: 1,
+    })
+    return { runtime, handle, input, held, sessionId }
+  }
+
+  it('re-arms the original deadline at adoption and kills a stubborn child after five seconds', async () => {
+    const { held } = await adopt({ budget: 60_000 })
+    await vi.advanceTimersByTimeAsync(19_999)
+    expect(held.signals).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(held.signals).toEqual([15])
+    expect(held.alive()).toBe(true)
+    await vi.advanceTimersByTimeAsync(4_999)
+    expect(held.signals).toEqual([15])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(held.signals).toEqual([15, 9])
+    expect(held.alive()).toBe(false)
+    expect(held.startEngine).not.toHaveBeenCalled()
+  })
+
+  it('expires an already overdue turn immediately, rather than granting another full budget', async () => {
+    const { held } = await adopt({ budget: 60_000, ageMs: 120_000 })
+    expect(held.signals).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(held.signals).toEqual([15])
+  })
+
+  it('honours an explicitly unbounded turn after adoption', async () => {
+    const { held } = await adopt({ budget: null })
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(held.signals).toEqual([])
+    expect(held.alive()).toBe(true)
+    expect(held.startEngine).not.toHaveBeenCalled()
+  })
+
+  it('gives a legacy marker a fresh ten-minute budget regardless of its original age', async () => {
+    const { held } = await adopt({ budget: undefined, ageMs: 3_600_000 })
+    await vi.advanceTimersByTimeAsync(599_999)
+    expect(held.signals).toEqual([])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(held.signals).toEqual([15])
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(held.alive()).toBe(false)
+  })
+
+  it('hands a same-identity send the writer, replays its result and cancels the adoption guard', async () => {
+    const { handle, held, input } = await adopt({ budget: 60_000 })
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(await handle.send(input, { origin: 'system', delivery: 'when-ready' })).toMatchObject({
+      outcome: 'accepted',
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(held.leases).toEqual([true, true])
+    held.finish('replayed answer\n')
+    await vi.advanceTimersByTimeAsync(0)
+    expect((await handle.state()).phase).toBe('idle')
+    expect(await takeEvents(handle)).toContainEqual(
+      expect.objectContaining({ t: 'turn', ev: expect.objectContaining({ ev: 'completed' }) }),
+    )
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(held.signals).toEqual([])
+    expect(held.startEngine).not.toHaveBeenCalled()
+  })
+
+  it.each(['invalid digest', 'different turn'])('keeps the guard after a refused send: %s', async (kind) => {
+    const { handle, held, sessionId } = await adopt({ budget: 60_000 })
+    const input = makeTurn(sessionId, {
+      accountId: 'native:grok:fp-1',
+      ...(kind === 'invalid digest' ? { digest: 'bad' } : { turnId: 'another-turn' }),
+    })
+    expect(await handle.send(input, { origin: 'system', delivery: 'when-ready' })).toMatchObject({
+      outcome: 'refused',
+    })
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(held.signals).toEqual([15])
+    expect(held.startEngine).not.toHaveBeenCalled()
+  })
+
+  it('cancels the guard when the child exits by itself', async () => {
+    const { held } = await adopt({ budget: 60_000 })
+    held.finish()
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(held.signals).toEqual([])
+  })
+
+  it.each(['clear', 'dispose'] as const)('releases the guard during runtime %s', async (kind) => {
+    const { held, runtime, sessionId } = await adopt({ budget: 60_000 })
+    if (kind === 'clear') runtime.clear(sessionId)
+    else runtime.dispose()
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(held.signals).toEqual([])
+    expect(held.alive()).toBe(true)
+  })
+
+  it.each(['unreadable marker', 'another writer'])('does not stop a child it cannot own: %s', async (kind) => {
+    const { held } = await adopt({
+      budget: 60_000,
+      ...(kind === 'unreadable marker' ? { rawMarker: 'interactive output\n' } : { lease: false }),
+    })
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect(held.signals).toEqual([])
+    expect(held.alive()).toBe(true)
+  })
+})
 
 describe('headless history and rebind', () => {
   it('reads transcript history through the host with the learned resume', async () => {

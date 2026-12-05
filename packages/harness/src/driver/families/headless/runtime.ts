@@ -158,7 +158,9 @@ import { headlessInstallation } from './invocation.js'
 import {
   acknowledgeHostedTurn,
   type HostedTurnDeps,
+  type HostedTurnDeadline,
   type HostedTurnInput,
+  rearmHostedTurnDeadline,
   runHostedHeadlessTurn,
 } from './turn.js'
 import type {
@@ -414,6 +416,8 @@ interface HeadlessDriverSession {
   /** Answered interaction ids, for idempotent `answer()` (`already-answered`). */
   answered: Set<string>
   liveTurn?: LiveTurn
+  /** Deadline ownership while a surviving one-shot child has no replaying send. */
+  adoptedTurnDeadline?: HostedTurnDeadline
   /** The harness conversation id the transcript tail is bound to. Binding once
    *  per id (and re-arming only when the id changes) mirrors the legacy path:
    *  a redundant rebind per turn would restart the observation it just built. */
@@ -1283,6 +1287,22 @@ export function createHeadlessRuntime(
                 ),
             }
           : undefined
+      // Hand the writer and deadline to the normal replay only after dispatch admission.
+      // A refused send must not strand the adopted child without its guard.
+      if (session.adoptedTurnDeadline) {
+        await session.adoptedTurnDeadline.ready
+        if (!session.adoptedTurnDeadline.releaseFor({
+          sessionId: session.sessionId,
+          turnId,
+          requestDigest: input.requestDigest ?? '',
+          accountId: asAccountId(accountId),
+        }))
+          return {
+            outcome: 'refused',
+            refusal: refuse('invalid_value', 'running headless turn identity mismatch'),
+          }
+        session.adoptedTurnDeadline = undefined
+      }
       handle = runners.runTurn(
         {
           ...(install ? { instrumentation: install } : {}),
@@ -1371,6 +1391,7 @@ export function createHeadlessRuntime(
 
   function endSession(session: HeadlessDriverSession, killed: boolean): void {
     if (session.ended) return
+    session.adoptedTurnDeadline?.dispose()
     expireOpenPermissions(session)
     const live = session.liveTurn
     if (live) {
@@ -1829,10 +1850,9 @@ export function createHeadlessRuntime(
 
   /** Rebind a SURVIVING session after a supervisor restart. Matches on the
    *  exact durable label — a prefix or heuristic match here adopts the wrong
-   *  process, which is worse than not adopting at all. Turn-level recovery
-   *  needs no handle work: the next send with the same turn identity adopts
-   *  the running turn's host (or replays its ring) inside
-   *  `runHostedHeadlessTurn`, preserving the original deadline. */
+   *  process, which is worse than not adopting at all. Re-arm a surviving one-shot child's
+   *  deadline even if no send ever arrives; a later send takes over the guard and performs the
+   *  normal turn identity check and result replay inside `runHostedHeadlessTurn`. */
   async function adoptBinding(binding: SessionBinding): Promise<AgentSessionHandle> {
     if (binding.driver !== HEADLESS_DRIVER_ID) {
       throw new DriverRefusalError(
@@ -1911,6 +1931,11 @@ export function createHeadlessRuntime(
       disposed: false,
     }
     const handle = register(session)
+    session.adoptedTurnDeadline = rearmHostedTurnDeadline(
+      { owner: host.engines(), now: () => host.now() },
+      session.label,
+    )
+    await session.adoptedTurnDeadline.ready
     if (binding.resume) {
       try {
         host.bindHeadlessSession(session.sessionId, agentKind, session.cwd, binding.resume.value)
@@ -2000,6 +2025,7 @@ export function createHeadlessRuntime(
       if (session) {
         contextFor(session).dispose()
         session.disposed = true
+        session.adoptedTurnDeadline?.dispose()
         session.liveTurn?.handle.dispose?.()
         for (const wake of [...session.wakers]) wake()
       }
@@ -2011,6 +2037,7 @@ export function createHeadlessRuntime(
       for (const session of sessions.values()) {
         contextFor(session).dispose()
         session.disposed = true
+        session.adoptedTurnDeadline?.dispose()
         session.liveTurn?.handle.dispose?.()
         for (const wake of [...session.wakers]) wake()
         forgetDriver(session.sessionId)
