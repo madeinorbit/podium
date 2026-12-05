@@ -14,8 +14,6 @@ import { createPreferencesCommands } from './preferences'
 import type { PreferencesCommands } from './preferences-types'
 import { createSessionsCommands } from './sessions'
 import type { SessionsCommands } from './sessions-types'
-import { createThreadsCommands } from './threads'
-import type { ThreadsCommands } from './threads-types'
 import { createCommandWrites } from './writes'
 
 export type { AutomationsCommands } from './automations-types'
@@ -29,7 +27,6 @@ export type {
   SessionResurrectionResult,
   SessionsCommands,
 } from './sessions-types'
-export type { ThreadsCommands } from './threads-types'
 
 /** Plain command families over the principal's existing write and request paths. */
 export interface Commands<TApi extends PodiumClientApi = PodiumClientApi> {
@@ -39,7 +36,6 @@ export interface Commands<TApi extends PodiumClientApi = PodiumClientApi> {
   readonly machines: MachinesCommands
   readonly preferences: PreferencesCommands<TApi>
   readonly automations: AutomationsCommands<TApi>
-  readonly threads: ThreadsCommands<TApi>
   readonly records: RecordsApi
 }
 
@@ -54,7 +50,6 @@ export function createCommands<TApi extends PodiumClientApi>(
     machines: createMachinesCommands(shared),
     preferences: createPreferencesCommands(deps, shared),
     automations: createAutomationsCommands(deps, shared),
-    threads: createThreadsCommands(deps, shared),
     records: {
       create: reportCommandFailure(shared.records.create, shared.reportFailure),
       edit: reportCommandFailure(shared.records.edit, shared.reportFailure),

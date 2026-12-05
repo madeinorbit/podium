@@ -522,7 +522,6 @@ export interface TranscriptFeedProps {
   compact: boolean
   /** This feed fronts a SUPERAGENT thread rather than an agent's session — it
    *  changes what an empty transcript means, and nothing else. */
-  superagent: boolean
   phase: TranscriptPhase
   rows: readonly RenderableRow[]
   blocks?: readonly ChatBlock[]
@@ -605,7 +604,6 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     onScroll,
     onPointerUp,
     compact,
-    superagent,
     phase,
     rows,
     blocks,
@@ -806,7 +804,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
             </div>
           ) : (
             phase === 'empty' && (
-              <TranscriptStandby session={session} cwd={cwd} superagent={superagent} />
+              <TranscriptStandby session={session} cwd={cwd} />
             )
           )}
           {presenceOfflineMachineName && phase !== 'empty' && phase !== 'loading' && (

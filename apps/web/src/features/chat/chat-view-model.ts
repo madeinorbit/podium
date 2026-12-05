@@ -6,7 +6,7 @@ import {
   composerState,
   isOperatorPromptRow,
   pendingAskFromState,
-  type SuperThreadRef,
+  
   transcriptActivityFacts,
   transcriptAttributionTable,
   transcriptPhase,
@@ -34,11 +34,7 @@ export class ChatViewModel {
     return this.conversation.runtime.ui.getDevicePref(STICKY_PROMPTS_KEY) !== 'false'
   }
   @observable accessor ctxSeq: number | null = null
-  @observableRef accessor backendPick: {
-    model?: string
-    effort?: string
-    agentKind?: string | null
-  } = {}
+  
   readonly reply: MailReply
   private release: (() => void) | undefined
   private releaseReveal: (() => void) | undefined
@@ -57,8 +53,6 @@ export class ChatViewModel {
   constructor(
     readonly conversation: WebConversation,
     readonly compact: boolean,
-    readonly superThread: SuperThreadRef | undefined,
-    private readonly clearAttachedSession: () => void,
   ) {
     this.reply = new MailReply(
       conversation.pool,
@@ -146,9 +140,7 @@ export class ChatViewModel {
   @lazy get interruptError() {
     return this.conversation.sends.interruptError
   }
-  @lazy get superagent(): boolean {
-    return this.superThread !== undefined
-  }
+  
   @lazy get reference() {
     const row = omitGone(this.conversation.pool.row('sessionExit', this.conversation.sessionId))
     const exit = row && typeof row !== 'symbol' ? row.kind : undefined
@@ -162,7 +154,7 @@ export class ChatViewModel {
     return this.session?.cwd ?? '/'
   }
   @lazy get headless(): boolean {
-    return this.superThread !== undefined || this.session?.headless === true
+    return this.session?.headless === true
   }
   /**
    * This chat is a Concertmaster's curated conversation (POD-7211): the feed
@@ -172,7 +164,7 @@ export class ChatViewModel {
    */
   @lazy get curated(): boolean {
     return (
-      this.superThread === undefined && isConcertmasterSession(this.conversation.pool, this.session)
+      isConcertmasterSession(this.conversation.pool, this.session)
     )
   }
   @lazy get stickyEnabled(): boolean {
@@ -239,7 +231,7 @@ export class ChatViewModel {
           this.conversation.sends.justSent
   }
   @lazy get turnError(): string | null {
-    return this.conversation.turnError ?? this.conversation.visibleFailure?.message ?? null
+    return this.conversation.turnError
   }
   @lazy({ equals: compareShallow }) get pending(): PendingItem[] {
     return this.conversation.sends.bubbles.map((bubble) =>
@@ -280,45 +272,10 @@ export class ChatViewModel {
       ? machine.name || this.session?.machineName || id || null
       : null
   }
-  @lazy({ equals: compareStructural }) get attached() {
-    if (!this.superThread) return null
-    const pool = this.conversation.pool
-    const window = omitGone(pool.row('chatWindow', 'window'))
-    const id = window && typeof window !== 'symbol' ? window.attachedSessionId : null
-    if (!id) return null
-    const session = here(pool.model('session', id))
-    return {
-      sessionId: id,
-      label: session?.name ?? session?.title ?? id,
-      clear: this.clearAttachedSession,
-    }
-  }
-  @lazy({ equals: compareStructural }) get backend() {
-    const model = this.backendPick.model ?? this.conversation.thread?.model ?? 'auto'
-    return {
-      model,
-      effort: this.backendPick.effort ?? this.conversation.thread?.effort ?? 'auto',
-      agentKind:
-        this.backendPick.agentKind !== undefined
-          ? (this.backendPick.agentKind ?? undefined)
-          : model !== 'auto'
-            ? this.conversation.thread?.agentKind
-            : undefined,
-    }
-  }
-  @actionBound setBackendModel(model: string, agentKind?: string): void {
-    this.backendPick = {
-      ...this.backendPick,
-      model,
-      agentKind: model === 'auto' ? null : (agentKind ?? this.backendPick.agentKind),
-      effort: 'auto',
-    }
-    this.saveBackend({ model, effort: 'auto' })
-  }
-  @actionBound setBackendEffort(effort: string): void {
-    this.backendPick = { ...this.backendPick, effort }
-    this.saveBackend({ effort })
-  }
+  
+  
+  
+  
   /**
    * The pick is the thread's own choice (POD-6675): a queued edit of its
    * record, its one writer, so it holds for later turns and on my other
@@ -326,11 +283,7 @@ export class ChatViewModel {
    * it even when the edit has not landed yet. A thread with no record yet (a
    * concierge intake before its first send) has nothing to edit.
    */
-  private saveBackend(choice: { model?: string; effort?: string }): void {
-    const thread = this.conversation.thread
-    if (this.superThread === undefined || thread === undefined) return
-    void this.conversation.runtime.commands.threads.setBackend(thread.id, choice).catch(() => {})
-  }
+  
   @actionBound captureContext(): void {
     if (!this.compact) return
     const id = this.conversation.runtime.ui.getUserFocus().issueId

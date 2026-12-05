@@ -24,16 +24,6 @@ export default function TabsLayout() {
         />
         <NativeTabs.Trigger.Label>Tasks</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="superagent">
-        <NativeTabs.Trigger.Icon
-          sf={{
-            default: 'bubble.left.and.bubble.right',
-            selected: 'bubble.left.and.bubble.right.fill',
-          }}
-          md="forum"
-        />
-        <NativeTabs.Trigger.Label>Super</NativeTabs.Trigger.Label>
-      </NativeTabs.Trigger>
       <NativeTabs.Trigger name="pulse">
         <NativeTabs.Trigger.Icon sf="waveform.path.ecg" md="activity_zone" />
         <NativeTabs.Trigger.Label>Pulse</NativeTabs.Trigger.Label>

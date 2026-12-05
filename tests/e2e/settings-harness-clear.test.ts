@@ -22,7 +22,6 @@ import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { PairingManager } from '../../apps/server/src/hub/pairing'
-import { SuperagentService } from '../../apps/server/src/modules/superagent'
 import { SessionRegistry } from '../../apps/server/src/relay'
 import { RepoRegistry } from '../../apps/server/src/repo-registry'
 import { appRouter } from '../../apps/server/src/router'
@@ -97,7 +96,7 @@ async function withSettingsHttp(
     pairing: new PairingManager(),
   })
   const repos = new RepoRegistry(registry, store)
-  const superagent = await SuperagentService.create(registry.modules, repos, store)
+  
   const patches: Record<string, unknown>[] = []
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -124,7 +123,6 @@ async function withSettingsHttp(
         createContext: () => ({
           registry,
           repos,
-          superagent,
           capability: principal.capability,
           principal,
         }),
@@ -150,7 +148,6 @@ async function withSettingsHttp(
     await run({ client, store, user, patches, seed, save })
   } finally {
     server.stop(true)
-    superagent.dispose()
     await registry.dispose()
     await store.close()
   }

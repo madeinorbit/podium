@@ -90,7 +90,7 @@ import {
   readFlightDeckCollapsed,
   readRightPanel,
   rightPanelAllowed,
-  SUPERAGENT_MODE_KEY,
+  FLIGHT_DECK_MODE_KEY,
 } from './shell-state'
 import { startSignInEndedWatch } from './sign-in-ended'
 import { describeWireSkew, reportSkew } from './skew-notice'
@@ -516,10 +516,9 @@ function SetupRecoveryReporter(): JSX.Element {
 const writeRightPanel = (panel: RightPanelTab | null): string => panel ?? ''
 
 function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX.Element {
-  const { setSelectedIssueId, setSuperOpen, setPaletteOpen, setView, uiState, trpc } =
+  const { setSelectedIssueId, setPaletteOpen, setView, uiState, trpc } =
     useShellActions()
   const {
-    superOpen,
     paletteOpen,
     view,
     repoCount,
@@ -707,7 +706,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   // not have this problem (they are in the local cache at mount), which is why
   // the column's WIDTH persisted while its mode did not. Goes through the one
   // shared subscribe hook every replicated key now uses.
-  const flightDeckCollapsed = usePersistedUiValue(SUPERAGENT_MODE_KEY, readFlightDeckCollapsed)
+  const flightDeckCollapsed = usePersistedUiValue(FLIGHT_DECK_MODE_KEY, readFlightDeckCollapsed)
   const flightDeckSize = FLIGHT_DECK_SIZING
   const reduceMotion = useReducedMotion()
   const flightDeckShellRef = useRef<HTMLDivElement>(null)
@@ -752,7 +751,7 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   }, [visibleRightPanel])
 
   const setFlightDeckCollapsed = (collapsed: boolean): void => {
-    uiState.set(SUPERAGENT_MODE_KEY, collapsed ? 'folded' : 'open')
+    uiState.set(FLIGHT_DECK_MODE_KEY, collapsed ? 'folded' : 'open')
   }
   const persistedFlightDeckWidth = (): number =>
     readFlightDeckWidth((key) => uiState.get(key) ?? null)
@@ -844,7 +843,6 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
   const setRightPanel = (panel: RightPanelTab | null): void => {
     if (!panelAllowed(panel)) return
     setRightPanelStored(panel)
-    setSuperOpen(panel === 'superagent')
   }
   const lastRightPanel = useRef<RightPanelTab>('issue')
   if (rightPanel && panelAllowed(rightPanel)) lastRightPanel.current = rightPanel
@@ -857,17 +855,6 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
     else setRightPanel(lastRightPanel.current)
   }
 
-  // Existing concierge/palette surfaces still drive `superOpen`. Its visual
-  // destination is now the right dock instead of a separate center column, so
-  // the shell mirrors the store into the dock panel — but only on CHANGES.
-  // Reacting to the initial value would slam a persisted `superagent` panel
-  // shut on every load, because the store boots with superOpen=false.
-  const lastSuperOpen = useRef(superOpen)
-  const restoringSuperOpen = useRef(rightPanel === 'superagent' && !superOpen)
-  // biome-ignore lint/correctness/useExhaustiveDependencies: mount-only — seed the store from the persisted panel.
-  useEffect(() => {
-    if (rightPanel === 'superagent') setSuperOpen(true)
-  }, [])
   /**
    * The surfaces POD-2730 moved out of the eager graph that the operator is
    * LIKELY to reach, warmed on the first idle after the shell paints. Deferring
@@ -907,27 +894,6 @@ function AppBodyView({ syncProgress }: { syncProgress: SyncProgressStore }): JSX
       for (const cancel of cancels) cancel()
     }
   }, [])
-  useEffect(() => {
-    if (superOpen === lastSuperOpen.current) return
-    lastSuperOpen.current = superOpen
-    if (superOpen) {
-      // Restoring the store at boot is not an explicit request to reveal a
-      // panel that this window has automatically folded.
-      if (restoringSuperOpen.current) {
-        restoringSuperOpen.current = false
-        return
-      }
-      setRightPanelStored('superagent')
-      return
-    }
-    restoringSuperOpen.current = false
-    // superOpen going false only CLOSES the Superagent. Clearing the panel
-    // unconditionally would fight `setRightPanel`, which drives superOpen false
-    // whenever you pick a different panel: the click that opened Task would set
-    // superOpen false, and this effect would then close Task right back again.
-    if (rightPanel !== 'superagent') return
-    setRightPanelStored(null)
-  }, [superOpen, rightPanel, setRightPanelStored])
 
   // Deep surfaces (the pane header's git stamp [POD-98]) ask for a dock panel
   // via a window event — the panel state is AppShell-local. A request for a

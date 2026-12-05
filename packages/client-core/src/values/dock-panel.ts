@@ -40,10 +40,10 @@ export interface RecentFileEntry {
 }
 
 /** The four right-dock tabs. Persisted under 'podium.dockTab'. */
-export type DockTab = 'superagent' | 'files' | 'git' | 'issue'
+export type DockTab = 'files' | 'git' | 'issue'
 
 export function readStoredDockTab(raw: string | null): DockTab {
-  return raw === 'files' || raw === 'git' || raw === 'issue' ? raw : 'superagent'
+  return raw === 'files' || raw === 'git' || raw === 'issue' ? raw : 'issue'
 }
 
 export interface ActiveWorktree {

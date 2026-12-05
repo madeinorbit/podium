@@ -2,13 +2,12 @@ import type { MainView } from '@podium/client-core/router'
 
 export {
   RIGHT_PANEL_KEY,
-  SUPERAGENT_MODE_KEY,
+  FLIGHT_DECK_MODE_KEY,
 } from '@podium/client-core/ui-state'
 
 export type RightPanelTab =
   | 'issue'
   | 'concertmaster'
-  | 'superagent'
   | 'git'
   | 'files'
   | 'shell'
@@ -80,7 +79,6 @@ export function readFlightDeckCollapsed(value: string | null): boolean {
 export function readRightPanel(value: string | null): RightPanelTab | null {
   return value === 'issue' ||
     value === 'concertmaster' ||
-    value === 'superagent' ||
     value === 'git' ||
     value === 'files' ||
     value === 'shell' ||

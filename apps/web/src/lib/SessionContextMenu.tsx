@@ -94,7 +94,6 @@ export function SessionContextMenu({
     clearSnooze,
     hibernate: hibernateSession,
     resume: resurrectSession,
-    startBtw,
     markRead: markSessionRead,
     markUnread: markSessionUnread,
   } = commandModules.sessions
@@ -303,15 +302,6 @@ export function SessionContextMenu({
             <ChevronRight size={12} aria-hidden="true" className="ml-auto text-text-dim" />
           </button>
         ))}
-      <button
-        data-pressable
-        type="button"
-        role="menuitem"
-        className={itemCls}
-        onClick={() => run(() => startBtw(id))}
-      >
-        <MessageSquareText size={14} aria-hidden="true" /> Ask superagent (BTW)
-      </button>
       {/* ARCHIVE IS GONE FROM THIS MENU (POD-1077), and only its escape hatch
           remains. Archiving a session was never filing — POD-108 made it park
           the process — so it was a third spelling of "stop the agent" sitting

@@ -72,8 +72,8 @@ export class UiPersistence {
       selectedIssueId: ui.selectedIssueId,
       settingsTab: ui.settingsTab,
       openIssueId: ui.openIssueId,
-      superThreadId: ui.superThreadId,
-      attachedSessionId: ui.attachedSessionId,
+      
+      
       dockVisibleSession: ui.dockVisibleSession,
       focusedPane: ui.focusedPane,
       workspaces: ui.workspaces,
@@ -178,13 +178,8 @@ export class UiPersistence {
       openIssueId: nullableString(saved.openIssueId)
         ? asIssueId(saved.openIssueId as string)
         : null,
-      superThreadId:
-        saved.superThreadId === null
-          ? null
-          : asThreadId(nullableString(saved.superThreadId) ?? 'global'),
-      attachedSessionId: nullableString(saved.attachedSessionId)
-        ? asSessionId(saved.attachedSessionId as string)
-        : null,
+      
+      
       dockVisibleSession: nullableString(saved.dockVisibleSession),
       focusedPane: nullableString(saved.focusedPane) ?? 'p1',
       workspaces: Object.fromEntries(

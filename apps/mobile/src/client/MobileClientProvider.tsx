@@ -498,12 +498,7 @@ const DEMO_SHELL: MobileShell = {
 function demoTrpc(): MobileTrpc {
   const noop = async () => {}
   return {
-    superagent: {
-      // The demo thread is a record of the demo replica (POD-6675).
-      sendTurn: { mutate: async () => ({ threadId: 'global' }) },
-      interruptTurn: { mutate: noop },
-      clear: { mutate: noop },
-    },
+    
     repos: { list: { query: async () => ['/home/dev/src/podium'] } },
     sessions: {
       transcriptRead: {

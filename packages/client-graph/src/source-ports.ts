@@ -15,8 +15,4 @@ export function chatSourcePorts(
   return { ...noticeSourcePorts(runtime), ui: runtime.ui, drafts: runtime.drafts }
 }
 
-export function superagentSourcePorts(
-  runtime: Pick<ClientRuntime, 'replica' | 'ui' | 'readPosition'>,
-) {
-  return { ...replicaSourcePorts(runtime), ui: runtime.ui, readPosition: runtime.readPosition }
-}
+

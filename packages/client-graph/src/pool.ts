@@ -90,7 +90,7 @@ import type {
   PinWire,
   ReadPositionWire,
   SubscriptionWire,
-  SuperagentThreadWire,
+  
   TabOrderWire,
   WorkflowBindingWire,
   WorkflowRevisionWire,
@@ -315,9 +315,7 @@ export interface PoolRows {
     >
   /** POD-7745: one fact of my person memory, its feed id stamped as `id`. */
   memoryFact: Readonly<MemoryFactWire> & { readonly id: string } & Readonly<Record<string, unknown>>
-  superagentThread: Readonly<SuperagentThreadWire> & { readonly id: string } & Readonly<
-      Record<string, unknown>
-    >
+  
   /** POD-6676: profiles, workflows and trigger subscriptions, each keyed by its
    *  feed id (a binding's and a subscription's stamped as `id`). */
   agentProfile: Readonly<AgentProfileWire> & Readonly<Record<string, unknown>>

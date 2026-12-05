@@ -116,8 +116,6 @@ export class UiStore {
   /** The fact Settings > Memory opens on (a chat receipt's), `null` for none (POD-7748). */
   @observable accessor memoryFactId: string | null = null
   @observable accessor openIssueId: IssueId | null = null
-  @observable accessor superThreadId: ThreadId | null = asThreadId('global')
-  @observable accessor attachedSessionId: SessionId | null = null
   @observable accessor dockVisibleSession: SessionId | null = null
   @observable accessor focusedPane: PaneId = 'p1'
   @observableRef accessor workspaces: WorkspaceMap = {}
@@ -171,8 +169,6 @@ export class UiStore {
       'selectedIssueId',
       'settingsTab',
       'openIssueId',
-      'superThreadId',
-      'attachedSessionId',
       'dockVisibleSession',
       'focusedPane',
       'workspaces',
@@ -184,7 +180,6 @@ export class UiStore {
       'split',
       'panelMode',
       'dockTab',
-      'superOpen',
     ] as const
     this.screen = Object.defineProperties(
       {},
@@ -227,10 +222,7 @@ export class UiStore {
   }
   @lazy get dockTab(): DockTab {
     const tab = this.ports.keys.get(UI_STATE_KEYS.dockTab)
-    return tab === 'files' || tab === 'git' || tab === 'issue' ? tab : 'superagent'
-  }
-  @lazy get superOpen(): boolean {
-    return this.ports.keys.get(UI_STATE_KEYS.superOpen) !== '0'
+    return tab === 'files' || tab === 'git' || tab === 'issue' ? tab : 'issue'
   }
 
   @actionBound
@@ -239,7 +231,7 @@ export class UiStore {
     for (const [key, value] of Object.entries(patch)) {
       if (key === 'fileTabs') {
         this.fileTabs.replace((value as FileTab[]).map((tab) => [tab.id, tab]))
-      } else if (key === 'panelMode' || key === 'dockTab' || key === 'superOpen') {
+      } else if (key === 'panelMode' || key === 'dockTab') {
         this.ports.keys.set(
           UI_STATE_KEYS[key],
           typeof value === 'object'
@@ -419,31 +411,12 @@ export class UiStore {
     this.patch({ view: 'issues', openIssueId: id, settingsTab: null })
   }
 
-  @actionBound setSuperThreadId(id: string | null): void {
-    this.patch({ superThreadId: id === null ? null : asThreadId(id) })
-  }
-
-  @actionBound
-  setSuperOpen(...parameters: [open: boolean]): void {
-    const [superOpen] = parameters
-    this.ports.keys.set(UI_STATE_KEYS.superOpen, superOpen ? '1' : '0')
-  }
-
   @actionBound
   setDockTab(...parameters: [tab: DockTab]): void {
     const [dockTab] = parameters
     this.ports.keys.set(UI_STATE_KEYS.dockTab, dockTab)
   }
 
-  @actionBound
-  async startBtw(sessionId: SessionId): Promise<void> {
-    this.patch({ attachedSessionId: sessionId, superOpen: true, dockTab: 'superagent' })
-  }
-
-  @actionBound
-  clearAttachedSession(...parameters: []): void {
-    this.patch({ attachedSessionId: null })
-  }
 
   @actionBound
   setSelectedWorktree(...parameters: [path: string | null]): void {

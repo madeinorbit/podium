@@ -4,7 +4,6 @@ import type { ChatContextRows } from '@podium/client-graph/chat-context-schema'
 import { omitGone } from '@podium/client-graph/lookup'
 import type { SessionExitRows } from '@podium/client-graph/session-exit-schema'
 import { loadedPaneSession, paneMachines } from '@podium/client-graph/session-pane'
-import { superagentThread } from '@podium/client-graph/superagent'
 import type { SessionId } from '@podium/model/browser'
 import { useCallback, useEffect, useMemo } from 'react'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
@@ -15,7 +14,6 @@ import { chatUploadSrc } from './chat-upload-src'
 const pending = (row: unknown): row is symbol => typeof row === 'symbol'
 const EMPTY_OPTIONS: AtOption[] = []
 const EMPTY_MACHINES: import('@podium/model/browser').MachineFacts[] = []
-const EMPTY_THREADS: import('@podium/client-core/values').SuperThreadView[] = []
 const referenceReader = (pool: MobxPool) => {
   const reader = omitGone(pool.row('chatContextReader', 'reader'))
   return reader && !pending(reader) ? reader : undefined
@@ -47,9 +45,6 @@ const chatMachinesRead = (pool: MobxPool) => paneMachines(pool)
 export function useChatMachines() {
   return useWorklistPoolProjection(chatMachinesRead, EMPTY_MACHINES)
 }
-const EMPTY_WINDOW: ChatContextRows['chatWindow'] = {
-  attachedSessionId: null,
-}
 const EMPTY_INTERACTIONS = { blocked: false, question: undefined, pending: 1 }
 export function useChatMentions(query: string | null) {
   const picker = useReferencePicker(query !== null)
@@ -76,13 +71,6 @@ export function useChatDraft(id: SessionId) {
     [id],
   )
   return useWorklistPoolProjection(read, '')
-}
-const windowRead = (pool: MobxPool) => {
-  const row = omitGone(pool.row('chatWindow', 'window'))
-  return !row || pending(row) ? EMPTY_WINDOW : row
-}
-export function useChatContextWindow() {
-  return useWorklistPoolProjection(windowRead, EMPTY_WINDOW)
 }
 export function useChatInteractions(id: SessionId) {
   const read = useCallback(
@@ -161,22 +149,4 @@ const repoRead = (pool: MobxPool) => {
 }
 export function useChatRepositoryKey() {
   return useWorklistPoolProjection(repoRead, '')
-}
-const threadRead = (pool: MobxPool) => {
-  const reader = omitGone(pool.row('chatContextReader', 'reader'))
-  return reader && !pending(reader) ? reader.threads().threads : EMPTY_THREADS
-}
-export function useChatThreads() {
-  return useWorklistPoolProjection(threadRead, EMPTY_THREADS)
-}
-
-/** The private source already scopes row IDs to this principal. A normal
- * session has no thread demand; a selected backend asks for its one row. */
-export function useChatThread(id: string | undefined) {
-  const read = useCallback(
-    // My threads are synced records in the pool (POD-6675).
-    (pool: MobxPool) => (id ? superagentThread(pool, id).thread : undefined),
-    [id],
-  )
-  return useWorklistPoolProjection(read, undefined)
 }

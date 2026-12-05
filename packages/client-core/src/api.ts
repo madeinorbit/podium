@@ -19,7 +19,6 @@
 import type {
   DraftIssueArtifactInput,
   IssueUpdatePatch,
-  SuperagentUserFocus,
 } from '@podium/commands'
 import type {
   AgentKind,
@@ -372,41 +371,5 @@ export interface PodiumClientApi {
      *  which is the live reading and keeps no record of itself. */
     history: ApiQuery<{ days?: number } | void, QuotaWindowHistoryWire[]>
   }
-  superagent: {
-    /** `superagent.startBtw` is NOT declared here. The server still serves it —
-     *  it mints a `btw_<sessionId>` thread, which MCP and the CLI can still use
-     *  — but no client calls it since POD-1069 folded "Ask superagent (BTW)"
-     *  into `sendTurn`'s `attachSessionId`. A binding for a procedure nothing
-     *  sends is a live-looking path back to the thread the web cannot render. */
-    sendTurn: ApiMutation<
-      {
-        threadId?: ThreadId
-        text: string
-        focus?: SuperagentUserFocus
-        /** "Ask superagent (BTW)" (POD-1069): one session's transcript digested
-         *  onto THIS turn. One-shot — the server stores nothing. */
-        attachSessionId?: SessionId
-        /** Prompt-box backend (POD-782). Omitted leaves the thread's choice. */
-        model?: string
-        effort?: string
-        /** `HarnessAgent`, NOT `AgentKind` — a turn runs a HARNESS, so `'shell'`
-         *  is deliberately absent (see `AgentKind` vs `BuiltinHarnessKind` in
-         *  @podium/model: a shell is spawnable but is not a harness — no
-         *  transcript, no resume, no observer). `sessions.create` above rightly
-         *  takes the wider `AgentKind` because spawning a shell IS a real thing;
-         *  sending it a turn is not, and the server's contract rejects it. This
-         *  mirror said `AgentKind` and so promised a call the server would refuse
-         *  at runtime, which is what made `TRPCClient` fail to satisfy
-         *  `PodiumClientApi` and left apps/web red for the whole epic (POD-2109). */
-        agentKind?: HarnessAgent
-      },
-      { threadId: ThreadId; podiumSessionId?: SessionId }
-    >
-    /** Mint the thread's headless session without running a turn (POD-782), so
-     *  the pane can mount the ordinary chat before the first message. */
-    ensureSession: ApiMutation<
-      { threadId: ThreadId },
-      { threadId: ThreadId; podiumSessionId?: SessionId }
-    >
-  }
+  
 }

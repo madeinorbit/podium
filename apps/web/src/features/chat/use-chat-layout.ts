@@ -1,6 +1,6 @@
 import { useHttpOrigin, useRequestClient, useUi } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
-import { matchesQuestionInteraction, type SuperThreadRef } from '@podium/client-core/values'
+import { matchesQuestionInteraction } from '@podium/client-core/values'
 import { isMachineOfflineForLiveTerminal, type SessionId } from '@podium/model/browser'
 import type { RefObject } from 'react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -22,7 +22,6 @@ export interface UseChatLayoutOptions {
   conversation: WebConversation
   sessionId: SessionId
   active: boolean
-  superThread: SuperThreadRef | undefined
   compact: boolean
   initialTurnRunning: boolean
   initialPendingText: string | undefined
@@ -60,24 +59,18 @@ export interface ChatSurface {
 
 export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const { conversation, sessionId, active, compact } = opts
-  const { trpc, openFile, httpOrigin, clearAttachedSession } = {
+  const { trpc, openFile, httpOrigin } = {
     trpc: useRequestClient<Trpc>(),
     openFile: useUi().openFile,
     httpOrigin: useHttpOrigin(),
-    clearAttachedSession: useUi().clearAttachedSession,
   }
   const answerSession = useAnswerSession()
   // Thread routing belongs to the conversation's existing identity. An inline
   // parent prop with the same thread must not replace this mounted reader.
   const view = useMemo(
     () =>
-      new ChatViewModel(
-        conversation,
-        compact,
-        conversation.mount.superThread,
-        clearAttachedSession,
-      ),
-    [conversation, compact, clearAttachedSession],
+      new ChatViewModel(conversation, compact),
+    [conversation, compact],
   )
   useEffect(() => {
     view.open()
@@ -180,7 +173,6 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
         ...(tags.length ? { tags } : {}),
         ...(paths.length ? { toolPaths: paths } : {}),
         ...(refs.length ? { attachments: refs } : {}),
-        ...(view.superThread ? { backend: view.backend } : {}),
       })
     },
     [attachments, conversation, view, scroll.pinToBottom, sends],

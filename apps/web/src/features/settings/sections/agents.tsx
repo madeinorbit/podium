@@ -112,20 +112,6 @@ export const AgentsSection = observer(function AgentsSection({ settings, patch }
           />
         </Section>
       </SettingsPageSection>
-      <SettingsPageSection id="superagent">
-        <Section
-          title="Superagent"
-          hint="The orchestrator you talk to in the Flight Deck. It plans, starts and checks on other agents."
-        >
-          <AgentRoleFields
-            roleName="superagent"
-            backend={settings.roles.superagent}
-            resolved={resolveRole(settings, 'superagent')}
-            accounts={accounts}
-            onChange={(superagent) => patch({ roles: { ...settings.roles, superagent } })}
-          />
-        </Section>
-      </SettingsPageSection>
       <SettingsPageSection id="workllm">
         <BackgroundModelSection settings={settings} patch={patch} />
       </SettingsPageSection>
@@ -140,7 +126,7 @@ export const AgentRoleFields = observer(function AgentRoleFields({
   accounts,
   onChange,
 }: {
-  roleName: 'coding' | 'superagent'
+  roleName: 'coding'
   backend: RoleBackend
   resolved: { accountId: RoleBackend['accountId']; harness: HarnessAgent }
   accounts: readonly CredentialView[]

@@ -88,12 +88,7 @@ export function demoTrpc(): Trpc {
       // Demo sessions have no harvested usage or real scan timestamps.
       summary: { query: async () => ({ hostname: 'demo', buckets: [] }) },
     },
-    superagent: {
-      // The demo thread is a record of the demo replica (POD-6675).
-      sendTurn: { mutate: async () => ({ threadId: 'global' }) },
-      interruptTurn: { mutate: noop },
-      clear: { mutate: noop },
-    },
+    
     repos: { list: { query: async () => ['/home/dev/src/podium'] } },
     sessions: {
       transcriptRead: {

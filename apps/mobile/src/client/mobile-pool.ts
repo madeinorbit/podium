@@ -10,11 +10,7 @@ import {
 import { navigationPoolScreen } from '@podium/client-graph/navigation-screen'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { replicaSourcePorts } from '@podium/client-graph/source-ports'
-import {
-  createSuperagentSource,
-  SUPERAGENT_ENTITIES,
-  SUPERAGENT_SOURCE_KEY,
-} from '@podium/client-graph/superagent'
+
 import { startupTiming } from '../lib/startup-timing'
 import { afterFirstRoute } from './first-route'
 import { useProjectionFocus } from './projection-focus'

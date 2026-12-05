@@ -1,12 +1,10 @@
 import type { OutboxChatSend } from '@podium/client-core/conversation'
-import type { ScreenState } from '@podium/client-core/ui'
 
 /** Conversation payloads use NoticeSource. These rows borrow the existing
  * draft/window/outbox owners; they own neither mutations nor a transcript. */
 export interface ChatContextRows {
   chatContextReader: ReturnType<typeof import('./chat-context').createChatContextReader>
   chatDraft: { text: string }
-  chatWindow: Pick<ScreenState, 'attachedSessionId'>
   chatHeld: { sends: readonly OutboxChatSend[] }
   chatRecordOrder: { ids: readonly string[] }
   chatIssueOrder: { ids: readonly string[] }
@@ -18,7 +16,6 @@ declare module './source-registry' {
 export const CHAT_CONTEXT_ENTITIES = [
   'chatContextReader',
   'chatDraft',
-  'chatWindow',
   'chatHeld',
   'chatRecordOrder',
   'chatIssueOrder',
@@ -31,11 +28,6 @@ const CHAT_CONTEXT_SCHEMA = {
     source: 'DraftStore.values',
     fields: ['text'],
     residency: 'addressed-on-demand',
-  },
-  chatWindow: {
-    key: 'window',
-    source: 'ui:screen',
-    fields: ['attachedSessionId'],
   },
   chatHeld: {
     key: 'sessionId',

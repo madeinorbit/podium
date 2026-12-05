@@ -30,7 +30,7 @@ import type {
   PinKind,
   PinWire,
   ReadPositionWire,
-  SuperagentThreadWire,
+  
   TabOrderWire,
 } from '@podium/model'
 import { isBuiltinHarnessKind } from '@podium/model'
@@ -2291,20 +2291,8 @@ export interface UserReadPositionModel extends Readonly<ReadPositionWire> {}
  * read the thread list, its running turn and its last failure here, never a
  * request; a thread made or renamed on my other device arrives on its own.
  */
-export class SuperagentThreadModel extends EntityModel {
-  constructor(id: string, host: ModelHost) {
-    super('superagentThread', id, host)
-  }
-  /** The always-there global thread (one per person). */
-  @lazy get isGlobal(): boolean {
-    return this.kind === 'global'
-  }
-  /** Listed among my open threads. */
-  @lazy get isOpen(): boolean {
-    return !this.archived
-  }
-}
-export interface SuperagentThreadModel extends Readonly<SuperagentThreadWire> {}
+
+
 
 /**
  * ONE OF MY OPEN NOTICES (POD-6881, spec §13): a synced per-user record. The
@@ -2531,7 +2519,7 @@ export type ModelOf = {
   tabOrder: TabOrderModel
   userPreferences: UserPreferencesModel
   userReadPosition: UserReadPositionModel
-  superagentThread: SuperagentThreadModel
+  
   inboxNotice: InboxNoticeModel
   concertmasterEntry: ConcertmasterEntryModel
   memoryFact: MemoryFactModel
@@ -2567,7 +2555,7 @@ export const MODEL_CLASSES: Readonly<Partial<Record<EntityName, ModelClass>>> = 
   tabOrder: TabOrderModel,
   userPreferences: UserPreferencesModel,
   userReadPosition: UserReadPositionModel,
-  superagentThread: SuperagentThreadModel,
+  
   inboxNotice: InboxNoticeModel,
   concertmasterEntry: ConcertmasterEntryModel,
   memoryFact: MemoryFactModel,

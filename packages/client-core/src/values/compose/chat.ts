@@ -611,11 +611,7 @@ export function composerState(input: {
 }
 
 /** The superagent thread an embedded (headless) chat fronts. */
-export interface SuperThreadRef {
-  readonly threadId: ThreadId
-  readonly kind: 'global' | 'btw' | 'concierge'
-  readonly repoPath?: string
-}
+
 
 /**
  * Where a composed send goes — decided ONCE, as data, before any mutation is
@@ -632,36 +628,22 @@ export interface SuperThreadRef {
 export type ChatSendRoute =
   | { readonly kind: 'session'; readonly sessionId: SessionId }
   | { readonly kind: 'resume'; readonly sessionId: SessionId }
-  | { readonly kind: 'superagent-turn'; readonly threadId: ThreadId }
-  | { readonly kind: 'concierge'; readonly repoPath: string }
   | { readonly kind: 'refused'; readonly reason: string }
 
 /** The one refusal string every unreachable-thread path uses. A second wording
  *  anywhere would re-open the oracle this exists to close. */
-export const UNKNOWN_THREAD_REFUSAL = 'That conversation is not available.'
+
 
 export function chatSendRoute(input: {
   sessionId: SessionId
-  headless: boolean
-  superThread: SuperThreadRef | undefined
   composer: Pick<ComposerState, 'sendable' | 'canResume' | 'refusalReason'>
   /** The signed-in principal's OWN thread ids. A thread absent from this set is
    *  either someone else's or nonexistent, and the route may not tell them
    *  apart. Undefined = the client holds no roster (older peers), in which case
    *  the server remains the only gate and the route does not pretend otherwise. */
-  ownThreadIds?: ReadonlySet<string>
 }): ChatSendRoute {
-  const { sessionId, headless, superThread, composer, ownThreadIds } = input
+  const { sessionId, composer } = input
   if (composer.refusalReason) return { kind: 'refused', reason: composer.refusalReason }
-  if (headless && superThread) {
-    if (ownThreadIds !== undefined && !ownThreadIds.has(superThread.threadId)) {
-      return { kind: 'refused', reason: UNKNOWN_THREAD_REFUSAL }
-    }
-    if (superThread.kind === 'concierge' && superThread.repoPath) {
-      return { kind: 'concierge', repoPath: superThread.repoPath }
-    }
-    return { kind: 'superagent-turn', threadId: superThread.threadId }
-  }
   if (composer.sendable) return { kind: 'session', sessionId }
   if (composer.canResume) return { kind: 'resume', sessionId }
   return { kind: 'refused', reason: composer.refusalReason ?? 'Session is not running.' }

@@ -16,7 +16,6 @@ import {
   composerState,
   OPTIMISTIC_SEND_CEILING_MS,
   parseEnvelopeBatch,
-  type SuperThreadRef,
   stagedAttachmentId,
 } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
@@ -24,14 +23,12 @@ import { chatItemMessage } from '@podium/client-graph/chat-context'
 import { here, omitGone } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
-import { superagentThread } from '@podium/client-graph/superagent'
 import { lazy } from '@podium/mobx-helpers'
 import { asMutationId, asSessionId, HarnessAgent, type SessionId } from '@podium/model/browser'
 import { actionBound, compareShallow, observable, reaction } from 'mobx'
 import { useCallback, useEffect, useRef } from 'react'
 import { useWorklistPool, useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
-import { superagentWrites } from '@/features/superagent/superagent-writes'
 import {
   type ConversationPresentation,
   INITIAL_LIMIT,
@@ -40,7 +37,6 @@ import {
 
 export interface ConversationMountOptions {
   active?: boolean
-  superThread?: SuperThreadRef
   initialTurnRunning?: boolean
   initialPendingText?: string
   onInitialPendingSettled?: () => void
@@ -94,12 +90,6 @@ export class WebConversation extends ConversationService {
   @lazy get session(): SessionModel | undefined {
     return here(this.pool.model('session', this.sessionId))
   }
-  /** The mounted superagent thread's synced record (POD-6675). */
-  @lazy get thread() {
-    return this.mount.superThread
-      ? superagentThread(this.pool, this.mount.superThread.threadId).thread
-      : undefined
-  }
   @lazy({ equals: compareShallow }) get records() {
     return (
       loaded(omitGone(this.pool.row('chatContextReader', 'reader')))?.records(this.sessionId)
@@ -118,8 +108,8 @@ export class WebConversation extends ConversationService {
     return !!reader && !!held && reader.records(this.sessionId).pending === 0
   }
   @lazy override get canInterrupt(): boolean {
-    return this.mount.superThread !== undefined || this.session?.headless === true
-      ? this.mount.superThread !== undefined && this.turnRunning
+    return this.session?.headless === true
+      ? false
       : nativeSessionCanInterrupt(this.session?.status)
   }
   @lazy override get latestOperatorPrompt(): string | null {
@@ -149,7 +139,7 @@ export function createWebConversation(
   const readRecords = () =>
     loaded(omitGone(pool.row('chatContextReader', 'reader')))?.records(sessionId).records ?? []
   const readHeld = () => loaded(omitGone(pool.row('chatHeld', sessionId)))?.sends ?? []
-  const headless = mount.superThread !== undefined || readSession()?.headless === true
+  const headless = readSession()?.headless === true
   const attachmentHistoryReads = new Set<string>()
   let conversation: WebConversation
   const held: ConversationPendingTurn[] = headless
@@ -193,7 +183,6 @@ export function createWebConversation(
       headless,
       initialTurnRunning: mount.initialTurnRunning,
       readSession,
-      ...(mount.superThread ? { readTurnRunning: () => conversation.thread?.turnRunning } : {}),
       ...(typeof hub.connectionHealth === 'function' && typeof hub.on === 'function'
         ? { connection: hubConnection(hub) }
         : {}),
@@ -249,10 +238,6 @@ export function createWebConversation(
         ...(replica?.transcripts ? { cache: replica.transcripts } : {}),
       },
       onTranscriptChange: (change) => conversation?.changed(change),
-      // The last failure is status on the thread's record (POD-6675): read, not asked for.
-      ...(mount.superThread
-        ? { readTurnFailure: () => conversation.thread?.lastTurnFailure ?? null }
-        : {}),
       sends: {
         ...(headless
           ? { reconcile: 'next-user-item' as const }
@@ -290,12 +275,6 @@ export function createWebConversation(
         optimisticDismissOffer: false,
         dismissOffer: (at) => commands.issues.dismissOffer(sessionId, at),
         interrupt: async (messageId) => {
-          if (headless && mount.superThread) {
-            await superagentWrites(trpc).interruptTurn.mutate({
-              threadId: mount.superThread.threadId,
-            })
-            return
-          }
           // A `session.interrupt` record naming the turn on screen (POD-6397):
           // a late Stop never reaches the next turn, and every device shows
           // Interrupting… (then Kill, if the turn runs on) from the record.
@@ -316,12 +295,7 @@ export function createWebConversation(
           })
           const route = chatSendRoute({
             sessionId,
-            headless,
-            superThread: mount.superThread,
             composer,
-            ...(mount.superThread
-              ? { ownThreadIds: new Set(conversation.thread ? [conversation.thread.id] : []) }
-              : {}),
           })
           if (conversation.heldSends.some((send) => send.mutationId === turn.deliveryId))
             return chatSends.sendChat(
@@ -347,50 +321,6 @@ export function createWebConversation(
           if (route.kind === 'refused') {
             conversation.setTurnError(route.reason)
             throw new Error(route.reason)
-          }
-          // The superagent's turn is its text alone, queued durably as text, so a
-          // staged attachment rides there as its path ahead of the words: the
-          // path-text form its headless driver declares (POD-6093).
-          const wire = turn.attachments?.length
-            ? [...turn.attachments.map((attachment) => attachment.path), turn.wire]
-                .filter(Boolean)
-                .join('\n')
-            : turn.wire
-          const focus = runtime.ui.getUserFocus()
-          const backend = turn.backend ?? {
-            model: conversation.thread?.model ?? 'auto',
-            effort: conversation.thread?.effort ?? 'auto',
-            agentKind: conversation.thread?.agentKind,
-          }
-          const harness = HarnessAgent.safeParse(backend.agentKind)
-          const choice = {
-            ...(backend.model ? { model: backend.model } : {}),
-            ...(backend.effort ? { effort: backend.effort } : {}),
-            ...(harness.success && backend.model !== 'auto' ? { agentKind: harness.data } : {}),
-          }
-          try {
-            if (route.kind === 'concierge') {
-              await superagentWrites(trpc).concierge.mutate({
-                repoPath: route.repoPath,
-                text: wire,
-                focus,
-                ...choice,
-              })
-              return { state: 'sent' }
-            }
-            const attached = runtime.ui.attachedSessionId
-            const answer = await superagentWrites(trpc).sendTurn.mutate({
-              threadId: route.threadId,
-              text: wire,
-              focus,
-              ...(attached ? { attachSessionId: attached } : {}),
-              ...choice,
-            })
-            if (attached) runtime.ui.clearAttachedSession()
-            return { state: answer?.queued ? 'queued' : 'sent' }
-          } catch (error) {
-            conversation.setTurnError(error instanceof Error ? error.message : String(error))
-            throw error
           }
         },
       },

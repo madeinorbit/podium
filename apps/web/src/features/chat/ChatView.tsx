@@ -3,7 +3,6 @@ import {
   issueClosedPlaceholder,
   principalShortName,
   type SessionIssueOutcome,
-  type SuperThreadRef,
 } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model/browser'
 import { SWITCH_TRACE_MARKS } from '@podium/protocol'
@@ -52,7 +51,6 @@ const PendingInteractionBar = lazy(() =>
 )
 
 /** Layout is local; live chat state is read by narrow observer leaves. */
-export type { SuperThreadRef }
 
 type QuoteDraftRef = MutableRefObject<((quote: QuoteInput) => void) | null>
 
@@ -60,7 +58,6 @@ type QuoteDraftRef = MutableRefObject<((quote: QuoteInput) => void) | null>
  * transcript/rail shell for every character. */
 export const ScopedChatComposer = observer(function ScopedChatComposer({
   sessionId,
-  superThread,
   compact,
   chat,
   quoteDraftRef,
@@ -70,7 +67,6 @@ export const ScopedChatComposer = observer(function ScopedChatComposer({
   resumeTimedOut,
 }: {
   sessionId: SessionId
-  superThread: SuperThreadRef | undefined
   compact: boolean
   chat: ChatSurface
   quoteDraftRef: QuoteDraftRef
@@ -203,7 +199,7 @@ export const ScopedChatComposer = observer(function ScopedChatComposer({
         sessionId={sessionId}
         session={chat.view.session}
         viewing={active}
-        taskChat={superThread === undefined}
+        taskChat
         onExample={putExample}
       />
       <ChatComposer
@@ -231,7 +227,7 @@ export const ScopedChatComposer = observer(function ScopedChatComposer({
         canInterrupt={chat.view.canInterrupt}
         onInterrupt={interrupt}
         interruptError={chat.view.interruptError}
-        {...(superThread ? {} : { stop: chat.view.session })}
+        stop={chat.view.session}
         offer={chat.view.offer}
         onOfferAction={chat.sendOfferPrompt}
         onOfferDismiss={chat.dismissOffer}
@@ -239,20 +235,11 @@ export const ScopedChatComposer = observer(function ScopedChatComposer({
         turnError={chat.view.turnError}
         transcriptFreshness={chat.view.transcriptFreshness}
         offlineAsOf={chat.view.offlineAsOf}
-        attached={chat.view.attached}
         autoFocusKey={composerKey}
         tipAnchor={askAnythingAnchor(sessionId)}
         transcriptSettled={chat.view.phase !== 'loading'}
-        {...(superThread
-          ? {
-              backend: chat.view.backend,
-              onBackendModelChange: chat.view.setBackendModel,
-              onBackendEffortChange: chat.view.setBackendEffort,
-            }
-          : {
-              posture: chat.view.session,
-              modelControl: <SessionComposerControls session={chat.view.session} active={active} />,
-            })}
+        posture={chat.view.session}
+        modelControl={<SessionComposerControls session={chat.view.session} active={active} />}
       />
     </>
   )
@@ -261,7 +248,6 @@ export const ScopedChatComposer = observer(function ScopedChatComposer({
 type ChatViewProps = {
   sessionId: SessionId
   active?: boolean
-  superThread?: SuperThreadRef
   compact?: boolean
   initialTurnRunning?: boolean
   initialPendingText?: string
@@ -290,7 +276,6 @@ const ConversationChatView = observer(function ConversationChatView({
   conversation,
   sessionId,
   active = true,
-  superThread,
   compact = false,
   initialTurnRunning = false,
   initialPendingText,
@@ -305,9 +290,6 @@ const ConversationChatView = observer(function ConversationChatView({
   /** False when this panel is mounted but hidden (keep-mounted deck). On
    *  becoming active (true) the view snaps to the bottom if still pinned. */
   active?: boolean
-  /** Present when this ChatView is embedded in the superagent panel over a
-   *  HEADLESS session — routes sends through the superagent turn mutations. */
-  superThread?: SuperThreadRef
   /** Narrow-dock mode (the superagent side panel): hides the reading rail (map)
    *  and find. */
   compact?: boolean
@@ -333,7 +315,6 @@ const ConversationChatView = observer(function ConversationChatView({
     conversation,
     sessionId,
     active,
-    superThread,
     compact,
     initialTurnRunning,
     deferInitialTranscript,
@@ -515,7 +496,6 @@ const ConversationChatView = observer(function ConversationChatView({
       <IssueChipLiveness root={issueLivenessRoot} />
       <ScopedChatComposer
         sessionId={sessionId}
-        superThread={superThread}
         compact={compact}
         chat={chat}
         quoteDraftRef={quoteDraftRef}
@@ -551,7 +531,6 @@ const ConversationTranscript = observer(function ConversationTranscript({
       onScroll={chat.scroll.onScroll}
       onPointerUp={chat.scroll.onPointerUp}
       compact={chat.view.compact}
-      superagent={chat.view.superagent}
       phase={chat.view.phase}
       rows={chat.view.rowsToRender}
       blockCount={chat.view.presentation.blockCount}

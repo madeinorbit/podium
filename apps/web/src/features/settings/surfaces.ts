@@ -8,7 +8,6 @@ export const TAB_PATHS = {
   agents: [
     'roles.coding',
     'autoContinue.enabled',
-    'roles.superagent',
     'roles.background',
     'concertmaster.activityLabels',
   ],

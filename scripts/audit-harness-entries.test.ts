@@ -212,7 +212,7 @@ describe('auditServerClosureAt', () => {
     expect(
       resolveToSource(
         root,
-        'apps/server/src/modules/superagent/headless.ts',
+        'apps/server/src/modules/sessions/headless.ts',
         '@podium/harness/driver',
       ),
     ).toBe('packages/harness/src/driver.ts')

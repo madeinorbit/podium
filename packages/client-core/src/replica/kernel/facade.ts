@@ -593,7 +593,7 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
         memoryFacts: project('memoryFacts'),
         userPreferences: project('userPreferences'),
         userReadPositions: project('userReadPositions'),
-        superagentThreads: project('superagentThreads'),
+        
         agentProfiles: project('agentProfiles'),
         workflows: project('workflows'),
         workflowRevisions: project('workflowRevisions'),

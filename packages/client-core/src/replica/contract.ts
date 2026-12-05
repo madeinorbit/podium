@@ -34,7 +34,7 @@ import type {
   ShipOrderProjection,
   SlimIssueProjection,
   SubscriptionWire,
-  SuperagentThreadWire,
+  
   TabOrderWire,
   UserPreferencesWire,
   WorkflowBindingWire,
@@ -145,7 +145,7 @@ export interface ReplicaRows {
   userPreferences: UserPreferencesWire
   userReadPositions: ReadPositionWire
   /** My superagent threads (POD-6675), keyed `superagentThreadRowId`. */
-  superagentThreads: SuperagentThreadWire
+  
   /** POD-6676: agent profiles, workflows (definitions, revisions, bindings,
    *  runs) and automation trigger subscriptions, the records each screen
    *  fetched until then. */
@@ -209,7 +209,7 @@ export interface ReplicaHydrateResult {
   tabOrders: TabOrderWire[]
   userPreferences: UserPreferencesWire[]
   userReadPositions: ReadPositionWire[]
-  superagentThreads: SuperagentThreadWire[]
+  
   agentProfiles: AgentProfileWire[]
   workflows: WorkflowWire[]
   workflowRevisions: WorkflowRevisionWire[]

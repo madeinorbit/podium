@@ -115,19 +115,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
         'auto continue autocontinue retry rate limit tokens',
       ),
       section(
-        'superagent',
-        'Superagent',
-        'The orchestrator you talk to in the Flight Deck. It plans, starts and checks on other agents.',
-      ),
-      row(
-        'superagent',
-        'Agent',
-        'Which CLI runs the orchestrator, on your default credential for it.',
-        'harness account login subscription billing',
-      ),
-      row('superagent', 'Model', 'Auto shows the model it resolves to.', 'llm inference'),
-      row('superagent', 'Effort', 'How long the model thinks before acting.', 'reasoning thinking'),
-      section(
         'workllm',
         'Background model',
         'Small jobs Podium runs for you: naming sessions, summarising tasks, reading what an agent is doing.',

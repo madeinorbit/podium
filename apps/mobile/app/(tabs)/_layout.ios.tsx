@@ -39,7 +39,6 @@ export default function TabsLayout() {
         />
         <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="superagent" hidden />
     </NativeTabs>
   )
 }

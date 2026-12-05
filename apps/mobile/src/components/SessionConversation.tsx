@@ -414,7 +414,6 @@ export function useSessionConversation(props: {
         ? new MobileChatViewModel(
             model,
             pool,
-            undefined,
             {
               show: (id) => requestClient.messages.show.query({ id }),
               reply: (id, body) => requestClient.messages.reply.mutate({ id, body }),

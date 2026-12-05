@@ -18,7 +18,6 @@ import { Icon } from './Icon'
 const ICONS: Record<string, typeof Rows3> = {
   work: Rows3,
   issues: KanbanSquare,
-  superagent: MessagesSquare,
   pulse: Activity,
 }
 

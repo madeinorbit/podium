@@ -71,13 +71,7 @@ interface StandbyCopy {
  * `SuperagentView`; POD-782 deleted that screen and the sentence moved here,
  * because this is where the product already says what an empty chat is.
  */
-export function standbyCopy(session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined, superagent = false): StandbyCopy {
-  if (superagent)
-    return {
-      title: 'What do you want to work on?',
-      note: 'Your orchestrator — it starts agents, sets up worktrees, digs through past conversations and works tickets. Type @ to reference a repo, worktree, task or conversation.',
-      asking: true,
-    }
+export function standbyCopy(session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined): StandbyCopy {
   if (session?.agentKind === 'shell')
     return {
       title: 'A shell keeps no transcript',
@@ -114,14 +108,11 @@ function coordinates(session: Pick<SessionView, 'agentKind' | 'status' | 'observ
 export function TranscriptStandby({
   session,
   cwd,
-  superagent = false,
 }: {
   session: Pick<SessionView, 'agentKind' | 'status' | 'observedModel' | 'model'> | undefined
   cwd: string
-  /** This is the orchestrator's own thread, not an agent's session. */
-  superagent?: boolean
 }): JSX.Element {
-  const copy = standbyCopy(session, superagent)
+  const copy = standbyCopy(session)
   // GHOST MARK (POD-1006). The harness's own logo, kept solid but taken to a few
   // percent and enlarged into the ground the question sits on. It says which
   // harness is waiting in the one register the coordinates line cannot — you
@@ -138,7 +129,7 @@ export function TranscriptStandby({
   // The orchestrator's coordinates are noise: its cwd is the home directory (it
   // works ACROSS checkouts rather than in one), and "the wrong worktree" — the
   // expensive mistake this line exists to prevent — is not a mistake it can make.
-  const where = superagent ? [] : coordinates(session, cwd)
+  const where = coordinates(session, cwd)
 
   return (
     <div

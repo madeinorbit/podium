@@ -4,7 +4,7 @@ import {
   type AgentNeed,
   type SessionId,
   type SessionOffer,
-  type SuperagentTurnFailureWire,
+  
   type TranscriptItem,
 } from '@podium/model'
 import {
@@ -81,7 +81,7 @@ export interface ConversationOptions {
    * starts. Reading this function in a reaction tracks it, so a failure on
    * another device, or after a reload, shows without a request.
    */
-  readTurnFailure?: () => SuperagentTurnFailureWire | null | undefined
+  
   /** Platform presentation workers consume the same atomic transcript change. */
   onTranscriptChange?: (change: TranscriptChange) => void
 }
@@ -97,7 +97,6 @@ export class ConversationService {
   @observable accessor turnRunning: boolean
   @observable accessor turnError: string | null = null
   /** The failure this view already dismissed by sending or clearing: its time. */
-  @observable private accessor dismissedFailureAt: string | null = null
   private readonly frames: ConversationFrameScheduler
   private readonly stops: (() => void)[] = []
   private started = false
@@ -224,19 +223,9 @@ export class ConversationService {
   }
 
   /** The record's failure, unless this view dismissed it since. */
-  @lazy get restoredFailure(): SuperagentTurnFailureWire | null {
-    if (!this.options.headless) return null
-    const failure = this.options.readTurnFailure?.() ?? null
-    return failure === null || failure.at === this.dismissedFailureAt ? null : failure
-  }
+  
 
-  @lazy get visibleFailure(): SuperagentTurnFailureWire | null {
-    if (!this.options.headless || this.turnRunning || !this.restoredFailure) return null
-    const failureAt = Date.parse(this.restoredFailure.at)
-    return Number.isFinite(failureAt) && (this.transcript.latestRecordedAt ?? -Infinity) > failureAt
-      ? null
-      : this.restoredFailure
-  }
+  
 
   start(): Promise<void> {
     if (this.disposed) return Promise.resolve()
@@ -339,8 +328,6 @@ export class ConversationService {
   @action clearTurnFailure(): void {
     // The record keeps the failure until the next turn starts on the server;
     // this view stops showing it at once.
-    const failure = this.options.headless ? (this.options.readTurnFailure?.() ?? null) : null
-    if (failure !== null) this.dismissedFailureAt = failure.at
     this.turnError = null
   }
 

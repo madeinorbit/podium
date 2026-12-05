@@ -278,7 +278,6 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     clearSnooze,
     hibernateSession,
     resurrectSession,
-    startBtw,
     spawnDraftAgent,
     startIssueSession,
   } = useCommandLaunchActions()
@@ -583,13 +582,6 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
             void resurrectSession(id)
           },
         })
-      sess({
-        id: 'session:btw',
-        label: 'Ask superagent (BTW)',
-        keywords: ['btw', 'superagent'],
-        icon: MessageSquareText,
-        run: () => startBtw(id),
-      })
       // Only the way BACK from archived (POD-1077) — archiving a session parks
       // its process rather than filing it, so the menus stopped offering it and
       // the palette must not remain the back door to a verb they retired.

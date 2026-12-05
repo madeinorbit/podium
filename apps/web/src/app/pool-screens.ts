@@ -3,7 +3,7 @@ import { chatContextPoolScreen } from '@/features/chat/chat-context-pool-screen'
 import { noticePoolScreen } from '@/features/chat/notice-pool-screen'
 import { issueBoardPoolScreen } from '@/features/issues/board-pool-screen'
 import { issuePagePoolScreen } from '@/features/issues/issue-page/pool-screen'
-import { superagentPoolScreen } from '@/features/superagent/pool-screen'
+
 import { sessionPanePoolScreen } from '@/features/terminal/session-pane-pool-screen'
 import { workflowPoolScreen } from '@/features/workflows/workflow-pool-screen'
 import { commandLaunchScreen } from './command-launch-pool-screen'

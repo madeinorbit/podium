@@ -217,7 +217,7 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
      * attachment staged behind a pane that never mentions it — the same "nothing
      * happened" this issue is about, one surface further in.
      */
-    startBtw: rt.ui.startBtw,
+    
     dismissEffect: async (id) => await rt.write('effectDismiss', { id }),
     // The session's labels are plain fields of its record (POD-6406): one edit
     // each, last writer wins per field; an archive marks the work done in the
@@ -258,7 +258,7 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
     archive: reportCommandFailure(commands.archive, shared.reportFailure),
     startIssueSession: reportCommandFailure(commands.startIssueSession, shared.reportFailure),
     issueAction: reportCommandFailure(commands.issueAction, shared.reportFailure),
-    startBtw: reportCommandFailure(commands.startBtw, shared.reportFailure),
+    
     dismissEffect: reportCommandFailure(commands.dismissEffect, shared.reportFailure),
     rename: reportCommandFailure(commands.rename, shared.reportFailure),
     markRead: reportCommandFailure(commands.markRead, shared.reportFailure),

@@ -169,13 +169,9 @@ export const ChatComposer = observer(function ChatComposer({
   turnError,
   transcriptFreshness,
   offlineAsOf,
-  attached,
   autoFocusKey,
   tipAnchor,
   transcriptSettled,
-  backend,
-  onBackendModelChange,
-  onBackendEffortChange,
   modelControl,
   reply,
 }: {
@@ -226,7 +222,6 @@ export const ChatComposer = observer(function ChatComposer({
   offlineAsOf: number | null
   /** "Ask superagent (BTW)" (POD-1069): the session the NEXT turn will carry a
    *  transcript digest of. Null on every composer but the superagent's. */
-  attached?: { label: string; clear: () => void } | null
   /** Re-focus on a session switch — the mobile AgentPanel reuses one instance. */
   autoFocusKey: string
   /** First Flights anchor name for the field (POD-2198). */
@@ -238,9 +233,6 @@ export const ChatComposer = observer(function ChatComposer({
    *  thread. `agentKind` is the current connector (frozen, or just picked);
    *  undefined means Auto — follow Settings — and the model menu still lists
    *  every connected agent. */
-  backend?: { agentKind: string | undefined; model: string; effort: string }
-  onBackendModelChange?: (model: string, agentKind?: string) => void
-  onBackendEffortChange?: (effort: string) => void
   /** A task session's model · effort chip (POD-6264): a menu where the driver
    *  can switch models mid-conversation, a readout with its reason elsewhere.
    *  The wide box gives it a foot row inside the well, beside the cluster, so
@@ -642,30 +634,8 @@ export const ChatComposer = observer(function ChatComposer({
       {(turnError !== null ||
         (interruptError !== null && interruptError !== undefined) ||
         transcriptFreshness !== null ||
-        offlineAsOf !== null ||
-        attached) && (
+        offlineAsOf !== null) && (
         <div className="composer-notices">
-          {/* The attachment leads: it is the only notice here that describes
-              what the NEXT send will carry, and it is dismissible. */}
-          {attached && (
-            <div className="composer-notice" data-notice="attached">
-              {/* The context menu's own icon, not the attachment paperclip:
-                  this rides a conversation, not a file. */}
-              <MessageSquareText size={12} aria-hidden="true" />
-              <strong>Context</strong>
-              <span className="min-w-0 truncate">{attached.label}</span>
-              <button
-                type="button"
-                data-pressable
-                className="ml-auto rounded-[4px] px-1 text-text-dim hover:bg-chip hover:text-text-strong"
-                title="Don't send this session's transcript"
-                aria-label={`Remove ${attached.label} from this message`}
-                onClick={attached.clear}
-              >
-                <X size={11} aria-hidden="true" />
-              </button>
-            </div>
-          )}
           {turnError !== null && (
             <div
               className="composer-notice composer-notice--error"
@@ -955,14 +925,6 @@ export const ChatComposer = observer(function ChatComposer({
       {!replying && modelControl && compact && (
         <div className="mt-1 flex min-w-0 items-center px-0.5">{modelControl}</div>
       )}
-      {!replying && backend && onBackendModelChange && onBackendEffortChange && (
-        <BackendRail
-          backend={backend}
-          machineId={session?.machineId}
-          onModelChange={onBackendModelChange}
-          onEffortChange={onBackendEffortChange}
-        />
-      )}
     </div>
   )
 })
@@ -992,36 +954,4 @@ export const ChatComposer = observer(function ChatComposer({
  * the save, and a picker that needed confirming would make choosing a model a
  * two-step act in the one place it should be a one-step one.
  */
-function BackendRail({
-  backend,
-  machineId,
-  onModelChange,
-  onEffortChange,
-}: {
-  backend: { agentKind: string | undefined; model: string; effort: string }
-  machineId?: SessionView['machineId']
-  onModelChange: (model: string, agentKind?: string) => void
-  onEffortChange: (effort: string) => void
-}): JSX.Element {
-  const agentKind = issueAgentKind(backend.agentKind)
-  return (
-    <div className="mt-1.5 flex items-center gap-1 px-0.5" data-testid="composer-backend">
-      <AllConnectorsModelPicker
-        agentKind={agentKind ?? undefined}
-        machineId={machineId}
-        value={backend.model}
-        onChange={(pick) => onModelChange(pick.model, pick.agentKind)}
-        variant="pill"
-      />
-      <EffortPicker
-        agentKind={agentKind ?? issueDefaultAgentKind(undefined)}
-        inSession
-        machineId={machineId}
-        model={agentKind ? backend.model : 'auto'}
-        value={backend.effort}
-        onChange={onEffortChange}
-        variant="pill"
-      />
-    </div>
-  )
-}
+

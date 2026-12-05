@@ -135,7 +135,6 @@ export const AgentPanel = observer(function AgentPanel({
   const {
     hub,
     trpc,
-    startBtw,
     hibernateSession,
     dismissOffer: dismissOfferWrite,
     sendChat,
@@ -145,7 +144,6 @@ export const AgentPanel = observer(function AgentPanel({
   } = {
     hub: useSocketHub(),
     trpc: useRequestClient<Trpc>(),
-    startBtw: useCommands<Trpc>().sessions.startBtw,
     hibernateSession: useCommands<Trpc>().sessions.hibernate,
     dismissOffer: useCommands<Trpc>().issues.dismissOffer,
     sendChat: useChatSends().sendChat,
@@ -903,12 +901,6 @@ export const AgentPanel = observer(function AgentPanel({
                             {resumeCmd}
                           </span>
                         </span>
-                      </DropdownMenuItem>
-                    )}
-                    {chatCapable && (
-                      <DropdownMenuItem onClick={() => void startBtw(sessionId)}>
-                        <Sparkles size={13} aria-hidden="true" /> Ask superagent
-                        <DropdownMenuShortcut>/btw</DropdownMenuShortcut>
                       </DropdownMenuItem>
                     )}
                     {/* The Concertmaster mark (POD-7211), behind its feature: this

@@ -23,7 +23,7 @@ import { machineFacts } from './machine-facts'
 import type { MessageModel } from './message-models'
 import type { SessionModel } from './models'
 import type { MobxPool } from './pool'
-import { superagentState } from './superagent'
+
 import type { Loaded } from './worklist/rollup'
 
 // Loaded by the screen attachment only. Web hooks import the reader's type.
@@ -359,8 +359,6 @@ export function createChatContextReader(pool: MobxPool) {
     sessions: () => chatReferenceSessions(pool, counts),
     machines: () => chatReferenceMachines(pool),
     repositoryKey: () => chatRepositoryKey(pool),
-    // My threads are synced records in the pool (POD-6675): always resident.
-    threads: () => ({ threads: superagentState(pool).threads, pending: 0 }),
   }
 }
 

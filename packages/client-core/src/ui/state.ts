@@ -48,8 +48,8 @@ export interface ScreenState {
   view: MainView
   settingsTab: string | null
   openIssueId: IssueId | null
-  superThreadId: ThreadId | null
-  superOpen: boolean
+  
+  
   /**
    * THE SESSION "ASK SUPERAGENT (BTW)" ATTACHED, awaiting the next turn
    * (POD-1069).
@@ -62,7 +62,7 @@ export interface ScreenState {
    * is deliberately NOT persisted: an attachment is about a conversation
    * happening right now, and a reload is the operator putting it down.
    */
-  attachedSessionId: SessionId | null
+  
   dockTab: DockTab
   /** The signed-in user's superagent threads, published by the store (POD-330,
    *  audit item zero). The view no longer keeps its own copy. */
@@ -553,7 +553,7 @@ export function workspaceUiSnapshot(st: ScreenState): WorkspaceUiSnapshot {
     paneA: st.paneA,
     paneB: st.paneB,
     split: st.split,
-    superOpen: st.superOpen,
+    
     panelMode: st.panelMode,
     dockShells: st.dockShells,
     recentFiles: st.recentFiles,

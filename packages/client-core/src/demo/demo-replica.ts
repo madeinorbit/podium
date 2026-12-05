@@ -28,8 +28,8 @@ import {
   issueUserStateRowId,
   pinRowId,
   SlimIssueProjection,
-  type SuperagentThreadWire,
-  superagentThreadRowId,
+  
+  
   type UserId,
 } from '@podium/model'
 import type { EntityRecord } from '@podium/sync/replica'

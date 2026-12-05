@@ -4,36 +4,24 @@ import type { MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
 import { MailReply, type MailReplyApi } from '@podium/client-graph/mail-reply'
 import type { CurrentMessageRecord } from '@podium/client-graph/message-models'
-import { superagentState } from '@podium/client-graph/superagent'
+
 import { lazy } from '@podium/mobx-helpers'
 import { isAgentComputing } from '@podium/model'
 import { actionBound, compareStructural, observable, observableRef } from 'mobx'
 import { MobileTranscriptSearch } from './conversation-presentation'
 import type { MobileConversation } from './mobile-conversation'
-import {
-  applySuperagentModelPick,
-  resolveSuperagentBackend,
-  type SuperagentBackendPick,
-} from './superagent-backend'
-import { liveTranscriptItem } from './superagent-transcript'
+
+import { liveTranscriptItem } from './live-transcript-item'
 
 /** One phone reader. The warm service owns the stream, never the reader's choices. */
 export class MobileChatViewModel {
   readonly find: MobileTranscriptSearch
   @observable accessor following = true
   @observable accessor searching = false
-  @observableRef accessor backendPick: SuperagentBackendPick = {}
-  @lazy({ equals: compareStructural }) get backend() {
-    return resolveSuperagentBackend(superagentState(this.pool).active, this.backendPick)
-  }
-  @actionBound setBackendModel(model: string, agentKind?: string): void {
-    this.backendPick = applySuperagentModelPick(this.backendPick, model, agentKind)
-    this.saveBackend?.({ model, effort: 'auto' })
-  }
-  @actionBound setBackendEffort(effort: string): void {
-    this.backendPick = { ...this.backendPick, effort }
-    this.saveBackend?.({ effort })
-  }
+  
+  
+  
+  
   /** A reply to the agent that asked the operator a question (POD-2380): the
    *  web's shared flow, so a written reply goes to the asker over the existing
    *  `messages.reply`, never into the session prompt. */
@@ -43,7 +31,6 @@ export class MobileChatViewModel {
   constructor(
     private readonly service: MobileConversation,
     private readonly pool: MobxPool,
-    private readonly saveBackend?: (choice: { model?: string; effort?: string }) => void,
     replyApi: MailReplyApi = UNWIRED_REPLY,
     current?: CurrentMessageRecord,
   ) {
@@ -165,9 +152,7 @@ export class MobileChatViewModel {
   @lazy get turnError() {
     return this.service.turnError
   }
-  @lazy get visibleFailure() {
-    return this.service.visibleFailure
-  }
+  
   @lazy get overlayLabel() {
     return this.service.headless?.label
   }

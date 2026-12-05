@@ -45,7 +45,7 @@ import {
   resolveUserPreferences,
   sessionUserStateRowId,
   subscriptionRowId,
-  superagentThreadRowId,
+  
   tabOrderRowId,
   userPreferencesRowId,
   type WorkflowBindingTarget,
@@ -322,7 +322,7 @@ const PER_USER_KINDS = {
   userPreferences: { replica: 'userPreferences', target: 'userPreferences' },
   userReadPosition: { replica: 'userReadPositions', target: 'userReadPositions' },
   // POD-6675: a superagent thread, keyed `superagentThreadRowId`.
-  superagentThread: { replica: 'superagentThreads', target: 'superagentThreads' },
+  
   // POD-6881: an open notice, keyed `noticeRowId`; written by the server only,
   // so nothing is overlaid on it.
   inboxNotice: { replica: 'inboxNotices', target: undefined },
@@ -615,7 +615,7 @@ export function createRowSource(
       userPreferences: pooled.byRow('userPreferences'),
       userReadPositions: pooled.byRow('userReadPositions'),
       effects: pooled.byRow('effects'),
-      superagentThreads: pooled.byRow('superagentThreads'),
+      
       subscriptions: pooled.byRow('subscriptions'),
       instancePreferences: pooled.byRow('instancePreferences'),
       machines: pooled.byRow('machines'),

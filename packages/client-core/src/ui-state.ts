@@ -67,7 +67,6 @@ export const UI_STATE_KEYS = {
   fileTabs: 'podium.fileTabs',
   /** File preview/editor scroll offsets on this screen. */
   fileScroll: 'podium.fileScroll',
-  superOpen: 'podium.superOpen.v2',
   panelMode: 'podium.panelMode',
   dockShells: 'podium.dockShells',
   recentFiles: 'podium.recentFiles',
@@ -102,7 +101,6 @@ export const PANE_B_KEY = UI_STATE_KEYS.paneB
 export const SPLIT_KEY = UI_STATE_KEYS.split
 export const WORKSPACES_KEY = UI_STATE_KEYS.workspaces
 export const FILE_TABS_KEY = UI_STATE_KEYS.fileTabs
-export const SUPER_OPEN_KEY = UI_STATE_KEYS.superOpen
 export const PANEL_MODE_KEY = UI_STATE_KEYS.panelMode
 export const DOCK_SHELLS_KEY = UI_STATE_KEYS.dockShells
 export const RECENT_FILES_KEY = UI_STATE_KEYS.recentFiles
@@ -280,9 +278,6 @@ export type ShellDensity = 'balanced' | 'compact'
 export function readStoredDensity(ui: Pick<UiState, 'get'>): ShellDensity {
   return ui.get(SHELL_DENSITY_KEY) === 'compact' ? 'compact' : 'balanced'
 }
-/** Superagent column mode (open | folded) — replicated via layout-state. */
-export const SUPERAGENT_MODE_KEY = 'podium:superagent:mode'
-
 /**
  * Keys that are not UI view-state but must still appear in the routing table so
  * an unclassified persistence home cannot default silently to local.
@@ -916,7 +911,6 @@ export interface WorkspaceUiSnapshot {
   workspaces: WorkspaceMap
   /** The file buffers those layouts hold tab ids for (POD-1247). */
   fileTabs: FileTab[]
-  superOpen: boolean
   panelMode: Record<string, 'chat' | 'native'>
   dockShells: Record<string, SessionId>
   recentFiles: RecentFileEntry[]

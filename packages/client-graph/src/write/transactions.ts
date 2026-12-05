@@ -57,7 +57,7 @@ const PER_USER_POOL_KIND = {
   tabOrders: 'tabOrder',
   userPreferences: 'userPreferences',
   userReadPositions: 'userReadPosition',
-  superagentThreads: 'superagentThread',
+  
   // POD-6677: the one instance settings record.
   instancePreferences: 'instancePreferences',
 } as const satisfies Record<PerUserRecordTarget, string>
@@ -299,7 +299,7 @@ export function createPoolTransactions(ports: PoolTransactionsPorts): PoolTransa
     userPreferences: new Map(),
     userReadPositions: new Map(),
     effects: new Map(),
-    superagentThreads: new Map(),
+    
     subscriptions: new Map(),
     instancePreferences: new Map(),
     machines: new Map(),

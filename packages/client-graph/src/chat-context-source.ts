@@ -103,14 +103,6 @@ export class ChatContextSource {
   ): Loaded<ChatContextRows[keyof ChatContextRows]> {
     // untracked-read: chat-context-read-by-id
     return signalledRead(() => {
-      if (entity === 'chatWindow') {
-        const ui = this.owner.ui
-        return {
-          get attachedSessionId() {
-            return ui.attachedSessionId
-          },
-        }
-      }
       if (entity === 'chatContextReader') return this.reader
       const key = `${entity}:${id}`
       this.demanded.add(key)

@@ -64,11 +64,7 @@ const MessageLedgerView = lazy(() =>
     default: module.MessageLedgerView,
   })),
 )
-const SuperagentView = lazy(() =>
-  throughRestarts(() => import('@/features/superagent/SuperagentView')).then((module) => ({
-    default: module.SuperagentView,
-  })),
-)
+
 
 /** A routing field still loading shows as absent, exactly as the panel's empty state. */
 function shown<T>(value: Loaded<T> | undefined): T | undefined {
@@ -121,7 +117,6 @@ export const RIGHT_PANELS: { id: RightPanelTab; label: string; icon: LucideIcon 
   // A Concertmaster's own panel (POD-7524): what it keeps in front of its
   // person. The rail shows it only while the session on screen is one.
   { id: 'concertmaster', label: 'Concertmaster', icon: Music2 },
-  { id: 'superagent', label: 'Superagent', icon: Sparkles },
   { id: 'git', label: 'Git', icon: GitBranch },
   { id: 'files', label: 'Files', icon: FolderTree },
   // The dock hosts one persistent shell per worktree (#23);
@@ -252,7 +247,6 @@ export const RightDock = observer(function RightDock({
               onOpenIssue={(issueId) => setOpenIssueId(asIssueId(issueId))}
             />
           )}
-          {tab === 'superagent' && <SuperagentView />}
           {tab === 'shell' &&
             (active ? (
               <DockShellPanel key={active.cwd} cwd={active.cwd} machineId={active.machineId} />
