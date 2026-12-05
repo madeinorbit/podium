@@ -1754,7 +1754,7 @@ export class MessagesRepository {
       async () => {
         const inserted = await insertMessage(this.db, shapeOf(values)).all({
           ...values,
-          expiryDeadline: messageExpiryDeadline(m) ?? null,
+          expiryDeadline: this.expiryScheduled === undefined ? null : (messageExpiryDeadline(m) ?? null),
         })
         if (inserted[0]?.expiryNeeded) await this.expiryScheduled?.(m)
         return inserted.map(({ expiryNeeded: _, ...row }) => row)
