@@ -455,6 +455,7 @@
         "src/migrations/provider-connection-owners.test.ts",
         "src/migrations/query-plan-indexes.test.ts",
         "src/migrations/queue-order.test.ts",
+        "src/migrations/quota-history-prune-job.test.ts",
         "src/migrations/quota-window-owners.test.ts",
         "src/migrations/reactions-census.test.ts",
         "src/migrations/remove-task-colors.test.ts",

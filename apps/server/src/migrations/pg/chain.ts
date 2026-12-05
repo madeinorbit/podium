@@ -227,6 +227,13 @@ export async function renderPgBaseline(sqliteNames: readonly string[]): Promise<
         .filter(Boolean),
     )
   }
+  // Retention is scheduled from quota writes. Seed history that predates that funnel too;
+  // the migration is portable, so fresh Postgres chains carry exactly the SQLite seed.
+  const quotaPrune = sqliteNames.find((name) => name.endsWith('_quota-history-prune-job'))
+  if (!quotaPrune) throw new Error('the quota history prune migration is missing')
+  statements.push(
+    readFileSync(join(SQLITE_DRIZZLE_DIR, quotaPrune, 'migration.sql'), 'utf8').trim(),
+  )
   // The key order and layout drizzle-kit's `generate` writes, so a later
   // `drizzle-kit generate --config drizzle.config.pg.ts` reads this as its own.
   const written = {
