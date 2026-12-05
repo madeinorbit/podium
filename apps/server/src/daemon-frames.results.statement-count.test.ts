@@ -357,6 +357,8 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       expect((await f.reg.modules.approvals.get({ id })).status).toBe('executing')
       // The reply itself settles directly; its independent refreshes remain outside this pin.
       await quietBackgroundWork(f.reg)
+      // POD-7917: cover this target's existing delivery work as well as the workspace expiry.
+      await f.store.messages.scheduleDelivery([{ kind: 'issue', id: f.issueId }], { at: 0 })
       await seedMessageExpiry(f.store)
       const messagesBefore = (await f.store.issues.listIssueMessages(f.issueId)).length
       return { ...f, approvalId: id, messagesBefore }
@@ -406,11 +408,9 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 20 -> 19.
     // POD-7852 (079b059752): the fallback notice is saved in a transaction and reads its
     // stored row back before deferring delivery: 19 -> 20.
-    // POD-7917: the notice's target has no delivery job yet, so the insert's coverage check
-    // asks for one and the send upserts it: 20 -> 21. A target whose job is already due by the
-    // send's deadline costs nothing more (delivery-job.test.ts).
-    // 3074f7fd7a: seedMessageExpiry covers the workspace's expiry deadline outside this
-    // steady-state window: 21 -> 20. housekeeping.test.ts pins the first notice's expiry cost.
+    // 3074f7fd7a and POD-7917 add the first workspace-expiry and target-delivery jobs.
+    // This steady-state fixture covers both deadlines outside the counted window, keeping 20.
+    // Their first inserts are pinned in housekeeping.test.ts and messages/delivery-job.test.ts.
     await expectConstantStatements(approval, 20)
   })
 
