@@ -468,7 +468,7 @@ as a Telegram bot's) a worker keeps at once (default 256). They do not take the 
 ordinary jobs, and one statement per tick renews all of them.
 
 Every process still builds the in-memory service graph over its store, with that
-graph's own housekeeping timers (session residency, the superagent's turn reaper),
+graph's own housekeeping timers (session residency),
 and every process measures its own
 event loop. Those belong to the process, not to a role, until the stateless Core
 (POD-6954 design 4.2) removes the graph.

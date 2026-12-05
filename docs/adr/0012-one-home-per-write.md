@@ -236,7 +236,9 @@ with the reason it lands where it does.
 - Non-secret instance settings and feature flags ★.
 - Machine spec: name, owner, grants, assignment, update channel ★.
 - Repo config: path, prefix, default parent branch ★.
-- Superagent threads and conversation titles ★.
+- Conversation titles ★.
+
+Superseded 2026-12-05: feature removed.
 - Ship orders and lanes.
 - Effect records, the intent part: merge, scan, clone, interrupt, update, server move ★ (D5).
 - Chat draft checkpoint ★. **Edge:** typing changes it constantly, which looks like a condition.

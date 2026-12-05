@@ -47,7 +47,7 @@ Smart features never parse the TUI. They consume the structured side-channels th
 | **Transcript JSONL** (tail `~/.claude/projects/.../*.jsonl`) | The full structured feed: user/assistant messages, tool calls + results, system events like `away_summary`. Source for recaps, artifacts (files/commands/todos), titles, search corpus, status. |
 | **Hooks** (`Notification`, `Stop`, `PreToolUse`, `PostToolUse`, `SubagentStop`, `SessionStart`…) | Real-time event bus. `Notification` → "agent needs input" (the attention signal) with no screen-scraping. Wire to a fifo / daemon socket. |
 | **Statusline** (a command fed session JSON on stdin) | Lightweight live session-state tap. |
-| **Injected MCP server** (Podium's own) | The agent reports state, asks-user, and spawns siblings through tools we control — the same channel the superagent uses. |
+| **Injected MCP server** (Podium's own) | The agent reports state, asks-user, and spawns siblings through tools we control. |
 
 PTY-scraping is a **last resort**, only for what's visible nowhere else. Codex follows the same shape (persisted session logs + its own notify mechanism; confirm exact paths before relying on them).
 
@@ -59,7 +59,6 @@ PTY-scraping is a **last resort**, only for what's visible nowhere else. Codex f
 | **Session** | One running agent or shell instance. |
 | **Work pane** | A named panel holding a session (agent or shell). Named auto-by-content or by the user. |
 | **Workstream** | **The central unit of attention.** A thread of work spanning multiple tasks/stages (spec → build → bugfix), wrapping one or more native sessions that share context. Shows status, blockers, and last recap; you steer here and drop into a session's PTY for the wheel. Pin, ice, or archive even if unfinished. *(Shorthand: "stream.")* |
-| **Superagent** | The always-there orchestrator agent that can start/stop/monitor other agents and reason across all projects. |
 
 ## 5. Features
 
@@ -71,17 +70,10 @@ PTY-scraping is a **last resort**, only for what's visible nowhere else. Codex f
 The main surface, organized around a **board of workstreams** — the home view, where you see status and where attention is needed at a glance. From any workstream you drop into the modes below. Three modes:
 
 - **Dev mode** — the substrate / "take the wheel" view: a configurable terminal grid (bar: Dorothy's "Terminals") onto the workstream's live native sessions. Recent sessions listed at top. One click to browser (testing) or diff/code (manual edits).
-- **Product mode** — *what* you're working on: status, what's next, plan. Each task shows running/done; click into the terminal. Superagent reads each agent's outcome (via the structured channels in §3.1) and keeps a concise status per workstream — reuse the agent's own recaps where possible (Claude emits `away_summary`, shown as "recap: …", in the transcript).
+- **Product mode** — *what* you're working on: status, what's next, plan. Each task shows running/done; click into the terminal. Read each agent's outcome through the structured channels in §3.1 and reuse the agent's own recaps where possible (Claude emits `away_summary`, shown as "recap: …", in the transcript).
 - **Spec mode** — meta-chats about product/specs. Main view is a markdown/HTML doc you can jump into discussion on. The agent always has context for where in the doc you are; instructed to research decisions and ask you questions. The mode where the human supplies context and makes executive calls, then agents run.
 
 Cross-mode: see every active session; see where human attention is needed; group work into projects/epics/features (lightweight, names TBD — traditional scrum terms may not fit); visualize memory pressure and one-click-stop idle agents.
-
-### 5.3 Superagent (orchestrator)
-- Starts, stops, monitors agents. Full cross-project context, so it can start new projects.
-- Context adapts to where the user is — a cross-agent "/btw" you can drop into any area, active agent, or ticket.
-- Discuss new features or whole project ideas with it to drive progress; it handles chores (worktree setup, server debugging).
-- One click to start an agent **at the right altitude**: superagent (all projects) → repo/worktree → a specific code directory.
-- Configurable harness / model / subscription / provider.
 
 ### 5.4 Harness terminal
 The hard technical bar. Split into **fidelity** (must work) and **intelligence** (smart layer). **All of this works on mobile and desktop.**

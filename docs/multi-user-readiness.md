@@ -339,33 +339,19 @@ oracle — the §3.1.2 existence-leak class, arriving at a concrete site.
    currently reads to its users. At minimum it should be surfaced; at most it warrants a
    confirmation when the move crosses an owner boundary.
 
-#### 3.1.6 The superagent is per-user; system automations are not delegated at all (human direction 2026-07-29)
+#### 3.1.6 System and scheduled automations
 
-**Direction:** *"Superagent is also per user."* Adopted. This settles §3.1.5's open case 1 and
-splits the "instance-wide agent" bucket into two classes with different answers.
-
-**S1 — The superagent is a broad-scope delegation.** It is "you, automated": principal delegated
-from its human, with scope = **everything that human can see**, rather than §3.1.3 A2's narrow
-issue-subtree default. Ceiling and scope coincide. A2's narrow default is for agents spawned *for a
-task*; the superagent is spawned *for a person*, and the two justifiably differ.
-
-**S2 — Superagent state joins the personal set.** `superagent_threads`, `superagent_messages`,
-`superagent_queued_inputs`, `superagent_pending_turns` (verified in
-`apps/server/src/migrations/schema.ts`) carry no owner today. Per-user means owner + private by
-default: my threads never surface in your sidebar, the same property that motivated the private
-default in the first place.
+Superseded 2026-12-05: feature removed.
 
 **S3 — Attention routing becomes per-user by construction.** Needs-human questions, approvals and
-notifications reach *their* human. This is a consequence of S1/S2, not additional work — but it is
-work that would otherwise have had to be built deliberately.
+notifications reach *their* human. Routing stays per-user by construction.
 
 **S4 — Telegram splits along the line ADR 1 §6 already drew, and gains an authentication problem.**
 `notifications.telegramBotToken` stays `secret-value`, server-only, admin-managed.
 `telegramChatId` (today a single `z.string().default('')` in `PodiumSettings`) is routing config,
 already classified as preference-not-secret — it moves to per-user.
 
-The **non-obvious consequence**: per-user superagent makes the Telegram edge an **authentication
-surface**. Today the inbound direction is effectively "whoever holds the bot is the operator" — one
+The Telegram edge is an **authentication surface**. Today the inbound direction is effectively "whoever holds the bot is the operator" — one
 chat id, one implied identity. With several people, an arriving message must resolve to a *user*
 before anything acts on it. Per ADR 3 D7 (principal from authenticated transport only) that requires
 a real binding ceremony — a claim code issued in the web UI and presented to the bot, the same shape
@@ -386,7 +372,7 @@ This is what keeps §3.1.5's "instance-wide agent" worry from reopening: the thi
 need instance-wide reach are system jobs, and system jobs do not need — and must not have — a human
 identity.
 
-**S6 — Scheduled automations are delegated like the superagent.** They have a creator, so they run
+**S6 — Scheduled automations are delegated.** They have a creator, so they run
 as that person with that person's current rights. They inherit §3.1.3 A1's live evaluation for free:
 revoke someone's access and their cron agents stop, with no reaper to write and none to forget.
 

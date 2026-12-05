@@ -55,9 +55,7 @@ with local type literals — i.e. not composed from a shared model field schema
 | 9 | `HandoffSession` | `packages/domain/src/machine-selection.ts` | structural port (target pick) |
 
 **Additional session-shaped ports (same predicate; inventory must place them):**
-`ConciergeSessionInfo` (`apps/server/src/modules/superagent/concierge.ts`),
-`BtwSessionInfo` (`…/btw.ts`), `FocusSessionInfo` (`…/global.ts`),
-`AnswerTargetSession` (`…/answer-delivery.ts`),
+`AnswerTargetSession` (`apps/server/src/modules/interactions/answer-delivery.ts`),
 `CloudAgentSourceSession` (`apps/server/src/cloud-runtime.ts`),
 `LakeReadSession` (`apps/server/src/modules/memory/lake.ts`),
 `SessionCardModel` (`packages/client-core/src/viewmodels/session-card.ts` — mostly

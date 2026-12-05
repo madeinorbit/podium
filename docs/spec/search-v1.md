@@ -77,10 +77,7 @@ cheap — `conversations_fts` rebuilds from the table, and `transcript_fts` keep
 rows that could otherwise only be recovered by re-reading the whole lake.
 
 Off is byte-identical to what a SQLite build without FTS5 already does: search
-falls back to LIKE over `conversations`, and transcript hits are absent. The
-superagent tools `search_conversations` and `search_all` are not registered at
-all when the flag is off, so the assistant is never offered a search it cannot
-back.
+falls back to LIKE over `conversations`, and transcript hits are absent.
 
 ## 3. Testing
 

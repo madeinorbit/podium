@@ -50,7 +50,7 @@ Three overlapping packages (`packages/transcript`, `packages/composer`, `package
 **DECISION:** No vendor-specific **operational behaviour** lives outside `adapters/` and `driver/families/`. The mechanical gate is the identifier lint from lane 1.1 (kept because a stated invariant without a check has already failed in this codebase), with a categorized allow-list:
 
 - `leak` — genuine residual reference; **MUST only shrink**.
-- `policy` — product preference, not harness fact (e.g. the superagent's harness order in `harness-defaults.ts`, which reflects what Podium has exercised and **MUST NOT** move into an adapter). Each `policy` entry **MUST** point at its owning policy module with a one-line reason.
+- `policy` — product preference, not harness fact (e.g. the shipping repair policy in `harness-defaults.ts`, which reflects what Podium has exercised and **MUST NOT** move into an adapter). Each `policy` entry **MUST** point at its owning policy module with a one-line reason.
 - Comments, fixtures, and historical migrations are **excluded** from the scan. The closed set of harness names has **one** definition, `HarnessAgent` in `@podium/model` (see *The closed set lives in the model package* below); every subset is derived beside it, and the registry derives its manifest table over it. No other code restates the set.
 - Expression style is free behind the boundary: data and pure strategies are preferred where they simplify; a small harness-local strategy implementation is permitted where forcing declarations would build an interpreter. The invariant is *vendor behaviour stays behind the boundary*, not *one programming style*.
 

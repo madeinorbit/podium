@@ -31,7 +31,7 @@ visibility machinery in Phase 2 and default to private** (header block and §3.1
 mechanism, B's default"), with per-feature sharing behaviour decided class by class. It
 also records four subsequent human directions that reach ADR 1 directly: agents are
 delegated principals (§3.1.3), machines are owned compute with three verbs (§3.1.4), the
-superagent is per-user while system automations are not delegated at all (§3.1.6), and the
+system automations are not delegated at all (§3.1.6), and the
 collaborative-text carve-out (§4).
 
 **Multi-user is not multi-tenancy.** Multi-user in one tenant lives **inside** one
@@ -460,7 +460,7 @@ rediscovered:
   readiness §3.1.6 S4). Verified today as a single `z.string().default('')` in
   `PodiumSettings` — one chat id for one implied identity. ADR 1's §6 note ("chat id is
   routing config, not a bearer secret of the same class") is unchanged and now has a home.
-- **A per-user superagent makes the inbound Telegram edge an authentication surface**
+- **The inbound Telegram edge is an authentication surface**
   (readiness §3.1.6 S4). ADR 3 D7 (principal from authenticated transport only) already
   governs it; ADR 1 records only that unknown chats must fail closed and must never resolve
   to an operator identity. The binding ceremony is ADR 3 / ADR 9 territory.
@@ -562,13 +562,14 @@ widening requires one.
 | **Automations / runs** | creating user; runs as that user with that user's **current** rights (readiness §3.1.6 S6) | `personal` | `read` / `write` |
 | **Workflows / revisions / bindings / runs / steps / events / execution_profiles** | creating user | `personal` | `read` / `write`; run advance additionally gated by target machine `use` |
 
-### §8 Messaging bus & superagent
+### §8 Messaging bus
+
+Superseded 2026-12-05: feature removed.
 
 | Row | Owner | Visibility class | Grants |
 |---|---|---|---|
 | **Messages** (`messages` substrate) | sender's `on-behalf-of` human | `personal` | visibility to the addressed party follows the addressing rule; per-feature refinement is deferred |
 | **Messaging issue topics** | inherits Issue | `personal` | inherits Issue |
-| **Superagent threads / messages / queued inputs / pending turns** | the superagent's human (readiness §3.1.6 S1/S2) | `personal` | `read` / `write`; not shared by default |
 
 ### §9 Handoff / portable export
 
@@ -740,7 +741,6 @@ row here.
 | `machines` carries no owner and no grants | same file L147 — `(id, name, hostname, token_hash, created_at, last_seen_at, inventory_json)` |
 | `repos` is a per-machine fact keyed `(machine_id, path)` | same file L157–166 (`repos_pk`) |
 | The all-in-one host is a fleet member named `local` | `packages/runtime/src/local-machine.ts` L13 — `export const LOCAL_MACHINE_ID = 'local'` |
-| Superagent tables exist and carry no owner | `apps/server/src/migrations/schema.ts` — `superagent_messages` L119, `superagent_threads` L130, `superagent_queued_inputs` L446, `superagent_pending_turns` L456 |
 | First attacher takes control; `controllerId` is a connection id | `apps/server/src/modules/sessions/session.ts` L344 — `if (this.controllerId === null) this.controllerId = client.id` |
 | Control transfers via `requestControl(clientId)` | same file L553; dispatched at `apps/server/src/modules/sessions/service.ts` L2569–2570 |
 | `controllerId` is nullable and broadcast on the wire | `packages/protocol/src/messages/runtime-state.ts` L88; `packages/protocol/src/messages/terminal.ts` L193 (`requestControl`), L241/L260 (`attached` / `controllerChanged`) |
@@ -756,7 +756,6 @@ row here.
 | Human decision: C's mechanism with B's default; private by default; per-feature policy deferred | `docs/multi-user-readiness.md` header block, §3.1 |
 | Machines are owned compute with `see`/`use`/`manage`; earlier tenant-visible draft explicitly corrected | `docs/multi-user-readiness.md` §3.1.1 correction note, §3.1.4 M1–M6 |
 | Agent output is owned by the delegating human; attribution is a pair | `docs/multi-user-readiness.md` §3.1.3 A3, A4 |
-| Superagent is per-user; system automations are not delegated | `docs/multi-user-readiness.md` §3.1.6 S1–S6 |
 | Half the LWW inventory is per-person state; the carve-out shrinks toward empty | `docs/multi-user-readiness.md` §3.3 |
 | D2's "low multi-writer contention (single-operator product)" rationale is void; POD-316 becomes routine | `docs/multi-user-readiness.md` §3.3, final paragraph |
 | The CRDT carve-out, `op-stream`, the ADR 2 D5 compaction constraint and the PTY-is-control note | `docs/multi-user-readiness.md` §4 and its items 1–2 |

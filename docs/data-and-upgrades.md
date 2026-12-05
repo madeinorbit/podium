@@ -499,7 +499,7 @@ and instance overrides. The server binds loopback on an ephemeral port with
 **Loopback and a copied database alone are not isolation.** Copied sessions and issues still
 point at real repositories: the 2026-09-18 rehearsal attempted `git worktree add` in one.
 Rehearsal mode skips session restoration, queued-input wake, issue boot reconciliation,
-janitor/reaper workers, superagent turn adoption/reaping, messaging, source publishing,
+janitor/reaper workers, messaging, source publishing,
 update adoption and Connect publication. Session spawn and daemon startup refuse outright.
 HTTP and WebSocket traffic other than `/health` and `/version` returns 503, preventing an
 external daemon or client from activating copied sessions. Database migrations still run.

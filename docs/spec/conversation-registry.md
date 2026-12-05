@@ -44,8 +44,6 @@ Current state (from the audit):
 | Issue | `iss_<uuid>` | ✅ stable (display `seq` is per-repo-path — cosmetic, acceptable) |
 | Issue comment | `cmt_<uuid>` | ✅ stable |
 | Queued message / mutation | client-generated UUID | ✅ stable |
-| Superagent thread | `'global'` / `btw_<sessionId>` | ⚠️ embeds a session id; tolerable (session ids are stable) |
-| Superagent message | SQLite AUTOINCREMENT | ⚠️ not sync-safe; migrate when superagent joins the oplog (follow-on issue) |
 | Repo / worktree | `(machine_id, path)` / raw path strings | ⚠️ path-as-identity; same bug class as conversations. Follow-on issue: `repo_id` + path-as-attribute |
 | Transcript cursor | `fileId = sha1(absolute path)` | ⚠️ a moved file invalidates cursors; mitigated by segment records (path changes become explicit) — full fix rides P4's lake |
 
@@ -120,7 +118,7 @@ it on the segment (evidence flows toward the registry, never from cwd).
 ### 3.4 Out of scope (filed as issues)
 
 Fingerprint resolver for cold scans; resume-picker/search regrouping by
-`podiumId`; repo/worktree `repo_id`; superagent message ids; cursor
+`podiumId`; repo/worktree `repo_id`; cursor
 `fileId`-by-content; transcript lake (P4).
 
 ## 4. Testing

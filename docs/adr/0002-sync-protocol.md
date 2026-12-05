@@ -621,12 +621,9 @@ All three are Podium-minted, immutable ids, which is the repo's standing identit
 > Native/agent artifacts (session ids, file paths, cwds, repo paths) and human-facing
 > attributes are EVIDENCE or LABELS, never identity.**
 
-The registry's own identity audit already grades "queued message / mutation:
-client-generated UUID — ✅ stable", and flags a counterexample worth remembering:
-superagent messages key off a SQLite `AUTOINCREMENT` and are marked "⚠️ not sync-safe;
-migrate when superagent joins the oplog". An autoincrement is a fine PK and a
-catastrophic identity — two authorities mint the same one. D8's ids are minted, never
-derived.
+Superseded 2026-12-05: feature removed.
+
+D8’s ids are minted, globally unique and immutable.
 
 **Envelope, not entity** — POD-289 states it as "provenance served via envelope,
 entities provenance-free", and this ADR ratifies it. Provenance is a fact about *how

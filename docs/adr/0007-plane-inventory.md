@@ -109,7 +109,7 @@ Both hold the same URL. `resolveSessionRelay()` falls back to `PODIUM_AGENT_RELA
 
 **Rule.** Adding a relay consumer? Ask whether the command is the session describing **itself** (session relay) or claiming **delegate authority** (agent relay). Default to the agent relay; the session relay is the narrow exception, and every addition to it widens what a human's shell can do while still being *right*, not merely convenient.
 
-**In-process `EventBus`** (`apps/server/src/modules/bus.ts`) is **not** a wire plane. External chat adapters (Telegram long-poll/webhook) sit on bus + superagent services — **outside** the three peer planes; not tRPC for the external edge.
+**In-process `EventBus`** (`apps/server/src/modules/bus.ts`) is **not** a wire plane. External chat adapters (Telegram long-poll/webhook) sit on bus + direct-session messaging services — **outside** the three peer planes; not tRPC for the external edge.
 
 ---
 
@@ -292,7 +292,7 @@ Framing + role-specific auth strategy modules are ADR 5 / POD-317.
 
 | Surface | plane·class | Current namespaces / routes (re-derived) |
 |---------|-------------|------------------------------------------|
-| Entity reads / catch-up | C/e or C/c query | `sync.changesSince`, list/get queries across 28 tRPC namespaces: `cloud`, `sessions`, `sync`, `pins`, `snoozes`, `superagent`, `conversations`, `search`, `settings`, `features`, `telemetry`, `accounts`, `tabs`, `repos`, `usage`, `quota`, `models`, `hosts`, `discovery`, `machines`, `setup`, `auth`, `messages`, `files`, `workflows`, `automations`, `approvals`, `specs` (+ modular `issues` / `lock` registries) |
+| Entity reads / catch-up | C/e or C/c query | `sync.changesSince`, list/get queries across the tRPC namespaces: `cloud`, `sessions`, `sync`, `pins`, `snoozes`, `conversations`, `search`, `settings`, `features`, `telemetry`, `accounts`, `tabs`, `repos`, `usage`, `quota`, `models`, `hosts`, `discovery`, `machines`, `setup`, `auth`, `messages`, `files`, `workflows`, `automations`, `approvals`, `specs` (+ modular `issues` / `lock` registries) |
 | Mutations | C/c | Same namespaces’ mutations; offline-class per ADR 3 |
 | Bulk over HTTP | B | `sessions.transcriptRead`, large `files.read`, `GET /files/asset`, `GET /files/artifact/...` |
 | Auth / ops | C/h or ops | `/auth/*`, `/setup/*`, `/health`, `/version` |

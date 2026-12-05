@@ -422,13 +422,14 @@ same class — treat as `preference` / non-secret unless product policy tightens
 | **Automations / runs** | server | server id | operator; system fires | server→clients | exp-rev on defs | disable/delete cmd | defs offline-eligible; **fire needs server clock** | public |
 | **Workflows / revisions / bindings / runs / steps / events / execution_profiles** | server | `wf_` / `wfr_` / `wrun_`-style server prefixes (see workflows service) | operator, coordinator sessions | server→clients | exp-rev on defs; **cmd** on run machine | archive / supersede | defs offline-eligible; run advance often live-path | public |
 
-### 8. Messaging bus & superagent
+### 8. Messaging bus
+
+Superseded 2026-12-05: feature removed.
 
 | Aggregate / field group | Home | ID minting | Writers | Replication | Conflict | Tombstone | Offline | Secret |
 |---|---|---|---|---|---|---|---|---|
 | **Messages** (`messages` substrate) | server | server id | principals per kind | server→clients | append + lifecycle **cmd** | retain / expire per fields | per offline class ADR 3 | public; redaction ADR 3 |
 | **Messaging issue topics** | server | composite keys | system / bridge | server→clients as needed | exp-rev / cmd | delete mapping | online-preferred | public |
-| **Superagent threads / pending / queued inputs** | server | server id | operator, system | server→clients (thread list) | exp-rev / cmd | archive thread | titles offline-eligible; turns often live | public |
 
 ### 9. Handoff / portable export (POD-643)
 

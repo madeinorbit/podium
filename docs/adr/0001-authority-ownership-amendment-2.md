@@ -91,7 +91,7 @@ Two things, and both change the *shape* of the answers rather than their directi
    declared `MachineId`, `SessionId`, `IssueId`, `RepoId`, `ConversationId`, `MutationId`,
    `ThreadId` and no user. POD-1075 lands `UserId` and the `User`/account aggregate in
    Phase 1; ADR 9 D1 carries the principal taxonomy (human / agent-delegated / machine /
-   system, with superagent as a broad-scope delegation rather than a fifth kind); ADR 1
+   system); ADR 1
    Amendment 1 D8 makes owner / visibility class / grants **normative matrix columns**.
    Question 1 therefore has to be answered against a taxonomy with **two identity axes** in
    it — which is exactly the condition under which the two get conflated.

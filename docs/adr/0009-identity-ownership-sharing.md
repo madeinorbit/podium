@@ -19,7 +19,7 @@
   ADR 6 (replica storage), ADR 7 (planes — presence/rooms amendment POD-1074), ADR 8
   (package placement of the identity brands)
 - **Specs:** multi-instance isolation; curated name vs live
-  title (human-set outranks agent-set); messaging-app superagent bridge;
+  title (human-set outranks agent-set); messaging-app session bridge;
   approval broker; strangler rebuild / branded ids
 - **Base tip verified:** `2ddfec21` (issue/279-integration), 2026-07-29
 - **File discipline:** this ADR owns **only** `docs/adr/0009-identity-ownership-sharing.md`.
@@ -143,7 +143,6 @@ payload, and forged payload identity stays inert. There are exactly four princip
 |---|---|---|---|
 | **human** | A person with an account (`UserId`), on a device (a client session) | Per-user credential on the client-session channel; the account's role decides admin-grade actions | Everything their account role and their owner/grant set allow. The **ceiling** for everything delegated from them |
 | **agent-delegated** | A Podium agent session acting for exactly one human: `(agentIdentity, onBehalfOf: UserId, scope)` | Daemon-authenticated relay path; capability minted server-side, bound to the session (today's `Capability.actorSessionId` seam) | Its own scope **intersected with its human's current rights** (D5/A1) |
-| **superagent** | *Not a fifth kind* — an agent delegation whose scope is broad: everything its human can see (D8/S1) | Same as agent-delegated | As its human, within that human's current rights |
 | **machine** | A paired daemon reporting observations and executing on its host | Machine/pairing token per ADR 5's role auth (`machines.token_hash`; `PairingManager`) | Write its own observation stream; carry commands already authorized for a human or agent principal. **Never** a stand-in for a person |
 | **system** | Server-internal jobs: steward, expiry, boot reconcile, derived-field maintenance | In-process; no external channel | Read across owners; write **only as `system`** (D8/S5). Never impersonates a person |
 
@@ -170,8 +169,7 @@ placement* is ADR 8, *matrix rows* are ADR 1's amendment):
 out in "the authenticated human", singular, hard-coded as a constant. Naming four kinds with
 one derivation rule is what lets every later decision be stated once: ceilings (D5), machine
 verbs (D6), cross-boundary writes (D7) and system reach (D8) are all statements about *which
-kind of principal* is acting. Making the superagent a *scope* of the agent kind rather than a
-fifth kind is deliberate — it means the delegation rules in D5 apply to it unchanged.
+kind of principal* is acting.
 
 **Rejected alternatives.**
 
@@ -249,7 +247,7 @@ one would fail **open**.
 
 | Class | Default visibility | Membership (indicative — per-class declaration is deferred) |
 |---|---|---|
-| **personal** | Private to owner; **shareable** by explicit grant | Sessions, issues + comments + tracker mail, drafts, conversations, handoff bundles, artifacts, superagent threads |
+| **personal** | Private to owner; **shareable** by explicit grant | Sessions, issues + comments + tracker mail, drafts, conversations, handoff bundles, artifacts |
 | **per-user state** | **Never shared**; one row per user, keyed `(userId, entityId)` | `readAt`, snooze, pins, tab order, sidebar/tab layout, personal preferences |
 | **owned compute** | Private to owner; **grantable per verb** (D6) | Machines, and everything that is a per-machine fact: repos/prefixes, worktrees, harness + model inventory, host metrics |
 | **deployment substrate** | **Tenant-visible**; `manage` is admin-grade | Advisory locks, instance settings, feature flags, machine **existence** for admins |
@@ -533,25 +531,12 @@ visibility-aware error message would open.
 
 ---
 
-### Decision D8 — Superagent is per-user; system automations are not delegated at all
+### Decision D8 — System and scheduled automations
 
-**Decision** (readiness §3.1.6, S1–S6, adopted normatively).
-
-**S1 — The superagent is a broad-scope delegation.** It is "you, automated": a principal
-delegated from its human, with scope = **everything that human can see**, rather than D5/A2's
-narrow issue-subtree default. **Ceiling and scope coincide.** A2's narrow default is for agents
-spawned *for a task*; the superagent is spawned *for a person*, and the two justifiably differ.
-It is **not** a fifth principal kind (D1).
-
-**S2 — Superagent state joins the `personal` set.** `superagent_threads`,
-`superagent_messages`, `superagent_queued_inputs` and `superagent_pending_turns`
-(`apps/server/src/migrations/schema.ts` L119/L130/L446/L456) carry **no owner today**. Per-user
-means owner + private by default: **my threads never surface in your sidebar** — the same
-property that motivated the private default in the first place.
+Superseded 2026-12-05: feature removed.
 
 **S3 — Attention routing becomes per-user by construction.** Needs-human questions, approvals
-and notifications reach **their** human. This is a *consequence* of S1/S2, not additional
-work — but it is work that would otherwise have had to be built deliberately.
+and notifications reach **their** human. Routing stays per-user by construction.
 
 **S4 — Telegram splits along the line ADR 1 §6 already drew, and gains an authentication
 problem.** `notifications.telegramBotToken` stays `secret-value`, server-only, admin-managed.
@@ -559,8 +544,7 @@ problem.** `notifications.telegramBotToken` stays `secret-value`, server-only, a
 (`packages/runtime/src/settings.ts` L274) — is **routing config**, already classified as
 preference-not-secret, and **moves to per-user**.
 
-The **non-obvious consequence, stated here because it is easy to skip**: per-user superagent
-makes the Telegram edge an **authentication surface**. Today the inbound direction is
+The Telegram edge is an **authentication surface**. Today the inbound direction is
 effectively *"whoever holds the bot is the operator"* — one chat id, one implied identity. With
 several people, an arriving message must resolve to a **user** *before anything acts on it*.
 Under ADR 3 D7 (principal from authenticated transport only) that requires a **real binding
@@ -583,7 +567,7 @@ This is what keeps the "instance-wide agent" worry from reopening: the things th
 need instance-wide reach are **system jobs**, and system jobs do not need — and must not
 have — a human identity.
 
-**S6 — Scheduled automations are delegated like the superagent.** They have a creator, so they
+**S6 — Scheduled automations are delegated.** They have a creator, so they
 run **as that person, with that person's current rights**. They inherit D5/A1's live evaluation
 for free: revoke someone's access and their cron agents stop, with no reaper to write and none
 to forget.
@@ -597,7 +581,6 @@ read-wide and write-narrow and can never impersonate.
 
 | Alternative | Why rejected |
 |---|---|
-| One shared instance superagent | Its thread history is a mixed record of everyone's private work, and its notifications have no correct destination. S3's routing would have to be invented from scratch, badly. |
 | Give system jobs a service *user* account | A service account is a person-shaped principal with no person behind it: it accumulates grants, it can be impersonated, and its writes look like someone's. `system` writes are attributable *as system*, which is what an audit actually needs. |
 | Let system jobs write into any scope they choose | Would let a derived-field job widen visibility as a side effect. Landing in the scope of whatever it acted on keeps visibility monotone under system maintenance. |
 | Keep `telegramChatId` instance-wide and route by content | Content-based routing is payload identity, inert under ADR 3 D7. It would also mean any person's message could act as any other person. |
@@ -645,8 +628,7 @@ grant edge, not a change to any rule here.
   audits — replacing a constant (`OPERATOR`) that answered both questions with "everyone".
 - Private-by-default is a **product** win, not only a permissions concession: the sidebar
   becomes "my tasks", which is what makes Podium usable for organising your own work.
-- Revocation is **transitive and mechanical**: disabling a human stops their agents, their
-  superagent and their scheduled automations, with no reaper, because ADR 3 D8 already
+- Revocation is **transitive and mechanical**: disabling a human stops their agents and their scheduled automations, with no reaper, because ADR 3 D8 already
   re-authorizes at every apply (D5/A1, D8/S6).
 - The compute boundary (D6) holds for unattended processes with **no new mechanism** — agents
   inherit machine grants through the same intersection.
@@ -711,8 +693,7 @@ grant edge, not a change to any rule here.
       like a nonexistent id (D6/M5 + ADR 3 Amendment 1 D18.5).
 - [ ] `mailSend` stays un-scope-gated and is bounded by the human ceiling; invisible and
       nonexistent targets fail identically (D7).
-- [ ] Superagent state carries an owner and is private by default; `telegramChatId` is
-      per-user; inbound Telegram resolves to a user via a binding ceremony and fails closed for
+- [ ] `telegramChatId` is per-user; inbound Telegram resolves to a user via a binding ceremony and fails closed for
       unknown chats (D8/S2, S4).
 - [ ] System jobs write only as `system`, into the scope of what they acted on, and never widen
       visibility (D8/S5); scheduled automations run as their creator (D8/S6).
@@ -749,7 +730,6 @@ Every factual claim in §1 and in the decision bodies, checked against tip `2ddf
 | `LOCAL_MACHINE_ID = 'local'`; `readOrCreateDaemonSecret` | `packages/runtime/src/local-machine.ts` L13, L45 |
 | `PairingManager` is the pairing-ceremony precedent | `apps/server/src/hub/pairing.ts` L15 |
 | `telegramChatId` is a single instance-wide `z.string().default('')` | `packages/runtime/src/settings.ts` L274 |
-| Superagent tables carry no owner | `apps/server/src/migrations/schema.ts` L119 `superagent_messages`, L130 `superagent_threads`, L446 `superagent_queued_inputs`, L456 `superagent_pending_turns` |
 | `nameSource` is a role enum, not a person | `packages/protocol/src/messages/runtime-state.ts` L84 — `z.enum(['user','agent'])` |
 | `humanQuestionAskedBy` is the asking **session** id (actor half only), stamped server-side | `apps/server/src/modules/issues/registry.ts` L1032–1045 (used as the delivery address); `apps/server/src/modules/issues/service/crud.ts` L591 (`meta?.askedBy ?? null`) |
 | No `UserId` brand exists | `packages/protocol/src/ids.ts` — `MachineId`, `SessionId`, `IssueId`, `RepoId`, `ConversationId`, `MutationId`; repo-wide search for `UserId` returns nothing |

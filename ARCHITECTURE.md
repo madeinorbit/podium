@@ -178,7 +178,7 @@ server's own `src/hub/import-boundary.test.ts`, both reading the `src/roles.ts` 
 | Host health, auto-hibernate, memory breakdown | `apps/server` `src/modules/hosts/` |
 | Attention notifications (ntfy/telegram/in-app) | `apps/server` `src/modules/notify/` |
 | Settings, model catalog, telegram setup | `apps/server` `src/modules/settings/` |
-| Headless (PTY-less) harness sessions | `apps/server` `src/modules/superagent/` |
+| Headless (PTY-less) harness sessions | `apps/server` `src/modules/sessions/headless.ts` |
 | Hub-only modules (inbound daemon pairing, join command) + the core/hub/cloud role manifest | `apps/server` `src/hub/`, `src/roles.ts` |
 | Cloud/private extension seam (`PodiumPlugin`: Hono route registration + module/bus access) | `apps/server` `src/plugins.ts` (composed via `startServer({ plugins })`) |
 | Module composition (acyclic, dependency order generated from imports; memory precedes transcript RPC and sessions, with issues and application orchestrators later) + the facade older callers hold | `apps/server` `src/relay.ts` (`SessionRegistry`; router procs use the typed `ctx.modules` seam instead) |
@@ -205,7 +205,7 @@ classes, owner/grant scopes, attribution pairs, machine verbs, default-closed ex
 but the production authentication edge still resolves human tRPC/MCP calls through the
 single shared-password first-admin `OPERATOR`. Mail and workflow composition retain named
 single-user ceiling/machine-access defaults. Share/unshare commands and their rescope
-emitter do not exist yet; superagent and automation persistence is not owner-scoped; and
+emitter do not exist yet; automation persistence is not owner-scoped; and
 system jobs do not yet construct system principals for their writes. Telegram binding is
 the exception: inbound chats resolve through the claim-code binding or are refused, while
 the bot token remains server-only.
