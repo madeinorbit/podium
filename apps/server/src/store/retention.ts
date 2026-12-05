@@ -106,8 +106,7 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
 
   // ---- queues and live sets ----------------------------------------------------
-  
-  
+
   upstream_outbox: bounded(
     'Archived at POD-309: nothing enqueues any more; the parked rows are kept for the operator to read (ADR 5 D8).',
   ),
@@ -216,7 +215,6 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   machine_setting_state: bounded(
     'One row per setting per machine; dropped with the setting when its scope is gone.',
   ),
-  messaging_issue_topics: bounded('One topic per issue bound to a chat.'),
   messaging_session_attachments: bounded(
     'One attachment per session bound to a chat; deleted when unbound.',
   ),
@@ -249,8 +247,7 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   transcript_costs: unbounded(
     'One cost row per transcript segment: the usage history people read back.',
   ),
-  
-  
+
   delivery_receipts: unbounded(
     'One receipt per delivered message, which the delivery ledger reads back; grows with messages.',
   ),

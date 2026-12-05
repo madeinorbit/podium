@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -204,7 +204,6 @@ import {
 } from './modules/updates/target-refresh'
 import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
 import { originRefusalReporter } from './origin-refusal'
-import { asSystemWrite } from './plain-command-scope'
 import type { PodiumPlugin } from './plugins'
 import { privateResourceAccess } from './private-resources'
 import {
@@ -268,7 +267,6 @@ import {
   maybeBoundServedWorkspaceOf,
   routedPath,
   SOCKET_ENTRY_PATHS,
-  selfCallUrl,
 } from './workspace-edge'
 
 export { isLoopbackHost, resolveBindHost, resolveTrustedProxyHops } from './listen-options'
@@ -1285,28 +1283,7 @@ export async function startServer(
       // POD-419: the bot token is server-only material; the chat id stays routing.
     },
     telegramBotToken: async () => await store.secrets.getOrEmpty('notifications.telegramBotToken'),
-    // A chat message carries no client command: the bridge's sends write as the
-    // bridge (`superagent.bridge`, ADR 12 D9, POD-6606).
-    superagent: {
-      sendTurn: async (input) =>
-        await superagent.sendTurn(registry.modules.superagentBridgeWriter, input),
-      interruptTurn: (input) => superagent.interruptTurn(input),
-      restartThread: (input) => superagent.restartThread(input),
-      startBtwTurn: async (input) => await superagent.startBtwTurn(input),
-      ensureConciergeThread: async (input) => await superagent.ensureConciergeThread(input),
-    },
     issues: registry.modules.issues.reports,
-    sessions: registry.modules.sessions,
-    topics: store.messagingTopics,
-    sessionIssueId: async (sessionId) =>
-      await registry.modules.sessions.readSessionIssueId(sessionId),
-    // Issue-topic entry recap: last messages from the bound
-    // superagent (or btw origin) session transcript.
-    topicRecap: {
-      getSuperagentThread: async (threadId) => await store.superagent.getSuperagentThread(threadId),
-      readTranscript: async (input) =>
-        await registry.modules.rpc.readTranscript(input, { kind: 'system', id: 'answer-delivery' }),
-    },
     // The binding table, read live per message: an inbound chat resolves to the
     // user that bound it, or to nobody and is refused (ADR 3 Amendment 1 D22).
     telegramBindings: store.telegramBindings,

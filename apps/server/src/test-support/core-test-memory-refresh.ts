@@ -101,19 +101,7 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
     },
     telegramBotToken: async () => await store.secrets.getOrEmpty('notifications.telegramBotToken'),
     telegramBindings: store.telegramBindings,
-    superagent: {
-      sendTurn: async () => {
-        throw new Error('test bridge received an unexpected turn')
-      },
-      interruptTurn: () => {},
-      restartThread: () => {},
-      startBtwTurn: async () => {
-        throw new Error('unexpected test topic')
-      },
-      ensureConciergeThread: async () => {
-        throw new Error('unexpected test thread')
-      },
-    },
+
     createTelegram: () => ({
       channel: 'telegram',
       start: () => {

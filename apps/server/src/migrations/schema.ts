@@ -1088,10 +1088,6 @@ export const conversations = sqliteTable(
   ],
 )
 
-
-
-
-
 export const machines = sqliteTable(
   'machines',
   {
@@ -3175,10 +3171,6 @@ export const lockWaiters = sqliteTable(
   ],
 )
 
-
-
-
-
 export const messages = sqliteTable(
   'messages',
   {
@@ -3322,7 +3314,7 @@ export const messages = sqliteTable(
       .on(table.workspaceId, table.inReplyTo, table.kind)
       .where(sql`${table.inReplyTo} IS NOT NULL`),
     index('idx_messages_thread').on(table.workspaceId, table.threadId),
-    check('messages_check_5', sql`from_kind IN ('operator','superagent','agent','system')`),
+    check('messages_check_5', sql`from_kind IN ('operator','agent','system')`),
     check('messages_check_6', sql`to_kind IN ('issue','session','operator')`),
     check('messages_check_7', sql`kind IN ('message','ack','notification','question')`),
     check('messages_check_8', sql`urgency IN ('fyi','next-turn','interrupt')`),
@@ -3615,25 +3607,6 @@ export const telegramReplies = sqliteTable(
     index('idx_telegram_replies_sent')
       .on(table.workspaceId, table.dispatchedAt, table.botId, table.updateId, table.ordinal)
       .where(sql`${table.state} = 'sent' AND ${table.dispatchedAt} IS NOT NULL`),
-  ],
-)
-
-export const messagingIssueTopics = sqliteTable(
-  'messaging_issue_topics',
-  {
-    issueId: text('issue_id').$type<IssueId>().notNull(),
-    chatId: text('chat_id').notNull(),
-    threadRef: text('thread_ref').notNull(),
-    superagentThreadId: text('superagent_thread_id').$type<ThreadId>().notNull(),
-    updatedAt: text('updated_at').notNull(),
-    ...workspaceColumn(),
-  },
-  (table) => [
-    primaryKey({
-      columns: [table.workspaceId, table.issueId, table.chatId],
-      name: 'messaging_issue_topics_pk',
-    }),
-    index('idx_messaging_issue_topics_ref').on(table.workspaceId, table.chatId, table.threadRef),
   ],
 )
 

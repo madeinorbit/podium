@@ -1,37 +1,31 @@
 export {
-  buildIssuesMessage,
-  HELP_TEXT,
   formatIssues,
-  issueCallbackData,
-  parseIssueCallbackData,
+  HELP_TEXT,
   parseSessionCallbackData,
-  sessionCallbackData,
   parseSlashCommand,
-  pickIssueSession,
   registerTelegramCommands,
+  sessionCallbackData,
   TELEGRAM_COMMANDS,
 } from './commands'
 export { directSessionPort } from './direct-session-port'
+export type { MessagingDeps } from './service'
 export { MessagingService } from './service'
 export {
-  latestReply,
-  SessionAttachments,
-  sessionStateWords,
   type AttachableSession,
   type DirectSessionPort,
+  latestReply,
   type SessionAttachmentStore,
+  SessionAttachments,
+  sessionStateWords,
 } from './session-attachment'
-export type { MessagingDeps, SuperagentTurnPort, TopicRecapPort } from './service'
+export { chunkTelegramText, parseTelegramUpdates, TelegramChannel } from './telegram'
 export {
   formatTopicRecap,
   pickRecapMessages,
-  TOPIC_INACTIVITY_MS,
   TOPIC_RECAP_MAX_CHARS,
   TOPIC_RECAP_MESSAGE_COUNT,
-  transcriptSessionIdForThread,
   truncatePhoneText,
 } from './topic-recap'
-export { TelegramChannel, chunkTelegramText, parseTelegramUpdates } from './telegram'
 export type {
   ChannelAdapter,
   ConversationRef,

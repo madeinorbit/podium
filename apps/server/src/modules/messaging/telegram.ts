@@ -188,12 +188,6 @@ export async function callTelegram(
   throw err
 }
 
-/**
- * Telegram outbound transport. Inbound authorization belongs to MessagingService.
- * Outbound replies convert superagent markdown
- * to MarkdownV2 (Hermes pattern: try MDV2, strip+resend plain on parse error),
- * chunked to the platform cap, with one inline retry on flood control.
- */
 export class TelegramChannel implements ChannelAdapter {
   readonly channel = 'telegram'
   constructor(private readonly config: TelegramConfig) {}

@@ -2142,7 +2142,7 @@ export const messages = pgTable(
     index('idx_messages_recipient_no_id')
       .using('btree', table.workspaceId, table.toKind, table.createdAt, table.id)
       .where(sql`"to_id" IS NULL`),
-    check('messages_check_5', sql`from_kind IN ('operator','superagent','agent','system')`),
+    check('messages_check_5', sql`from_kind IN ('operator','agent','system')`),
     check('messages_check_6', sql`to_kind IN ('issue','session','operator')`),
     check('messages_check_7', sql`kind IN ('message','ack','notification','question')`),
     check('messages_check_8', sql`urgency IN ('fyi','next-turn','interrupt')`),
@@ -2152,33 +2152,6 @@ export const messages = pgTable(
       sql`delivery_status IN ('stored','dispatched','reached-machine','typing','typed','accepted','confirmed','cancelled','failed','expired','unknown')`,
     ),
     check('messages_delivery_held', sql`delivery_held IN ('memory','durable')`),
-  ],
-)
-
-export const messagingIssueTopics = pgTable(
-  'messaging_issue_topics',
-  {
-    issueId: textC('issue_id').notNull().$type<SqliteRow<'messagingIssueTopics'>['issueId']>(),
-    chatId: textC('chat_id').notNull().$type<SqliteRow<'messagingIssueTopics'>['chatId']>(),
-    threadRef: textC('thread_ref')
-      .notNull()
-      .$type<SqliteRow<'messagingIssueTopics'>['threadRef']>(),
-    superagentThreadId: textC('superagent_thread_id')
-      .notNull()
-      .$type<SqliteRow<'messagingIssueTopics'>['superagentThreadId']>(),
-    updatedAt: isoTimestamp('updated_at')
-      .notNull()
-      .$type<SqliteRow<'messagingIssueTopics'>['updatedAt']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'messagingIssueTopics'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'messaging_issue_topics_pk',
-      columns: [table.workspaceId, table.issueId, table.chatId],
-    }),
-    index('idx_messaging_issue_topics_ref').on(table.workspaceId, table.chatId, table.threadRef),
   ],
 )
 
@@ -4071,172 +4044,6 @@ export const subscriptions = pgTable(
       table.sourceRef,
     ),
     index('idx_subscriptions_created').on(table.workspaceId, table.createdAt, table.id),
-  ],
-)
-
-export const superagentMessages = pgTable(
-  'superagent_messages',
-  {
-    id: int8('id')
-      .primaryKey()
-      .generatedByDefaultAsIdentity()
-      .$type<SqliteRow<'superagentMessages'>['id']>(),
-    ownerUserId: textC('owner_user_id')
-      .notNull()
-      .$type<SqliteRow<'superagentMessages'>['ownerUserId']>(),
-    role: textC('role').notNull().$type<SqliteRow<'superagentMessages'>['role']>(),
-    content: textC('content').notNull().$type<SqliteRow<'superagentMessages'>['content']>(),
-    toolCalls: jsonText('tool_calls').$type<SqliteRow<'superagentMessages'>['toolCalls']>(),
-    toolCallId: textC('tool_call_id').$type<SqliteRow<'superagentMessages'>['toolCallId']>(),
-    toolName: textC('tool_name').$type<SqliteRow<'superagentMessages'>['toolName']>(),
-    createdAt: isoTimestamp('created_at')
-      .notNull()
-      .$type<SqliteRow<'superagentMessages'>['createdAt']>(),
-    threadId: textC('thread_id')
-      .notNull()
-      .default(sql`'global'`)
-      .$type<SqliteRow<'superagentMessages'>['threadId']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'superagentMessages'>['workspaceId']>(),
-  },
-  (table) => [
-    unique('superagent_messages_workspace_id_id_unique').on(table.workspaceId, table.id),
-    index('idx_superagent_messages_thread').on(table.workspaceId, table.threadId, table.id),
-  ],
-)
-
-export const superagentPendingTurns = pgTable(
-  'superagent_pending_turns',
-  {
-    ownerUserId: textC('owner_user_id')
-      .notNull()
-      .$type<SqliteRow<'superagentPendingTurns'>['ownerUserId']>(),
-    turnId: textC('turn_id').notNull().$type<SqliteRow<'superagentPendingTurns'>['turnId']>(),
-    threadId: textC('thread_id').notNull().$type<SqliteRow<'superagentPendingTurns'>['threadId']>(),
-    podiumSessionId: textC('podium_session_id')
-      .notNull()
-      .$type<SqliteRow<'superagentPendingTurns'>['podiumSessionId']>(),
-    payloadJson: jsonText('payload_json')
-      .notNull()
-      .$type<SqliteRow<'superagentPendingTurns'>['payloadJson']>(),
-    firstTurn: boolean('first_turn')
-      .notNull()
-      .default(false)
-      .$type<SqliteRow<'superagentPendingTurns'>['firstTurn']>(),
-    createdAt: isoTimestamp('created_at')
-      .notNull()
-      .$type<SqliteRow<'superagentPendingTurns'>['createdAt']>(),
-    actor: textC('actor').$type<SqliteRow<'superagentPendingTurns'>['actor']>(),
-    onBehalfOf: textC('on_behalf_of').$type<SqliteRow<'superagentPendingTurns'>['onBehalfOf']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'superagentPendingTurns'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'superagent_pending_turns_pk', columns: [table.workspaceId, table.turnId] }),
-    unique('superagent_pending_turns_thread_id_unique').on(table.workspaceId, table.threadId),
-  ],
-)
-
-export const superagentQueuedInputs = pgTable(
-  'superagent_queued_inputs',
-  {
-    ownerUserId: textC('owner_user_id')
-      .notNull()
-      .$type<SqliteRow<'superagentQueuedInputs'>['ownerUserId']>(),
-    inputId: textC('input_id').notNull().$type<SqliteRow<'superagentQueuedInputs'>['inputId']>(),
-    threadId: textC('thread_id').notNull().$type<SqliteRow<'superagentQueuedInputs'>['threadId']>(),
-    text: textC('text').notNull().$type<SqliteRow<'superagentQueuedInputs'>['text']>(),
-    focusJson: jsonText('focus_json').$type<SqliteRow<'superagentQueuedInputs'>['focusJson']>(),
-    agentKind: textC('agent_kind').$type<SqliteRow<'superagentQueuedInputs'>['agentKind']>(),
-    attachSessionId:
-      textC('attach_session_id').$type<SqliteRow<'superagentQueuedInputs'>['attachSessionId']>(),
-    model: textC('model').$type<SqliteRow<'superagentQueuedInputs'>['model']>(),
-    effort: textC('effort').$type<SqliteRow<'superagentQueuedInputs'>['effort']>(),
-    createdAt: isoTimestamp('created_at')
-      .notNull()
-      .$type<SqliteRow<'superagentQueuedInputs'>['createdAt']>(),
-    actor: textC('actor').$type<SqliteRow<'superagentQueuedInputs'>['actor']>(),
-    onBehalfOf: textC('on_behalf_of').$type<SqliteRow<'superagentQueuedInputs'>['onBehalfOf']>(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'superagentQueuedInputs'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({
-      name: 'superagent_queued_inputs_pk',
-      columns: [table.workspaceId, table.inputId],
-    }),
-    index('idx_superagent_queued_thread_order').on(
-      table.workspaceId,
-      table.threadId,
-      table.createdAt,
-    ),
-  ],
-)
-
-export const superagentThreads = pgTable(
-  'superagent_threads',
-  {
-    id: textC('id').notNull().$type<SqliteRow<'superagentThreads'>['id']>(),
-    ownerUserId: textC('owner_user_id')
-      .notNull()
-      .$type<SqliteRow<'superagentThreads'>['ownerUserId']>(),
-    kind: textC('kind').notNull().$type<SqliteRow<'superagentThreads'>['kind']>(),
-    originSessionId:
-      textC('origin_session_id').$type<SqliteRow<'superagentThreads'>['originSessionId']>(),
-    title: textC('title').$type<SqliteRow<'superagentThreads'>['title']>(),
-    watermarkItemId:
-      textC('watermark_item_id').$type<SqliteRow<'superagentThreads'>['watermarkItemId']>(),
-    watermarkTs: textC('watermark_ts').$type<SqliteRow<'superagentThreads'>['watermarkTs']>(),
-    createdAt: isoTimestamp('created_at')
-      .notNull()
-      .$type<SqliteRow<'superagentThreads'>['createdAt']>(),
-    updatedAt: isoTimestamp('updated_at')
-      .notNull()
-      .$type<SqliteRow<'superagentThreads'>['updatedAt']>(),
-    archived: boolean('archived')
-      .notNull()
-      .default(false)
-      .$type<SqliteRow<'superagentThreads'>['archived']>(),
-    repoPath: textC('repo_path').$type<SqliteRow<'superagentThreads'>['repoPath']>(),
-    agentKind: textC('agent_kind').$type<SqliteRow<'superagentThreads'>['agentKind']>(),
-    podiumSessionId:
-      textC('podium_session_id').$type<SqliteRow<'superagentThreads'>['podiumSessionId']>(),
-    harnessSessionId:
-      textC('harness_session_id').$type<SqliteRow<'superagentThreads'>['harnessSessionId']>(),
-    terminalSessionId:
-      textC('terminal_session_id').$type<SqliteRow<'superagentThreads'>['terminalSessionId']>(),
-    model: textC('model').$type<SqliteRow<'superagentThreads'>['model']>(),
-    effort: textC('effort').$type<SqliteRow<'superagentThreads'>['effort']>(),
-    turnRunning: boolean('turn_running')
-      .notNull()
-      .default(false)
-      .$type<SqliteRow<'superagentThreads'>['turnRunning']>(),
-    lastTurnFailureAt:
-      isoTimestamp('last_turn_failure_at').$type<
-        SqliteRow<'superagentThreads'>['lastTurnFailureAt']
-      >(),
-    lastTurnFailureMessage: textC('last_turn_failure_message').$type<
-      SqliteRow<'superagentThreads'>['lastTurnFailureMessage']
-    >(),
-    lastTurnFailureUserText: textC('last_turn_failure_user_text').$type<
-      SqliteRow<'superagentThreads'>['lastTurnFailureUserText']
-    >(),
-    workspaceId: textC('workspace_id')
-      .notNull()
-      .$type<SqliteRow<'superagentThreads'>['workspaceId']>(),
-  },
-  (table) => [
-    primaryKey({ name: 'superagent_threads_pk', columns: [table.workspaceId, table.id] }),
-    index('idx_superagent_threads_owner').on(
-      table.workspaceId,
-      table.ownerUserId,
-      table.archived,
-      table.updatedAt,
-    ),
-    index('idx_superagent_threads_running').on(table.workspaceId, table.turnRunning),
   ],
 )
 

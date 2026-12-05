@@ -21,6 +21,7 @@
 
 import type { TransportTag } from '@podium/commands'
 import { asSessionId } from '@podium/model'
+import { interactionsForWire } from '@podium/protocol'
 import { z } from 'zod'
 import type { InteractionService } from './service'
 
@@ -52,13 +53,15 @@ export const INTERACTION_QUERIES = {
   /** Every OPEN ask, optionally narrowed to one session — the enumeration §4
    *  promises, and the backing read for `podium interactions list`. */
   list: query(listInput, async (service, input) =>
-    await service.listOpen(input?.sessionId ? asSessionId(input.sessionId) : undefined),
+    interactionsForWire(
+      await service.listOpen(input?.sessionId ? asSessionId(input.sessionId) : undefined),
+    ),
   ),
   /** One session's asks including resolved ones — the audit read. This is where
    *  "who answered, with what, and how it was delivered" lives; the feed
    *  deliberately carries only the open set. */
   forSession: query(forSessionInput, async (service, input) =>
-    await service.listForSession(asSessionId(input.sessionId), input.limit),
+    interactionsForWire(await service.listForSession(asSessionId(input.sessionId), input.limit)),
   ),
 } as const
 

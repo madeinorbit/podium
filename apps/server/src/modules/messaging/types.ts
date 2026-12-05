@@ -40,7 +40,7 @@ export interface InboundChatMessage {
   source: ConversationRef
   text: string
   senderLabel?: string
-  /** Inline-keyboard press — handled locally, not dispatched as a superagent turn. */
+
   callback?: { id: string; data: string }
 }
 

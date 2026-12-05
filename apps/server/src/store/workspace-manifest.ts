@@ -251,7 +251,6 @@ export const TABLE_MANIFEST = {
   message_wake_cooldowns: workspace('natural', 'wake cooldowns of workspace sessions'),
   message_spawn_budgets: workspace('natural', 'spawn budgets of workspace issues, per day'),
   messages: workspace('random', 'workspace mail'),
-  messaging_issue_topics: workspace('natural', 'chat topics bound to workspace issues'),
   messaging_session_attachments: workspace('natural', 'chat threads bound to workspace sessions'),
   notices: workspace(
     'random',
@@ -347,10 +346,7 @@ export const TABLE_MANIFEST = {
     'deliveries of workspace events; event_id is an integer surrogate',
   ),
   subscriptions: workspace('random', 'event subscriptions of workspace subscribers'),
-  
-  
-  
-  
+
   tab_order: workspace('natural', "a member's tab order"),
   telegram_chat_bindings: workspace(
     'natural',

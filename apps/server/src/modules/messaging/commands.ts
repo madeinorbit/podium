@@ -1,13 +1,11 @@
-import type { IssueId, IssueReport, SessionId, SessionMeta } from '@podium/model'
+import type { IssueReport, SessionId } from '@podium/model'
 import { issueDisplayRef } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
-import type { InlineButton } from './types'
 
 const KNOWN_COMMANDS = new Set([
   'help',
   'issues',
   'stop',
-  'new',
   'sessions',
   'attach',
   'detach',
@@ -110,18 +108,9 @@ export function formatIssues(issues: IssueReport[], mode: string | undefined): s
   }
 }
 
-const LIVE_STATUSES = new Set(['live', 'starting'])
-
 /** Telegram `callback_data` for an issue open button (≤64 bytes). */
-export function issueCallbackData(issueId: IssueId): string {
-  return `i:${issueId}`
-}
 
 /** Parse `issueCallbackData` — returns the issue id or undefined. */
-export function parseIssueCallbackData(data: string): string | undefined {
-  const m = /^i:(iss_[a-zA-Z0-9_-]+)$/.exec(data)
-  return m?.[1]
-}
 
 /** Telegram `callback_data` for a session attach button (≤64 bytes: a uuid fits). */
 export function sessionCallbackData(sessionId: SessionId): string {
@@ -134,97 +123,19 @@ export function parseSessionCallbackData(data: string): string | undefined {
   return m?.[1]
 }
 
-function listedIssues(issues: IssueReport[], mode: string | undefined): IssueReport[] {
-  switch (mode) {
-    case 'recent':
-      return issues
-        .filter(boardVisible)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, ISSUES_LIST_CAP)
-    case 'ready':
-      return issues
-        .filter((i) => boardVisible(i) && isOpen(i) && i.ready)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-        .slice(0, ISSUES_LIST_CAP)
-    case 'active':
-    case undefined: {
-      const open = issues.filter((i) => boardVisible(i) && isOpen(i))
-      const stageRank: Record<string, number> = {
-        in_progress: 0,
-        review: 1,
-        planning: 2,
-        backlog: 3,
-        proposed: 4, // unapproved proposals sort below real work
-        done: 5,
-      }
-      open.sort((a, b) => {
-        const sa = stageRank[a.stage] ?? 9
-        const sb = stageRank[b.stage] ?? 9
-        if (sa !== sb) return sa - sb
-        return b.updatedAt.localeCompare(a.updatedAt)
-      })
-      return open.slice(0, ISSUES_LIST_CAP)
-    }
-    default:
-      return []
-  }
-}
-
-function issueButtonLabel(issue: IssueReport): string {
-  const ref = issueDisplayRef(issue)
-  const title = issue.title.length > 24 ? `${issue.title.slice(0, 23)}…` : issue.title
-  return `${ref} ${title}`
-}
-
 /** Active/recent/ready issue list with one inline open button per row. */
-export function buildIssuesMessage(
-  issues: IssueReport[],
-  mode: string | undefined,
-): { text: string; buttons: InlineButton[][] } | { text: string; buttons?: undefined } {
-  if (mode && mode !== 'active' && mode !== 'recent' && mode !== 'ready') {
-    return { text: 'Usage: /issues [active|recent|ready]' }
-  }
-  const rows = listedIssues(issues, mode)
-  const text = formatIssues(issues, mode)
-  if (rows.length === 0) return { text }
-  const buttons = rows.map((issue) => [
-    { label: issueButtonLabel(issue), data: issueCallbackData(issue.id) },
-  ])
-  return { text, buttons }
-}
 
 /** Pick the agent session whose btw thread should back an issue topic. */
-export function pickIssueSession<
-  T extends {
-    sessionId: SessionId
-    issueId?: IssueId | undefined
-    archived?: boolean | undefined
-    headless?: boolean | undefined
-    status: SessionMeta['status']
-    lastActiveAt: string
-    name?: string | undefined
-    title: string
-  },
->(issue: Pick<IssueReport, 'id'>, heldSessions: readonly T[]): T | undefined {
-  const sessions = heldSessions.filter(
-    (session) => session.issueId === issue.id && !session.archived && !session.headless,
-  )
-  if (sessions.length === 0) return undefined
-  const live = sessions.filter((s) => LIVE_STATUSES.has(s.status))
-  const pool = live.length > 0 ? live : sessions
-  return [...pool].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))[0]
-}
 
 export const TELEGRAM_COMMANDS = [
   { command: 'help', description: 'List available commands' },
   { command: 'issues', description: 'Active or recent issues' },
   { command: 'sessions', description: 'Your running sessions, to attach this chat' },
   { command: 'attach', description: 'Attach this chat to one of your sessions' },
-  { command: 'detach', description: 'Return this chat to its default agent' },
+  { command: 'detach', description: 'Disconnect this chat from its session' },
   { command: 'status', description: 'Where messages in this chat go' },
   { command: 'wake', description: 'Resume the attached session when parked' },
   { command: 'stop', description: 'Interrupt the running turn' },
-  { command: 'new', description: 'Restart the superagent thread' },
 ] as const
 
 /** Register the bot command menu via Telegram setMyCommands. */
@@ -243,17 +154,13 @@ export async function registerTelegramCommands(botToken: string): Promise<void> 
 
 export const HELP_TEXT = `Podium Telegram commands:
 /help — this message
-/issues [active|recent|ready] — issue list with open buttons (default: active)
+/issues [active|recent|ready] — issue list (default: active)
 /sessions — your running sessions, with buttons to attach this chat
 /attach <session> — attach this chat to one of your sessions (id, short id or ref like POD-12-A)
-/detach — return this chat to its default agent
+/detach — disconnect this chat from its session
 /status — where messages in this chat go
 /wake — resume the attached session when it is parked
-/stop — interrupt the running turn (the attached session's, else the superagent's)
-/new — restart the superagent harness (fresh session on next message)
+/stop — interrupt the attached session's running turn
 
-Tap an issue button to open it in a forum topic wired to that issue's agent
-(btw thread when a session is live, else the repo concierge).
-Anything else is sent to the attached session when there is one, else to the
-superagent (main chat → global; topic → bound thread). Each chat and each topic
-has its own attachment.`
+Messages go to the attached session. Use /attach or /sessions to choose one.
+Each chat and each forum topic has its own attachment.`

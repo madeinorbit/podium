@@ -1,11 +1,9 @@
-import { asThreadId, asSessionId } from '@podium/model'
-import { describe, expect, it } from 'vitest'
 import type { TranscriptItem } from '@podium/model'
+import { describe, expect, it } from 'vitest'
 import {
   formatTopicRecap,
   pickRecapMessages,
   TOPIC_RECAP_MAX_CHARS,
-  transcriptSessionIdForThread,
   truncatePhoneText,
 } from './topic-recap'
 
@@ -14,30 +12,6 @@ function item(
 ): TranscriptItem {
   return partial
 }
-
-describe('transcriptSessionIdForThread', () => {
-  it('prefers the superagent podium session', () => {
-    expect(
-      transcriptSessionIdForThread(
-        { podiumSessionId: asSessionId('pod'), originSessionId: asSessionId('origin') },
-        asThreadId('btw_origin'),
-      ),
-    ).toBe('pod')
-  })
-
-  it('falls back to origin for btw threads without a podium session yet', () => {
-    expect(
-      transcriptSessionIdForThread(
-        { originSessionId: asSessionId('sess_1') },
-        asThreadId('btw_sess_1'),
-      ),
-    ).toBe('sess_1')
-  })
-
-  it('parses btw_ thread ids when the thread row is missing', () => {
-    expect(transcriptSessionIdForThread(undefined, asThreadId('btw_sess_x'))).toBe('sess_x')
-  })
-})
 
 describe('pickRecapMessages / formatTopicRecap', () => {
   const items: TranscriptItem[] = [

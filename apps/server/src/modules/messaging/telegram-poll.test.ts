@@ -271,13 +271,7 @@ describe('Telegram durable polling', () => {
       routing: { chatIdForUser: async () => '42' },
       telegramBotToken: async () => TOKEN,
       telegramBindings: store.telegramBindings,
-      superagent: {
-        sendTurn: vi.fn() as never,
-        interruptTurn: () => {},
-        restartThread: () => {},
-        startBtwTurn: vi.fn() as never,
-        ensureConciergeThread: vi.fn() as never,
-      },
+
       registerTelegramCommands: async () => {},
     })
     await messaging.configure()

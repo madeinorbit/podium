@@ -160,7 +160,6 @@ import { MaintenanceRepository } from './store/maintenance'
 import { MemberWindowPresenceRepository } from './store/member-window-presence'
 import { MessagesRepository, messageExpiryDeadline } from './store/messages'
 import { MessagingSessionAttachmentsRepository } from './store/messaging-session-attachments'
-import { MessagingTopicsRepository } from './store/messaging-topics'
 import { NativeLoginsRepository } from './store/native-logins'
 import { NoticesRepository } from './store/notices'
 import { NotificationFactsRepository } from './store/notification-facts'
@@ -1418,7 +1417,6 @@ export class SessionStore {
   readonly updateRecovery: UpdateRecoveryStore
   readonly operations: OperationStore
   /** Telegram forum-topic ↔ issue thread bindings. */
-  readonly messagingTopics: MessagingTopicsRepository
   /** Telegram conversation ↔ directly attached session (POD-6212). */
   readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
 
@@ -1623,7 +1621,6 @@ export class SessionStore {
     this.shipping = new ShippingRepository(this.queries)
     this.updateRecovery = new UpdateRecoveryStore(this.queries, this.grants.machineRecordWrites)
     this.operations = new OperationStore(this.queries)
-    this.messagingTopics = new MessagingTopicsRepository(this.queries)
     this.messagingSessionAttachments = new MessagingSessionAttachmentsRepository(this.queries)
   }
 
@@ -1753,8 +1750,7 @@ export class SessionStore {
    * are repaired once by sync-without-boot-reconcile, which also invalidates
    * their synced records with generation changes.
    */
-  async seed(): Promise<void> {
-  }
+  async seed(): Promise<void> {}
 
   /** Run-once historical migration; no receipt until the host is enrolled. */
   // LEGACY(remove-after: 2027-05): Pin v0.1.0 worktrees to an enrolled host; removing this drops that boot repair.

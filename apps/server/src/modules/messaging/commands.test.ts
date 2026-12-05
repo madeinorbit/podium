@@ -1,16 +1,11 @@
-import type { SessionMeta } from '@podium/model'
-import { asIssueId, asSessionId, type IssueReport, type UnbrandIds } from '@podium/model'
+import { asIssueId, type IssueReport, type UnbrandIds } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
-  buildIssuesMessage,
   formatActiveIssues,
   formatIssues,
   formatReadyIssues,
   formatRecentIssues,
-  issueCallbackData,
-  parseIssueCallbackData,
   parseSlashCommand,
-  pickIssueSession,
 } from './commands'
 
 function issue(
@@ -139,55 +134,5 @@ describe('issue formatters', () => {
     expect(formatIssues(issues, 'active')).toContain('Active issues')
     expect(formatIssues(issues, 'recent')).toContain('Recent issues')
     expect(formatIssues(issues, 'bogus')).toContain('Usage:')
-  })
-
-  it('builds one inline button per listed issue', () => {
-    const built = buildIssuesMessage(issues, 'active')
-    expect(built.text).toContain('POD-2')
-    expect(built.buttons).toEqual([
-      [{ label: 'POD-2 In flight', data: issueCallbackData(asIssueId('b')) }],
-      [{ label: 'POD-4 Ready task', data: issueCallbackData(asIssueId('d')) }],
-    ])
-  })
-
-  it('round-trips issue callback data', () => {
-    expect(parseIssueCallbackData(issueCallbackData(asIssueId('iss_abc')))).toBe('iss_abc')
-    expect(parseIssueCallbackData('nope')).toBeUndefined()
-  })
-
-  it('picks the live session for btw wiring', () => {
-    // `sessions` left `IssueReport` with the POD-797 embed removal, and
-    // `pickIssueSession` already takes the HELD list as its own argument — so the
-    // fixture states the two separately instead of nesting one inside the other.
-    const withSessions = issue({ id: asIssueId('e'), seq: 5, title: 'Epic' })
-    const held = [
-      {
-        sessionId: asSessionId('old'),
-        issueId: asIssueId('e'),
-        agentKind: 'grok',
-        title: 'old',
-        cwd: '/p',
-        status: 'exited',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        lastActiveAt: '2026-07-10T00:00:00.000Z',
-        origin: { kind: 'spawn' },
-        archived: false,
-      },
-      {
-        sessionId: asSessionId('live'),
-        issueId: asIssueId('e'),
-        agentKind: 'grok',
-        title: 'live',
-        cwd: '/p',
-        status: 'live',
-        createdAt: '2026-01-01T00:00:00.000Z',
-        lastActiveAt: '2026-07-16T00:00:00.000Z',
-        origin: { kind: 'spawn' },
-        archived: false,
-      },
-    ] as SessionMeta[]
-    // The held-session list is now a SEPARATE argument: membership moved off the
-    // embedded array, so the caller supplies the sessions it holds.
-    expect(pickIssueSession(withSessions, held)?.sessionId).toBe('live')
   })
 })

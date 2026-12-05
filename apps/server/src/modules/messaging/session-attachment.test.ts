@@ -8,9 +8,7 @@
 
 import {
   type AgentRuntimeState,
-  asIssueId,
   asSessionId,
-  asThreadId,
   asUserId,
   firstAdminMemberId,
   type SessionId,
@@ -21,7 +19,7 @@ import {
 import { describe, expect, it, vi } from 'vitest'
 import type { MessagingSessionAttachmentRow } from '../../store/messaging-session-attachments'
 import { EventBus } from '../bus'
-import { MessagingService, type MessagingDeps } from './service'
+import { MessagingService } from './service'
 import type {
   AttachableSession,
   DirectSessionPort,
@@ -35,7 +33,7 @@ const WORKER = asSessionId('aaaaaaaa-1111-4111-8111-111111111111')
 const PARKED = asSessionId('bbbbbbbb-2222-4222-8222-222222222222')
 const ENDED = asSessionId('cccccccc-3333-4333-8333-333333333333')
 const FOREIGN = asSessionId('dddddddd-4444-4444-8444-444444444444')
-const SUPER = asSessionId('eeeeeeee-5555-4555-8555-555555555555')
+const INTERNAL = asSessionId('eeeeeeee-5555-4555-8555-555555555555')
 
 const binding = (chatId: string, userId: UserId = USER): TelegramChatBinding => ({
   userId,
@@ -44,7 +42,9 @@ const binding = (chatId: string, userId: UserId = USER): TelegramChatBinding => 
   boundBy: { actor: { kind: 'user', id: userId }, onBehalfOf: userId },
 })
 
-const session = (over: Partial<AttachableSession> & Pick<AttachableSession, 'sessionId'>): AttachableSession => ({
+const session = (
+  over: Partial<AttachableSession> & Pick<AttachableSession, 'sessionId'>,
+): AttachableSession => ({
   ownerUserId: USER,
   label: 'worker',
   status: 'live',
@@ -64,13 +64,16 @@ const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
   nativeSubagentCount: 0,
 })
 
-function memoryStore(): SessionAttachmentStore & { rows: Map<string, MessagingSessionAttachmentRow> } {
+function memoryStore(): SessionAttachmentStore & {
+  rows: Map<string, MessagingSessionAttachmentRow>
+} {
   const rows = new Map<string, MessagingSessionAttachmentRow>()
   const key = (chatId: string, threadRef: string) => `${chatId}\0${threadRef}`
   return {
     rows,
     get: async (chatId, threadRef) => rows.get(key(chatId, threadRef)),
-    listForSession: async (sessionId) => [...rows.values()].filter((r) => r.sessionId === sessionId),
+    listForSession: async (sessionId) =>
+      [...rows.values()].filter((r) => r.sessionId === sessionId),
     upsert: async (row) => {
       rows.set(key(row.chatId, row.threadRef), { ...row })
     },
@@ -91,9 +94,6 @@ interface Harness {
   transcripts: Map<SessionId, TranscriptItem[]>
   port: { [K in keyof DirectSessionPort]: ReturnType<typeof vi.fn> }
   sent: Array<{ chatId: string; text: string; threadRef?: string; buttons?: unknown }>
-  sendTurn: ReturnType<typeof vi.fn>
-  interruptTurn: ReturnType<typeof vi.fn>
-  restartThread: ReturnType<typeof vi.fn>
   answerCallback: ReturnType<typeof vi.fn>
   inbound(text: string, opts?: { threadRef?: string; callback?: string }): Promise<void>
   restart(): Promise<Harness>
@@ -109,7 +109,6 @@ async function makeHarness(
     store?: ReturnType<typeof memoryStore>
     sessions?: Map<SessionId, AttachableSession>
     transcripts?: Map<SessionId, TranscriptItem[]>
-    topics?: MessagingDeps['topics']
     sendOutcome?: { ok: boolean; queued?: boolean; position?: number; reason?: string }
   } = {},
 ): Promise<Harness> {
@@ -120,9 +119,15 @@ async function makeHarness(
     new Map<SessionId, AttachableSession>([
       [WORKER, session({ sessionId: WORKER, ref: 'POD-12-A', label: 'Fix the lease' })],
       [PARKED, session({ sessionId: PARKED, label: 'parked one', status: 'hibernated' })],
-      [ENDED, session({ sessionId: ENDED, label: 'ended one', status: 'exited', resumable: false })],
+      [
+        ENDED,
+        session({ sessionId: ENDED, label: 'ended one', status: 'exited', resumable: false }),
+      ],
       [FOREIGN, session({ sessionId: FOREIGN, ownerUserId: OTHER, label: 'not yours' })],
-      [SUPER, session({ sessionId: SUPER, headless: true, label: 'superagent' })],
+      [
+        INTERNAL,
+        session({ sessionId: INTERNAL, headless: true, label: 'internal background session' }),
+      ],
     ])
   const transcripts = opts.transcripts ?? new Map<SessionId, TranscriptItem[]>()
   const sent: Harness['sent'] = []
@@ -148,7 +153,8 @@ async function makeHarness(
   const port = {
     resolve: vi.fn(async (_userId: UserId, identifier: string) => {
       const found = [...sessions.values()].find(
-        (s) => s.sessionId === identifier || s.sessionId.startsWith(identifier) || s.ref === identifier,
+        (s) =>
+          s.sessionId === identifier || s.sessionId.startsWith(identifier) || s.ref === identifier,
       )
       return found ? { kind: 'session' as const, session: found } : { kind: 'absent' as const }
     }),
@@ -159,24 +165,15 @@ async function makeHarness(
     send: vi.fn(async () => opts.sendOutcome ?? { ok: true }),
     interrupt: vi.fn(async () => ({ ok: true })),
     wake: vi.fn(async () => ({ ok: true })),
-    readTail: vi.fn(async (_userId: UserId, sessionId: SessionId) => transcripts.get(sessionId) ?? []),
+    readTail: vi.fn(
+      async (_userId: UserId, sessionId: SessionId) => transcripts.get(sessionId) ?? [],
+    ),
   }
-  const sendTurn = vi.fn(async () => ({ threadId: asThreadId('global'), podiumSessionId: asSessionId('ps1') }))
-  const interruptTurn = vi.fn()
-  const restartThread = vi.fn()
   const service = new MessagingService({
     localRefresh: { on: () => () => {} },
     bus,
     routing: { chatIdForUser: async () => '42' },
     telegramBotToken: async () => 'tok',
-    superagent: {
-      sendTurn: sendTurn as never,
-      interruptTurn: interruptTurn as never,
-      restartThread: restartThread as never,
-      startBtwTurn: vi.fn() as never,
-      ensureConciergeThread: vi.fn() as never,
-    },
-    ...(opts.topics ? { topics: opts.topics } : {}),
     telegramBindings: { list: async () => opts.bindings ?? [binding('42')] },
     createTelegram: () => adapter,
     registerTelegramCommands: async () => {},
@@ -192,9 +189,6 @@ async function makeHarness(
     transcripts,
     port,
     sent,
-    sendTurn,
-    interruptTurn,
-    restartThread,
     answerCallback,
     inbound: async (text, inboundOpts) => {
       onMessage?.({
@@ -224,7 +218,7 @@ describe('Telegram direct session attachment', () => {
     const [list] = h.sent
     expect(list?.text).toContain('POD-12-A Fix the lease (idle)')
     expect(list?.text).not.toContain('not yours')
-    expect(list?.text).not.toContain('superagent')
+    expect(list?.text).not.toContain('internal background session')
     expect(list?.text).not.toContain('parked one')
     expect(list?.buttons).toEqual([[{ label: 'POD-12-A Fix the lease', data: `s:${WORKER}` }]])
   })
@@ -236,7 +230,7 @@ describe('Telegram direct session attachment', () => {
     expect(texts(h)[0]).toMatch(/^Your running sessions:/)
   })
 
-  it('attaches the main chat by ref and sends plain messages to that session, not the superagent', async () => {
+  it('attaches the main chat by ref and sends plain messages to that session, only the attached session', async () => {
     const h = await makeHarness()
     await h.inbound('/attach POD-12-A')
     expect(h.port.resolve).toHaveBeenCalledWith(USER, 'POD-12-A')
@@ -244,11 +238,10 @@ describe('Telegram direct session attachment', () => {
       expect.objectContaining({ chatId: '42', threadRef: '', userId: USER, sessionId: WORKER }),
     ])
     expect(texts(h)[0]).toContain('Attached to POD-12-A Fix the lease (idle)')
-    expect(texts(h)[0]).toContain('/detach returns this chat to the superagent')
+    expect(texts(h)[0]).toContain('/detach disconnects this chat from the session.')
 
     await h.inbound('run the tests')
     expect(h.port.send).toHaveBeenCalledWith(USER, WORKER, 'run the tests')
-    expect(h.sendTurn).not.toHaveBeenCalled()
   })
 
   it('says a busy session queued the message', async () => {
@@ -269,8 +262,6 @@ describe('Telegram direct session attachment', () => {
 
     expect(h.port.send).toHaveBeenCalledTimes(1)
     expect(h.port.send).toHaveBeenCalledWith(USER, WORKER, 'to the topic')
-    expect(h.sendTurn).toHaveBeenCalledTimes(1)
-    expect(h.sendTurn.mock.calls[0]![0]).toMatchObject({ threadId: 'global' })
   })
 
   it('attaches from an /sessions button in the conversation the button was pressed in', async () => {
@@ -292,12 +283,12 @@ describe('Telegram direct session attachment', () => {
     ])
   })
 
-  it('refuses the superagent’s own session and an ended one', async () => {
+  it('refuses internal headless sessions and ended sessions', async () => {
     const h = await makeHarness()
-    await h.inbound(`/attach ${SUPER}`)
+    await h.inbound(`/attach ${INTERNAL}`)
     await h.inbound(`/attach ${ENDED}`)
     expect(h.store.rows.size).toBe(0)
-    expect(texts(h)[0]).toMatch(/superagent’s own session/)
+    expect(texts(h)[0]).toMatch(/Internal headless sessions cannot be attached/)
     expect(texts(h)[1]).toMatch(/has ended and cannot be resumed/)
   })
 
@@ -310,7 +301,6 @@ describe('Telegram direct session attachment', () => {
     await h.inbound('are you there?')
     expect(h.port.send).not.toHaveBeenCalled()
     expect(h.port.wake).not.toHaveBeenCalled()
-    expect(h.sendTurn).not.toHaveBeenCalled()
     expect(texts(h)).toEqual([
       '⏸ parked one is parked, so this was not sent. /wake resumes it; then send again.',
     ])
@@ -327,9 +317,8 @@ describe('Telegram direct session attachment', () => {
 
     await h.inbound('hello?')
     expect(h.port.send).not.toHaveBeenCalled()
-    expect(h.sendTurn).not.toHaveBeenCalled()
     expect(texts(h)).toEqual([
-      '⚠️ The attached session is no longer available, so this was not sent. /detach returns this chat to the superagent.',
+      '⚠️ The attached session is no longer available, so this was not sent. /detach disconnects this chat from the session.',
     ])
   })
 
@@ -341,42 +330,17 @@ describe('Telegram direct session attachment', () => {
     expect(h.port.send).not.toHaveBeenCalled()
   })
 
-  it('/detach returns the main chat to the global superagent', async () => {
+  it('/detach leaves the main chat unattached', async () => {
     const h = await makeHarness()
     await h.inbound('/attach POD-12-A')
     await h.inbound('/detach')
     expect(h.store.rows.size).toBe(0)
-    expect(texts(h).at(-1)).toBe('Detached from POD-12-A Fix the lease. This chat talks to the superagent again.')
+    expect(texts(h).at(-1)).toBe(
+      'Detached from POD-12-A Fix the lease. Use /attach <session> or /sessions to choose a session.',
+    )
 
     await h.inbound('back to you')
     expect(h.port.send).not.toHaveBeenCalled()
-    expect(h.sendTurn).toHaveBeenCalledTimes(1)
-    expect(h.sendTurn.mock.calls[0]![0]).toMatchObject({ threadId: 'global' })
-  })
-
-  it('a detached issue topic goes back to its issue agent', async () => {
-    const topics: NonNullable<MessagingDeps['topics']> = {
-      listForChat: async () => [],
-      getByIssue: async () => undefined,
-      getByThreadRef: async (_chatId, threadRef) =>
-        threadRef === '77'
-          ? {
-              issueId: asIssueId('iss_i1'),
-              chatId: '42',
-              threadRef: '77',
-              superagentThreadId: asThreadId('btw_issue'),
-              updatedAt: '2026-10-17T00:00:00.000Z',
-            }
-          : undefined,
-      upsert: async () => {},
-    }
-    const h = await makeHarness({ topics })
-    await h.inbound('/attach POD-12-A', { threadRef: '77' })
-    await h.inbound('/detach', { threadRef: '77' })
-    expect(texts(h).at(-1)).toContain('talks to this topic’s issue agent again')
-
-    await h.inbound('issue question', { threadRef: '77' })
-    expect(h.sendTurn.mock.calls[0]![0]).toMatchObject({ threadId: 'btw_issue' })
   })
 
   it('/status names the attached session, and the default route otherwise', async () => {
@@ -384,21 +348,19 @@ describe('Telegram direct session attachment', () => {
     await h.inbound('/status')
     await h.inbound('/attach POD-12-A')
     await h.inbound('/status')
-    expect(texts(h)[0]).toBe('This chat talks to the superagent. /sessions to attach one of your sessions.')
+    expect(texts(h)[0]).toBe(
+      'This chat is not attached to a session. Use /attach <session> or /sessions.',
+    )
     expect(texts(h).at(-1)).toBe(
-      'This chat is attached to POD-12-A Fix the lease (idle). /detach returns it to the superagent.',
+      'This chat is attached to POD-12-A Fix the lease (idle). /detach disconnects this chat from the session.',
     )
   })
 
-  it('/stop interrupts the attached session; /new does not restart the superagent', async () => {
+  it('/stop interrupts the attached session', async () => {
     const h = await makeHarness()
     await h.inbound('/attach POD-12-A')
     await h.inbound('/stop')
-    await h.inbound('/new')
     expect(h.port.interrupt).toHaveBeenCalledWith(USER, WORKER)
-    expect(h.interruptTurn).not.toHaveBeenCalled()
-    expect(h.restartThread).not.toHaveBeenCalled()
-    expect(texts(h).at(-1)).toMatch(/\/detach first/)
   })
 
   it('relays the reply a turn ends with, once, and never an older one', async () => {
@@ -412,7 +374,11 @@ describe('Telegram direct session attachment', () => {
     h.sent.length = 0
 
     // A turn that produced nothing new relays nothing.
-    h.bus.emit('session.stateChanged', { sessionId: WORKER, prev: state('working'), next: state('idle') })
+    h.bus.emit('session.stateChanged', {
+      sessionId: WORKER,
+      prev: state('working'),
+      next: state('idle'),
+    })
     await flush()
     expect(h.sent).toEqual([])
 
@@ -423,9 +389,17 @@ describe('Telegram direct session attachment', () => {
       { id: 'call', role: 'assistant', text: '', toolName: 'Bash' },
       { id: 'final', role: 'assistant', text: 'All 12 tests pass.' },
     ])
-    h.bus.emit('session.stateChanged', { sessionId: WORKER, prev: state('working'), next: state('idle') })
+    h.bus.emit('session.stateChanged', {
+      sessionId: WORKER,
+      prev: state('working'),
+      next: state('idle'),
+    })
     await flush()
-    h.bus.emit('session.stateChanged', { sessionId: WORKER, prev: state('working'), next: state('idle') })
+    h.bus.emit('session.stateChanged', {
+      sessionId: WORKER,
+      prev: state('working'),
+      next: state('idle'),
+    })
     await flush()
     expect(h.sent).toEqual([{ chatId: '42', text: 'All 12 tests pass.' }])
     expect((await h.store.get('42', ''))?.relayedItemId).toBe('final')
@@ -438,7 +412,11 @@ describe('Telegram direct session attachment', () => {
     h.sent.length = 0
     h.port.readTail.mockImplementationOnce(async () => [])
     transcripts.set(WORKER, [{ id: 'late', role: 'assistant', text: 'Done.' }])
-    h.bus.emit('session.stateChanged', { sessionId: WORKER, prev: state('working'), next: state('idle') })
+    h.bus.emit('session.stateChanged', {
+      sessionId: WORKER,
+      prev: state('working'),
+      next: state('idle'),
+    })
     await flush()
     expect(texts(h)).toEqual(['Done.'])
   })
@@ -450,12 +428,20 @@ describe('Telegram direct session attachment', () => {
     await h.inbound('/attach POD-12-A', { threadRef: '77' })
     h.sent.length = 0
     transcripts.set(WORKER, [{ id: 'r1', role: 'assistant', text: 'Reply.' }])
-    h.bus.emit('session.stateChanged', { sessionId: WORKER, prev: state('working'), next: state('needs_user') })
+    h.bus.emit('session.stateChanged', {
+      sessionId: WORKER,
+      prev: state('working'),
+      next: state('needs_user'),
+    })
     await flush()
     expect(h.sent).toEqual(
       expect.arrayContaining([
         { chatId: '42', text: expect.stringMatching(/^Reply\.\n\n⏸ It is waiting/) },
-        { chatId: '42', threadRef: '77', text: expect.stringMatching(/^Reply\.\n\n⏸ It is waiting/) },
+        {
+          chatId: '42',
+          threadRef: '77',
+          text: expect.stringMatching(/^Reply\.\n\n⏸ It is waiting/),
+        },
       ]),
     )
     expect(h.sent).toHaveLength(2)
@@ -468,7 +454,7 @@ describe('Telegram direct session attachment', () => {
     h.bus.emit('session.exited', { sessionId: WORKER, code: 0 })
     await flush()
     expect(texts(h)).toEqual([
-      '⏹ The attached session stopped running. Messages here will not reach it until /wake; /detach returns this chat to the superagent.',
+      '⏹ The attached session stopped running. Messages here will not reach it until /wake; /detach disconnects this chat from the session.',
     ])
   })
 
@@ -478,7 +464,6 @@ describe('Telegram direct session attachment', () => {
     const after = await h.restart()
     await after.inbound('still there?')
     expect(after.port.send).toHaveBeenCalledWith(USER, WORKER, 'still there?')
-    expect(after.sendTurn).not.toHaveBeenCalled()
   })
 
   it('an attachment made by an account the chat is no longer bound to speaks for nobody', async () => {
@@ -488,6 +473,5 @@ describe('Telegram direct session attachment', () => {
     await rebound.inbound('who am I talking to?')
     expect(rebound.port.send).not.toHaveBeenCalled()
     expect(rebound.store.rows.size).toBe(0)
-    expect(rebound.sendTurn).toHaveBeenCalledTimes(1)
   })
 })

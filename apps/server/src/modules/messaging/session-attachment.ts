@@ -34,7 +34,7 @@ export interface AttachableSession {
    *  (`isSessionReconnecting`, ADR 12 D1). */
   reconnecting: boolean
   archived: boolean
-  /** The superagent's own sessions — never attachable. */
+
   headless: boolean
   agentKind: AgentKind
   /** A parked/exited session that can be resumed. */
@@ -105,8 +105,6 @@ export interface SessionAttachmentDeps {
     acquire(owner: string, source: ConversationRef): void
     release(owner: string, source: ConversationRef): void
   }
-  /** What a conversation talks to when nothing is attached ("the superagent", …). */
-  defaultRoute(source: ConversationRef): Promise<string>
   now?: () => number
   /** Delay before re-reading a transcript that had no new reply yet at turn end. */
   relayRetryMs?: number
@@ -174,22 +172,6 @@ export function latestReply(items: readonly TranscriptItem[]): TranscriptItem | 
   return undefined
 }
 
-/**
- * DIRECT SESSION ATTACHMENT (POD-6212). A bound Telegram conversation — the
- * main chat or one forum topic, each on its own — can be attached to one of the
- * bound user's own sessions. While attached, its plain messages are sent to
- * that session through the session command plane as the user, and each turn the
- * session finishes is relayed back as its reply.
- *
- * The attachment is a row, not memory: it survives restarts, and it is read on
- * every message, so a detach in one topic never moves another.
- *
- * NOTHING HERE CHOOSES A SESSION FOR THE USER. A session that is parked, has
- * exited, was archived or is no longer the user's is reported as exactly that
- * and the message is not sent anywhere — it is never woken implicitly and never
- * handed to the superagent or to another session instead. `/wake` is the one
- * explicit way to start it again.
- */
 export class SessionAttachments {
   /** One relay at a time per session: two quick turn ends must not both send
    *  the same reply. Live runtime state, gone when the relay settles. */
@@ -254,15 +236,6 @@ export class SessionAttachments {
         )
         return true
       }
-      case 'new': {
-        const row = await this.attachmentFor(source, userId)
-        if (!row) return false
-        await this.deps.reply(
-          source,
-          '/new restarts the superagent, but this chat is attached to a session. /detach first.',
-        )
-        return true
-      }
       default:
         return false
     }
@@ -324,12 +297,12 @@ export class SessionAttachments {
     source: ConversationRef,
   ): Promise<string | undefined> {
     if (!session || session.ownerUserId !== userId || session.archived) {
-      return `${NOT_AVAILABLE} /detach returns this chat to ${await this.deps.defaultRoute(source)}.`
+      return `${NOT_AVAILABLE} /detach disconnects this chat from the session.`
     }
     if (parked(session)) {
       return session.resumable
         ? `⏸ ${nameOf(session)} is parked, so this was not sent. /wake resumes it; then send again.`
-        : `⚠️ ${nameOf(session)} has ended and cannot be resumed, so this was not sent. /detach returns this chat to ${await this.deps.defaultRoute(source)}.`
+        : `⚠️ ${nameOf(session)} has ended and cannot be resumed, so this was not sent. /detach disconnects this chat from the session.`
     }
     return undefined
   }
@@ -371,7 +344,7 @@ export class SessionAttachments {
     const lines = [
       `🔗 Attached to ${nameOf(session)} (${sessionStateWords(session)}).`,
       'Messages here now go to this session, and its replies come back here.',
-      `/detach returns this chat to ${await this.deps.defaultRoute(source)}.`,
+      `/detach disconnects this chat from the session.`,
     ]
     if (parked(session)) lines.push('⏸ It is parked: messages will not wake it. /wake resumes it.')
     await this.deps.reply(source, lines.join('\n'))
@@ -384,25 +357,29 @@ export class SessionAttachments {
 
   private async detach(userId: UserId, source: ConversationRef): Promise<void> {
     const row = await this.attachmentFor(source, userId)
-    const route = await this.deps.defaultRoute(source)
     if (!row) {
-      await this.deps.reply(source, `This chat is not attached to a session. It talks to ${route}.`)
+      await this.deps.reply(
+        source,
+        `This chat is not attached to a session. Use /attach <session> or /sessions.`,
+      )
       return
     }
     await this.deps.store.remove(source.chatId, threadRefOf(source))
     this.deps.typing.release(typingOwner(row.sessionId), source)
     const session = await this.deps.sessions.describe(userId, row.sessionId)
     const name = session ? nameOf(session) : 'the session'
-    await this.deps.reply(source, `Detached from ${name}. This chat talks to ${route} again.`)
+    await this.deps.reply(
+      source,
+      `Detached from ${name}. Use /attach <session> or /sessions to choose a session.`,
+    )
   }
 
   private async status(userId: UserId, source: ConversationRef): Promise<void> {
     const row = await this.attachmentFor(source, userId)
-    const route = await this.deps.defaultRoute(source)
     if (!row) {
       await this.deps.reply(
         source,
-        `This chat talks to ${route}. /sessions to attach one of your sessions.`,
+        `This chat is not attached to a session. Use /attach <session> or /sessions.`,
       )
       return
     }
@@ -410,13 +387,13 @@ export class SessionAttachments {
     if (!session || session.ownerUserId !== userId) {
       await this.deps.reply(
         source,
-        `This chat is attached to a session that is no longer available. /detach returns it to ${route}.`,
+        `This chat is attached to a session that is no longer available. /detach disconnects this chat from the session.`,
       )
       return
     }
     await this.deps.reply(
       source,
-      `This chat is attached to ${nameOf(session)} (${sessionStateWords(session)}). /detach returns it to ${route}.`,
+      `This chat is attached to ${nameOf(session)} (${sessionStateWords(session)}). /detach disconnects this chat from the session.`,
     )
   }
 
@@ -521,7 +498,7 @@ export class SessionAttachments {
       this.deps.typing.release(typingOwner(sessionId), source)
       await this.deps.reply(
         source,
-        `⏹ The attached session stopped running. Messages here will not reach it until /wake; /detach returns this chat to ${await this.deps.defaultRoute(source)}.`,
+        `⏹ The attached session stopped running. Messages here will not reach it until /wake; /detach disconnects this chat from the session.`,
       )
     }
   }
@@ -578,7 +555,7 @@ export class SessionAttachments {
 
 /** Why a session cannot be attached at all, or undefined when it can. */
 function attachRefusal(session: AttachableSession): string | undefined {
-  if (session.headless) return 'That is the superagent’s own session; talk to it in the main chat.'
+  if (session.headless) return 'Internal headless sessions cannot be attached.'
   if (session.agentKind === 'shell') return 'That is a plain terminal, not an agent session.'
   if (session.archived) return `${nameOf(session)} is archived.`
   if (parked(session) && !session.resumable)

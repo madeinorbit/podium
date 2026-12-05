@@ -2,6 +2,7 @@ import { setImmediate as yieldLoop } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
 import {
   CLIENT_WIRE_VERSION,
+  interactionWireReplacer,
   SYNC_BATCH_MAX_ROWS,
   SYNC_BATCH_TARGET_BYTES,
   SYNC_LINE_MAX_BYTES,
@@ -94,14 +95,17 @@ function outputLines(output: FetchOutput, range: AnswerRange): string[] {
     bytes = 0
   }
   for (const record of output.records) {
-    const change = JSON.stringify({
-      seq: range.seq,
-      entity: record.entity,
-      entityId: record.entityId,
-      op: 'upsert',
-      ...(stub ? { part: 'stub' } : {}),
-      value: record.value,
-    })
+    const change = JSON.stringify(
+      {
+        seq: range.seq,
+        entity: record.entity,
+        entityId: record.entityId,
+        op: 'upsert',
+        ...(stub ? { part: 'stub' } : {}),
+        value: record.value,
+      },
+      interactionWireReplacer,
+    )
     const size = Buffer.byteLength(change, 'utf8')
     if (
       batch.length > 0 &&
@@ -162,7 +166,9 @@ async function* produceRecords(
   /** One wire line: a record to serialize, or a line's JSON text already serialized. */
   const line = (record: unknown) => {
     const t = performance.now()
-    const bytes = utf8.encode(`${typeof record === 'string' ? record : JSON.stringify(record)}\n`)
+    const bytes = utf8.encode(
+      `${typeof record === 'string' ? record : JSON.stringify(record, interactionWireReplacer)}\n`,
+    )
     phase('encode', t, bytes.byteLength)
     if (bytes.byteLength - 1 > SYNC_LINE_MAX_BYTES) throw new SyncWorkerError('row-too-large')
     bytesBefore += bytes.byteLength

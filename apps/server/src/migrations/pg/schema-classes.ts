@@ -307,10 +307,6 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'observed_at',
     text: 'machine_id scope scope_id key outcome reason workspace_id',
   },
-  messaging_issue_topics: {
-    timestamp: 'updated_at',
-    text: 'issue_id chat_id thread_ref superagent_thread_id workspace_id',
-  },
   messaging_session_attachments: {
     timestamp: 'attached_at',
     text: 'chat_id thread_ref user_id session_id relayed_item_id workspace_id',
@@ -503,10 +499,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp: 'created_at',
     text: 'id subscriber_kind subscriber_id event source_kind source_ref origin workspace_id',
   },
-  
-  
-  
-  
+
   tab_order: {
     timestamp: 'updated_at',
     json: 'ids',
