@@ -1,40 +1,4 @@
-/**
- * EVENTS, EFFECTS, WORKFLOWS, AUTOMATIONS AND LOCKS ARE A WORKSPACE'S (POD-6959 design 2.4,
- * 2.5; task POD-7020).
- *
- * Two workspaces over one database (`openEventStoreSlices`, on the test run's engine: SQLite on
- * the store shard, Postgres on the `server-store-pg` lane), each seeded through its own
- * repositories: the event log and its runtime checkpoints, projection cursors, steward state,
- * subscriptions and deliveries; effects; workflows with revisions, bindings, runs, steps and
- * events; automations and their runs; pending interactions; superagent threads, messages, queued
- * inputs and pending turns; observation leases, rebind receipts and terminal candidates;
- * transcript costs; the maintenance ledger; locks and their waiters.
- * Both workspaces hold the SAME ids and natural keys (POD-7025): the same sessions, issues,
- * member, effects, workflow, revision, run, automations, interactions, fingerprints, thread,
- * queued inputs, turns, subscriptions, steward and projector keys, transcript ids, ledger run
- * keys, repository and lock. Every key leads with workspace_id (POD-7024), so the same id is
- * two rows, told apart only by the workspace. The content differs (names, prompts, payloads,
- * cursors, provider ids, labels, owners, effect and event kinds), so a read that crossed over
- * would answer the other workspace's content. Event ids and lock waiter ids are the tables'
- * own numbers, so they differ by construction. Where a case needs an id the other workspace
- * does not hold, it plants one only the other holds (`only-<tag>…`).
- *
- * For every repository method of the group:
- *   - a read answers only its own workspace's rows, including the reads no id narrows (the feed
- *     window, the boot reconcile walks, every list);
- *   - an update, delete or upsert in one workspace leaves the other's rows unchanged, both for the
- *     ids the two share and for ids only the other holds (which must find nothing to change),
- *     and the sweeps (the
- *     event prune, the maintenance ledger prune, the effect expiry and purge, the interaction
- *     prune, the superagent turn sync);
- *   - joins and subqueries hold the other table to the same workspace: a row in A that names an
- *     id only B holds finds nothing through it.
- *
- * The maintenance LEASE is the installation's (an install table): both workspaces read the one
- * lease, which is the design (2.1), and the test says so.
- */
-
-import { asIssueId, asSessionId, asUserId } from '@podium/model'
+import { asIssueId, asSessionId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openEventStoreSlices, type WorkspaceEventSlice } from '../test-support/event-store-slice'
@@ -48,7 +12,6 @@ import {
   EARLIER,
   eff,
   insertIssue,
-  insertMember,
   iss,
   ixn,
   LATER,
@@ -75,7 +38,6 @@ import {
   sub,
   TABLES,
   type Tag,
-  THREAD,
   WF,
   WS,
 } from '../test-support/workspace-seeds/events'
@@ -582,87 +544,6 @@ describe('the interactions repository reads and writes only its own workspace', 
       // shared ids' and its own plant's.
       expect(await ix.pruneResolvedBefore(LATER)).toBe(4)
       expect(await rowsOf(store, other)).toEqual(before)
-    }
-  })
-})
-
-describe('the superagent repository reads and writes only its own workspace', () => {
-  it('answers every read with its own rows', async () => {
-    const { stores } = await twoSeeded()
-    for (const [store, tag] of both(stores)) {
-      const sa = store.superagent
-      const threads = await sa.allThreadsForBootReconcile()
-      expect(threads.map((t) => t.id)).toContain(THREAD)
-      onlyOwn(threads, tag)
-      expect((await sa.loadSuperagentMessages(THREAD)).map((m) => m.content)).toEqual([
-        `${tag} hello`,
-      ])
-      const listed = await sa.listSuperagentThreads(ALICE)
-      expect(listed.map((t) => t.id)).toContain(THREAD)
-      onlyOwn(listed, tag)
-      expect(ids(await sa.superagentThreadsByIds([THREAD]), tag)).toEqual([THREAD])
-      expect((await sa.getSuperagentThread(THREAD))?.title).toBe(tag)
-      expect((await sa.getSuperagentThread(THREAD, ALICE))?.title).toBe(tag)
-      const queued = await sa.listQueuedInputs()
-      expect(queued.map((q) => q.inputId).sort()).toEqual(['input-1', 'input-2'])
-      onlyOwn(queued, tag)
-      expect((await sa.listQueuedInputs(THREAD)).length).toBe(2)
-      const turns = await sa.listPendingTurns()
-      expect(turns.map((p) => p.turnId)).toEqual(['turn-1'])
-      onlyOwn(turns, tag)
-    }
-  })
-
-  it('seeds a member thread only for a member of its own workspace', async () => {
-    const { stores } = await twoSeeded()
-    const [a, b] = stores
-    // A member only B holds is nobody in A: the users read is held to this workspace.
-    const ONLY_B = asUserId('user:only-b')
-    await insertMember(b, 'b', ONLY_B)
-    const before = await rowsOf(a, 'b')
-    await a.superagent.seedMemberGlobalThread(ONLY_B)
-    expect(await rowsOf(a, 'b')).toEqual(before)
-    expect(await a.superagent.getSuperagentThread(`global:${ONLY_B}`)).toBeUndefined()
-    // The member both hold: A's thread, and none in B until B seeds its own.
-    await a.superagent.seedMemberGlobalThread(ALICE)
-    expect((await a.superagent.getSuperagentThread(`global:${ALICE}`))?.ownerUserId).toBe(ALICE)
-    expect(await b.superagent.getSuperagentThread(`global:${ALICE}`)).toBeUndefined()
-    expect(await rowsOf(a, 'b')).toEqual(before)
-  })
-
-  it('leaves the other workspace unchanged by writes of the ids both hold and by the turn sync', async () => {
-    const { stores } = await twoSeeded()
-    for (const [store, tag] of both(stores)) {
-      const sa = store.superagent
-      const other = otherOf(tag)
-      const before = await rowsOf(store, other)
-      const otherThread = await stores[tag === 'a' ? 1 : 0].superagent.getSuperagentThread(THREAD)
-      await sa.setTurnFailure(THREAD, null)
-      await sa.setThreadWatermark(THREAD, 'item', AT)
-      await sa.updateSuperagentThreadBinding(THREAD, { agentKind: 'changed' })
-      await sa.deleteQueuedInput('input-1')
-      // The sync clears a running flag that has no pending turn HERE, and the other
-      // workspace's running thread of the same id (which has one) is not this workspace's to
-      // clear.
-      await sa.deletePendingTurn('turn-1')
-      await sa.syncTurnRunningWithPendingTurns()
-      expect((await sa.getSuperagentThread(THREAD))?.turnRunning).toBe(false)
-      expect(await rowsOf(store, other)).toEqual(before)
-      await sa.promoteQueuedInput('input-2', {
-        turnId: 'turn-2',
-        ownerUserId: ALICE,
-        threadId: THREAD,
-        podiumSessionId: sid(1),
-        payload: { agent: 'codex', cwd: '/repo', prompt: tag },
-        firstTurn: false,
-      })
-      await sa.clearSuperagentMessages(THREAD)
-      await sa.setTurnRunning(THREAD, false)
-      await sa.archiveSuperagentThread(THREAD)
-      expect(await rowsOf(store, other)).toEqual(before)
-      expect(await stores[tag === 'a' ? 1 : 0].superagent.getSuperagentThread(THREAD)).toEqual(
-        otherThread,
-      )
     }
   })
 })

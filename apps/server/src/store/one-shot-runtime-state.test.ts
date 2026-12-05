@@ -59,7 +59,7 @@ async function fixture() {
     clients.push(frame)
   })
   const { sessionId } = await registry.modules.sessions.headless.createHeadlessSession(
-    registry.modules.superagentTurnsWriter,
+    registry.modules.sessions.serverWriter,
     {
       agentKind: 'claude-code',
       cwd: '/fixture',

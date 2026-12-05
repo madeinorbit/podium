@@ -39,9 +39,6 @@ export interface LegacyTurnTerms {
   structuredPermissions?: true
 }
 
-/** Who is writing. Chat, mail, steward, superagent and auto-continue all become
- *  callers of one verb with different origins — this replaces `typeText` /
- *  `queueText` / `sendTextWhenReady` / `interruptText`. */
 export type InputOrigin = ObservationInputOrigin
 
 export interface TurnInput {
@@ -69,23 +66,7 @@ export interface TurnInput {
   held?: 'durable'
   /** Creation prompts retain at-most-once submission across ambiguous receipts. */
   initialPrompt?: boolean
-  /**
-   * HEADLESS PER-TURN POLICY (POD-4386).
-   *
-   * The legacy headless port carried these per turn (HeadlessTurnRequestMessage:
-   * toolPolicy, mcpConfig, resumeValue, sessionUuid, accountId,
-   * requestDigest; and the launch terms, now {@link TurnInput.posture}). The contract carried none of them,
-   * so superagent/shipwright could not migrate. They are OPTIONAL and
-   * ABSENT-MEANS-ABSENT: a driver that does not implement a field refuses
-   * `unsupported` rather than silently dropping it, and a turn that names no
-   * field behaves exactly as before.
-   *
-   * `accountId`/`requestDigest` are the durable identity: the exact
-   * native-login fingerprint and the SHA-256 of the canonical immutable facts.
-   * See `canonicalHeadlessContractFacts` / `verifyHeadlessDigest` in
-   * `./headless-turn.ts`. Drivers verify both before dispatch and refuse on
-   * mismatch (the headless family's runtime, ./families/headless/runtime.ts).
-   */
+
   /**
    * THIS TURN'S LAUNCH TERMS (POD-6858, harness-session-posture.md §4.3), in
    * Podium's words. Wins over the session's posture; absent means the

@@ -339,7 +339,7 @@ interface HeldIssueMail {
   store: SessionStore
   reg: SessionRegistry
   issueId: IssueId
-  superagent: SuperagentService
+
   call: ReturnType<typeof appRouter.createCaller>
 }
 
@@ -383,7 +383,7 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
     geometry: { cols: 80, rows: 24 },
   } as never)
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+
   const call = appRouter.createCaller({
     registry: reg,
     repos,
@@ -392,11 +392,10 @@ async function heldIssueMail(size: number): Promise<HeldIssueMail> {
   })
   for (let i = 0; i < size; i++) await call.messages.send({ to: issue.id, body: `held ${i}` })
   await settle(reg)
-  return { store, reg, issueId: issue.id, superagent, call }
+  return { store, reg, issueId: issue.id, call }
 }
 
 const releaseHeld = async (f: HeldIssueMail) => {
-  f.superagent.dispose()
   await f.reg.dispose()
   await f.store.close()
 }

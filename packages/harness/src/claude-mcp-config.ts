@@ -1,17 +1,3 @@
-/**
- * CLAUDE'S MCP SERVERS RIDE AN OWNER-ONLY FILE, NEVER ITS ARGV OR ITS ENV (POD-7896).
- *
- * A mounted server's headers carry secrets: the server-wide token, a session's tool token, the
- * superagent's thread token. The argv is readable by every user on the machine (POD-7887). The
- * env is inherited by every command Claude's Bash tool runs, and Claude has no setting that keeps
- * a named variable out of them (checked on 2.1.336). So every Claude launch names a file with
- * `--mcp-config`: the real values sit in it, in the session's runtime folder. The daemon writes
- * launch files there owner-only (folder 0700, file 0600, created exclusive) before the process
- * starts, and removes the folder when the session ends.
- *
- * This keeps the token out of the agent's commands by accident; it is not a barrier against an
- * agent that goes looking, which runs as the same user and can read the file.
- */
 import { join } from 'node:path'
 import type { LaunchFile } from './manifest.js'
 

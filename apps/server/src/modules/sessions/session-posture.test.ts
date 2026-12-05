@@ -33,7 +33,7 @@ describe('sessionPostureFor', () => {
  * what it sent before posture existed.
  */
 describe('legacyPermissionModeFor', () => {
-  it("sends 'auto' for autonomous, exactly as the superagent always did", () => {
+  it("sends 'auto' for autonomous posture", () => {
     expect(legacyPermissionModeFor({ mode: 'autonomous' })).toBe('auto')
   })
 

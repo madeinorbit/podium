@@ -22,7 +22,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { ControlSend } from './gateway/daemon-ports'
 import { FEED_WINDOW } from './modules/issue-events/feed'
-import { buildFocusBlock } from './modules/superagent/global'
+
 import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
@@ -50,7 +50,7 @@ interface Fixture {
   owner: UserId
   issueId: IssueId
   others: string[]
-  superagent: SuperagentService
+
   call: ReturnType<typeof appRouter.createCaller>
   frames: ControlMessage[]
   followEffects: boolean
@@ -169,8 +169,7 @@ async function fixture(size: number, followEffects = false): Promise<Fixture> {
     })
   }
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  // Focus and route adapters need the service, but these operations run no superagent turn.
-  
+
   const call = appRouter.createCaller({
     registry: reg,
     repos,
@@ -226,122 +225,14 @@ const pin = (
     expect(row?.credentialId ?? null).toBeNull()
   },
   teardown: async (f) => {
-    await f.superagent.dispose()
     await f.reg.dispose()
     await f.store.close()
   },
 })
 
 // BEGIN FOCUS CENSUS: the benchmark adds this probe to its baseline test harness too.
-const focusPin: StatementPin<Fixture> = {
-  name: 'superagent user focus',
-  sizes: [1, 50],
-  setup: fixture,
-  target: (f) => f.store,
-  run: async (f) =>
-    await (
-      f.superagent as unknown as {
-        focusBlock(focus: {
-          visibleSessionIds: string[]
-          issueId: string
-          view: string
-        }): Promise<string>
-      }
-    ).focusBlock({ visibleSessionIds: f.others, issueId: f.issueId, view: 'workspace' }),
-  check: (result, _f, size) => {
-    expect(result).toEqual(expect.stringContaining('Issue in view:'))
-    expect(result).toEqual(expect.stringContaining('Also on screen:'))
-    expect(String(result).match(/ · codex · /g)).toHaveLength(size)
-  },
-  teardown: async (f) => {
-    await f.superagent.dispose()
-    await f.reg.dispose()
-    await f.store.close()
-  },
-}
 
-it.runIf(process.env.PODIUM_ROUND_TRIP_REPORT === '1')(
-  'user focus: Postgres measurement',
-  async () => {
-    await measureAtSizes(focusPin)
-  },
-  120_000,
-)
 // END FOCUS CENSUS
-
-it('user focus: fixed statements for one and fifty visible sessions', async () => {
-  await expectConstantStatements(focusPin, 15)
-}, 120_000)
-
-it('user focus: fixed round trips for one and fifty visible sessions', async () => {
-  await expectConstantRoundTrips(focusPin, 6)
-}, 120_000)
-
-it('user focus pin is armed', async () => {
-  await expectArmed(focusPin, 15, (f) => {
-    const reports = f.reg.issues.reports
-    const original = reports.getMany.bind(reports)
-    const spy = vi.spyOn(reports, 'getMany').mockImplementation(async (ids, reader) => {
-      for (const id of ids) await f.store.issues.getIssue(id)
-      return await original(ids, reader)
-    })
-    return () => spy.mockRestore()
-  })
-}, 120_000)
-
-it('user focus preserves pane order, repeated panes, missing sessions and open issue details', async () => {
-  const f = await fixture(3)
-  try {
-    const [first, second, third] = f.others as [string, string, string]
-    const focus = {
-      view: 'workspace',
-      issueId: f.issueId,
-      openIssueId: f.issueId,
-      focusedSessionId: first,
-      visibleSessionIds: [third, first, third, 'missing-session', second],
-      worktreePath: '/repo',
-      filePath: '/repo/README.md',
-      openFilePaths: ['/repo/README.md', '/repo/notes.txt'],
-    }
-    // The previous serial path, through the same session/report readers and renderer.
-    const reader = f.superagent as unknown as {
-      focusBlock(input: typeof focus): Promise<string>
-      sessionInfo(
-        id: string,
-      ): Promise<NonNullable<Parameters<typeof buildFocusBlock>[0]['focused']> | undefined>
-    }
-    const issue = await f.reg.issues.reports.get(f.issueId)
-    if (!issue) throw new Error('generated issue missing')
-    const issueInfo = {
-      seq: issue.seq,
-      title: issue.title,
-      stage: issue.stage,
-      repoPath: issue.repoPath,
-    }
-    const focused = await reader.sessionInfo(first)
-    const others = await Promise.all(
-      focus.visibleSessionIds.filter((id) => id !== first).map((id) => reader.sessionInfo(id)),
-    )
-    const expected = buildFocusBlock({
-      ...focus,
-      now: '',
-      issue: issueInfo,
-      openIssue: issueInfo,
-      focused,
-      alsoVisible: others.filter(
-        (value): value is NonNullable<typeof value> => value !== undefined,
-      ),
-    })
-    const batch = vi.spyOn(f.reg.issues.reports, 'getMany')
-    const actual = await reader.focusBlock(focus)
-    expect(actual.split('\n').slice(1)).toEqual(expected?.split('\n').slice(1))
-    expect(batch).toHaveBeenCalledTimes(1)
-  } finally {
-    f.superagent.dispose()
-    await f.reg.dispose()
-    await f.store.close()
-  }
-}, 60_000)
 
 /** Plant a read per existing session of the fixture where creation reads the machine list. */
 const plantPerSession = (f: Fixture): (() => void) => {
@@ -508,7 +399,6 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
           `OPERATION-SAMPLE ${JSON.stringify({ name: 'issue frame reads (50)', size: 50, engine: testStoreEngine(), statements: counted.statements, roundTrips: counted.roundTrips, byCall: Object.fromEntries(counted.byCall) })}`,
         )
       } finally {
-        await f.superagent.dispose()
         await f.reg.dispose()
         await f.store.close()
       }

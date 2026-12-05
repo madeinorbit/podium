@@ -8,7 +8,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 
 // The gate only exercises `issues.*`, which touches `ctx.registry.issues` (an in-memory
-// :memory: store). `repos`/`superagent` are unused on this path, so they're stubbed —
+
 // mirrors router-issues.test.ts and keeps the test off the heavy services.
 const registries: SessionRegistry[] = []
 
@@ -38,7 +38,7 @@ async function caller(rawCapability: Capability, shared?: SessionRegistry) {
   return appRouter.createCaller({
     registry,
     repos: {} as never,
-    
+
     capability,
     principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
       parentSessionOf: () => undefined,

@@ -159,7 +159,7 @@ describe('session attribution pair — durable round trip', () => {
     await expect(setActor('system', ALICE, asSessionId('sess-1'))).rejects.toThrow()
     // And the closed kind set is enforced too — a fifth principal kind is an
     // ADR 9 D1 amendment, not something a writer can introduce.
-    await expect(setActor('superagent', null, asSessionId('sess-1'))).rejects.toThrow()
+    await expect(setActor('unknown-principal', null, asSessionId('sess-1'))).rejects.toThrow()
   })
 
   it('reads a pre-attribution row as NO PAIR, and invents nothing', async () => {

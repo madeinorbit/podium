@@ -50,7 +50,7 @@ interface Fixture {
   /** Runs on the issue: the target of a session send. */
   target: SessionId
   others: SessionId[]
-  superagent: SuperagentService
+
   call: ReturnType<typeof appRouter.createCaller>
   replies: Map<string, (reply: RelayResult) => void>
 }
@@ -119,8 +119,7 @@ async function fixture(
   const others: SessionId[] = []
   for (let i = 0; i < size; i++) others.push(await start(`/other/w${i}`))
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  // This fixture sends no superagent turn; its recovery timer is outside the mail operation.
-  
+
   const call = appRouter.createCaller({
     registry: reg,
     repos,
@@ -191,7 +190,6 @@ const pin = (
     if (reply?.type === 'agentRelayResult') expect(reply.ok, JSON.stringify(reply.error)).toBe(true)
   },
   teardown: async (f) => {
-    await f.superagent.dispose()
     await f.reg.dispose()
     await f.store.close()
   },
@@ -267,7 +265,6 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         stop()
         await claim
         await worker.close()
-        await f.superagent.dispose()
         await f.reg.dispose()
         await f.store.close()
       }

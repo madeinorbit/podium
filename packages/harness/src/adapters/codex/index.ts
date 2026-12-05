@@ -45,7 +45,6 @@ import { codexMcpServerKey, codexPosture } from './posture.js'
 import { codexRoots } from './roots.js'
 import {
   codexStateProvider,
-  findCodexRolloutPath,
   observeCodexState,
   resolvePinnedCodexRollout,
 } from './state-provider.js'
@@ -137,20 +136,6 @@ function bearerEnvVar(serverName: string): string {
   return `${MCP_BEARER_ENV_PREFIX}${serverName.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
 }
 
-/**
- * Codex's `shell_environment_policy.exclude`: what the commands the agent runs do not inherit.
- * The delivered credential's variable, and every variable an MCP header value rides in: the
- * server-wide token, a session's tool token, the superagent's thread token (POD-7893). Codex
- * reads those itself when it connects to the server; the exclude reaches only the commands it
- * runs. Each entry is a case-insensitive glob (codex 0.169.0 source:
- * `EnvironmentVariablePattern::new_case_insensitive`).
- *
- * ONE LIST FOR EVERY LAUNCH THAT SETS IT. A second `-c shell_environment_policy.exclude=`
- * replaces the first rather than adding to it (codex applies `-c` overrides in order, each one
- * setting the key), and a launch can get this from the credential overlay and from its MCP
- * servers both. So both write this same list, and whichever comes last keeps all of it out.
- * It also replaces an `exclude` in the person's own config.toml for this run.
- */
 const CODEX_COMMAND_ENV_EXCLUDE = `shell_environment_policy.exclude=${JSON.stringify([
   ...deliveredEnvVariables(CODEX_ACCEPTS),
   `${MCP_BEARER_ENV_PREFIX}*`,
@@ -235,7 +220,7 @@ export function codexMcpArgs(
       env[envVar] = auth[1].replace(/^Bearer\s+/i, '')
       args.push('-c', `${key}.bearer_token_env_var=${JSON.stringify(envVar)}`)
     }
-    // Every other header (a session's tool token, the superagent's thread
+
     // token) rides an env variable too: `env_http_headers` maps the header to
     // the variable holding its value, so no value is in the argv, where any
     // user on the machine could read it (POD-7887; codex 0.169.0 parses it).

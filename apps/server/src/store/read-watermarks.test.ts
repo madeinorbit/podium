@@ -123,15 +123,13 @@ describe('ReadWatermarksRepository', () => {
   })
 
   it('a non-session reader is an ordinary key', async () => {
-    // `ReaderRef` is a union: a SessionId, 'operator', 'superagent', or
-    // `superagent:${string}`. The column is plain text and the repository binds
     // the value as it arrives.
     await watermarks.setRecapWatermark('operator', ALPHA, 'evt_9', T1)
-    await watermarks.setRecapWatermark('superagent:triage', ALPHA, 'evt_11', T1)
+    await watermarks.setRecapWatermark('automation:triage', ALPHA, 'evt_11', T1)
 
     expect(await watermarks.getRecapWatermark('operator', ALPHA)).toBe('evt_9')
-    expect(await watermarks.getRecapWatermark('superagent:triage', ALPHA)).toBe('evt_11')
-    expect(await watermarks.getRecapWatermark('superagent', ALPHA)).toBeNull()
+    expect(await watermarks.getRecapWatermark('automation:triage', ALPHA)).toBe('evt_11')
+    expect(await watermarks.getRecapWatermark('automation', ALPHA)).toBeNull()
   })
 
   it('setting the same pair twice UPDATES the one row, watermark and timestamp both', async () => {

@@ -934,7 +934,6 @@ describe('record sources (POD-6920)', () => {
       'agentProfile',
       'workflow',
       'instancePreferences',
-      'superagentThread',
       'effect',
     ]
     expect(covered.filter((kind) => !present.has(kind))).toEqual([])

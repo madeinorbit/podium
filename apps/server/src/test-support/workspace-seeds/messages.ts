@@ -60,7 +60,6 @@ export const TABLES = [
   'message_wake_cooldowns',
   'session_message_hops',
   'message_spawn_budgets',
-  'messaging_issue_topics',
   'messaging_session_attachments',
   'telegram_chat_bindings',
   'notification_facts',
@@ -260,13 +259,6 @@ export async function seed(store: WorkspaceMessageSlice, tag: Tag): Promise<void
   await m.setTurnHop(sid(1), HOP_OF[tag], at)
   await m.takeSpawnBudget(BUDGET_KEY, DAY_OF[tag], 5)
 
-  await store.messagingTopics.upsert({
-    issueId: iss(1),
-    chatId: CHAT,
-    threadRef: THREAD,
-    superagentThreadId: asThreadId(`${tag}-thread-sa`),
-    updatedAt: at,
-  })
   await store.messagingSessionAttachments.upsert({
     chatId: CHAT,
     threadRef: '',

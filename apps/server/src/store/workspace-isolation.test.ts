@@ -379,20 +379,7 @@ const messagesGroup: Group = {
         await m.clearTurnHop(messages.sid(1))
       },
     },
-    messagingTopics: {
-      read: async ({ store }) => ({
-        chat: await store.messagingTopics.listForChat(messages.CHAT),
-      }),
-      write: async ({ store }) => {
-        await store.messagingTopics.upsert({
-          issueId: messages.iss(1),
-          chatId: messages.CHAT,
-          threadRef: 'thread-2',
-          superagentThreadId: 'moved' as never,
-          updatedAt: LATER,
-        })
-      },
-    },
+
     messagingSessionAttachments: {
       read: async ({ store }) => ({
         one: await store.messagingSessionAttachments.get(messages.CHAT, ''),
@@ -422,8 +409,7 @@ const messagesGroup: Group = {
 }
 
 type PeopleSlice = Parameters<typeof people.seed>[0]
-const superagentUsers = (store: SessionStore) =>
-  (store.superagent as unknown as { users: SessionStore['users'] }).users
+
 const peopleGroup: Group = {
   name: 'people',
   ws: people.WS,
@@ -559,16 +545,7 @@ const peopleGroup: Group = {
         await store.agentProfiles.delete(people.SHARED.profile)
       },
     },
-    // The superagent's own handle on the members (a second UsersRepository of the workspace).
-    'superagent.users': {
-      read: async ({ store }) => ({
-        all: await superagentUsers(store).listIncludingDisabled(),
-        alice: await superagentUsers(store).get(people.user()),
-      }),
-      write: async ({ store, tag }) => {
-        await superagentUsers(store).memberRows.write(people.member(tag, 'erin'))
-      },
-    },
+
     identityUpgrade: {
       read: async ({ store }) => ({ honoured: await store.signInCarryOver.countHonoured() }),
       write: async ({ store }) => {
@@ -647,18 +624,7 @@ const eventsGroup: Group = {
         await store.interactions.pruneResolvedBefore(LATER)
       },
     },
-    superagent: {
-      read: async ({ store }) => ({
-        messages: await store.superagent.loadSuperagentMessages(events.THREAD),
-        queued: await store.superagent.listQueuedInputs(),
-        turns: await store.superagent.listPendingTurns(),
-      }),
-      write: async ({ store }) => {
-        await store.superagent.deletePendingTurn('turn-1')
-        await store.superagent.syncTurnRunningWithPendingTurns()
-        await store.superagent.clearSuperagentMessages(events.THREAD)
-      },
-    },
+
     observationCheckpoints: {
       read: async ({ store }) => ({
         one: await store.observationCheckpoints.get(events.sid(1)),

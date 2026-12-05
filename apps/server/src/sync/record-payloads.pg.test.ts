@@ -61,7 +61,7 @@ import { SessionsRepository } from '../store/sessions'
 import { SettingsRepository } from '../store/settings'
 import { ShippingRepository } from '../store/shipping'
 import { SignInCarryOverRepository } from '../store/sign-in-carry-over'
-import { SuperagentRepository } from '../store/superagent'
+
 import { TableWrites } from '../store/table-writes'
 import { UserLayoutRepository } from '../store/user-layout'
 import { UserReadPositionRepository } from '../store/user-read-position'
@@ -166,7 +166,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
     )
     // Mail through the client's own door, to a session and to an issue.
     const repos = new RepoRegistry(reg, reg.sessionStore)
-    
+
     const call = appRouter.createCaller({
       registry: reg,
       repos,
@@ -266,7 +266,7 @@ function pgRecordReads(executor: RootStoreExecutor<QueryClient>): RecordReads {
     interactions: new InteractionsRepository(queries),
     messages: new MessagesRepository(queries),
     effects: new EffectsRepository(queries),
-    superagent: new SuperagentRepository(queries),
+
     agentProfiles: new AgentProfilesRepository(queries),
     workflows: new WorkflowsRepository(queries),
     checkouts: new CheckoutsRepository(queries),

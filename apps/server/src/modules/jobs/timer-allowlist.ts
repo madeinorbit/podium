@@ -103,21 +103,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: checkpoint versions seen by this process’s client sockets.',
   },
   {
-    file: 'modules/superagent/service.ts',
-    name: 'SuperagentService.constructor:this.reaper',
-    reason: 'owned by POD-7778 and POD-7780: headless superagent turn reaping and retries.',
-  },
-  {
-    file: 'modules/superagent/service.ts',
-    name: 'SuperagentService.dispatchPendingTurn:retry',
-    reason: 'owned by POD-7778 and POD-7780: headless superagent turn reaping and retries.',
-  },
-  {
-    file: 'modules/superagent/service.ts',
-    name: 'SuperagentService.interruptTurn:timer',
-    reason: 'owned by POD-7778 and POD-7780: headless superagent turn reaping and retries.',
-  },
-  {
     file: 'modules/effects/runner.ts',
     name: 'defaultEvery:timer',
     reason: 'owned by POD-7294: durable effect recovery replaces the sweep.',

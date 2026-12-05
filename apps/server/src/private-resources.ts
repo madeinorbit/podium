@@ -1,23 +1,3 @@
-/**
- * THE PRIVATE CLASS (docs/design/multi-user-instance.md §2.3, §4.1; POD-6284).
- *
- * A session, its transcript, its files and its approvals belong to the person
- * who owns the session, and to nobody else: not to other members, not to the
- * task's assignee, not to anyone holding a grant on the task or on the session,
- * and not to admins. A checkout on a machine is read only by a person who may
- * run on that machine (`use`, POD-3955); the admin role's `manage`/`see` on
- * every machine never covers its files.
- *
- * ONE PREDICATE for every surface that serves private bytes (the `/files/asset`
- * route, the `files` and `git` families, the session reads, memory search, the
- * superagent tools, approvals), so they cannot drift into separate rules.
- *
- * THE OWNER IS THE SESSION ROW'S `owner_user_id`, read from the database on each
- * check. Never the task's owner: deriving a session's reader from its task is
- * what would expose every session on a task once tasks become member-readable
- * (POD-6288).
- */
-
 import type { MachineId, SessionId, UserId } from '@podium/model'
 import { type CommandPrincipal, onBehalfOfUser } from './command-principal'
 import { mayReachPrivate } from './issue-authz'

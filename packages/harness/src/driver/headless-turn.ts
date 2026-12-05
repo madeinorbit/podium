@@ -5,7 +5,7 @@ import type { TranscriptItem } from '@podium/model'
 import type { AgentSessionHandle, RuntimeDriver } from './driver.js'
 import { DriverRefusalError, type TurnEvent } from './errors.js'
 import type { ProcedureOptions } from './procedures.js'
-import { genericAskAndAwait, genericOneShot, readFullTranscript } from './procedures.js'
+import { genericAskAndAwait, readFullTranscript } from './procedures.js'
 import type { SessionSpec } from './session-spec.js'
 import type { TurnInput } from './turns.js'
 
@@ -17,7 +17,7 @@ import type { TurnInput } from './turns.js'
 // could not name: a digest over the immutable facts, an exact account
 // fingerprint, a stable turn id for replay-without-rerun, and an original
 // creation timestamp for the deadline. This module names them so the two
-// production callers (superagent, shipwright) can migrate without losing the
+
 // guarantees the deletion lane (POD-4279) depends on.
 // ---------------------------------------------------------------------------
 
@@ -90,8 +90,6 @@ export function canonicalHeadlessContractFacts(input: {
   return canonicalJson(input)
 }
 
-
-
 // ---------------------------------------------------------------------------
 // Durable journal port (in-memory for tests, filesystem on the daemon)
 // ---------------------------------------------------------------------------
@@ -144,10 +142,7 @@ export function createMemoryHeadlessJournal(): HeadlessJournal {
 // ---------------------------------------------------------------------------
 
 /** Digest fence: a turn whose facts do not hash to its digest is refused. */
-export function assertHeadlessDigest(
-  actualDigest: string,
-  expectedDigest: string,
-): void {
+export function assertHeadlessDigest(actualDigest: string, expectedDigest: string): void {
   if (actualDigest !== expectedDigest) {
     throw new DriverRefusalError(
       { reason: 'invalid_value', detail: 'headless request digest mismatch' },
@@ -178,10 +173,7 @@ export function assertHeadlessNoTools(
 }
 
 /** Native-account fence for tool-less turns: exact `native:<agent>:<fp>` match. */
-export function assertNativeHeadlessAccountId(
-  agent: string,
-  accountId: string,
-): void {
+export function assertNativeHeadlessAccountId(agent: string, accountId: string): void {
   if (!accountId.startsWith(`native:${agent}:`)) {
     throw new Error(`tool-less headless turn requires an exact native ${agent} account fingerprint`)
   }
@@ -267,10 +259,9 @@ export async function headlessAskAndAwait(
     }
     const items = await readFullTranscript(handle, 1000)
     return {
-      terminal:
-        previous.result.ok
-          ? { ev: 'completed', turnEpoch: 0, verdict: 'done' }
-          : { ev: 'failed', turnEpoch: 0, reason: 'provider-error', disposition: 'fatal' },
+      terminal: previous.result.ok
+        ? { ev: 'completed', turnEpoch: 0, verdict: 'done' }
+        : { ev: 'failed', turnEpoch: 0, reason: 'provider-error', disposition: 'fatal' },
       items,
       receipt: {
         requestDigest: previous.result.requestDigest,
@@ -313,7 +304,9 @@ export async function headlessAskAndAwait(
   const harnessSessionId = handle.binding.resume?.value
   const result: HeadlessDurableResult = {
     ok: terminal.ev !== 'failed',
-    ...(terminal.ev === 'failed' ? { error: `${terminal.reason}${terminal.detail ? `: ${terminal.detail}` : ''}` } : {}),
+    ...(terminal.ev === 'failed'
+      ? { error: `${terminal.reason}${terminal.detail ? `: ${terminal.detail}` : ''}` }
+      : {}),
     ...(harnessSessionId ? { harnessSessionId } : {}),
     requestDigest,
     accountId,

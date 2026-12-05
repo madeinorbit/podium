@@ -196,6 +196,7 @@ import { IssueAuthorityArbitration } from './modules/issues/authority-arbitratio
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/hibernation/settings'
+import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
 import { GitRefWatchRefresh } from './modules/issues/git-ref-watch-refresh'
 import { readIssue, readIssues } from './modules/issues/issue-reader'
@@ -258,7 +259,7 @@ import {
 } from './modules/notify/service'
 import { createOperations, type OperationsModule } from './modules/operations'
 import { LIFECYCLE_EXCLUSION_GROUP } from './modules/operations/lifecycle'
-import { DEPLOYMENT, type PerfRegistry, perf } from './modules/perf/registry'
+import { type PerfRegistry, perf } from './modules/perf/registry'
 import { MemoryPrompt } from './modules/person-memory/prompt'
 import { PersonMemoryService } from './modules/person-memory/service'
 import { memorySettingsOf } from './modules/person-memory/settings'
@@ -280,6 +281,7 @@ import { sourceTransferFence } from './modules/server-transfer/source-fence'
 import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
 import { AccessStopHolds } from './modules/sessions/access-stop-holds'
+import type { HeadlessService } from './modules/sessions/headless'
 import { SYSTEM_INBOX_PRINCIPAL } from './modules/sessions/inbox'
 import { SessionInstructionRegistry } from './modules/sessions/instructions'
 import { credentialNamedBy } from './modules/sessions/launch-config'
@@ -326,8 +328,6 @@ import {
   ShipwrightService,
   shipwrightApplyPatchThroughRelay,
 } from './modules/shipping/shipwright'
-import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
-import type { HeadlessService } from './modules/sessions/headless'
 import { SyncWriteEntry } from './modules/sync-write/entry'
 import { registerFamilyCommands } from './modules/sync-write/family-commands'
 import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
@@ -367,7 +367,6 @@ import {
 import { selfCallUrl } from './workspace-edge'
 import type { WriteContexts } from './write-contexts'
 
-// Re-exported so repo-registry/superagent/tests keep importing the daemon-RPC
 // result shapes from './relay'.
 export type {
   OpResult,
@@ -515,9 +514,6 @@ interface SessionRegistryOptions {
   credentialProviderFetch?: CredentialFetch
 }
 
-/** The composed module set (issue #13 Phase 2): the typed seam every caller —
- *  router procs (ctx.modules), server assembly, superagent, tests — reaches
- *  services through. */
 /** One-shot effects as data (ADR 12 D5 E2, POD-6357): where a kind registers
  *  its executor, and how an old route waits for a record to settle. */
 export interface EffectsModule {
@@ -6099,7 +6095,6 @@ export class SessionRegistry {
     })
   }
 
-  /** The backing store — shared with services that persist their own tables (superagent). */
   get sessionStore(): SessionStore {
     return this.store
   }

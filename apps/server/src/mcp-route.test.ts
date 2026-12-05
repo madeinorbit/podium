@@ -117,7 +117,6 @@ describe('registerMcpRoute streamable-HTTP handshake', () => {
   })
 })
 
-// Caller identity (POD-7776): a session's tool token names the session; the superagent's
 // per-thread token (issue #67) still names its thread until part 3 of POD-7770's cut; a call
 // that names no known caller is refused with 401 and no tool runs.
 describe('registerMcpRoute caller identity', () => {

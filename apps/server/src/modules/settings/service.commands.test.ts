@@ -120,38 +120,37 @@ beforeEach(() => {
 
 describe('optional role harness saves stay loadable', () => {
   it('saving without a harness clears an earlier choice and round-trips as absent', async () => {
-    await service.updatePreferences(USER, { 'roles.superagent.harness': 'codex' })
+    await service.updatePreferences(USER, { 'roles.background.harness': 'codex' })
     const current = await service.getSettingsFor(USER)
     const saved = await service.setSettingsFor(USER, {
       ...current,
       roles: {
         ...current.roles,
-        superagent: {
-          accountId: current.roles.superagent.accountId,
+        background: {
+          accountId: current.roles.background.accountId,
           model: 'saved-model',
           effort: 'auto',
         },
       },
     })
 
-    expect(saved.roles.superagent).not.toHaveProperty('harness')
-    expect((await service.getSettingsFor(USER)).roles.superagent).toEqual(saved.roles.superagent)
-    expect(saved.roles.superagent.model).toBe('saved-model')
-    expect(await store.userPreferences.keysFor(USER)).not.toContain('roles.superagent.harness')
+    expect(saved.roles.background).not.toHaveProperty('harness')
+    expect((await service.getSettingsFor(USER)).roles.background).toEqual(saved.roles.background)
+    expect(saved.roles.background.model).toBe('saved-model')
+    expect(await store.userPreferences.keysFor(USER)).not.toContain('roles.background.harness')
   })
 
   it('a preference patch can unset a harness without poisoning later settings reads', async () => {
-    await service.updatePreferences(USER, { 'roles.superagent.harness': 'codex' })
-    const saved = await service.updatePreferences(USER, { 'roles.superagent.harness': undefined })
-    expect(saved.roles.superagent).not.toHaveProperty('harness')
-    expect((await service.getSettingsFor(USER)).roles.superagent).not.toHaveProperty('harness')
-    expect(await store.userPreferences.keysFor(USER)).not.toContain('roles.superagent.harness')
+    await service.updatePreferences(USER, { 'roles.background.harness': 'codex' })
+    const saved = await service.updatePreferences(USER, { 'roles.background.harness': undefined })
+    expect(saved.roles.background).not.toHaveProperty('harness')
+    expect((await service.getSettingsFor(USER)).roles.background).not.toHaveProperty('harness')
+    expect(await store.userPreferences.keysFor(USER)).not.toContain('roles.background.harness')
   })
 
   it.each([
     'coding',
     'background',
-    'superagent',
     'shipwright',
   ] as const)('a JSON null clear deletes the %s harness preference rather than storing null', async (role) => {
     const path = `roles.${role}.harness`
@@ -206,23 +205,23 @@ describe('optional role harness saves stay loadable', () => {
   it('loads settings with an older stored harness null and can save again', async () => {
     db.prepare(
       "INSERT INTO user_preferences (workspace_id, user_id, key, value, updated_at) VALUES ('local', ?, ?, ?, ?)",
-    ).run(USER, 'roles.superagent.harness', 'null', '2026-07-30T12:00:00.000Z')
+    ).run(USER, 'roles.background.harness', 'null', '2026-07-30T12:00:00.000Z')
     await store.userPreferences.set(
       USER,
-      'roles.superagent.model',
+      'roles.background.model',
       'saved-model',
       '2026-07-30T12:00:00.000Z',
     )
 
     const current = await service.getSettingsFor(USER)
-    expect(current.roles.superagent).not.toHaveProperty('harness')
-    expect(current.roles.superagent.model).toBe('saved-model')
+    expect(current.roles.background).not.toHaveProperty('harness')
+    expect(current.roles.background.model).toBe('saved-model')
     const saved = await service.setSettingsFor(USER, {
       ...current,
       sidebar: { ...current.sidebar, repoSort: 'alphabetical' },
     })
-    expect(saved.roles.superagent).not.toHaveProperty('harness')
-    expect(saved.roles.superagent.model).toBe('saved-model')
+    expect(saved.roles.background).not.toHaveProperty('harness')
+    expect(saved.roles.background.model).toBe('saved-model')
     expect(saved.sidebar.repoSort).toBe('alphabetical')
   })
 })

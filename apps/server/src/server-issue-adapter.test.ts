@@ -6,7 +6,7 @@ import { OPERATOR } from './test-support/capabilities'
 // The in-process MCP reaches the tracker through the command registry's derived
 // IssueTrpc client (IssueCommandDispatcher.asIssueTrpc — the typed replacement for
 // the old callerAsIssueTrpc Proxy over appRouter.createCaller). This proves the
-// derived client forwards both mutate and query — i.e. the superagent's issue
+
 // tools work without the cookie-gated HTTP loopback (which would 401).
 const registries: SessionRegistry[] = []
 afterEach(async () => {

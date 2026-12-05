@@ -1,82 +1,3 @@
-import { machinePathBasename } from '@podium/model'
-import { contextCapabilityFor } from '../../../registry.js'
-import { RuntimeContextRelay } from '../../context-relay.js'
-import {
-  createRuntimeEventStream,
-  DriverRefusalError,
-  headlessAskAndAwait,
-} from '../../contract.js'
-import type { CausalEnvelope } from '../../events.js'
-/**
- * THE HEADLESS RUNTIME DRIVER (POD-4392).
- *
- * ---------------------------------------------------------------------------
- * WHAT THIS IS
- * ---------------------------------------------------------------------------
- *
- * Superagent and shipwright turns are one-shot harness invocations. This
- * module puts them behind the Agent Runtime contract — one `RuntimeDriver`
- * (`id: 'headless'`, per harness) whose `send()` runs one headless turn — so
- * those turns dispatch through the driver-contract WS relay
- * (`runtimeSendRequest` and friends, with the POD-4386 per-turn fields).
- *
- * EVERY TURN RUNS UNDER PODIUM-HOST (POD-4614). A turn is started through the
- * session layer's process owner (`./turn.ts`), under the session's durable
- * label, exactly as every engine is; nothing here spawns. Moved from
- * apps/daemon/src/runtime/headless-driver.ts, which adapted the legacy port
- * (`control/headless.ts`, `headless-drivers.ts`, `durable-headless.ts`) — all
- * three are gone. The daemon supplies the ports below and nothing else.
- *
- * ---------------------------------------------------------------------------
- * WHERE THE TRUTH LIVES (READ THIS BEFORE ADDING A FIELD)
- * ---------------------------------------------------------------------------
- *
- * - Turn OUTCOME truth is the harness transcript tail (bound via the host's
- *   `bindHeadlessSession`), read through `transcript.history`. This driver never
- *   emits `complete` transcript items: synthesizing a second item for text the
- *   tail will also deliver is the duplicate every merge rule exists to prevent.
- *   Live preview travels as turn-scoped `partial` fragments (replaced, never
- *   appended, by the history items on completion) plus turn started/completed /
- *   failed events.
- * - Turn RESULT durability is the turn's podium-host ring, not a journal
- *   here. This driver adds no journal of its own: replay, mismatch refusal,
- *   ack discipline and the original deadline all come out of
- *   `runHostedHeadlessTurn` / `acknowledgeHostedTurn` (./turn.ts).
- * - Turn IDENTITY (`turnId` + `requestDigest` + `accountId`) rides `TurnInput`
- *   (`id`, `requestDigest`, `accountId`, all required) exactly as the WS relay
- *   delivers it (`handlers.ts` maps the frame's `turnId` onto `TurnInput.id`).
- *   The digest is recomputed here over the turn-carried facts with
- *   `canonicalHeadlessContractFacts` and refused on mismatch BEFORE dispatch —
- *   never a rerun.
- *
- * ---------------------------------------------------------------------------
- * KNOWN GAPS (FILED, NOT HIDDEN)
- * ---------------------------------------------------------------------------
- *
- * ESTABLISHMENT. There is no dedicated WS create/resume/adopt verb for
- * headless sessions: they are established the same way every other
- * contract session is — `spawn`/`reattach` carrying
- * `requestedDriverId: 'headless'`, resolved to this driver by explicit
- * preference (no manifest `select()` ever returns it) and created via
- * `runtime.create`/`resume`/`adopt` on the host-minted session id. The
- * legacy `headlessTurnRequest` frame is refused (the daemon's control
- * registry says so); only `headlessTurnAck` still rides a legacy frame, into
- * `acknowledge` below.
- * - Per-turn `contextPrompt`, `systemPrompt` and `timeoutMs` ride `TurnInput`
- *   (and the WS relay) since the caller-migration lane landed them.
- * - A `supervised` claude-code turn (POD-6858: its asks must reach someone)
- *   runs through the stream-json conversation with its permission callback
- *   wired to contract PendingInteractions (open/answer/close). Other
- *   harnesses have no permission channel to route: a supervised turn there
- *   runs on its posture section's terms, which report what it cannot do. A
- *   structured turn runs under podium-host like every other, but a live
- *   conversation cannot be rejoined by the next daemon generation, so it has
- *   no cross-restart replay (the adopting generation fails it loudly).
- * - `export()` ships the harness-native transcript file (the same locator the
- *   terminal driver's `export()` and the handoff package use) for harnesses
- *   that declare one, and refuses `unsupported` for those that do not.
- */
-
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { createLogger } from '@podium/logger'
@@ -88,6 +9,7 @@ import {
   asSessionId,
   type HarnessAgent,
   type Inventory,
+  machinePathBasename,
   type ResumeRef,
   type SessionId,
 } from '@podium/model'
@@ -111,9 +33,10 @@ import type { LaunchPosture } from '../../../launch-terms.js'
 import type { HarnessObserveInput } from '../../../manifest.js'
 import { declaredValue, supported, unsupported } from '../../../manifest.js'
 import { reduceAgentState } from '../../../observer.js'
-import { harnessAdapterFor } from '../../../registry.js'
+import { contextCapabilityFor, harnessAdapterFor } from '../../../registry.js'
 import { decideConfigure, noWhitespaceCheck } from '../../configure.js'
 import { configureFieldsForDriver } from '../../configure-catalog.js'
+import { RuntimeContextRelay } from '../../context-relay.js'
 import {
   type AgentSessionHandle,
   type AttachEndpoint,
@@ -121,10 +44,13 @@ import {
   type AttachmentStager,
   type ConfigureRequest,
   canonicalHeadlessContractFacts,
+  createRuntimeEventStream,
   type DeliveryCancelResult,
   type DriverCapabilities,
   type DriverProcedureOverrides,
+  DriverRefusalError,
   type EventStreamStart,
+  headlessAskAndAwait,
   type InteractionAnswerOutcome,
   type PendingInteraction,
   type Refusal,
@@ -145,6 +71,7 @@ import {
   textWithAttachmentPaths,
   type UsageSnapshot,
 } from '../../contract.js'
+import type { CausalEnvelope } from '../../events.js'
 import { claudeSdkHarnessKind } from '../claude-sdk/session.js'
 import type { EngineProcessOwner } from '../engine-supervision.js'
 import type { SessionDriverSlots } from '../session-slots.js'

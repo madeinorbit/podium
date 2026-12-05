@@ -1,31 +1,3 @@
-/**
- * Unified agent messaging (#237) — MessageDeliveryService, the
- * ONE send path every surface (issue mail, session send, superagent
- * send_to_agent, chat UI) goes through:
- *
- *  - the sender is stamped SERVER-SIDE from the authenticated caller
- *    (mailIdentity pattern) — callers never pass sender fields;
- *  - the row is durable before any delivery attempt; every status transition
- *    emits a podium_events row (steward visibility, human audit);
- *  - delivery resolves the recipient AT DELIVERY TIME (TOCTOU-safe) and never
- *    holds a message on its view of the agent (POD-4661):
- *        has a process   fyi, next-turn → the durable queue, whose daemon waits
- *                        for readiness and the turn boundary itself
- *                        interrupt → the driver, to cut the running turn
- *        parked          wait → held for its next run (bind / sweep)
- *                        wake → durable queue + resurrect; unresumable → spawn seam
- *    fyi and next-turn are typed alike, in full; only an issue body too long
- *    to type becomes a pointer to the inbox (POD-4845).
- *  - the clamp matrix downgrades (never rejects) requests above the sender's
- *    cap; downgrades are recorded on the row (clamped_from) + event-ledgered;
- *  - containment brakes: wake cooldown 1/10min per (sender, target-issue),
- *    spawn budget 3/day per issue, hop counter clamping chains past depth 5;
- *  - the envelope is server-rendered at delivery — only the server writes
- *    frames, so a fake envelope inside a body stays visibly quoted INSIDE the
- *    real frame. Operator-principal messages are never enveloped (unwrapped =
- *    operator is an invariant).
- */
-
 import { randomUUID } from 'node:crypto'
 import {
   AUTO_CONTINUE_SENDER,
@@ -73,7 +45,7 @@ import type {
 } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import type { CommandPrincipal } from '../../command-principal'
-import { selectMailNudgeSession, sessionsForIssue } from '../../issue-util'
+import { selectMailNudgeSession } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import type {
   IssueMessageRow,
@@ -99,7 +71,7 @@ import type { MessageContextRegistry } from './context-providers'
 import { DELIVERY_RECHECK_MS, requestMessageDelivery } from './delivery-job-schedule'
 import { MessageMailbox } from './mailbox'
 import { MailRefusal } from './refusal'
-import { deliveredByAJob, INLINE_BODY_MAX, MessageRenderer, principalOfRow } from './render'
+import { deliveredByAJob, MessageRenderer, principalOfRow } from './render'
 import type { MessageSender, MessageSendInput, MessageSendResult, SendDisposition } from './types'
 import { commitMessages, type MessageWriter } from './writer'
 
@@ -245,17 +217,7 @@ interface InboxDeliveryInput {
   writer: MessageWriter
   sessionId: SessionId
   text: string
-  /** The three origins message delivery can produce — NOT the full
-   *  `ObservationInputOrigin`. Agent/system/superagent rows stamp `mail`;
-   *  operator rows (chat, offer buttons) stamp `controller` because they are a
-   *  person typing into the session, and the inbox acts on that difference —
-   *  `prepareInboxSend` clears a standing offer for a person-send only
-   * ; a person's words a job delivers (an
-   *  automation's prompt, POD-4846) stamp `system`; auto-continue's 'continue'
-   *  keeps `auto_continue`. Was `'mail'` alone until
-   *  offer-action delivery started riding this substrate (POD-729); the port is
-   *  deliberately narrower than `SessionInbox`'s own `InboxSendInput` so it
-   *  keeps naming what delivery actually sends. */
+
   inputOrigin?: 'controller' | 'mail' | 'system' | 'auto_continue'
   principal: InboxPrincipalReference
   sourceMessageId: string
@@ -649,13 +611,6 @@ const isOwnersSpawnPrompt = (m: MessageRow): boolean =>
   m.toId !== null &&
   m.id === spawnPromptMessageId(asSessionId(m.toId))
 
-/**
- * How a delivered message presents as input. A person typing (`controller`)
- * clears a standing offer and opens a user turn (POD-552);
- * agent/system/superagent mail (`mail`) never consumes an offer the human has
- * not acted on [POD-118]; a person's words a job delivers are `system`
- * (POD-4846); auto-continue's 'continue' keeps its own `auto_continue`.
- */
 function inputOriginOf(m: MessageRow): 'controller' | 'mail' | 'system' | 'auto_continue' {
   if (m.fromKind === 'operator') return deliveredByAJob(m) ? 'system' : 'controller'
   if (m.fromKind === 'system' && m.fromName === AUTO_CONTINUE_SENDER) return 'auto_continue'
@@ -1983,7 +1938,7 @@ export class MessageDeliveryService {
     // are still a person typing into the session — not agent mail. Stamp
     // `controller` so prepareInboxSend clears a standing offer
     // and causal turn attribution treats the send as user input (POD-552).
-    // Agent/system/superagent deliveries stay `mail` so they never consume an
+
     // offer the human has not acted on [POD-118]. A person's words a job
     // delivers (an automation's prompt, POD-4846) are `system`: nobody is at the
     // keyboard acting on the offer, and the words are not agent mail either.
@@ -2955,9 +2910,6 @@ export class MessageDeliveryService {
     return out
   }
 
-  /** ONE definition of the brake bucket, in `@podium/commands` — see
-   *  {@link senderBrakeKey} for why `operator`/`superagent` must be re-keyed per
-   *  user and why the bare kind is still the right answer today. */
   private async senderKey(from: MessageSender): Promise<string> {
     const authority = await this.authorityOf(from)
     return senderBrakeKey(
@@ -3805,12 +3757,12 @@ export class MessageDeliveryService {
       message.fromKind === 'operator'
         ? { kind: 'operator' }
         : message.fromKind === 'system'
-            ? { kind: 'system', ...(message.fromName ? { name: message.fromName } : {}) }
-            : {
-                kind: 'agent',
-                ...(message.fromIssue ? { issueId: message.fromIssue } : {}),
-                ...(message.fromSession ? { sessionId: message.fromSession } : {}),
-              }
+          ? { kind: 'system', ...(message.fromName ? { name: message.fromName } : {}) }
+          : {
+              kind: 'agent',
+              ...(message.fromIssue ? { issueId: message.fromIssue } : {}),
+              ...(message.fromSession ? { sessionId: message.fromSession } : {}),
+            }
     const attribution =
       message.attribution ?? (await this.authorityOf(legacySender, 'legacy-row')).attribution
     const actor = attribution.actor

@@ -38,7 +38,6 @@ import { errorOfRecord } from './modules/sessions/session-handoff-effect'
 import { launchErrorOfRecord } from './modules/sessions/session-launch-effect'
 import { SettingsPatchRefused } from './modules/settings/service'
 import { ShippingAdmissionError, ShippingOrderAccessError } from './modules/shipping/service'
-import { SuperagentRefusal } from './modules/superagent/refusal'
 import { trpcErrorRefusal } from './modules/sync-write/family'
 import { ReleaseApprovalRefusal } from './modules/updates/release-approval'
 import { UsageAttributionUnavailable } from './modules/usage-summary'
@@ -171,11 +170,6 @@ const BRANDED: ReadonlyArray<{ name: string; error: () => Error; code: TRPCError
     name: 'ConcertmasterRefusal',
     error: () => new ConcertmasterRefusal('unauthorized', 'not served here'),
     code: 'FORBIDDEN',
-  },
-  {
-    name: 'SuperagentRefusal',
-    error: () => new SuperagentRefusal('conflict', 'the thread is open in a terminal'),
-    code: 'CONFLICT',
   },
   {
     name: 'SessionGateRefusal (absent)',

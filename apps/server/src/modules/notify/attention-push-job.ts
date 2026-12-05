@@ -51,10 +51,6 @@ export function defineAttentionPushJob(
       const botToken = await store.secrets.getOrEmpty('notifications.telegramBotToken')
       const bindings = botToken.trim() ? await store.telegramBindings.listForUser(ownerUserId) : []
       const chatId = bindings.length === 1 ? bindings[0]?.chatId : undefined
-      const topic =
-        chatId && session.issueId
-          ? await store.messagingTopics.getByIssue(chatId, session.issueId)
-          : undefined
       const delivery = new NotificationDelivery(
         {
           getSettings: () => settings,
@@ -62,10 +58,7 @@ export function defineAttentionPushJob(
           telegramRouteAvailable: () => chatId !== undefined,
           requestTelegram: async (input) => {
             if (telegramRequest) await telegramRequest(store, input)
-            else if (chatId)
-              await pushTelegramText({ botToken, chatId }, input.text, {
-                ...(topic?.threadRef ? { threadRef: topic.threadRef } : {}),
-              })
+            else if (chatId) await pushTelegramText({ botToken, chatId }, input.text)
           },
         },
         pushers,

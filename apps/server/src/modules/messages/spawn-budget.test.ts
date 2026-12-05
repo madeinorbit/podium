@@ -212,8 +212,8 @@ describe('the spawn budget and message claim are durable', () => {
     let clock = Date.parse(SPAWN_AT)
     const h = await open(undefined, () => new Date(clock).toISOString())
     try {
-      const message = { ...spawnMessage(), fromKind: 'superagent' as const }
-      const key = `superagent|${SPAWN_ISSUE}`
+      const message = { ...spawnMessage(), fromKind: 'agent' as const }
+      const key = `agent:?|${SPAWN_ISSUE}`
       await h.seed(message)
       expect(
         await h.store.messages.claimWakeCooldown(key, SPAWN_AT, '2026-12-03T00:00:00.000Z'),

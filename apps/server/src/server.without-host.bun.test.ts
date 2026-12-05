@@ -12,7 +12,7 @@ import { type DaemonHandle, startDaemon } from '../../daemon/src/daemon'
 import { userCommandPrincipal } from './command-principal'
 import { createMemberOfRequest } from './identity/member-of-request'
 import { sha256 } from './modules/machines/enrollment'
-import { SuperagentService } from './modules/superagent'
+
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -70,7 +70,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       caller = appRouter.createCaller({
         registry: server.registry,
         repos: new RepoRegistry(server.registry.sessionStore),
-        superagent: new SuperagentService(server.registry),
+
         principal,
         capability: principal.capability,
         serverPlacement: { kind: 'external' },

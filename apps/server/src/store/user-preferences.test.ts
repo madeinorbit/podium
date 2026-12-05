@@ -106,10 +106,10 @@ describe('a preference row belongs to one person', () => {
     // …and a person with NO row reads absent even while someone else has one —
     // the direction that fails when the filter is gone and the other person's
     // row is the only one in the table.
-    await prefs.set(ALICE, 'roles.superagent.model', 'alice-superagent', AT)
-    expect(await prefs.get(BOB, 'roles.superagent.model')).toBeUndefined()
-    expect(await settings.preferenceFor(BOB, 'roles.superagent.model')).toBe('auto')
-    expect(await settings.preferenceFor(ALICE, 'roles.superagent.model')).toBe('alice-superagent')
+    await prefs.set(ALICE, 'roles.background.model', 'alice-background', AT)
+    expect(await prefs.get(BOB, 'roles.background.model')).toBeUndefined()
+    expect(await settings.preferenceFor(BOB, 'roles.background.model')).toBe('auto')
+    expect(await settings.preferenceFor(ALICE, 'roles.background.model')).toBe('alice-background')
   })
 
   it('a write for one person creates no row for the other', async () => {
@@ -186,23 +186,23 @@ describe('the instance tier stays shared — this moved 24 leaves, not the blob'
 
 describe('absence is the row being absent', () => {
   it('writing undefined removes an optional preference instead of storing null', async () => {
-    await prefs.set(ALICE, 'roles.superagent.harness', 'codex', AT)
-    await prefs.set(BOB, 'roles.superagent.harness', 'grok', AT)
-    await prefs.set(ALICE, 'roles.superagent.harness', undefined, AT)
-    expect(await prefs.keysFor(ALICE)).not.toContain('roles.superagent.harness')
-    expect(await prefs.get(ALICE, 'roles.superagent.harness')).toBeUndefined()
-    expect((await settings.getSettingsFor(ALICE)).roles.superagent).not.toHaveProperty('harness')
-    expect((await settings.getSettingsFor(BOB)).roles.superagent.harness).toBe('grok')
+    await prefs.set(ALICE, 'roles.background.harness', 'codex', AT)
+    await prefs.set(BOB, 'roles.background.harness', 'grok', AT)
+    await prefs.set(ALICE, 'roles.background.harness', undefined, AT)
+    expect(await prefs.keysFor(ALICE)).not.toContain('roles.background.harness')
+    expect(await prefs.get(ALICE, 'roles.background.harness')).toBeUndefined()
+    expect((await settings.getSettingsFor(ALICE)).roles.background).not.toHaveProperty('harness')
+    expect((await settings.getSettingsFor(BOB)).roles.background.harness).toBe('grok')
   })
 
   it('a stored harness null reads as absent while other preferences still load', async () => {
-    await seedPreference(ALICE, 'roles.superagent.harness', 'null')
-    await prefs.set(ALICE, 'roles.superagent.model', 'saved-model', AT)
+    await seedPreference(ALICE, 'roles.background.harness', 'null')
+    await prefs.set(ALICE, 'roles.background.model', 'saved-model', AT)
     await prefs.set(ALICE, 'sidebar.repoSort', 'alphabetical', AT)
 
     const loaded = await settings.getSettingsFor(ALICE)
-    expect(loaded.roles.superagent).not.toHaveProperty('harness')
-    expect(loaded.roles.superagent.model).toBe('saved-model')
+    expect(loaded.roles.background).not.toHaveProperty('harness')
+    expect(loaded.roles.background.model).toBe('saved-model')
     expect(loaded.sidebar.repoSort).toBe('alphabetical')
   })
 
@@ -214,15 +214,15 @@ describe('absence is the row being absent', () => {
           workspaceId: SELF_HOSTED_WORKSPACE_ID,
           key: 'settings',
           value: JSON.stringify({
-            roles: { superagent: { harness: null, model: 'saved-model' } },
+            roles: { background: { harness: null, model: 'saved-model' } },
             gitWorkflow: { defaultParentBranch: 'release' },
           }),
         })
         .prepare(),
     )
     const loaded = await settings.getSettingsFor(ALICE)
-    expect(loaded.roles.superagent).not.toHaveProperty('harness')
-    expect(loaded.roles.superagent.model).toBe('saved-model')
+    expect(loaded.roles.background).not.toHaveProperty('harness')
+    expect(loaded.roles.background.model).toBe('saved-model')
     expect(loaded.gitWorkflow.defaultParentBranch).toBe('release')
   })
 

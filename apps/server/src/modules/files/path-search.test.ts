@@ -14,7 +14,7 @@ const PATHS = [
   'apps/web/src/features/chat/ChatComposer.tsx',
   'apps/web/src/features/chat/ChatView.tsx',
   'apps/web/src/features/chat/composer/notes.md',
-  'apps/web/src/features/superagent/SuperagentView.tsx',
+  'apps/web/src/features/settings/SettingsView.tsx',
   'apps/server/src/modules/files/queries.ts',
   'README.md',
 ]
@@ -50,7 +50,7 @@ describe('scorePath', () => {
 describe('rankPaths', () => {
   it('puts the file you named first', () => {
     expect(top('chatcomposer')[0]).toBe('apps/web/src/features/chat/ChatComposer.tsx')
-    expect(top('superagentview')[0]).toBe('apps/web/src/features/superagent/SuperagentView.tsx')
+    expect(top('settingsview')[0]).toBe('apps/web/src/features/settings/SettingsView.tsx')
   })
 
   it('is case-insensitive in both directions', () => {

@@ -263,8 +263,7 @@ export interface SessionCommandDeps {
   ): Promise<void>
   /** Compensate only the draft created by this launch when createSession throws. */
   discardUnlaunchedDraft(issueId: IssueId): Promise<boolean>
-  /** The runtime-contract staging leg, used at upload only for headless
-   *  sessions (the superagent), whose turn carries the path as text. */
+
   stageAttachment(input: {
     sessionId: SessionId
     source: { bytes: Uint8Array; filename: string; mediaType: string }
@@ -1214,7 +1213,7 @@ export const SESSION_COMMAND_HANDLERS = {
       }
       return { path: '', attachment }
     }
-    // The superagent's headless turn carries the staged path as text.
+
     if (agentDriven) {
       const staged = await ctx.deps.stageAttachment({
         sessionId: input.sessionId,

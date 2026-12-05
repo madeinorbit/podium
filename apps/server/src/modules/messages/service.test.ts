@@ -775,7 +775,7 @@ describe('MessageDeliveryService.send', () => {
     expect(queued[0]!.text).toContain(`· from issue:POD-${SENDER_ISSUE.seq} ·`)
   })
 
-  it('envelopes agent and superagent messages; operator stays unwrapped', async () => {
+  it('envelopes agent messages; operator stays unwrapped', async () => {
     const live = [session({ sessionId: asSessionId('s1') })]
     {
       const { svc, queued } = await harness(live)
@@ -795,10 +795,10 @@ describe('MessageDeliveryService.send', () => {
       const { svc, queued } = await harness(live)
       const r = await svc.send(
         w,
-        { kind: 'superagent' },
+        { kind: 'agent' },
         { to: { kind: 'session', id: asSessionId('s1') }, body: 'go' },
       )
-      expect(queued[0]!.text).toContain(`· from superagent ·`)
+      expect(queued[0]!.text).toContain(`· from agent ·`)
       expect(queued[0]!.text.startsWith(`[podium message ${r.message.id}`)).toBe(true)
     }
     {
@@ -867,7 +867,7 @@ describe('MessageDeliveryService.send', () => {
     const h2 = await harness(busy)
     const r2 = await h2.svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'x', urgency: 'next-turn' },
     )
     expect(r2.message.deliveryStatus).toBe('dispatched')
@@ -914,7 +914,7 @@ describe('MessageDeliveryService.send', () => {
     })
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'do this', urgency: 'next-turn' },
     )
     expect(queued).toHaveLength(1)
@@ -942,7 +942,7 @@ describe('MessageDeliveryService.send', () => {
     })
     const fyi = await hFyi.svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'fyi note', urgency: 'fyi' },
     )
     expect(hFyi.queued[0]!.sessionId).toBe('sCoord')
@@ -969,7 +969,7 @@ describe('MessageDeliveryService.send', () => {
     })
     const fall = await hFall.svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'fallback', urgency: 'interrupt' },
     )
     expect(fall.message.deliveredTo).toBe('sNew')
@@ -1519,7 +1519,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
       ])
       const r = await svc.send(
         w,
-        { kind: 'superagent' },
+        { kind: 'agent' },
         { to: { kind: 'session', id: asSessionId('s1') }, body: 'x', urgency },
       )
       expect(queued).toHaveLength(1)
@@ -1552,7 +1552,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
         ])
         const r = await svc.send(
           w,
-          { kind: 'superagent' },
+          { kind: 'agent' },
           { to: { kind: 'session', id: asSessionId('s1') }, body: 'x', urgency },
         )
         expect(queued.map((q) => q.sessionId)).toEqual(['s1'])
@@ -1599,7 +1599,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
     ])
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'x', urgency: 'next-turn' },
     )
     expect(queued.map((q) => q.sessionId)).toEqual(['s1'])
@@ -1631,7 +1631,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
     ])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'stop', urgency: 'interrupt' },
     )
     expect(interrupted).toHaveLength(1)
@@ -1649,7 +1649,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
     ])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'urgent', urgency: 'interrupt' },
     )
     expect(interrupted).toHaveLength(1)
@@ -1691,7 +1691,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
     ])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'x',
@@ -1740,7 +1740,7 @@ describe('delivery table (state × urgency × lifecycle)', () => {
     ])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'wake up', lifecycle: 'wake' },
     )
     expect(queued).toHaveLength(1)
@@ -2093,8 +2093,8 @@ describe('clamp matrix (downgrade-never-reject, recorded)', () => {
     })
   })
 
-  it('operator and superagent are unclamped', async () => {
-    for (const kind of ['operator', 'superagent'] as const) {
+  it('operator messages are unclamped', async () => {
+    for (const kind of ['operator'] as const) {
       const { svc } = await harness([
         session({ sessionId: asSessionId('s1'), agentState: WORKING }),
       ])
@@ -2270,7 +2270,7 @@ describe('pointer renderings', () => {
     )
     const r2 = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'two' },
     )
     expect(r1.message.deliveryStatus).toBe('stored')
@@ -2371,7 +2371,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
     const { svc, store } = await harness([], { now: () => clock })
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'x', expiresAt: '2026-07-13T01:00:00.000Z' },
     )
     expect(r.message.deliveryStatus).toBe('stored')
@@ -2387,7 +2387,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
     const { svc, queued, store } = await harness(sessions)
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'x',
@@ -2418,7 +2418,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
     for (let i = 0; i < 5; i++) {
       const r = await svc.send(
         w,
-        { kind: 'superagent' },
+        { kind: 'agent' },
         { to: { kind: 'issue', id: ISSUE.id }, body: `x${i}`, lifecycle: 'wait' },
       )
       expect(r.message.deliveryStatus).toBe('stored')
@@ -2439,7 +2439,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
       for (let i = 0; i < rows; i++) {
         await svc.send(
           w,
-          { kind: 'superagent' },
+          { kind: 'agent' },
           { to: { kind: 'issue', id: ISSUE.id }, body: `x${i}`, lifecycle: 'wait' },
         )
       }
@@ -2458,7 +2458,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
 
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'x', lifecycle: 'wait' },
     )
 
@@ -2489,7 +2489,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
     for (let i = 0; i < 3; i++) {
       await svc.send(
         w,
-        { kind: 'superagent' },
+        { kind: 'agent' },
         { to: { kind: 'issue', id: ISSUE.id }, body: `x${i}`, lifecycle: 'wait' },
       )
     }
@@ -2506,14 +2506,14 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
     const { svc, store } = await harness([], { now: () => clock })
     const old = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'old', lifecycle: 'wait' },
     )
     expect(old.message.expiresAt).toBeNull()
     clock = '2026-07-18T00:00:00.000Z' // +5d — inside the 7d TTL
     const young = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'young', lifecycle: 'wait' },
     )
     clock = '2026-07-21T00:00:00.000Z' // old is now 8d, young 3d
@@ -2532,7 +2532,7 @@ describe('the delivery job re-runs waiting rows (POD-7917)', () => {
     const { svc, store } = await harness([], { now: () => clock })
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'issue', id: ISSUE.id },
         body: 'x',
@@ -2845,13 +2845,13 @@ describe('stop-hook single reminder (pendingReminders)', () => {
     // A courtesy note that owes nothing.
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'fyi', urgency: 'fyi' },
     )
     // A request that IS fulfilled by a substantive (non-ack) semantic reply.
     const asked = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'q',
@@ -2891,7 +2891,7 @@ describe('steward deterministic fallback (systemAckFallback)', () => {
       session({ sessionId: asSessionId('sX'), cwd: '/wt/b' }),
     ]
     const { svc, store } = await harness(sessions)
-    // Two requests from the same sender + one from the superagent, all delivered to
+
     // s1. Only --expect-response messages are notifiable [POD-835].
     const m1 = await svc.send(
       w,
@@ -2915,7 +2915,7 @@ describe('steward deterministic fallback (systemAckFallback)', () => {
     )
     const m3 = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'm3',
@@ -2934,7 +2934,7 @@ describe('steward deterministic fallback (systemAckFallback)', () => {
     })
     const notices = await systemNotices(store)
     // #468: one PER MESSAGE (each carries its own in_reply_to marker) — 2 to the
-    // agent sender, 1 to the superagent.
+
     expect(notices).toHaveLength(3)
     expect(new Set(notices.map((m) => `${m.toKind}:${m.toId}`))).toEqual(
       new Set(['session:sX', 'operator:null']),
@@ -3708,7 +3708,7 @@ describe('synchronous send disposition [POD-834 §04b]', () => {
     ])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'HOLD the rebase',
@@ -3795,7 +3795,7 @@ describe('delivered = the agent saw it, via transcript echo [POD-834 §04d]', ()
     const { svc, store } = await harness([session({ sessionId: asSessionId('s1') })])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'did you see this?',
@@ -3819,7 +3819,7 @@ describe('delivered = the agent saw it, via transcript echo [POD-834 §04d]', ()
     ])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'x', urgency: 'next-turn' },
     )
     // An assistant turn merely quoting the id must not self-confirm it.
@@ -3907,7 +3907,7 @@ describe('delivered = the agent saw it, via transcript echo [POD-834 §04d]', ()
     })
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'slow', urgency: 'next-turn' },
     )
     expect(queued).toHaveLength(1)
@@ -3938,7 +3938,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     const { svc, queued, store } = await harness(live, { now })
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'mid-turn note',
@@ -3970,7 +3970,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     )
     const r2 = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'two' },
     )
     const s = session({ sessionId: asSessionId('s1'), issueId: ISSUE.id })
@@ -4037,7 +4037,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     const { svc, store } = await harness([session({ sessionId: asSessionId('s1') })])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'did it land?' },
     )
     await svc.onQueuedInputUnknown(r.message.id, asSessionId('s1'), 'the forward timed out')
@@ -4059,7 +4059,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
       (
         await svc.send(
           w,
-          { kind: 'superagent' },
+          { kind: 'agent' },
           { to: { kind: 'session', id: asSessionId('s1') }, body },
         )
       ).message.id
@@ -4133,7 +4133,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     const { svc, store } = await harness(sessions, { programVersion: async () => '2.1.284' })
     const { message } = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: target }, body: 'private prompt', urgency: 'next-turn' },
     )
     await svc.onQueuedInputDisprovenLate(
@@ -4234,7 +4234,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
       (
         await svc.send(
           w,
-          { kind: 'superagent' },
+          { kind: 'agent' },
           { to: { kind: 'session', id: target }, body, urgency: 'next-turn' },
         )
       ).message
@@ -4271,7 +4271,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     )
     const { message } = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: target },
         body: 'private prompt',
@@ -4314,7 +4314,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
       (
         await svc.send(
           w,
-          { kind: 'superagent' },
+          { kind: 'agent' },
           { to: { kind: 'session', id: asSessionId('s1') }, body, urgency: 'next-turn' },
         )
       ).message.id
@@ -4337,7 +4337,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
       (
         await svc.send(
           w,
-          { kind: 'superagent' },
+          { kind: 'agent' },
           { to: { kind: 'session', id: asSessionId('s1') }, body, urgency: 'next-turn' },
         )
       ).message
@@ -4353,7 +4353,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     const { svc, store } = await harness([session({ sessionId: asSessionId('s1') })])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'x', urgency: 'next-turn' },
     )
     const id = r.message.id
@@ -4372,7 +4372,7 @@ describe('turn-boundary confirmation backstop [POD-853]', () => {
     const { svc, store } = await harness([session({ sessionId: asSessionId('s1') })])
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'see file', urgency: 'next-turn' },
     )
     const typed = await svc.renderFor(r.message, asSessionId('s1'))
@@ -4607,7 +4607,7 @@ describe('event-driven delivery eligibility [POD-842]', () => {
     })
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'resume-bound',
@@ -4699,7 +4699,7 @@ describe('event-driven delivery eligibility [POD-842]', () => {
     })
     await first.svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'after cooldown',
@@ -4768,7 +4768,7 @@ describe('event-driven delivery eligibility [POD-842]', () => {
     const { svc, store } = await harness(sessions)
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'later',
@@ -4819,7 +4819,7 @@ function queuedDeliveryRow(
     id,
     threadId: asThreadId(id),
     inReplyTo: null,
-    fromKind: 'superagent',
+    fromKind: 'agent',
     fromSession: null,
     fromIssue: null,
     toKind: to.kind,
@@ -4932,7 +4932,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       queueText: async () => ({ ok: true, queued: true }),
     })
     // The sender woke this issue a minute ago: every wake of its page is held.
-    await store.messages.recordWakeCooldown('superagent|iss_a', '2026-07-12T23:59:00.000Z')
+    await store.messages.recordWakeCooldown('agent:?|iss_a', '2026-07-12T23:59:00.000Z')
     for (let i = 0; i < 4; i += 1) {
       await seedMessage(
         store.messages,
@@ -5035,7 +5035,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     await first.svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1') }])
     await runDueDelivery(first.svc)
     expect(first.queued).toHaveLength(1)
-    expect(await first.store.messages.getWakeCooldown('superagent|iss_a')).toBe(
+    expect(await first.store.messages.getWakeCooldown('agent:?|iss_a')).toBe(
       '2026-07-13T00:00:00.000Z',
     )
 
@@ -5154,7 +5154,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     await runDueDelivery(svc)
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'session', id: asSessionId('s1') }, body: 'session after rehome' },
     )
     expect(queued).toHaveLength(0)
@@ -5189,12 +5189,12 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
       const { svc, queued } = await harness(fixture())
       await svc.send(
         w,
-        { kind: 'superagent' },
+        { kind: 'agent' },
         { to: { kind: 'issue', id: ISSUE.id }, body: 'issue mail' },
       )
       await svc.send(
         w,
-        { kind: 'superagent' },
+        { kind: 'agent' },
         { to: { kind: 'session', id: asSessionId('s3') }, body: 'session mail' },
       )
       recompute(svc)
@@ -5226,7 +5226,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     const { svc, store, listCalls } = await harness(sessions)
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'held issue mail', lifecycle: 'wait' },
     )
     const reports = (svc as unknown as { deps: { issues: IssueService } }).deps.issues.reports
@@ -5376,7 +5376,7 @@ describe('event-driven delivery review boundaries [POD-842]', () => {
     })
     await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       { to: { kind: 'issue', id: ISSUE.id }, body: 'issue mail' },
     )
     resolutions = 0
@@ -5503,7 +5503,7 @@ describe('duplicate delivery of a queue-parked message [POD-1703]', () => {
 
     const r = await svc.send(
       w,
-      { kind: 'superagent' },
+      { kind: 'agent' },
       {
         to: { kind: 'session', id: asSessionId('s1') },
         body: 'still waiting',

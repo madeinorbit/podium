@@ -203,12 +203,7 @@ export type PreferenceWriter = Pick<LedgerWriter, 'commit'>
 
 export interface SettingsServiceOptions {
   telegramBindings: TelegramBindingWriter
-  /**
-   * The writer of server-originated preference writes (the Telegram setup, the
-   * superagent default seed): a system principal on the Authority, so the
-   * `userPreferences` record they change reaches the person's devices.
-   * Optional only for unit tests of the service; production always wires it.
-   */
+
   preferenceWriter?: PreferenceWriter
   telegramSetup?: TelegramSetupClient
   telegramPoll?: Pick<

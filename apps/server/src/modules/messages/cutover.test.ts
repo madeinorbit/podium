@@ -267,10 +267,6 @@ const ALLOWED_DIRECT_SENDERS: Record<string, string> = {
     'contract home — a FINDING for POD-311, which owns collapsing the two tables, not something ' +
     'to absorb into this diff. (2) `notifyCoordinator`, a `kind:"system"` workflow notice with no ' +
     'principal and no caller-supplied address.',
-  'modules/superagent/tools.ts':
-    'FINDING, reported not absorbed: the superagent tool surface reaches delivery directly. Its ' +
-    'caller is the operator’s own superagent, so today it is an operator-authority path; under ' +
-    'multi-user it needs the contract. POD-313 owns the superagent surface.',
 }
 
 describe('every path to message delivery is accounted for', () => {

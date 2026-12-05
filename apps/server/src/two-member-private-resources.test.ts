@@ -1,29 +1,3 @@
-/**
- * PRIVATE RESOURCES ARE THEIR OWNER'S (POD-6284; docs/design/multi-user-instance.md
- * §2.3, §4.1 "Private" row, gaps 2 and 4; acceptance rows MU-08 and MU-16).
- *
- * Session and worktree file bytes, transcripts, search, approvals, superagent
- * session tools, mail and automations answer only to the person they belong to.
- * The admin role adds nothing here: Alice is the admin, and every refusal below
- * that names Alice is the "including an admin" half of MU-08.
- *
- * Each refusal sits beside a CONTROL: the same call, through the same helper,
- * by the owner, answered. A refusal-only test cannot tell a working gate from a
- * broken fixture.
- *
- * Where the caller may not know the resource exists, the refusal must look
- * like absence: those tests compare the answer for somebody else's resource
- * with the answer for one that does not exist.
- *
- * Task artifacts are the opposite case (D4): they belong to the shared task,
- * so every active member reads them, and nobody else does.
- *
- * One fixture gap shapes the session cases: until POD-6283, a session on
- * Alice's task is recorded as Alice's (`two-member-gaps.test.ts`, gap 3), so
- * these tests use each member's session on their OWN task, where the recorded
- * owner is already right.
- */
-
 import {
   actorAgent,
   asAgentIdentityId,
@@ -33,9 +7,8 @@ import {
   subscriptionRowIdOf,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { writesIntoGitDir } from './modules/machines/rpc'
-import { buildSuperagentTools } from './modules/superagent/tools'
 import { fileApproval } from './test-support/approvals'
 import {
   MEMBERS,
@@ -344,67 +317,6 @@ describe('MU-08: an approval is routed to who may decide it, and decided by them
   })
 })
 
-describe('MU-08: superagent session tools reach only the thread owner’s sessions', () => {
-  const toolsFor = async (owner: MemberName) => {
-    const threadId = `thr_fixture_${owner}`
-    await store().superagent.upsertSuperagentThread({
-      id: threadId,
-      ownerUserId: MEMBERS[owner].id,
-      kind: 'btw',
-    })
-    const tools = await buildSuperagentTools(
-      {
-        modules: registry().modules,
-        repos: { list: async () => [REPO_PATH] },
-        store: store(),
-        waitPollMs: 10,
-      },
-      '',
-      threadId as never,
-    )
-    return async (name: string, args: Record<string, unknown> = {}) => {
-      const tool = tools.find((candidate) => candidate.spec.name === name)
-      if (!tool) throw new Error(`no tool ${name}`)
-      return await tool.run(args as never)
-    }
-  }
-
-  it('list_sessions lists only the owner’s sessions', async () => {
-    const alice = await toolsFor('alice')
-    const listed = JSON.parse(await alice('list_sessions')) as Array<{ sessionId: string }>
-    const ids = listed.map((row) => row.sessionId)
-    expect(ids).toContain(f.sessions.alice)
-    expect(ids).not.toContain(f.sessions.bob)
-  })
-
-  it('Alice’s thread cannot read, recap, rename or stop Bob’s session; it can reach her own', async () => {
-    const alice = await toolsFor('alice')
-    const unknown = await alice('rename_session', { sessionId: 'no-such-session', name: 'x' })
-    expect(unknown).toBe('unknown session')
-    for (const [tool, args] of [
-      ['read_session_transcript', {}],
-      ['recap_session', {}],
-      ['rename_session', { name: 'renamed by alice' }],
-      ['set_work_state', { workState: 'done' }],
-      ['snooze_session', { until: 'next-message' }],
-      ['wait_for_session', { timeoutSeconds: 0 }],
-      ['hibernate_session', {}],
-      ['kill_session', {}],
-      ['send_to_agent', { text: 'hi' }],
-    ] as const) {
-      expect(await alice(tool, { sessionId: f.sessions.bob, ...args }), tool).toBe(
-        'unknown session',
-      )
-    }
-    const bobRow = await store().sessions.getSession(f.sessions.bob)
-    expect(bobRow?.name ?? null).not.toBe('renamed by alice')
-    // Control: her own session answers.
-    expect(
-      await alice('rename_session', { sessionId: f.sessions.alice, name: 'alice renamed' }),
-    ).toBe('renamed')
-  })
-})
-
 /**
  * POD-7505: the assistant's `git` and `create_worktree` tools name a folder by
  * text. The machine is decided once, among the machines the thread's owner may
@@ -412,151 +324,6 @@ describe('MU-08: superagent session tools reach only the thread owner’s sessio
  * machine and then ran wherever the folder was registered, and `create_worktree`
  * checked nothing, so Bob's thread could read and branch Alice's checkout.
  */
-describe('POD-7505: the superagent git tools run only on the thread owner’s machines', () => {
-  const ALICE_ONLY = '/alice-only-checkout-7505'
-  const BOB_ONLY = '/bob-only-checkout-7505'
-  beforeAll(async () => {
-    await store().repos.addRepo(ALICE_ONLY, f.machines.alice)
-    await store().repos.addRepo(BOB_ONLY, f.machines.bob)
-  })
-  afterEach(() => vi.restoreAllMocks())
-
-  const toolsFor = async (owner: MemberName) => {
-    const threadId = `thr_fixture_7505_${owner}`
-    await store().superagent.upsertSuperagentThread({
-      id: threadId,
-      ownerUserId: MEMBERS[owner].id,
-      kind: 'btw',
-    })
-    const tools = await buildSuperagentTools(
-      {
-        modules: registry().modules,
-        repos: { list: async () => [REPO_PATH] },
-        store: store(),
-        waitPollMs: 10,
-      },
-      '',
-      threadId as never,
-    )
-    return async (name: string, args: Record<string, unknown>) => {
-      const tool = tools.find((candidate) => candidate.spec.name === name)
-      if (!tool) throw new Error(`no tool ${name}`)
-      return await tool.run(args as never)
-    }
-  }
-  /** The repo ops each machine's daemon was asked, as `op cwd`. */
-  const repoOps = (machine: 'alice' | 'bob') =>
-    f
-      .daemonFrames(f.machines[machine])
-      .flatMap((frame) => (frame.type === 'repoOpRequest' ? [frame] : []))
-  const opsSince = (machine: 'alice' | 'bob', from: number) =>
-    repoOps(machine)
-      .slice(from)
-      .map((frame) => `${frame.op} ${frame.cwd}`)
-  /** The machine's scan reports `root` with `worktrees`, as the daemon would after
-   *  a `git worktree add`. */
-  const scanFinds = (machine: 'alice' | 'bob', root: string, worktrees: string[]) =>
-    vi.spyOn(registry().modules.rpc, 'scanRepos').mockImplementation(async (_roots, _o, id) => ({
-      repositories:
-        id === f.machines[machine]
-          ? [
-              {
-                path: root,
-                kind: 'repository' as const,
-                branch: 'main',
-                worktrees: worktrees.map((path) => ({ path, branch: 'feat' })),
-              },
-            ]
-          : [],
-      diagnostics: [],
-    }))
-
-  it('Bob’s thread can neither read nor branch a checkout only Alice’s machine holds', async () => {
-    const bob = await toolsFor('bob')
-    const alice = await toolsFor('alice')
-    const [aliceFrom, bobFrom] = [repoOps('alice').length, repoOps('bob').length]
-    for (const op of ['status', 'log', 'branches']) {
-      expect(await bob('git', { op, cwd: ALICE_ONLY }), op).toBe('failed: no such checkout')
-    }
-    expect(await bob('create_worktree', { repoPath: ALICE_ONLY, branch: 'steal' })).toBe(
-      'failed: no such checkout',
-    )
-    // Naming her machine does not help: he may not run there.
-    expect(await bob('git', { op: 'status', cwd: ALICE_ONLY, machineId: f.machines.alice })).toBe(
-      'failed: no such checkout',
-    )
-    expect(opsSince('alice', aliceFrom)).toEqual([])
-    expect(opsSince('bob', bobFrom)).toEqual([])
-    // Control: Alice's own thread reads it, on her machine.
-    expect(await alice('git', { op: 'log', cwd: ALICE_ONLY })).toBe(
-      `${f.machines.alice} log ${ALICE_ONLY}`,
-    )
-    expect(opsSince('alice', aliceFrom)).toEqual([`log ${ALICE_ONLY}`])
-  })
-
-  it('a folder both machines hold runs on the owner’s machine, not the first one online', async () => {
-    const bob = await toolsFor('bob')
-    const alice = await toolsFor('alice')
-    const [aliceFrom, bobFrom] = [repoOps('alice').length, repoOps('bob').length]
-    expect(await bob('git', { op: 'status', cwd: REPO_PATH })).toBe(
-      `${f.machines.bob} status ${REPO_PATH}`,
-    )
-    expect(await alice('git', { op: 'status', cwd: REPO_PATH })).toBe(
-      `${f.machines.alice} status ${REPO_PATH}`,
-    )
-    expect(opsSince('bob', bobFrom)).toEqual([`status ${REPO_PATH}`])
-    expect(opsSince('alice', aliceFrom)).toEqual([`status ${REPO_PATH}`])
-  })
-
-  it('create_worktree says so when the scan that records the new worktree fails', async () => {
-    const bob = await toolsFor('bob')
-    vi.spyOn(registry().modules.checkouts, 'rescan').mockRejectedValue(new Error('scan timed out'))
-    const answer = await bob('create_worktree', { repoPath: BOB_ONLY, branch: 'feat/unscanned' })
-    expect(answer).toBe(
-      `failed: created the worktree ${BOB_ONLY}-feat-unscanned (branch feat/unscanned), but the ` +
-        'machine scan failed (scan timed out); the git tool cannot reach it until a later scan records it',
-    )
-    // A scan that answers but does not record it is said too.
-    vi.spyOn(registry().modules.checkouts, 'rescan').mockResolvedValue([])
-    expect(await bob('create_worktree', { repoPath: BOB_ONLY, branch: 'feat/missed' })).toMatch(
-      /machine scan did not record it/,
-    )
-  })
-
-  it('create_worktree runs on the owner’s machine, and git then works in the new worktree', async () => {
-    const bob = await toolsFor('bob')
-    const alice = await toolsFor('alice')
-    const worktree = `${BOB_ONLY}-feat-login`
-    const scan = scanFinds('bob', BOB_ONLY, [worktree])
-    const [aliceFrom, bobFrom] = [repoOps('alice').length, repoOps('bob').length]
-    expect(
-      JSON.parse(await bob('create_worktree', { repoPath: BOB_ONLY, branch: 'feat/login' })),
-    ).toEqual({ worktreePath: worktree, branch: 'feat/login' })
-    const [add] = repoOps('bob').slice(bobFrom)
-    expect(add).toMatchObject({
-      op: 'worktreeAdd',
-      cwd: BOB_ONLY,
-      repoRoot: BOB_ONLY,
-      args: { path: worktree, branch: 'feat/login' },
-    })
-    // The scan that records the worktree ran on his machine before the tool answered.
-    expect(scan).toHaveBeenCalledWith(expect.anything(), expect.anything(), f.machines.bob)
-    // The new worktree lives outside its repository: the request names both, and
-    // the daemon checks that git's data there is the repository's.
-    expect(await bob('git', { op: 'status', cwd: worktree })).toBe(
-      `${f.machines.bob} status ${worktree}`,
-    )
-    expect(repoOps('bob').at(-1)).toMatchObject({
-      op: 'status',
-      cwd: worktree,
-      repoRoot: BOB_ONLY,
-      worktreeRoot: worktree,
-    })
-    // It is Bob's checkout: Alice's thread does not reach it.
-    expect(await alice('git', { op: 'status', cwd: worktree })).toBe('failed: no such checkout')
-    expect(opsSince('alice', aliceFrom)).toEqual([])
-  })
-})
 
 describe('POD-7505: a root-addressed save never goes into .git', () => {
   it.each([
@@ -591,34 +358,6 @@ describe('POD-7505: a root-addressed save never goes into .git', () => {
         .slice(before)
         .filter((frame) => frame.type === 'fileWriteRequest'),
     ).toEqual([])
-  })
-})
-
-describe('Bob cannot read Alice’s superagent threads', () => {
-  it('her thread is absent from his list and his reads', async () => {
-    const threadId = 'thr_alice_private'
-    await store().superagent.upsertSuperagentThread({
-      id: threadId,
-      ownerUserId: MEMBERS.alice.id,
-      kind: 'btw',
-    })
-    await store().superagent.appendSuperagentMessage(threadId as never, {
-      role: 'user',
-      content: 'alice’s private thought',
-    })
-    const alice = await trpc('alice')
-    const bob = await trpc('bob')
-    // Control: Alice reads her own thread.
-    const own = await alice.superagent.history.query({ threadId: threadId as never })
-    expect(own.map((row) => row.content)).toContain('alice’s private thought')
-    // The thread list is a synced record delivered to its owner alone
-    // (`superagentThread`, per-user-state, POD-6675): thread-records.test.ts.
-    await expect(bob.superagent.history.query({ threadId: threadId as never })).rejects.toThrow(
-      /unknown thread/,
-    )
-    await expect(
-      bob.superagent.history.query({ threadId: 'thr_does_not_exist' as never }),
-    ).rejects.toThrow(/unknown thread/)
   })
 })
 

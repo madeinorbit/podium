@@ -323,7 +323,7 @@ export class MessageRenderer {
     }
     if (message.fromKind === 'system')
       return `system${message.fromName ? `:${message.fromName}` : ''}`
-    return message.fromKind // superagent
+    return message.fromKind
   }
 
   private async toLabel(message: MessageRow): Promise<string> {

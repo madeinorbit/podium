@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 import { asUserId, asWorkspaceId } from '@podium/model'
 import { serverControlSocketPath } from '@podium/runtime/user-socket'
 import { userCommandPrincipal } from './command-principal'
-import { SuperagentService } from './modules/superagent'
+
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { type ServerHandle, startServer } from './server'
@@ -96,7 +96,7 @@ function bootFixture(engine: 'sqlite' | 'pg', mode: ServerMode) {
     fixture.caller = appRouter.createCaller({
       registry: fixture.server.registry,
       repos: new RepoRegistry(fixture.server.registry.sessionStore),
-      superagent: new SuperagentService(fixture.server.registry),
+
       principal,
       capability: principal.capability,
       serverPlacement: { kind: 'external' },

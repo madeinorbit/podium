@@ -118,7 +118,6 @@ import type {
   PendingInteraction,
   QuestionPrompt,
   QuestionSelection,
-  QueueDrainAbandonedReason,
   QueuedTurn,
   Refusal,
   RuntimeDriver,
@@ -3765,15 +3764,6 @@ function capabilitiesFor(profile: TerminalHarnessProfile | undefined): DriverCap
   return built
 }
 
-/**
- * Who an `answered` event names, from the acting principal that answered.
- *
- * `human` requires a HUMAN — a user principal, or a person at the terminal. An
- * agent answering on a session's behalf is a `superagent`; a server job with no
- * person behind it is `policy`. The default is `policy` rather than `human`
- * because a consumer reading `human` believes somebody looked at the menu, and
- * that belief is exactly what must not be manufactured.
- */
 function answeredByFor(principal: ActingPrincipal | undefined): 'policy' | 'agent' | 'human' {
   switch (principal?.kind) {
     case 'user':

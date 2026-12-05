@@ -74,19 +74,27 @@ export class MemorySearchService {
   ) {
     const limit = Math.min(200, Math.max(1, opts.limit ?? 50))
     const scopedVisibility =
-      visibility ??
-      await this.visibility.forRequest(await this.store.sessions.loadSessions())
+      visibility ?? (await this.visibility.forRequest(await this.store.sessions.loadSessions()))
     // Revocation makes a stale allow unsafe: this batch belongs only to this
     // request, and only an explicit true survives the synchronous filter.
     const visible = async (rows: readonly ConversationIndexRow[]) => {
-      await scopedVisibility.primeNativeConversations(reader, rows.flatMap((row) =>
-        row.machineId !== undefined ? [{ machineId: row.machineId, nativeId: row.id }] : [],
-      ))
-      const readable = await Promise.all(rows.map(async (row) =>
-        row.machineId !== undefined && await scopedVisibility.mayRead(reader, {
-          class: 'conversation', machineId: row.machineId, nativeId: row.id,
-        }),
-      ))
+      await scopedVisibility.primeNativeConversations(
+        reader,
+        rows.flatMap((row) =>
+          row.machineId !== undefined ? [{ machineId: row.machineId, nativeId: row.id }] : [],
+        ),
+      )
+      const readable = await Promise.all(
+        rows.map(
+          async (row) =>
+            row.machineId !== undefined &&
+            (await scopedVisibility.mayRead(reader, {
+              class: 'conversation',
+              machineId: row.machineId,
+              nativeId: row.id,
+            })),
+        ),
+      )
       return rows.filter((_, index) => readable[index] === true)
     }
     const query = opts.query?.trim() ?? ''
@@ -113,15 +121,6 @@ export class MemorySearchService {
     return page.slice(0, limit)
   }
 
-  /**
-   * Ranked hits across every source, visible to `reader`.
-   *
-   * ONE READ SCOPE FOR THE PASS (POD-6214). The visibility checks ask for each
-   * candidate's issue and grants concurrently; the repositories' loaders batch
-   * those asks into one `IN (...)` read per table only inside a scope, and
-   * outside one each ask is its own statement. A tRPC call opens an operation,
-   * but the superagent's search tool does not, so the pass opens its own.
-   */
   async search(
     reader: MemoryReader,
     opts: { text: string; limit?: number; now?: () => number },
@@ -144,9 +143,9 @@ export class MemorySearchService {
 
     // Session grants can be revoked. Resolve once per search, never across
     // requests; missing decisions deny both hits and transcript session links.
-    const sessionReadable = await Promise.all(sessions.map((row) =>
-      visibility.mayRead(reader, { class: 'session', id: row.id }),
-    ))
+    const sessionReadable = await Promise.all(
+      sessions.map((row) => visibility.mayRead(reader, { class: 'session', id: row.id })),
+    )
     const visibleSessions = sessions.filter((_, index) => sessionReadable[index] === true)
 
     for (const row of visibleSessions) {
@@ -181,13 +180,18 @@ export class MemorySearchService {
     const issues = [
       ...textIssues,
       ...(commented.length > 0
-        ? [...(await this.store.issues.getIssues(commented)).values()].filter((row) => !row.deletedAt)
+        ? [...(await this.store.issues.getIssues(commented)).values()].filter(
+            (row) => !row.deletedAt,
+          )
         : []),
     ]
     // As with session visibility, no authorization result outlives this request.
-    const issueReadable = await Promise.all(issues.map(async (row) =>
-      !row.deletedAt && await visibility.mayRead(reader, { class: 'issue', id: row.id }),
-    ))
+    const issueReadable = await Promise.all(
+      issues.map(
+        async (row) =>
+          !row.deletedAt && (await visibility.mayRead(reader, { class: 'issue', id: row.id })),
+      ),
+    )
     const visibleIssues = new Map(
       issues.filter((_, index) => issueReadable[index] === true).map((row) => [row.id, row]),
     )
@@ -222,7 +226,11 @@ export class MemorySearchService {
       issueHits.add(issue.id)
     }
 
-    for (const row of await this.searchConversations(reader, { query: text, limit: 200 }, visibility)) {
+    for (const row of await this.searchConversations(
+      reader,
+      { query: text, limit: 200 },
+      visibility,
+    )) {
       out.push({
         kind: 'conversation',
         id: row.id,
@@ -241,12 +249,13 @@ export class MemorySearchService {
     const transcriptRows = await this.store.conversations.transcriptIndex.searchCandidates(text)
     await visibility.primeNativeConversations(reader, transcriptRows)
     const transcriptVisibility = await Promise.all(
-      transcriptRows.map(async (row) =>
-        await visibility.mayRead(reader, {
-          class: 'transcript',
-          machineId: row.machineId,
-          nativeId: row.nativeId,
-        }),
+      transcriptRows.map(
+        async (row) =>
+          await visibility.mayRead(reader, {
+            class: 'transcript',
+            machineId: row.machineId,
+            nativeId: row.nativeId,
+          }),
       ),
     )
     const visibleTranscriptRows = transcriptRows.filter((_, index) => transcriptVisibility[index])
@@ -259,8 +268,7 @@ export class MemorySearchService {
       const normalized = bestRank !== undefined && bestRank < 0 ? row.rank / bestRank : 1
       const session = visibleSessions.find(
         (candidate) =>
-          candidate.machineId === row.machineId &&
-          candidate.resumeValue === row.nativeId,
+          candidate.machineId === row.machineId && candidate.resumeValue === row.nativeId,
       )
       out.push({
         kind: 'transcript',
@@ -277,7 +285,7 @@ export class MemorySearchService {
     }
 
     for (const [key, label] of SETTINGS) {
-      if (!await visibility.mayRead(reader, { class: 'setting', id: key })) continue
+      if (!(await visibility.mayRead(reader, { class: 'setting', id: key }))) continue
       if (!label.toLowerCase().includes(lower) && !key.includes(lower)) continue
       out.push({
         kind: 'setting',

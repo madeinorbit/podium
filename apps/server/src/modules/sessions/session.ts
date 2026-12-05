@@ -122,8 +122,7 @@ export interface SessionInit {
   /** The title is locked against the prompt-title fallback (POD-7671), restored from the row. */
   titleLocked?: boolean
   workState?: WorkState
-  /** WHO created this session (provenance, issue #60): 'user', 'issue:<id>',
-   *  'superagent:<threadId>', … Absent = unknown (legacy row). */
+
   spawnedBy?: string
   /** The ADR 9 D5 A3 attribution pair, stamped at spawn from the transport
    *  principal. Optional ONLY so a session reloaded from a pre-POD-1516 row can

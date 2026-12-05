@@ -167,8 +167,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['workflow_bindings', 'One binding per workflow target, set by hand.'],
   ['agent_profiles', 'Agent profiles people define by hand.'],
   ['labels', 'The label vocabulary: one row per label name, which people create by hand.'],
-  ['superagent_queued_inputs', 'A transient queue: a row is removed when its input is consumed.'],
-  ['superagent_pending_turns', 'A transient queue: a row is removed when its turn starts.'],
+
   ['queued_messages', 'A transient queue: a row is removed when the message is delivered.'],
   ['upstream_outbox', 'A transient queue: a row is removed when the upstream accepts it.'],
   ['quota_windows', 'Rolling usage windows: a few rows per provider account per week.'],
@@ -603,10 +602,7 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'apps/server/src/store/sessions.ts:allPins',
     "The pin record builder streams each person's pins during client bootstrap; never at server startup.",
   ],
-  [
-    'apps/server/src/store/superagent.ts:allThreads',
-    'The superagentThread record builder streams stored threads during client bootstrap; never at server startup.',
-  ],
+
   [
     'apps/server/src/store/user-preferences.ts:allPreferenceRows',
     'The userPreferences record builder streams stored preferences during client bootstrap; never at server startup.',

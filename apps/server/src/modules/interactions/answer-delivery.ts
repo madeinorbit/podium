@@ -1,21 +1,3 @@
-/**
- * Answer delivery to an agent session (issue #53): the answer_question matching
- * path, extracted from the superagent tool belt so the web-callable
- * `issues.answerQuestion` command and the `answer_question` MCP tool share ONE
- * implementation of the dangerous part — deciding whether a live native menu is
- * up and which digits (if any) may touch the PTY.
- *
- * Two modes:
- *  - menu-only (the MCP tool's contract): a session without a live pending
- *    AskUserQuestion menu is a refusal, never a stray keystroke;
- *  - with `textFallback` (the Tray's issues.answerQuestion, prose interaction
- *    answers): no live menu means the answer is the ANSWERER's own message
- *    (POD-4846) — a person's words unwrapped, an agent's as its mail — stored,
- *    with a delivery status, waking a parked session.
- *    A LIVE menu whose options can't be read or matched still fails closed —
- *    free text must never land on top of an open menu.
- */
-
 import type { SessionId, TranscriptItem } from '@podium/model'
 import { type MessageDeliveryService, senderFromInboxPrincipal } from '../messages/service'
 import type { MessageWriter } from '../messages/writer'

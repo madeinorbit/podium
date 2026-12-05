@@ -1,17 +1,10 @@
-import {
-  asRepoId,
-  asThreadId,
-  asUserId,
-  firstAdminMemberId,
-  sessionUserStateRowId,
-} from '@podium/model'
+import { asRepoId, asUserId, firstAdminMemberId, sessionUserStateRowId } from '@podium/model'
 import { asCapabilityRef, asDeviceId, type Principal } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import type { FamilyState } from './modules/derived-family'
 import { disposeOracles, makeOracle } from './modules/sessions/oracle-support'
 import { SESSION_QUERIES } from './modules/sessions/queries'
-import { buildSuperagentTools } from './modules/superagent/tools'
 import { privateResourceAccess } from './private-resources'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
@@ -222,7 +215,7 @@ describe('S1 session companion records', () => {
     ])
   })
 
-  it('sessions.list checks caller visibility and superagent snoozes use the caller source', async () => {
+  it('sessions.list checks caller visibility and keeps personal markers off shared rows', async () => {
     const f = await fixture()
     // A's markers on A's own session: they are A's alone.
     await f.sessions.state.markRead(f.sessions.serverWriter, f.a, f.aSessionId)
@@ -253,40 +246,6 @@ describe('S1 session companion records', () => {
         (row) => row.sessionId === f.sessionId,
       ),
     ).toBeUndefined()
-    await f.store.superagent.upsertSuperagentThread({
-      id: 'thread:b',
-      ownerUserId: B,
-      kind: 'global',
-    })
-    const tools = await buildSuperagentTools(
-      { modules: f.reg.modules, repos: { list: async () => [] }, store: f.store, waitPollMs: 1 },
-      '',
-      asThreadId('thread:b'),
-    )
-    const tool = tools.find((entry) => entry.spec.name === 'list_sessions')!
-    const listed = JSON.parse(await tool.run({})) as {
-      sessionId: string
-      snoozedUntil?: string | null
-    }[]
-    // A's snooze is not B's, and B has none yet.
-    expect(listed.find((row) => row.sessionId === f.sessionId)).not.toHaveProperty('snoozedUntil')
-    // Far in the future: the store drops a snooze whose time has passed by the
-    // wall clock, and this read is not on the oracle's frozen clock.
-    await f.sessions.state.setSnooze(
-      f.sessions.serverWriter,
-      f.b,
-      f.sessionId,
-      '2099-10-03T00:00:00.000Z',
-    )
-    expect(
-      (JSON.parse(await tool.run({})) as typeof listed).find((row) => row.sessionId === f.sessionId)
-        ?.snoozedUntil,
-    ).toBe('2099-10-03T00:00:00.000Z')
-    const anonymous = await buildSuperagentTools(
-      { modules: f.reg.modules, repos: { list: async () => [] }, store: f.store, waitPollMs: 1 },
-      '',
-    )
-    expect(await anonymous.find((entry) => entry.spec.name === 'list_sessions')!.run({})).toBe('[]')
   })
 
   it.each([

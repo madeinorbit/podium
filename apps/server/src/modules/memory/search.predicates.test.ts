@@ -104,7 +104,6 @@ async function build() {
   vi.spyOn(store.sessions, 'loadSessions').mockResolvedValue([])
   vi.spyOn(store.issues, 'listIssueRowsWhere').mockResolvedValue([])
   vi.spyOn(store.issues, 'searchIssueComments').mockResolvedValue([])
-  vi.spyOn(store.superagent, 'listSuperagentThreads').mockResolvedValue([])
   vi.spyOn(store.conversations.index, 'searchCandidates').mockResolvedValue([])
   vi.spyOn(store.conversations.index, 'recentPage').mockResolvedValue([])
   vi.spyOn(store.conversations.transcriptIndex, 'searchCandidates').mockResolvedValue([])

@@ -273,8 +273,8 @@ describe('the user state repositories read only their own workspace', () => {
 
       expect(await store.layout.get(ALICE, 'dockTab')).toBe(`${tag}-files`)
       expect(await store.layout.getSnapshot(ALICE)).toEqual({ dockTab: `${tag}-files` })
-      expect(await store.layout.getSnapshot(BOB)).toEqual({ superOpen: tag === 'a' })
-      expect(await store.layout.keysFor(BOB)).toEqual(['superOpen'])
+      expect(await store.layout.getSnapshot(BOB)).toEqual({ 'tips.firstSend': tag === 'a' })
+      expect(await store.layout.keysFor(BOB)).toEqual(['tips.firstSend'])
       const layouts = await store.layout.allForBootReconcile(1)
       expect(layouts).toHaveLength(2)
       onlyOwn(layouts, tag)
@@ -412,7 +412,7 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
 
     // At the keys both hold: A's rows only.
     await a.layout.clear(scope, ALICE, 'dockTab')
-    await a.layout.clearMany(scope, BOB, ['superOpen'])
+    await a.layout.clearMany(scope, BOB, ['tips.firstSend'])
     await a.dockShells.remove(ALICE, `${ROOT}/w1`)
     expect(await a.dockShells.removeByWorktree(`${ROOT}/w2`)).toEqual([shell('a', 'bob')])
     await a.settings.userPreferences.clear(ALICE, 'roles.coding.model')
@@ -420,7 +420,7 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     await a.dockShells.removeBySession(shell('b', 'alice'))
     // A's own writes.
     await a.layout.set(scope, ALICE, 'dockTab', 'shell', AT)
-    await a.layout.setMany(scope, ALICE, { superOpen: true }, AT)
+    await a.layout.setMany(scope, ALICE, { 'tips.firstSend': true }, AT)
     await a.dockShells.set(ALICE, `${ROOT}/w9`, sid(9), AT)
     expect(await a.dockShells.tryClaim(ALICE, `${ROOT}/w8`, sid(8), AT)).toBe(true)
     expect(await a.dockShells.tryClaim(BOB, `${ROOT}/w2`, sid(3), AT)).toBe(true)

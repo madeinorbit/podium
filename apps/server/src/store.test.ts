@@ -7,7 +7,6 @@ import {
   asIssueId,
   asMachineId,
   asSessionId,
-  asThreadId,
   asUserId,
   firstAdminMemberId,
 } from '@podium/model'
@@ -1309,102 +1308,4 @@ describe('conversation index', () => {
     expect((await store.conversations.index.search({})).map((h) => h.id)).toEqual(['a'])
     await store.close()
   })
-})
-
-describe('SessionStore superagent threads', () => {
-  it('creates a default global thread and scopes messages by thread', async () => {
-    const s = await openTestStore(':memory:')
-    expect(
-      (await s.superagent.listSuperagentThreads(firstAdminMemberId())).some(
-        (t) => t.id === 'global',
-      ),
-    ).toBe(true)
-    await s.superagent.appendSuperagentMessage(asThreadId('global'), {
-      role: 'user',
-      content: 'hi',
-    })
-    await s.superagent.upsertSuperagentThread({
-      ownerUserId: firstAdminMemberId(),
-      id: 'btw_x',
-      kind: 'btw',
-      originSessionId: asSessionId('x'),
-    })
-    await s.superagent.appendSuperagentMessage(asThreadId('btw_x'), {
-      role: 'user',
-      content: 'ctx',
-    })
-    expect((await s.superagent.loadSuperagentMessages('global')).map((m) => m.content)).toEqual([
-      'hi',
-    ])
-    expect((await s.superagent.loadSuperagentMessages('btw_x')).map((m) => m.content)).toEqual([
-      'ctx',
-    ])
-    await s.close()
-  })
-  it('defaults message ops to the global thread', async () => {
-    const s = await openTestStore(':memory:')
-    await s.superagent.appendSuperagentMessage(asThreadId('global'), {
-      role: 'user',
-      content: 'legacy',
-    })
-    expect((await s.superagent.loadSuperagentMessages()).map((m) => m.content)).toEqual(['legacy'])
-    await s.close()
-  })
-  it('stores and reads a btw watermark', async () => {
-    const s = await openTestStore(':memory:')
-    await s.superagent.upsertSuperagentThread({
-      ownerUserId: firstAdminMemberId(),
-      id: 'btw_y',
-      kind: 'btw',
-      originSessionId: asSessionId('y'),
-    })
-    await s.superagent.setThreadWatermark('btw_y', 'item-42', '2026-06-16T08:00:00Z')
-    const t = await s.superagent.getSuperagentThread('btw_y')
-    expect(t?.watermarkItemId).toBe('item-42')
-    expect(t?.watermarkTs).toBe('2026-06-16T08:00:00Z')
-    await s.close()
-  })
-  it('clears only the targeted thread', async () => {
-    const s = await openTestStore(':memory:')
-    await s.superagent.appendSuperagentMessage(asThreadId('global'), { role: 'user', content: 'g' })
-    await s.superagent.upsertSuperagentThread({
-      ownerUserId: firstAdminMemberId(),
-      id: 'btw_z',
-      kind: 'btw',
-      originSessionId: asSessionId('z'),
-    })
-    await s.superagent.appendSuperagentMessage(asThreadId('btw_z'), { role: 'user', content: 'z' })
-    await s.superagent.clearSuperagentMessages('btw_z')
-    expect((await s.superagent.loadSuperagentMessages('global')).length).toBe(1)
-    expect((await s.superagent.loadSuperagentMessages('btw_z')).length).toBe(0)
-    await s.close()
-  })
-
-  // A json column on Postgres refuses the corrupt text at the write: SQLite only.
-  it.skipIf(testStoreEngine() === 'pg')(
-    'tolerates a corrupt tool_calls column instead of dropping the whole thread',
-    async () => {
-      // One message with unparseable tool_calls must NOT throw out of the row map and
-      // blank the entire thread's history — quarantine that field to undefined, keep
-      // the message and the rest of the thread.
-      const s = await openTestStore(':memory:')
-      await s.superagent.appendSuperagentMessage(asThreadId('global'), {
-        role: 'assistant',
-        content: 'a',
-      })
-      await s.superagent.appendSuperagentMessage(asThreadId('global'), {
-        role: 'assistant',
-        content: 'b',
-      })
-      await storeSql(s).run(
-        sql`UPDATE superagent_messages SET tool_calls = '{bad' WHERE content = 'a'`,
-      )
-
-      await s.superagent.loadSuperagentMessages('global')
-      const msgs = await s.superagent.loadSuperagentMessages('global')
-      expect(msgs.map((m) => m.content)).toEqual(['a', 'b'])
-      expect(msgs[0]?.toolCalls).toBeUndefined()
-      await s.close()
-    },
-  )
 })

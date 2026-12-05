@@ -71,7 +71,6 @@ export function memberFacts(store: SessionStore) {
               createdAt: account.createdAt,
             }),
           )
-          await store.superagent.seedMemberGlobalThread(id)
           await write(account.id, { role: account.role, status: 'active' })
           if (account.disabledAt) await write(account.id, { status: 'disabled' })
         })

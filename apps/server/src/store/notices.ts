@@ -1,20 +1,4 @@
 // workspace-scoped (POD-6959)
-/**
- * THE NOTICE INBOX STORE (POD-6881, credential management spec §13).
- *
- * One row per notice, for one person. `open` keeps ONE open notice per
- * (recipient, dedupe key): a second emit of a condition that is still open
- * changes nothing. `resolveByKey` closes every open notice of a key, whoever it
- * is for, and the next emit opens a new row. Every read and mark names the
- * recipient, so one person can never read or mark another's notice through
- * this repository.
- *
- * `notices` is a synced table (record `inboxNotice`): every write runs as one
- * change-log commit (`ChangeLogCommit`, POD-6920), which drains the database's
- * change capture and appends the records the write reached, so the change log
- * and the table commit or roll back together (the superagent thread pattern,
- * POD-6675).
- */
 
 import type { UserId } from '@podium/model'
 import { desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'

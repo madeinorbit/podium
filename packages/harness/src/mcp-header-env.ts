@@ -1,17 +1,3 @@
-/**
- * MCP HEADER VALUES TRAVEL IN THE ENVIRONMENT, NEVER IN ARGV (POD-7887).
- *
- * A mounted MCP server's headers carry secrets: the server-wide token, a session's tool token,
- * the superagent's thread token. A process's argv is readable by every user on the machine (the
- * process list); its environment only by its own user. So a harness that takes its MCP servers
- * on the command line gets each header value as an environment variable and names that variable
- * in its argv: Codex with `env_http_headers` (and `bearer_token_env_var` for the bearer), and
- * keeps those variables out of the commands the agent runs (POD-7893).
- *
- * Claude has no switch that keeps a named variable out of its Bash tool's commands, so Claude
- * takes none of these: its servers ride an owner-only file (`claude-mcp-config.ts`, POD-7896).
- */
-
 /** The prefix of every variable a header value rides in, so the names say what they hold, and
  *  so a harness that can keep variables out of the commands the agent runs can name them all
  *  with one pattern (POD-7893). */

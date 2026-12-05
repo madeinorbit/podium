@@ -1,13 +1,4 @@
 // workspace-scoped (POD-6959)
-import type { WriteScope } from '@podium/sync'
-import { captureWrite } from '../sync/capture-pg'
-import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
-import { CommittedRows } from './committed-rows'
-/**
- * Messages aggregate — owns the unified `messages` table (#237)
- * one durable row per inter-agent / superagent / system / UI
- * message, with the delivery ledger as columns on the row.
- */
 
 import {
   type ActorRef,
@@ -37,6 +28,7 @@ import {
   type QueueDrainAbandonedReason,
   RuntimeAttachmentRef,
 } from '@podium/protocol/daemon'
+import type { WriteScope } from '@podium/sync'
 import {
   and,
   asc,
@@ -61,6 +53,9 @@ import {
 } from 'drizzle-orm'
 import { alias, type SQLiteUpdateSetSource } from 'drizzle-orm/sqlite-core'
 import type { messages as messagesTable } from '../migrations/schema'
+import { captureWrite } from '../sync/capture-pg'
+import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
+import { CommittedRows } from './committed-rows'
 import { dialectOf } from './executor/dialect-prepared'
 import type {
   StoreDrizzle,

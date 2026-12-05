@@ -1,4 +1,4 @@
-import { asIssueId, asMachineId, asThreadId, asUserId, firstAdminMemberId } from '@podium/model'
+import { asIssueId, asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { SearchResultWire } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -519,16 +519,6 @@ describe('search.query tRPC', () => {
           title: 'classifiedneedle issue',
         }),
     )
-    await store.superagent.upsertSuperagentThread({
-      id: 'private-thread',
-      ownerUserId: bob,
-      kind: 'btw',
-      title: 'classifiedneedle superagent',
-    })
-    await store.superagent.appendSuperagentMessage(asThreadId('private-thread'), {
-      role: 'assistant',
-      content: 'classifiedneedle private thread body',
-    })
 
     // Bob's TASK is shared (design §2.2, POD-6288): it is the one hit another
     // member gets. His session, conversation, transcript and thread stay his.
@@ -544,7 +534,6 @@ describe('search.query tRPC', () => {
     expect(new Set(bobHits.map((hit) => hit.kind))).toEqual(
       new Set(['session', 'issue', 'conversation', 'transcript']),
     )
-    expect(bobHits.some((hit) => hit.id === 'superagent:private-thread')).toBe(true)
   })
 
   it('filters hidden transcript ranks before normalizing visible results', async () => {
@@ -617,7 +606,7 @@ describe('search.query tRPC', () => {
     registries.push(registry)
     await attachHostDaemon(registry, () => {})
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     return {
       registry,
       trpc: appRouter.createCaller({

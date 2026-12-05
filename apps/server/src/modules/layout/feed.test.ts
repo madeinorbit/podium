@@ -180,10 +180,10 @@ function build() {
 describe('layout rows scope to the owning user on the Authority feed', () => {
   it('Alice write is on Alice bootstrap; Bob bootstrap is empty; row exists', async () => {
     const { authority, service, repo, writer } = build()
-    await service.set(writer, ALICE, { dockTab: 'files', superOpen: true }, 't')
+    await service.set(writer, ALICE, { dockTab: 'files', 'tips.firstSend': true }, 't')
 
     // Positive control: durable storage holds the row for Alice.
-    expect(repo.getSnapshot(ALICE)).toEqual({ dockTab: 'files', superOpen: true })
+    expect(repo.getSnapshot(ALICE)).toEqual({ dockTab: 'files', 'tips.firstSend': true })
     expect(repo.getSnapshot(BOB)).toEqual({})
 
     const aliceWorld = await authority.bootstrap(humanPrincipal(ALICE))
@@ -193,7 +193,7 @@ describe('layout rows scope to the owning user on the Authority feed', () => {
     const bobLayout = bobWorld.changes.filter((c) => c.entity === 'userLayout')
 
     expect(aliceLayout.map((c) => c.entityId).sort()).toEqual(
-      [layoutRowId(ALICE, 'dockTab'), layoutRowId(ALICE, 'superOpen')].sort(),
+      [layoutRowId(ALICE, 'dockTab'), layoutRowId(ALICE, 'tips.firstSend')].sort(),
     )
     expect(bobLayout).toEqual([])
 

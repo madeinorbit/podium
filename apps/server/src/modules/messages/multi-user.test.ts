@@ -221,7 +221,7 @@ describe('a queued send is re-authorized at the drain, not at accept', () => {
     // Defence in depth, and it is not redundant: the gate's address resolution
     // protects callers that COME THROUGH the gate, but the substrate has
     // internal senders that call `send()` directly with a real issue id — the
-    // spawn-on-wake seam, the superagent, system notices. For those the
+
     // apply-time gate is the only thing standing between an unauthorized sender
     // and a row in the target's legacy mailbox, and a mirror row is visible
     // there whether or not delivery ever succeeds.

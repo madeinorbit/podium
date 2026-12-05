@@ -54,7 +54,6 @@ import {
   parseReadPositionRowId,
   parseSessionUserStateRowId,
   parseSubscriptionRowId,
-  parseSuperagentThreadRowId,
   parseTabOrderRowId,
   parseUserPreferencesRowId,
   parseWorkflowBindingRowId,

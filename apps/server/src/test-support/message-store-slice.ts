@@ -31,7 +31,6 @@ import { instrumentDriver, statementProbeHubFor } from '../store/executor/statem
 import { type GlobalQueries, legacyWorkspaceQueries } from '../store/executor/sync-drizzle'
 import { MessagesRepository } from '../store/messages'
 import { MessagingSessionAttachmentsRepository } from '../store/messaging-session-attachments'
-import { MessagingTopicsRepository } from '../store/messaging-topics'
 import { NotificationFactsRepository } from '../store/notification-facts'
 import { SessionsRepository } from '../store/sessions'
 import { TelegramBindingsRepository } from '../store/telegram-bindings'
@@ -45,7 +44,7 @@ import { stageASeam } from './stage-a-seam'
 export interface MessageStoreSlice {
   readonly engine: TestStoreEngine
   readonly messages: MessagesRepository
-  readonly messagingTopics: MessagingTopicsRepository
+
   readonly messagingSessionAttachments: MessagingSessionAttachmentsRepository
   readonly telegramBindings: TelegramBindingsRepository
   readonly notificationFacts: NotificationFactsRepository
@@ -79,7 +78,7 @@ function sliceOver(slice: SliceStore): MessageStoreSlice {
   return {
     engine: slice.engine,
     messages: drained(new MessagesRepository(queries)),
-    messagingTopics: drained(new MessagingTopicsRepository(queries)),
+
     messagingSessionAttachments: drained(new MessagingSessionAttachmentsRepository(queries)),
     telegramBindings: drained(new TelegramBindingsRepository(queries)),
     notificationFacts: drained(new NotificationFactsRepository(queries)),

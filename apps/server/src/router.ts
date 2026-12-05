@@ -1,48 +1,6 @@
-import {
-  AgentKind,
-  ArtifactIdField,
-  AutomationIdField,
-  AutomationScheduleKind,
-  AutomationSessionMode,
-  asThreadId,
-  IssueIdField,
-  isAgentKind,
-  MachineIdField,
-  type MessageRecordWire,
-  ResumeRef,
-  SessionIdField,
-  ThreadIdField,
-  WorkState,
-} from '@podium/model'
-import { clientSwitchTraceSchema, type FileReadResultMessage } from '@podium/protocol'
+import { MachineIdField, type MessageRecordWire } from '@podium/model'
 import { loadConfig, resolvePublicUrl } from '@podium/runtime/config'
-import {
-  applyJoin,
-  applyMode,
-  applySetup,
-  getUpdateChannel,
-  NETWORK_OPTIONS,
-  networkOptionCommand,
-  setUpdateChannel,
-  validatePublicUrl,
-} from '@podium/runtime/setup'
-import {
-  readTelemetryState,
-  resetInstallId,
-  setConsent,
-  shouldAskForConsent,
-} from '@podium/telemetry'
-import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
-import {
-  type CloudAgentKind,
-  type CloudRepoRequest,
-  type CloudRuntimeProvider,
-  CloudRuntimeUnavailableError,
-  disabledCloudRuntimeProvider,
-  toCloudAgentSourceSession,
-} from './cloud-runtime'
-import { getFeatureStates } from './features'
 import { buildJoinCommand } from './hub/machines-join'
 import { agentProfileFamilyProcedures } from './modules/agent-profiles/trpc'
 import { automationProcedures } from './modules/automations/trpc'
@@ -88,9 +46,6 @@ import { shellFamilyProcedures } from './modules/shells/trpc'
 import { syncWriteProcedures } from './modules/sync-write/trpc'
 import { updateProcedures } from './modules/updates/trpc'
 import { vaultFamilyProcedures } from './modules/vault/trpc'
-import type { RegistryModules } from './relay'
-import { canonicalizeRepoOrigin } from './repo-id'
-import { isAllowedRoot } from './root-allowlist'
 
 // The request Context, the shared `t` instance, and the ctx accessors live in
 // ./trpc so the derived issues router (modules/issues/trpc.ts) shares them
@@ -123,7 +78,7 @@ import { visibleMachinesFor } from './modules/sessions/command-ctx'
 import { sessionFamilyProcedures } from './modules/sessions/trpc'
 import { workflowFamilyProcedures } from './modules/workflows/trpc'
 import { syncRoute } from './modules/write-routes/sync'
-import { type Context, mods, t } from './trpc'
+import { type Context, t } from './trpc'
 
 /**
  * AGENT-MAIL DERIVATION (POD-729, the same join POD-380 applied to the presence
@@ -223,18 +178,11 @@ function mailQuery<Out = unknown>(name: MailProcName) {
  */
 const sessionFamily = sessionFamilyProcedures()
 
-/** The eight superagent thread writes (POD-383): thin LEGACY adapters onto
- *  `sync.submit` since POD-6419, for the shipped clients that still call them.
- *  Built once here for the same reason as `sessionFamily`: the spread stays
- *  readable at the router while the CONTRACT TABLE decides the membership. */
-
 /** The four settings writes, built from their contracts at module load
  *  (POD-420). The CONTRACT TABLE decides membership,
  *  and the spread stays readable beside the read and the three hand-written
  *  procedures the `settings` router also serves. */
 const settingsFamily = settingsFamilyProcedures()
-
-import type { SnoozeMap } from './store/types'
 
 /**
  * THE DERIVED FLEET-FAMILY PROCEDURES (POD-384), built once at module load and
@@ -332,13 +280,7 @@ export const appRouter = t.router({
   shells: t.router(shellFamilyProcedures()),
   // set: until === null => "until next message"; ISO string => timed.
   snoozes: t.router({ ...queryProcedures('snoozes', SNOOZE_QUERIES), ...sessionFamily.snoozes }),
-  /**
-   * DERIVED (POD-383) plus its two reads. `superagent.send` USED TO LIVE HERE, a
-   * byte-identical alias of `sendTurn` forwarding to the same service method. It
-   * is deleted: eleven callers name `sendTurn` and none has ever named `send`, so
-   * POD-1075's rule — persistence decides between two names for one thing —
-   * retires the alias rather than the entry.
-   */
+
   conversations: t.router(conversationFamilyProcedures()),
   search: t.router(queryProcedures('search', SEARCH_QUERIES)),
   settings: t.router({

@@ -138,7 +138,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/issues.ts:issuesOfLabels', SIZES],
   ['apps/server/src/store/workflows.ts:runIdsOfRevisions', SIZES],
   ['apps/server/src/store/sessions.ts:tabOrdersOfUsers', SIZES],
-  ['apps/server/src/store/superagent.ts:threadsOfIds', SIZES],
+
   ['apps/server/src/store/workflows.ts:workflowsOfIds', SIZES],
   ['apps/server/src/store/workflows.ts:revisionsOfIds', SIZES],
   ['apps/server/src/store/workflows.ts:runsOfIds', SIZES],
@@ -286,7 +286,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/events.ts:relationshipSubscriptionFor', SIZES],
   ['apps/server/src/store/events.ts:matchingSubscriptions', ['r|1', 'a|1', 'ra|4']],
   ['apps/server/src/store/sessions.ts:upsertSessionsOfShape', ['2|0|id', '4|1|id', '4|31|id']],
-  ['apps/server/src/store/superagent.ts:setThreadBinding', ['podiumSessionId,updatedAt']],
+
   ['apps/server/src/store/machines.ts:rotateCredentialOf', ['null', 'key']],
   ['apps/server/src/store/issues.ts:issuesByIds', SIZES],
   ['apps/server/src/store/issues.ts:issueAccessByIds', SIZES],

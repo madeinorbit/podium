@@ -2424,7 +2424,7 @@ describe('bootEvents', () => {
     })
     // Must match the LIVE PreToolUse translation shape (needs_user/question), not a
     // turn_completed 'question' verdict: idle/question after a restart hid the menu
-    // from the superagent answer_question gate and NEEDS-ATTENTION grouping.
+
     expect(events).toEqual([
       {
         kind: 'needs_user',

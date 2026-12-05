@@ -175,28 +175,9 @@ export interface HeadlessDeps {
   reattachMachineAccess(machineId: MachineId): Promise<BindingMachineAccess>
 }
 
-/**
- * Headless harness sessions (concierge unification): persistent, PTY-less session
- * rows the superagent drives turn-by-turn. Sessions are established on the
- * daemon via `spawn`/`reattach` carrying `requestedDriverId: 'headless'` (no
- * manifest `select()` ever returns it); turns ride the driver-contract WS
- * relay (`runtimeSendRequest` with headless fields, `gateway.interrupt`,
- * `gateway.events`, `runtimeSnapshot` plus the shared transcript read).
- */
 export class HeadlessService {
   constructor(private readonly deps: HeadlessDeps) {}
 
-  /**
-   * Create a headless harness session row: a persistent, PTY-less session the
-   * superagent drives turn-by-turn. Status is 'live' for as long
-   * as the thread exists. Also establishes the daemon-side headless session
-   * via `spawn` with `requestedDriverId: 'headless'` (fire-and-forget; the turn
-   * path retries if the daemon has not bound it yet).
-   *
-   * THE ROW COMMITS THROUGH `writer` (ADR 12 D9, POD-6606): a superagent or ship
-   * command's own, or the named origin of the server work that asked (the turn
-   * runner, the bridge, the shipping lanes). This service has no writer of its own.
-   */
   async createHeadlessSession(
     writer: SessionWriter,
     input: {

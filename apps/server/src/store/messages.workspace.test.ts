@@ -1,26 +1,4 @@
-/**
- * MAIL AND MESSAGING ARE A WORKSPACE'S (POD-6959 design 2.4, 2.5; task POD-7017).
- *
- * Two workspaces over one database of the run's engine (`openMessageStoreSlices`), each seeded through its own
- * repositories with its own sessions, messages, read receipts, wake cooldowns, chat topics,
- * chat attachments, Telegram bindings and notification facts.
- * Both workspaces hold the SAME ids and natural keys (POD-7025): the same sessions, messages,
- * issues, chat, thread, cooldown key, fact keys and people. Every key leads with workspace_id
- * (POD-7024), so the same id is two rows, told apart only by the workspace. The content
- * differs (message bodies, timestamps, which message a session read, the superagent thread,
- * a fact's source), so a read that crossed over would answer the other workspace's content.
- * Where a case needs an id the other workspace does not hold, it plants one only the other
- * holds (`only-<tag>…`).
- *
- * For every repository method of the group (messages, messaging topics, messaging session
- * attachments, Telegram bindings, notification facts):
- *   - a read answers only its own workspace's rows, including the reads no id narrows (the
- *     operator's mail, the queue, the chat feed, every binding, the expired facts);
- *   - an update, delete or upsert in one workspace leaves the other's rows unchanged, both for
- *     the ids the two share and for ids only the other holds, which must find nothing to change.
- */
-
-import { asIssueId, asThreadId, asUserId } from '@podium/model'
+import { asIssueId, asUserId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
@@ -57,7 +35,6 @@ import {
   TABLES,
   TARGET,
   type Tag,
-  THREAD,
   WS,
 } from '../test-support/workspace-seeds/messages'
 
@@ -228,18 +205,6 @@ describe('the messaging repositories read only their own workspace', () => {
     ] as const) {
       const other = otherOf(tag)
       const at = AT_OF[tag]
-      const topics = store.messagingTopics
-      const topic = {
-        issueId: iss(1),
-        chatId: CHAT,
-        threadRef: THREAD,
-        superagentThreadId: `${tag}-thread-sa`,
-        updatedAt: at,
-      }
-      expect(await topics.listForChat(CHAT)).toEqual([topic])
-      expect(await topics.getByIssue(CHAT, iss(1))).toEqual(topic)
-      expect(await topics.getByThreadRef(CHAT, THREAD)).toEqual(topic)
-
       const attachments = store.messagingSessionAttachments
       const attachment = {
         chatId: CHAT,
@@ -385,13 +350,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     expect(await rowsOf(a, 'b')).toEqual(before)
 
     // A's own upserts, at the keys both hold.
-    await a.messagingTopics.upsert({
-      issueId: iss(1),
-      chatId: CHAT,
-      threadRef: 'thread-2',
-      superagentThreadId: asThreadId('a-thread-sa'),
-      updatedAt: NOW,
-    })
     await a.messagingSessionAttachments.upsert({
       chatId: CHAT,
       threadRef: '',
@@ -423,7 +381,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
 
     expect(await rowsOf(a, 'b')).toEqual(before)
     // And A's own writes landed.
-    expect((await a.messagingTopics.getByIssue(CHAT, iss(1)))?.threadRef).toBe('thread-2')
     expect((await a.messagingSessionAttachments.get(CHAT, ''))?.sessionId).toBe(sid(2))
     expect((await a.telegramBindings.list()).map((row) => row.boundAt)).toEqual([NOW])
     // A's live claims are retired, and its sweep deleted its expired one.
@@ -437,7 +394,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     ])
     // B still reads all of its own rows of the same keys.
     expect(await b.notificationFacts.hasActive(fact(1), TARGET, NOW)).toBe(true)
-    expect((await b.messagingTopics.getByIssue(CHAT, iss(1)))?.threadRef).toBe(THREAD)
     expect((await b.telegramBindings.list()).map((row) => row.chatId).sort()).toEqual([
       CHAT,
       ONLY_CHAT,

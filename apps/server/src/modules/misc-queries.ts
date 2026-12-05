@@ -1,34 +1,11 @@
-/**
- * THE SMALL READ-ONLY SURFACES (POD-314) — `search`, `git`, `usage`, `quota`,
- * `features`, and the remaining reads of `superagent`, `settings` and
- * `automations`.
- *
- * ONE FILE, and the grouping is by SHAPE rather than by feature: every table
- * below belongs to a router that serves reads only, or whose writes some other
- * issue already derived. None of them warranted a module directory of its own —
- * `usage` and `quota` are one procedure each — and scattering nine one-entry
- * files would have made the surface harder to read, not easier.
- *
- * NOT CONTRACTS. A `visibility` class describes what a command WRITES and these
- * write nothing. The family audits check procedure TYPE, so a write cannot join
- * them by being spelled as a query.
- *
- * THE `git` AND `files` SURFACES SHARE A GATE, deliberately: both run the repo
- * root allowlist, and `git` imports the same `assertAllowedRoot` the file family
- * declares rather than restating the check. Three procedures that each spelled
- * out `isAllowedRoot(...)` was the shape this replaces.
- */
-
 import {
   AutomationIdField,
-  asThreadId,
   asUserId,
   IssueIdField,
   type MachineId,
   MachineIdField,
   type SessionId,
   type TaskCostComparisonWire,
-  ThreadIdField,
 } from '@podium/model'
 import { loadConfig } from '@podium/runtime/config'
 import { TRPCError } from '@trpc/server'

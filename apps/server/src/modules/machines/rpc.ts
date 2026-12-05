@@ -30,7 +30,6 @@ import {
 } from '@podium/model'
 import type {
   AccessField,
-  BrowseDirsResultMessage,
   CodexCompleteResultMessage,
   CodexLlmMessageWire,
   CodexLlmToolWire,
@@ -116,7 +115,6 @@ import type {
   TurnReceipt,
 } from '@podium/protocol/daemon'
 import { CAP_RUNTIME_COMPACT, contextReadFailure } from '@podium/protocol/daemon'
-import { TRPCError } from '@trpc/server'
 import { knownPathsFor } from '../../file-relay-policy'
 import type { RpcDaemonFrame, RpcDaemonFrameType } from '../../gateway/daemon-frame-routing'
 import { inferRepoFromRoots } from '../../repo-registry'
@@ -127,7 +125,7 @@ import {
   type DaemonRequestPort,
   daemonRequestKind,
 } from '../daemon-request'
-import type { LakeReadSession, MemoryService } from '../memory/service'
+import type { MemoryService } from '../memory/service'
 import type { MemoryReader } from '../memory/types'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import type { PortableStateWriteFence } from '../server-transfer/portable-fence'
@@ -1093,19 +1091,6 @@ export class DaemonRpcService {
     )
   }
 
-  /**
-   * {@link repoOp} IN A FOLDER A CALLER NAMED (POD-7503): the git panel, file
-   * search and the superagent's tools. The folder must sit under a registered
-   * repository, and the daemon resolves both and refuses a folder outside it, so
-   * a symlink inside a repository cannot point git at another checkout. Server
-   * records (issue worktrees, registered repositories, session folders) keep
-   * {@link repoOp}: a worktree may live outside every registered repository.
-   *
-   * A folder under no registered repository may still be one of a repository's
-   * linked worktrees on record (POD-7505): the request then names both, and the
-   * daemon refuses unless the folder is in that worktree and git's data there is
-   * the repository's.
-   */
   async rootRepoOp(
     op: RepoOp,
     root: string,

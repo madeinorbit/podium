@@ -15,18 +15,18 @@ describe('MessageRenderer.pointerText (POD-2143)', () => {
   it('names each sender once with its message ids, in a shape the client parses', async () => {
     const text = await renderer.pointerText([
       row('msg_a', 'operator'),
-      row('msg_b', 'superagent'),
+      row('msg_b', 'system'),
       row('msg_c', 'operator'),
     ])
     expect(text).toMatch(
-      /^\[podium\] 3 message\(s\) from operator \(msg_a, msg_c\), superagent \(msg_b\) — run 'podium issue mail inbox'/,
+      /^\[podium\] 3 message\(s\) from operator \(msg_a, msg_c\), system \(msg_b\) — run 'podium issue mail inbox'/,
     )
     expect(text).not.toContain('\n')
     expect(parseMailPointer(text)).toEqual({
       count: 3,
       senders: [
         { from: 'operator', ids: ['msg_a', 'msg_c'] },
-        { from: 'superagent', ids: ['msg_b'] },
+        { from: 'system', ids: ['msg_b'] },
       ],
       rest: '',
     })

@@ -46,10 +46,15 @@ describe('UserLayoutRepository', () => {
     await layout.setMany(
       fixtureWriteScope(),
       ALICE,
-      { dockTab: 'files', superOpen: true, 'tips.enabled': 'false' },
+      { dockTab: 'files', 'tips.firstSend': true, 'tips.enabled': 'false' },
       AT,
     )
-    await layout.setMany(fixtureWriteScope(), BOB, { dockTab: 'shell', superOpen: false }, AT)
+    await layout.setMany(
+      fixtureWriteScope(),
+      BOB,
+      { dockTab: 'shell', 'tips.firstSend': false },
+      AT,
+    )
 
     const whole = await layout.allForBootReconcile()
     expect(whole.filter((row) => row.userId === ALICE || row.userId === BOB)).toHaveLength(5)
@@ -60,13 +65,13 @@ describe('UserLayoutRepository', () => {
 
   it('writes and reads a snapshot for one user only', async () => {
     await layout.set(fixtureWriteScope(), ALICE, 'dockTab', 'files', AT)
-    await layout.set(fixtureWriteScope(), ALICE, 'superOpen', true, AT)
+    await layout.set(fixtureWriteScope(), ALICE, 'tips.firstSend', true, AT)
     await layout.set(fixtureWriteScope(), BOB, 'dockTab', 'shell', AT)
 
-    expect(await layout.getSnapshot(ALICE)).toEqual({ dockTab: 'files', superOpen: true })
+    expect(await layout.getSnapshot(ALICE)).toEqual({ dockTab: 'files', 'tips.firstSend': true })
     expect(await layout.getSnapshot(BOB)).toEqual({ dockTab: 'shell' })
     expect(await layout.get(ALICE, 'dockTab')).toBe('files')
-    expect(await layout.get(BOB, 'superOpen')).toBeUndefined()
+    expect(await layout.get(BOB, 'tips.firstSend')).toBeUndefined()
   })
 
   it('setMany is atomic on the closed set and refuses a free-form key', async () => {

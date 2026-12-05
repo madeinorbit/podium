@@ -19,10 +19,6 @@ export interface McpToolProvider {
   callMcpTool(name: string, args: Record<string, unknown>): Promise<string>
 }
 
-/**
- * What the `/mcp` route serves (POD-7776): every call names its caller. Mapping a calling
- * session to a superagent thread is the provider's own business (part 3 of POD-7770's cut).
- */
 export interface McpRouteProvider {
   /** The caller lets the provider shape specs per caller (the concierge gate's `confirmed`). */
   mcpToolSpecs(
@@ -43,21 +39,6 @@ interface JsonRpcRequest {
   params?: { name?: string; arguments?: Record<string, unknown> }
 }
 
-/**
- * Minimal MCP server over HTTP (JSON-RPC POST) exposing Podium's orchestrator
- * tools to a harness agent. Stateless and tools-only: `initialize`, `tools/list`,
- * `tools/call`, with `notifications/*` acknowledged. Gated by a bearer token (the
- * loopback HTTP surface is same-trust, but the token stops stray local processes).
- *
- * Caller identity (POD-7776): the server-wide token is the first gate; the caller is then named
- * by an opaque token in a header of its own, never by a raw id or the URL (the URL leaks into
- * process lists and logs). A session's tool mount sends its session tool token in
- * {@link MCP_SESSION_HEADER}; `resolveSession` maps it to the session from the database, so a
- * server restart or a second server process recognises the same session. The superagent's
- * per-turn mount still sends its per-thread token in {@link MCP_THREAD_HEADER} (issue #67;
- * LEGACY: part 3 of POD-7770's cut removes it). A call that names no known caller is refused
- * with 401: no tool runs "blind".
- */
 export function registerMcpRoute(
   app: Hono,
   provider: McpRouteProvider,

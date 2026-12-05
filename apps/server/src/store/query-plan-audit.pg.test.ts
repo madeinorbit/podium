@@ -141,8 +141,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ['workflow_bindings', 'One binding per workflow target, set by hand.'],
   ['agent_profiles', 'Agent profiles people define by hand.'],
   ['labels', 'The label vocabulary: one row per label name, which people create by hand.'],
-  ['superagent_queued_inputs', 'A transient queue: a row is removed when its input is consumed.'],
-  ['superagent_pending_turns', 'A transient queue: a row is removed when its turn starts.'],
+
   ['queued_messages', 'A transient queue: a row is removed when the message is delivered.'],
   ['upstream_outbox', 'A transient queue: a row is removed when the upstream accepts it.'],
   ['quota_windows', 'Rolling usage windows: a few rows per provider account per week.'],
@@ -669,10 +668,7 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'apps/server/src/store/shipping.ts:allReceipts',
     'The shipping record builders stream receipt rows during client bootstrap; never at server startup.',
   ],
-  [
-    'apps/server/src/store/superagent.ts:allThreads',
-    'The superagentThread record builder streams stored threads during client bootstrap; never at server startup.',
-  ],
+
   [
     'apps/server/src/store/transcript-costs.ts:attributedCosts',
     'Whole-table read (POD-6172): the cost sheet ranks every costed task (CostService.tasks); tokens are summed from a JSON column, so the ranking cannot be paged in SQL.',
@@ -914,14 +910,6 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
     },
   ],
 
-  [
-    'apps/server/src/store/superagent.ts:syncTurnRunning [undefined]',
-    {
-      values: [WS_LITERAL, WS_LITERAL, 'true', WS_LITERAL, 'false'],
-      reason:
-        "Clears the running flag of threads with no pending turn. The flag's value `true` is a bound parameter, so the generic plan takes half the threads as running and joins whole tables. For the value itself, where running threads are few, Postgres reads idx_superagent_threads_running, as SQLite is told to, and it keeps that custom plan: it costs a fraction of the generic one.",
-    },
-  ],
   [
     'apps/server/src/store/machine-commands.ts:expireDue [undefined]',
     {

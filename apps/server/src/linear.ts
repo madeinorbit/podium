@@ -1,12 +1,6 @@
 import type { IssueId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 
-/**
- * Minimal Linear GraphQL client for the superagent's ticket tools. Raw fetch —
- * three queries don't justify an SDK. All functions throw on HTTP/GraphQL
- * errors; the tool layer turns that into a tool-result string.
- */
-
 const ENDPOINT = 'https://api.linear.app/graphql'
 
 async function gql<T>(

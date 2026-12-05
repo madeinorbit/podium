@@ -28,7 +28,7 @@ async function makeRegistry(): Promise<SessionRegistry> {
 }
 
 const USER = firstAdminMemberId()
-const PATCH = { 'roles.superagent.harness': 'codex' }
+const PATCH = { 'roles.background.harness': 'codex' }
 
 describe('settings.changed waits for the commit (POD-6349)', () => {
   it('with no unit of work open, the event fires before the write returns (unchanged)', async () => {
@@ -56,7 +56,7 @@ describe('settings.changed waits for the commit (POD-6349)', () => {
 
     expect(changed).not.toHaveBeenCalled()
     const settings = await reg.sessionStore.settings.getSettingsFor(USER)
-    expect(readSettingsLeaf(settings, 'roles.superagent.harness')).not.toBe('codex')
+    expect(readSettingsLeaf(settings, 'roles.background.harness')).not.toBe('codex')
   })
 
   it('a committed change tells each subscriber exactly once, after the commit', async () => {

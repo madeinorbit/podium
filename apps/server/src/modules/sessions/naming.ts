@@ -71,11 +71,6 @@ export interface SessionNamingPorts {
 export class SessionNaming {
   constructor(private readonly ports: SessionNamingPorts) {}
 
-  /**
-   * A HUMAN names the session (web rename, superagent `rename_session`) — the
-   * curated slot, stamped `nameSource = 'user'`. That stamp is sovereign:
-   * {@link setAgentName} refuses against it forever after.
-   */
   rename(
     writer: SessionWriter,
     { sessionId, name }: { sessionId: SessionId; name: string },

@@ -1,62 +1,8 @@
-/**
- * ANSWERING AN AGENT'S QUESTION IS AN EFFECT RECORD (POD-6415, ADR 12 D5 E2 and
- * O3; decided on POD-6241).
- *
- * An answer is delivered to a running agent: digits typed at a live menu, a
- * reply over a protocol driver, or the answerer's own message when no menu is
- * up. That is work on a machine, so it has no place inside a request. It is a
- * one-off action of kind `session.answer`, one kind for every way Podium
- * answers, chosen by `via`:
- *
- *  - `menu`: `sessions.answerAskUserQuestion`'s choices for the live menu;
- *  - `interaction`: `interactions.answer` on a durable ask row (`text`, or an
- *    already-typed `answer`); the row's own claim-before-delivery order holds;
- *  - `issue`: the Tray's `issues.answerQuestion`, whose TARGET is the issue (its
- *    write gate, as before); the run is that command's own code, which reads
- *    the asking session the issue recorded and clears the question after the
- *    delivery;
- *  - `tool`: the superagent's `answer_question` tool, menu only.
- *
- * TARGET. A session the writer may type at: the command plane's own gate for
- * `sessions.answerAskUserQuestion` (the session is visible, machine `use`, the
- * issue scope). An `issue` answer names the issue, and the issue family decides.
- * The input must address the target (`admit`): an ask row of another session
- * reads as a missing one.
- *
- * NO READY GATE. The old routes delivered at once and answered what delivery
- * said (a session whose machine is away refuses there), so a record runs at once
- * too. DEADLINE: one minute, the contract's online-only rule. An answer typed
- * later would land on whatever menu is up by then.
- *
- * RUN: once per record id (the runner's claim), as the writer re-read NOW
- * ({@link writerPrincipalNow}) and re-gated on the target. A refusal is `failed`
- * with the old reply as its result, so the old routes answer unchanged.
- *
- * RECOVER (the server stopped mid-run): an ask row that shows the answer
- * delivered is `succeeded`; an ask row still open was never claimed, so nothing
- * was typed and it is safely `failed`; an issue whose question is cleared is
- * `succeeded`. Anything else is `unknown`: digits may or may not have been
- * typed, and the session is where to look.
- *
- * THE OLD ROUTES create the record through `sync.submit` as their caller and wait
- * for it ({@link answerThroughEffect}): `sessions.answerAskUserQuestion` (tRPC and
- * relay), `interactions.answer` (tRPC and CLI) and the superagent tool here;
- * `issues.answerQuestion` through the issue work-effect port.
- */
-
 import { sessionCommandPlaneInputs } from '@podium/commands'
-import {
-  asIssueId,
-  asUserId,
-  type EffectTarget,
-  parseSpawnedBy,
-  type SessionId,
-  type ThreadId,
-  type UserId,
-} from '@podium/model'
+import { asIssueId, type EffectTarget, type SessionId } from '@podium/model'
 import type { InteractionAnswer } from '@podium/protocol'
 import { z } from 'zod'
-import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
+import type { CommandPrincipal } from '../../command-principal'
 import type { RegistryModules } from '../../relay'
 import type { UsersRepository } from '../../store/users'
 import { publishedInputOf } from '../effects/published-input'
@@ -123,7 +69,6 @@ export const SessionAnswerInput = z.discriminatedUnion('via', [
 ])
 export type SessionAnswerInput = z.infer<typeof SessionAnswerInput>
 
-/** The superagent tool's delivery: the menu-only answer path (answer-delivery.ts). */
 export type DeliverMenuText = (input: {
   sessionId: SessionId
   answer: string
@@ -250,7 +195,6 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
         }
       }
       case 'tool': {
-        // Attributed as the tool always was: the superagent's own session.
         const agent = writingAgentOf(record)
         const outcome = await deps.deliverMenuText({
           sessionId,

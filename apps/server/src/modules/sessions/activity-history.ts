@@ -22,16 +22,6 @@ import type { SessionStore } from '../../store'
 import type { EventsRepository } from '../../store/events'
 import type { EventBus } from '../bus'
 
-/**
- * This recorder OWNS its kind, exactly as the fleet concurrency recorder owns
- * `fleet.agent_concurrency`. It must not reuse `session.phase` (POD-3331): that
- * kind is the notification service's semantic transition log, whose readers
- * (steward triggers, the superagent's turn watcher) expect one row per real
- * flip carrying `agentKind`/`cwd`/`verdict`. Sharing it appended a SECOND row
- * per transition and — because this recorder deliberately keeps the opening
- * edge a waterfall segment starts from — a prev-undefined seed row that the
- * semantic log is designed never to contain.
- */
 export const SESSION_PHASE_EVENT = 'session.phase_sample'
 /** Matches the waterfall's maximum lookback; older history is clipped anyway. */
 export const SESSION_ACTIVITY_WINDOW_MS = 48 * 60 * 60 * 1_000

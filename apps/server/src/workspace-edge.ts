@@ -267,7 +267,7 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     transport: 'http',
     path: '/mcp',
     binding: 'credential',
-    why: "the superagent's tools; the per-thread token was issued by the bound workspace's superagent",
+    why: "the session's tools; the relay token was issued by the bound workspace",
   },
   // Belongs to no workspace.
   {

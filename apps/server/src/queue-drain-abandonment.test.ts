@@ -41,6 +41,7 @@ import {
   actorAgent,
   asAgentIdentityId,
   asMachineId,
+  asSessionId,
   firstAdminMemberId,
   type SessionId,
 } from '@podium/model'
@@ -50,7 +51,6 @@ import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { confirmingRetirement } from './test-support/host-daemon'
-import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { openTestStore } from './test-support/open-test-store'
 
 const MACHINE = 'm1'
@@ -106,6 +106,12 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
         runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
       }),
     )
+    await registry.modules.sessions.createSession({
+      sessionId: asSessionId('queue-mail-parent'),
+      agentKind: 'shell',
+      cwd: '/w',
+      machineId: asMachineId(MACHINE),
+    })
     return () => registry.dispose()
   })
 
@@ -119,13 +125,14 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     )
 
   /** Agent mail (enveloped, so the push alone never settles it). */
-  const SUPERAGENT = {
-    kind: 'superagent',
+  const AGENT_SENDER = {
+    kind: 'agent',
+    sessionId: asSessionId('queue-mail-parent'),
     attribution: {
-      actor: actorAgent(asAgentIdentityId('superagent')),
+      actor: actorAgent(asAgentIdentityId('queue-mail-parent')),
       onBehalfOf: firstAdminMemberId(),
     },
-    delegationRef: 'superagent',
+    delegationRef: 'queue-mail-parent',
   } as const
 
   const bind = (sessionId: SessionId) =>
@@ -144,6 +151,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
       agentKind: 'claude-code',
       cwd: '/w',
       machineId: asMachineId(MACHINE),
+      spawnedBy: 'session:queue-mail-parent',
     })
     await registry.gateway.routeDaemonFrame(MACHINE, bind(sessionId))
     return sessionId
@@ -159,7 +167,7 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     const sessionId = await liveAgent()
     const sent = await registry.modules.messages.send(
       registry.modules.sessions.serverWriter,
-      SUPERAGENT,
+      AGENT_SENDER,
       {
         to: { kind: 'session', id: sessionId },
         body,

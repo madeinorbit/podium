@@ -1656,7 +1656,7 @@ describe('after the daemon reconnects (Task 5)', () => {
         })
       })
       const { sessionId } = await reg.modules.sessions.headless.createHeadlessSession(
-        reg.modules.superagentTurnsWriter,
+        reg.modules.sessions.serverWriter,
         { ownerUserId: BOB, agentKind: 'claude-code', cwd: '/p', accountId: asAccountId(id) },
       )
       expect((await store.sessions.getSession(sessionId))?.credentialId).toBeUndefined()

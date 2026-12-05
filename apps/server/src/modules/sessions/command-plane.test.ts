@@ -576,7 +576,7 @@ describe('held chat uploads (POD-2148)', () => {
     expect(await o.store.sync.listQueuedMessages(sessionId)).toEqual([])
   })
 
-  it('the superagent’s headless session still stages at upload, so its path can ride the text', async () => {
+  it('a headless session stages at upload, so its path can ride the text', async () => {
     const staged = {
       id: 'staged-1',
       path: '/home/u/.podium/uploads/s-1/staged-1.png',

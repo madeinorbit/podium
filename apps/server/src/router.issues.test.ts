@@ -75,7 +75,7 @@ describe('issues router inputs (P1)', () => {
 
 // Subtree-scope enforcement in the issues middleware (P1a). Reuses the caller/registry
 // pattern from issue-authz-gate.test.ts: an in-memory :memory: SessionRegistry, with
-// repos/superagent stubbed (unused on the issues.* path). Two issues are pre-created via
+
 // an OPERATOR caller — A (a subtree root) and B (unrelated) — then constrained callers
 // exercise the scope gate. overrideScope is optional on Context; scoped callers pass it.
 describe('issues.* subtree scope (P1a)', () => {
@@ -91,7 +91,7 @@ describe('issues.* subtree scope (P1a)', () => {
     const setup = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -121,7 +121,7 @@ describe('issues.* subtree scope (P1a)', () => {
     return appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
         parentSessionOf: () => undefined,
@@ -136,7 +136,7 @@ describe('issues.* subtree scope (P1a)', () => {
     const c = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -199,7 +199,7 @@ describe('issues.* subtree scope (P1a)', () => {
     const c = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -224,7 +224,7 @@ describe('issues.* subtree scope (P1a)', () => {
     const op = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -292,7 +292,7 @@ describe('issues.* subtree scope (P1a)', () => {
     const human = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -479,7 +479,7 @@ describe('issues.mail* (agent mail #103)', () => {
     const setup = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -509,7 +509,7 @@ describe('issues.mail* (agent mail #103)', () => {
     return appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
         parentSessionOf: () => undefined,
@@ -630,7 +630,7 @@ describe('issues router create/list/update', () => {
     return appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -669,7 +669,7 @@ describe('issues.subscription* authz (Phase B)', () => {
     const setup = appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,
@@ -699,7 +699,7 @@ describe('issues.subscription* authz (Phase B)', () => {
     return appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, capability, {
         parentSessionOf: () => undefined,
@@ -872,7 +872,7 @@ describe('issues.* on an issue that does not exist (POD-1926)', () => {
     appRouter.createCaller({
       registry,
       repos: {} as never,
-      
+
       capability: OPERATOR,
       principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
         parentSessionOf: () => undefined,

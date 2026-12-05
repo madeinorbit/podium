@@ -100,7 +100,7 @@ export const SYSTEM_WRITE_ORIGINS = {
     kind: 'server',
   },
   'settings.preferences': {
-    what: "a personal preference the server writes for a person, outside any command of theirs (the Telegram chat binding, the superagent default it picks): the person's userPreferences record",
+    what: "a personal preference the server writes for a person, outside any command of theirs (the Telegram chat binding): the person's userPreferences record",
     kind: 'server',
   },
   steward: {

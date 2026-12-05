@@ -9,8 +9,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
  * its change entry is the one record, never a scan of anybody else's rows.
  */
 
-import { asUserId, firstAdminMemberId, INSTANCE_PREFERENCES_ROW_ID } from '@podium/model'
-import { superagentBackendIsUnset } from '@podium/runtime'
+import { asUserId, INSTANCE_PREFERENCES_ROW_ID } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   expectArmed,
@@ -27,15 +26,7 @@ let seq = 0
 
 async function fixture(size: number): Promise<Oracle> {
   const o = await makeOracle()
-  // The host daemon's inventory seeds the admin's superagent default in the
-  // background; it lands before the run, not inside it, at either size.
-  await expect
-    .poll(async () =>
-      superagentBackendIsUnset(
-        (await o.store.settings.getSettingsFor(firstAdminMemberId())).roles.superagent,
-      ),
-    )
-    .toBe(false)
+
   for (let i = 0; i < size; i++) {
     const other = asUserId(`user:member-${i}`)
     await memberFacts(o.store).create({

@@ -595,8 +595,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     // closure stay legal per the file header.
     relay: () => bag.runtimeGateway,
     store: () => ({
-      history: (input) =>
-        bag.rpc.readTranscript(input, { kind: 'system', id: 'superagent-headless-turn' }),
+      history: (input) => bag.rpc.readTranscript(input, { kind: 'system', id: 'headless-turn' }),
       snapshot: (sessionId, machineId) => bag.rpc.runtimeSnapshot(sessionId, machineId),
     }),
   })
@@ -1377,13 +1376,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     })
     bag.turnPreviews = previews
   }
-  /**
-   * THE SEND SEAM W4'S MIGRATED CALLERS ROUTE THROUGH.
-   *
-   * One place reads the flag, so "is this session on the contract" is answered
-   * identically for messages, steward, the superagent and automations — and so
-   * the answer can be watched changing in one place rather than in ~29.
-   */
+
   bag.receiptSender = new ReceiptSender({
     legacy: inbox,
     queue: durableQueue,

@@ -1,66 +1,5 @@
-import { syncFeedPrincipal } from '../sync/route-support'
-
-/**
- * THE ONE DERIVED-FAMILY BUILDER (POD-314, the 3.4 cutover).
- *
- * Eight families landed their cutovers one at a time — sessions, workflows,
- * issues, mail, superagent, fleet, specs, settings — and each wrote its own
- * `modules/<family>/trpc.ts`. Read side by side, seven of those files are the
- * same file: iterate a contract table, check `exposure.includes('trpc')`, build
- * `t.procedure.input(contract.input).mutation(…)`, assert membership in both
- * directions, return the record. This issue had eleven more families to migrate,
- * and writing that file an eleventh time would have made nineteen copies of one
- * decision.
- *
- * So the shape is factored ONCE, here, and the eleven declare only what actually
- * differs between them: which table, which service, which queries.
- *
- * ---------------------------------------------------------------------------
- * THIS IS CONSUMING THE FRAMEWORK, NOT REDESIGNING IT
- * ---------------------------------------------------------------------------
- *
- * Nothing below invents a rule. Every claim it makes is one an existing family
- * already makes in its own words:
- *
- *  - exposure is default-closed and checked at MODULE LOAD (`modules/workflows/trpc.ts`)
- *  - membership is checked in BOTH directions against the object that will
- *    actually be served, so an EMPTY surface fails rather than passes
- *    (`modules/settings/trpc.ts`, POD-732's "an empty router satisfies every
- *    absence claim perfectly")
- *  - output types are read off the JOINED HANDLER so `AppRouter` inference
- *    survives the derivation (`modules/workflows/trpc.ts`)
- *  - a query is served because its table entry names the transport, and queries
- *    are NOT contracts because a visibility class describes what a command WRITES
- *    (`modules/workflows/queries.ts`)
- *
- * The eight existing families are deliberately NOT rewritten onto this builder.
- * That would be a nineteen-file diff through eight other issues' cutovers in the
- * one commit that has to be graded as behaviour-preserving, and three of them
- * (fleet's `serverRole` gate, sessions' session-state class, mail's action/verb
- * agreement check) have per-family rules this builder does not model. What it
- * does model is the shape the other eleven share exactly.
- *
- * ---------------------------------------------------------------------------
- * WHY THE SERVICE ARRIVES AS A SELECTOR, AND WHAT THAT BUYS
- * ---------------------------------------------------------------------------
- *
- * `service: (m) => m.approvals` rather than each family reaching for its own
- * state. That is the acceptance criterion "one documented access pattern" made
- * structural rather than asserted: the module seam is read in ONE place in this
- * file, and a family module cannot reach `ctx.registry.sessionStore` or
- * `ctx.registry.modules` because it never sees a `ctx` at all. A handler receives
- * its service and its parsed input; there is no third thing for it to reach
- * through.
- *
- * That is also what makes the no-side-door claim checkable. A handler in a joined
- * table is a function on a service, reachable only by a transport that walks a
- * table — `scripts/audit-derived-families.ts` proves it by resolving the RUNNING
- * objects, not by grepping for an absence.
- */
-
 import type { AnyCommandContract, TransportTag } from '@podium/commands'
 import type { UserId } from '@podium/model'
-import type { Principal } from '@podium/protocol'
 import type { TRPCMutationProcedure, TRPCQueryProcedure } from '@trpc/server'
 import type { z } from 'zod'
 import type { Capability } from '../issue-authz'
@@ -69,6 +8,7 @@ import type { RegistryModules, SessionRegistry } from '../relay'
 import type { RepoRegistry } from '../repo-registry'
 import type { ServerCapabilities } from '../server-mode'
 import type { UsersRepository } from '../store/users'
+import { syncFeedPrincipal } from '../sync/route-support'
 import { type Context, mods, t } from '../trpc'
 import { sessionStatePrincipalFor } from './sessions/session-state/registry'
 
@@ -238,10 +178,6 @@ export interface FamilyState {
    * the handler only passes it on, so this is not a decision made here.
    */
   readonly principal: Context['principal']
-  /** The superagent service. On the bundle because it is a request-context
-   *  service like the others and two reads need it; it is NOT on
-   *  `RegistryModules`, which is why it is named here rather than selected
-   *  through the module seam. */
 }
 
 // ---------------------------------------------------------------------------
@@ -531,17 +467,6 @@ export function derivedFamilyProcedures<Svc, Q extends Record<string, AnyDerived
   return built as QueryProcedures<Q>
 }
 
-/**
- * A QUERY-ONLY SURFACE — the same builder over the state bundle itself.
- *
- * Most of what `router.ts` still declares is reads: routers whose writes another
- * issue already derived (`superagent`, `settings`, `automations`,
- * `repos`, `discovery`), and routers that only ever had reads (`search`, `git`,
- * `usage`, `quota`, `features`, `sync`). They go through the SAME code path as
- * every derived family — same state bundle, same both-directions membership
- * check — rather than a second, laxer one, because a query-only shortcut is
- * exactly where a mutation would eventually be added without anyone noticing.
- */
 export function queryProcedures<Q extends Record<string, AnyDerivedQuery>>(
   family: string,
   queries: Q,

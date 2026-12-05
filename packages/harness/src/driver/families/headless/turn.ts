@@ -2,7 +2,7 @@
 //
 // ONE-SHOT HEADLESS TURNS UNDER PODIUM-HOST (POD-4614).
 //
-// Superagent and shipwright turns are one harness invocation each. They used
+
 // to run as raw daemon children (apps/daemon/src/headless-drivers.ts) or as an
 // abduco-hosted shell that journalled stdout, stderr, identity and result to
 // files (apps/daemon/src/durable-headless.ts). Both are gone: a turn is a

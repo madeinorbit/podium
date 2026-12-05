@@ -9,20 +9,13 @@ import {
 } from '@podium/model'
 import { asDelegationRef } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
-import { senderFromInboxPrincipal } from './modules/messages/service'
-import type { InboxPrincipalReference } from './modules/sessions/inbox'
 import {
   type AnswerDeliveryDeps,
   deliverAnswerToSession,
 } from './modules/interactions/answer-delivery'
+import { senderFromInboxPrincipal } from './modules/messages/service'
+import type { InboxPrincipalReference } from './modules/sessions/inbox'
 import { messageTestWriter } from './test-support/message-writer'
-
-/**
- * The shared answer-delivery path (issue #53): the answer_question menu gate +
- * matching extracted from the superagent tool belt, plus the Tray's textFallback
- * mode. The tool-belt (menu-only) behavior stays pinned by superagent.test.ts;
- * these tests cover the fallback semantics the tool never exercises.
- */
 
 const principal: InboxPrincipalReference = {
   kind: 'user',

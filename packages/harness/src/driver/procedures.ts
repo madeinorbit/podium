@@ -2,27 +2,14 @@
 // the surface's five governing rules and ./driver.ts for the procedures layer.
 
 import type { TranscriptItem } from '@podium/model'
-import { supported } from '../manifest.js'
 import type { RuntimeHistoryRange } from '@podium/protocol/daemon'
-import type {
-  AgentSessionHandle,
-  DriverProcedureOverrides,
-  RuntimeDriver,
-} from './driver.js'
+import { supported } from '../manifest.js'
+import type { AgentSessionHandle, DriverProcedureOverrides, RuntimeDriver } from './driver.js'
 import { DriverRefusalError, type TurnEvent } from './errors.js'
 import type { RuntimeEvent } from './events.js'
 import type { SessionSpec } from './session-spec.js'
 import type { ActingPrincipal, InputOrigin, TurnDelivery, TurnInput } from './turns.js'
 
-/**
- * Options for the generic procedure compositions.
- *
- * `origin`/`delivery`/`principal` are the write path's own options: who is
- * acting and how the turn should reach the agent. The default origin is
- * `system`: procedure sends are machine-authored executor turns (superagent,
- * shipwright), and the acting party rides on `principal`, not on the origin.
- * Callers with a real sender (a user, the steward) pass it explicitly.
- */
 export interface ProcedureOptions {
   origin?: InputOrigin
   delivery?: TurnDelivery
@@ -235,7 +222,7 @@ export async function readFullTranscript(
   limit = 1000,
 ): Promise<readonly TranscriptItem[]> {
   const pages: TranscriptItem[][] = []
-  let from: RuntimeHistoryRange['from'] = undefined
+  let from: RuntimeHistoryRange['from']
   for (;;) {
     const page = await handle.transcript.history({
       ...(from !== undefined ? { from } : {}),

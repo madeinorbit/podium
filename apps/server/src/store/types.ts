@@ -24,14 +24,13 @@ import type {
   RepoId,
   SessionId,
   SessionMeta,
-  
   ThreadId,
   TranscriptItemRef,
   UpdateChannel,
   UserId,
   VisibilityClass,
 } from '@podium/model'
-import type { ObservationProvider, SessionPosture } from '@podium/protocol'
+import type { ObservationProvider } from '@podium/protocol'
 import type { MessageFailedCause } from '@podium/protocol/daemon'
 
 /** ALIASES @podium/model's PinKind (POD-380). The three literals had four
@@ -116,9 +115,7 @@ export interface SessionRow {
   /** Curated display name; null = derive from title. Written by a human OR by the
    *  agent naming its own session (#490) — `nameSource` says which. */
   name: string | null
-  /** WHO wrote `name` (#490): 'user' = a human (web rename / superagent rename tool)
-   *  — an agent may NEVER overwrite it; 'agent' = self-named (it may re-title itself);
-   *  null/absent = nobody named it (also every row from before the column existed). */
+
   nameSource?: 'user' | 'agent' | null
   originKind: 'spawn' | 'resume'
   /** NOT a branded `ConversationId`, and deliberately so — POD-362 branded this
@@ -191,9 +188,7 @@ export interface SessionRow {
   busy?: boolean
   /** Last resume/resurrect (ISO); null = never. Hibernation signal only. */
   lastResumedAt: string | null
-  /** WHO created the session (issue #60): 'user', 'issue:<id>', 'superagent:<threadId>', …
-   *  null/absent = legacy row from before the field existed. Optional (like machineId)
-   *  so pre-#60 row literals stay valid. */
+
   spawnedBy?: string | null
   /** THE ATTRIBUTION PAIR — who created this session and for whom (ADR 9 D5 A3,
    *  POD-1516). The model's one `Attribution` schema, stored across
@@ -223,8 +218,7 @@ export interface SessionRow {
    *  at which a durable session exists without one. It was optional while the column
    *  had a `'__local__'` default to manufacture — that default is gone. */
   machineId: MachineId
-  /** True for a headless harness session (no PTY; superagent-driven turns).
-   *  Optional so pre-existing row literals stay valid; absent = false. */
+
   headless?: boolean
   /** Explicit issue attachment (issue-as-workspace). null/absent = unattached
    *  (legacy / shells) — cwd-derived worktree grouping applies. */
@@ -767,19 +761,7 @@ export interface ToolCallRow {
   arguments: string
 }
 
-/** One message of a superagent thread (the 'global' orchestrator, or a 'btw_<id>' thread). */
-
-
-/** A superagent conversation: the always-there 'global' thread, a per-session 'btw'
- *  thread, or a per-repo 'concierge' intake thread. */
-
-
-/** One accepted-but-not-yet-finished superagent turn. The JSON payload mirrors
- * the restart-stable portion of a headlessTurnRequest. */
-
-
 /** Raw user input persisted synchronously before context/session preparation. */
-
 
 /** The `sessions` lifecycle columns (POD-6356), decoded. */
 export interface SessionLifecycleRow {

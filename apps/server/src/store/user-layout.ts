@@ -1,28 +1,4 @@
 // workspace-scoped (POD-6959)
-/**
- * SIDEBAR / TAB LAYOUT AT REST, KEYED BY USER (POD-1350).
- *
- * Layout keys that follow a person across devices — dock tab, superagent open
- * state, panel modes, sidebar section collapses, file-tab presentation — live
- * here as `(user_id, key)` rows. Device-local route, selection, focus, pane/
- * split geometry and screen pixel widths do NOT: those stay in the client
- * ui-state module (POD-403).
- *
- * ---------------------------------------------------------------------------
- * CLIENT READS TAKE A USER; BOOT RECONCILIATION READS FULL TRUTH.
- * ---------------------------------------------------------------------------
- * Ordinary reads have the same posture as {@link UserPreferencesRepository}:
- * no bulk cross-user read. The boot-only reconciliation scan is the exception.
- * A caller's snapshot is their own rows; a second user on the same device sees
- * nothing of the first.
- *
- * ---------------------------------------------------------------------------
- * WHICH KEYS ARE ADMISSIBLE IS THE MODEL'S ANSWER
- * ---------------------------------------------------------------------------
- * {@link UserLayoutRepository.set} refuses a key {@link isLayoutKey} does not
- * admit. That is the closed vocabulary shared with POD-403's routing table and
- * with `layout.set`'s input schema — three answers that must stay one.
- */
 
 import {
   isLayoutKey,

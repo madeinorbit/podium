@@ -1,29 +1,3 @@
-/**
- * EACH MACHINE'S CHECKOUTS AS SYNCED RECORDS (POD-6644; design POD-5620 §1.12,
- * plan section A).
- *
- * The worktree list of a machine used to reach the apps only in the
- * `discovery.refreshRepos` reply, which scanned every online machine whenever a
- * client booted, a machine reconnected or a worktree changed. It is now the
- * `checkout` record: one per registered repository root and per worktree of
- * one, keyed `(machine, path)`, carrying the path, its root, its branch, its
- * repo and git's locked/prunable flags. Nothing that moves on every commit
- * (head, ahead/behind, dirty) is on it.
- *
- * WHEN A MACHINE IS SCANNED. When its daemon connects, when the server itself
- * creates, removes or moves a worktree there (an issue start, a handoff import,
- * a superagent tool), when a repository is registered or removed, and when a
- * person asks (`discovery.refreshRepos`). Each scan is compared with the stored
- * rows, and only the differences are written, with their change rows, in one
- * transaction: a scan that finds nothing new writes nothing.
- *
- * A SCAN THAT DID NOT ANSWER TELLS NOTHING. `scanRepos` resolves with no
- * repositories on its timeout, so a root the scan did not report keeps its
- * stored rows as they are. Absence is only ever read from a root the machine
- * did report (POD-1704: reading a missing answer as "none" once offered to
- * destroy live sessions).
- */
-
 import { createLogger } from '@podium/logger'
 import {
   type CheckoutWire,
@@ -34,10 +8,10 @@ import {
   machinePathKey,
   type RepoId,
 } from '@podium/model'
+import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import { type CheckoutRow, checkoutWireOf } from '../../store/checkouts'
 import { normalizeRepoPath } from '../../store/repos'
-import type { LedgerWriter } from '@podium/sync'
 
 const log = createLogger('server:checkouts')
 
@@ -315,8 +289,7 @@ export class CheckoutsService {
       if (upserts.length === 0 && removes.length === 0) return
       // The Authority appends the checkout records the rows reach (POD-6920).
       await this.deps.writer().commit({
-        write: async () =>
-          await this.deps.store.checkouts.apply(upserts, removes, this.deps.now()),
+        write: async () => await this.deps.store.checkouts.apply(upserts, removes, this.deps.now()),
       })
     })
   }

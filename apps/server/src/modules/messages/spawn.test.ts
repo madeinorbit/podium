@@ -160,7 +160,6 @@ describe('makeSpawnOnWake', () => {
 
   it('spawnedByForMessage maps every principal to an existing provenance shape', () => {
     expect(spawnedByForMessage(row({ fromKind: 'operator' }))).toBe('user')
-    expect(spawnedByForMessage(row({ fromKind: 'superagent' }))).toBe('superagent')
     expect(spawnedByForMessage(row({ fromKind: 'system' }))).toBe('system')
     expect(spawnedByForMessage(row({ fromKind: 'agent', fromIssue: 'iss_b' }))).toBe('issue:iss_b')
   })

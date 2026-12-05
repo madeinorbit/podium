@@ -81,10 +81,6 @@ export const TABLES = [
   'automations',
   'automation_runs',
   'pending_interactions',
-  'superagent_threads',
-  'superagent_messages',
-  'superagent_queued_inputs',
-  'superagent_pending_turns',
   'session_observation_checkpoints',
   'session_observation_rebinds',
   'transcript_costs',
@@ -508,37 +504,6 @@ export async function seed(store: WorkspaceEventSlice, tag: Tag): Promise<Seeded
 
   // --- interactions -----------------------------------------------------------
   await seedInteractions(store, tag, sid(1))
-
-  // --- superagent -------------------------------------------------------------
-  const sa = store.superagent
-  await sa.upsertSuperagentThread({
-    id: THREAD,
-    ownerUserId: ALICE,
-    kind: 'btw',
-    title: tag,
-  })
-  await sa.appendSuperagentMessage(THREAD, { role: 'user', content: `${tag} hello` })
-  await sa.putQueuedInput({
-    inputId: 'input-1',
-    ownerUserId: ALICE,
-    threadId: THREAD,
-    text: `${tag} queued`,
-  })
-  await sa.putQueuedInput({
-    inputId: 'input-2',
-    ownerUserId: ALICE,
-    threadId: THREAD,
-    text: `${tag} queued 2`,
-  })
-  await sa.putPendingTurn({
-    turnId: 'turn-1',
-    ownerUserId: ALICE,
-    threadId: THREAD,
-    podiumSessionId: sid(1),
-    payload: { agent: 'codex', cwd: '/repo', prompt: tag },
-    firstTurn: true,
-  })
-  await sa.setTurnRunning(THREAD, true)
 
   // --- observation checkpoints ------------------------------------------------
   const oc = store.observationCheckpoints

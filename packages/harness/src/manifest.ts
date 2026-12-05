@@ -176,7 +176,7 @@ export interface LaunchArgv {
 }
 
 // ---------------------------------------------------------------------------
-// One-shot exec (superagent full-harness turn) — the buildHarnessExec axis.
+
 // ---------------------------------------------------------------------------
 
 export interface HarnessExecOptions {
@@ -1488,16 +1488,7 @@ export const DRIVER_IDS = [
   'generic-pty',
   /** The in-memory reference driver the conformance corpus runs against. */
   'fake',
-  /** Process-per-turn headless harness sessions (POD-4392): the daemon's
-   *  headless RuntimeDriver, which wraps `runHeadlessTurn` /
-   *  `runDurableHeadlessTurn` behind the contract so superagent and shipwright
-   *  turns dispatch through the driver-contract WS relay instead of the legacy
-   *  headless port. One driver serves every harness with a headless axis; the
-   *  binding's `family` is `server` (protocol/event-stream driven, exact resume
-   *  identity, no PTY) and no manifest `select()` ever returns this id — heads
-   *  never spawn it by policy, executors address it directly via an explicit
-   *  `headless` preference (`spawn`/`reattach` with `requestedDriverId:
-   *  'headless'`, or `runtime.create` with `selection.preference: 'headless'`). */
+
   'headless',
 ] as const
 
@@ -2114,15 +2105,9 @@ export interface AgentManifest {
   posture: PostureSection
   /** Native-conversation discovery provider. */
   discovery: ConversationProvider
-  /** One-shot full-harness turn (`claude -p` / `codex exec` …). Unsupported ⇒ the
-   *  harness cannot serve superagent/work-LLM turns; callers pick another. */
+
   exec: Declared<(opts: HarnessExecOptions) => HarnessExecArgv>
-  /** Persistent headless sessions. Unsupported ⇒ no headless driver; the session
-   *  must run interactively over a PTY.
-   *  SUPERSEDED IN DIRECTION by `runtime` below (POD-1761): a superagent thread
-   *  becomes an ordinary runtime session with no attach, and this axis retires
-   *  once server drivers carry the harnesses that use it. Still authoritative
-   *  today — nothing reads `runtime` yet. */
+
   headless: Declared<HarnessHeadless>
   /** WHICH DRIVER FAMILIES this CLI supports and how to reach each (POD-1761).
    *  Required, so a new harness cannot land without saying how it is driven —

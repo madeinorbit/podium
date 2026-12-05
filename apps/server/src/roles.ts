@@ -1,34 +1,3 @@
-/**
- * Server role manifest (docs/offline-sync-architecture.md §4, issue #157).
- *
- * One server codebase, composed by role:
- *
- *  - `core` — everything a single-user server needs: store, registry (relay),
- *    sessions, sync, search, web-serving, transcripts, issues, settings, notify,
- *    superagent, login auth. (It used to also list "DIALING an upstream hub";
- *    POD-309 retired that dialer with the rest of the federation half-build.)
- *  - `hub`  — only when this server is the rendezvous point for OTHER machines
- *    and nodes: inbound daemon pairing, fleet admin (rename/revoke machines,
- *    join-command minting).
- *  - `cloud` — the private SaaS module (tenancy, billing, managed agents). It
- *    lives in a separate repo and composes in at build time through the
- *    {@link ../plugins PodiumPlugin} seam — the OSS tree never references it.
- *
- * The grouping is encoded by DIRECTORY, not by a per-file table: hub-only code
- * lives physically under `apps/server/src/hub/`; everything else in
- * `apps/server/src` is core. This file declares that mapping (plus the
- * composition roots allowed to bridge roles) so the boundary lint
- * (`scripts/check-boundaries.ts`) and the in-tree walker (`hub/import-boundary.ts`)
- * read ONE manifest instead of hard-coding paths.
- *
- * Rules (lint-enforced, the architecture's "day one rule"):
- *  1. core never imports hub or cloud; hub never imports cloud.
- *  2. Composition roots (below) may import downward across roles — they are the
- *     assembly points that ACTIVATE hub surfaces per the runtime role config.
- *  3. Test files are exempt: a core-located test may construct hub modules to
- *     inject them (e.g. a PairingManager into a SessionRegistry).
- */
-
 /** The role a server-source file belongs to. Ordered: core < hub < cloud. */
 export type ServerModuleRole = 'core' | 'hub' | 'cloud'
 

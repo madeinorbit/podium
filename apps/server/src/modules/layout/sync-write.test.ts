@@ -170,8 +170,8 @@ describe('the old layout routes are adapters onto sync.submit', () => {
 
   it('layout.clear over its own route still answers the snapshot', async () => {
     const o = await makeOracle()
-    await o.call.layout.set({ values: { dockTab: 'files', superOpen: true } })
+    await o.call.layout.set({ values: { dockTab: 'files', 'tips.firstSend': true } })
 
-    expect(await o.call.layout.clear({ keys: ['superOpen'] })).toEqual({ dockTab: 'files' })
+    expect(await o.call.layout.clear({ keys: ['tips.firstSend'] })).toEqual({ dockTab: 'files' })
   })
 })

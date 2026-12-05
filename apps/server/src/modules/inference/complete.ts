@@ -70,7 +70,7 @@ const log = createLogger('server:inference')
 export interface CompleteInput {
   /** The credential to run on. When absent, the role's settings name it. */
   credentialId?: CredentialId
-  /** The role (background, superagent) whose settings name the credential and model. */
+
   role?: RoleName
   /** Overrides the role's model. */
   model?: string

@@ -211,7 +211,7 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   )
 
   await store.layout.set(scope, ALICE, 'dockTab', `${tag}-files`, at)
-  await store.layout.set(scope, BOB, 'superOpen', tag === 'a', at)
+  await store.layout.set(scope, BOB, 'tips.firstSend', tag === 'a', at)
   await store.dockShells.set(ALICE, `${ROOT}/w1`, shell(tag, 'alice'), at)
   await store.dockShells.set(BOB, `${ROOT}/w2`, shell(tag, 'bob'), at)
   await store.settings.userPreferences.set(ALICE, 'roles.coding.model', `${tag}-model`, at)

@@ -39,8 +39,7 @@ export interface TurnFailed {
   turnEpoch: number
   reason: TurnFailureReason
   disposition: FailureDisposition
-  /** Harness-specific detail preserved verbatim for diagnostics, generalizing
-   *  today's superagent harness-error mapping to every consumer. */
+
   detail?: string
 }
 

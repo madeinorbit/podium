@@ -69,7 +69,6 @@ const POPULATED = [
   'userLayout',
   'userReadPosition',
   'instancePreferences',
-  'superagentThread',
 ] as const
 
 async function settle(reg: SessionRegistry): Promise<void> {

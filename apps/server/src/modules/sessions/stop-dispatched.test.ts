@@ -20,12 +20,11 @@
  * resume. The second test pins that half.
  */
 
-import { actorAgent, asAgentIdentityId, asSessionId, firstAdminMemberId } from '@podium/model'
+import { asSessionId, firstAdminMemberId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
-import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
 import { runStarted } from '../../test-support/session-run'
 
@@ -111,12 +110,12 @@ function durableSends(toDaemon: ControlMessage[], sessionId: string): DurableSen
 }
 
 const AGENT_SENDER = {
-  kind: 'superagent',
+  kind: 'system',
+  name: 'test-mail',
   attribution: {
-    actor: actorAgent(asAgentIdentityId('superagent')),
-    onBehalfOf: firstAdminMemberId() as unknown as string,
+    actor: { kind: 'system', job: 'test-mail' },
+    onBehalfOf: null,
   },
-  delegationRef: 'superagent',
 } as const
 
 describe('POD-5284: stopping an unresumable session settles its dispatched mail', () => {

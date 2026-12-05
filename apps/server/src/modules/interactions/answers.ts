@@ -1,41 +1,3 @@
-/**
- * ANSWER RESOLUTION AND THE DEFAULT ANSWER TABLE (POD-2020, spec §4).
- *
- * ---------------------------------------------------------------------------
- * WHY RESOLUTION IS A LAYER AND NOT A CLIENT'S JOB
- * ---------------------------------------------------------------------------
- * The typed {@link InteractionAnswer} union is the contract, and it is precise:
- * a question answer names 1-based option indices, per prompt, in order. Nothing
- * that answers interactions naturally speaks that — an operator types "yes", the
- * CLI takes one string, a superagent writes a sentence. If every one of those
- * surfaces resolved text to indices itself there would be four matchers, and the
- * three that were not `matchAnswerToOptions` would be subtly wrong.
- *
- * So: surfaces send INTENT (free text, or an already-typed answer), and this
- * module resolves it against the ask's own recorded payload. The matcher itself
- * is `matchAnswerToOptions`, imported from the superagent answer-delivery module
- * rather than re-derived — the epic's instruction for this item is "wrap, don't
- * rewrite", and a second implementation of "does 'yes' mean option 1" is exactly
- * the drift that instruction is about.
- *
- * ---------------------------------------------------------------------------
- * THE DEFAULT ANSWER TABLE IS NOT A POLICY ENGINE
- * ---------------------------------------------------------------------------
- * W2's scope says a per-session default answer table is enough, and names the
- * one entry that matters: recovery → full-resume, which is the spec's stated
- * policy default for every role profile ("Background executors auto-answer these
- * and never stall on startup"). One entry, applied at ask time, recorded with
- * `answeredBy: 'policy'`. There is no rule language, no allow-list, no
- * sandbox-awareness — those are the policy engine §4 describes and this item
- * explicitly defers.
- *
- * What is NOT in the table is the load-bearing part: `permission`,
- * `plan-approval` and `login` have NO default. A table that auto-allowed
- * permissions would be a security decision made by a default value, and the one
- * thing worse than a session stuck on a prompt is a session that granted
- * something because nobody configured otherwise.
- */
-
 import type { InteractionAnswer, InteractionKind } from '@podium/protocol'
 import { isResumeTimeRecovery } from '@podium/protocol'
 import { matchAnswerToOptions } from '../interactions/answer-delivery'
@@ -112,12 +74,6 @@ const AFFIRM = new Set(['y', 'yes', 'allow', 'approve', 'ok', 'accept', 'once', 
 const AFFIRM_ALWAYS = new Set(['always', 'allow-always', 'yes-always', 'dont-ask', "don't-ask"])
 const NEGATE = new Set(['n', 'no', 'deny', 'reject', 'refuse', 'cancel', 'decline'])
 
-/**
- * Resolve free text against an ask, producing the typed answer.
- *
- * This is the CLI's and the superagent's entry point. A caller that already has
- * a typed answer skips it — the service accepts either.
- */
 export function resolveAnswerText(spec: InteractionAskSpec, text: string): AnswerResolution {
   const t = text.trim()
   const lower = t.toLowerCase()

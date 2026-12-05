@@ -1,25 +1,3 @@
-/**
- * THE EVENT AND WORKFLOW STORE GROUP ON THE TEST RUN'S ENGINE [POD-6988, POD-6958
- * design 2.10].
- *
- * The group's repositories (events, effects, workflows, automations, interactions,
- * superagent, observation checkpoints, transcript costs, maintenance, locks) built as
- * `store.ts` builds them, over the two-engine slice's store (`openSliceStore`): a
- * migrated in-memory SQLite database on the store shard, a clone of the run's
- * Postgres template on the `server-store-pg` lane. Their golden tests open this
- * instead of a whole `SessionStore`, which cannot boot on Postgres until POD-6994, so
- * the same expectations run on both engines.
- *
- * CHANGE CAPTURE IS NOT WHAT THESE TESTS CHECK. On Postgres every write on a source
- * table captures in its own statement, and the baseline's guard refuses to commit a
- * capture row nobody drained; only a whole store's commit layer drains. So each
- * repository here is a {@link drainedRepository} (and each raw write a
- * {@link drainedWrite}): on Postgres a call runs in one transaction that drops what it
- * captured, on SQLite it is the repository itself, as a bare migrated database there has
- * no capture triggers. Capture itself is proven by `sync/capture-pg.test.ts`, its oracle
- * and the write census.
- */
-
 import { randomUUID } from 'node:crypto'
 import { asWorkspaceId } from '@podium/model'
 import type { SQL } from 'drizzle-orm'
@@ -39,7 +17,7 @@ import { LocksRepository } from '../store/locks'
 import { MaintenanceRepository } from '../store/maintenance'
 import { ObservationCheckpointsRepository } from '../store/observation-checkpoints'
 import { SessionsRepository } from '../store/sessions'
-import { SuperagentRepository } from '../store/superagent'
+
 import { TranscriptCostsRepository } from '../store/transcript-costs'
 import { WorkflowsRepository } from '../store/workflows'
 import { drainedRepository, drainedWrite } from './drained-repository'
@@ -56,7 +34,7 @@ export interface EventStoreSlice {
   readonly workflows: WorkflowsRepository
   readonly automations: AutomationsRepository
   readonly interactions: InteractionsRepository
-  readonly superagent: SuperagentRepository
+
   readonly observationCheckpoints: ObservationCheckpointsRepository
   readonly transcriptCosts: TranscriptCostsRepository
   readonly maintenance: MaintenanceRepository
@@ -84,7 +62,7 @@ function sliceOver(slice: SliceStore): EventStoreSlice {
     workflows: drained(new WorkflowsRepository(queries)),
     automations: drained(new AutomationsRepository(queries)),
     interactions: drained(new InteractionsRepository(queries)),
-    superagent: drained(new SuperagentRepository(queries)),
+
     observationCheckpoints: drained(new ObservationCheckpointsRepository(queries)),
     transcriptCosts: drained(new TranscriptCostsRepository(queries)),
     maintenance: drained(new MaintenanceRepository(queries)),

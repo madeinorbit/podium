@@ -1,36 +1,3 @@
-/**
- * THE SERVER'S HALF OF THE AGENT RUNTIME CONTRACT (POD-1761 W3; spec §9 phase 2).
- *
- * ---------------------------------------------------------------------------
- * WHY THE DELIVERY MODES SPLIT ACROSS THE WIRE
- * ---------------------------------------------------------------------------
- *
- * `send()` is one verb with four deliveries, and exactly one of them is already
- * complete on this side of the socket. `queue` means DURABLE: the FIFO is a
- * server DB table, so a queued turn survives a daemon restart, a machine going
- * offline and a session being parked — none of which a machine-local queue could
- * promise. Forwarding it would move the promise to the one place that cannot
- * keep it.
- *
- * So this gateway answers `queued(position)` from the durable queue itself and
- * never forwards, while `when-ready` and `interrupt` go to the driver, which runs
- * the injection state machine and answers with a receipt it can actually prove.
- * `steer` is the interesting one: the terminal family has no native steer, so it
- * degrades to `queue` — and the receipt reports `deliveredAs: 'queue'` rather
- * than quietly pretending the steer happened. That downgrade is decided HERE
- * because the queue that receives it is here.
- *
- * ---------------------------------------------------------------------------
- * WHAT W3 DELIBERATELY DOES NOT DO
- * ---------------------------------------------------------------------------
- *
- * It does not migrate a single caller. The ~29 send sites — messages, steward,
- * superagent, automations, revival — keep using `SessionInbox` exactly as they
- * do today; W4 moves them, cluster by cluster, behind the same flag. This module
- * is the destination that has to exist first, and its acceptance criterion is
- * that nothing routes through it yet and everything still works.
- */
-
 import type { MachineId, MutationId, SessionId } from '@podium/model'
 import type {
   AccessField,

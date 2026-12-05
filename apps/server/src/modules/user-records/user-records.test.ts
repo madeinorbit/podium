@@ -300,7 +300,7 @@ describe('records.userPreferences', () => {
       ),
       { writes: true },
     )
-    // The server may seed my superagent default meanwhile (its own leaves), so
+
     // the leaves these edits wrote are matched, not the whole record.
     expect(await o.store.settings.preferenceRecordFor(ME)).toMatchObject({
       userId: ME,
@@ -555,7 +555,7 @@ describe('the per-user records reach their owner only', () => {
 
     const myDelta = await authority.changesSince(before, principal(ME))
     const theirDelta = await authority.changesSince(before, principal(SOMEONE_ELSE))
-    // The server writes my settings too (the superagent default it picks), so
+
     // the delta holds at least these three ids.
     const deltaIds =
       myDelta?.kind === 'batch'

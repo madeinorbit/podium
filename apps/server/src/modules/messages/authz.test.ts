@@ -1,41 +1,3 @@
-/**
- * Agent-mail AUTHZ and IDENTITY — who may send to whom, whose box a reply lands
- * in, and what each principal class is allowed to do.
- *
- * WHAT THIS FILE IS, AND WHAT IT STOPPED BEING (POD-521). It was written as
- * POD-727's characterization suite: a pin of the mail surface taken so POD-728
- * and POD-729 could change its authz semantics against a known baseline. Those
- * landed. The framing that told a reader this was a photograph of a pre-migration
- * state has been removed, because it invites treating a failure here as a stale
- * recording rather than as a live authorization regression.
- *
- * It was mapped case by case against the suites that were supposed to have
- * absorbed it — `service.test.ts`, `gate-agent.test.ts`, `multi-user.test.ts`,
- * `cutover.test.ts` — before any of it was touched. Roughly a third overlaps;
- * the rest is sole coverage, including: `--outside-scope` crossing scope WITHOUT
- * elevating the clamp matrix, the spawn-on-wake seam sitting downstream of the
- * same access check, superagent wake cooldowns keyed by their accountable user,
- * `replyTarget` falling back to the operator box for superagent/operator/system
- * senders, and three of the four POD-463 legacy raw-ref resolution arms. Nothing
- * was deleted; see docs/agents/pod-521-oracle-retirement.md for the map and for
- * why the overlap turned out to be partial rather than containment.
- *
- * TWO THINGS THE SUITE STILL RECORDS ON PURPOSE, both about the CODE:
- *
- *   SINGLE-OPERATOR — behaviour that is only safe while Podium has one human.
- *                     Each is a decision ADR 9 has to make per-user, and each is
- *                     asserted as it behaves TODAY, never as it should behave.
- *   A DIVERGENCE     — the unknown-id and out-of-scope-id answers on the SUBTREE
- *                     axis still differ, which makes the send path an existence
- *                     oracle for ids inside the caller's human ceiling. The
- *                     ceiling axis converged (see `multi-user.test.ts`); this one
- *                     did not. Recorded in the assertion so closing it is a
- *                     deliberate diff.
- *
- * Section letters (A1-A7) are kept: they are how the readiness doc and the
- * commit history refer to these groups.
- */
-
 import {
   asIssueId,
   asSessionId,
@@ -755,11 +717,11 @@ describe('the operator principal class (A6)', () => {
     expect((await h.svc.message(r.message.id))!.deliveryStatus).toBe('stored')
   })
 
-  it('falls back to kind operator in replyTarget for superagent, operator and system senders', async () => {
+  it('falls back to kind operator in replyTarget for operator and system senders', async () => {
     const h = await mailHarness()
     const iss = await h.createIssue({ title: 'target' })
     const rows: MessageRow[] = await Promise.all(
-      (['superagent', 'operator', 'system'] as const).map(
+      (['operator', 'system'] as const).map(
         async (fromKind) =>
           (
             await h.svc.send(
@@ -772,40 +734,10 @@ describe('the operator principal class (A6)', () => {
     )
     for (const row of rows) {
       // SINGLE-OPERATOR: every non-agent sender's replies land in the
-      // ONE operator box. §3.1.6 S1/S2/S3 make the superagent and attention
+
       // routing per-user, so POD-728 must decide whose box these go to.
       expect(await h.svc.replyTarget(row)).toEqual({ kind: 'operator' })
     }
-  })
-
-  it('keys superagent cooldowns by their accountable user', async () => {
-    const h = await mailHarness()
-    const iss = await h.createIssue({ title: 'sleeper' })
-    h.put({ sessionId: asSessionId('s1'), issueId: iss.id, status: 'hibernated' })
-    const to = { kind: 'session' as const, id: 's1' }
-
-    const first = await h.svc.send(
-      messageTestWriter(),
-      { kind: 'superagent' },
-      { to, body: '1', lifecycle: 'wake' },
-    )
-    expect(first.message.lifecycle).toBe('wake')
-    // Superagent automation is private per owner, so its unattended-wake brake
-    // is keyed by that accountable user rather than shared across the instance.
-    expect(
-      await h.store.messages.getWakeCooldown(`superagent:${firstAdminMemberId()}|${iss.id}`),
-    ).toBe(h.now())
-    const second = await h.svc.send(
-      messageTestWriter(),
-      { kind: 'superagent' },
-      { to, body: '2', lifecycle: 'wake' },
-    )
-    expect(second.message.lifecycle).toBe('wait')
-    expect(JSON.parse(second.message.clampedFrom!).reasons).toEqual([
-      'wake cooldown (1 per 10min per sender+issue)',
-    ])
-    // An agent sender, by contrast, is keyed per session.
-    expect(await h.store.messages.getWakeCooldown(`agent:s1|${iss.id}`)).toBeNull()
   })
 
   it('collapses every operator to one principal for the responds-to-request check', async () => {

@@ -104,10 +104,6 @@ export interface MessageMailboxDeps {
 export class MessageMailbox {
   constructor(private readonly deps: MessageMailboxDeps) {}
 
-  /** Where a reply to `original` goes: back to the sender principal. An agent
-   *  sender is reached at its session when that session still exists, else at
-   *  its issue; superagent/operator/system replies queue as operator rows (the
-   *  superagent thread/UI inbox picks them up — stage 6). */
   async replyTarget(
     original: MessageRow,
   ): Promise<{ kind: 'issue' | 'session' | 'operator'; id?: string }> {
@@ -296,12 +292,6 @@ export class MessageMailbox {
     return await this.deps.messages.listLedger(q)
   }
 
-  /**
-   * Bounded wait for a message's ack: poll
-   * `acked_by` until the deadline; returns the ack row or null ("no answer
-   * yet"). NEVER hangs — the same every-wait-bounded rule as agent await.
-   * Shared by the seance (`podium session ask`) across gate + superagent.
-   */
   async awaitAck(
     messageId: string,
     opts: { timeoutMs: number; pollMs?: number; sleep?(ms: number): Promise<void> },

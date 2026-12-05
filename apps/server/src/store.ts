@@ -1,65 +1,3 @@
-import { bootStage } from './boot-timing'
-import type { HostMachine } from './host-machine'
-import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from './identity/expiry-refs'
-import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
-import {
-  ARTIFACT_UPLOAD_EXPIRY,
-  PENDING_UPLOAD_EXPIRY,
-  scheduleUploadExpiry,
-} from './modules/files/cleanup-refs'
-import { scheduleJob } from './modules/jobs/schedule'
-import { GLOBAL_CONTEXT } from './store/executor/transaction-context'
-/**
- * Durable server-side store. Single writer (the server).
- *
- * The store's COMPOSITION ROOT, nothing more, in two halves [POD-6959 design
- * 2.4, "The store splits in two"]:
- *
- *  - StoreDatabase opens the database, runs the versioned migration chain
- *    (src/migrations/) and the boot imports, owns the executor and the
- *    lifecycle, sets up search and the change capture, holds the global
- *    repositories, and provisions workspaces and opens their stores.
- *  - SessionStore is ONE WORKSPACE's repositories over that database: it
- *    sequences the workspace's identity refusals and idempotent heals, and
- *    constructs the per-aggregate repositories in `./store/`, each bound to the
- *    workspace — including the two cross-aggregate late-bound lambdas (issues
- *    resolve their stable repo_id via the repos aggregate; re-identifying a repo
- *    dual-writes onto its issues). Callers hold the aggregate repository they
- *    need (`store.issues`, `store.sync`, …); the only forwarding methods are the
- *    database's lifecycle, so a caller holding a store keeps working.
- *
- * Both classes live in this file because each needs the other at run time: a
- * database opens its boot workspace's store, and `SessionStore.open` opens a
- * database. Two modules would be a runtime import cycle, which the server's
- * composition graph refuses (`scripts/server-composition-graph.ts`).
- *
- * Aggregate map:
- *  - sessions (+ pins/snoozes/tab_order/session_drafts) → store/sessions.ts
- *  - issues (+ labels/deps/comments/mail)               → store/issues.ts
- *  - conversations (index/FTS/registry/mirror/transcript index)
- *                                                        → store/conversations.ts + store/conversations/
- *  - sync (changes/applied_mutations/queued_messages/upstream_outbox)
- *                                                        → @podium/sync's SyncRepository
- *                                                          (query-only; schema DDL stays
- *                                                          here in src/migrations/)
- *  - superagent (threads/messages)                       → store/superagent.ts
- *  - settings/meta                                       → store/settings.ts
- *  - layout (user_layout — sidebar/tab chrome, POD-1350)  → store/user-layout.ts
- *  - feed cursors (user_read_position — read positions, POD-1380)
- *                                                        → store/user-read-position.ts
- *  - repos                                               → store/repos.ts
- *  - machines                                            → store/machines.ts
- *  - events/steward (podium_events/steward_state/subscriptions)
- *                                                        → store/events.ts
- *  - notification fact claims                            → store/notification-facts.ts
- *  - automations (automations/automation_runs)           → store/automations.ts
- *  - shipping (orders/attempts/steps/holds/receipts)     → store/shipping.ts
- *  - operations (durable long-running lifecycle work)   → modules/operations/store.ts
- *    (the one aggregate whose repository lives beside its engine rather than in
- *    ./store/, because the operations framework ships as one module and the
- *    table is meaningless without the state machine that writes it)
- */
-
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { IdentityDatabase, PgDb, SqliteDb } from '@podium/identity'
@@ -73,7 +11,10 @@ import type { SqlDatabase } from '@podium/runtime/sqlite'
 import type { UpdateSigningKey } from '@podium/runtime/update-signing-key'
 import { fileKeyProvider, resolveVaultKeyPath } from '@podium/runtime/vault-key'
 import { SyncRepository } from '@podium/sync'
+import { bootStage } from './boot-timing'
 import { isFeatureEnabled } from './features'
+import type { HostMachine } from './host-machine'
+import { IDENTITY_CODE_EXPIRY, IDENTITY_INVITATION_EXPIRY } from './identity/expiry-refs'
 import type { BackupPreflight } from './migrations/backup'
 import type { BackupSeedOutcome } from './migrations/backup-seed'
 import { measureCompactionSpace } from './migrations/legacy-compaction-space'
@@ -90,10 +31,17 @@ import {
   type StoreLifecycle,
 } from './migrations/store-lifecycle'
 import { syncServerTables } from './migrations/sync-server-tables'
+import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
 import { Vault } from './modules/credentials/vault'
+import {
+  ARTIFACT_UPLOAD_EXPIRY,
+  PENDING_UPLOAD_EXPIRY,
+  scheduleUploadExpiry,
+} from './modules/files/cleanup-refs'
 import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
+import { scheduleJob } from './modules/jobs/schedule'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -121,6 +69,7 @@ import {
   type LegacyWorkspaceQueries,
   legacyWorkspaceQueries,
 } from './store/executor/sync-drizzle'
+import { GLOBAL_CONTEXT } from './store/executor/transaction-context'
 import { FileAuditRepository } from './store/file-audit'
 import { GitWatchRepository } from './store/git-watch'
 import { GrantsRepository } from './store/grants'
@@ -431,13 +380,6 @@ export class StoreDatabase {
   private readonly workspaces = new Map<WorkspaceId, Promise<SessionStore>>()
   private closing: Promise<void> | undefined
 
-  /**
-   * Whether this boot has a full-text search index — the resolved
-   * `command-palette` flag (PDM-25) of the boot workspace. Readers that must NOT
-   * offer a search the index cannot back (the superagent's
-   * `search_conversations`/`search_all`) ask this rather than re-resolving the
-   * flag, so they can never disagree with what the boot actually built.
-   */
   private searchIndexEnabledValue = false
 
   get searchIndexEnabled(): boolean {
@@ -1744,12 +1686,6 @@ export class SessionStore {
     await this.backfillLegacyWorktreeMachines(this.hostMachine?.id)
   }
 
-  /**
-   * The workspace's seeded rows: its global superagent thread. UNIQUE(repo_id,
-   * seq) is installed by the schema migrations. Historical dangling references
-   * are repaired once by sync-without-boot-reconcile, which also invalidates
-   * their synced records with generation changes.
-   */
   async seed(): Promise<void> {}
 
   /** Run-once historical migration; no receipt until the host is enrolled. */

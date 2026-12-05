@@ -191,7 +191,7 @@ describe('issues.answerQuestion (issue #53)', () => {
     })
     await call('setNeedsHuman', { id: a.id, question: 'merge?' })
     expect((await svc.reports.get(a.id))!.humanQuestionAskedBy).toBe('sess_self')
-    // A PERSON may attribute explicitly (superagent-on-behalf, hub-side
+
     // execution of node-forwarded mutations) — see the deputy gate below for
     // why agents may not. A caller with an agent session is an agent, whatever
     // role it carries (POD-6288).

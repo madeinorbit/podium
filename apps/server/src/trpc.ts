@@ -1,6 +1,6 @@
 import { createLogger, describeError, type Logger } from '@podium/logger'
 import { credentialRefusalCode, type ServerReadiness, type WorkspaceId } from '@podium/model'
-import type { MobileWebIdentity, ReleaseProposal, UpdateTarget } from '@podium/protocol'
+import type { MobileWebIdentity, ReleaseProposal } from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { attribute } from '@podium/runtime/loop-accounting'
 import type { TelemetryEmitter } from '@podium/telemetry'
@@ -68,8 +68,7 @@ export interface Context {
    *  historical ambient operator. */
   capability: Capability
   principal: CommandPrincipal
-  /** Set by the daemon relay when an agent passed --outside-scope, allowing a knowing
-   *  write outside its subtree. Undefined for the operator (/trpc) and the superagent. */
+
   overrideScope?: boolean
   /** Typed accessor to the composed services (issue #13 Phase 2). Optional so
    *  existing context builders keep working — mods() falls back to the

@@ -1,39 +1,3 @@
-/**
- * THE LEDGER COMPOSITION: HOW A PROCESS WRITES RECORDS (POD-7755).
- *
- * Every process that writes the model writes it the same way: through ONE Ledger over its
- * workspace's store, whose Authority drains the database's change capture and appends the
- * records a write reached (POD-6920), under the sharing rules (feed visibility) that record each
- * person's access moves (POD-7552). This function builds that, from a store and nothing else:
- *
- * - the records built from the model tables (`databaseRecords`);
- * - feed visibility, the grants policy over them;
- * - the Ledger, with its ports: the store's transaction, post-commit work and the baseline fold
- *   on the outermost commit, the command's provenance, the access-move log, and the reactions
- *   (POD-7842): every declared reaction's job row saved with the change it follows;
- * - the write contexts (ADR 12 D9): the one scope mint, and the declared origins;
- * - the hooks on the store's write funnels, so a write to one of those tables reaches the log
- *   whoever makes it: sessions' record writes, the event log, messages, superagent threads,
- *   notices, the Concertmaster conversation, person memory, the instance settings blob, effect
- *   records and interactions. Without them such a write would run outside any change-log commit;
- * - the settlers that end a record in the transaction that ended its machine command (a Stop's,
- *   `session-interrupt-settler.ts`).
- *
- * It holds no subscriber, socket, feed or delivery state: nothing here serves a device. The
- * serving process builds its relay ON this composition (`relay.ts`), and the background worker
- * child (`background-worker.ts`) and a worker-only process's job runner build it for every
- * workspace whose job they run. So a job, or an effect settler, writes records in a worker
- * exactly as it does in a serving process, and devices get those records from the serving
- * edge's log tail (POD-7288).
- *
- * ONE PER STORE. Two Ledgers over one store would each keep their own dedup baseline and
- * broadcast order (`Ledger.authority`). The serving process's relay composes its store with
- * {@link composeLedger}, which replaces a composition made before (a relay built again over the
- * same store, as a test's restart does, owns its hooks as it always did); a job runner asks with
- * {@link ledgerFor}, which takes the store's composition when there is one and builds it only
- * where none exists (the background worker child, another workspace of a worker-only process).
- */
-
 import { asUserId, type WorkspaceId } from '@podium/model'
 import {
   CHANGE_LOG_OBSERVER,

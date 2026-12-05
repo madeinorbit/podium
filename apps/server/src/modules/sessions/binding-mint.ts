@@ -1,24 +1,3 @@
-/**
- * THE BINDING MINT (POD-4806 review).
- *
- * ONE place that authors the server-minted SessionBinding instructions every
- * spawn and reattach frame carries — headed PTY sessions (`SessionStart`,
- * `SessionClientPlane`) and headless superagent sessions (`HeadlessService`)
- * alike. It used to live inline in `SessionStart.spawn` while the headless
- * path hand-built a smaller copy beside it (no scope narrowing, no observation
- * lease, a constant reattach generation); the copy is what let a headless
- * spawn reach a daemon that refuses unminted frames. A second literal here is
- * a second fork, so both frame sites build through these functions and neither
- * restates the transition-id format, the default scope, or the containment
- * check.
- *
- * PURE by construction: everything store-backed (the agent principal's parent
- * lookup, the observation-lease fence, the machine-use decision) is resolved
- * by the caller and passed in. What is minted here is decided here, from
- * arguments alone — which is also what makes it unit-testable without a
- * registry.
- */
-
 import {
   asAgentIdentityId,
   type IssueId,

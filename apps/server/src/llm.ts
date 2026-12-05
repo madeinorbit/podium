@@ -50,9 +50,6 @@ export type LlmAnswer = LlmResponse & { usage?: LlmUsage }
 
 export type FetchLike = typeof fetch
 
-/** A provider call that never settles wedges the superagent on "Thinking…" with
- *  no way out — reasoning models are slow, but not minutes-of-silence slow. Abort
- *  past this so the turn always resolves (with a surfaced error) instead of hanging. */
 const LLM_TIMEOUT_MS = 120_000
 
 async function fetchWithTimeout(

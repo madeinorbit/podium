@@ -20,7 +20,7 @@ async function caller() {
   // The host reports `/p`: a draft issue is placed under a machine that reported its repo (2b803efb5).
   await attachHostDaemon(registry, () => {}, { repos: ['/p'] })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   return {
     registry,
     call: appRouter.createCaller({
@@ -40,7 +40,7 @@ describe('appRouter', () => {
     })
     await attachHostDaemon(registry, () => {})
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     const call = appRouter.createCaller({
       registry,
       repos,
@@ -67,7 +67,7 @@ describe('appRouter', () => {
     const daemon: unknown[] = []
     await attachHostDaemon(registry, (m) => daemon.push(m))
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     const call = appRouter.createCaller({
       registry,
       repos,
@@ -208,7 +208,7 @@ describe('appRouter', () => {
     const call = appRouter.createCaller({
       registry,
       repos,
-      superagent: await SuperagentService.create(registry.modules, repos, registry.sessionStore),
+
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
@@ -263,7 +263,7 @@ describe('appRouter', () => {
     const call = appRouter.createCaller({
       registry,
       repos,
-      superagent: await SuperagentService.create(registry.modules, repos, registry.sessionStore),
+
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
@@ -309,7 +309,7 @@ async function repoCaller({ repos: reported = [] }: { repos?: readonly string[] 
     call: appRouter.createCaller({
       registry,
       repos,
-      superagent: await SuperagentService.create(registry.modules, repos, registry.sessionStore),
+
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     }),
@@ -450,27 +450,6 @@ describe('repos router', () => {
       diagnostics: [],
     })
     await expect(p).resolves.toEqual({ repositories: [], diagnostics: [] })
-  })
-
-  it('the server makes the global thread: no read creates it (POD-6675)', async () => {
-    const { registry } = await caller()
-    const global = await registry.sessionStore.superagent.getSuperagentThread('global')
-    expect(global?.kind).toBe('global')
-  })
-
-  it('superagent.startBtw re-opens an existing btw thread without re-seeding', async () => {
-    const { registry, call } = await caller()
-    const store = registry.sessionStore
-    await store.superagent.upsertSuperagentThread({
-      ownerUserId: firstAdminMemberId(),
-      id: 'btw_s9',
-      kind: 'btw',
-      originSessionId: asSessionId('s9'),
-    })
-    await store.superagent.setThreadWatermark('btw_s9', 'item-1', '2026-06-16T00:00:00Z')
-    // Unknown session → empty transcript → no delta → re-open path, no backend call.
-    const res = await call.superagent.startBtw({ sessionId: asSessionId('s9') })
-    expect(res).toEqual({ threadId: 'btw_s9', isNew: false })
   })
 
   it('snoozes.set / list / clear round-trip', async () => {

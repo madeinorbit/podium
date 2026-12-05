@@ -315,7 +315,6 @@ export class IssueCommandDispatcher {
    * compile-time hole, not a runtime maybe.
    */
   asIssueTrpc(capability: Capability, overrideScope?: boolean): IssueTrpc {
-    // The in-process MCP surface (the superagent's issue tools): its writes reach
     // the entry point as MCP calls.
     const caller: IssueCaller = {
       capability,

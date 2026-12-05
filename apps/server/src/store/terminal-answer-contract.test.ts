@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asThreadId, firstAdminMemberId } from '@podium/model'
+import { firstAdminMemberId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
@@ -16,11 +16,10 @@ import { terminalProfileFor } from '../../../daemon/src/runtime/registry'
 import { driverSlotsOver } from '../../../daemon/src/session/driver-slots.js'
 import { SessionRegistry as DaemonSessionRegistry } from '../../../daemon/src/session/registry.js'
 import { userCommandPrincipal } from '../command-principal'
+import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
 import { sessionCommandCtx } from '../modules/sessions/command-ctx'
 import { dispatchSessionCommand } from '../modules/sessions/command-plane'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
-import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
-import { buildSuperagentTools } from '../modules/superagent/tools'
 import { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { reportToServer } from '../test-support/machine-reports'
@@ -230,7 +229,7 @@ describe('production terminal answer identity', () => {
         }),
       ).toMatchObject({ ok: false })
       expect(writes).toEqual(['1', '\r'])
-      // The shared superagent/relay helper captures the same aggregate identity.
+
       const result = await deliverAnswerToSession(
         {
           getSession: (id) => registry.modules.sessions.sessionById(id),
@@ -312,42 +311,6 @@ describe('production terminal answer identity', () => {
         }),
       ).toEqual({ ok: true })
       expect(writes.slice(-3)).toEqual(['n', 'Custom note', '\r'])
-      await observe('tool')
-      const threadId = asThreadId('answer-contract-tool')
-      await store.superagent.upsertSuperagentThread({
-        id: threadId,
-        ownerUserId: firstAdminMemberId(),
-        kind: 'global',
-      })
-      // The bound superagent acts with its owner's reach (3fbb163edc). A
-      // session merely named as the binding, without its provenance, does not.
-      const { sessionId: actorSessionId } = await registry.modules.sessions.createSession({
-        agentKind: 'shell',
-        cwd: '/project',
-        spawnedBy: `superagent:${threadId}`,
-      })
-      await store.superagent.updateSuperagentThreadBinding(threadId, {
-        podiumSessionId: actorSessionId,
-      })
-      const tools = await buildSuperagentTools(
-        { modules: registry.modules, store, repos: { list: async () => [] }, waitPollMs: 5 },
-        '',
-        threadId,
-        { issueBelt: false },
-      )
-      const tool = tools.find((tool) => tool.spec.name === 'answer_question')!
-      const toolResult = await tool.run({ sessionId, answer: 'One' })
-      expect(JSON.parse(toolResult)).toMatchObject({ answered: true })
-      expect(writes.slice(-2)).toEqual(['1', '\r'])
-      expect(
-        frames.some(
-          (f) =>
-            f.type === 'runtimeEvent' &&
-            f.event.t === 'interaction' &&
-            f.event.ev.ev === 'answered' &&
-            f.event.ev.answeredBy === 'superagent',
-        ),
-      ).toBe(true)
     } finally {
       runtime.dispose()
       await ingress

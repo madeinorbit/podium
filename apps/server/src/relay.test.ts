@@ -37,7 +37,6 @@ import { createJobKinds } from './modules/jobs/kinds'
 import { defineAttentionPushJob } from './modules/notify/attention-push-job'
 import { memberFacts } from './store/fixtures/test-support'
 import { runJobNow } from './test-support/jobs'
-import { messageTestWriter, messageTestWriters } from './test-support/message-writer'
 import { testStoreRecords } from './test-support/record-writer'
 import { clientSessionViews } from './test-support/session-views'
 
@@ -7665,12 +7664,12 @@ describe('runtime queue abandonment composition [POD-2202]', () => {
       const sent = await registry.modules.messages.send(
         registry.modules.sessions.serverWriter,
         {
-          kind: 'superagent',
+          kind: 'system',
+          name: 'test-mail',
           attribution: {
-            actor: actorAgent(asAgentIdentityId('superagent')),
-            onBehalfOf: firstAdminMemberId(),
+            actor: { kind: 'system', job: 'test-mail' },
+            onBehalfOf: null,
           },
-          delegationRef: 'superagent',
         },
         {
           to: { kind: 'session', id: sessionId },
@@ -8243,12 +8242,12 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
       const sent = await registry.modules.messages.send(
         registry.modules.sessions.serverWriter,
         {
-          kind: 'superagent',
+          kind: 'system',
+          name: 'test-mail',
           attribution: {
-            actor: actorAgent(asAgentIdentityId('superagent')),
-            onBehalfOf: firstAdminMemberId(),
+            actor: { kind: 'system', job: 'test-mail' },
+            onBehalfOf: null,
           },
-          delegationRef: 'superagent',
         },
         { to: { kind: 'issue', id: issue.id }, body: 'deliver after bind' },
       )
@@ -8277,25 +8276,6 @@ describe('event-driven mail delivery wiring [POD-842]', () => {
     }
   })
 
-  /**
-   * THE DRAIN SURVIVES A PRINCIPAL IT CANNOT RESOLVE (POD-2838).
-   *
-   * `authorizeQueuedInputAtApply` is typed to return a VERDICT, and it used to
-   * throw instead: an agent principal whose delegation names no live session
-   * produces the empty capability `capabilityForSession` gives an unknown id,
-   * and `resolvePrincipal` reads that as a human capability and raises. The
-   * throw escaped `deliverNext` into `tick`, so the pass died with the row
-   * neither delivered, nor removed, nor reported — the silent loss the durable
-   * queue exists to prevent, reached through the guard meant to prevent it.
-   * The mail test above is how it was found: every superagent send takes that
-   * path, because `superagent` is a literal identity and not a session id.
-   *
-   * THE ASSERTION IS THE MECHANISM, not a proxy for it. A refusal that merely
-   * dropped the bad row would look identical to a crash on the bad row alone —
-   * so a legitimate row is queued BEHIND it, and the property is that the
-   * second row still reaches the daemon (as a durable contract request since
-   * 358ad0ffb, POD-4427 — it used to be PTY bytes). A dead pass cannot hand it on.
-   */
   it('refuses an unresolvable delegation without killing the pass', async () => {
     vi.useFakeTimers()
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })

@@ -31,20 +31,25 @@ describe('LayoutService', () => {
     const alice = await service.set(
       fixtureCommitWriter(),
       ALICE,
-      { dockTab: 'files', superOpen: true },
+      { dockTab: 'files', 'tips.firstSend': true },
       't1',
     )
-    expect(alice).toEqual({ dockTab: 'files', superOpen: true })
+    expect(alice).toEqual({ dockTab: 'files', 'tips.firstSend': true })
     expect(await service.getSnapshot(BOB)).toEqual({})
 
     await service.set(fixtureCommitWriter(), BOB, { dockTab: 'shell' }, 't2')
-    expect(await service.getSnapshot(ALICE)).toEqual({ dockTab: 'files', superOpen: true })
+    expect(await service.getSnapshot(ALICE)).toEqual({ dockTab: 'files', 'tips.firstSend': true })
     expect(await service.getSnapshot(BOB)).toEqual({ dockTab: 'shell' })
   })
 
   it('clear removes keys and leaves the rest', async () => {
-    await service.set(fixtureCommitWriter(), ALICE, { dockTab: 'files', superOpen: true }, 't1')
-    expect(await service.clear(fixtureCommitWriter(), ALICE, ['superOpen'])).toEqual({
+    await service.set(
+      fixtureCommitWriter(),
+      ALICE,
+      { dockTab: 'files', 'tips.firstSend': true },
+      't1',
+    )
+    expect(await service.clear(fixtureCommitWriter(), ALICE, ['tips.firstSend'])).toEqual({
       dockTab: 'files',
     })
   })

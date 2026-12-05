@@ -17,13 +17,6 @@ export function sessionPostureFor(input: { nativeMode?: string }): SessionPostur
   return { mode: DEFAULT_SESSION_POSTURE.mode }
 }
 
-/**
- * The `permissionMode` word a daemon that predates posture reads for this
- * posture. Those daemons take Claude's mode words (and Grok's, Cursor's and
- * Pi's adapters compare against them), so `autonomous` is `auto`, which is
- * what the superagent sent before posture existed, and `supervised` is
- * Claude's ask-first `default`. A native pick is its own word.
- */
 // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
 export function legacyPermissionModeFor(posture: SessionPosture): string {
   const mode = posture.mode

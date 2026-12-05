@@ -1263,7 +1263,7 @@ export async function startServer(
   // Automatic connect-scan orchestration RETIRED from the bus path [POD-925]:
   // Housekeeping schedules connect scans; deep scans stay interactive via API.
   // Messaging-app bridge: two-way Telegram chat with the
-  // superagent, riding the notification bot config. configure() is a no-op
+
   // until a bot token + chat id are set; the local refresh re-arms it live.
   // The worker alone polls Telegram. The existing dispatch service temporarily needs
   // local machine links; its per-chat job reaches it here (POD-7296).
@@ -2315,19 +2315,17 @@ export async function startServer(
     workspaceArtifacts(loadedWorkspaceId, registry.modules.issueArtifacts),
     edgeWorkspaceBinding(capabilities.mode, workspaceEdge.served),
   )
-  // In-process MCP server exposing the superagent's orchestrator tools to a
-  // harness-backed superagent (Claude via --mcp-config). Token-gated.
-  // One `podium` MCP surface composes the superagent's tools (first, so they win
+
   // name collisions) with the native issue-tracker tools.
   const mcpToken = randomUUID()
-  // Both specs AND calls dispatch through the superagent: its tool belt bridges the
+
   // issue tools, so the concierge confirmed-gate and thread provenance wrap issue_*
   // tools too — the exact same path the API tool loop takes (issue #67). Specs must
   // come from the same path so the advertised schemas carry the gate's `confirmed`
   // param (a composite serving the issue provider's raw specs hid it, and
   // schema-strict harness clients stripped the flag — the gate was unsatisfiable).
   // A calling SESSION (POD-7776) is named by its stored session tool token. No session is
-  // mounted on this route yet: part 3 of POD-7770's cut maps the superagent's own session to its
+
   // thread here. Until then a session caller is known but has no tools.
   registerMcpRoute(
     app,
