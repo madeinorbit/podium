@@ -156,7 +156,8 @@ describe('kernel replica cross-tab feed share', () => {
     expect(sockets).toHaveLength(1)
     const socket = sockets[0] as FakeSocket
     socket.onopen?.({})
-    socket.recv({ type: 'welcome', clientId: 'feed', kindTokens: {} })
+    // No kind tokens: an advertisement would start a kind reload in both tabs.
+    socket.recv({ type: 'welcome', clientId: 'feed' })
     await settle()
     expect(follower.connected).toBe(true)
     return { socket, sockets }
