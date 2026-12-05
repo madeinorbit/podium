@@ -189,10 +189,9 @@ describe('the live registry', () => {
     expect(new Set(keys).size).toBe(keys.length)
   })
 
-  it('records the two drifted duplicates that were DELETED rather than documented', () => {
+  it('records the drifted duplicates that were DELETED rather than documented', () => {
     // The convention's teeth: a representation that cannot answer
-    // `distinctSemantics` is deleted. These two could not, and are not registered.
-    // FOUR, not two: POD-366 retired three from apps/cli/src/session-cli.ts, and
+    // `distinctSemantics` is deleted. POD-366 retired three from apps/cli/src/session-cli.ts;
     // §2.1 counted only `StatusWire` because of its one-role-per-symbol
     // predicate. Recorded in full so the retirement is not undercounted as one.
     expect(DELETED_AS_DRIFTED_DUPLICATES.map((d) => d.symbol)).toEqual([

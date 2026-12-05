@@ -1444,13 +1444,6 @@ export class SessionRegistry {
       ...(options.modelProbe ? { modelProbe: options.modelProbe } : {}),
       now: this.now,
     })
-    const compareMachineRecords = makeMachineRecordCompare(
-      this.store,
-      writes.system('machines.records'),
-      this.machineRecordsDeps().reach,
-    )
-    this.store.grants.machineRecordWrites.compare = async (write, writer) =>
-      await asSystemWrite(async () => await compareMachineRecords(write, writer))
     const issueArbitration = new IssueAuthorityArbitration(writes.system('issues.server'))
     // THE write funnel (modules/funnel): authorize → repo write → change append →
     // broadcast. Bridges this process's ledger appends onto the bus. Saved data reaches a
