@@ -27,7 +27,6 @@ export type ReferenceState<
   setPaletteOpen(open: boolean): void
   closeAutoContinuePrompt(): void
   uiState: import('@podium/client-core/ui-state').RoutedUiState
-  readPosition: ClientRuntime['readPosition']
 } & ReferenceCommandAccess<T> &
   Omit<{ [K in keyof ReplicaRows]: ReplicaRows[K][] }, 'sessions' | 'repos' | 'machines'> & {
     coarseNow: number
@@ -176,7 +175,7 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
       ...('ui' in runtime
         ? {
             uiState: runtime.deviceState,
-            readPosition: runtime.readPosition,
+
             // The runtime defines these on `ui.screen` as NON-enumerable getters,
             // so the `...access` spread above drops them; read them explicitly.
             paletteOpen: runtime.palette.open,

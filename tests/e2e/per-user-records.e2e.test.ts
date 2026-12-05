@@ -39,7 +39,6 @@ import {
   asUserId,
   firstAdminMemberId,
   pinRowId,
-  readPositionRowId,
   tabOrderRowId,
   type UserId,
   userPreferencesRowId,
@@ -67,7 +66,7 @@ import { cookieOf } from '../../apps/server/src/test-support/test-identity'
 import { openKernelEngineOutbox } from '../../packages/client-core/src/runtime-root/outbox/kernel-outbox'
 
 const FEED_TYPES = new Set(['feedDelta', 'feedRescope', 'feedResyncRequired'])
-const PER_USER_KINDS = new Set(['pin', 'tabOrder', 'userPreferences', 'userReadPosition'])
+const PER_USER_KINDS = new Set(['pin', 'tabOrder', 'userPreferences'])
 const priorStateDir = process.env.PODIUM_STATE_DIR
 const priorMode = process.env.PODIUM_MODE
 
@@ -314,13 +313,7 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
     const pin = pinRowId(ME, 'repo', '/repo/mine')
     const order = tabOrderRowId(ME, '/repo/mine')
     const preferences = userPreferencesRowId(ME)
-    const read = readPositionRowId(ME, 'issueEvents')
-    const written = [
-      `pin:${pin}`,
-      `tabOrder:${order}`,
-      `userPreferences:${preferences}`,
-      `userReadPosition:${read}`,
-    ].sort()
+    const written = [`pin:${pin}`, `tabOrder:${order}`, `userPreferences:${preferences}`].sort()
 
     // A IS OFFLINE: each write is queued and nothing is sent.
     const queue = a
@@ -342,26 +335,17 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
       ),
       { mutationId: asMutationId('e2e-pref') },
     )
-    await queue.outbox.enqueue(
-      'recordEdit',
-      recordEditEntry(
-        { kind: 'userReadPosition', id: read },
-        { lastEventId: 5, seenAt: '2026-11-08T12:00:00.000Z' },
-      ),
-      { mutationId: asMutationId('e2e-read') },
-    )
     await queue.outbox.drain()
     expect(queue.outbox.pending().map((e) => e.mutationId)).toEqual([
       'e2e-pin',
       'e2e-tab',
       'e2e-pref',
-      'e2e-read',
     ])
     // Nothing reached the server: B holds none of them. (The server may
     // already have written my settings record on its own, so that one id is
-    // not the evidence here; the other three are.)
+    // not the evidence here; the other two are.)
     const offlineB = b.perUser()
-    for (const id of [`pin:${pin}`, `tabOrder:${order}`, `userReadPosition:${read}`]) {
+    for (const id of [`pin:${pin}`, `tabOrder:${order}`]) {
       expect(offlineB).not.toContain(id)
     }
 
@@ -381,7 +365,6 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
         | undefined
     expect(value('tabOrder', order)).toMatchObject({ sessionIds: [sessionId] })
     expect(value('userPreferences', preferences)).toMatchObject({ 'sidebar.repoSort': 'custom' })
-    expect(value('userReadPosition', read)).toMatchObject({ lastEventId: 5 })
 
     // A's entries retire by their receipts, once A's own replica reaches them.
     await until(() => written.every((id) => a.perUser().includes(id)))

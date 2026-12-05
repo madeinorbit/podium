@@ -39,7 +39,6 @@ import {
   parseMachineAccessRowId,
   parseSessionUserStateRowId,
   pinRowId,
-  readPositionRowId,
   repoNameFromOrigin,
   resolveInstancePreferences,
   resolveUserPreferences,
@@ -147,7 +146,6 @@ export type RepaintKind =
   | 'pin'
   | 'tabOrder'
   | 'userPreferences'
-  | 'userReadPosition'
   | 'instancePreferences'
 
 /** What the pool's transaction log reaches through the feed (POD-5431). */
@@ -204,7 +202,6 @@ const SLICE_KINDS: ReadonlySet<ReplicaKind> = new Set([
   'userLayouts',
   'tabOrders',
   'userPreferences',
-  'userReadPositions',
 
   // POD-6676: profiles, workflows and trigger subscriptions.
   'agentProfiles',
@@ -316,7 +313,6 @@ const PER_USER_KINDS = {
   userLayout: { replica: 'userLayouts', target: 'userLayouts' },
   tabOrder: { replica: 'tabOrders', target: 'tabOrders' },
   userPreferences: { replica: 'userPreferences', target: 'userPreferences' },
-  userReadPosition: { replica: 'userReadPositions', target: 'userReadPositions' },
 
   // POD-6881: an open notice, keyed `noticeRowId`; written by the server only,
   // so nothing is overlaid on it.
@@ -349,7 +345,6 @@ const RECREATABLE: ReadonlySet<string> = new Set<PerUserKind>([
   'userLayout',
   'tabOrder',
   'userPreferences',
-  'userReadPosition',
 ])
 const NO_OVERLAYS: readonly PendingOverlay[] = []
 type PendingByRow = Record<OverlayTarget, PendingRows>
@@ -382,7 +377,6 @@ function perUserIdOf(kind: string, row: AnyRow): string | undefined {
     if (kind === 'userLayout') return layoutRowId(user, String(row.key))
     if (kind === 'tabOrder') return tabOrderRowId(user, String(row.entityId))
     if (kind === 'userPreferences') return userPreferencesRowId(user)
-    if (kind === 'userReadPosition') return readPositionRowId(user, String(row.streamId))
   } catch {
     return undefined
   }
@@ -603,7 +597,7 @@ export function createRowSource(
       userLayouts: pooled.byRow('userLayouts'),
       tabOrders: pooled.byRow('tabOrders'),
       userPreferences: pooled.byRow('userPreferences'),
-      userReadPositions: pooled.byRow('userReadPositions'),
+
       effects: pooled.byRow('effects'),
 
       subscriptions: pooled.byRow('subscriptions'),

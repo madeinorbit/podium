@@ -12,7 +12,6 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
   CLIENT_DEVICE_LOCAL_UI_KEYS,
-  createRoutedUiState,
   FLIGHT_DECK_COLUMN_MODE_KEY,
   KNOWN_NON_UI_ROUTES,
   UI_STATE_KEYS,
@@ -144,9 +143,6 @@ describe('UI persistence ownership lint', () => {
       expect(uiStateRoute(key).home, key).toBe('device-local')
     }
     for (const key of THEME_UI_KEYS) expect(uiStateRoute(key).home, key).toBe('pre-auth-theme')
-    // POD-1380 routed the last unrouted key: it is per-user state with its own
-    // family and command, not a layout key and not device-local.
-    expect(uiStateRoute('podium:superfeed:cursor').home).toBe('per-user-command')
   })
 
   it('no product file outside ui-state accesses an owned key through raw localStorage', () => {
@@ -180,7 +176,6 @@ describe('UI persistence ownership lint', () => {
       ...Object.keys(LAYOUT_KEY_FROM_LEGACY),
       ...CLIENT_DEVICE_LOCAL_UI_KEYS,
       ...THEME_UI_KEYS,
-      'podium:superfeed:cursor',
       'podium.vreload',
       'podium.outbox.v1',
     ]
@@ -189,7 +184,6 @@ describe('UI persistence ownership lint', () => {
   })
 
   it('every known non-UI key is classified (no silent local default)', () => {
-    expect(uiStateRoute('podium:superfeed:cursor').home).toBe('per-user-command')
     expect(uiStateRoute('podium.vreload').home).toBe('known-unrouted')
     expect(uiStateRoute('podium.outbox.v1').home).toBe('known-unrouted')
     expect(uiStateRoute('podium.echoHud').home).toBe('device-local')
@@ -216,29 +210,6 @@ describe('UI persistence ownership lint', () => {
       expect(route.reason, key).toMatch(/sessionStorage|Replica outbox adapter/)
       expect(route.reason, key).not.toMatch(/POD-\d+|TODO|TBD/)
     }
-  })
-
-  it('the command-homed key is REFUSED by the ui-state router, not written locally', () => {
-    // The trap this home exists to close: falling back to local storage would
-    // give this device a private copy of a value that follows the user, and it
-    // would look like it worked.
-    const local = {
-      get: () => null,
-      set: () => {
-        throw new Error('local write must never be reached for a command-homed key')
-      },
-      subscribe: () => () => {},
-    }
-    const replicated = {
-      get: () => undefined,
-      set: () => {},
-      clear: () => {},
-      hydrate: async () => {},
-      subscribe: () => () => {},
-    }
-    const routed = createRoutedUiState({ local: local as never, replicated })
-    expect(() => routed.get('podium:superfeed:cursor')).toThrow(/own command family/)
-    expect(() => routed.set('podium:superfeed:cursor', '{"id":1}')).toThrow(/own command family/)
   })
 
   it('the raw-storage detector rejects a planted owned-key access', () => {

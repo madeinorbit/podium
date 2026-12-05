@@ -19,8 +19,6 @@ import { machinePathBasename } from '@podium/model'
 
 import {
   asRepoId,
-  asSessionId,
-  asThreadId,
   asUserId,
   issueBriefText,
   issueDepId,
@@ -28,8 +26,6 @@ import {
   issueUserStateRowId,
   pinRowId,
   SlimIssueProjection,
-  
-  
   type UserId,
 } from '@podium/model'
 import type { EntityRecord } from '@podium/sync/replica'
@@ -194,7 +190,6 @@ const DEMO_SLICE_KINDS = [
   'pins',
   'tabOrders',
   'userPreferences',
-  'userReadPositions',
   'agentProfiles',
   'workflows',
   'workflowRevisions',

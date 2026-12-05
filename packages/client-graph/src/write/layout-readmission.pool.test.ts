@@ -16,14 +16,7 @@ import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/rep
 import type { OutboxOutcome } from '@podium/client-core/runtime-root'
 import { fixtureRoot } from '@podium/client-core/test-support/command-hooks'
 import { LayoutAccess } from '@podium/client-core/ui'
-import {
-  asUserId,
-  layoutRowId,
-  pinRowId,
-  readPositionRowId,
-  tabOrderRowId,
-  userPreferencesRowId,
-} from '@podium/model'
+import { asUserId, layoutRowId, pinRowId, tabOrderRowId, userPreferencesRowId } from '@podium/model'
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
 import { LOADING } from '../loading'
@@ -285,8 +278,8 @@ describe('a cleared layout choice made again (POD-7422)', () => {
 })
 
 interface Choice {
-  kind: 'userLayout' | 'pin' | 'tabOrder' | 'userPreferences' | 'userReadPosition'
-  replica: 'userLayouts' | 'pins' | 'tabOrders' | 'userPreferences' | 'userReadPositions'
+  kind: 'userLayout' | 'pin' | 'tabOrder' | 'userPreferences'
+  replica: 'userLayouts' | 'pins' | 'tabOrders' | 'userPreferences'
   id: string
   row: Row
   read(row: Row): unknown
@@ -297,7 +290,6 @@ interface Choice {
 const PIN = pinRowId(asUserId(USER), 'issue', 'i-1')
 const TABS = tabOrderRowId(asUserId(USER), '/project')
 const PREFS = userPreferencesRowId(asUserId(USER))
-const POSITION = readPositionRowId(asUserId(USER), 'issueEvents')
 const choices: readonly Choice[] = [
   {
     kind: 'userLayout',
@@ -338,19 +330,6 @@ const choices: readonly Choice[] = [
       rt.records.edit(
         { kind: 'userPreferences', id: PREFS },
         { 'sidebar.repoSort': 'alphabetical' },
-      ),
-  },
-  {
-    kind: 'userReadPosition',
-    replica: 'userReadPositions',
-    id: POSITION,
-    row: { userId: USER, streamId: 'issueEvents', lastEventId: 42, seenAt: null },
-    read: (row) => row.lastEventId,
-    expected: 42,
-    choose: (rt) =>
-      rt.records.edit(
-        { kind: 'userReadPosition', id: POSITION },
-        { lastEventId: 42, seenAt: null },
       ),
   },
 ]

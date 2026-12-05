@@ -81,7 +81,6 @@ describe('the declared schema', () => {
       'tabOrder',
       'userLayout',
       'userPreferences',
-      'userReadPosition',
       'workflow',
       'workflowBinding',
       'workflowRevision',

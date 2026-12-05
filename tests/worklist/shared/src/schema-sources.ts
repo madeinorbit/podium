@@ -64,7 +64,6 @@ import {
   NoticeWire,
   PersonalPreferences,
   PinWire,
-  ReadPositionWire,
   RepoProjection,
   ResumeRef,
   SessionMeta,
@@ -111,7 +110,7 @@ export const MODEL_SCHEMAS: Readonly<Record<ModelSchemaName, ShapeCarrier>> = {
   TabOrderWire,
   PersonalPreferences,
   InstancePreferences,
-  ReadPositionWire,
+
   NoticeWire,
   ConcertmasterEntryWire,
   MemoryFactWire,

@@ -88,7 +88,6 @@ import type {
   NoticeWire,
   PersonalPreferences,
   PinWire,
-  ReadPositionWire,
   SubscriptionWire,
   TabOrderWire,
   WorkflowBindingWire,
@@ -300,9 +299,6 @@ export interface PoolRows {
   userLayout: Readonly<LayoutWire> & { readonly id: string } & Readonly<Record<string, unknown>>
   tabOrder: Readonly<TabOrderWire> & { readonly id: string } & Readonly<Record<string, unknown>>
   userPreferences: Readonly<PersonalPreferences> & { readonly id: string } & Readonly<
-      Record<string, unknown>
-    >
-  userReadPosition: Readonly<ReadPositionWire> & { readonly id: string } & Readonly<
       Record<string, unknown>
     >
 

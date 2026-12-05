@@ -4,12 +4,11 @@
  * closing persistent storage, including during same-principal rebuilds. */
 
 import { createLogger } from '@podium/logger'
-import type { IssueId, ReadPositionSnapshot, ReadPositionWire, SessionId } from '@podium/model'
+import type { IssueId, SessionId } from '@podium/model'
 import {
   type CheckoutRepository,
   isMachinePathWithinRoot,
   machinePathsEqual,
-  readPositionRowId,
   repositoriesFromCheckouts,
   resolveUserPreferences,
   userPreferencesRowId,
@@ -29,7 +28,7 @@ import type { OnlineEvents } from '../outbox'
 import { bindStoreStatsOwner } from '../perf/store-stats'
 import { bindSwitchTraceUi } from '../perf/switch-trace'
 import { type ClientPrincipal, memberFencedSocketUrl } from '../principal'
-import { createReadPositionClient, type ReadPositionPort } from '../read-position'
+
 import { createRecordsApi } from '../records'
 import type { Replica } from '../replica/kernel/facade'
 import type { VisibilitySource } from '../runtime-root/connection/visibility'
@@ -264,7 +263,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   readonly layout: LayoutAccess
   /** This person's event-stream read positions (POD-1380) — its own family
    *  because a cursor merges monotonically, not last-writer-wins. */
-  readonly readPosition: ReadPositionPort
 
   private readonly uiPersistence: UiPersistence
   private readonly urlMirror: UrlMirror
@@ -306,7 +304,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
   readonly drafts: DraftStore
   /** One-time boot work, once per runtime, even across a StrictMode
    *  stop/re-start cycle. */
-  private booted = false
 
   constructor(init: ClientRuntimeInit<TApi>) {
     this.defaultScreenFocus = init.screenFocus
@@ -398,22 +395,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
       createRecordsApi((kind, input) => this.requirePoolWriter().write(kind, input)),
       (error) => this.notices.error(this.formatError(error, 'Could not save view options')),
     )
-    // An advance is a queued edit of my `userReadPosition` record (POD-6673):
-    // painted at once, kept offline, retired by its receipt.
-    const readPositionRecords = createRecordsApi((kind, input) =>
-      this.poolWriter !== null
-        ? this.poolWriter.write(kind, input)
-        : Promise.reject(new Error('Pool transactions are not attached')),
-    )
-    this.readPosition = createReadPositionClient({
-      write: async (streamId, value) =>
-        await readPositionRecords.edit(
-          { kind: 'userReadPosition', id: readPositionRowId(this.principal.userId, streamId) },
-          { lastEventId: value.lastEventId, seenAt: value.seenAt },
-        ),
-      local: localUi,
-      onError: (message) => this.notices.error(message),
-    })
     this.deviceState = createUiKeys(() => this.ui, localUi, this.layout)
     this.ui = new UiStore({
       api: this.api,
@@ -675,16 +656,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     void this.replica.hydrate().catch((error) => {
       if (!this.disposed) this.onFatalError(this.formatError(error, 'Could not load local data'))
     })
-    // My read positions are synced records the replica keeps (POD-6673): a
-    // position moved on my other device arrives here, and a reload paints the
-    // stored one before the network answers. No request reads them.
-    const installReadPositions = (): void =>
-      this.readPosition.replace(
-        readPositionSnapshotFromRows(this.replica.rows('userReadPositions'), this.principal.userId),
-      )
-    installReadPositions()
-    offs.push(this.replica.subscribeRows('userReadPositions', installReadPositions))
-
     this.sounds ??= createNotificationSounds({
       ui: this.deviceState,
       phases: () => this.sessionPhases?.() ?? [],
@@ -694,15 +665,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     // observable source; attachSessionPhases starts sounds when it arrives.
     if (this.sessionPhases) this.sounds.start()
     offs.push(() => this.sounds?.stop())
-
-    if (!this.booted) {
-      this.booted = true
-      if (this.networkEnabled) {
-        this.readPosition.drainLegacy()
-
-        // and repositories (POD-6644) are synced records the replica holds.
-      }
-    }
   }
 
   /** Tear down everything start() armed. Idempotent; the runtime can re-start
@@ -994,17 +956,6 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
 }
 
 /** The principal's read positions, by stream, from the replica's rows. */
-function readPositionSnapshotFromRows(
-  rows: readonly ReadPositionWire[],
-  userId: string,
-): ReadPositionSnapshot {
-  const out: Record<string, { lastEventId: number; seenAt: string | null }> = {}
-  for (const row of rows) {
-    if (row.userId === userId)
-      out[row.streamId] = { lastEventId: row.lastEventId, seenAt: row.seenAt }
-  }
-  return out as ReadPositionSnapshot
-}
 
 /** The provider constructs one root for each authenticated principal. */
 export function createClientRuntime<TApi extends PodiumClientApi = PodiumClientApi>(

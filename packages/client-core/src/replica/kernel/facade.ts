@@ -151,7 +151,6 @@ const ALL_KINDS: readonly ReplicaKind[] = [
   'concertmasterEntries',
   'memoryFacts',
   'userPreferences',
-  'userReadPositions',
   'agentProfiles',
   'workflows',
   'workflowRevisions',
@@ -591,8 +590,7 @@ export function createKernelReplica(init: KernelReplicaInit): KernelBackedReplic
         concertmasterEntries: project('concertmasterEntries'),
         memoryFacts: project('memoryFacts'),
         userPreferences: project('userPreferences'),
-        userReadPositions: project('userReadPositions'),
-        
+
         agentProfiles: project('agentProfiles'),
         workflows: project('workflows'),
         workflowRevisions: project('workflowRevisions'),

@@ -26,7 +26,6 @@ import type {
   MessageRecordWire,
   NoticeWire,
   PinWire,
-  ReadPositionWire,
   RepoProjection,
   SessionMeta,
   SessionUserStateWire,
@@ -142,7 +141,6 @@ export interface ReplicaRows {
   pins: PinWire
   tabOrders: TabOrderWire
   userPreferences: UserPreferencesWire
-  userReadPositions: ReadPositionWire
 
   /** POD-6676: agent profiles, workflows (definitions, revisions, bindings,
    *  runs) and automation trigger subscriptions, the records each screen
@@ -206,7 +204,6 @@ export interface ReplicaHydrateResult {
   pins: PinWire[]
   tabOrders: TabOrderWire[]
   userPreferences: UserPreferencesWire[]
-  userReadPositions: ReadPositionWire[]
 
   agentProfiles: AgentProfileWire[]
   workflows: WorkflowWire[]

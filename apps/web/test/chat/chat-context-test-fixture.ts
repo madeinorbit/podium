@@ -31,11 +31,7 @@ import {
   createSessionExitSource,
   SESSION_EXIT_SOURCE_KEY,
 } from '@podium/client-graph/session-exit-source'
-import {
-  asThreadId,
-  asUserId,
-  dedupeSessionsByResume,
-} from '@podium/model'
+import { dedupeSessionsByResume } from '@podium/model'
 import {
   asIssueId,
   asMachineId,
@@ -194,7 +190,7 @@ export async function createChatContextFixture(resumeTwins = false) {
         listeners.delete(fn)
       }
     },
-    readPosition: { get: () => ({ lastEventId: 0, seenAt: null }), subscribe: () => () => {} },
+
     replica: {
       rows: (kind: string) => {
         counts.collections++

@@ -29,7 +29,6 @@ import type {
   PersonalPreferences,
   PinKind,
   PinWire,
-  ReadPositionWire,
   TabOrderWire,
 } from '@podium/model'
 import { isBuiltinHarnessKind } from '@podium/model'
@@ -2278,13 +2277,6 @@ export interface UserPreferencesModel extends Readonly<Omit<PersonalPreferences,
   readonly userId: string
 }
 
-export class UserReadPositionModel extends EntityModel {
-  constructor(id: string, host: ModelHost) {
-    super('userReadPosition', id, host)
-  }
-}
-export interface UserReadPositionModel extends Readonly<ReadPositionWire> {}
-
 /**
  * ONE OF MY OPEN NOTICES (POD-6881, spec §13): a synced per-user record. The
  * tray and the phone's inbox read it here; a notice resolved on the server
@@ -2509,7 +2501,6 @@ export type ModelOf = {
   userLayout: UserLayoutModel
   tabOrder: TabOrderModel
   userPreferences: UserPreferencesModel
-  userReadPosition: UserReadPositionModel
 
   inboxNotice: InboxNoticeModel
   concertmasterEntry: ConcertmasterEntryModel
@@ -2545,7 +2536,6 @@ export const MODEL_CLASSES: Readonly<Partial<Record<EntityName, ModelClass>>> = 
   userLayout: UserLayoutModel,
   tabOrder: TabOrderModel,
   userPreferences: UserPreferencesModel,
-  userReadPosition: UserReadPositionModel,
 
   inboxNotice: InboxNoticeModel,
   concertmasterEntry: ConcertmasterEntryModel,

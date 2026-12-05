@@ -591,7 +591,6 @@ function recordPartition(input: { kind: RecordKind; id: string }): string {
   if (home.target === 'pins') return `pin:${row}`
   if (home.target === 'tabOrders') return `tabs:${row}`
   if (home.target === 'userPreferences') return 'preferences'
-  if (home.target === 'userReadPositions') return `read:${row}`
   // An effect record's decision queues with that record's other writes.
   if (home.target === 'effects') return `effect:${row}`
   // A subscription's writes queue with that subscription's other writes.

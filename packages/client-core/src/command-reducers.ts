@@ -25,7 +25,6 @@
 
 import type {
   PinWire,
-  ReadPositionWire,
   SessionMeta,
   SessionUserStateWire,
   TabOrderWire,
@@ -74,14 +73,12 @@ export type PerUserRecordTarget =
   | 'userLayouts'
   | 'tabOrders'
   | 'userPreferences'
-  | 'userReadPositions'
   | 'instancePreferences'
 export const PER_USER_RECORD_TARGETS: readonly PerUserRecordTarget[] = [
   'pins',
   'userLayouts',
   'tabOrders',
   'userPreferences',
-  'userReadPositions',
   'instancePreferences',
 ]
 
@@ -126,7 +123,6 @@ export type PendingOverlay =
         | PinWire
         | TabOrderWire
         | UserPreferencesWire
-        | ReadPositionWire
     }
   | {
       /**

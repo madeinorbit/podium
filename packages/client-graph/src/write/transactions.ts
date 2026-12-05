@@ -25,13 +25,7 @@ import type { SpawnPlaceholderEvent } from '@podium/client-core/commands'
 import type { OutboxDeadLetterEntry, OutboxEntry } from '@podium/client-core/outbox'
 import type { ReplicaAddressedBatch } from '@podium/client-core/replica'
 import type { EngineOutbox, OutboxKinds, OutboxOutcome } from '@podium/client-core/runtime-root'
-import {
-  asMutationId,
-  type MutationId,
-  parseReadPositionRowId,
-  parseTabOrderRowId,
-  type SessionId,
-} from '@podium/model'
+import { asMutationId, type MutationId, parseTabOrderRowId, type SessionId } from '@podium/model'
 import { compareStructural, type ObservableMap, observable, reaction, runInAction } from 'mobx'
 import { debugName } from '../debug-name'
 import type { PendingRows, PooledPending, RowSourceRepaint } from '../shared/row-source'
@@ -56,7 +50,6 @@ const PER_USER_POOL_KIND = {
   userLayouts: 'userLayout',
   tabOrders: 'tabOrder',
   userPreferences: 'userPreferences',
-  userReadPositions: 'userReadPosition',
 
   // POD-6677: the one instance settings record.
   instancePreferences: 'instancePreferences',
@@ -97,7 +90,6 @@ const TARGETS: readonly OverlayTarget[] = [
   'userLayouts',
   'tabOrders',
   'userPreferences',
-  'userReadPositions',
   // A human gate's decision on an effect record (POD-6674).
   'effects',
   // A trigger subscription's toggle or removal (POD-6676).
@@ -237,7 +229,6 @@ function poolRowOfAddress(kind: string, id: string): string | undefined {
     case 'userLayouts':
     case 'tabOrders':
     case 'userPreferences':
-    case 'userReadPositions':
     case 'instancePreferences':
       return `${PER_USER_POOL_KIND[kind]}:${id}`
     case 'effects':
@@ -295,7 +286,7 @@ export function createPoolTransactions(ports: PoolTransactionsPorts): PoolTransa
     userLayouts: new Map(),
     tabOrders: new Map(),
     userPreferences: new Map(),
-    userReadPositions: new Map(),
+
     effects: new Map(),
 
     subscriptions: new Map(),
@@ -441,15 +432,6 @@ export function createPoolTransactions(ports: PoolTransactionsPorts): PoolTransa
     // The instance settings before their first publication: an edit paints over
     // its leaves alone (POD-6677).
     if (entity === 'instancePreferences') return {}
-    // A stream I have never read: the edit paints my first position over it.
-    if (entity === 'userReadPositions' && ports.userId !== undefined) {
-      try {
-        const { streamId } = parseReadPositionRowId(id)
-        return { userId: ports.userId, streamId, lastEventId: 0, seenAt: null }
-      } catch {
-        return undefined
-      }
-    }
     return undefined
   }
 

@@ -8,7 +8,7 @@ export * from './outbox'
 export * from './perf'
 export * from './presence'
 export * from './principal'
-export * from './read-position'
+
 export * from './replica'
 export * from './runtime-root'
 export * from './shallow-equal'

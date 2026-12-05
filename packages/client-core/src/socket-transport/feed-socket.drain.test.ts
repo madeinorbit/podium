@@ -58,7 +58,7 @@ const rawDelta = (seq: number): string =>
 
 const bootstrapRow = (entityId: string): Record<string, unknown> => ({
   seq: entityId === 'first' ? 1 : 2,
-  entity: 'userReadPosition',
+  entity: 'userLayout',
   entityId,
   op: 'upsert',
   value: { userId: 'user:sole' },

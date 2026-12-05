@@ -106,7 +106,6 @@ export type ModelSchemaName =
   | 'TabOrderWire'
   | 'PersonalPreferences'
   | 'InstancePreferences'
-  | 'ReadPositionWire'
   | 'NoticeWire'
   | 'ConcertmasterEntryWire'
   | 'MemoryFactWire'
@@ -215,7 +214,6 @@ export type EntityName =
   | 'userLayout'
   | 'tabOrder'
   | 'userPreferences'
-  | 'userReadPosition'
   | 'inboxNotice'
   | 'concertmasterEntry'
   | 'memoryFact'
@@ -1691,17 +1689,6 @@ const DECLARED = defineSchema({
         type: 'object',
         note: 'Per harness, the credential a launch uses when it names none (credential management §9).',
       },
-    },
-  ),
-  userReadPosition: perUser(
-    'ReadPositionWire',
-    'replica:userReadPositions',
-    'How far I have read one event stream.',
-    {
-      userId: { type: 'id', note: 'Its owner: always the principal.' },
-      streamId: { type: 'enum', note: 'The stream (`issueEvents`).' },
-      lastEventId: { type: 'number', note: 'The last event read; only ever moves forward.' },
-      seenAt: { type: 'isoDate', nullable: true, note: 'When it was read.' },
     },
   ),
 

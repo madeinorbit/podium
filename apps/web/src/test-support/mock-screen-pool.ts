@@ -116,7 +116,7 @@ const selectInputs = (state: Store): Inputs => ({
   selectedIssueId: state.selectedIssueId,
   selectedIssueWasFolded: (state as unknown as Inputs).selectedIssueWasFolded,
   issueEvents: state.issueEvents,
-  readPosition: state.readPosition,
+
   uiState: state.uiState,
   replica: state.replica,
   chatSendsFor: state.chatSendsFor,

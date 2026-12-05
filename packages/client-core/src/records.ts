@@ -41,7 +41,6 @@ import type {
   TAB_ORDER_RECORD,
   USER_LAYOUT_RECORD,
   USER_PREFERENCES_RECORD,
-  USER_READ_POSITION_RECORD,
   WORKFLOW_BINDING_RECORD,
 } from '@podium/commands/records'
 import {
@@ -125,7 +124,6 @@ interface RecordKindTable {
   readonly tabOrder: typeof TAB_ORDER_RECORD
   readonly userPreferences: typeof USER_PREFERENCES_RECORD
   // How far I have read one event stream: a queued edit, merged to the max.
-  readonly userReadPosition: typeof USER_READ_POSITION_RECORD
 
   // Agent profiles, trigger subscriptions and workflow bindings (POD-6676).
   readonly agentProfile: typeof AGENT_PROFILE_RECORD
@@ -156,7 +154,7 @@ export function recordKinds(): RecordKindTable {
     pin: d.PIN_RECORD,
     tabOrder: d.TAB_ORDER_RECORD,
     userPreferences: d.USER_PREFERENCES_RECORD,
-    userReadPosition: d.USER_READ_POSITION_RECORD,
+
     effect: d.EFFECT_RECORD,
 
     agentProfile: d.AGENT_PROFILE_RECORD,
@@ -295,7 +293,6 @@ export const RECORD_HOMES: {
       | 'tabOrders'
       | 'userPreferences'
       | 'userLayouts'
-      | 'userReadPositions'
       | 'effects'
       | 'subscriptions'
       | 'instancePreferences'
@@ -319,7 +316,6 @@ export const RECORD_HOMES: {
   pin: { target: 'pins', row: (id) => id },
   tabOrder: { target: 'tabOrders', row: (id) => id },
   userPreferences: { target: 'userPreferences', row: (id) => id },
-  userReadPosition: { target: 'userReadPositions', row: (id) => id },
 
   // POD-6676: a subscription's toggle and removal paint on its pool row, keyed
   // by its feed id. A profile and a binding are answered now (`submitNow`), so

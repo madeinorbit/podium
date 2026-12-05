@@ -16,7 +16,6 @@ import {
   layoutRowId,
   machineAccessRowId,
   pinRowId,
-  readPositionRowId,
   sessionUserStateRowId,
   subscriptionRowIdOf,
   tabOrderRowId,
@@ -56,7 +55,7 @@ const HAND_WRITTEN_TABLE: Readonly<Record<string, ReplicaKind>> = {
   pin: 'pins',
   tabOrder: 'tabOrders',
   userPreferences: 'userPreferences',
-  userReadPosition: 'userReadPositions',
+
   agentProfile: 'agentProfiles',
   workflow: 'workflows',
   workflowRevision: 'workflowRevisions',
@@ -81,7 +80,6 @@ function handWrittenRowKey<K extends ReplicaKind>(kind: K, row: ReplicaRows[K]):
   if (kind === 'userPreferences') return userPreferencesRowId(f('userId'))
   if (kind === 'machineAccess') return machineAccessRowId(f('userId'), f('machineId'))
   if (kind === 'checkouts') return checkoutRowId(f('machineId'), f('path'))
-  if (kind === 'userReadPositions') return readPositionRowId(f('userId'), f('streamId'))
   if (kind === 'workflowBindings') return workflowBindingRowId(f('targetKind'), f('targetId'))
   if (kind === 'subscriptions') return subscriptionRowIdOf(row as never)
   if (kind === 'instancePreferences') return INSTANCE_PREFERENCES_ROW_ID
