@@ -119,22 +119,6 @@ interface ConversationIndexRow {
     /** UNBRANDED BY DECISION: the harness-native conversation id, not Podium's stable ConversationId. */
     parentConversationId?: string;
 }
-interface ToolCallRow {
-    id: string;
-    name: string;
-    arguments: string;
-}
-/** One message of a superagent thread (the 'global' orchestrator, or a 'btw_<id>' thread). */
-interface SuperagentMessageRow {
-    id: number;
-    ownerUserId: UserId;
-    role: 'user' | 'assistant' | 'tool' | 'system';
-    content: string;
-    toolCalls?: ToolCallRow[];
-    toolCallId?: string;
-    toolName?: string;
-    createdAt: string;
-}
 
 /**
  * Events/steward aggregate — owns the durable orchestrator event log
@@ -252,8 +236,6 @@ type SettingSource = 'env' | 'file' | 'settings' | 'default';
  * disagree in either direction.
  */
 declare const PodiumSettings: z.ZodObject<{
-    /** Every LLM/agent role on one unified shape (SP-6454 B3). Migrated from the
-     *  legacy sessionDefaults/superagent/workLlm fields by `normalizeSettings`. */
     roles: z.ZodDefault<z.ZodObject<{
         coding: z.ZodDefault<z.ZodObject<{
             accountId: z.ZodDefault<z.ZodBranded<z.ZodString, "AccountId">>;
@@ -283,25 +265,6 @@ declare const PodiumSettings: z.ZodObject<{
             subagentModel?: string | undefined;
             startScreen?: "native" | "auto" | "chat" | undefined;
             seedCliTheme?: boolean | undefined;
-        }>>;
-        superagent: z.ZodDefault<z.ZodObject<{
-            accountId: z.ZodDefault<z.ZodBranded<z.ZodString, "AccountId">>;
-            credentialId: z.ZodOptional<z.ZodBranded<z.ZodString, "CredentialId">>;
-            model: z.ZodDefault<z.ZodString>;
-            effort: z.ZodDefault<z.ZodString>;
-            harness: z.ZodOptional<z.ZodEnum<["claude-code", "codex", "grok", "opencode", "cursor", "pi", "antigravity"]>>;
-        }, "strip", z.ZodTypeAny, {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        }, {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
         }>>;
         background: z.ZodDefault<z.ZodObject<{
             accountId: z.ZodDefault<z.ZodBranded<z.ZodString, "AccountId">>;
@@ -342,13 +305,6 @@ declare const PodiumSettings: z.ZodObject<{
             harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
         }>>;
     }, "strip", z.ZodTypeAny, {
-        superagent: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
         coding: {
             model: string;
             effort: string;
@@ -374,13 +330,6 @@ declare const PodiumSettings: z.ZodObject<{
             harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
         };
     }, {
-        superagent?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        } | undefined;
         coding?: {
             credentialId?: string | undefined;
             model?: string | undefined;
@@ -635,13 +584,6 @@ declare const PodiumSettings: z.ZodObject<{
         budgetTokens: number;
     };
     roles: {
-        superagent: {
-            model: string;
-            effort: string;
-            accountId: string & z.BRAND<"AccountId">;
-            credentialId?: (string & z.BRAND<"CredentialId">) | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        };
         coding: {
             model: string;
             effort: string;
@@ -741,13 +683,6 @@ declare const PodiumSettings: z.ZodObject<{
         budgetTokens?: number | undefined;
     } | undefined;
     roles?: {
-        superagent?: {
-            credentialId?: string | undefined;
-            model?: string | undefined;
-            effort?: string | undefined;
-            accountId?: string | undefined;
-            harness?: "claude-code" | "codex" | "grok" | "opencode" | "cursor" | "pi" | "antigravity" | undefined;
-        } | undefined;
         coding?: {
             credentialId?: string | undefined;
             model?: string | undefined;
@@ -2659,38 +2594,6 @@ type Input_setup_complete = {
         crash: "off" | "on";
         usage: "off" | "on";
     };
-};
-type Input_superagent_concierge = {
-    focus?: undefined | {
-        filePath?: string | undefined;
-        focusedSessionId?: string | undefined;
-        issueId?: string | undefined;
-        openFilePaths?: string[] | undefined;
-        openIssueId?: string | undefined;
-        view?: string | undefined;
-        visibleSessionIds?: string[] | undefined;
-        worktreePath?: string | undefined;
-    };
-    repoPath: string;
-    text: string;
-};
-type Input_superagent_sendTurn = {
-    agentKind?: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | undefined;
-    attachSessionId?: string | undefined;
-    effort?: string | undefined;
-    focus?: undefined | {
-        filePath?: string | undefined;
-        focusedSessionId?: string | undefined;
-        issueId?: string | undefined;
-        openFilePaths?: string[] | undefined;
-        openIssueId?: string | undefined;
-        view?: string | undefined;
-        visibleSessionIds?: string[] | undefined;
-        worktreePath?: string | undefined;
-    };
-    model?: string | undefined;
-    text: string;
-    threadId?: string | undefined;
 };
 type Input_sync_submit = {
     command: string;
@@ -9842,83 +9745,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             };
             output: {
                 [x: string]: null | string;
-            };
-            meta: unknown;
-        }>;
-    };
-    "superagent": {
-        "clear": TRPC.TRPCMutationProcedure<{
-            input: {
-                threadId?: string | undefined;
-            };
-            output: void;
-            meta: unknown;
-        }>;
-        "concierge": TRPC.TRPCMutationProcedure<{
-            input: Input_superagent_concierge;
-            output: {
-                isNew: boolean;
-                podiumSessionId: _podium_model.SessionId;
-                threadId: _podium_model.ThreadId;
-            };
-            meta: unknown;
-        }>;
-        "ensureSession": TRPC.TRPCMutationProcedure<{
-            input: {
-                threadId?: string | undefined;
-            };
-            output: {
-                podiumSessionId: _podium_model.SessionId;
-                threadId: _podium_model.ThreadId;
-            };
-            meta: unknown;
-        }>;
-        "history": TRPC.TRPCQueryProcedure<{
-            input: {
-                threadId?: string | undefined;
-            };
-            output: Array<SuperagentMessageRow>;
-            meta: unknown;
-        }>;
-        "interruptTurn": TRPC.TRPCMutationProcedure<{
-            input: {
-                threadId: string;
-            };
-            output: void;
-            meta: unknown;
-        }>;
-        "openInTerminal": TRPC.TRPCMutationProcedure<{
-            input: {
-                threadId: string;
-            };
-            output: {
-                sessionId: _podium_model.SessionId;
-            };
-            meta: unknown;
-        }>;
-        "restart": TRPC.TRPCMutationProcedure<{
-            input: {
-                threadId?: string | undefined;
-            };
-            output: void;
-            meta: unknown;
-        }>;
-        "sendTurn": TRPC.TRPCMutationProcedure<{
-            input: Input_superagent_sendTurn;
-            output: {
-                podiumSessionId: _podium_model.SessionId;
-                queued: boolean;
-                threadId: _podium_model.ThreadId;
-            };
-            meta: unknown;
-        }>;
-        "startBtw": TRPC.TRPCMutationProcedure<{
-            input: {
-                sessionId: string;
-            };
-            output: {
-                isNew: boolean;
-                threadId: _podium_model.ThreadId;
             };
             meta: unknown;
         }>;

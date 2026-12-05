@@ -239,7 +239,6 @@ function Harness() {
         </div>
         <ScopedChatComposer
           sessionId={id}
-          superThread={undefined}
           compact={params.has('compact')}
           chat={state.chat}
           quoteDraftRef={quoteDraftRef}

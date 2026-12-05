@@ -100,10 +100,6 @@ function section(page: Page, name: string) {
     .locator('xpath=ancestor::section[1]')
 }
 
-function superagentSection(page: Page) {
-  return section(page, 'Superagent')
-}
-
 function newSessionsSection(page: Page) {
   return section(page, 'New sessions')
 }
@@ -201,40 +197,6 @@ test('new sessions exposes and persists both Grok implementation models', async 
     .toMatchObject({
       'roles.coding.accountId': nativeAccountId('grok'),
       'roles.coding.model': 'grok-composer-2.5-fast',
-    })
-})
-
-test('superagent saves model and segmented effort immediately', async ({ page }) => {
-  const trpc = makeTrpc('http://localhost:8799')
-  await setMyPreferences(trpc, {
-    'roles.coding.accountId': nativeAccountId('grok'),
-    'roles.superagent.accountId': nativeAccountId('codex'),
-    'roles.superagent.model': 'gpt-5.5',
-    'roles.superagent.effort': 'auto',
-  })
-  await page.setViewportSize({ width: 1280, height: 900 })
-  await openShell(page)
-
-  const settings = await openAgents(page)
-  await expect(settings.getByRole('heading', { name: 'Superagent', exact: true })).toBeVisible()
-
-  const section = superagentSection(page)
-  const model = section.getByRole('button', { name: 'Model', exact: true })
-  await expect(model).toContainText('GPT-5.5')
-  await model.click()
-  await page.getByRole('menuitem', { name: 'GPT-5.4', exact: true }).click()
-
-  const effort = section.locator('fieldset[aria-label="Effort"]')
-  await effort.getByRole('button', { name: 'Extra high', exact: true }).click()
-  await expect(page.getByText('Saved', { exact: true }).last()).toBeVisible({ timeout: 10_000 })
-
-  // The record holds the leaves I chose; `harness` resolves from the account.
-  await expect
-    .poll(async () => (await myPreferences(trpc)).value)
-    .toMatchObject({
-      'roles.superagent.accountId': nativeAccountId('codex'),
-      'roles.superagent.model': 'gpt-5.4',
-      'roles.superagent.effort': 'xhigh',
     })
 })
 

@@ -1,14 +1,3 @@
-/**
- * Mobile shell redesign (#45, .design/specs/mobile.md): the 44px header wears
- * the neutral theme on the workspace and reverts to neutral on home/superagent;
- * the one context dropdown is the panel selector (ID square, active panel
- * name, +N count, ▾/▴ caret) whose menu rows carry the kind label and pin/kill;
- * the "+" and panel menus are mutually exclusive; the ✦ cell toggles the
- * full-screen Tray + Super agent overlay with a ⌄ minimize; and the terminal
- * key bar is the bordered-key strip pinned via --viewport-h / --kb-open.
- *
- * Driven against the real harness relay in the mobile device projects.
- */
 import { expect, type Page, test } from '@playwright/test'
 import { newSession, openApp, podium } from './_harness'
 
@@ -38,9 +27,7 @@ async function headerBg(page: Page): Promise<string> {
   return page.getByTestId('mobile-header').evaluate((el) => getComputedStyle(el).backgroundColor)
 }
 
-test('neutral header, panel dropdown, menu exclusivity, home, superagent overlay', async ({
-  page,
-}) => {
+test('neutral header, panel dropdown, menu exclusivity and home', async ({ page }) => {
   await openApp(page) // lands in the workspace via the home work list
 
   // ── Workspace header: neutral chrome (§2.1) ─────────────────────────────
@@ -90,18 +77,6 @@ test('neutral header, panel dropdown, menu exclusivity, home, superagent overlay
   await expect(page.locator('button[title="Tasks"]')).toHaveClass(/text-attention/)
   await expect(page.getByTestId('project-group-label').first()).toBeVisible()
   await expect(page.getByLabel('Add repo')).toBeVisible()
-
-  // ── Superagent overlay (§2.4): ✦ toggles, Tray on top, ⌄ minimizes ──────
-  await page.locator('button[title="Superagent"]').click()
-  const overlay = page.getByTestId('mobile-super-overlay')
-  await expect(overlay).toBeVisible()
-  await expect(page.locator('button[title="Superagent"]')).toHaveClass(/text-attention/)
-  await expect(overlay.getByTestId('tray-bar')).toHaveCount(0)
-  await expect(overlay.getByTestId('super-bar')).toBeVisible()
-  await expect(overlay.locator('[data-superagent-composer]')).toBeVisible()
-  await overlay.locator('button[title="Minimize"]').click()
-  await expect(overlay).toBeHidden()
-  await expect(page.locator('button[title="Superagent"]')).not.toHaveClass(/text-attention/)
 })
 
 test('the 768px boundary splits the shells exactly; desktop stays desktop', async ({

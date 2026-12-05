@@ -224,7 +224,6 @@ function Surfaces() {
       started = true
       referenceState(owner).setSelectedIssueId(asIssueId('synthetic-3'))
       referenceState(owner).openFileInWorktree({ root: '/synthetic/project', path: 'readme.md' })
-      referenceState(owner).setSuperOpen(true)
     }
     ready = started && Boolean(graph) && Boolean(omitGone(graph?.row('shellWindow', 'window')))
   }, [owner, graph])

@@ -61,7 +61,6 @@ test('installed-mode PWA lists visibly answer a compositor finger pull', async (
     { route: '/mobile?demo=1', screenshot: 'tray-pull.png' },
     { route: '/mobile/work?demo=1', screenshot: 'work-pull.png' },
     { route: '/mobile/issues?demo=1', screenshot: 'tasks-pull.png' },
-    { route: '/mobile/superagent?demo=1' },
     { route: '/mobile/session/demo-auth?demo=1', screenshot: 'session-pull.png' },
   ]
 

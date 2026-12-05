@@ -98,7 +98,6 @@ function opts(
     clearAttachedSession: vi.fn() as unknown as Store['clearAttachedSession'],
     getIssueSeq: () => null,
     headless: false,
-    superThread: undefined,
     compact: false,
     composer: { sendable: true, canResume: false },
     ownThreadIds: undefined,

@@ -159,7 +159,9 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   // Keep this assertion at the browser seam: the dedicated worker must be alive
   // after the initial index response, before search starts reusing that index.
   await expect
-    .poll(() => page.workers().filter((worker) => worker.url().includes('transcript-compute')).length)
+    .poll(
+      () => page.workers().filter((worker) => worker.url().includes('transcript-compute')).length,
+    )
     .toBe(1)
   const transcriptWorker = page
     .workers()
@@ -312,7 +314,7 @@ test('send, search, minimap, voice and image-paste on the ported chat surface', 
   await expect(sentRow).toContainText('You')
 
   // ---- 4. VOICE ------------------------------------------------------------
-  // Scoped to THIS composer's action cluster: the superagent dock renders its
+
   // own ChatView with its own mic, and a page-wide `.first()` would dictate into
   // the wrong draft — and pass while doing it.
   const actions = composer.locator('xpath=..')

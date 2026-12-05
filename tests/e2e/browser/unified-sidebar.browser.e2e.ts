@@ -46,12 +46,10 @@ test('unified sidebar: split-button spawn creates a draft row, wider + dialog', 
   await openShell(page)
   const aside = page.locator('aside').first()
 
-  // Unified is THE sidebar now: no layout switcher, no classic Superagent row —
   // and since the shell relayout (#40) + sidebar redesign (#41) the app nav
   // lives in the top bar, NOT the sidebar: the aside is the work list only.
   await expect(aside.getByRole('button', { name: 'unified', exact: true })).toHaveCount(0)
   await expect(aside.getByRole('button', { name: 'classic', exact: true })).toHaveCount(0)
-  await expect(aside.getByRole('button', { name: /Superagent/ })).toHaveCount(0)
   await expect(aside.getByRole('button', { name: /Command center/ })).toHaveCount(0)
   await expect(aside.getByRole('button', { name: 'Issues', exact: true })).toHaveCount(0)
 

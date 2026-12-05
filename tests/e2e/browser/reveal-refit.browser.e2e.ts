@@ -50,10 +50,10 @@ test('revealing a hidden session re-fits its grid to the current viewport', asyn
   test.setTimeout(120_000)
   await page.setViewportSize({ width: 1400, height: 900 })
   await openApp(page)
-  const collapseSuperagent = page.getByRole('button', {
-    name: 'Collapse the superagent panel',
+  const collapseDeck = page.getByRole('button', {
+    name: 'Collapse Flight Deck',
   })
-  if (await collapseSuperagent.isVisible().catch(() => false)) await collapseSuperagent.click()
+  if (await collapseDeck.isVisible().catch(() => false)) await collapseDeck.click()
 
   const pre = new Set(await tabIds(page))
   await newSession(page, 'Codex') // A — active, fits the wide viewport

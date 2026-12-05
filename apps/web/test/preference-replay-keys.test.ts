@@ -4,7 +4,7 @@ import { preferenceReplayKeys } from './preference-replay-keys'
 
 describe('operator preference replay keys', () => {
   it('skips a retired sidebar key and reads the supported preference beside it', () => {
-    const values: Record<string, unknown> = { 'sidebar.collapsed': true, superOpen: false }
+    const values: Record<string, unknown> = { 'sidebar.collapsed': true, dockTab: 'git' }
     const write = vi.fn(() => {
       throw new Error('Replay cannot write preferences')
     })
@@ -20,8 +20,8 @@ describe('operator preference replay keys', () => {
     })
 
     const keys = preferenceReplayKeys(values)
-    expect(keys).toEqual([UI_STATE_KEYS.superOpen])
-    expect(keys.map((key) => ui.get(key))).toEqual(['false'])
+    expect(keys).toEqual([UI_STATE_KEYS.dockTab])
+    expect(keys.map((key) => ui.get(key))).toEqual(['git'])
     expect(write).not.toHaveBeenCalled()
   })
 

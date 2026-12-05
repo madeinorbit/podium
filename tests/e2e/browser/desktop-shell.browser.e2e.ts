@@ -20,52 +20,44 @@ test('desktop shell controls, Flight Deck folding, dock switching, and widths pe
   await expect(page).toHaveURL(/\/$|\/?\?/)
 
   // Handoff v2 desktop header (#63): text nav + host chips only — the
-  // issue-context dropdown, “+” and superagent toggle are mobile-header anatomy.
+
   for (const name of ['Specs', 'Automations']) {
     await expect(header.getByRole('button', { name, exact: true })).toBeVisible()
   }
   await expect(header.getByRole('button', { name: 'Issue context' })).toHaveCount(0)
   await expect(header.getByRole('button', { name: 'New agent' })).toHaveCount(0)
-  await expect(header.getByRole('button', { name: 'Superagent', exact: true })).toHaveCount(0)
 
   await expect(page.locator('[data-resizable-column="podium:sidebar:width"]')).toHaveAttribute(
     'data-width',
     '262',
   )
 
-  await page.getByTitle('Fold the tray and superagent column').click()
-  await expect(
-    page.getByRole('complementary', { name: 'Folded tray and superagent' }),
-  ).toBeVisible()
+  await page.getByTitle('Collapse Flight Deck').click()
+  await expect(page.getByRole('complementary', { name: 'Folded Flight Deck' })).toBeVisible()
 
   await page.reload()
   await page.waitForFunction(() => !document.querySelector('.app-loading'), undefined, {
     timeout: 45_000,
   })
-  await expect(
-    page.getByRole('complementary', { name: 'Folded tray and superagent' }),
-  ).toBeVisible()
+  await expect(page.getByRole('complementary', { name: 'Folded Flight Deck' })).toBeVisible()
 
   await expect(page.locator('[data-resizable-column="podium:sidebar:width"]')).toHaveAttribute(
     'data-width',
     '262',
   )
-  await page.getByRole('button', { name: 'Expand superagent' }).click()
-  await expect(page.locator('[data-superagent-mode="open"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Open flight deck' }).click()
+  await expect(page.locator('[data-flight-deck-shell="open"]')).toBeVisible()
 
   // Collapsing folds the column IN PLACE — the folded bar has no close
-  // control, the rail has no superagent cell, and the column never fully
-  // closes (#65). The header carries no superagent toggle (#67), so the fold
+
   // affordance is the engraved column's own control.
-  await page.getByTitle('Fold the tray and superagent column').click()
-  const folded = page.getByRole('complementary', { name: 'Folded tray and superagent' })
+  await page.getByTitle('Collapse Flight Deck').click()
+  const folded = page.getByRole('complementary', { name: 'Folded Flight Deck' })
   await expect(folded).toBeVisible()
   expect(Math.round((await folded.boundingBox())?.width ?? 0)).toBe(44)
-  await expect(folded.getByRole('button', { name: 'Close tray and superagent' })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'Open superagent' })).toHaveCount(0)
 
-  await page.getByRole('button', { name: 'Expand tray and superagent' }).click()
-  await expect(page.locator('[data-superagent-mode="open"]')).toBeVisible()
+  await page.getByRole('button', { name: 'Open flight deck' }).click()
+  await expect(page.locator('[data-flight-deck-shell="open"]')).toBeVisible()
 
   await page.getByRole('button', { name: 'Files', exact: true }).click()
   await expect(page.locator('[data-right-dock-panel="files"]')).toBeVisible()
@@ -141,7 +133,7 @@ test('all open workspace columns yield to a compact viewport before the right ra
   const geometry = await page.evaluate(() => {
     const selectors = [
       '[data-resizable-column="podium:sidebar:width"]',
-      '[data-resizable-column="podium:superagent:width"]',
+      '[data-resizable-column="podium.flightDeck.width"]',
       '.native-agents-pane',
       '[data-resizable-column="podium:rightdock:width"]',
       '[data-testid="right-rail"]',

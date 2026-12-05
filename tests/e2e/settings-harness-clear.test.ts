@@ -96,7 +96,7 @@ async function withSettingsHttp(
     pairing: new PairingManager(),
   })
   const repos = new RepoRegistry(registry, store)
-  
+
   const patches: Record<string, unknown>[] = []
   const server = Bun.serve({
     hostname: '127.0.0.1',
@@ -206,12 +206,12 @@ describe('harness clears through the web save and HTTP transport', () => {
       })
     }))
 
-  it('resetting to defaults removes the superagent harness preference and settings still load', async () =>
+  it('resetting to defaults removes the background harness preference and settings still load', async () =>
     withSettingsHttp(async ({ store, user, patches, seed, save }) => {
-      const path = 'roles.superagent.harness'
+      const path = 'roles.background.harness'
       const previous = await seed({ [path]: 'codex' })
-      expect(previous.roles.superagent.harness).toBe('codex')
-      expect(DEFAULT_SETTINGS.roles.superagent).not.toHaveProperty('harness')
+      expect(previous.roles.background.harness).toBe('codex')
+      expect(DEFAULT_SETTINGS.roles.background).not.toHaveProperty('harness')
       patches.length = 0
 
       // SettingsView's reset action patches DEFAULT_SETTINGS into the edit form.
@@ -219,9 +219,9 @@ describe('harness clears through the web save and HTTP transport', () => {
       expect(result.refusals).toEqual([])
       expect(patches).toEqual([{ [path]: null }])
       expect(await store.settings.userPreferences.keysFor(user)).not.toContain(path)
-      expect(result.saved.roles.superagent.harness).toBeUndefined()
-      expect((await store.settings.getSettingsFor(user)).roles.superagent).toEqual(
-        DEFAULT_SETTINGS.roles.superagent,
+      expect(result.saved.roles.background.harness).toBeUndefined()
+      expect((await store.settings.getSettingsFor(user)).roles.background).toEqual(
+        DEFAULT_SETTINGS.roles.background,
       )
     }))
 })
@@ -239,15 +239,12 @@ describe('optional instance resets through the web save and HTTP transport', () 
   }
   const instanceClears = Object.fromEntries(Object.keys(configured).map((path) => [path, null]))
   const harnesses = Object.fromEntries(
-    ['coding', 'superagent', 'background', 'shipwright'].map((role) => [
-      `roles.${role}.harness`,
-      'codex',
-    ]),
+    ['coding', 'background', 'shipwright'].map((role) => [`roles.${role}.harness`, 'codex']),
   )
   // A role's chosen credential (credential management §9) is a personal choice
   // like its harness: absent from the defaults, so a reset clears it.
   const credentials = Object.fromEntries(
-    ['coding', 'superagent', 'background', 'shipwright'].map((role) => [
+    ['coding', 'background', 'shipwright'].map((role) => [
       `roles.${role}.credentialId`,
       'cred_settings-reset',
     ]),
