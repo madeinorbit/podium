@@ -123,16 +123,16 @@ export async function startBackgroundWorker(
       stateDir: stateDir(),
       fence,
     })
-    const store = await database.workspace(options.bootWorkspace)
     bindFileJobStorage(
       database,
       files.storage,
       fence,
-      resolveTranscriptLake(
-        (await store.settings.getSettings()).transcripts.mirror,
-        config,
-        process.env,
-      ) === 'on',
+      async (store) =>
+        resolveTranscriptLake(
+          (await store.settings.getSettings()).transcripts.mirror,
+          config,
+          process.env,
+        ) === 'on',
     )
   }
   await database.localWakeUps?.start()

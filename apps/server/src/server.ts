@@ -974,7 +974,18 @@ export async function startServer(
         config,
         process.env,
       )) === 'on'
-  bindFileJobStorage(database, fileStorage.storage, portableStateFence, lakeEnabled)
+  bindFileJobStorage(
+    database,
+    fileStorage.storage,
+    portableStateFence,
+    async (auditStore) =>
+      (opts.transcriptLake ??
+        resolveTranscriptLake(
+          (await auditStore.settings.getSettings()).transcripts.mirror,
+          config,
+          process.env,
+        )) === 'on',
+  )
 
   /**
    * LATE-BOUND, because the two halves are constructed in this order and cannot

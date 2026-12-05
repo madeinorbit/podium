@@ -1,19 +1,22 @@
 import type { BlobStorage, PortableStateWriteFence } from '@podium/blob-store'
-import type { StoreDatabase } from '../../store'
+import type { SessionStore, StoreDatabase } from '../../store'
 import { scheduleFileAudit } from './cleanup-refs'
 
+interface FileJobDependencies {
+  files: BlobStorage
+  fence: PortableStateWriteFence
+  auditTranscripts: boolean | ((store: SessionStore) => Promise<boolean>)
+}
+
 /** Live process dependencies only: no stored facts or workspace row cache. */
-const storage = new WeakMap<
-  StoreDatabase,
-  { files: BlobStorage; fence: PortableStateWriteFence; auditTranscripts: boolean }
->()
+const storage = new WeakMap<StoreDatabase, FileJobDependencies>()
 
 /** Both serving and worker compositions receive the very same backend and namespace. */
 export function bindFileJobStorage(
   database: StoreDatabase,
   files: BlobStorage,
   fence: PortableStateWriteFence,
-  auditTranscripts = true,
+  auditTranscripts: FileJobDependencies['auditTranscripts'] = true,
 ): BlobStorage {
   storage.set(database, { files, fence, auditTranscripts })
   return {
@@ -38,11 +41,7 @@ export function bindFileJobStorage(
   }
 }
 
-export function fileJobStorage(database: StoreDatabase): {
-  files: BlobStorage
-  fence: PortableStateWriteFence
-  auditTranscripts: boolean
-} {
+export function fileJobStorage(database: StoreDatabase): FileJobDependencies {
   const found = storage.get(database)
   if (!found) throw new Error('file cleanup requires its storage composition')
   return found

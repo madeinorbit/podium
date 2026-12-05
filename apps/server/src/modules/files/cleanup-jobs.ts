@@ -103,6 +103,10 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
         if (!store) throw new Error('file cleanup requires a workspace')
         const deps = fileJobStorage(ctx.database)
         const files = deps.files.forWorkspace(store.workspaceId)
+        const auditTranscripts =
+          typeof deps.auditTranscripts === 'function'
+            ? await deps.auditTranscripts(store)
+            : deps.auditTranscripts
         // Exception approved by POD-6951: the existing whole-root safety ceiling needs a
         // whole pass. POD-7945 bounds its listings, reference reads and deletions.
         const report = await new OrphanAudit(
@@ -116,7 +120,7 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
                 'issuePanelArtifact',
                 issueIds,
               )) as IssuePanelArtifactWire[],
-            ...(deps.auditTranscripts ? { lake: store.conversations.mirror } : {}),
+            ...(auditTranscripts ? { lake: store.conversations.mirror } : {}),
           },
           { now },
         ).run()

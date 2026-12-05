@@ -320,6 +320,51 @@ it('only stored bytes create an audit row; a nonempty workspace re-arms daily', 
   ).toBeGreaterThanOrEqual(f.time() + UPLOAD_MAX_AGE_MS)
 })
 
+it('the audit reads transcript policy for its claimed workspace only when it runs', async () => {
+  const [off, on] = await openWorkspaceStores(['audit-policy-off', 'audit-policy-on'])
+  stores.push(off)
+  for (const [store, mirror] of [
+    [off, false],
+    [on, true],
+  ] as const) {
+    const settings = await store.settings.getSettings()
+    await store.settings.setSettings({
+      ...settings,
+      transcripts: { ...settings.transcripts, mirror },
+    })
+  }
+  const time = Date.now()
+  const kinds = createJobKinds()
+  defineFileCleanupJobs(kinds, () => time)
+  const visited: string[] = []
+  const files = bindFileJobStorage(
+    off.database,
+    new MemoryBlobStorage(new MemoryBucket({ now: () => time - UPLOAD_MAX_AGE_MS - 1 })),
+    new PortableStateFence(),
+    async (store) => {
+      visited.push(store.workspaceId)
+      return (await store.settings.getSettings()).transcripts.mirror
+    },
+  )
+  for (const store of [off, on])
+    await files.forWorkspace(store.workspaceId).put(
+      // The audit preserves foreign transcript keys, so a listed root remains nonempty.
+      blobKey('transcripts/foreign/file.txt'),
+      new Uint8Array([1]),
+    )
+  expect(visited).toEqual([])
+  for (const store of [off, on])
+    await runJobNow(off.database, kinds, {
+      kind: FILE_ORPHAN_AUDIT.kind,
+      workspace: store.workspaceId,
+    })
+  expect(visited).toEqual([off.workspaceId, on.workspaceId])
+  expect(await off.database.jobs.get(off.workspaceId, FILE_ORPHAN_AUDIT.kind, '')).toBeUndefined()
+  expect(
+    (await off.database.jobs.get(on.workspaceId, FILE_ORPHAN_AUDIT.kind, ''))?.dueAt,
+  ).toBeGreaterThanOrEqual(time + UPLOAD_MAX_AGE_MS)
+})
+
 it('each producer adds one scheduling statement, and upload cleanup reads a fixed bounded batch', async () => {
   const f = await fixture()
   const s = f.store
