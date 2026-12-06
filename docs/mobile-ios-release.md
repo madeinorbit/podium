@@ -31,6 +31,53 @@ The scheme is **`Podium`**. Builds 1–10 came off a project generated under the
 If dependency setup used a custom `BUN_INSTALL_CACHE_DIR`, follow
 [custom Bun install caches](#custom-bun-install-caches) before running the native build commands.
 
+## Releasing from GitHub Actions
+
+The **iOS TestFlight** workflow ([`.github/workflows/ios-testflight.yml`](../.github/workflows/ios-testflight.yml))
+cuts a build from a reviewed branch or tag without anyone signing into Xcode. It is manual only:
+in Actions, choose **Use workflow from** (the branch or tag) and a mode.
+
+| Mode | What it does |
+| --- | --- |
+| `check` | Read-only App Store Connect preflight: the app record and the registered bundle ID for `expo.ios.bundleIdentifier`, and the next build number. Every request uses its own two-minute JWT scoped to that one GET. |
+| `archive` | Install, `expo prebuild -p ios --clean`, archive, sign, export an App Store IPA. The IPA and dSYMs are kept as a run artifact for 14 days. Nothing is uploaded. |
+| `upload` | The same archive, exported straight to App Store Connect with `testFlightInternalTestingOnly` (Xcode's **TestFlight Internal Only**). Such a build can only reach internal testers; it can never go to external testing or the App Store. |
+
+From a shell: `gh workflow run ios-testflight.yml --ref <branch-or-tag> -f mode=check`.
+
+**Build numbers.** CI picks one above both `expo.ios.buildNumber` and the highest build App Store
+Connect already has, and stamps it into the job's copy of `app.json` only. Nothing is committed;
+`expo.ios.buildNumber` stays a floor. The optional `version` input overrides `expo.version` for
+one run.
+
+**Signing.** Archive and export use automatic signing with the App Store Connect API key
+(`-allowProvisioningUpdates`), so distribution is cloud-managed and needs no certificate on the
+runner. The key needs the Admin or App Manager role. If cloud-managed export fails and an
+**Apple Distribution** `.p12` is configured, the export is retried with it in a throwaway
+keychain. A **Developer ID Application** identity is Mac-only and is always ignored.
+
+**Environment.** The job runs in the `testflight` GitHub environment: a reviewer approves each
+run, and only `main`, `release/*` and `v*` refs are admitted. Its secrets override the
+repository secrets of the same names, which the desktop release uses for Developer ID signing.
+
+| Environment secret | Value |
+| --- | --- |
+| `APPLE_TEAM_ID` | The Apple Developer team ID |
+| `APPLE_API_KEY` | App Store Connect API key ID |
+| `APPLE_API_ISSUER` | API key issuer ID |
+| `APPLE_API_KEY_CONTENT` | The full PEM text of the `.p8`, BEGIN and END lines included |
+| `APPLE_SIGNING_IDENTITY` | Optional: `Apple Distribution: …` for the fallback |
+| `APPLE_CERTIFICATE` | Optional: base64 of that Apple Distribution `.p12` |
+| `APPLE_CERTIFICATE_PASSWORD` | Optional: the `.p12` password |
+
+**Runner.** A self-hosted Mac runner registered to this repository with the labels `macOS` and
+`podium-ios`, with Xcode and CocoaPods installed; the job installs the pinned Bun through mise.
+A runner on the same Mac user may also sign other apps. The script serializes the keychain swap
+with a lock directory at `~/Library/Caches/ci-apple-signing.lock`, and takes over a lock whose
+process is gone.
+
+The manual steps below remain for a local build.
+
 ## Cutting a build
 
 If prebuild, CocoaPods or Xcode stops making progress without an error, follow

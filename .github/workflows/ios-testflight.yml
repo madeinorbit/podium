@@ -1,0 +1,120 @@
+name: iOS TestFlight
+
+# Manual only. Pick the reviewed branch or tag under "Use workflow from", then a mode:
+#   check    read-only App Store Connect preflight: app record, bundle ID, next build number
+#   archive  signed App Store IPA kept as a run artifact, no upload
+#   upload   signed build uploaded to TestFlight as "TestFlight Internal Only"
+# The `testflight` environment admits only main, release/* and v* refs, needs a reviewer's
+# approval, and holds the signing secrets (overriding the desktop release's repo secrets of the
+# same names). Runs on the self-hosted Mac only; never on pull requests. docs/mobile-ios-release.md
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: check = Apple preflight only; archive = signed IPA artifact; upload = TestFlight (Internal Only)
+        type: choice
+        options: [check, archive, upload]
+        default: check
+      version:
+        description: Optional marketing version override, X.Y.Z (otherwise app.json)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: podium-ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: [self-hosted, macOS, podium-ios]
+    environment: testflight
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: apps/mobile
+    env:
+      RELEASE_MODE: ${{ inputs.mode }}
+      RELEASE_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Validate inputs
+        working-directory: .
+        run: |
+          case "$RELEASE_MODE" in check|archive|upload) ;; *) echo "Unknown mode: $RELEASE_MODE" >&2; exit 1 ;; esac
+          if [[ -n "$RELEASE_VERSION" && ! "$RELEASE_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "version must be X.Y.Z, got '$RELEASE_VERSION'" >&2; exit 1
+          fi
+          printf '## Podium iOS %s\n\nRef: `%s` (%s)\n\n' "$RELEASE_MODE" "$GITHUB_REF" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: jdx/mise-action@v2
+        with:
+          install_args: bun
+
+      - name: Put Homebrew tools on PATH
+        working-directory: .
+        run: |
+          # The runner service starts with a minimal PATH; CocoaPods lives here.
+          for dir in /opt/homebrew/bin /usr/local/bin; do
+            if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then echo "$dir" >> "$GITHUB_PATH"; fi
+          done
+
+      - name: App Store Connect preflight
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          umask 077
+          key_dir=$(mktemp -d "$RUNNER_TEMP/asc-key.XXXXXX")
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$key_dir/AuthKey.p8"
+          APPLE_API_KEY_PATH="$key_dir/AuthKey.p8" bun scripts/ios-release.ts check
+
+      - name: Install dependencies
+        if: inputs.mode != 'check'
+        working-directory: .
+        run: bun install --frozen-lockfile
+
+      - name: Generate the iOS project
+        if: inputs.mode != 'check'
+        run: |
+          command -v pod >/dev/null || { echo '::error::CocoaPods (pod) is missing on the runner' >&2; exit 1; }
+          xcodebuild -version
+          # Stamps this checkout only; app.json in git keeps its floor value.
+          bun scripts/ios-release.ts stamp "$PODIUM_IOS_BUILD_NUMBER" "$RELEASE_VERSION"
+          CI=1 bunx expo prebuild -p ios --clean --no-install
+          (cd ios && pod install)
+
+      - name: Archive, sign and export (upload mode uploads as TestFlight Internal Only)
+        if: inputs.mode != 'check'
+        run: bash release/testflight.sh "$RELEASE_MODE"
+        env:
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Remove signing credentials
+        if: always()
+        run: bash release/testflight.sh cleanup
+
+      - name: Save the IPA and dSYMs
+        if: always() && inputs.mode != 'check'
+        uses: actions/upload-artifact@v4
+        with:
+          name: podium-ios-${{ env.PODIUM_IOS_BUILD_NUMBER }}-${{ github.run_attempt }}
+          retention-days: 14
+          if-no-files-found: ignore
+          path: |
+            apps/mobile/build/TestFlight/export
+            apps/mobile/build/TestFlight/Podium.xcarchive/dSYMs
