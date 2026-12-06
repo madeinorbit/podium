@@ -57,10 +57,13 @@ runner. The key needs the Admin or App Manager role. If cloud-managed export fai
 keychain. A **Developer ID Application** identity is Mac-only and is always ignored.
 
 **Environment.** The job runs in the `testflight` GitHub environment: a reviewer approves each
-run, and only `main`, `release/*` and `v*` refs are admitted. Its secrets override the
-repository secrets of the same names, which the desktop release uses for Developer ID signing.
+run, and only `main`, `release/*` and `v*` refs are admitted. It reads the repository's Apple
+secrets, the same ones the desktop release uses. Their Developer ID identity cannot sign iOS and
+is ignored. To use an Apple Distribution certificate without touching the desktop release, set
+the three certificate secrets on the `testflight` environment; they override the repository's
+for this job only.
 
-| Environment secret | Value |
+| Secret | Value |
 | --- | --- |
 | `APPLE_TEAM_ID` | The Apple Developer team ID |
 | `APPLE_API_KEY` | App Store Connect API key ID |
@@ -72,7 +75,8 @@ repository secrets of the same names, which the desktop release uses for Develop
 
 **Runner.** A self-hosted Mac runner registered to this repository with the labels `macOS` and
 `podium-ios`, with Xcode and CocoaPods installed; the job installs the pinned Bun through mise.
-A runner on the same Mac user may also sign other apps. The script serializes the keychain swap
+The job deletes its build output afterwards. A runner on the same Mac user may also sign other
+apps. The script serializes the keychain swap
 with a lock directory at `~/Library/Caches/ci-apple-signing.lock`, and takes over a lock whose
 process is gone.
 

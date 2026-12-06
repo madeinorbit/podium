@@ -4,9 +4,11 @@ name: iOS TestFlight
 #   check    read-only App Store Connect preflight: app record, bundle ID, next build number
 #   archive  signed App Store IPA kept as a run artifact, no upload
 #   upload   signed build uploaded to TestFlight as "TestFlight Internal Only"
-# The `testflight` environment admits only main, release/* and v* refs, needs a reviewer's
-# approval, and holds the signing secrets (overriding the desktop release's repo secrets of the
-# same names). Runs on the self-hosted Mac only; never on pull requests. docs/mobile-ios-release.md
+# The `testflight` environment admits only main, release/* and v* refs and needs a reviewer's
+# approval. Secrets are the repository's Apple secrets (shared with the desktop release, whose
+# Developer ID identity the iOS script ignores); an environment secret of the same name overrides
+# one for this job only. Runs on the self-hosted Mac only; never on pull requests.
+# docs/mobile-ios-release.md
 on:
   workflow_dispatch:
     inputs:
@@ -118,3 +120,8 @@ jobs:
           path: |
             apps/mobile/build/TestFlight/export
             apps/mobile/build/TestFlight/Podium.xcarchive/dSYMs
+
+      # The Mac's disk is capped at 80 GB and shared with the onAI runner: keep no build output.
+      - name: Remove build output
+        if: always()
+        run: rm -rf build ios
