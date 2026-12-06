@@ -738,6 +738,62 @@ const waitingAddressKinds = prepared((db, t) => {
 })
 
 /**
+ * THE DELIVERY JOBS NO TIME NEEDS, DROPPED IN ONE STATEMENT (POD-7974).
+ *
+ * Before POD-7974 a target whose mail waited for its recipient (an issue with no session, a
+ * parked session and `wait` mail) kept its `messages.deliver` row and ran every 30 minutes,
+ * handing nothing on. Such a target now has no row: a session or issue change re-arms it. This
+ * drops the rows saved before, at boot: idle (not held, not parked, no pending reason) and due
+ * past the safety net, so a fresh send's row and a trigger's row due now stay. A target with a
+ * waiting `wake` row keeps its row: a wake cooldown or a used-up spawn budget ends at a time.
+ *
+ * The jobs by the primary key (workspace, kind); each target's wake rows by
+ * `idx_messages_recipient_delivery`, the key split into kind and id on the jobs side so the seek
+ * is on plain columns. Nothing changed: no row deleted, one statement.
+ */
+const dropIdleDeliveryJobs = prepared((db, t) => {
+  const j = t.jobs
+  const m = t.messages
+  const waitingWakeFor = (kind: 'session' | 'issue') => {
+    const prefix = `${kind}:`
+    return notExists(
+      db
+        .select({ one: sql`1` })
+        .from(m)
+        .where(
+          inWorkspace(
+            m,
+            sql`${m.toKind} = ${sql.raw(`'${kind}'`)}`,
+            sql`${m.toId} = substr(${j.jobKey}, ${sql.raw(String(prefix.length + 1))})`,
+            waiting(t),
+            eq(m.lifecycle, 'wake'),
+          ),
+        ),
+    )
+  }
+  return db
+    .delete(j)
+    .where(
+      and(
+        eq(j.workspaceId, WORKSPACE),
+        eq(j.kind, 'messages.deliver'),
+        isNull(j.holder),
+        isNull(j.parkedAt),
+        isNull(j.pendingDueAt),
+        sql`${j.dueAt} > ${jobDatabaseNow(db)} + ${sql.raw(String(DELIVERY_SAFETY_NET_DELAY_MS))}`,
+        // Each arm answers only its own kind's keys: the other kind's always passes.
+        or(
+          sql`substr(${j.jobKey}, 1, 8) <> 'session:'`,
+          waitingWakeFor('session'),
+        ),
+        or(sql`substr(${j.jobKey}, 1, 6) <> 'issue:'`, waitingWakeFor('issue')),
+      ),
+    )
+    .returning({ key: j.jobKey })
+    .prepare()
+})
+
+/**
  * ONE PAGE OF WAITING ROWS IN DELIVERY ORDER, ADDRESSES ONLY (POD-7917): the
  * walk that schedules the delivery job of every target with a waiting row.
  * `idx_messages_delivery_order` reads the `stored` rows only, from the cursor;
@@ -2010,6 +2066,14 @@ export class MessagesRepository {
         hits.add(keyOf(row.toKind, row.toId))
     }
     return targets.map((to) => hits.has(keyOf(to.kind, to.id)))
+  }
+
+  /**
+   * Drop the delivery jobs of targets whose mail waits only for its recipient, saved before
+   * POD-7974 ran them every 30 minutes: one statement, at boot. Answers the dropped keys.
+   */
+  async dropIdleDeliveryJobs(): Promise<string[]> {
+    return (await dropIdleDeliveryJobs(this.db).all()).map((row) => row.key)
   }
 
   /** Whether any row waits for a session, and for an issue: one statement (POD-7917). */

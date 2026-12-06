@@ -4,14 +4,20 @@
  *
  * One row per target (a session or an issue). One run walks the target's waiting rows a page
  * (`maxItems`) at a time and runs the message service's delivery pass over each page, unchanged
- * (`MessageDeliveryService.deliverTarget`). It is done when no row of the target waits any more,
- * and is due again otherwise, at the earliest of:
+ * (`MessageDeliveryService.deliverTarget`). It is done when no row of the target waits for a
+ * time, and is due again otherwise, at the earliest of:
  * - the end of the wake cooldown that holds a row (the exact time);
  * - the start of the next UTC day, when today's spawn budget held a row (the exact time);
- * - {@link DELIVERY_RECHECK_MS} (30 minutes) for any other waiting row. A trigger heals what a
- *   record change announces (a session becomes reachable, a move, a lost feed position); the
- *   re-check is left for what none announces: a member's access changed (no change-log row), a
- *   machine call that failed without an error, and gaps not yet found.
+ * - {@link DELIVERY_RECHECK_MS} (30 minutes) for a row that failed for no known reason: a live
+ *   session's hand-on that failed or threw, a machine call that failed without an error, and
+ *   gaps not yet found.
+ *
+ * A ROW THAT WAITS FOR ITS RECIPIENT SETS NO TIME (POD-7974): an issue with no session (or only
+ * other people's), a parked session or coordinator and mail that waits for its next run. Only a
+ * record change ends such a hold, and every such change is a trigger (a session starts or binds,
+ * an issue changes, a task-mail subscription is added), so the run ends `done` and its row
+ * leaves: a recipient with nothing to try costs nothing until then. Before POD-7974 each one ran
+ * every 30 minutes for nothing (174 targets on one install, ~270 ms of serving loop a run).
  *
  * A run that throws is retried by the job system's backoff; at the retry limit the row is parked,
  * so a target that keeps failing shows in the job diagnostics. A run that dies in the middle is

@@ -2,8 +2,10 @@
  * WHEN A WAITING MESSAGE IS TRIED IS A BACKGROUND JOB (POD-7917; design POD-7834 D9).
  *
  * A waiting message is a `messages` row still `stored` (never handed on) that has a target: the
- * session or the issue it is addressed to. Each target with one has ONE job row of kind
- * `messages.deliver` (key: the target's key, payload: the target). The row lives in the database,
+ * session or the issue it is addressed to. Each target with one that can be tried has ONE job
+ * row of kind `messages.deliver` (key: the target's key, payload: the target); a target whose
+ * mail waits for its recipient (no session takes it now) has none until a trigger below finds
+ * the recipient changed (POD-7974). The row lives in the database,
  * so a restart loses no pending attempt; its key makes a burst of triggers one row, and its hold
  * lets one process at a time work on a target. A workspace with no waiting message has no row and
  * costs no statement.
@@ -18,7 +20,12 @@
  * - The local refresh that lost track of the change log and the reaction
  *   `messages.recheck-after-move`: every target with a waiting row, due now
  *   (`MessagesRepository.scheduleEveryWaitingTarget`).
- * - A run that leaves rows waiting schedules itself again (`delivery-job.ts`).
+ * - A run that leaves rows waiting for a time schedules itself again (`delivery-job.ts`); one
+ *   whose rows wait for their recipient ends its row.
+ * - A subscription to a task's mail, for mail held from other people's sessions (POD-7974).
+ *
+ * Rows an older version kept for mail that waits for its recipient are dropped at boot, in one
+ * statement (`MessagesRepository.dropIdleDeliveryJobs`).
  *
  * This module is the scheduling half and imports no handler, so the store and the service can
  * schedule without an import cycle. The handler is `delivery-job.ts`.
@@ -55,7 +62,8 @@ export const DELIVERY_SAFETY_NET_MS = DELIVERY_SAFETY_NET_DELAY_MS
 
 /**
  * When a run that leaves rows waiting, for no reason with a known end, is due again (design D9):
- * the blind re-run for what no record change announces (see `delivery-job.ts`).
+ * the blind re-run for what no record change announces (see `delivery-job.ts`). Never for a row
+ * that waits for its recipient (POD-7974).
  */
 export const DELIVERY_RECHECK_MS = 30 * 60_000
 

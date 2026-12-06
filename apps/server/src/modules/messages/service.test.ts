@@ -4771,9 +4771,9 @@ describe('event-driven delivery eligibility [POD-842]', () => {
     expect(due - Date.now()).toBeLessThanOrEqual(6 * 60 * 60_000)
   })
 
-  it('any other waiting row is due again after 30 minutes, not before', async () => {
+  it("wait mail for a parked session keeps no job; the session's start re-arms it (POD-7974)", async () => {
     const sessions = [session({ sessionId: asSessionId('s1'), status: 'hibernated' })]
-    const { svc, store } = await harness(sessions)
+    const { svc, store, queued } = await harness(sessions)
     await svc.send(
       w,
       { kind: 'agent' },
@@ -4784,18 +4784,39 @@ describe('event-driven delivery eligibility [POD-842]', () => {
         lifecycle: 'wait',
       },
     )
+    const [run] = await runAllDelivery(svc)
+    // Held for the session's next run: no time will change that, so the job ends.
+    expect(run?.outcome).toBe('done')
+    expect(await deliveryJob(store, { kind: 'session', id: 's1' })).toBeUndefined()
+    expect(queued).toHaveLength(0)
+    // The session runs: its saved change is the trigger, due now.
+    sessions[0] = session({ sessionId: asSessionId('s1') })
+    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: sessions[0] }])
+    expect(
+      (await deliveryJob(store, { kind: 'session', id: 's1' }))?.dueAt ?? Infinity,
+    ).toBeLessThanOrEqual(Date.now())
+    await runDueDelivery(svc)
+    expect(queued).toHaveLength(1)
+    expect(await deliveryJob(store, { kind: 'session', id: 's1' })).toBeUndefined()
+  })
+
+  it('a row a running session could not take is due again after 30 minutes, not before', async () => {
+    const sessions = [session({ sessionId: asSessionId('s1') })]
+    const { svc, store } = await harness(sessions, {
+      queueText: async () => {
+        throw new Error('transport exploded')
+      },
+    })
+    await seedMessage(
+      store.messages,
+      queuedDeliveryRow('msg_later', { kind: 'session', id: 's1' }, '2026-07-13T00:00:00.000Z'),
+    )
     const before = Date.now()
     const [run] = await runAllDelivery(svc)
     expect(run?.outcome).toBe('again')
     const due = (await deliveryJob(store, { kind: 'session', id: 's1' }))?.dueAt ?? 0
     expect(due - before).toBeGreaterThan(DELIVERY_RECHECK_MS - 5_000)
     expect(due - Date.now()).toBeLessThanOrEqual(DELIVERY_RECHECK_MS)
-    // A trigger brings it forward.
-    sessions[0] = session({ sessionId: asSessionId('s1') })
-    await svc.onSessionsEligibilityChanged([{ sessionId: asSessionId('s1'), session: sessions[0] }])
-    expect(
-      (await deliveryJob(store, { kind: 'session', id: 's1' }))?.dueAt ?? Infinity,
-    ).toBeLessThanOrEqual(Date.now())
   })
 
   it('coalesces duplicate eligibility triggers into one delivery attempt', async () => {

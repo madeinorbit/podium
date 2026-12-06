@@ -88,24 +88,51 @@ export async function runDeliveryJob(
 }
 
 /**
- * THE INVARIANT (design 10): every waiting message (`stored`, addressed to a session or an
- * issue) has a `messages.deliver` row for its target. Answers the waiting messages without one.
+ * THE INVARIANT (design 10, POD-7974): every waiting message (`stored`, addressed to a session or
+ * an issue) has a `messages.deliver` row for its target, unless it waits for its recipient: no
+ * session takes it now and no time changes that, so its target has no row and a session or issue
+ * change re-arms it. Answers the waiting messages that break it.
+ *
+ * With `service`, a target with no row is run once, as its job would be: it must hand nothing on
+ * and set no time (`done`, every row still waiting). A row it hands on, or a time it asks for,
+ * means the target needed its job. Without `service` every waiting message must have its row.
  */
-export async function messagesWithoutDeliveryJob(store: SessionStore): Promise<string[]> {
+export async function messagesWithoutDeliveryJob(
+  store: SessionStore,
+  service?: Pick<MessageDeliveryService, 'deliverTarget'>,
+): Promise<string[]> {
   const keys = new Set((await deliveryJobs(store)).map((row) => row.key))
-  const missing: string[] = []
+  const missing = new Map<string, { target: DeliveryTarget; ids: string[] }>()
   let after: { createdAt: string; id: string } | undefined
   for (;;) {
     const page = await store.messages.waitingAddressPage({
       ...(after ? { after } : {}),
       limit: 500,
     })
-    for (const row of page)
-      if (!keys.has(deliveryTargetKey({ kind: row.toKind, id: row.toId }))) missing.push(row.id)
+    for (const row of page) {
+      const target: DeliveryTarget = { kind: row.toKind, id: row.toId }
+      const key = deliveryTargetKey(target)
+      if (keys.has(key)) continue
+      const entry = missing.get(key) ?? { target, ids: [] }
+      entry.ids.push(row.id)
+      missing.set(key, entry)
+    }
     const last = page.at(-1)
-    if (page.length < 500 || !last) return missing
+    if (page.length < 500 || !last) break
     after = { createdAt: last.createdAt, id: last.id }
   }
+  if (!service) return [...missing.values()].flatMap((entry) => entry.ids)
+  const broken: string[] = []
+  for (const { target, ids } of missing.values()) {
+    const outcome = await service.deliverTarget(target)
+    const still = new Set(
+      (await store.messages.getMessages(ids))
+        .filter((message) => message.deliveryStatus === 'stored')
+        .map((message) => message.id),
+    )
+    if (outcome !== 'done' || still.size < ids.length) broken.push(...ids)
+  }
+  return broken
 }
 
 /** {@link runDeliveryJobs} for a whole registry: its store, its message service. */

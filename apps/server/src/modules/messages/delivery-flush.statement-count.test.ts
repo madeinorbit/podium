@@ -37,7 +37,6 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { expectConstantStatements, quietBackgroundWork } from '../../test-support/statement-count'
 import { WAKE_COOLDOWN_MS } from './brakes'
 import { type MailHarness, mailHarness } from './characterization-support'
-import { DELIVERY_RECHECK_MS } from './delivery-job-schedule'
 import type { MessageDeliveryDeps } from './service'
 
 const SENDER = asSessionId('sFrom')
@@ -50,8 +49,9 @@ const SENDER = asSessionId('sFrom')
  *  (11): the trigger's own reads, the issue's report and its sessions twice, are no longer in the
  *  run (-3); the flush's folder read of unbound sessions is gone (-1); the check of which targets
  *  have mail moved to the trigger (-1); the read back of the page's rows, which decides when the
- *  job is due again, is new (+1). */
-const PASS_STATEMENTS = 7
+ *  job is due again, is new (+1). POD-7974: 6, the read back is skipped when every row of the
+ *  pass waits for its recipient (-1): such rows have no time, and the pass wrote none of them. */
+const PASS_STATEMENTS = 6
 
 const row = (
   id: string,
@@ -119,7 +119,7 @@ const teardown = async ({ h }: Fixture) => {
 }
 
 describe('one run of a delivery job: pinned statement counts at 5 and 200 waiting targets', () => {
-  it('held issue mail: one page read, one read of the issues, one read back', async () => {
+  it('held issue mail: one page read and one read of the issues', async () => {
     await expectConstantStatements<Fixture>(
       {
         name: 'deliverTarget (held)',
@@ -127,11 +127,9 @@ describe('one run of a delivery job: pinned statement counts at 5 and 200 waitin
         target: ({ h }) => h.store,
         run: runFirst,
         check: async (result, { h, issueIds }, size) => {
-          // Still held: an issue with no session keeps its mail; the job is due again in 30 min.
-          expect(result).toEqual({
-            outcome: { again: { delayMs: DELIVERY_RECHECK_MS } },
-            pushes: 0,
-          })
+          // Still held: an issue with no session keeps its mail, and only a session or issue
+          // change can end that, so the run sets no time and its job row leaves (POD-7974).
+          expect(result).toEqual({ outcome: 'done', pushes: 0 })
           expect((await h.svc.message('m-0'))?.deliveryStatus).toBe('stored')
           expect(issueIds).toHaveLength(size)
         },
@@ -139,7 +137,51 @@ describe('one run of a delivery job: pinned statement counts at 5 and 200 waitin
       },
       // POD-7917: the check of which targets have mail moved to the trigger (-1); the read back
       // of the page's rows now decides when the job is due again for every row (+1): 3.
-      3,
+      // POD-7974: every row waits for its recipient, so there is nothing to read back: 2.
+      2,
+    )
+  })
+
+  it('a target with nothing waiting: one indexed read (POD-7974)', async () => {
+    await expectConstantStatements<Fixture>(
+      {
+        name: 'deliverTarget (nothing waits)',
+        setup: async (size) => await heldMail(size, 'wait'),
+        target: ({ h }) => h.store,
+        run: async ({ h }) => await h.svc.deliverTarget({ kind: 'session', id: 'nobody' }),
+        check: (outcome) => expect(outcome).toBe('done'),
+        teardown,
+      },
+      // The page read of the target's waiting rows, by `idx_messages_recipient_delivery`.
+      1,
+    )
+  })
+
+  it('held mail for a parked session: one page read, nothing else (POD-7974)', async () => {
+    await expectConstantStatements<Fixture>(
+      {
+        name: 'deliverTarget (parked session)',
+        setup: async (size) => {
+          const fixture = await heldMail(size, 'wait')
+          fixture.h.put({ sessionId: asSessionId('sleeper'), status: 'hibernated' })
+          await fixture.h.store.messages.addMessage(fixtureWriteScope(), {
+            ...row('m-sleeper', fixture.issueIds[0]!, 'wait', '2026-07-20T11:30:00.000Z'),
+            toKind: 'session',
+            toId: 'sleeper',
+          })
+          return fixture
+        },
+        target: ({ h }) => h.store,
+        run: async ({ h }) => await h.svc.deliverTarget({ kind: 'session', id: 'sleeper' }),
+        check: async (outcome, { h }) => {
+          expect(outcome).toBe('done')
+          expect((await h.svc.message('m-sleeper'))?.deliveryStatus).toBe('stored')
+        },
+        teardown,
+      },
+      // The page read; the harness's session comes from its fixture (a server reads it by its
+      // key: one more), and a row that waits for its recipient needs no read back.
+      1,
     )
   })
 

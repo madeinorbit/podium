@@ -146,6 +146,14 @@ interface DeliveryAttemptOptions {
   members?: PassIssueMembers
   /** Cooldown reads and won claims of ONE send or delivery pass. */
   cooldowns?: Map<string, number>
+  /**
+   * A pass's rows held until their RECIPIENT changes (POD-7974): no live session takes them now
+   * and no time will change that (an issue with no session, or only other people's; a parked
+   * session or coordinator and mail that waits for its next run). The attempt adds the row's
+   * id; the pass sets them no time, and a trigger re-arms the target's job when the recipient
+   * changes. Absent outside a pass.
+   */
+  awaitingRecipient?: Set<string>
 }
 
 /** attemptDelivery's result: the transport outcome plus the sender-facing
@@ -816,6 +824,24 @@ export class MessageDeliveryService {
   }
 
   /**
+   * A subscription to a task's mail (`issue.mail`) changed (POD-7974): mail held because only
+   * other people's sessions work the task may now be typed into the subscriber, so the task's
+   * delivery job is due now when mail waits for it. One read when no mail waits for an issue;
+   * then one read per changed subscription and the trigger's check.
+   */
+  async onSubscriptionsEligibilityChanged(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return
+    if (!(await this.deps.messages.waitingAddressKinds()).issue) return
+    const targets: DeliveryTarget[] = []
+    for (const id of new Set(ids)) {
+      const sub = await this.deps.issues.attention.subscriptionGet(id)
+      if (sub?.event === TASK_MAIL_SUBSCRIPTION && sub.sourceKind === 'issue' && sub.enabled)
+        targets.push({ kind: 'issue', id: sub.sourceRef })
+    }
+    await requestMessageDelivery(this.deps.messages, targets)
+  }
+
+  /**
    * ONE RUN OF THE DELIVERY JOB OF `target` (POD-7917; `delivery-job.ts`).
    *
    * Reads the target's waiting rows a page at a time, in delivery order, and
@@ -825,9 +851,15 @@ export class MessageDeliveryService {
    *  - a row waits behind a wake cooldown: at the end of its window;
    *  - a row waits because today's spawn budget is used up: at the start of the
    *    next UTC day;
+   *  - a row held until its recipient changes (no session takes it now, and
+   *    only a session or issue change can alter that): no time at all. Its
+   *    trigger re-arms the job (`onSessionsEligibilityChanged`,
+   *    `onIssuesEligibilityChanged`, `onSubscriptionsEligibilityChanged`) and a
+   *    new row to the target schedules it (POD-7974);
    *  - any other row: after {@link DELIVERY_RECHECK_MS};
-   * the earliest of these. `signal` stops the walk between pages (`more`: the
-   * next run starts at the first page again).
+   * the earliest of these, and `done` when none has a time: the job row leaves.
+   * `signal` stops the walk between pages (`more`: the next run starts at the
+   * first page again).
    *
    * Every effect of a hand-on is safe to repeat (the queued row's id is the
    * message's, the status moves, the wake, the spawn and the alarm are claims),
@@ -881,6 +913,7 @@ export class MessageDeliveryService {
       const { keys: wakeKeys, cooldowns } = await this.wakeKeysOf(messages)
       const members = new PassIssueMembers()
       const budgetHeld = new Set<string>()
+      const awaitingRecipient = new Set<string>()
       for (const message of messages) {
         try {
           if (
@@ -891,6 +924,7 @@ export class MessageDeliveryService {
             viaSweep: true,
             members,
             cooldowns,
+            awaitingRecipient,
           })
           if (outcome.reason === SPAWN_BUDGET_EXHAUSTED) budgetHeld.add(message.id)
         } catch (error) {
@@ -900,22 +934,30 @@ export class MessageDeliveryService {
           })
         }
       }
-      return await this.againAt(messages, cooldowns, budgetHeld)
+      // Every row waits for its recipient: none was written, and none has a time (POD-7974).
+      if (messages.every((message) => awaitingRecipient.has(message.id))) return undefined
+      return await this.againAt(messages, cooldowns, budgetHeld, awaitingRecipient)
     })
   }
 
   /**
    * WHEN THE ROWS OF A PASS THAT STILL WAIT ARE TRIED AGAIN (design D9): one read
    * of the rows (which still wait), and for a held wake its cooldown's time
-   * (read in the same batch as the pass's, POD-6174). `undefined`: none waits.
+   * (read in the same batch as the pass's, POD-6174). `undefined`: none waits
+   * with a time, as when every row that still waits awaits its recipient.
    */
   private async againAt(
     messages: readonly MessageRow[],
     primed: Map<string, number>,
     budgetHeld: ReadonlySet<string>,
+    awaitingRecipient: ReadonlySet<string>,
   ): Promise<number | undefined> {
     const stored = (await this.deps.messages.getMessages(messages.map((m) => m.id))).filter(
-      (message) => message.deliveryStatus === 'stored' && message.toKind !== 'operator',
+      (message) =>
+        message.deliveryStatus === 'stored' &&
+        message.toKind !== 'operator' &&
+        // Held until its recipient changes: a trigger re-arms the job, no time does (POD-7974).
+        !awaitingRecipient.has(message.id),
     )
     if (stored.length === 0) return undefined
     const now = this.nowMs()
@@ -1799,7 +1841,9 @@ export class MessageDeliveryService {
         // published on the task, for them to read, and typed into nobody's
         // session. HELD for a session of the sender's own human (or one that
         // subscribed); a wake spawns nothing, since nothing of the sender's
-        // human is there to wake.
+        // human is there to wake. A session of the sender's human joining, or a subscription
+        // to the task's mail, is the change that ends the hold (POD-7974).
+        opts?.awaitingRecipient?.add(message.id)
         return { ok: true, queued: true, disposition: 'held' }
       }
       if (!target) {
@@ -1830,7 +1874,9 @@ export class MessageDeliveryService {
         }
         // Issue is live but has NO session — HOLD for its next session. Delivered
         // when a session binds to it (eligibility change) / the sweep. The
-        // sender is TOLD it is held; it is not a silent drop [POD-834 §05].
+        // sender is TOLD it is held; it is not a silent drop [POD-834 §05]. No time ends the
+        // hold, so the pass sets it none (POD-7974).
+        opts?.awaitingRecipient?.add(message.id)
         return { ok: true, queued: true, disposition: 'held' }
       }
     }
@@ -1854,8 +1900,10 @@ export class MessageDeliveryService {
     // parked (hibernated/exited): there is no process to hand it to.
     // lifecycle=wait HOLDS the row for this target's next run (bind / sweep) —
     // including a hibernated coordinator preferred by role [POD-1371]. Do not
-    // wake on every fyi.
+    // wake on every fyi. The target's next run is a saved session change: the trigger, not a
+    // time, tries the row again (POD-7974).
     if (message.lifecycle === 'wait') {
+      opts?.awaitingRecipient?.add(message.id)
       return { ok: true, queued: true, disposition: 'queued' }
     }
     // wake: durable queue + resurrect (queueText resurrects parked sessions).

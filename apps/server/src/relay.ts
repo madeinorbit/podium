@@ -947,8 +947,17 @@ export class SessionRegistry {
       await this.modules.issues.recoverLegacyMembership()
     }
     bootStage('issues catch-up', stageStarted)
-    // No walk of waiting messages at start (POD-7917): every waiting row has its target's
-    // delivery job in the jobs table, and the runner takes the due ones after a restart.
+    // No walk of waiting messages at start (POD-7917): every waiting row with something to try
+    // has its target's delivery job in the jobs table, and the runner takes the due ones after
+    // a restart. Mail that waits for its recipient has none (POD-7974): the rows an older
+    // version kept for it, re-running every 30 minutes, go here, in one statement.
+    if (!this.recoveryOnly && !rehearseBoot) {
+      const dropped = await this.store.messages.dropIdleDeliveryJobs()
+      if (dropped.length > 0)
+        log.info('dropped the delivery jobs of mail that waits for its recipient', {
+          count: dropped.length,
+        })
+    }
     // A fresh install can hold model rows before its first append; a load at
     // head 0 cannot carry them (seq 0 is the cold-start cursor, ADR 2 D12).
     if (!this.recoveryOnly && !rehearseBoot) await this.store.sync.raiseEmptyHead()
@@ -3706,7 +3715,9 @@ export class SessionRegistry {
     // SAVED IT (POD-7843, a local refresh): the feed reads which records changed after the
     // workspace wake-up and this re-reads them. Session changes cover bind/live, resume-ref,
     // attachment/CWD and draft changes; issue changes cover worktree/archive/close and machine
-    // placement. Each pass makes ONE call per kind, and the targets with a waiting message get
+    // placement; subscription changes cover a subscription to a task's mail (POD-7974). A target
+    // whose mail waits for its recipient has no due job: one of these changes re-arms it. Each
+    // pass makes ONE call per kind, and the targets with a waiting message get
     // their delivery job, due now (POD-7917): every serving process hears the same change, and
     // the job key makes it one row. A queued-input insert also changes its session record: the
     // process holding that machine's daemon drains the durable inbox, even when another process
@@ -3722,7 +3733,7 @@ export class SessionRegistry {
     // an empty queue costs nothing beyond the pass's own read.
     const retryQueuedInputLater = async () => await scheduleQueuedInputRetry(this.store)
     this.offEligibilityRefresh = localRefreshOf(this.store).on(
-      ['session', 'issueProjection'],
+      ['session', 'issueProjection', 'subscription'],
       async (change) => {
         if ('all' in change) {
           if (change.kind === 'session') {
@@ -3736,6 +3747,11 @@ export class SessionRegistry {
         }
         if (change.kind === 'issueProjection') {
           await messagesSvc.onIssuesEligibilityChanged(change.ids)
+          return
+        }
+        // A subscription to a task's mail can end a hold for other people's sessions (POD-7974).
+        if (change.kind === 'subscription') {
+          await messagesSvc.onSubscriptionsEligibilityChanged(change.ids)
           return
         }
         // One read for the pass's sessions; a session no longer there is read by the service.
