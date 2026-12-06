@@ -6,7 +6,13 @@
  * run (done, cooldown, spawn budget, 30 minutes) are in service.test.ts; the two-process
  * behaviour in the core-process suites.
  */
-import { asIssueId, asSessionId, asThreadId, type IssueId } from '@podium/model'
+import {
+  asIssueId,
+  asSessionId,
+  asThreadId,
+  type IssueId,
+  subscriptionRowId,
+} from '@podium/model'
 import { type SQL, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store'
@@ -463,10 +469,17 @@ describe('mail that waits for its recipient has no due job (POD-7974)', () => {
           sourceRef: target.id,
         })
       const other = await subscribe('issue.closed')
-      await h.svc.onSubscriptionsEligibilityChanged([other.id, 'sub_gone'])
+      // The change log names a subscription by its row id.
+      const rowId = (sub: typeof other) =>
+        subscriptionRowId(sub.subscriberKind, sub.subscriberId, sub.id)
+      await h.svc.onSubscriptionsEligibilityChanged([
+        rowId(other),
+        subscriptionRowId('session', 'subscriber', 'sub_gone'),
+        'not a row id\\',
+      ])
       expect(await deliveryJobs(h.store)).toEqual([])
       const mail = await subscribe('issue.mail')
-      await h.svc.onSubscriptionsEligibilityChanged([mail.id])
+      await h.svc.onSubscriptionsEligibilityChanged([rowId(mail)])
       expect((await deliveryJob(h.store, target))?.dueAt).toBeLessThanOrEqual(Date.now())
     })
   })

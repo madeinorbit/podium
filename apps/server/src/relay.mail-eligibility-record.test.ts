@@ -3,7 +3,7 @@
  * its issue's held mail, without any session row changing to mask a missing issue
  * trigger. */
 
-import type { SessionId } from '@podium/model'
+import { type SessionId, subscriptionRowId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type LocalRefreshChange, localRefreshOf } from './modules/local-refresh'
@@ -128,6 +128,11 @@ describe('a subscription change reaches mail eligibility (POD-7974)', () => {
         sourceRef: issue.id,
       },
     )
-    await vi.waitFor(() => expect(heard.flat()).toContain(sub.id))
+    // The change log names it by its row id.
+    await vi.waitFor(() =>
+      expect(heard.flat()).toContain(
+        subscriptionRowId(sub.subscriberKind, sub.subscriberId, sub.id),
+      ),
+    )
   })
 })

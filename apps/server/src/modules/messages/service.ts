@@ -32,6 +32,7 @@ import {
   type MessageDeliveryStatus,
   type MessageHeld,
   type NotInConversationCause,
+  parseSubscriptionRowId,
   type SessionId,
   type SessionMeta,
   type TranscriptItemRef,
@@ -826,14 +827,21 @@ export class MessageDeliveryService {
   /**
    * A subscription to a task's mail (`issue.mail`) changed (POD-7974): mail held because only
    * other people's sessions work the task may now be typed into the subscriber, so the task's
-   * delivery job is due now when mail waits for it. One read when no mail waits for an issue;
-   * then one read per changed subscription and the trigger's check.
+   * delivery job is due now when mail waits for it. `rowIds` are the change log's names
+   * (`subscriptionRowId`). One read when no mail waits for an issue; then one read per changed
+   * subscription and the trigger's check.
    */
-  async onSubscriptionsEligibilityChanged(ids: readonly string[]): Promise<void> {
-    if (ids.length === 0) return
+  async onSubscriptionsEligibilityChanged(rowIds: readonly string[]): Promise<void> {
+    if (rowIds.length === 0) return
     if (!(await this.deps.messages.waitingAddressKinds()).issue) return
+    const ids = new Set<string>()
+    for (const rowId of rowIds) {
+      try {
+        ids.add(parseSubscriptionRowId(rowId).id)
+      } catch {}
+    }
     const targets: DeliveryTarget[] = []
-    for (const id of new Set(ids)) {
+    for (const id of ids) {
       const sub = await this.deps.issues.attention.subscriptionGet(id)
       if (sub?.event === TASK_MAIL_SUBSCRIPTION && sub.sourceKind === 'issue' && sub.enabled)
         targets.push({ kind: 'issue', id: sub.sourceRef })
