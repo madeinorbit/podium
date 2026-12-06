@@ -7,7 +7,7 @@ name: iOS TestFlight
 # The `testflight` environment admits only main, release/* and v* refs and needs a reviewer's
 # approval. Secrets are the repository's Apple secrets (shared with the desktop release, whose
 # Developer ID identity the iOS script ignores); an environment secret of the same name overrides
-# one for this job only. Runs on the self-hosted Mac only; never on pull requests.
+# one for this job only. Runs on GitHub's hosted Macs (free for this public repo); never on pull requests.
 # docs/mobile-ios-release.md
 on:
   workflow_dispatch:
@@ -31,7 +31,9 @@ concurrency:
 
 jobs:
   release:
-    runs-on: [self-hosted, macOS, podium-ios]
+    # GitHub-hosted, like the desktop release: free for a public repo, and no fork pull request
+    # can reach the self-hosted Mac that serves the private repos.
+    runs-on: macos-26
     environment: testflight
     timeout-minutes: 90
     defaults:
@@ -59,13 +61,14 @@ jobs:
         with:
           install_args: bun
 
-      - name: Put Homebrew tools on PATH
+      - name: Select the newest Xcode 26
         working-directory: .
         run: |
-          # The runner service starts with a minimal PATH; CocoaPods lives here.
-          for dir in /opt/homebrew/bin /usr/local/bin; do
-            if [[ -d "$dir" && ":$PATH:" != *":$dir:"* ]]; then echo "$dir" >> "$GITHUB_PATH"; fi
-          done
+          # App Store Connect requires the iOS 26 SDK. Pick the highest Xcode 26.x on the image.
+          xcode=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)
+          [[ -n "$xcode" ]] || { echo '::error::No Xcode 26 on this runner image' >&2; ls -d /Applications/Xcode*.app >&2; exit 1; }
+          sudo xcode-select -s "$xcode/Contents/Developer"
+          xcodebuild -version
 
       - name: App Store Connect preflight
         env:
@@ -121,7 +124,7 @@ jobs:
             apps/mobile/build/TestFlight/export
             apps/mobile/build/TestFlight/Podium.xcarchive/dSYMs
 
-      # The Mac's disk is capped at 80 GB and shared with the onAI runner: keep no build output.
+      # Harmless on a fresh hosted Mac; keeps a self-hosted fallback from filling its disk.
       - name: Remove build output
         if: always()
         run: rm -rf build ios

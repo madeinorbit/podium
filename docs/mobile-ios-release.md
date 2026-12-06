@@ -73,12 +73,10 @@ for this job only.
 | `APPLE_CERTIFICATE` | Optional: base64 of that Apple Distribution `.p12` |
 | `APPLE_CERTIFICATE_PASSWORD` | Optional: the `.p12` password |
 
-**Runner.** A self-hosted Mac runner registered to this repository with the labels `macOS` and
-`podium-ios`, with Xcode and CocoaPods installed; the job installs the pinned Bun through mise.
-The job deletes its build output afterwards. A runner on the same Mac user may also sign other
-apps. The script serializes the keychain swap
-with a lock directory at `~/Library/Caches/ci-apple-signing.lock`, and takes over a lock whose
-process is gone.
+**Runner.** GitHub's hosted `macos-26` Macs, like the desktop release: free for this public
+repository, and no fork pull request can reach a self-hosted machine. The job selects the newest
+Xcode 26 on the image (App Store Connect requires the iOS 26 SDK) and installs the pinned Bun
+through mise; CocoaPods comes with the image.
 
 The manual steps below remain for a local build.
 
