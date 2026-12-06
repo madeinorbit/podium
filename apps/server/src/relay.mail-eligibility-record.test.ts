@@ -98,3 +98,36 @@ describe('mail eligibility triggers on the normalized issue record (POD-4971)', 
     })
   })
 })
+
+describe('a subscription change reaches mail eligibility (POD-7974)', () => {
+  it('the local refresh hands a saved subscription to the message service', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    registries.push(reg)
+    await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
+    const issue = await reg.modules.issues.crud.create(
+      reg.modules.issues.reports.store.serverWriter,
+      { repoPath: '/repo', title: 'Subscribed task', startNow: false },
+    )
+    const heard: string[][] = []
+    const recompute = reg.modules.messages.onSubscriptionsEligibilityChanged.bind(
+      reg.modules.messages,
+    )
+    vi.spyOn(reg.modules.messages, 'onSubscriptionsEligibilityChanged').mockImplementation(
+      async (ids) => {
+        heard.push([...ids])
+        await recompute(ids)
+      },
+    )
+    const sub = await reg.modules.issues.attention.subscriptionAdd(
+      reg.modules.issues.reports.store.serverWriter,
+      {
+        subscriberKind: 'session',
+        subscriberId: 'subscriber',
+        event: 'issue.mail',
+        sourceKind: 'issue',
+        sourceRef: issue.id,
+      },
+    )
+    await vi.waitFor(() => expect(heard.flat()).toContain(sub.id))
+  })
+})

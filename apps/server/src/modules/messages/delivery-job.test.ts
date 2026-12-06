@@ -454,24 +454,19 @@ describe('mail that waits for its recipient has no due job (POD-7974)', () => {
       const target = await waiting(h, 1, false)
       await h.runDelivery('all')
       expect(await deliveryJobs(h.store)).toEqual([])
-      const subscription = (id: string, event: string) => ({
-        id,
-        subscriberKind: 'session' as const,
-        subscriberId: 'subscriber',
-        event,
-        sourceKind: 'issue' as const,
-        sourceRef: target.id,
-        deliverNudge: true,
-        deliverNotify: false,
-        origin: 'custom' as const,
-        enabled: true,
-        createdAt: h.now(),
-      })
-      await h.store.events.addSubscription(subscription('sub_other', 'issue.closed'))
-      await h.svc.onSubscriptionsEligibilityChanged(['sub_other', 'sub_gone'])
+      const subscribe = async (event: string) =>
+        await h.issues.attention.subscriptionAdd(h.issues.reports.store.serverWriter, {
+          subscriberKind: 'session',
+          subscriberId: 'subscriber',
+          event,
+          sourceKind: 'issue',
+          sourceRef: target.id,
+        })
+      const other = await subscribe('issue.closed')
+      await h.svc.onSubscriptionsEligibilityChanged([other.id, 'sub_gone'])
       expect(await deliveryJobs(h.store)).toEqual([])
-      await h.store.events.addSubscription(subscription('sub_mail', 'issue.mail'))
-      await h.svc.onSubscriptionsEligibilityChanged(['sub_mail'])
+      const mail = await subscribe('issue.mail')
+      await h.svc.onSubscriptionsEligibilityChanged([mail.id])
       expect((await deliveryJob(h.store, target))?.dueAt).toBeLessThanOrEqual(Date.now())
     })
   })
