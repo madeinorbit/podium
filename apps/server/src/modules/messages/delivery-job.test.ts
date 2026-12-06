@@ -6,13 +6,7 @@
  * run (done, cooldown, spawn budget, 30 minutes) are in service.test.ts; the two-process
  * behaviour in the core-process suites.
  */
-import {
-  asIssueId,
-  asSessionId,
-  asThreadId,
-  type IssueId,
-  subscriptionRowId,
-} from '@podium/model'
+import { asIssueId, asSessionId, asThreadId, type IssueId, subscriptionRowId } from '@podium/model'
 import { type SQL, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store'
