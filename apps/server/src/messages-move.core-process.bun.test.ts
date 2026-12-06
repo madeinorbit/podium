@@ -134,8 +134,9 @@ async function fixture(
     })
     expect(await bothAttempts(cluster)).toBeGreaterThan(0)
     // Quiet before the move: the seed's own triggers made the old issue's job due now, and a
-    // runner may still be on it. Wait until no runner holds it and it is due only at the
-    // 30-minute re-check, so every later attempt is the move's.
+    // runner may still be on it. Wait until no runner holds it and nothing is due soon: the mail
+    // waits for its recipient, so its row leaves (POD-7974; an older row would be due only at
+    // the 30-minute re-check). Every later attempt is the move's.
     // The daemon's connect saves its sessions too, which tries the mail again: quiet means no
     // new attempt for a second as well.
     let seen = -1
@@ -149,9 +150,7 @@ async function fixture(
           since = Date.now()
         }
         const row = await cluster.jobRow(0, DELIVER, `issue:${MAIL_MOVE_A}`)
-        return row &&
-          row.holder === null &&
-          (row.dueAt ?? 0) > Date.now() + 60_000 &&
+        return (!row || (row.holder === null && (row.dueAt ?? 0) > Date.now() + 60_000)) &&
           Date.now() - since > 1_000
           ? true
           : undefined
