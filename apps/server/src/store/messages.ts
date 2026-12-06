@@ -782,10 +782,7 @@ const dropIdleDeliveryJobs = prepared((db, t) => {
         isNull(j.pendingDueAt),
         sql`${j.dueAt} > ${jobDatabaseNow(db)} + ${sql.raw(String(DELIVERY_SAFETY_NET_DELAY_MS))}`,
         // Each arm answers only its own kind's keys: the other kind's always passes.
-        or(
-          sql`substr(${j.jobKey}, 1, 8) <> 'session:'`,
-          waitingWakeFor('session'),
-        ),
+        or(sql`substr(${j.jobKey}, 1, 8) <> 'session:'`, waitingWakeFor('session')),
         or(sql`substr(${j.jobKey}, 1, 6) <> 'issue:'`, waitingWakeFor('issue')),
       ),
     )
