@@ -198,16 +198,17 @@ async function* produceRecords(
     if (job.mode === 'delta') {
       const target = job.to ?? seq
       if (job.from > seq || target > seq) throw new SyncWorkerError('future-cursor')
+      // POD-7979: the gap counts every change of the feed in the range, visible or not, so
+      // it is an upper bound on the work and needs no row read. Measured whenever the job
+      // carries a cutoff, so a delta refused for retention reports it too.
+      const cutoff = job.gapCutoff
+      if (cutoff !== undefined) gap = target - job.from
       // The refusal reads the TRUE floor; only the advertised one is clamped.
       if (floorSeq > job.from + 1) throw new SyncWorkerError('compacted-or-unknown')
-      // POD-7979: the gap counts every change of the feed in the range, visible or not, so
-      // it is an upper bound on the work and needs no row read. Past the cutoff a reload
-      // costs less than the replay: refused before any change row is read or `syncMeta`
-      // is written.
-      if (job.gapCutoff !== undefined) {
-        gap = target - job.from
-        if (gap > job.gapCutoff) throw new SyncWorkerError('gap-too-large')
-      }
+      // Past the cutoff a reload costs less than the replay: refused before any change row
+      // is read or `syncMeta` is written.
+      if (cutoff !== undefined && target - job.from > cutoff)
+        throw new SyncWorkerError('gap-too-large')
       const minAvailableSeq = advertisedFloor(floorSeq, target)
       const { policy, anchors, sync } = context
       const kindTokens = await readKindTokens(sync, options.effectKinds)

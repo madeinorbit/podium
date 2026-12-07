@@ -591,6 +591,8 @@ describe(`the delta gap cutoff [${ENGINE}]`, () => {
     await w.sync.pruneChangeBatch({ thresholdSeq: from + 2 }, 100)
     const refused = await traced(job({ mode: 'delta', from, gapCutoff: 1 }))
     expect(refused.error).toMatchObject({ reason: 'compacted-or-unknown' })
+    // The gap is still measured, so the log line of a refused delta carries it.
+    expect(refused.metrics).toMatchObject({ outcome: 'compacted-or-unknown', gap: 4 })
   })
 
   it('writes syncMeta in the wire version the job carries', async () => {
