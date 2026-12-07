@@ -21,6 +21,7 @@ import { z } from 'zod'
 import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
 import { CollectionRequestError, resolveInstance } from './collection-fetch'
 import { UnavailableCollectionError } from './collection-shapes'
+import { activeDeltaCollapse, type DeltaCollapse } from './delta-collapse'
 import { activeGapCutoff, type GapCutoff } from './gap-cutoff'
 import {
   collectionSummary,
@@ -48,6 +49,12 @@ export interface SyncRouteDeps extends SyncDeltaPorts {
    * more changes than its threshold is refused as `gap-too-large`. Absent: never refused.
    */
   gapCutoff?: GapCutoff
+  /**
+   * POD-7981 — the collapsed delta switch, resolved per request: on, a delta sends each
+   * changed record once and is bounded by its scan bound instead of the gap cutoff.
+   * Absent: never collapsed.
+   */
+  deltaCollapse?: DeltaCollapse
   worker?: () =>
     | (Pick<SyncWorkerClient, 'bootstrap'> &
         Partial<Pick<SyncWorkerClient, 'delta' | 'collections'>>)
@@ -288,9 +295,17 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       }
       const worker = deps.worker?.()
       if (!worker?.delta) throw new SyncWorkerError('unavailable')
+      // POD-7981: resolved per request, off the per-row path. A switch that cannot be read
+      // serves the uncollapsed delta, as before the switch existed. On, its scan bound
+      // replaces the gap cutoff, which is then not read.
+      const collapse = await activeDeltaCollapse(deps.deltaCollapse).catch(() => undefined)
+      if (collapse !== undefined) metrics.scanBound = collapse.scanBound
       // POD-7979: resolved per request, off the per-row path. A switch that cannot be read
       // serves the delta, as before the switch existed.
-      const gapCutoff = await activeGapCutoff(deps.gapCutoff).catch(() => undefined)
+      const gapCutoff =
+        collapse === undefined
+          ? await activeGapCutoff(deps.gapCutoff).catch(() => undefined)
+          : undefined
       if (gapCutoff !== undefined) metrics.gapCutoff = gapCutoff
       const transfer = worker.delta(
         {
@@ -306,6 +321,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           pageRows: deps.pageRows ?? 500,
           wireVersion,
           ...(gapCutoff !== undefined && { gapCutoff }),
+          ...(collapse !== undefined && { collapse }),
           ...(clientType.value && { clientType: clientType.value }),
         },
         c.req.raw.signal,
@@ -318,6 +334,8 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           metrics.records = captured.records
           metrics.captureMs = captured.phases.capture?.ms ?? 0
           if (captured.gap !== undefined) metrics.gap = captured.gap
+          if (captured.collapsed !== undefined) metrics.collapsed = captured.collapsed
+          if (captured.scanned !== undefined) metrics.scanned = captured.scanned
         }
         metrics.outcome = reason ?? captured?.outcome ?? 'complete'
         if (SyncBootstrapRequiredReason.safeParse(reason).success)

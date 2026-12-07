@@ -105,6 +105,15 @@ export const changes = pgTable(
     primaryKey({ columns: [table.workspaceId, table.seq] }),
     index('changes_entity').on(table.workspaceId, table.entity, table.entityId, table.seq),
     index('changes_event_time').on(table.workspaceId, table.eventTime, table.seq),
+    // POD-7981: the twin of SQLite's covering names index (`../sqlite/schema.ts`).
+    index('changes_names').on(
+      table.workspaceId,
+      table.seq,
+      table.entity,
+      table.entityId,
+      table.causationId,
+      table.mutationId,
+    ),
   ],
 )
 

@@ -125,6 +125,18 @@ export const FEATURES = [
       'A device that has missed more changes than a full reload would cost reloads instead of replaying them.',
     visibility: 'hidden',
   },
+  {
+    // POD-7981. Off: `/sync/delta` sends every change in the range. On: it sends each
+    // changed record once, in its last state in the range (plus every row carrying
+    // command provenance), and refuses a range of more changes than config.json
+    // `sync.deltaCollapseScanBound` (default 200,000) as `gap-too-large`. No client change;
+    // read per request, no restart needed.
+    id: 'sync-delta-collapse',
+    name: 'Collapsed delta catch-up',
+    description:
+      'A device catching up after an absence receives each changed record once, in its latest state, instead of every change in between.',
+    visibility: 'hidden',
+  },
 ] as const satisfies readonly FeatureDefinition[]
 
 export type FeatureId = (typeof FEATURES)[number]['id']

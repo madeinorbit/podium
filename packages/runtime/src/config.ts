@@ -503,6 +503,11 @@ export const PodiumConfig = z.object({
   sync: z
     .object({
       deltaGapCutoff: z.number().int().positive().safe().optional().catch(undefined),
+      /**
+       * POD-7981 — with the `sync-delta-collapse` feature on, the most changes one collapsed
+       * delta scans ({@link resolveSyncDeltaCollapseScanBound}); a longer range reloads.
+       */
+      deltaCollapseScanBound: z.number().int().positive().safe().optional().catch(undefined),
     })
     .optional()
     .catch(undefined),
@@ -520,6 +525,22 @@ export const DEFAULT_SYNC_DELTA_GAP_CUTOFF = 17_000
 /** The gap cutoff in changes: config.json `sync.deltaGapCutoff`, else the default. */
 export function resolveSyncDeltaGapCutoff(config: PodiumConfig = loadConfig()): number {
   return config.sync?.deltaGapCutoff ?? DEFAULT_SYNC_DELTA_GAP_CUTOFF
+}
+
+/**
+ * POD-7981 — the default scan bound of a collapsed delta, in changes. A collapsed answer
+ * reads the name of every change in its range before its first byte. Through the primary
+ * key alone that names scan took 49 s cold at 200,000 changes on a copy of a live database
+ * (POD-7980 report, section G); through the covering `changes_names` index it took 304 ms
+ * cold. The whole two-pass answer at 200,000 changes over 5,000 records sent its first byte
+ * after 0.5 s on SQLite and 1.8 s on Postgres, and finished in 0.7 s and 2.1 s, where the
+ * uncollapsed delta of the same range took 8.4 s and 13.5 s (POD-7981 bench).
+ */
+export const DEFAULT_SYNC_DELTA_COLLAPSE_SCAN_BOUND = 200_000
+
+/** The collapsed delta's scan bound in changes: config.json `sync.deltaCollapseScanBound`, else the default. */
+export function resolveSyncDeltaCollapseScanBound(config: PodiumConfig = loadConfig()): number {
+  return config.sync?.deltaCollapseScanBound ?? DEFAULT_SYNC_DELTA_COLLAPSE_SCAN_BOUND
 }
 
 /** The Podium state directory: $PODIUM_STATE_DIR, else ~/.podium. Home for config.json, the

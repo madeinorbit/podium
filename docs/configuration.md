@@ -317,6 +317,42 @@ already has.
   carries `gapCutoff`; a refused one has outcome `gap-too-large` and recovery reason
   `gap-cutoff`. With the switch off responses are as before.
 
+## The collapsed delta — `features["sync-delta-collapse"]` and `sync.deltaCollapseScanBound`
+
+A catch-up sends every change in the gap, so a record edited a thousand times while a device
+was away is sent a thousand times. With the collapsed delta on, `GET /sync/delta` sends each
+changed record once, in its latest state in the gap. It is still a delta: it advances the
+client's position, carries removals and visibility changes, and needs no client change.
+
+```json
+{ "features": { "sync-delta-collapse": true }, "sync": { "deltaCollapseScanBound": 200000 } }
+```
+
+- **The switch**, `sync-delta-collapse`, is a hidden feature, **off by default**, set like
+  the cutoff's and read for each request. Off, every response is byte for byte as before.
+- **What is still sent more than once.** Every change that carries the command that caused
+  it (a client retires its pending edit from that change), and every change of a record type
+  declared as a series of steps (none today). Such changes go in feed order, so a record can
+  appear more than once.
+- **The scan bound**, `sync.deltaCollapseScanBound`, is a number of changes, default
+  **200,000**. File only; a value that is not a positive whole number is ignored. Before its
+  first byte the collapsed answer reads the name of every change in the gap, through an
+  index that holds the names alone, so the bound is set from how long that read takes: at
+  200,000 changes over 5,000 records the first byte left after half a second on SQLite and
+  under two seconds on Postgres. A gap above it is refused with `gap-too-large`, as the
+  cutoff refuses, and the client reloads.
+- **With the cutoff.** While the collapse is on, the scan bound replaces the cutoff on
+  `GET /sync/delta`: a gap up to the scan bound is served collapsed, whatever the cutoff
+  says. A socket that resumes with a gap over the cutoff's threshold (`sync.deltaGapCutoff`,
+  whether or not the cutoff's switch is on) and up to the scan bound is resumed but not
+  handed the gap: its first frame starts at the head, and the client heals the gap over the
+  collapsed `GET /sync/delta`. Past the scan bound it is answered `gap-too-large`; an access
+  change inside the gap makes either answer a rescope.
+- **Logs.** The `sync transfer finished` line of every delta carries `collapsed`
+  (`true`/`false`). A collapsed one also carries `scanBound` and `scanned` (the names read
+  before the first byte); `rows` is the rows sent and `firstByteMs` the time to the first
+  byte, so days with the switch on and off compare from the logs.
+
 ## `PODIUM_VAULT_KEY_FILE` — a path, never the key
 
 The vault that encrypts stored secrets is unlocked by a key file kept outside the

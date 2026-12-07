@@ -606,3 +606,268 @@ describe(`the delta gap cutoff [${ENGINE}]`, () => {
     })
   })
 })
+
+/**
+ * POD-7981 — THE COLLAPSED DELTA ON BOTH ENGINES. With `collapse` in the job the producer reads
+ * the range by name first (with each row's provenance marker, through the covering
+ * `changes_names` index), then sends each record's last change plus every row carrying command
+ * provenance, read by seq. Pinned here: the answer itself, the scan bound at both edges (before
+ * any change row is read, and in place of the gap cutoff), and statements that do not grow with
+ * the changes per record. The equivalence of the two answers on a real client is pinned in
+ * `packages/sync/src/authority/collapse.equivalence.test.ts`.
+ */
+describe(`the collapsed delta [${ENGINE}]`, () => {
+  let w: World
+
+  beforeEach(async () => {
+    w = await openWorld()
+  })
+
+  afterEach(async () => {
+    await w.close()
+  })
+
+  async function traced(request: SyncJob) {
+    const seen: string[] = []
+    const detachers: (() => void)[] = []
+    opened.onOpen = (key) => {
+      detachers.push(probeStatements({ db: key }, (observation) => seen.push(observation.sql)))
+    }
+    let metrics: BootstrapMetrics | undefined
+    let text = ''
+    let error: unknown
+    try {
+      for await (const chunk of produceBootstrap(
+        w.location,
+        request,
+        new AbortController().signal,
+        () => {},
+        (value) => {
+          metrics = value
+        },
+      ))
+        text += new TextDecoder().decode(chunk)
+    } catch (caught) {
+      error = caught
+    } finally {
+      opened.onOpen = undefined
+      for (const detach of detachers) detach()
+    }
+    const lines =
+      text.length === 0
+        ? []
+        : text
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l))
+    return { seen, metrics, lines, error }
+  }
+  const readsChangeLog = (seen: readonly string[]) => seen.some((sql) => /\bchanges\b/i.test(sql))
+
+  /** Sessions `ids`, each changed `times` times after `from`; the first change of `s0` is Ada's command. */
+  async function churn(ids: readonly string[], times: number) {
+    for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+    await w.sync.appendChanges(
+      [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
+      1,
+    )
+    const from = await w.sync.maxChangeSeq()
+    for (let round = 0; round < times; round += 1) {
+      await w.sync.appendChanges(
+        ids.map((id) => ({
+          entity: 'session',
+          entityId: id,
+          op: 'upsert',
+          payload: JSON.stringify({ round }),
+          ...(round === 0 && id === ids[0] ? { causationId: 'cmd-1', mutationId: 'mut-1' } : {}),
+        })) as never,
+        1,
+      )
+    }
+    return { from, head: await w.sync.maxChangeSeq() }
+  }
+  type Row = { seq: number; entityId: string; mutationId?: string }
+  const rowsOf = (lines: { type: string; changes?: Row[] }[]) =>
+    lines.filter((line) => line.type === 'feedDelta').flatMap((line) => line.changes ?? [])
+
+  it('sends each record once, plus the row carrying a command, through the head', async () => {
+    const ids = ['s0', 's1', 's2']
+    const { from, head } = await churn(ids, 4)
+    const full = await traced(job({ mode: 'delta', from }))
+    const collapsed = await traced(job({ mode: 'delta', from, collapse: { scanBound: 1_000 } }))
+    expect(collapsed.error).toBeUndefined()
+    const sent = rowsOf(collapsed.lines)
+    // s0 twice (its command row and its last change), s1 and s2 once, in seq order.
+    expect(sent.map((row) => row.entityId)).toEqual(['s0', 's0', 's1', 's2'])
+    expect(sent[0]).toMatchObject({ mutationId: 'mut-1' })
+    const lastOf = (id: string) =>
+      rowsOf(full.lines)
+        .filter((row) => row.entityId === id)
+        .at(-1)
+    for (const id of ids) expect(sent.filter((r) => r.entityId === id).at(-1)).toEqual(lastOf(id))
+    expect(rowsOf(full.lines)).toHaveLength(12)
+    // Frames certify the whole range contiguously, and the answer completes at the head.
+    const frames = collapsed.lines.filter((l) => l.type === 'feedDelta')
+    expect(frames[0].fromSeq).toBe(from)
+    for (let i = 1; i < frames.length; i++) expect(frames[i].fromSeq).toBe(frames[i - 1].seq)
+    expect(frames.at(-1).seq).toBe(head)
+    expect(collapsed.lines.at(-1)).toMatchObject({ type: 'syncComplete', seq: head, rows: 4 })
+    expect(collapsed.metrics).toMatchObject({
+      outcome: 'complete',
+      collapsed: true,
+      scanned: head - from,
+      rows: 4,
+    })
+    expect(full.metrics).toMatchObject({ outcome: 'complete', collapsed: false, rows: 12 })
+    expect(full.metrics).not.toHaveProperty('scanned')
+  })
+
+  it('gap == scan bound serves; gap == scan bound + 1 is gap-too-large before any change row is read', async () => {
+    const { from, head } = await churn(['s0', 's1'], 2)
+    const gap = head - from
+    const atBound = await traced(job({ mode: 'delta', from, collapse: { scanBound: gap } }))
+    expect(atBound.error).toBeUndefined()
+    expect(atBound.metrics).toMatchObject({ outcome: 'complete', gap, collapsed: true })
+    // The canary: the same probe sees the change-log read of a served delta.
+    expect(readsChangeLog(atBound.seen)).toBe(true)
+    const over = await traced(job({ mode: 'delta', from, collapse: { scanBound: gap - 1 } }))
+    expect(over.error).toMatchObject({ reason: 'gap-too-large' })
+    expect(over.lines).toEqual([])
+    expect(readsChangeLog(over.seen)).toBe(false)
+    expect(over.metrics).toMatchObject({ outcome: 'gap-too-large', gap, collapsed: true, rows: 0 })
+  })
+
+  it('the scan bound replaces the gap cutoff: a gap past the cutoff is served collapsed', async () => {
+    const { from, head } = await churn(['s0', 's1'], 2)
+    const served = await traced(
+      job({ mode: 'delta', from, gapCutoff: 1, collapse: { scanBound: head - from } }),
+    )
+    expect(served.error).toBeUndefined()
+    expect(served.metrics).toMatchObject({ outcome: 'complete', collapsed: true })
+  })
+})
+
+describe(`the collapsed delta's statements [${ENGINE}]`, () => {
+  const RECORDS = ['s0', 's1', 's2']
+  /** Three sessions, each changed `size` times after `from`: the changes per record grow. */
+  const pin: StatementPin<World & { from: number }> = {
+    name: 'worker collapsed session delta',
+    sizes: [2, 60],
+    async setup(size) {
+      const world = await openWorld()
+      for (const id of RECORDS) await world.sessions.upsertSession(fixtureWriteScope(), session(id))
+      await world.sync.appendChanges(
+        [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
+        1,
+      )
+      const from = await world.sync.maxChangeSeq()
+      for (let round = 0; round < size; round += 1)
+        await world.sync.appendChanges(
+          RECORDS.map((id) => ({ entity: 'session', entityId: id, op: 'upsert', payload: '{}' })),
+          1,
+        )
+      return { ...world, from }
+    },
+    target: (world) => world.probeTarget,
+    count: async (_world, run) => await countJob(run),
+    run: async (world) =>
+      await drain(
+        world,
+        job({ mode: 'delta', from: world.from, pageRows: 10_000, collapse: { scanBound: 1e6 } }),
+      ),
+    check(result) {
+      expect(changesOf(result as Line[], 'feedDelta')).toHaveLength(RECORDS.length)
+    },
+    teardown: async (world) => await world.close(),
+  }
+
+  it('do not grow with the changes per record', async () => {
+    await expectConstantStatements(pin, COLLAPSED_DELTA_STATEMENTS)
+  })
+})
+
+/** The uncollapsed delta's five, plus the names read and the rows read by seq. */
+const COLLAPSED_DELTA_STATEMENTS = 6
+
+/**
+ * POD-7981 criterion 8 — THE BENCH, on whichever engine the lane runs: 200,000 changes over
+ * 5,000 records, served uncollapsed and collapsed over the same range at the production page
+ * size. Reports rows sent, bytes, time to first byte, total time and peak memory for each, cold
+ * (first job after seeding) and warm. Off unless `PODIUM_COLLAPSE_BENCH=1`; it asserts only that
+ * the collapsed answer sends at most one row per record.
+ */
+describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENGINE}]`, () => {
+  const CHANGES = Number(process.env.PODIUM_COLLAPSE_BENCH_CHANGES ?? 200_000)
+  const RECORDS = 5_000
+
+  it(`${CHANGES} changes over ${RECORDS} records`, async () => {
+    const w = await openWorld()
+    try {
+      const ids = Array.from({ length: RECORDS }, (_, i) => `s${i}`)
+      for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+      await w.sync.appendChanges(
+        [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
+        1,
+      )
+      const from = await w.sync.maxChangeSeq()
+      // A realistic row: a session value of about 1.5 KB.
+      const payload = JSON.stringify({ title: 'x'.repeat(1_400), n: 0 })
+      const batch: { entity: 'session'; entityId: string; op: 'upsert'; payload: string }[] = []
+      for (let i = 0; i < CHANGES; i += 1) {
+        batch.push({ entity: 'session', entityId: ids[i % RECORDS]!, op: 'upsert', payload })
+        if (batch.length === 1_000) await w.sync.appendChanges(batch.splice(0), 1)
+      }
+      if (batch.length > 0) await w.sync.appendChanges(batch.splice(0), 1)
+      const head = await w.sync.maxChangeSeq()
+      const index = process.env.PODIUM_COLLAPSE_BENCH_NO_INDEX === '1' ? 'none' : 'changes_names'
+      await w.queries.createOrJoinTransaction(async () => {
+        // The arm without the covering index (POD-7980's 20,000 figure): drop it.
+        if (index === 'none') await w.queries.rootDb.run(sql.raw('DROP INDEX changes_names'))
+        await w.queries.rootDb.run(sql.raw('ANALYZE'))
+      })
+      const measure = async (label: string, extra: Partial<SyncJob>) => {
+        const started = performance.now()
+        let firstByteMs: number | undefined
+        let bytes = 0
+        let metrics: BootstrapMetrics | undefined
+        let rss = process.memoryUsage().rss
+        for await (const chunk of produceBootstrap(
+          w.location,
+          job({ mode: 'delta', from, deadlineMs: Date.now() + 600_000, ...extra }),
+          new AbortController().signal,
+          () => {},
+          (value) => {
+            metrics = value
+          },
+        )) {
+          firstByteMs ??= performance.now() - started
+          bytes += chunk.byteLength
+          rss = Math.max(rss, process.memoryUsage().rss)
+        }
+        const row = {
+          engine: ENGINE,
+          index,
+          label,
+          gap: head - from,
+          rows: metrics?.rows,
+          scanned: metrics?.scanned,
+          bytes,
+          firstByteMs: Math.round(firstByteMs ?? 0),
+          totalMs: Math.round(performance.now() - started),
+          peakRssMb: Math.round(Math.max(rss, metrics?.peakProcessRss ?? 0) / 1e6),
+          heapAfterMb: Math.round(process.memoryUsage().heapUsed / 1e6),
+        }
+        console.log(`COLLAPSE-BENCH ${JSON.stringify(row)}`)
+        return row
+      }
+      const collapse = { collapse: { scanBound: 1_000_000 } }
+      await measure('collapsed cold', collapse)
+      const collapsed = await measure('collapsed warm', collapse)
+      await measure('uncollapsed cold', {})
+      await measure('uncollapsed warm', {})
+      expect(collapsed.rows).toBeLessThanOrEqual(RECORDS)
+    } finally {
+      await w.close()
+    }
+  }, 1_800_000)
+})

@@ -29,6 +29,7 @@ import {
 import { testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
+import type { DeltaCollapse } from '../sync/delta-collapse'
 import type { GapCutoff } from '../sync/gap-cutoff'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
@@ -137,6 +138,7 @@ async function twoProcesses(
   opts: {
     store?: SessionStore
     gapCutoff?: GapCutoff
+    deltaCollapse?: DeltaCollapse
     accessAnswer?: 'recorded-mark' | 'durable-rows'
   } = {},
 ) {
@@ -154,6 +156,7 @@ async function twoProcesses(
     store: writer.store,
     wakeUps: hub,
     ...(opts.gapCutoff === undefined ? {} : { gapCutoff: opts.gapCutoff }),
+    ...(opts.deltaCollapse === undefined ? {} : { deltaCollapse: opts.deltaCollapse }),
     ...(opts.accessAnswer === undefined ? {} : { accessAnswer: opts.accessAnswer }),
   })
   const workspace = writer.store.workspaceId
@@ -536,5 +539,115 @@ describe('the delta gap cutoff at resume (POD-7979)', () => {
     const { peer } = await resumeFirst(on.gate, 'recorded-mark')
     expect(peer.received.map((m) => m.type)).toEqual(['feedRescope'])
     expect(peer.rows()).toEqual([])
+  })
+})
+
+/**
+ * POD-7981 — WITH THE COLLAPSED DELTA ON, A RESUME PAST THE CUTOFF HEALS OVER HTTP. The
+ * collapsed `/sync/delta` serves any gap up to its scan bound, so a socket resume behind by
+ * more than the cutoff's threshold is neither handed the gap uncollapsed nor told to reload:
+ * it is resumed at its own cursor and framed from the head, as a socket that joins a tail
+ * already past its cursor is, and the client heals the gap over the collapsed delta. Past the
+ * scan bound it is `gap-too-large`, as that delta would be; an access move in the gap
+ * rescopes. Pinned at both edges of both bounds; with collapse off, POD-7979's block above
+ * holds unchanged.
+ */
+describe('the collapsed delta at resume (POD-7981)', () => {
+  const cutoff = (threshold: number, on: boolean) => {
+    const enabled = vi.fn(async () => on)
+    return { gate: { threshold: () => threshold, enabled } satisfies GapCutoff, enabled }
+  }
+  const collapse = (scanBound: number, on: boolean) => {
+    const enabled = vi.fn(async () => on)
+    return { gate: { scanBound: () => scanBound, enabled } satisfies DeltaCollapse, enabled }
+  }
+
+  /** A first socket of the server process resuming three changes behind the head. */
+  async function resumeFirst(
+    gapCutoff: GapCutoff,
+    deltaCollapse: DeltaCollapse,
+    accessAnswer: 'recorded-mark' | 'durable-rows' = 'durable-rows',
+  ) {
+    const t = await twoProcesses(everyone('s1', 's2', 's3'), {
+      gapCutoff,
+      deltaCollapse,
+      accessAnswer,
+    })
+    const cold = await t.connect(t.server, 'cold', BOB)
+    const held = (await t.server.serving.identity()) as { feedId: string; epoch: string }
+    const at = await t.writer.authority.cursor()
+    t.server.serving.detach(cold.id)
+    await t.commit(t.writer, 's1')
+    await t.commit(t.writer, 's2')
+    await t.commit(t.writer, 's3')
+    const head = await t.writer.authority.cursor()
+    const peer = new Peer('resumed')
+    const routing = t.server.routingPrincipal(peer.id, BOB, 'member')
+    t.server.serving.renegotiate(peer, feedPrincipalOf(routing), routing, { ...held, seq: at })
+    await t.server.serving.admissionSettled()
+    await t.delivered(t.server)
+    return { t, peer, at, head, gap: head - at }
+  }
+
+  it('gap == threshold: resumed and handed the gap as before; neither switch is read', async () => {
+    const off = cutoff(3, true)
+    const on = collapse(10, true)
+    const { peer, at, gap } = await resumeFirst(off.gate, on.gate)
+    expect(gap).toBe(3)
+    expect(peer.received[0]).toMatchObject({ type: 'feedResume', seq: at })
+    expect(peer.deltas()[0]?.fromSeq).toBe(at)
+    expect(peer.rows().map((row) => row.entityId)).toEqual(['s1', 's2', 's3'])
+    expect(on.enabled).not.toHaveBeenCalled()
+    expect(off.enabled).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['on', true],
+    ['off', false],
+  ])('gap == threshold + 1 == scan bound, cutoff switch %s: resumed at its cursor, framed from the head, no row of the gap', async (_label, cutoffOn) => {
+    const gate = cutoff(2, cutoffOn)
+    const on = collapse(3, true)
+    const { t, peer, at, head, gap } = await resumeFirst(gate.gate, on.gate)
+    expect(gap).toBe(3)
+    // Resumed, not refused: the client keeps its rows and heals `(at, head]` by cursor.
+    expect(peer.received.map((m) => m.type)).toEqual(['feedResume'])
+    expect(peer.received[0]).toMatchObject({ type: 'feedResume', seq: at })
+    expect(peer.rows()).toEqual([])
+    // The tail started at the head: the gap is never read for the socket.
+    expect(t.server.serving.logTail().position()).toBe(head)
+    expect(on.enabled).toHaveBeenCalledTimes(1)
+    // The cutoff's own switch is not asked: the collapse decides.
+    expect(gate.enabled).not.toHaveBeenCalled()
+    // Live delivery goes on from the head: the first frame starts above the cursor.
+    await t.commit(t.writer, 's1')
+    await t.wake()
+    expect(peer.deltas()[0]?.fromSeq).toBe(head)
+    expect(peer.rows().map((row) => row.entityId)).toEqual(['s1'])
+  })
+
+  it('gap == scan bound + 1: gap-too-large, as the collapsed delta would answer', async () => {
+    const gate = cutoff(1, false)
+    const on = collapse(2, true)
+    const { peer, gap } = await resumeFirst(gate.gate, on.gate)
+    expect(gap).toBe(3)
+    expect(peer.received.map((m) => m.type)).toEqual(['feedResyncRequired'])
+    expect(peer.received[0]).toMatchObject({ reason: 'gap-too-large' })
+    expect(peer.rows()).toEqual([])
+  })
+
+  it('past the threshold, an access move in the gap (a trailing mark answers moved): a rescope', async () => {
+    const on = collapse(10, true)
+    const { peer } = await resumeFirst(cutoff(2, true).gate, on.gate, 'recorded-mark')
+    expect(peer.received.map((m) => m.type)).toEqual(['feedRescope'])
+    expect(peer.rows()).toEqual([])
+  })
+
+  it('collapse off: the cutoff alone decides, exactly as POD-7979 left it', async () => {
+    const off = collapse(10, false)
+    const on = cutoff(2, true)
+    const { peer } = await resumeFirst(on.gate, off.gate)
+    expect(peer.received.map((m) => m.type)).toEqual(['feedResyncRequired'])
+    expect(peer.received[0]).toMatchObject({ reason: 'gap-too-large' })
+    expect(off.enabled).toHaveBeenCalledTimes(1)
   })
 })

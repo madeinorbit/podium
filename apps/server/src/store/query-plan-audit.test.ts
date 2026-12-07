@@ -1915,8 +1915,9 @@ describe('POD-7034 — every statement under the operator statistics', () => {
     )
     // A fixture that applies nothing plans on the defaults and passes.
     expect(applied).toBeGreaterThan(100)
-    // Only the indexes dev/mw added after the capture are completed (POD-7118).
-    expect(completed).toBeLessThan(15)
+    // Only the indexes dev/mw added after the capture are completed (POD-7118), and
+    // the change log's covering names index (POD-7981).
+    expect(completed).toBeLessThan(16)
   })
 
   it(

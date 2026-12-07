@@ -32,6 +32,13 @@ export interface ChangeRef {
   readonly seq: number
   readonly entity: string
   readonly entityId: string
+  /**
+   * POD-7981 — `true` when the row carries command provenance (`causationId` or
+   * `mutationId`): a client retires its optimistic overlay from it, so a collapsed delta
+   * never drops it. Absent on every other row. Only a {@link CollapsibleChangeLog} reads
+   * the marker; a store without `changesAtSeqs` (the in-memory fakes) serves no collapse.
+   */
+  readonly provenance?: true
 }
 
 export interface ChangeLogStore {
@@ -59,6 +66,11 @@ export interface ChangeLogStore {
    * {@link changesInRange}.
    */
   changeRefsInRange?(from: number, through: number, limit: number): Promise<readonly ChangeRef[]>
+  /**
+   * POD-7981 — the stored rows at exactly these seqs, ascending; a seq the log does not
+   * hold is absent. What a collapsed delta reads for the rows that survive its names scan.
+   */
+  changesAtSeqs?(seqs: readonly number[]): Promise<readonly ChangeLogReadRow[]>
   /** Snapshot the head-only retention threshold once per job. */
   planChangePrune(opts: {
     keepRows: number
@@ -147,6 +159,15 @@ export async function minAvailableSeq(store: FloorReadable): Promise<number> {
   // Two reads of one row, not one snapshot. A commit between them can only RAISE
   // the answer by one, which refuses a cursor one reconnect early: conservative.
   return (await store.minChangeSeq()) ?? (await store.maxChangeSeq()) + 1
+}
+
+/**
+ * POD-7981 — what a collapsed delta reads: the names of a range with their provenance
+ * marker, the surviving rows by seq, and the floor.
+ */
+export interface CollapsibleChangeLog extends FloorReadable {
+  changeRefsInRange(from: number, through: number, limit: number): Promise<readonly ChangeRef[]>
+  changesAtSeqs(seqs: readonly number[]): Promise<readonly ChangeLogReadRow[]>
 }
 
 /** What {@link minAvailableSeq} reads: the one-read floor, or the two it derives from. */

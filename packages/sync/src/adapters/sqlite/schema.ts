@@ -131,6 +131,17 @@ export const changes = sqliteTable(
     primaryKey({ columns: [table.workspaceId, table.seq] }),
     index('changes_entity').on(table.workspaceId, table.entity, table.entityId, table.seq),
     index('changes_event_time').on(table.workspaceId, table.eventTime, table.seq),
+    // POD-7981: the names of a range in seq order with their provenance, read from the
+    // index alone. A collapsed delta scans every change of its gap by name before its first
+    // byte; through the primary key that scan also reads each row from the table.
+    index('changes_names').on(
+      table.workspaceId,
+      table.seq,
+      table.entity,
+      table.entityId,
+      table.causationId,
+      table.mutationId,
+    ),
   ],
 )
 

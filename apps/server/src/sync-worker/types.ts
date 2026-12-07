@@ -55,6 +55,13 @@ export interface DeltaJob extends Omit<BootstrapJob, 'mode' | 'view'> {
    * row is read. Omitted: the switch is off and every range is served.
    */
   gapCutoff?: number
+  /**
+   * POD-7981 — present when the `sync-delta-collapse` switch is on, resolved by the route:
+   * the answer sends each changed record once, in its last state in the range, and a range
+   * of more than `scanBound` changes is refused as `gap-too-large` before any change row is
+   * read. The gap cutoff then does not apply: it bounds an uncollapsed replay.
+   */
+  collapse?: { readonly scanBound: number }
 }
 export type SyncJob = BootstrapJob | DeltaJob | CollectionsJob
 /** Missing scope is refused before any reads, including at the worker message boundary. */
@@ -109,6 +116,10 @@ export interface BootstrapMetrics {
    * delta past the future-cursor check. Read from the head alone, so a refused delta has it too.
    */
   gap?: number
+  /** POD-7981 — on every served or refused delta: whether its answer was collapsed. */
+  collapsed?: boolean
+  /** POD-7981 — a collapsed delta's names read in its first pass (every change of the range). */
+  scanned?: number
   /** RSS belongs to the process; heapUsed is sampled in the worker isolate. */
   peakProcessRss: number
   heapBefore: number
