@@ -210,7 +210,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       completionOwnsLog = true
       // Completion arrives independently of body demand, including queue refusal,
       // disconnected readers, shutdown, and a dead worker. Never parse relay bytes.
-      void transfer.completed.then(({ metrics: captured, reason }) => {
+      void transfer.completed.then(({ metrics: captured, reason, error }) => {
         if (captured) {
           metrics.bytesIn = captured.bytesBefore
           metrics.rows = captured.rows
@@ -218,6 +218,8 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           metrics.captureMs = captured.phases.capture?.ms ?? metrics.captureMs
         }
         metrics.outcome = reason ?? captured?.outcome ?? 'complete'
+        // POD-7986: a job the client ended itself names its original failure.
+        if (error) metrics.err = error
         release()
         logSyncTransfer(metrics)
       })
@@ -313,7 +315,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
         c.req.raw.signal,
       )
       completionOwnsLog = true
-      void transfer.completed.then(({ metrics: captured, reason }) => {
+      void transfer.completed.then(({ metrics: captured, reason, error }) => {
         if (captured) {
           metrics.bytesIn = captured.bytesBefore
           metrics.rows = captured.rows
@@ -324,6 +326,8 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           if (captured.scanned !== undefined) metrics.scanned = captured.scanned
         }
         metrics.outcome = reason ?? captured?.outcome ?? 'complete'
+        // POD-7986: a job the client ended itself names its original failure.
+        if (error) metrics.err = error
         if (SyncBootstrapRequiredReason.safeParse(reason).success)
           metrics.recoveryReason = syncRecoveryReason(reason)
         release()
@@ -433,7 +437,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
         c.req.raw.signal,
       )
       completionOwnsLog = true
-      void transfer.completed.then(({ metrics: captured, reason }) => {
+      void transfer.completed.then(({ metrics: captured, reason, error }) => {
         if (captured) {
           metrics.bytesIn = captured.bytesBefore
           metrics.rows = captured.rows
@@ -441,6 +445,8 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           metrics.captureMs = captured.phases.capture?.ms ?? 0
         }
         metrics.outcome = reason ?? captured?.outcome ?? 'complete'
+        // POD-7986: a job the client ended itself names its original failure.
+        if (error) metrics.err = error
         logSyncTransfer(metrics)
       })
       await transfer.meta

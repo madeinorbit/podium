@@ -97,12 +97,26 @@ export function createContentEncoder(
       compressor.once('drain', done)
       compressor.once('error', failed)
     })
+  /** The stream takes no more output: it was cancelled, or its readable side closed. */
+  let finished = false
   const transformer = {
     start(controller: { enqueue(chunk: Uint8Array): void; error(reason: unknown): void }) {
-      compressor.on('data', (chunk: Buffer) => controller.enqueue(new Uint8Array(chunk)))
+      // POD-7986: these listeners run from the codec's own callbacks, where nothing
+      // catches a throw: in the sync worker it ends the thread and every transfer on it.
+      // An abort that lands while the codec flushes closes the readable side, and the
+      // codec can still emit output after that, so a refused enqueue stops the codec.
+      compressor.on('data', (chunk: Buffer) => {
+        if (finished) return
+        try {
+          controller.enqueue(new Uint8Array(chunk))
+        } catch (error) {
+          finished = true
+          compressor.destroy(error instanceof Error ? error : new Error(String(error)))
+        }
+      })
       compressor.on('error', (error) => {
         failure ??= error
-        controller.error(error)
+        if (!finished) controller.error(error)
       })
     },
     async transform(chunk: Uint8Array) {
@@ -118,6 +132,7 @@ export function createContentEncoder(
       })
     },
     cancel(reason: unknown) {
+      finished = true
       compressor.destroy(reason instanceof Error ? reason : new Error(String(reason)))
     },
   }

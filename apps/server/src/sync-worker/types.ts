@@ -76,8 +76,12 @@ export type SyncFailureReason =
   | 'producer-failed'
   | 'unavailable'
 export class SyncWorkerError extends Error {
-  constructor(readonly reason: SyncFailureReason) {
-    super(`Sync bootstrap failed: ${reason}`)
+  /** `cause`: what the label stands for, such as the error that ended the worker (POD-7986). */
+  constructor(
+    readonly reason: SyncFailureReason,
+    options?: { cause?: unknown },
+  ) {
+    super(`Sync bootstrap failed: ${reason}`, options)
     this.name = 'SyncWorkerError'
   }
 }

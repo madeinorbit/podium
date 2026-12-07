@@ -220,6 +220,38 @@ describe('real sync worker boundary', () => {
       for (let i = 0; i < 100 && f.client.activeJobCount() !== 0; i++) await delay(10)
       expect(f.client.activeJobCount()).toBe(0)
       await expect(text(transfer.body)).rejects.toMatchObject({ reason: 'worker-crashed' })
+      const { error } = await transfer.completed
+      expect(error?.cause).toMatchObject({
+        message: expect.stringMatching(/^sync worker made no progress/),
+      })
+      await checkpoint(f.writer)
+    } finally {
+      await f.close()
+    }
+  }, 30_000)
+  // POD-7986: the worker thread has no log sink, so an error that ends it must reach
+  // every transfer it ends, with its name, message and stack.
+  it('ends every transfer with the error a crashed worker threw', async () => {
+    const f = await fixture()
+    try {
+      for (let i = 0; i < 40; i++) await append(f.writer, String(i), 'x'.repeat(4096))
+      const transfers = [f.client.bootstrap(job('first')), f.client.bootstrap(job('second'))]
+      await Promise.all(transfers.map((transfer) => transfer.meta))
+      // A genuine uncaught throw inside the worker: its message handler reads `type` of null.
+      const worker = (f.client as unknown as { worker: { postMessage(message: unknown): void } })
+        .worker
+      worker.postMessage(null)
+      for (const transfer of transfers) {
+        await expect(text(transfer.body)).rejects.toMatchObject({ reason: 'worker-crashed' })
+        const { reason, error } = await transfer.completed
+        expect(reason).toBe('worker-crashed')
+        const cause = error?.cause as Error
+        expect(cause).toBeInstanceOf(Error)
+        expect(cause.name).toBe('TypeError')
+        expect(cause.message).toBeTruthy()
+        expect(cause.stack).toContain('sync-worker')
+      }
+      expect(f.client.activeJobCount()).toBe(0)
       await checkpoint(f.writer)
     } finally {
       await f.close()
@@ -338,6 +370,54 @@ describe('real sync worker boundary', () => {
       await f.close()
     }
   }, 30_000)
+  // POD-7986: a client that disconnects mid-response cancels its transfer alone. A coded
+  // transfer cancelled just as its last bytes were coded used to throw from the codec's
+  // own callback (an enqueue into the closed stream), which ended the worker thread and
+  // every transfer on it as `worker-crashed`. The window is the codec's last few
+  // milliseconds, so each round cancels a small transfer at a different delay.
+  it.each([
+    'gzip',
+    'zstd',
+  ] as const)('cancels a %s transfer as its coding ends, alone', async (encoding) => {
+    const f = await fixture()
+    try {
+      for (let i = 0; i < 40; i++) await append(f.writer, String(i), 'x'.repeat(4096))
+      const worker = (f.client as unknown as { worker: unknown }).worker
+      const pause = [0, 0, 1, 1, 2, 3, 5]
+      for (let round = 0; round < 3 * pause.length; round++) {
+        const sibling = f.client.bootstrap({ ...job(`sibling-${round}`), encoding })
+        const abort = new AbortController()
+        const cancelled = f.client.delta(
+          { ...job(`cancelled-${round}`), encoding, mode: 'delta', from: 39 },
+          abort.signal,
+        )
+        await Promise.all([sibling.meta, cancelled.meta])
+        await delay(pause[round % pause.length] ?? 0)
+        // A disconnect as the HTTP server reports it: the request aborts, the body is cancelled.
+        abort.abort()
+        await cancelled.body.cancel()
+        const { reason, error } = await cancelled.completed
+        // A failing round names what ended the worker.
+        expect({ round, reason, cause: String(error?.cause ?? '') }).toEqual({
+          round,
+          reason: 'cancelled',
+          cause: '',
+        })
+        const encoded = Buffer.from(await new Response(sibling.body).arrayBuffer())
+        const decoded = (
+          encoding === 'gzip' ? gunzipSync(encoded) : zstdDecompressSync(encoded)
+        ).toString()
+        expect(decoded.trim().split('\n').at(-1)).toContain('syncComplete')
+        expect(await sibling.completed).toMatchObject({ reason: undefined })
+        // Not restarted: the client still holds the worker it started with.
+        expect((f.client as unknown as { worker: unknown }).worker).toBe(worker)
+      }
+      expect(f.client.activeJobCount()).toBe(0)
+      await checkpoint(f.writer)
+    } finally {
+      await f.close()
+    }
+  }, 30_000)
   it('bounds admission and fails every transfer on worker termination and shutdown', async () => {
     const f = await fixture()
     try {
@@ -352,6 +432,10 @@ describe('real sync worker boundary', () => {
       const worker = (f.client as unknown as { worker: { terminate(): Promise<number> } }).worker
       await worker.terminate()
       await expect(text(crashed.body)).rejects.toMatchObject({ reason: 'worker-crashed' })
+      // POD-7986: the completion names what ended the worker, not only the label.
+      const { error } = await crashed.completed
+      expect(error).toMatchObject({ reason: 'worker-crashed' })
+      expect(error?.cause).toMatchObject({ message: expect.stringMatching(/^sync worker exited/) })
       expect(f.client.activeJobCount()).toBe(0)
       await checkpoint(f.writer)
       for (let i = 0; i < 100 && f.client.state() !== 'running'; i++) await delay(20)

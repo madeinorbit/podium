@@ -146,6 +146,9 @@ export function observeSyncTransfer(
 ): ReadableStream<Uint8Array> {
   const reader = body.getReader()
   let finished = false
+  // POD-7986: the HTTP server cancels the response when its client goes, which settles
+  // the read this relay is waiting on. A cancelled stream takes no more writes.
+  let cancelled = false
   const finish = () => {
     if (finished) return
     finished = true
@@ -156,6 +159,7 @@ export function observeSyncTransfer(
       async pull(controller) {
         try {
           const next = await reader.read()
+          if (cancelled) return
           if (next.done) {
             finish()
             controller.close()
@@ -165,6 +169,7 @@ export function observeSyncTransfer(
           metrics.bytesOut += next.value.byteLength
           controller.enqueue(next.value)
         } catch (err) {
+          if (cancelled) return
           metrics.outcome = 'stream-failed'
           metrics.err = err
           finish()
@@ -172,6 +177,7 @@ export function observeSyncTransfer(
         }
       },
       async cancel(reason) {
+        cancelled = true
         metrics.outcome = 'cancelled'
         try {
           await reader.cancel(reason)

@@ -6,6 +6,12 @@ import type { BootstrapMetrics, SyncFailureReason } from './types'
 export interface BootstrapCompletion {
   metrics?: BootstrapMetrics
   reason?: SyncFailureReason
+  /**
+   * POD-7986: present when the client ended the job itself, as on `worker-crashed`. Its
+   * `cause` is the original failure (the worker's own error, its exit, a wedge), so the
+   * transfer's log line names it: the worker thread has no log sink of its own.
+   */
+  error?: SyncWorkerError
 }
 
 import { Worker } from 'node:worker_threads'
@@ -79,7 +85,16 @@ export class SyncWorkerClient {
       const silent = now - this.lastMessage >= wedgedMs
       const stalled =
         (this.jobs.size > 0 || this.workerJobs > 0) && now - this.lastProgress >= wedgedMs
-      if (this.worker && (silent || stalled)) this.fail(this.worker)
+      if (this.worker && (silent || stalled))
+        this.fail(
+          this.worker,
+          false,
+          new Error(
+            silent
+              ? `sync worker sent nothing for ${now - this.lastMessage}ms`
+              : `sync worker made no progress for ${now - this.lastProgress}ms`,
+          ),
+        )
     }, options.monitorMs ?? 5000)
     this.monitorTimer.unref()
   }
@@ -147,27 +162,28 @@ export class SyncWorkerClient {
           this.end(message.transferId, new SyncWorkerError(message.reason))
         else this.end(message.transferId)
       })
-      worker.on('error', () => this.fail(worker))
-      worker.on('exit', () => {
+      // An uncaught throw in the worker thread arrives here first, then its exit.
+      worker.on('error', (error) => this.fail(worker, false, error))
+      worker.on('exit', (code) => {
         this.exited.add(worker)
-        this.fail(worker, true)
+        this.fail(worker, true, new Error(`sync worker exited with code ${code}`))
       })
     } catch {
       this.restart()
     }
   }
-  private complete(id: string, reason?: SyncFailureReason) {
+  private complete(id: string, reason?: SyncFailureReason, error?: SyncWorkerError) {
     const completion = this.completions.get(id)
     if (!completion) return
     this.completions.delete(id)
-    completion.resolve({ metrics: completion.metrics, reason })
+    completion.resolve({ metrics: completion.metrics, reason, ...(error && { error }) })
   }
   private send(message: ToWorker) {
     const worker = this.worker
     try {
       worker?.postMessage(message)
-    } catch {
-      if (worker) this.fail(worker)
+    } catch (error) {
+      if (worker) this.fail(worker, false, error)
     }
   }
   private end(id: string, error?: SyncWorkerError, cancelled: false | 'stream' | 'signal' = false) {
@@ -202,13 +218,15 @@ export class SyncWorkerClient {
     this.terminations.add(termination)
     void termination.then(() => this.terminations.delete(termination))
   }
-  private fail(worker: Worker, alreadyExited = false) {
+  /** The worker itself failed: every job on it ends, and a new worker replaces it. */
+  private fail(worker: Worker, alreadyExited: boolean, cause: unknown) {
     if (worker !== this.worker || this.closed) return
     this.worker = undefined
     this.ready = false
     if (!alreadyExited) this.terminate(worker)
-    for (const id of [...this.jobs.keys()]) this.end(id, new SyncWorkerError('worker-crashed'))
-    for (const id of [...this.completions.keys()]) this.complete(id, 'worker-crashed')
+    const error = new SyncWorkerError('worker-crashed', { cause })
+    for (const id of [...this.jobs.keys()]) this.end(id, error)
+    for (const id of [...this.completions.keys()]) this.complete(id, 'worker-crashed', error)
     this.restart()
   }
   private restart() {

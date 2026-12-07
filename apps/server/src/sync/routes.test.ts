@@ -9,7 +9,7 @@ import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
 import { bindRequestsTo, boundWorkspaceForTests } from '../test-support/workspace-binding'
-import { transferLog } from './route-support'
+import { observeSyncTransfer, type SyncTransferMetrics, transferLog } from './route-support'
 import { registerSyncRoutes, type SyncRouteDeps } from './routes'
 
 afterEach(() => vi.restoreAllMocks())
@@ -63,7 +63,7 @@ function fixture() {
   registerSyncRoutes(app, deps)
   const request = (query = 'feedId=f&epoch=e&from=0', coding = 'identity') =>
     app.request(`/sync/delta?${query}`, { headers: { 'accept-encoding': coding } })
-  return { app, deps, delta, bootstrap, collections, forbidden, accessMoved, request }
+  return { app, deps, transfer, delta, bootstrap, collections, forbidden, accessMoved, request }
 }
 
 describe('sync transfer diagnostic fields', () => {
@@ -161,6 +161,82 @@ describe('sync transfer diagnostic fields', () => {
         outcome: reason,
       }),
     )
+  })
+
+  // POD-7986: the worker thread logs nothing, so the transfer's line is where a dead
+  // worker's own error must surface, not only the label.
+  it.each([
+    ['/sync/bootstrap', 'bootstrap'],
+    ['/sync/delta?feedId=f&epoch=e&from=0', 'delta'],
+    ['/sync/collections', 'collections'],
+  ] as const)('logs the original failure of a crashed worker on %s', async (path, kind) => {
+    const f = fixture()
+    const log = vi.spyOn(transferLog, 'info')
+    const cause = new TypeError('Cannot enqueue a chunk into a TransformStream')
+    const error = new SyncWorkerError('worker-crashed', { cause })
+    f[kind].mockImplementation(() => ({
+      ...f.transfer(),
+      completed: Promise.resolve({ reason: 'worker-crashed' as const, error }),
+    }))
+    const response = await f.app.request(path, {
+      method: kind === 'collections' ? 'POST' : 'GET',
+      headers: { 'accept-encoding': 'identity', 'content-type': 'application/json' },
+      ...(kind === 'collections'
+        ? { body: JSON.stringify({ instances: [{ collection: 'session.live', part: 'main' }] }) }
+        : {}),
+    })
+    await response.text()
+    expect(log).toHaveBeenCalledExactlyOnceWith(
+      'sync transfer finished',
+      expect.objectContaining({ outcome: 'worker-crashed', err: error }),
+    )
+    expect(error.cause).toBe(cause)
+  })
+
+  it('writes nothing into a response its client cancelled', async () => {
+    let worker!: ReadableStreamDefaultController<Uint8Array>
+    let sent = 0
+    // A worker body that sends one line, then waits for the worker.
+    const body = new ReadableStream<Uint8Array>(
+      {
+        start: (controller) => {
+          worker = controller
+        },
+        pull: (controller) => {
+          if (sent++ === 0) controller.enqueue(new TextEncoder().encode('line\n'))
+          else return new Promise<void>(() => {})
+        },
+      },
+      { highWaterMark: 0 },
+    )
+    const metrics: SyncTransferMetrics = {
+      mode: 'delta',
+      clientRecoveryId: null,
+      recoveryReason: 'unknown',
+      transferId: 't',
+      principal: 'p',
+      coding: 'identity',
+      startedAt: performance.now(),
+      captureMs: 0,
+      bytesIn: 0,
+      bytesOut: 0,
+      rows: 0,
+      records: 0,
+      outcome: 'running',
+    }
+    const reader = observeSyncTransfer(body, metrics, () => {}).getReader()
+    await reader.read()
+    const waiting = reader.read()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    // Bun.serve's order when a client goes while the relay waits on the worker: the
+    // request's signal aborts, which closes the worker body, and then the response is
+    // cancelled. The relay's wait settles only after both.
+    worker.close()
+    const cancelling = reader.cancel()
+    expect(await waiting).toMatchObject({ done: true })
+    await cancelling
+    expect(metrics.outcome).toBe('cancelled')
+    expect(metrics.err).toBeUndefined()
   })
 })
 
