@@ -53,6 +53,18 @@ type KindTuple<T extends readonly { kind: string }[]> = {
 /** Every record kind, in wire order: the protocol's record list. */
 export const RECORD_KINDS = RECORDS.map((record) => record.kind) as unknown as KindTuple<Records>
 
+/**
+ * POD-7981 — the record kinds whose change rows are steps (`changes: 'steps'`): a catch-up
+ * sends every one of their rows, in order, and never only the last. None today (POD-7980
+ * found no op-stream kind in the feed); the set exists so a kind that becomes one says so
+ * where it is declared, and the collapsed delta reads it from here.
+ */
+export const STEP_RECORD_KINDS: ReadonlySet<string> = new Set(
+  (RECORDS as readonly RecordDeclaration[])
+    .filter((record) => record.changes === 'steps')
+    .map((record) => record.kind),
+)
+
 /** Record kind → client collection: the client kernel's kind table. */
 export const REPLICA_KIND_OF = Object.fromEntries(
   RECORDS.map((record) => [record.kind, record.replicaKind]),

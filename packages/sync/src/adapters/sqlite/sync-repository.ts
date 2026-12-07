@@ -264,10 +264,22 @@ const changesAfter = prepared((db, t) =>
     .prepare(),
 )
 
-/** POD-7585 — {@link changesBetween} without the payloads: a replay of the access moves. */
+/**
+ * POD-7585 — {@link changesBetween} without the payloads: a replay of the access moves.
+ * POD-7981 — and the names a collapsed delta scans, so each row says whether it carries
+ * command provenance: an integer on both engines (`1`/`0`), never a payload read.
+ */
 const changeRefsBetween = prepared((db, t) =>
   db
-    .select({ seq: t.changes.seq, entity: t.changes.entity, entityId: t.changes.entityId })
+    .select({
+      seq: t.changes.seq,
+      entity: t.changes.entity,
+      entityId: t.changes.entityId,
+      provenance:
+        sql<number>`case when ${t.changes.causationId} is not null or ${t.changes.mutationId} is not null then 1 else 0 end`.as(
+          'provenance',
+        ),
+    })
     .from(t.changes)
     .where(
       inWorkspace(
@@ -303,6 +315,28 @@ const changesBetween = prepared((db, t) =>
     )
     .orderBy(asc(t.changes.seq))
     .limit(sql.placeholder('limit'))
+    .prepare(),
+)
+
+/**
+ * POD-7981 — the stored rows at `size` seqs, ascending: the rows a collapsed delta sends.
+ * One primary-key seek per seq; a family keyed by the IN list's bucket, never by a value.
+ */
+const changesAt = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      seq: t.changes.seq,
+      entity: t.changes.entity,
+      entityId: t.changes.entityId,
+      op: t.changes.op,
+      payload: t.changes.payload,
+      originId: t.changes.originId,
+      causationId: t.changes.causationId,
+      mutationId: t.changes.mutationId,
+    })
+    .from(t.changes)
+    .where(inWorkspace(t.changes, inListOf(t.changes.seq, size)))
+    .orderBy(asc(t.changes.seq))
     .prepare(),
 )
 
@@ -1176,9 +1210,30 @@ export class SyncRepository {
     from: number,
     through: number,
     limit: number,
-  ): Promise<{ seq: number; entity: string; entityId: string }[]> {
+  ): Promise<{ seq: number; entity: string; entityId: string; provenance: boolean }[]> {
     const rows = await changeRefsBetween(this.db).all({ from, through, limit })
-    return rows.map((r) => ({ seq: Number(r.seq), entity: r.entity, entityId: r.entityId }))
+    return rows.map((r) => ({
+      seq: Number(r.seq),
+      entity: r.entity,
+      entityId: r.entityId,
+      provenance: Number(r.provenance) === 1,
+    }))
+  }
+
+  /**
+   * POD-7981 — the stored rows at exactly these seqs, ascending; a seq the log does not hold
+   * is absent. One statement per {@link SEQ_CHUNK} seqs.
+   */
+  async changesAtSeqs(seqs: readonly number[]): Promise<ChangeLogReadRow[]> {
+    const distinct = [...new Set(seqs)].sort((a, b) => a - b)
+    const out: ChangeLogReadRow[] = []
+    for (let start = 0; start < distinct.length; start += SEQ_CHUNK) {
+      const chunk = distinct.slice(start, start + SEQ_CHUNK)
+      const size = inListSize(chunk.length)
+      for (const row of await changesAt(this.db, size).all(inListValues(chunk, size, 'in')))
+        out.push(mapChangeLogReadRow(row))
+    }
+    return out
   }
 
   /**

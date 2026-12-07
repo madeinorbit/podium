@@ -88,6 +88,16 @@ export interface SyncTransferMetrics {
    * delta, switch on or off, so days with the switch on and off can be compared.
    */
   gap?: number
+  /** POD-7981 — the collapsed delta's scan bound, present only while `sync-delta-collapse` is on. */
+  scanBound?: number
+  /**
+   * POD-7981 — on every delta the worker ran (served or refused): whether its answer was
+   * collapsed. With `rows` (rows sent) and `firstByteMs`, days with the switch on and off
+   * compare from the log.
+   */
+  collapsed?: boolean
+  /** POD-7981 — a collapsed delta's names read before its first byte (every change of the range). */
+  scanned?: number
   err?: unknown
 }
 

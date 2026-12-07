@@ -135,8 +135,18 @@ export interface RecordSpec<K extends string, R extends string, S extends z.ZodT
   readonly parentLink?: FieldName<S>
   readonly comesWith?: readonly ComesWith[]
   readonly collections?: Readonly<Record<string, CollectionSpec>>
+  /**
+   * What one change row of this type is (POD-7981). Default `'state'`: an upsert carries
+   * the whole record, so a catch-up may send a record's last change in a range alone.
+   * `'steps'`: each row applies on top of the one before it (an op stream, ADR 2 Amendment
+   * 1 D16), so every row of the range is sent, in order.
+   */
+  readonly changes?: RecordChanges
   readonly why: string
 }
+
+/** What one change row of a record type is: a whole state, or one step of a series. */
+export type RecordChanges = 'state' | 'steps'
 
 export interface RecordDeclaration<
   K extends string = string,
@@ -163,6 +173,8 @@ export interface RecordDeclaration<
   readonly parentLink?: string
   readonly comesWith: readonly ComesWith[]
   readonly collections: Readonly<Record<string, Collection>>
+  /** What one change row is (POD-7981): `'steps'` rows are never collapsed. */
+  readonly changes: RecordChanges
   readonly why: string
   /** The part a field belongs to; `undefined` for a field the type does not declare. */
   partOf(field: string): Part | undefined
@@ -302,6 +314,7 @@ export function defineRecord<
     ...(spec.parentLink === undefined ? {} : { parentLink: spec.parentLink as string }),
     comesWith: spec.comesWith ?? [],
     collections,
+    changes: spec.changes ?? 'state',
     why: spec.why,
     partOf(field: string): Part | undefined {
       if (stubSet.has(field)) return 'stub'

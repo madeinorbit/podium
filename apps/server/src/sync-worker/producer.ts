@@ -1,5 +1,6 @@
 import { setImmediate as yieldLoop } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
+import { STEP_RECORD_KINDS } from '@podium/model'
 import {
   CLIENT_WIRE_VERSION,
   interactionWireReplacer,
@@ -12,7 +13,10 @@ import {
 import {
   ChangeRangeBootstrapRequired,
   FEED_RESCOPE_THRESHOLD,
+  planCollapsedRange,
+  type ScopedDelivery,
   scopeChangesRange,
+  scopeCollapsedRange,
 } from '@podium/sync/bootstrap-worker'
 import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
@@ -164,6 +168,8 @@ async function* produceRecords(
     bytesAfter = 0
   let outcome = 'producer-failed'
   let gap: number | undefined
+  let collapsed: boolean | undefined
+  let scanned: number | undefined
   /** One wire line: a record to serialize, or a line's JSON text already serialized. */
   const line = (record: unknown) => {
     const t = performance.now()
@@ -202,7 +208,10 @@ async function* produceRecords(
       // it is an upper bound on the work and needs no row read. Measured on every delta,
       // switch on or off and refused for retention too, so the log compares them.
       gap = target - job.from
-      const cutoff = job.gapCutoff
+      collapsed = job.collapse !== undefined
+      // POD-7981: a collapsed answer is bounded by its scan bound, which replaces the gap
+      // cutoff: the cutoff prices an uncollapsed replay against a reload.
+      const cutoff = job.collapse?.scanBound ?? job.gapCutoff
       // The refusal reads the TRUE floor; only the advertised one is clamped.
       if (floorSeq > job.from + 1) throw new SyncWorkerError('compacted-or-unknown')
       // Past the cutoff a reload costs less than the replay: refused before any change row
@@ -212,14 +221,31 @@ async function* produceRecords(
       const minAvailableSeq = advertisedFloor(floorSeq, target)
       const { policy, anchors, sync } = context
       const kindTokens = await readKindTokens(sync, options.effectKinds)
-      const iterator = scopeChangesRange(
-        sync,
-        { policy, anchors, rescopeThreshold: FEED_RESCOPE_THRESHOLD },
-        job.principal,
-        job.from,
-        target,
-        job.pageRows ?? 500,
-      )[Symbol.asyncIterator]()
+      const scoping = { policy, anchors, rescopeThreshold: FEED_RESCOPE_THRESHOLD }
+      const pageRows = job.pageRows ?? 500
+      let iterator: AsyncIterator<ScopedDelivery & { readonly fromSeq: number }>
+      if (job.collapse === undefined) {
+        iterator = scopeChangesRange(sync, scoping, job.principal, job.from, target, pageRows)[
+          Symbol.asyncIterator
+        ]()
+      } else {
+        // POD-7981, pass 1: the whole range by name, inside this snapshot and before the
+        // first byte, so a rescope is a clean refusal here, never a mid-stream error.
+        const collapse = { pageRows, frameRows: pageRows, stepKinds: STEP_RECORD_KINDS }
+        const plan = await planCollapsedRange(
+          sync,
+          scoping,
+          job.principal,
+          job.from,
+          target,
+          collapse,
+        )
+        scanned = plan.scanned
+        if (plan.kind === 'rescope') throw new SyncWorkerError('rescope')
+        iterator = scopeCollapsedRange(sync, scoping, job.principal, plan, collapse)[
+          Symbol.asyncIterator
+        ]()
+      }
       try {
         let next = await iterator.next()
         if (!next.done && next.value.kind === 'rescope') throw new SyncWorkerError('rescope')
@@ -408,6 +434,8 @@ async function* produceRecords(
       queueWaitMs: 0,
       outcome,
       ...(gap === undefined ? {} : { gap }),
+      ...(collapsed === undefined ? {} : { collapsed }),
+      ...(scanned === undefined ? {} : { scanned }),
       peakProcessRss,
       heapBefore,
       heapAfterPrefetch,

@@ -347,8 +347,9 @@ export async function scopeBootstrap(
 }
 
 /** A visible change as `principal` may receive it: an upsert's value through the
- *  policy's shape (design §4.2), anything else as it is. */
-function shapedChange<C extends SequencedChange>(
+ *  policy's shape (design §4.2), anything else as it is. Shared with the collapsed
+ *  delta (`collapse.ts`), so both paths shape a row the same way. */
+export function shapedChange<C extends SequencedChange>(
   policy: FeedVisibilityPolicy,
   principal: Principal,
   change: C,
@@ -369,7 +370,7 @@ function shapedChange<C extends SequencedChange>(
  * would make the replica render a revoked share as a deletion, and a later
  * re-grant as a resurrection.
  */
-function anchorFor(
+export function anchorFor(
   deps: ScopingDeps,
   principal: Principal,
   subject: EntityRef,

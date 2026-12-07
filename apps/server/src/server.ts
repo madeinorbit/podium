@@ -244,8 +244,9 @@ import {
   storeMigratesAtBoot,
   storeWakeUpOptions,
 } from './store'
-import { syncFeedPrincipal } from './sync/route-support'
+import { deltaCollapseGate } from './sync/delta-collapse'
 import { gapCutoffGate } from './sync/gap-cutoff'
+import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
 import {
   syncChildCommand as productionSyncChildCommand,
@@ -2355,6 +2356,7 @@ export async function startServer(
   registerSyncRoutes(app, {
     ...registry.syncDelta,
     gapCutoff: gapCutoffGate(() => store.settings.getSettings()),
+    deltaCollapse: deltaCollapseGate(() => store.settings.getSettings()),
     workspaceOf: boundWorkspaceOf,
     worker: () => syncWorker,
     principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),

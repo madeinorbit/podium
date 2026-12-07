@@ -503,6 +503,11 @@ export const PodiumConfig = z.object({
   sync: z
     .object({
       deltaGapCutoff: z.number().int().positive().safe().optional().catch(undefined),
+      /**
+       * POD-7981 — with the `sync-delta-collapse` feature on, the most changes one collapsed
+       * delta scans ({@link resolveSyncDeltaCollapseScanBound}); a longer range reloads.
+       */
+      deltaCollapseScanBound: z.number().int().positive().safe().optional().catch(undefined),
     })
     .optional()
     .catch(undefined),
@@ -520,6 +525,19 @@ export const DEFAULT_SYNC_DELTA_GAP_CUTOFF = 17_000
 /** The gap cutoff in changes: config.json `sync.deltaGapCutoff`, else the default. */
 export function resolveSyncDeltaGapCutoff(config: PodiumConfig = loadConfig()): number {
   return config.sync?.deltaGapCutoff ?? DEFAULT_SYNC_DELTA_GAP_CUTOFF
+}
+
+/**
+ * POD-7981 — the default scan bound of a collapsed delta, in changes. A collapsed answer
+ * reads the name of every change in its range before its first byte; measured on a copy
+ * of a live database (POD-7980 report, section G), that names scan took 7.5 s cold and
+ * 38 ms warm at 20,000 changes, and 49 s cold at 200,000.
+ */
+export const DEFAULT_SYNC_DELTA_COLLAPSE_SCAN_BOUND = 20_000
+
+/** The collapsed delta's scan bound in changes: config.json `sync.deltaCollapseScanBound`, else the default. */
+export function resolveSyncDeltaCollapseScanBound(config: PodiumConfig = loadConfig()): number {
+  return config.sync?.deltaCollapseScanBound ?? DEFAULT_SYNC_DELTA_COLLAPSE_SCAN_BOUND
 }
 
 /** The Podium state directory: $PODIUM_STATE_DIR, else ~/.podium. Home for config.json, the
