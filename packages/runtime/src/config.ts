@@ -495,19 +495,23 @@ export const PodiumConfig = z.object({
     })
     .optional(),
   /**
-   * HTTP sync tuning, file only. `deltaGapCutoff` (POD-7979): with the
-   * `sync-delta-gap-cutoff` feature on, a client behind by more changes than this
-   * reloads instead of replaying them ({@link resolveSyncDeltaGapCutoff}). A value
-   * that is not a positive integer is ignored, never a reason to drop the file.
+   * HTTP sync tuning, file only (POD-7979, POD-7981, POD-7987). A client behind by more
+   * changes than `deltaGapCutoff` resumes its socket from the head and heals the gap over the
+   * collapsed `/sync/delta` ({@link resolveSyncDeltaGapCutoff}); a gap of more than
+   * `deltaCollapseScanBound` changes reloads ({@link resolveSyncDeltaCollapseScanBound}). A
+   * value that is not valid is ignored, never a reason to drop the file.
    */
   sync: z
     .object({
       deltaGapCutoff: z.number().int().positive().safe().optional().catch(undefined),
-      /**
-       * POD-7981 — with the `sync-delta-collapse` feature on, the most changes one collapsed
-       * delta scans ({@link resolveSyncDeltaCollapseScanBound}); a longer range reloads.
-       */
       deltaCollapseScanBound: z.number().int().positive().safe().optional().catch(undefined),
+      // LEGACY(remove-after: 2027-04): the emergency fallback to the uncollapsed replay catch-up; removing it drops the uncollapsed replay path and this setting.
+      /**
+       * `"replay"` serves the catch-up as before POD-7979 and POD-7981: every change of the
+       * range, unbounded, and a socket resume never refused for its gap. Read once at startup
+       * ({@link resolveSyncDeltaCatchUp}); any other value is the collapsed catch-up.
+       */
+      deltaCatchUp: z.enum(['collapsed', 'replay']).optional().catch(undefined),
     })
     .optional()
     .catch(undefined),
@@ -541,6 +545,18 @@ export const DEFAULT_SYNC_DELTA_COLLAPSE_SCAN_BOUND = 200_000
 /** The collapsed delta's scan bound in changes: config.json `sync.deltaCollapseScanBound`, else the default. */
 export function resolveSyncDeltaCollapseScanBound(config: PodiumConfig = loadConfig()): number {
   return config.sync?.deltaCollapseScanBound ?? DEFAULT_SYNC_DELTA_COLLAPSE_SCAN_BOUND
+}
+
+// LEGACY(remove-after: 2027-04): selects the uncollapsed replay fallback; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
+/**
+ * POD-7987 — how a client catches up after an absence: `collapsed` (the default, and the only
+ * behaviour once the fallback is removed) or `replay`, config.json `sync.deltaCatchUp`. The
+ * server reads it once at startup; a change needs a restart.
+ */
+export type SyncDeltaCatchUp = 'collapsed' | 'replay'
+// LEGACY(remove-after: 2027-04): resolves the uncollapsed replay fallback; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
+export function resolveSyncDeltaCatchUp(config: PodiumConfig = loadConfig()): SyncDeltaCatchUp {
+  return config.sync?.deltaCatchUp ?? 'collapsed'
 }
 
 /** The Podium state directory: $PODIUM_STATE_DIR, else ~/.podium. Home for config.json, the

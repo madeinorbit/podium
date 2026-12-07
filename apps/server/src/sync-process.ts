@@ -96,8 +96,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
-import { deltaCollapseGate } from './sync/delta-collapse'
-import { gapCutoffGate } from './sync/gap-cutoff'
+import { catchUpAtStartup } from './sync/catch-up'
 import { readKindTokens } from './sync/kind-tokens'
 import { createWorkspaceEdge, routedPath, type ServedWorkspace } from './workspace-edge'
 
@@ -291,6 +290,8 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
   const alive = new WeakSet<HeartbeatSocket>()
   const connectionOf = new Map<NativeGatewaySocket, FeedConnection>()
   const now = Date.now
+  // POD-7987: collapsed, or the LEGACY replay fallback, chosen once at startup.
+  const catchUp = catchUpAtStartup()
 
   async function compose(id: WorkspaceId): Promise<SyncWorkspace> {
     const store = await step('opening the workspace store', () => database.workspace(id))
@@ -339,12 +340,10 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       position,
       accessAnswer: 'durable-rows',
       subscriptions: new SubscriptionRegistry(),
-      // POD-7979: the bound `/sync/delta` keeps, at resume. The settings are read only for a
-      // resume whose gap is over the threshold.
-      gapCutoff: gapCutoffGate(() => store.settings.getSettings()),
-      // POD-7981: with the collapsed delta on, a resume past the cutoff and inside its scan
-      // bound is framed from the head and healed over the collapsed `/sync/delta`.
-      deltaCollapse: deltaCollapseGate(() => store.settings.getSettings()),
+      // POD-7979, POD-7981: the bounds `/sync/delta` keeps, at resume. A resume past the gap
+      // cutoff and inside the scan bound is framed from the head and healed over the
+      // collapsed `/sync/delta`; past the scan bound it reloads.
+      catchUp,
       // A delivery that moved someone's access is held until their member row is read again:
       // a member removed by that commit gets no frame of it, nor of a later one.
       beforeAccessMove: async () => {

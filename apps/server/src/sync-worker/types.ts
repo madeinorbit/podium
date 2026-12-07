@@ -50,16 +50,10 @@ export interface DeltaJob extends Omit<BootstrapJob, 'mode' | 'view'> {
   to?: number
   pageRows?: number
   /**
-   * POD-7979 — the gap cutoff when the `sync-delta-gap-cutoff` switch is on, resolved by the
-   * route: a range of more changes than this is refused as `gap-too-large` before any change
-   * row is read. Omitted: the switch is off and every range is served.
-   */
-  gapCutoff?: number
-  /**
-   * POD-7981 — present when the `sync-delta-collapse` switch is on, resolved by the route:
-   * the answer sends each changed record once, in its last state in the range, and a range
-   * of more than `scanBound` changes is refused as `gap-too-large` before any change row is
-   * read. The gap cutoff then does not apply: it bounds an uncollapsed replay.
+   * POD-7981 — the collapsed catch-up, resolved by the route: the answer sends each changed
+   * record once, in its last state in the range, and a range of more than `scanBound` changes
+   * is refused as `gap-too-large` before any change row is read.
+   * LEGACY(remove-after: 2027-04): absent only under the replay fallback, which sends every change of the range, unbounded; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
    */
   collapse?: { readonly scanBound: number }
 }

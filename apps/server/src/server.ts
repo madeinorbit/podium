@@ -244,8 +244,7 @@ import {
   storeMigratesAtBoot,
   storeWakeUpOptions,
 } from './store'
-import { deltaCollapseGate } from './sync/delta-collapse'
-import { gapCutoffGate } from './sync/gap-cutoff'
+import { catchUpAtStartup } from './sync/catch-up'
 import { syncFeedPrincipal } from './sync/route-support'
 import { registerSyncRoutes } from './sync/routes'
 import {
@@ -2355,8 +2354,8 @@ export async function startServer(
   app.use('/sync/*', guard)
   registerSyncRoutes(app, {
     ...registry.syncDelta,
-    gapCutoff: gapCutoffGate(() => store.settings.getSettings()),
-    deltaCollapse: deltaCollapseGate(() => store.settings.getSettings()),
+    // POD-7987: collapsed, or the LEGACY replay fallback, chosen once at startup.
+    catchUp: catchUpAtStartup(),
     workspaceOf: boundWorkspaceOf,
     worker: () => syncWorker,
     principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),

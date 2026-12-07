@@ -206,12 +206,11 @@ async function* produceRecords(
       if (job.from > seq || target > seq) throw new SyncWorkerError('future-cursor')
       // POD-7979: the gap counts every change of the feed in the range, visible or not, so
       // it is an upper bound on the work and needs no row read. Measured on every delta,
-      // switch on or off and refused for retention too, so the log compares them.
+      // refused for retention too, so the log compares them.
       gap = target - job.from
       collapsed = job.collapse !== undefined
-      // POD-7981: a collapsed answer is bounded by its scan bound, which replaces the gap
-      // cutoff: the cutoff prices an uncollapsed replay against a reload.
-      const cutoff = job.collapse?.scanBound ?? job.gapCutoff
+      // POD-7981: a collapsed answer is bounded by its scan bound.
+      const cutoff = job.collapse?.scanBound
       // The refusal reads the TRUE floor; only the advertised one is clamped.
       if (floorSeq > job.from + 1) throw new SyncWorkerError('compacted-or-unknown')
       // Past the cutoff a reload costs less than the replay: refused before any change row
@@ -225,6 +224,7 @@ async function* produceRecords(
       const pageRows = job.pageRows ?? 500
       let iterator: AsyncIterator<ScopedDelivery & { readonly fromSeq: number }>
       if (job.collapse === undefined) {
+        // LEGACY(remove-after: 2027-04): the uncollapsed replay fallback; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
         iterator = scopeChangesRange(sync, scoping, job.principal, job.from, target, pageRows)[
           Symbol.asyncIterator
         ]()

@@ -5,8 +5,14 @@ Status: accepted, 2026-12-07. Issue: POD-7981, under POD-7978. Design:
 
 A delta (`GET /sync/delta`) may answer a range `(from, through]` with fewer rows than the
 log holds in it: for each record, its last change in the range, plus every row that must
-survive on its own. This is a reading of the retained log, chosen per request behind the
-`sync-delta-collapse` switch. It is not a change to what the log keeps.
+survive on its own. This is a reading of the retained log, at first chosen per request behind
+the `sync-delta-collapse` switch. It is not a change to what the log keeps.
+
+**Unconditional since POD-7987 (2026-12-07).** The collapsed delta, with the gap cutoff at
+socket resume, is the only catch-up; the `sync-delta-collapse` and `sync-delta-gap-cutoff`
+switches are gone, and no settings row is read for it. The uncollapsed replay stays in the
+code only as an emergency fallback, chosen once at server start by `config.json`
+`sync.deltaCatchUp: "replay"`, until 2027-04, when it is removed with that setting.
 
 **What survives.** A record's last change in the range. Every change carrying command
 provenance (`causationId` or `mutationId`). Every change of a record kind declared as steps

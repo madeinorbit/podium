@@ -85,10 +85,8 @@ export async function feedTestPlumbing(
     postCommit?: PostCommitFollowUpPort
     /** POD-7288 — the wake-up the log tail follows. Omitted: the store's own hub. */
     wakeUps?: FeedServingDeps['wakeUps']
-    /** POD-7979 — the delta gap cutoff at resume. Omitted: no cutoff, as in production with it off. */
-    gapCutoff?: FeedServingDeps['gapCutoff']
-    /** POD-7981 — the collapsed delta switch at resume. Omitted: off. */
-    deltaCollapse?: FeedServingDeps['deltaCollapse']
+    /** POD-7979, POD-7981 — the catch-up bounds at resume. Omitted: the collapsed catch-up from config. */
+    catchUp?: FeedServingDeps['catchUp']
     /** How a refused resume asks whether access moved. Omitted: the recorded-through mark. */
     accessAnswer?: FeedServingDeps['accessAnswer']
   } = {},
@@ -131,8 +129,7 @@ export async function feedTestPlumbing(
     accessMoves: store.sync,
     subscriptions,
     ...(opts.beforeAccessMove ? { beforeAccessMove: opts.beforeAccessMove } : {}),
-    ...(opts.gapCutoff ? { gapCutoff: opts.gapCutoff } : {}),
-    ...(opts.deltaCollapse ? { deltaCollapse: opts.deltaCollapse } : {}),
+    ...(opts.catchUp ? { catchUp: opts.catchUp } : {}),
     ...(opts.accessAnswer ? { accessAnswer: opts.accessAnswer } : {}),
   })
   // As `relay.ts` boots: replay what no delivery pass recorded before serving.

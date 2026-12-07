@@ -1,7 +1,7 @@
 import { OFFLINE_FEATURE_FACTS, resolveFeatureStates } from '@podium/protocol'
 import { DEFAULT_SETTINGS, normalizeSettings, type PodiumSettings } from '@podium/runtime'
-import type { PodiumConfig } from '@podium/runtime/config'
-import { describe, expect, it } from 'vitest'
+import { PodiumConfig } from '@podium/runtime/config'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getFeatureStates, isFeatureEnabled, serverFeatureFacts } from './features'
 
 function settings(experimental: Record<string, boolean> = {}): PodiumSettings {
@@ -292,5 +292,30 @@ describe('retired Queues feature', () => {
       { PODIUM_APP_VERSION: 'dev' },
     )
     expect(state.flags.some((flag) => flag.id === 'merge-queue')).toBe(false)
+  })
+})
+
+describe('retired catch-up switches (POD-7987)', () => {
+  afterEach(() => vi.restoreAllMocks())
+
+  it('a config.json that still names them, as the live server does, is accepted and ignored without a warning', () => {
+    const warn = vi.spyOn(console, 'warn')
+    const error = vi.spyOn(console, 'error')
+    const retired = ['sync-delta-gap-cutoff', 'sync-delta-collapse']
+    const config = PodiumConfig.parse(
+      JSON.parse('{"features":{"sync-delta-gap-cutoff":true,"sync-delta-collapse":true}}'),
+    )
+    expect(config.features).toEqual({ 'sync-delta-gap-cutoff': true, 'sync-delta-collapse': true })
+    const env = { PODIUM_APP_VERSION: 'dev' }
+    const saved = settings({ 'sync-delta-gap-cutoff': true, 'sync-delta-collapse': true })
+    // Resolved as often as connects and requests would: no line, no throw.
+    for (let i = 0; i < 100; i += 1) {
+      const state = getFeatureStates(saved, config, env)
+      expect(state.flags.filter((flag) => retired.includes(flag.id))).toEqual([])
+      const facts = serverFeatureFacts(config, env)
+      expect(facts.flags.filter((flag) => retired.includes(flag.id))).toEqual([])
+    }
+    expect(warn).not.toHaveBeenCalled()
+    expect(error).not.toHaveBeenCalled()
   })
 })

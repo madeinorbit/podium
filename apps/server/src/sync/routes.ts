@@ -19,10 +19,9 @@ import {
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
+import { type CatchUp, COLLAPSED_CATCH_UP } from './catch-up'
 import { CollectionRequestError, resolveInstance } from './collection-fetch'
 import { UnavailableCollectionError } from './collection-shapes'
-import { activeDeltaCollapse, type DeltaCollapse } from './delta-collapse'
-import { activeGapCutoff, type GapCutoff } from './gap-cutoff'
 import {
   collectionSummary,
   logSyncTransfer,
@@ -45,16 +44,10 @@ export interface SyncRouteDeps extends SyncDeltaPorts {
   workspaceOf(request: Request): WorkspaceId
   pageRows?: number
   /**
-   * POD-7979 — the delta gap cutoff, resolved per request: with its switch on, a range of
-   * more changes than its threshold is refused as `gap-too-large`. Absent: never refused.
+   * How a delta catches up (`sync/catch-up.ts`), chosen at startup: collapsed, bounded by the
+   * scan bound read from config.json per delta. Absent: {@link COLLAPSED_CATCH_UP}.
    */
-  gapCutoff?: GapCutoff
-  /**
-   * POD-7981 — the collapsed delta switch, resolved per request: on, a delta sends each
-   * changed record once and is bounded by its scan bound instead of the gap cutoff.
-   * Absent: never collapsed.
-   */
-  deltaCollapse?: DeltaCollapse
+  catchUp?: CatchUp
   worker?: () =>
     | (Pick<SyncWorkerClient, 'bootstrap'> &
         Partial<Pick<SyncWorkerClient, 'delta' | 'collections'>>)
@@ -127,6 +120,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
   // it ended with zero bytes, and the request that killed it is unidentifiable
   // among every other bootstrap in the log (POD-4071).
   const bootstraps = new Map<string, { abort: AbortController; transferId: string }>()
+  const catchUp = deps.catchUp ?? COLLAPSED_CATCH_UP
   app.get('/sync/bootstrap', async (c) => {
     const principal = await deps.principal(c.req.raw)
     if (!principal) return syncRefusal('noFeedPrincipal', 'authenticated feed principal required')
@@ -295,18 +289,11 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       }
       const worker = deps.worker?.()
       if (!worker?.delta) throw new SyncWorkerError('unavailable')
-      // POD-7981: resolved per request, off the per-row path. A switch that cannot be read
-      // serves the uncollapsed delta, as before the switch existed. On, its scan bound
-      // replaces the gap cutoff, which is then not read.
-      const collapse = await activeDeltaCollapse(deps.deltaCollapse).catch(() => undefined)
+      // POD-7981: the scan bound, read from the cached config once per delta, off the
+      // per-row path, and handed to the job, which must not read config.
+      // LEGACY(remove-after: 2027-04): the replay fallback sends no collapse; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
+      const collapse = catchUp.replay ? undefined : { scanBound: catchUp.scanBound() }
       if (collapse !== undefined) metrics.scanBound = collapse.scanBound
-      // POD-7979: resolved per request, off the per-row path. A switch that cannot be read
-      // serves the delta, as before the switch existed.
-      const gapCutoff =
-        collapse === undefined
-          ? await activeGapCutoff(deps.gapCutoff).catch(() => undefined)
-          : undefined
-      if (gapCutoff !== undefined) metrics.gapCutoff = gapCutoff
       const transfer = worker.delta(
         {
           mode: 'delta',
@@ -320,7 +307,6 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           to: query.data.to,
           pageRows: deps.pageRows ?? 500,
           wireVersion,
-          ...(gapCutoff !== undefined && { gapCutoff }),
           ...(collapse !== undefined && { collapse }),
           ...(clientType.value && { clientType: clientType.value }),
         },

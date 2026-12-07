@@ -337,12 +337,20 @@ POD-7980 reports rows per policy step. If those three steps are a small share of
 
 | Switch | Default | Effect when on | Needs client code |
 |---|---|---|---|
-| `sync-delta-gap-cutoff` | off | Delta refused past the threshold | no |
-| `sync-delta-collapse` | off | Delta sends one row per record | no |
 | `sync-held-catch-up` | off | Server advertises held-data catch-up | yes |
 | `sync-screen-first-refresh` | off | Parked | yes |
 
-Rules for all of them:
+The gap cutoff (POD-7979) and the collapsed delta (POD-7981) were switches,
+`sync-delta-gap-cutoff` and `sync-delta-collapse`, until POD-7987 (2026-12-07) made them
+unconditional: `GET /sync/delta` always collapses, bounded by `sync.deltaCollapseScanBound`,
+and a socket resume past `sync.deltaGapCutoff` and inside the scan bound is framed from the
+head and heals over HTTP. Both feature entries are removed; a `features` override that still
+names either is ignored. The thresholds are read from the cached `config.json`, never a
+settings row. The uncollapsed replay stays only as an emergency fallback, chosen once at
+server start by `config.json` `sync.deltaCatchUp: "replay"`, until 2027-04, when it is
+removed with that setting (`docs/configuration.md`, "The replay fallback").
+
+Rules for the remaining switches:
 
 - Off means the response is byte for byte what it is today.
 - The switch is an entry in the feature registry (`FEATURES`, `packages/protocol/src/features.ts`), visibility `hidden`. It is settable by the `features` override in `config.json` and by the operator's toggle, and its state rides `welcome` to every client. The route resolves it per request through the server's gate (`isFeatureEnabled`, `apps/server/src/features.ts`) and passes it to the worker in the job, because the producer runs in a worker and must not read settings itself.

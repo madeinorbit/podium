@@ -282,54 +282,50 @@ reachable. Neither should be settable from a process environment that a
 supervisor, a container platform, or a stray `.env` file can populate by
 accident. They are file-and-command only.
 
-## The delta gap cutoff — `features["sync-delta-gap-cutoff"]` and `sync.deltaGapCutoff`
+## The delta gap cutoff — `sync.deltaGapCutoff`
 
-A client that reconnects replays every change it missed (`GET /sync/delta`). Past a
-point the replay costs more than a full reload. With the cutoff on, the server refuses a
-catch-up longer than the threshold and the client reloads instead, over the path it
-already has.
+A client that reconnects catches up on every record that changed while it was away
+(`GET /sync/delta`), and its socket resumes from its own position. The first socket of a
+workspace in a server process would otherwise be handed the whole gap over the socket,
+change by change. Past the gap cutoff it is not: the socket is resumed but framed from the
+head, and the client heals the gap over the collapsed `GET /sync/delta` (next section). This
+is always on; there is no switch.
 
 ```json
-{ "features": { "sync-delta-gap-cutoff": true }, "sync": { "deltaGapCutoff": 17000 } }
+{ "sync": { "deltaGapCutoff": 17000 } }
 ```
 
-- **The switch**, `sync-delta-gap-cutoff`, is a hidden feature, **off by default**. Set it
-  in `config.json` as above; a source build also lists it in Settings → Labs. It is read
-  for each request, so a change needs no restart.
 - **The threshold**, `sync.deltaGapCutoff`, is a number of changes, default **17,000**.
   File only. A value that is not a positive whole number is ignored and the default
   applies. The default is where a replay passes a full reload in bytes on a measured
   instance: a replayed change averages about 1.9 KB, a reloaded record about 0.93 KB, and
   a full reload is about 35,000 records.
 - **What counts** is the gap: every change in the feed between the client's position and
-  the head, whether the client may see it or not. It is known from the head alone, so a
-  refusal reads no change.
-- **Where it applies.** `GET /sync/delta` refuses with `bootstrap-required`. A socket that
-  resumes with a gap over the threshold is answered with `feedResyncRequired` (reason
-  `gap-too-large`) instead of being caught up over the socket. In both, an access change
-  inside the gap makes the answer a rescope, as for a position past retention.
+  the head, whether the client may see it or not. It is known from the head alone, so the
+  decision reads no change and no settings row.
+- **Where it applies.** At socket resume only: a gap over the threshold and up to the scan
+  bound is resumed and framed from the head; past the scan bound the socket is answered
+  with `feedResyncRequired` (reason `gap-too-large`) and the client reloads. An access change
+  inside the gap makes either answer a rescope, as for a position past retention.
+  `GET /sync/delta` is bounded by the scan bound alone.
 - **Client versions.** A client of wire version 7 or later states its version on every
   sync request (`Podium-Wire-Version`) and is told `gap-too-large`. An older client sends
   no version and is told `compacted-or-unknown`; both reload. The client keeps its rows on
   screen during the reload and keeps its queued changes.
-- **Logs.** Every `sync transfer finished` line of a delta carries `gap`, switch on or
-  off, so days with it on and off can be compared. While the switch is on the line also
-  carries `gapCutoff`; a refused one has outcome `gap-too-large` and recovery reason
-  `gap-cutoff`. With the switch off responses are as before.
+- **Logs.** Every `sync transfer finished` line of a delta carries `gap`. A refused one has
+  outcome `gap-too-large` and recovery reason `gap-cutoff`.
 
-## The collapsed delta — `features["sync-delta-collapse"]` and `sync.deltaCollapseScanBound`
+## The collapsed delta — `sync.deltaCollapseScanBound`
 
-A catch-up sends every change in the gap, so a record edited a thousand times while a device
-was away is sent a thousand times. With the collapsed delta on, `GET /sync/delta` sends each
-changed record once, in its latest state in the gap. It is still a delta: it advances the
-client's position, carries removals and visibility changes, and needs no client change.
+A record edited a thousand times while a device was away would be sent a thousand times by a
+replay of the log. `GET /sync/delta` instead sends each changed record once, in its latest
+state in the gap. It is still a delta: it advances the client's position, carries removals
+and visibility changes, and needs no client change. This is always on; there is no switch.
 
 ```json
-{ "features": { "sync-delta-collapse": true }, "sync": { "deltaCollapseScanBound": 200000 } }
+{ "sync": { "deltaCollapseScanBound": 200000 } }
 ```
 
-- **The switch**, `sync-delta-collapse`, is a hidden feature, **off by default**, set like
-  the cutoff's and read for each request. Off, every response is byte for byte as before.
 - **What is still sent more than once.** Every change that carries the command that caused
   it (a client retires its pending edit from that change), and every change of a record type
   declared as a series of steps (none today). Such changes go in feed order, so a record can
@@ -339,19 +335,36 @@ client's position, carries removals and visibility changes, and needs no client 
   first byte the collapsed answer reads the name of every change in the gap, through an
   index that holds the names alone, so the bound is set from how long that read takes: at
   200,000 changes over 5,000 records the first byte left after half a second on SQLite and
-  under two seconds on Postgres. A gap above it is refused with `gap-too-large`, as the
-  cutoff refuses, and the client reloads.
-- **With the cutoff.** While the collapse is on, the scan bound replaces the cutoff on
-  `GET /sync/delta`: a gap up to the scan bound is served collapsed, whatever the cutoff
-  says. A socket that resumes with a gap over the cutoff's threshold (`sync.deltaGapCutoff`,
-  whether or not the cutoff's switch is on) and up to the scan bound is resumed but not
-  handed the gap: its first frame starts at the head, and the client heals the gap over the
-  collapsed `GET /sync/delta`. Past the scan bound it is answered `gap-too-large`; an access
-  change inside the gap makes either answer a rescope.
+  under two seconds on Postgres. A gap above it is refused with `gap-too-large` (an older
+  client is told `compacted-or-unknown`), and the client reloads.
+- **With the gap cutoff.** The scan bound is the only bound on `GET /sync/delta`: a gap up
+  to it is served collapsed, whatever the gap cutoff says. The gap cutoff decides only how a
+  socket resumes (previous section).
+- **Reads.** Both thresholds are read from `config.json` through the server's cached copy,
+  once per delta or resume and never per row; no feature switch or settings row is read.
 - **Logs.** The `sync transfer finished` line of every delta carries `collapsed`
   (`true`/`false`). A collapsed one also carries `scanBound` and `scanned` (the names read
   before the first byte); `rows` is the rows sent and `firstByteMs` the time to the first
-  byte, so days with the switch on and off compare from the logs.
+  byte.
+- **Retired switches.** The hidden features `sync-delta-gap-cutoff` and `sync-delta-collapse`
+  are gone. A `features` entry that still names either is ignored, without an error or a
+  warning, and can be deleted at leisure.
+
+<!-- LEGACY(remove-after: 2027-04): documents the uncollapsed replay fallback; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting. -->
+### The replay fallback — `sync.deltaCatchUp` (until April 2027)
+
+An emergency way back to the catch-up as it was before the gap cutoff and the collapsed
+delta, kept until April 2027 and then removed with the code behind it.
+
+```json
+{ "sync": { "deltaCatchUp": "replay" } }
+```
+
+- `"replay"`: `GET /sync/delta` sends every change in the gap, unbounded, and a socket
+  resume is never refused or framed from the head for its gap. The two thresholds above are
+  not read. The log line carries `collapsed: false` and no `scanBound`.
+- `"collapsed"`, any other value, or no value: the collapsed catch-up described above.
+- It is read **once at server start**; a change needs a restart. File only.
 
 ## `PODIUM_VAULT_KEY_FILE` — a path, never the key
 

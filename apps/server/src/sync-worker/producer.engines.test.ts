@@ -499,13 +499,12 @@ const LAYOUT_BOOTSTRAP_STATEMENTS = 3
 const SESSION_DELTA_STATEMENTS = 5
 
 /**
- * POD-7979 — THE DELTA GAP CUTOFF. The gap is `to - from` in changes of the feed, read from the
- * head alone: a delta over the cutoff is refused before any row of the change log is read.
- * Pinned at both edges (gap == cutoff serves, gap == cutoff + 1 refuses), and on the mechanism:
- * the SQL the job's read session ran, with the served edge as the canary that the same probe
- * does see a change-log read when there is one.
+ * POD-7979 — THE DELTA GAP. The gap is `to - from` in changes of the feed, read from the head
+ * alone, and measured on every delta, refused or served. The bound on it is the collapsed
+ * delta's scan bound, pinned at both edges in the next block; here, the uncollapsed replay
+ * fallback and the order of the refusals, on the mechanism: the SQL the job's read session ran.
  */
-describe(`the delta gap cutoff [${ENGINE}]`, () => {
+describe(`the delta gap [${ENGINE}]`, () => {
   let w: World
 
   beforeEach(async () => {
@@ -557,39 +556,24 @@ describe(`the delta gap cutoff [${ENGINE}]`, () => {
     return { from, gap: (await w.sync.maxChangeSeq()) - from }
   }
 
-  it('gap == cutoff: served exactly as without a cutoff, and the gap is measured', async () => {
+  // LEGACY(remove-after: 2027-04): the uncollapsed replay fallback; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
+  it('the replay fallback (no collapse in the job) serves every change, unbounded, and measures the gap', async () => {
     const { from, gap } = await gapOf(4)
     expect(gap).toBe(4)
-    const unbounded = await traced(job({ mode: 'delta', from }))
-    const atCutoff = await traced(job({ mode: 'delta', from, gapCutoff: gap }))
-    expect(atCutoff.error).toBeUndefined()
-    expect(atCutoff.text).toBe(unbounded.text)
+    const replayed = await traced(job({ mode: 'delta', from }))
+    expect(replayed.error).toBeUndefined()
     expect(
-      changesOf(JSON.parse(`[${atCutoff.text.trim().split('\n').join(',')}]`), 'feedDelta'),
+      changesOf(JSON.parse(`[${replayed.text.trim().split('\n').join(',')}]`), 'feedDelta'),
     ).toHaveLength(4)
     // The canary: the probe sees the change-log read of a served delta.
-    expect(readsChangeLog(atCutoff.seen)).toBe(true)
-    expect(atCutoff.metrics).toMatchObject({ outcome: 'complete', gap: 4 })
-    // Without a cutoff (the switch off) the gap is measured too, for the log.
-    expect(unbounded.metrics).toMatchObject({ outcome: 'complete', gap: 4 })
+    expect(readsChangeLog(replayed.seen)).toBe(true)
+    expect(replayed.metrics).toMatchObject({ outcome: 'complete', gap: 4, collapsed: false })
   })
 
-  it('gap == cutoff + 1: refused as gap-too-large before any row of the change log is read', async () => {
-    const { from, gap } = await gapOf(4)
-    const refused = await traced(job({ mode: 'delta', from, gapCutoff: gap - 1 }))
-    expect(refused.error).toBeInstanceOf(SyncWorkerError)
-    expect(refused.error).toMatchObject({ reason: 'gap-too-large' })
-    // Nothing was sent: no `syncMeta`, no frame.
-    expect(refused.text).toBe('')
-    expect(refused.seen.length).toBeGreaterThan(0)
-    expect(readsChangeLog(refused.seen)).toBe(false)
-    expect(refused.metrics).toMatchObject({ outcome: 'gap-too-large', gap: 4, rows: 0 })
-  })
-
-  it('retention is refused first: a compacted cursor past the cutoff is still compacted-or-unknown', async () => {
+  it('retention is refused first: a compacted cursor past the scan bound is still compacted-or-unknown', async () => {
     const { from } = await gapOf(4)
     await w.sync.pruneChangeBatch({ thresholdSeq: from + 2 }, 100)
-    const refused = await traced(job({ mode: 'delta', from, gapCutoff: 1 }))
+    const refused = await traced(job({ mode: 'delta', from, collapse: { scanBound: 1 } }))
     expect(refused.error).toMatchObject({ reason: 'compacted-or-unknown' })
     // The gap is still measured, so the log line of a refused delta carries it.
     expect(refused.metrics).toMatchObject({ outcome: 'compacted-or-unknown', gap: 4 })
@@ -612,7 +596,7 @@ describe(`the delta gap cutoff [${ENGINE}]`, () => {
  * the range by name first (with each row's provenance marker, through the covering
  * `changes_names` index), then sends each record's last change plus every row carrying command
  * provenance, read by seq. Pinned here: the answer itself, the scan bound at both edges (before
- * any change row is read, and in place of the gap cutoff), and statements that do not grow with
+ * any change row is read), and statements that do not grow with
  * the changes per record. The equivalence of the two answers on a real client is pinned in
  * `packages/sync/src/authority/collapse.equivalence.test.ts`.
  */
@@ -735,15 +719,6 @@ describe(`the collapsed delta [${ENGINE}]`, () => {
     expect(over.lines).toEqual([])
     expect(readsChangeLog(over.seen)).toBe(false)
     expect(over.metrics).toMatchObject({ outcome: 'gap-too-large', gap, collapsed: true, rows: 0 })
-  })
-
-  it('the scan bound replaces the gap cutoff: a gap past the cutoff is served collapsed', async () => {
-    const { from, head } = await churn(['s0', 's1'], 2)
-    const served = await traced(
-      job({ mode: 'delta', from, gapCutoff: 1, collapse: { scanBound: head - from } }),
-    )
-    expect(served.error).toBeUndefined()
-    expect(served.metrics).toMatchObject({ outcome: 'complete', collapsed: true })
   })
 })
 

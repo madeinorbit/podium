@@ -31,8 +31,7 @@ import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
-import type { DeltaCollapse } from '../sync/delta-collapse'
-import type { GapCutoff } from '../sync/gap-cutoff'
+import { type CatchUp, COLLAPSED_CATCH_UP } from '../sync/catch-up'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
 import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
@@ -51,7 +50,7 @@ const log = createLogger('server:gateway')
  * anyone thought to ask.
  */
 const MIN_RESUME_WIRE_VERSION = 2
-/** POD-7979 — a resume refused by the gap cutoff: the `feedResyncRequired` reason. */
+/** POD-7979 — a resume refused past the scan bound: the `feedResyncRequired` reason. */
 export const GAP_TOO_LARGE = 'gap-too-large'
 /**
  * POD-7981 — a resume granted, but framed from the head: the gap is past the cutoff and
@@ -138,21 +137,15 @@ export interface FeedServingDeps {
   /** The gateway's ONE routing table, shared with room presence. */
   readonly subscriptions: SubscriptionRegistry
   /**
-   * POD-7979 — the delta gap cutoff (`sync/gap-cutoff.ts`). The first socket of a workspace
-   * in a process starts the log tail at its own cursor and is handed the whole gap over the
-   * socket, so the bound `/sync/delta` keeps must hold at resume too: a resume behind by
-   * more changes than the threshold, with the switch on, is answered as a resync. Absent:
-   * never.
+   * POD-7979, POD-7981 — how a client catches up (`sync/catch-up.ts`), chosen at startup. The
+   * first socket of a workspace in a process starts the log tail at its own cursor and is
+   * handed the whole gap over the socket, so the bounds `/sync/delta` keeps must hold at
+   * resume too: a resume behind by more changes than the gap cutoff and at most the scan
+   * bound is granted but framed from the head, so the gap is healed by one collapsed
+   * `/sync/delta`; one behind by more than the scan bound is answered `gap-too-large`, as that
+   * delta would be. Absent: {@link COLLAPSED_CATCH_UP}.
    */
-  readonly gapCutoff?: GapCutoff
-  /**
-   * POD-7981 — the collapsed delta switch (`sync/delta-collapse.ts`). On, a resume behind by
-   * more changes than the gap cutoff's threshold and at most the collapse scan bound is
-   * granted but framed from the head, so the gap is healed by one collapsed `/sync/delta`;
-   * one behind by more than the scan bound is answered `gap-too-large`, as that delta would
-   * be. Absent or off: the cutoff alone decides, as POD-7979 left it.
-   */
-  readonly deltaCollapse?: DeltaCollapse
+  readonly catchUp?: CatchUp
 
   /**
    * A delivery moves someone's access (a rescope, or a batch with a visibility edge for the
@@ -413,7 +406,7 @@ export class FeedServing {
       }
       // POD-7552: the rows that would show an access move in the gap are pruned,
       // so the log cannot tell; the access-move log can.
-      // POD-7979: a gap past the cutoff is not handed on either, so it is asked the same.
+      // POD-7979: a gap past the scan bound is not handed on either, so it is asked the same.
       // POD-7981: nor is one healed over HTTP from the head: an access move rescopes it.
       const rescope =
         (decision === 'compacted-or-unknown' ||
@@ -497,26 +490,14 @@ export class FeedServing {
     // `head + 1`, so only a cursor at the head resumes.
     if (cursor.seq + 1 < (await this.position.retention.minAvailableSeq()))
       return 'compacted-or-unknown'
-    // POD-7979: the head was read above, so the gap costs nothing; the switch (a settings
-    // read) is asked only when the gap is over the threshold. A switch that cannot be read
-    // resumes, as before it existed.
+    // POD-7979, POD-7981: the head was read above, so the gap costs nothing; the thresholds
+    // come from the cached config.
+    const catchUp = this.deps.catchUp ?? COLLAPSED_CATCH_UP
+    // LEGACY(remove-after: 2027-04): the replay fallback never refuses a resume for its gap; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
+    if (catchUp.replay) return undefined
     const gap = head - cursor.seq
-    const cutoff = this.deps.gapCutoff
-    // POD-7981: with the collapsed delta on, its scan bound is the bound, and a gap past the
-    // cutoff's threshold is healed over HTTP, collapsed. Asked only for a gap over either.
-    const collapse = this.deps.deltaCollapse
-    if (
-      collapse !== undefined &&
-      (gap > collapse.scanBound() || (cutoff !== undefined && gap > cutoff.threshold())) &&
-      (await collapse.enabled().catch(() => false))
-    )
-      return gap > collapse.scanBound() ? GAP_TOO_LARGE : HEAL_OVER_HTTP
-    if (
-      cutoff !== undefined &&
-      gap > cutoff.threshold() &&
-      (await cutoff.enabled().catch(() => false))
-    )
-      return GAP_TOO_LARGE
+    if (gap > catchUp.scanBound()) return GAP_TOO_LARGE
+    if (gap > catchUp.gapCutoff()) return HEAL_OVER_HTTP
     return undefined
   }
 

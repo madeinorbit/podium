@@ -1,22 +1,23 @@
 /**
- * POD-7981 — THE COLLAPSED DELTA AT THE ROUTE. The route resolves the switch per request and
- * hands the scan bound to the worker job (the producer, which collapses and refuses, is pinned
- * in `sync-worker/producer.engines.test.ts`). With the switch on the scan bound replaces the gap
- * cutoff (coordinator decision 2a): a gap the scan bound admits is served collapsed whatever
- * the cutoff says, and only a gap past it is refused, as `gap-too-large`. The answer needs no
- * wire change: a client one version behind is served the same collapsed bytes. The
- * 'sync transfer finished' line says whether the answer was collapsed, the names it scanned,
- * the rows it sent and its time to first byte.
+ * POD-7981, POD-7987 — THE COLLAPSED DELTA AT THE ROUTE, ALWAYS ON. The route reads the scan
+ * bound from the cached config once per delta and hands it to the worker job (the producer,
+ * which collapses and refuses, is pinned in `sync-worker/producer.engines.test.ts`); no switch
+ * and no settings row is read. The scan bound is the delta's only bound (coordinator decision
+ * 2a): a gap past the gap cutoff and inside the scan bound is served collapsed, and only a gap
+ * past the scan bound is refused, as `gap-too-large`. The answer needs no wire change: a client
+ * one version behind is served the same collapsed bytes. The 'sync transfer finished' line
+ * says whether the answer was collapsed, the names it scanned, the rows it sent and its time
+ * to first byte. The LEGACY replay fallback, chosen once at startup, is pinned last.
  */
 import { CLIENT_WIRE_VERSION, SYNC_WIRE_VERSION_HEADER } from '@podium/protocol'
+import { loadConfig, PodiumConfig, resolveSyncDeltaCollapseScanBound } from '@podium/runtime/config'
 import { DEVICE_GRADE_PRINCIPAL } from '@podium/sync'
 import { Hono } from 'hono'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { BootstrapMetrics, DeltaJob } from '../sync-worker/types'
 import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
 import { bindRequestsTo, boundWorkspaceForTests } from '../test-support/workspace-binding'
-import type { DeltaCollapse } from './delta-collapse'
-import type { GapCutoff } from './gap-cutoff'
+import { type CatchUp, catchUpAtStartup } from './catch-up'
 import { transferLog } from './route-support'
 import { registerSyncRoutes, type SyncRouteDeps } from './routes'
 
@@ -54,11 +55,11 @@ function metricsOf(job: DeltaJob, outcome: string): BootstrapMetrics {
 
 /**
  * A worker whose producer stands at head {@link HEAD} and bounds a job as `producer.ts` does:
- * by the collapse scan bound when the job carries one, else by the gap cutoff.
+ * by the collapse scan bound when the job carries one, else not at all (the replay fallback).
  */
-function fixture(gates: { collapse?: DeltaCollapse; cutoff?: GapCutoff } = {}) {
+function fixture(catchUp?: CatchUp) {
   const delta = vi.fn<SyncWorkerClient['delta']>((job) => {
-    const bound = job.collapse?.scanBound ?? job.gapCutoff
+    const bound = job.collapse?.scanBound
     if (bound !== undefined && HEAD - job.from > bound) {
       const refused = Promise.reject(new SyncWorkerError('gap-too-large'))
       refused.catch(() => {})
@@ -116,8 +117,7 @@ function fixture(gates: { collapse?: DeltaCollapse; cutoff?: GapCutoff } = {}) {
     },
     worker: () => ({ bootstrap: forbidden, delta }),
     workspaceOf: boundWorkspaceForTests,
-    ...(gates.collapse === undefined ? {} : { deltaCollapse: gates.collapse }),
-    ...(gates.cutoff === undefined ? {} : { gapCutoff: gates.cutoff }),
+    ...(catchUp === undefined ? {} : { catchUp }),
   }
   const app = new Hono()
   bindRequestsTo(app)
@@ -132,19 +132,13 @@ function fixture(gates: { collapse?: DeltaCollapse; cutoff?: GapCutoff } = {}) {
   return { delta, accessMoved, request }
 }
 
-/** The collapse switch reading `on`, with a scan bound of `scanBound` changes. */
-const collapseOf = (scanBound: number, on: boolean | 'unreadable' = true) => {
-  const enabled = vi.fn(async () => {
-    if (on === 'unreadable') throw new Error('settings unreadable')
-    return on
-  })
-  return { scanBound: () => scanBound, enabled } satisfies DeltaCollapse
-}
-
-const cutoffOf = (threshold: number, on = true) => {
-  const enabled = vi.fn(async () => on)
-  return { threshold: () => threshold, enabled } satisfies GapCutoff
-}
+/** A collapsed catch-up of `scanBound` changes and a gap cutoff of `gapCutoff`, its reads counted. */
+const catchUpOf = (scanBound: number, gapCutoff = 17_000) =>
+  ({
+    scanBound: vi.fn(() => scanBound),
+    gapCutoff: vi.fn(() => gapCutoff),
+    replay: false,
+  }) satisfies CatchUp
 
 /** The one 'sync transfer finished' line, once the transfer has logged it. */
 async function finished(log: { mock: { calls: unknown[][] } }): Promise<Record<string, unknown>> {
@@ -158,41 +152,25 @@ async function finished(log: { mock: { calls: unknown[][] } }): Promise<Record<s
 
 const v7 = String(CLIENT_WIRE_VERSION)
 
-describe('switch off', () => {
-  it.each([
-    ['no switch wired', undefined],
-    ['the switch off', collapseOf(1, false)],
-    ['a switch that cannot be read', collapseOf(1, 'unreadable')],
-  ])('%s: the uncollapsed delta, and the line says so', async (_name, collapse) => {
-    const f = fixture(collapse === undefined ? {} : { collapse })
+describe('the collapsed delta, always', () => {
+  it('with nothing wired, every delta is collapsed and bounded by the configured scan bound', async () => {
+    const f = fixture()
     const log = vi.spyOn(transferLog, 'info')
     const response = await f.request(0, v7)
     expect(response.status).toBe(200)
-    expect(await response.text()).toBe('every change\n')
-    expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('collapse')
-    const line = await finished(log)
-    expect(line).toMatchObject({ mode: 'delta', outcome: 'complete', collapsed: false, rows: HEAD })
-    expect(line).not.toHaveProperty('scanBound')
-    expect(line).not.toHaveProperty('scanned')
+    expect(await response.text()).toBe('collapsed bytes\n')
+    const scanBound = resolveSyncDeltaCollapseScanBound(loadConfig())
+    expect(f.delta.mock.calls[0]?.[0]).toMatchObject({ collapse: { scanBound } })
+    expect(await finished(log)).toMatchObject({ collapsed: true, scanBound })
   })
 
-  it('the gap cutoff applies exactly as before', async () => {
-    const cutoff = cutoffOf(HEAD - 1)
-    const f = fixture({ collapse: collapseOf(1_000, false), cutoff })
-    const response = await f.request(0, v7)
-    expect(await response.json()).toEqual({ kind: 'bootstrap-required', reason: 'gap-too-large' })
-    expect(f.delta.mock.calls[0]?.[0]).toMatchObject({ gapCutoff: HEAD - 1 })
-    expect(cutoff.enabled).toHaveBeenCalledTimes(1)
-  })
-})
-
-describe('switch on', () => {
-  it('resolves the switch once per request and hands the scan bound to the job', async () => {
-    const collapse = collapseOf(20_000)
-    const f = fixture({ collapse })
+  it('reads the scan bound once per request and hands it to the job; the gap cutoff is not read', async () => {
+    const catchUp = catchUpOf(20_000)
+    const f = fixture(catchUp)
     await (await f.request(5, v7)).text()
     await (await f.request(6, v7)).text()
-    expect(collapse.enabled).toHaveBeenCalledTimes(2)
+    expect(catchUp.scanBound).toHaveBeenCalledTimes(2)
+    expect(catchUp.gapCutoff).not.toHaveBeenCalled()
     expect(f.delta.mock.calls.map(([job]) => job.collapse)).toEqual([
       { scanBound: 20_000 },
       { scanBound: 20_000 },
@@ -200,7 +178,7 @@ describe('switch on', () => {
   })
 
   it('gap == scan bound: served collapsed; the line carries collapsed, scanned, rows and first byte', async () => {
-    const f = fixture({ collapse: collapseOf(HEAD) })
+    const f = fixture(catchUpOf(HEAD))
     const log = vi.spyOn(transferLog, 'info')
     const response = await f.request(0, v7)
     expect(response.status).toBe(200)
@@ -219,7 +197,7 @@ describe('switch on', () => {
   })
 
   it('gap == scan bound + 1: refused as gap-too-large', async () => {
-    const f = fixture({ collapse: collapseOf(HEAD - 1) })
+    const f = fixture(catchUpOf(HEAD - 1))
     const log = vi.spyOn(transferLog, 'info')
     const response = await f.request(0, v7)
     expect(response.status).toBe(409)
@@ -232,21 +210,21 @@ describe('switch on', () => {
     })
   })
 
-  it('a gap the cutoff would refuse but the scan bound admits is served collapsed (decision 2a)', async () => {
-    const cutoff = cutoffOf(5)
-    const f = fixture({ collapse: collapseOf(HEAD), cutoff })
+  it('a gap past the gap cutoff and inside the scan bound is served collapsed (decision 2a)', async () => {
+    const catchUp = catchUpOf(HEAD, 5)
+    const f = fixture(catchUp)
     const log = vi.spyOn(transferLog, 'info')
     const response = await f.request(0, v7)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
-    // The job is bounded by the scan bound alone; the cutoff's switch is not even read.
+    // The job is bounded by the scan bound alone; the gap cutoff bounds a socket resume only.
     expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('gapCutoff')
-    expect(cutoff.enabled).not.toHaveBeenCalled()
+    expect(catchUp.gapCutoff).not.toHaveBeenCalled()
     expect(await finished(log)).not.toHaveProperty('gapCutoff')
   })
 
   it('a client one version behind (no version header) is served the same collapsed answer', async () => {
-    const f = fixture({ collapse: collapseOf(HEAD) })
+    const f = fixture(catchUpOf(HEAD))
     const response = await f.request(0)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
@@ -255,7 +233,7 @@ describe('switch on', () => {
       collapse: { scanBound: HEAD },
     })
     // Refused, it is told in its own vocabulary, as for the cutoff.
-    const refused = fixture({ collapse: collapseOf(HEAD - 1) })
+    const refused = fixture(catchUpOf(HEAD - 1))
     expect(await (await refused.request(0)).json()).toEqual({
       kind: 'bootstrap-required',
       reason: 'compacted-or-unknown',
@@ -263,11 +241,43 @@ describe('switch on', () => {
   })
 
   it("past the scan bound, a move of the viewer's access in the gap answers rescope", async () => {
-    const f = fixture({ collapse: collapseOf(HEAD - 1) })
+    const f = fixture(catchUpOf(HEAD - 1))
     f.accessMoved.mockImplementation(async () => true)
     expect(await (await f.request(0, v7)).json()).toEqual({
       kind: 'bootstrap-required',
       reason: 'rescope',
     })
+  })
+})
+
+// LEGACY(remove-after: 2027-04): the uncollapsed replay fallback; removing it drops the uncollapsed replay path and the `sync.deltaCatchUp` setting.
+describe('the replay fallback, config.json `sync.deltaCatchUp: "replay"`', () => {
+  it('is chosen at startup only by that setting; the retired switches choose nothing', () => {
+    const at = (json: string) => catchUpAtStartup(PodiumConfig.parse(JSON.parse(json)))
+    expect(at('{"sync":{"deltaCatchUp":"replay"}}').replay).toBe(true)
+    expect(at('{}').replay).toBe(false)
+    expect(at('{"sync":{"deltaCatchUp":"collapsed"}}').replay).toBe(false)
+    // An unknown value is ignored and the rest of the file kept, as for the thresholds.
+    const unknown = PodiumConfig.parse({ sync: { deltaCatchUp: 'rewind', deltaGapCutoff: 9 } })
+    expect(unknown.sync).toEqual({ deltaGapCutoff: 9 })
+    expect(catchUpAtStartup(unknown).replay).toBe(false)
+    // The live server's config.json still names both retired switches, on.
+    const retired = '{"features":{"sync-delta-gap-cutoff":true,"sync-delta-collapse":true}}'
+    expect(at(retired).replay).toBe(false)
+  })
+
+  it('serves the uncollapsed delta, unbounded, and the line says so', async () => {
+    const catchUp = { ...catchUpOf(1, 1), replay: true }
+    const f = fixture(catchUp)
+    const log = vi.spyOn(transferLog, 'info')
+    const response = await f.request(0, v7)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe('every change\n')
+    expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('collapse')
+    expect(catchUp.scanBound).not.toHaveBeenCalled()
+    const line = await finished(log)
+    expect(line).toMatchObject({ mode: 'delta', outcome: 'complete', collapsed: false, rows: HEAD })
+    expect(line).not.toHaveProperty('scanBound')
+    expect(line).not.toHaveProperty('scanned')
   })
 })

@@ -81,18 +81,13 @@ export interface SyncTransferMetrics {
   /** POD-7602 — the keys its keyed instances named together (each stands for one narrow instance). */
   keys?: number
   collections?: string
-  /** POD-7979 — the delta gap cutoff, present only while `sync-delta-gap-cutoff` is on. */
-  gapCutoff?: number
-  /**
-   * POD-7979 — a delta's gap (`to - from`, every change of the feed in the range), on every
-   * delta, switch on or off, so days with the switch on and off can be compared.
-   */
+  /** POD-7979 — a delta's gap (`to - from`, every change of the feed in the range), on every delta. */
   gap?: number
-  /** POD-7981 — the collapsed delta's scan bound, present only while `sync-delta-collapse` is on. */
+  /** POD-7981 — the collapsed delta's scan bound, on every collapsed delta (absent under the replay fallback). */
   scanBound?: number
   /**
    * POD-7981 — on every delta the worker ran (served or refused): whether its answer was
-   * collapsed. With `rows` (rows sent) and `firstByteMs`, days with the switch on and off
+   * collapsed. With `rows` (rows sent) and `firstByteMs`, a collapsed and a replayed answer
    * compare from the log.
    */
   collapsed?: boolean

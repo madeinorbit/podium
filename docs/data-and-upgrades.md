@@ -137,9 +137,9 @@ wire refuses it. Since wire 7 an app states its wire on each such request
 answered as wire 6, and one outside the window is refused with 426.
 
 Wire 7 (POD-7979) keeps the floor at 6. It adds one refusal a wire-7 app can read: a catch-up
-longer than the server's gap cutoff is refused as `gap-too-large`, and a wire-6 app is told
+longer than the server's bound is refused as `gap-too-large`, and a wire-6 app is told
 `compacted-or-unknown` for the same case. Both reload. Socket frames are the same on both
-wires ([configuration.md](configuration.md#the-delta-gap-cutoff--featuressync-delta-gap-cutoff-and-syncdeltagapcutoff)).
+wires ([configuration.md](configuration.md#the-collapsed-delta--syncdeltacollapsescanbound)).
 
 Wire 6 (POD-7769) raised the floor to 6: saved data reaches a client app on `/feed` only, a
 connection of its own to the Sync process. A wire-5 app cannot be served, so:
