@@ -40,7 +40,7 @@ const WIRE_6_REFUSAL = z.object({
 
 const HEAD = 20
 
-function metricsOf(job: DeltaJob, outcome: string, gap?: number): BootstrapMetrics {
+function metricsOf(job: DeltaJob, outcome: string, gap = HEAD - job.from): BootstrapMetrics {
   return {
     transferId: job.transferId,
     phases: { capture: { ms: 1, bytes: 0 } },
@@ -51,7 +51,7 @@ function metricsOf(job: DeltaJob, outcome: string, gap?: number): BootstrapMetri
     bytesAfter: 0,
     queueWaitMs: 0,
     outcome,
-    ...(gap === undefined ? {} : { gap }),
+    gap,
     peakProcessRss: 0,
     heapBefore: 0,
     heapAfterPrefetch: 0,
@@ -59,14 +59,14 @@ function metricsOf(job: DeltaJob, outcome: string, gap?: number): BootstrapMetri
 }
 
 /**
- * A worker whose producer stands at head {@link HEAD}: with a cutoff in the job it measures the
- * gap and refuses past it, as `producer.ts` does.
+ * A worker whose producer stands at head {@link HEAD}: it measures every delta's gap and, with
+ * a cutoff in the job, refuses past it, as `producer.ts` does.
  */
 function fixture(gate?: GapCutoff) {
   const bytes = new TextEncoder().encode('opaque worker bytes\n')
   const delta = vi.fn<SyncWorkerClient['delta']>((job) => {
-    const gap = job.gapCutoff === undefined ? undefined : HEAD - job.from
-    if (gap !== undefined && gap > job.gapCutoff!) {
+    const gap = HEAD - job.from
+    if (job.gapCutoff !== undefined && gap > job.gapCutoff) {
       const refused = Promise.reject(new SyncWorkerError('gap-too-large'))
       refused.catch(() => {})
       return {
@@ -155,7 +155,7 @@ describe('switch off', () => {
   it.each([
     ['no cutoff wired', undefined],
     ['the switch off', gateOf(1, false)],
-  ])('%s: every gap is served, the job carries no cutoff, and the log line is unchanged', async (_name, gate) => {
+  ])('%s: every gap is served, the job carries no cutoff, and the line carries the gap alone', async (_name, gate) => {
     const f = fixture(gate)
     const log = vi.spyOn(transferLog, 'info')
     const response = await f.request(0, v7)
@@ -163,7 +163,7 @@ describe('switch off', () => {
     expect(await response.text()).toBe('opaque worker bytes\n')
     expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('gapCutoff')
     const line = finished(log)
-    expect(line).not.toHaveProperty('gap')
+    expect(line).toMatchObject({ gap: HEAD })
     expect(line).not.toHaveProperty('gapCutoff')
     expect(line).toMatchObject({ mode: 'delta', outcome: 'complete' })
   })

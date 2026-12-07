@@ -105,8 +105,8 @@ export interface BootstrapMetrics {
   queueWaitMs: number
   outcome: string
   /**
-   * POD-7979 — a delta's gap, `to - from` in changes of the feed (visible or not), when its
-   * job carried a gap cutoff. Read from the head alone, so a refused delta has it too.
+   * POD-7979 — a delta's gap, `to - from` in changes of the feed (visible or not), on every
+   * delta past the future-cursor check. Read from the head alone, so a refused delta has it too.
    */
   gap?: number
   /** RSS belongs to the process; heapUsed is sampled in the worker isolate. */

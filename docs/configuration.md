@@ -312,9 +312,10 @@ already has.
   sync request (`Podium-Wire-Version`) and is told `gap-too-large`. An older client sends
   no version and is told `compacted-or-unknown`; both reload. The client keeps its rows on
   screen during the reload and keeps its queued changes.
-- **Logs.** While the switch is on, every `sync transfer finished` line of a delta carries
-  `gap` and `gapCutoff`; a refused one has outcome `gap-too-large` and recovery reason
-  `gap-cutoff`. With the switch off the line is as before.
+- **Logs.** Every `sync transfer finished` line of a delta carries `gap`, switch on or
+  off, so days with it on and off can be compared. While the switch is on the line also
+  carries `gapCutoff`; a refused one has outcome `gap-too-large` and recovery reason
+  `gap-cutoff`. With the switch off responses are as before.
 
 ## `PODIUM_VAULT_KEY_FILE` — a path, never the key
 

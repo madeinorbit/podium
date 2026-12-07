@@ -570,8 +570,8 @@ describe(`the delta gap cutoff [${ENGINE}]`, () => {
     // The canary: the probe sees the change-log read of a served delta.
     expect(readsChangeLog(atCutoff.seen)).toBe(true)
     expect(atCutoff.metrics).toMatchObject({ outcome: 'complete', gap: 4 })
-    // Without a cutoff (the switch off) nothing new is measured.
-    expect(unbounded.metrics?.gap).toBeUndefined()
+    // Without a cutoff (the switch off) the gap is measured too, for the log.
+    expect(unbounded.metrics).toMatchObject({ outcome: 'complete', gap: 4 })
   })
 
   it('gap == cutoff + 1: refused as gap-too-large before any row of the change log is read', async () => {

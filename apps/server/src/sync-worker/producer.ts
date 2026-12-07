@@ -199,10 +199,10 @@ async function* produceRecords(
       const target = job.to ?? seq
       if (job.from > seq || target > seq) throw new SyncWorkerError('future-cursor')
       // POD-7979: the gap counts every change of the feed in the range, visible or not, so
-      // it is an upper bound on the work and needs no row read. Measured whenever the job
-      // carries a cutoff, so a delta refused for retention reports it too.
+      // it is an upper bound on the work and needs no row read. Measured on every delta,
+      // switch on or off and refused for retention too, so the log compares them.
+      gap = target - job.from
       const cutoff = job.gapCutoff
-      if (cutoff !== undefined) gap = target - job.from
       // The refusal reads the TRUE floor; only the advertised one is clamped.
       if (floorSeq > job.from + 1) throw new SyncWorkerError('compacted-or-unknown')
       // Past the cutoff a reload costs less than the replay: refused before any change row
