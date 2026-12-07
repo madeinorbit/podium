@@ -235,7 +235,10 @@ describe('switch on', () => {
     const response = await f.request(0)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
-    expect(f.delta.mock.calls[0]?.[0]).toMatchObject({ wireVersion: 6, collapse: { scanBound: HEAD } })
+    expect(f.delta.mock.calls[0]?.[0]).toMatchObject({
+      wireVersion: 6,
+      collapse: { scanBound: HEAD },
+    })
     // Refused, it is told in its own vocabulary, as for the cutoff.
     const refused = fixture({ collapse: collapseOf(HEAD - 1) })
     expect(await (await refused.request(0)).json()).toEqual({

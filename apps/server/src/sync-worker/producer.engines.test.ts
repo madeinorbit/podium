@@ -653,7 +653,13 @@ describe(`the collapsed delta [${ENGINE}]`, () => {
       opened.onOpen = undefined
       for (const detach of detachers) detach()
     }
-    const lines = text.length === 0 ? [] : text.trim().split('\n').map((l) => JSON.parse(l))
+    const lines =
+      text.length === 0
+        ? []
+        : text
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l))
     return { seen, metrics, lines, error }
   }
   const readsChangeLog = (seen: readonly string[]) => seen.some((sql) => /\bchanges\b/i.test(sql))
@@ -694,7 +700,10 @@ describe(`the collapsed delta [${ENGINE}]`, () => {
     // s0 twice (its command row and its last change), s1 and s2 once, in seq order.
     expect(sent.map((row) => row.entityId)).toEqual(['s0', 's0', 's1', 's2'])
     expect(sent[0]).toMatchObject({ mutationId: 'mut-1' })
-    const lastOf = (id: string) => rowsOf(full.lines).filter((row) => row.entityId === id).at(-1)
+    const lastOf = (id: string) =>
+      rowsOf(full.lines)
+        .filter((row) => row.entityId === id)
+        .at(-1)
     for (const id of ids) expect(sent.filter((r) => r.entityId === id).at(-1)).toEqual(lastOf(id))
     expect(rowsOf(full.lines)).toHaveLength(12)
     // Frames certify the whole range contiguously, and the answer completes at the head.
