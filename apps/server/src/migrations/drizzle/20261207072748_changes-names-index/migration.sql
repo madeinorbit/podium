@@ -1,0 +1,1 @@
+CREATE INDEX `changes_names` ON `changes` (`workspace_id`,`seq`,`entity`,`entity_id`,`causation_id`,`mutation_id`);

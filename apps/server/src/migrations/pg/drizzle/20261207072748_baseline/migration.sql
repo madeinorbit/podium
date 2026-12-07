@@ -2126,6 +2126,7 @@ CREATE INDEX "idx_carried_sign_ins_member" ON "carried_sign_ins" ("workspace_id"
 CREATE INDEX "idx_carried_sign_ins_label" ON "carried_sign_ins" ("workspace_id","old_label");--> statement-breakpoint
 CREATE INDEX "changes_entity" ON "changes" ("workspace_id","entity","entity_id","seq");--> statement-breakpoint
 CREATE INDEX "changes_event_time" ON "changes" ("workspace_id","event_time","seq");--> statement-breakpoint
+CREATE INDEX "changes_names" ON "changes" ("workspace_id","seq","entity","entity_id","causation_id","mutation_id");--> statement-breakpoint
 CREATE INDEX "idx_checkout_lost_machine" ON "checkout_lost" ("workspace_id","machine_id");--> statement-breakpoint
 CREATE INDEX "idx_checkout_reach_machine" ON "checkout_reach" ("workspace_id","machine_id");--> statement-breakpoint
 CREATE INDEX "idx_checkouts_root" ON "checkouts" ("workspace_id","machine_id","root");--> statement-breakpoint
