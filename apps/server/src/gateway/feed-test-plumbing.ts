@@ -87,6 +87,8 @@ export async function feedTestPlumbing(
     wakeUps?: FeedServingDeps['wakeUps']
     /** POD-7979 — the delta gap cutoff at resume. Omitted: no cutoff, as in production with it off. */
     gapCutoff?: FeedServingDeps['gapCutoff']
+    /** How a refused resume asks whether access moved. Omitted: the recorded-through mark. */
+    accessAnswer?: FeedServingDeps['accessAnswer']
   } = {},
 ): Promise<FeedTestPlumbing> {
   const store = opts.store ?? (await openTestStore(':memory:'))
@@ -128,6 +130,7 @@ export async function feedTestPlumbing(
     subscriptions,
     ...(opts.beforeAccessMove ? { beforeAccessMove: opts.beforeAccessMove } : {}),
     ...(opts.gapCutoff ? { gapCutoff: opts.gapCutoff } : {}),
+    ...(opts.accessAnswer ? { accessAnswer: opts.accessAnswer } : {}),
   })
   // As `relay.ts` boots: replay what no delivery pass recorded before serving.
   await ledger.authority.catchUpAccessMoves()

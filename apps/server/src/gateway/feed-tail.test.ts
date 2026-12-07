@@ -134,7 +134,11 @@ afterEach(async () => {
  */
 async function twoProcesses(
   readers: Readers = new Map(),
-  opts: { store?: SessionStore; gapCutoff?: GapCutoff } = {},
+  opts: {
+    store?: SessionStore
+    gapCutoff?: GapCutoff
+    accessAnswer?: 'recorded-mark' | 'durable-rows'
+  } = {},
 ) {
   const values = new Map<string, unknown>()
   const writerHub = manualWakeUps()
@@ -150,6 +154,7 @@ async function twoProcesses(
     store: writer.store,
     wakeUps: hub,
     ...(opts.gapCutoff === undefined ? {} : { gapCutoff: opts.gapCutoff }),
+    ...(opts.accessAnswer === undefined ? {} : { accessAnswer: opts.accessAnswer }),
   })
   const workspace = writer.store.workspaceId
   /** Commit one session row through `p`, and wait for that process's own delivery pass. */
@@ -456,9 +461,16 @@ describe('the delta gap cutoff at resume (POD-7979)', () => {
     return { gate: { threshold: () => threshold, enabled } satisfies GapCutoff, enabled }
   }
 
-  /** A first socket of the server process resuming `gap` changes behind the head. */
-  async function resumeFirst(gapCutoff: GapCutoff) {
-    const t = await twoProcesses(everyone('s1', 's2', 's3'), { gapCutoff })
+  /**
+   * A first socket of the server process resuming `gap` changes behind the head. The server
+   * process answers access questions from the durable rows, as the Sync child does
+   * (`sync-process.ts`); no access moves in the gap.
+   */
+  async function resumeFirst(
+    gapCutoff: GapCutoff,
+    accessAnswer: 'recorded-mark' | 'durable-rows' = 'durable-rows',
+  ) {
+    const t = await twoProcesses(everyone('s1', 's2', 's3'), { gapCutoff, accessAnswer })
     const cold = await t.connect(t.server, 'cold', BOB)
     const held = (await t.server.serving.identity()) as { feedId: string; epoch: string }
     const at = await t.writer.authority.cursor()
@@ -514,5 +526,15 @@ describe('the delta gap cutoff at resume (POD-7979)', () => {
     await t.wake()
     expect(peer.deltas()[0]?.fromSeq).toBe(head)
     expect(peer.rows().map((row) => row.entityId)).toEqual(['s1'])
+  })
+
+  // A process answering from its recorded-through mark (one that writes) cannot rule out a
+  // move while the mark trails, so it answers as moved: a rescope, also a reload with no row
+  // of the gap, as a refusal for retention is answered.
+  it('switch on, past the threshold, a trailing recorded mark: a rescope, with no row of the gap', async () => {
+    const on = cutoff(2, true)
+    const { peer } = await resumeFirst(on.gate, 'recorded-mark')
+    expect(peer.received.map((m) => m.type)).toEqual(['feedRescope'])
+    expect(peer.rows()).toEqual([])
   })
 })
