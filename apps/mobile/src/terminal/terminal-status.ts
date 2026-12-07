@@ -9,6 +9,13 @@
  * two render trees would drift; a shared decision cannot.
  *
  * Order is the contract:
+ *   -1. No terminal at all     → "This session runs without a terminal…" (POD-7988:
+ *      a headless session — the Claude stream engine, a server-driven driver —
+ *      has no PTY, and the server says so with `terminalOutcome: unsupported`.
+ *      The attach is never confirmed, so the ready backstop used to clear
+ *      "Attaching terminal…" over a grid that stays black forever.) A refused
+ *      attach (`unauthorized`, `unreachable`) is just as final for this mount and
+ *      gets its own sentence; no wait below can end it.
  *   0. Machine offline          → "<machine> is offline. No live terminal until
  *      it reconnects." (POD-7760: a running session whose machine is known and
  *      offline gets no picture and no output, so every wait below would wait
@@ -23,7 +30,13 @@
  *      is a fact, not a guess from an empty screen [POD-385])
  *   5. Otherwise                → nothing; the terminal is the affordance.
  */
+/** The server's refusal of this attach (client-core `TerminalOutcome`), or
+ *  `unsupported` when the session row already says it has no terminal. */
+export type TerminalRefusal = 'unsupported' | 'unauthorized' | 'unreachable'
+
 export interface TerminalStatusInput {
+  /** Why this terminal will never attach; null/undefined while it still may. */
+  refusal?: TerminalRefusal | null
   /** The offline machine's name, for a running session; null when it is online or unknown. */
   offlineMachine?: string | null
   connected: boolean
@@ -32,7 +45,12 @@ export interface TerminalStatusInput {
   outputSeen: boolean
 }
 
+export const NO_TERMINAL_LINE = 'This session runs without a terminal. Follow it in the chat.'
+
 export function terminalStatusLine(input: TerminalStatusInput): string | null {
+  if (input.refusal === 'unsupported') return NO_TERMINAL_LINE
+  if (input.refusal === 'unauthorized') return "You don't have access to this session's terminal."
+  if (input.refusal === 'unreachable') return "This session's terminal can't be reached."
   if (input.offlineMachine)
     return `${input.offlineMachine} is offline. No live terminal until it reconnects.`
   if (!input.connected) return 'Connecting terminal…'

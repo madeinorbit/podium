@@ -4,6 +4,7 @@ import type {
   OutboxChatSend,
 } from '@podium/client-core/conversation'
 import type { IssueViewModel } from '@podium/client-core/replica'
+import { sessionTerminalOutlook } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { omitGone } from '@podium/client-graph/lookup'
 import type { MessageModel } from '@podium/client-graph/message-models'
@@ -133,6 +134,15 @@ export function useSessionContextOfflineMachine(id: SessionId | undefined): stri
   const home = useSessionContextMachineHome(machineId)
   if (!machine || !isMachineOfflineForLiveTerminal(machine)) return null
   return home || 'This machine'
+}
+/**
+ * The session has no terminal to attach (POD-7988): its runtime is headless, so
+ * the row's `attachKinds` is empty. `unknown` (no bind yet, a legacy row) reads
+ * as a terminal, the fail-open direction `sessionTerminalOutlook` argues.
+ */
+export function useSessionContextNoTerminal(id: SessionId | undefined): boolean {
+  const session = useSessionContextSession(id)
+  return sessionTerminalOutlook(session) === 'none'
 }
 export function useSessionContextSpawnPending(id: SessionId | undefined) {
   const read = useCallback(

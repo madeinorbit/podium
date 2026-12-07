@@ -3,7 +3,12 @@ import { useCommands, useHarnessDescriptors } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { sessionValues } from '@podium/client-core/session-values'
-import { isDraftAgentVessel, readoutModel, sessionTitle } from '@podium/client-core/values'
+import {
+  isDraftAgentVessel,
+  readoutModel,
+  sessionTerminalOutlook,
+  sessionTitle,
+} from '@podium/client-core/values'
 import type { SessionId, WorkState } from '@podium/model'
 import { asSessionId, snoozeUntil1h, snoozeUntilTomorrow5am } from '@podium/model'
 import { isShortSessionIdentifier, issueDisplayRef } from '@podium/protocol'
@@ -305,12 +310,17 @@ const SessionChrome = observer(function SessionChrome({
   const provenance = `${issueAgentLabel(session.agentKind, served)}${kind && selectedModel ? ` · ${modelName(kind, selectedModel, undefined, served)}` : ''}${credential && session.agentKind !== 'shell' ? ` · ${credential}` : ''}`
   const entries = useSessionMenuEntries(session, issue, menu)
   const menuTitle = sessionTitle(session)
+  // A headless session has no terminal (POD-7988): offering one opened a pane
+  // the server refuses to attach. `unknown` keeps the action, as the desktop does.
+  const hasTerminal = sessionTerminalOutlook(session) !== 'none'
   const actions = useMemo<readonly ScreenAction[]>(
     () => [
-      { label: 'Open terminal', icon: SquareTerminal, onPress: menu.openTerminal },
+      ...(hasTerminal
+        ? [{ label: 'Open terminal', icon: SquareTerminal, onPress: menu.openTerminal }]
+        : []),
       { label: 'Session actions', icon: MoreVertical, items: entries, menuTitle },
     ],
-    [entries, menu, menuTitle],
+    [entries, hasTerminal, menu, menuTitle],
   )
 
   return (

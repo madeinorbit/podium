@@ -59,7 +59,13 @@ import { type TerminalControlState, terminalControlCopy } from './terminal-contr
 type MountRole = 'controller' | 'spectator'
 type MountCallbacks = {
   onReady?: () => void
-  onState?: (state: { outputSeen: boolean; role: MountRole; cols: number; rows: number }) => void
+  onState?: (state: {
+    outputSeen: boolean
+    role: MountRole
+    cols: number
+    rows: number
+    outcome?: 'unsupported' | 'unauthorized' | 'unreachable' | null
+  }) => void
   onMounted?: (mounted: unknown) => void
   crop?: MountSessionOptions['crop']
 }
@@ -421,6 +427,50 @@ describe('TerminalPane startup status (POD-393)', () => {
     await attach(true)
     expect(view.queryByText(SILENT)).toBeNull()
     expect(view.queryByText('Attaching terminal…')).toBeNull()
+  })
+})
+
+/**
+ * A SESSION WITH NO TERMINAL (POD-7988).
+ *
+ * The operator's report: opening a headless session's terminal on the phone
+ * said "Attaching terminal…", then went black. The server refused the attach
+ * (`terminalOutcome: unsupported` — the Claude stream engine has no PTY), the
+ * pane ignored that, the ready backstop fired, and the session had spoken
+ * before, so no sentence was left over an empty grid.
+ */
+describe('TerminalPane without a terminal (POD-7988)', () => {
+  const NO_TERMINAL = 'This session runs without a terminal. Follow it in the chat.'
+
+  it('says so when the server refuses the attach, even after the ready backstop', async () => {
+    const sessionId = asSessionId('sess-refused')
+    const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
+      sessions: [confirmedRow(sessionId)],
+    })
+    const opts = lastMountOpts
+    if (!opts) throw new Error('the pane never mounted a session')
+    await act(async () => {
+      opts.onState?.({
+        outputSeen: true,
+        role: 'spectator',
+        cols: 103,
+        rows: 28,
+        outcome: 'unsupported',
+      })
+      opts.onReady?.()
+      await Promise.resolve()
+    })
+    expect(view.queryByText(NO_TERMINAL)).not.toBeNull()
+    expect(view.queryByText('Attaching terminal…')).toBeNull()
+  })
+
+  it('never attaches a session whose row says it has no terminal', async () => {
+    const sessionId = asSessionId('sess-headless')
+    const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
+      sessions: [{ ...confirmedRow(sessionId), driverFamily: 'server', attachKinds: [] }],
+    })
+    await waitFor(() => expect(view.queryByText(NO_TERMINAL)).not.toBeNull())
+    expect(mountSessionMock).not.toHaveBeenCalled()
   })
 })
 

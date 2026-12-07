@@ -33,13 +33,15 @@ import {
   type TerminalDomControlEvent,
   type TerminalDomHandle,
 } from './terminal-dom-bridge'
-import { terminalStatusLine } from './terminal-status'
+import { type TerminalRefusal, terminalStatusLine } from './terminal-status'
 
 interface TerminalDomProps extends TerminalDomActions {
   sessionId: string
   active: boolean
   /** The offline machine's name for a running session, from the native side (POD-7760). */
   offlineMachine?: string | null
+  /** The session row says it has no terminal (headless runtime, POD-7988). */
+  noTerminal?: boolean
   connected: boolean
   spawnPending: boolean
   /**
@@ -73,6 +75,7 @@ export default function TerminalDom({
   sessionId,
   active,
   offlineMachine,
+  noTerminal = false,
   connected,
   spawnPending,
   cols,
@@ -111,6 +114,7 @@ export default function TerminalDom({
     [sessionId],
   )
 
+  const [outcome, setOutcome] = useState<TerminalRefusal | null>(null)
   const [controlView, setControlView] = useState<TerminalControlView>({
     role: 'spectator',
     cols: undefined,
@@ -124,7 +128,9 @@ export default function TerminalDom({
     useTerminalSession({
       hub: bridge.hub,
       sessionId: sessionId as SessionId,
-      enabled: connected && !spawnPending,
+      // A headless session never mounts: the server would refuse the attach
+      // and the ready backstop would clear the wait over a black grid (POD-7988).
+      enabled: connected && !spawnPending && !noTerminal,
       active,
       focusOnMount: false,
       focusWhenReady: true,
@@ -134,7 +140,10 @@ export default function TerminalDom({
       crop: 'scroll',
       // Born at W, like every other surface (B1).
       ...(cols !== undefined && rows !== undefined ? { initialGeometry: { cols, rows } } : {}),
-      onState: (state) => setControlView(terminalControlView(state)),
+      onState: (state) => {
+        setControlView(terminalControlView(state))
+        setOutcome(state.outcome ?? null)
+      },
     })
 
   // The receiving half of the bridge: the native wrapper drives these through
@@ -165,7 +174,15 @@ export default function TerminalDom({
     void onControlStateRef.current({ ...controlView, ready })
   }, [controlView, ready])
 
-  const status = terminalStatusLine({ offlineMachine, connected, spawnPending, ready, outputSeen })
+  const refusal: TerminalRefusal | null = noTerminal ? 'unsupported' : outcome
+  const status = terminalStatusLine({
+    refusal,
+    offlineMachine,
+    connected,
+    spawnPending,
+    ready,
+    outputSeen,
+  })
 
   return (
     <div
@@ -200,13 +217,16 @@ export default function TerminalDom({
           style={{ display: 'inline-block', minWidth: '100%', minHeight: '100%' }}
         />
       </div>
-      <MobileTerminalKeyboard
-        mountedRef={mountedRef}
-        toolbarRef={toolbarRef}
-        ready={ready}
-        theme={LEGACY_MOBILE_KEYBOARD_THEME}
-        trailingAction={<TerminalKeyboardDismiss containerRef={containerRef} />}
-      />
+      {/* Keys for a terminal that will never attach would type into nothing. */}
+      {refusal === null ? (
+        <MobileTerminalKeyboard
+          mountedRef={mountedRef}
+          toolbarRef={toolbarRef}
+          ready={ready}
+          theme={LEGACY_MOBILE_KEYBOARD_THEME}
+          trailingAction={<TerminalKeyboardDismiss containerRef={containerRef} />}
+        />
+      ) : null}
     </div>
   )
 }

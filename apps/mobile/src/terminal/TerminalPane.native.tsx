@@ -10,6 +10,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useConnected, useHub } from '../client/hooks'
 import {
   useSessionContextGeometry,
+  useSessionContextNoTerminal,
   useSessionContextOfflineMachine,
   useSessionContextSpawnPending as useSpawnPending,
 } from '../client/use-session-context'
@@ -61,6 +62,8 @@ export function TerminalPane({
   const spawnPending = useSpawnPending(sessionId)
   // The terminal's offline line (POD-7760): the chat banner's machine fact.
   const offlineMachine = useSessionContextOfflineMachine(sessionId)
+  // A headless session has no terminal to attach (POD-7988).
+  const noTerminal = useSessionContextNoTerminal(sessionId)
   // The live grid this pane opens at (POD-3239 B1), marshalled to the DOM
   // component as two primitives. Its shared terminal hook waits briefly when
   // these have not arrived yet — see TerminalDomProps.
@@ -215,6 +218,7 @@ export function TerminalPane({
         sessionId={sessionId}
         active={active}
         offlineMachine={offlineMachine}
+        noTerminal={noTerminal}
         connected={connected}
         spawnPending={spawnPending}
         cols={geometry?.cols}

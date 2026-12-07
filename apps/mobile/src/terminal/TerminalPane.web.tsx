@@ -1,3 +1,4 @@
+import type { ConnectionState } from '@podium/client-core/socket-transport'
 import type { IssueId, SessionId } from '@podium/model'
 import { MobileTerminalKeyboard, useTerminalSession } from '@podium/terminal-client-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -5,6 +6,7 @@ import { Text, View } from 'react-native'
 import { useConnected, useHub } from '../client/hooks'
 import {
   useSessionContextGeometry,
+  useSessionContextNoTerminal,
   useSessionContextOfflineMachine,
   useSessionContextSpawnPending as useSpawnPending,
 } from '../client/use-session-context'
@@ -94,11 +96,18 @@ export function TerminalPane({
   // Flipping this false→true remounts, so the attach that runs is the one with
   // a live PTY behind it. Same gate the desktop spends as `spawnConfirmed`.
   const spawnPending = useSpawnPending(sessionId)
+  // NO TERMINAL, NO ATTACH (POD-7988). A headless session has no PTY: the
+  // server refuses the attach (`terminalOutcome: unsupported`) and the ready
+  // backstop then cleared "Attaching terminal…" over a black grid. The row
+  // already says so, so the mount never starts; the server's own refusal covers
+  // a row that did not know yet.
+  const noTerminal = useSessionContextNoTerminal(sessionId)
+  const [outcome, setOutcome] = useState<ConnectionState['outcome']>(null)
   const { viewportRef, containerRef, toolbarRef, mountedRef, ready, outputSeen } =
     useTerminalSession({
       hub,
       sessionId,
-      enabled: connected && !spawnPending,
+      enabled: connected && !spawnPending && !noTerminal,
       // Match the desktop AgentPanel lifecycle exactly: stay mounted while hidden,
       // flip eligibility on the live session, and focus only after reveal/attach.
       // This is what drives the shared reveal -> fit -> WebGL recovery sequence.
@@ -123,7 +132,10 @@ export function TerminalPane({
       onMounted: (mounted) => {
         mounted.view.setRefLinks(refLinks)
       },
-      onState: (state) => setControlView(terminalControlView(state)),
+      onState: (state) => {
+        setControlView(terminalControlView(state))
+        setOutcome(state.outcome)
+      },
     })
 
   // Only a painted prefix/stage answer schedules a new underline paint.
@@ -149,7 +161,15 @@ export function TerminalPane({
   // — the decision (and each sentence's reason for existing) lives in
   // ./terminal-status so the native pane's DOM component speaks the identical words.
   const offlineMachine = useSessionContextOfflineMachine(sessionId)
-  const status = terminalStatusLine({ offlineMachine, connected, spawnPending, ready, outputSeen })
+  const refusal = noTerminal ? 'unsupported' : outcome
+  const status = terminalStatusLine({
+    refusal,
+    offlineMachine,
+    connected,
+    spawnPending,
+    ready,
+    outputSeen,
+  })
 
   return (
     <View style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
@@ -177,13 +197,16 @@ export function TerminalPane({
           style={{ display: 'inline-block', minWidth: '100%', minHeight: '100%' }}
         />
       </div>
-      <MobileTerminalKeyboard
-        mountedRef={mountedRef}
-        toolbarRef={toolbarRef}
-        ready={ready}
-        voiceIcon={<Icon as={Mic} size={16} color={color.textDim} />}
-        theme={LEGACY_MOBILE_KEYBOARD_THEME}
-      />
+      {/* Keys for a terminal that will never attach would type into nothing. */}
+      {refusal === null ? (
+        <MobileTerminalKeyboard
+          mountedRef={mountedRef}
+          toolbarRef={toolbarRef}
+          ready={ready}
+          voiceIcon={<Icon as={Mic} size={16} color={color.textDim} />}
+          theme={LEGACY_MOBILE_KEYBOARD_THEME}
+        />
+      ) : null}
     </View>
   )
 }

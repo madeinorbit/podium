@@ -53,6 +53,23 @@ describe('terminalStatusLine', () => {
     )
   })
 
+  it('names a refused attach before anything else, since no wait can end it (POD-7988)', () => {
+    const waiting = { connected: false, spawnPending: true, ready: false, outputSeen: false }
+    expect(terminalStatusLine({ ...base, refusal: 'unsupported' })).toBe(
+      'This session runs without a terminal. Follow it in the chat.',
+    )
+    expect(
+      terminalStatusLine({ ...waiting, offlineMachine: 'Build box', refusal: 'unsupported' }),
+    ).toBe('This session runs without a terminal. Follow it in the chat.')
+    expect(terminalStatusLine({ ...base, refusal: 'unauthorized' })).toBe(
+      "You don't have access to this session's terminal.",
+    )
+    expect(terminalStatusLine({ ...base, refusal: 'unreachable' })).toBe(
+      "This session's terminal can't be reached.",
+    )
+    expect(terminalStatusLine({ ...base, refusal: null })).toBeNull()
+  })
+
   it('lets disconnection outrank everything — one sentence at a time', () => {
     expect(
       terminalStatusLine({ connected: false, spawnPending: true, ready: false, outputSeen: false }),
