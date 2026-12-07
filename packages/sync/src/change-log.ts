@@ -33,16 +33,12 @@ export interface ChangeRef {
   readonly entity: string
   readonly entityId: string
   /**
-   * POD-7981 — the row carries command provenance (`causationId` or `mutationId`): a client
-   * retires its optimistic overlay from it, so a collapsed delta never drops it. Absent from
-   * stores that predate the collapse (the in-memory fakes), which cannot serve one.
+   * POD-7981 — `true` when the row carries command provenance (`causationId` or
+   * `mutationId`): a client retires its optimistic overlay from it, so a collapsed delta
+   * never drops it. Absent on every other row. Only a {@link CollapsibleChangeLog} reads
+   * the marker; a store without `changesAtSeqs` (the in-memory fakes) serves no collapse.
    */
-  readonly provenance?: boolean
-}
-
-/** POD-7981 — a change-log row by name, with its provenance marker always read. */
-export interface NamedChangeRef extends ChangeRef {
-  readonly provenance: boolean
+  readonly provenance?: true
 }
 
 export interface ChangeLogStore {
@@ -170,11 +166,7 @@ export async function minAvailableSeq(store: FloorReadable): Promise<number> {
  * marker, the surviving rows by seq, and the floor.
  */
 export interface CollapsibleChangeLog extends FloorReadable {
-  changeRefsInRange(
-    from: number,
-    through: number,
-    limit: number,
-  ): Promise<readonly NamedChangeRef[]>
+  changeRefsInRange(from: number, through: number, limit: number): Promise<readonly ChangeRef[]>
   changesAtSeqs(seqs: readonly number[]): Promise<readonly ChangeLogReadRow[]>
 }
 

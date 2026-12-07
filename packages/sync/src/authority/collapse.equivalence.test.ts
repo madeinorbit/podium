@@ -24,7 +24,7 @@
 import { asMutationId, asUserId, type MutationId, RECORDS, STEP_RECORD_KINDS } from '@podium/model'
 import type { Principal } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import type { NamedChangeRef } from '../change-log'
+import type { ChangeRef } from '../change-log'
 import { attributionOf, conformanceUser, keyOf } from '../conformance/authority'
 import { CollectionServer, session, WORLD_NOW } from '../conformance/collection-server'
 import { command, confirmationOf, MAX_AGE_MS } from '../conformance/harness'
@@ -93,11 +93,7 @@ class ScopedLog {
       this.payloadReads.push(...page.map((row) => row.seq))
       return page
     },
-    changeRefsInRange: async (
-      from: number,
-      through: number,
-      limit: number,
-    ): Promise<NamedChangeRef[]> =>
+    changeRefsInRange: async (from: number, through: number, limit: number): Promise<ChangeRef[]> =>
       this.rows
         .filter((row) => row.seq > from && row.seq <= through)
         .slice(0, limit)
@@ -105,7 +101,10 @@ class ScopedLog {
           seq: row.seq,
           entity: row.entity,
           entityId: row.entityId,
-          provenance: row.causationId !== undefined || row.mutationId !== undefined,
+          // The SQL adapter's shape: the key only on a row that carries provenance.
+          ...(row.causationId !== undefined || row.mutationId !== undefined
+            ? { provenance: true as const }
+            : {}),
         })),
     changesAtSeqs: async (seqs: readonly number[]) => {
       const wanted = new Set(seqs)

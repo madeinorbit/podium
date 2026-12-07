@@ -304,6 +304,40 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
       expect(await stored('SELECT COUNT(*) AS n FROM changes')).toEqual([{ n: 0 }])
     })
 
+    it('reads the rows of a collapsed delta by seq, across the 500-seq chunk (POD-7981)', async () => {
+      const rows = Array.from({ length: 503 }, (_, i) =>
+        change('issueProjection', `i${i + 1}`, 'upsert', String(i + 1)),
+      )
+      await repo.appendChanges(rows, 1)
+      // Out of order, repeated, and past the head: ascending, once each, the absent left out.
+      const asked = [503, 1, 501, 500, 1, 999, 250]
+      const read = await repo.changesAtSeqs(asked)
+      expect(read.map((row) => row.seq)).toEqual([1, 250, 500, 501, 503])
+      expect(read.map((row) => row.payload)).toEqual(['1', '250', '500', '501', '503'])
+      // Every seq of a 501-seq ask, so the second chunk holds exactly one.
+      const all = Array.from({ length: 501 }, (_, i) => i + 1)
+      expect((await repo.changesAtSeqs(all)).map((row) => row.seq)).toEqual(all)
+      expect(await repo.changesAtSeqs([])).toEqual([])
+    })
+
+    it('marks the names of rows that carry command provenance, and no other (POD-7981)', async () => {
+      await repo.appendChanges(
+        [
+          change('issueProjection', 'i1', 'upsert', '1'),
+          { ...change('issueProjection', 'i2', 'upsert', '2'), causationId: 'c' },
+          { ...change('issueProjection', 'i3', 'upsert', '3'), mutationId: 'm' },
+          { ...change('issueProjection', 'i4', 'upsert', '4'), originId: 'o' },
+        ] as never,
+        1,
+      )
+      expect(await repo.changeRefsInRange(0, 4, 10)).toEqual([
+        { seq: 1, entity: 'issueProjection', entityId: 'i1' },
+        { seq: 2, entity: 'issueProjection', entityId: 'i2', provenance: true },
+        { seq: 3, entity: 'issueProjection', entityId: 'i3', provenance: true },
+        { seq: 4, entity: 'issueProjection', entityId: 'i4' },
+      ])
+    })
+
     it('carries a `remove` through with a null payload', async () => {
       await repo.appendChanges([change('issueProjection', 'i1', 'remove', null)], 3)
       expect(await repo.changesSince(0)).toEqual([

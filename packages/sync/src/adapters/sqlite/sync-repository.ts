@@ -1205,19 +1205,21 @@ export class SyncRepository {
     return rows.map((r) => mapChangeLogReadRow(r))
   }
 
-  /** POD-7585 — exactly (from, through] by name only, with a bounded page size. One statement. */
+  /**
+   * POD-7585 — exactly (from, through] by name only, with a bounded page size. One statement.
+   * POD-7981: a row that carries command provenance says so with `provenance: true`; the
+   * key is absent on every other row, so a ref reads as it did before the marker.
+   */
   async changeRefsInRange(
     from: number,
     through: number,
     limit: number,
-  ): Promise<{ seq: number; entity: string; entityId: string; provenance: boolean }[]> {
+  ): Promise<{ seq: number; entity: string; entityId: string; provenance?: true }[]> {
     const rows = await changeRefsBetween(this.db).all({ from, through, limit })
-    return rows.map((r) => ({
-      seq: Number(r.seq),
-      entity: r.entity,
-      entityId: r.entityId,
-      provenance: Number(r.provenance) === 1,
-    }))
+    return rows.map((r) => {
+      const ref = { seq: Number(r.seq), entity: r.entity, entityId: r.entityId }
+      return Number(r.provenance) === 1 ? { ...ref, provenance: true as const } : ref
+    })
   }
 
   /**
