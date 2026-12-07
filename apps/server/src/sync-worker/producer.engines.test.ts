@@ -819,6 +819,12 @@ describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENG
       }
       if (batch.length > 0) await w.sync.appendChanges(batch.splice(0), 1)
       const head = await w.sync.maxChangeSeq()
+      const index = process.env.PODIUM_COLLAPSE_BENCH_NO_INDEX === '1' ? 'none' : 'changes_names'
+      await w.queries.createOrJoinTransaction(async () => {
+        // The arm without the covering index (POD-7980's 20,000 figure): drop it.
+        if (index === 'none') await w.queries.rootDb.run(sql.raw('DROP INDEX changes_names'))
+        await w.queries.rootDb.run(sql.raw('ANALYZE'))
+      })
       const measure = async (label: string, extra: Partial<SyncJob>) => {
         const started = performance.now()
         let firstByteMs: number | undefined
@@ -840,6 +846,7 @@ describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENG
         }
         const row = {
           engine: ENGINE,
+          index,
           label,
           gap: head - from,
           rows: metrics?.rows,
