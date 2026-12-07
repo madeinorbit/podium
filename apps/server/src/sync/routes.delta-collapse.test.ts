@@ -67,6 +67,11 @@ function fixture(gates: { collapse?: DeltaCollapse; cutoff?: GapCutoff } = {}) {
       }
     }
     const bytes = new TextEncoder().encode(job.collapse ? 'collapsed bytes\n' : 'every change\n')
+    // As the worker does: its job completes once the client has read what it produced.
+    let produced!: () => void
+    const drained = new Promise<void>((resolve) => {
+      produced = resolve
+    })
     return {
       meta: Promise.resolve({
         type: 'syncMeta',
@@ -83,12 +88,13 @@ function fixture(gates: { collapse?: DeltaCollapse; cutoff?: GapCutoff } = {}) {
         wireSchemaDigest: '0000000000000000',
       }),
       body: new ReadableStream({
-        start(controller) {
+        pull(controller) {
           controller.enqueue(bytes)
           controller.close()
+          setTimeout(produced, 0)
         },
       }),
-      completed: Promise.resolve({ metrics: metricsOf(job, 'complete') }),
+      completed: drained.then(() => ({ metrics: metricsOf(job, 'complete') })),
     }
   })
   const forbidden = vi.fn((): never => {
@@ -135,8 +141,12 @@ const cutoffOf = (threshold: number, on = true) => {
   return { threshold: () => threshold, enabled } satisfies GapCutoff
 }
 
-function finished(log: { mock: { calls: unknown[][] } }): Record<string, unknown> {
-  const calls = log.mock.calls.filter((call) => call[0] === 'sync transfer finished')
+/** The one 'sync transfer finished' line, once the transfer has logged it. */
+async function finished(log: { mock: { calls: unknown[][] } }): Promise<Record<string, unknown>> {
+  const lines = () => log.mock.calls.filter((call) => call[0] === 'sync transfer finished')
+  for (let i = 0; i < 50 && lines().length === 0; i += 1)
+    await new Promise((resolve) => setTimeout(resolve, 2))
+  const calls = lines()
   expect(calls).toHaveLength(1)
   return calls[0]![1] as Record<string, unknown>
 }
@@ -155,7 +165,7 @@ describe('switch off', () => {
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('every change\n')
     expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('collapse')
-    const line = finished(log)
+    const line = await finished(log)
     expect(line).toMatchObject({ mode: 'delta', outcome: 'complete', collapsed: false, rows: HEAD })
     expect(line).not.toHaveProperty('scanBound')
     expect(line).not.toHaveProperty('scanned')
@@ -190,7 +200,7 @@ describe('switch on', () => {
     const response = await f.request(0, v7)
     expect(response.status).toBe(200)
     expect(await response.text()).toBe('collapsed bytes\n')
-    const line = finished(log)
+    const line = await finished(log)
     expect(line).toMatchObject({
       mode: 'delta',
       outcome: 'complete',
@@ -209,7 +219,7 @@ describe('switch on', () => {
     const response = await f.request(0, v7)
     expect(response.status).toBe(409)
     expect(await response.json()).toEqual({ kind: 'bootstrap-required', reason: 'gap-too-large' })
-    expect(finished(log)).toMatchObject({
+    expect(await finished(log)).toMatchObject({
       outcome: 'gap-too-large',
       recoveryReason: 'gap-cutoff',
       collapsed: true,
@@ -227,7 +237,7 @@ describe('switch on', () => {
     // The job is bounded by the scan bound alone; the cutoff's switch is not even read.
     expect(f.delta.mock.calls[0]?.[0]).not.toHaveProperty('gapCutoff')
     expect(cutoff.enabled).not.toHaveBeenCalled()
-    expect(finished(log)).not.toHaveProperty('gapCutoff')
+    expect(await finished(log)).not.toHaveProperty('gapCutoff')
   })
 
   it('a client one version behind (no version header) is served the same collapsed answer', async () => {
