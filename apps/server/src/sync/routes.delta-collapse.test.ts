@@ -20,7 +20,12 @@ import type { GapCutoff } from './gap-cutoff'
 import { transferLog } from './route-support'
 import { registerSyncRoutes, type SyncRouteDeps } from './routes'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(async () => {
+  // A served job completes a tick after its body is read: let it log into this test's spy,
+  // never into the next test's.
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  vi.restoreAllMocks()
+})
 
 const HEAD = 20
 /** Rows a collapsed answer of this fixture sends, against every change of an uncollapsed one. */

@@ -351,6 +351,8 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['packages/sync/src/adapters/sqlite/sync-repository.ts:lastAccessMovesOf', SIZES],
   ['packages/sync/src/adapters/sqlite/sync-repository.ts:installedRowsOfKeys', SIZES],
   ['packages/sync/src/adapters/sqlite/sync-repository.ts:changesWithPrior', SIZES],
+  // POD-7981: the rows a collapsed delta sends, read by seq.
+  ['packages/sync/src/adapters/sqlite/sync-repository.ts:changesAt', SIZES],
   ['packages/sync/src/adapters/sqlite/sync-repository.ts:installedIdsUnderPrefixes', SIZES],
   [
     'packages/sync/src/adapters/sqlite/sync-repository.ts:serverTableQueries.queuedCounts',
