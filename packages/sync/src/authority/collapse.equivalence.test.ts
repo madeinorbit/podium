@@ -24,7 +24,7 @@
 import { asMutationId, asUserId, type MutationId, RECORDS, STEP_RECORD_KINDS } from '@podium/model'
 import type { Principal } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
-import type { ChangeLogReadRow, NamedChangeRef } from '../change-log'
+import type { NamedChangeRef } from '../change-log'
 import { attributionOf, conformanceUser, keyOf } from '../conformance/authority'
 import { CollectionServer, session, WORLD_NOW } from '../conformance/collection-server'
 import { command, confirmationOf, MAX_AGE_MS } from '../conformance/harness'
@@ -42,7 +42,7 @@ import type {
   DeltaFrame,
   ReplicaEvent,
 } from '../replica/types'
-import type { ScopedChange } from './change-lifecycle'
+import type { ChangeLogReadRow, ScopedChange } from './change-lifecycle'
 import { type CollapseOptions, planCollapsedRange, scopeCollapsedRange } from './collapse'
 import { type ScopedDelivery, type ScopingDeps, scopeChangesRange } from './scoping'
 
@@ -202,7 +202,7 @@ type Mode = 'uncollapsed' | 'collapsed'
  * frames (a connection lost mid-answer) or capped below the head (a named `to`).
  */
 class World extends CollectionServer {
-  readonly log = new ScopedLog()
+  readonly scoped = new ScopedLog()
   /** Frames each heal sent, in order. */
   readonly answers: DeltaFrame[][] = []
   cutAfter: number | undefined
@@ -215,7 +215,7 @@ class World extends CollectionServer {
   write(id: string, fields: Readonly<Record<string, unknown>> = {}, envelope: Partial<Row> = {}) {
     const value = session(id, fields)
     this.put('session', id, value)
-    this.log.push({
+    this.scoped.push({
       seq: this.head,
       entity: 'session',
       entityId: id,
@@ -228,7 +228,7 @@ class World extends CollectionServer {
 
   delete(id: string, envelope: Partial<Row> = {}) {
     this.drop('session', id, 'remove')
-    this.log.push({
+    this.scoped.push({
       seq: this.head,
       entity: 'session',
       entityId: id,
@@ -242,12 +242,12 @@ class World extends CollectionServer {
   /** One edge row: Ada's access moved, for `subjects` (none: a move with no row). */
   edge(grantId: string, change: 'hide' | 'show' | 'none', subjects: readonly string[]) {
     for (const id of subjects) {
-      if (change === 'hide') this.log.hidden.add(key('session', id))
-      if (change === 'show') this.log.hidden.delete(key('session', id))
+      if (change === 'hide') this.scoped.hidden.add(key('session', id))
+      if (change === 'show') this.scoped.hidden.delete(key('session', id))
     }
     this.head += 1
-    this.log.push({ seq: this.head, entity: EDGE, entityId: grantId, op: 'upsert', payload: '{}' })
-    this.log.edges.set(this.head, {
+    this.scoped.push({ seq: this.head, entity: EDGE, entityId: grantId, op: 'upsert', payload: '{}' })
+    this.scoped.edges.set(this.head, {
       audience: [asUserId(ADA)],
       subjects: subjects.map((entityId) => ({ entity: 'session', entityId })),
     })
@@ -257,7 +257,7 @@ class World extends CollectionServer {
   /** An edit of an edge row that moves nobody's visibility: no edge. */
   touchEdgeRow(grantId: string) {
     this.head += 1
-    this.log.push({
+    this.scoped.push({
       seq: this.head,
       entity: EDGE,
       entityId: grantId,
@@ -291,8 +291,8 @@ class World extends CollectionServer {
     if (cursor.seq >= through) return (async function* () {})()
     const deliveries =
       this.mode === 'collapsed'
-        ? await this.log.collapsed(cursor.seq, through)
-        : await this.log.uncollapsed(cursor.seq, through)
+        ? await this.scoped.collapsed(cursor.seq, through)
+        : await this.scoped.uncollapsed(cursor.seq, through)
     if (deliveries.some((delivery) => delivery.kind === 'rescope'))
       return { kind: 'bootstrap-required', reason: 'rescope' }
     const frames: DeltaFrame[] = deliveries.map((delivery) => ({
@@ -608,7 +608,7 @@ describe("the collapsed delta against today's, on real clients", () => {
       // At every cut: a command whose receipt the cursor reaches is retired, and its record
       // shows at least the command's own write; one beyond it is still pending.
       for (const { mutationId, id } of run.commands) {
-        const row = run.world.log.rows.find((r) => r.mutationId === mutationId)!
+        const row = run.world.scoped.rows.find((r) => r.mutationId === mutationId)!
         const retired = run.device.outbox.find(mutationId) === undefined
         expect(retired, `${mutationId} at cursor ${cursor}`).toBe(row.seq <= cursor)
         const held = atCut.entities.find((entity) => entity.key === key('session', id))
@@ -625,7 +625,7 @@ describe('what a collapsed answer carries', () => {
   async function gap() {
     const run = await scenario('collapsed')
     const from = run.world.answers[1]![0]!.fromSeq
-    return { log: run.world.log, from, through: run.world.head }
+    return { log: run.world.scoped, from, through: run.world.head }
   }
 
   it('a record once, unless one of its rows must survive (criterion 3, both halves)', async () => {
@@ -731,7 +731,7 @@ describe('for every range, the same answer on rescope and on access (criterion 5
     world.edge('back', 'show', ['a'])
     world.touchEdgeRow('back')
     world.write('a', { title: 'a2' })
-    return world.log
+    return world.scoped
   }
 
   it('rescopes iff today does, and reports an access move iff today does', async () => {
