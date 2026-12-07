@@ -70,6 +70,12 @@ export interface CollapseOptions {
   readonly frameDerivedRows?: number
   /** Kinds whose rows are steps (`STEP_RECORD_KINDS`): every row is sent. */
   readonly stepKinds: ReadonlySet<string>
+  /**
+   * Called before each names page of pass 1: the caller's abort and deadline check. Pass 1
+   * reads the whole range before the first byte, so a job that ran out of time stops here
+   * instead of after the scan.
+   */
+  readonly beforePage?: () => void
 }
 
 /** A derived row's subject and the last seq whose change moved it, in pass-1 order. */
@@ -139,6 +145,7 @@ export async function planCollapsedRange(
   let scanned = 0
   let cursor = from
   while (cursor < through) {
+    options.beforePage?.()
     const page = await store.changeRefsInRange(cursor, through, pageRows)
     // After the page, before it is used: `readChangesRange`'s rule, so a prune that
     // committed under a live read is a refusal, never a hole.

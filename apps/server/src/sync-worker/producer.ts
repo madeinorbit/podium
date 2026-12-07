@@ -231,7 +231,12 @@ async function* produceRecords(
       } else {
         // POD-7981, pass 1: the whole range by name, inside this snapshot and before the
         // first byte, so a rescope is a clean refusal here, never a mid-stream error.
-        const collapse = { pageRows, frameRows: pageRows, stepKinds: STEP_RECORD_KINDS }
+        const collapse = {
+          pageRows,
+          frameRows: pageRows,
+          stepKinds: STEP_RECORD_KINDS,
+          beforePage: check,
+        }
         const plan = await planCollapsedRange(
           sync,
           scoping,
