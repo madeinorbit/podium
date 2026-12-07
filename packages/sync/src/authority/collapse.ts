@@ -39,6 +39,16 @@
  * and the snapshot, never the row, so all of a record's rows are visible or none. A
  * record's last ordinary row and its last derived row are both sent, ordinary first at a
  * shared seq as `scopeBatch` orders them, so whichever came last is applied last.
+ *
+ * COST PER REQUEST. Pass 1 holds one names page, one map entry per distinct record changed
+ * in the range (its key and last seq), one per derived subject, and one number per surviving
+ * row and per access move; nothing per superseded row. Pass 2 holds one batch of stored rows.
+ * At the scan bound (200,000 changes) the worst case is every change a different record:
+ * 200,000 entries, of the order of 40 MB (an estimate at ~200 bytes an entry). Measured at
+ * the bound over 5,000 records (POD-7981 bench): first byte after 0.47 s on SQLite and 1.8 s
+ * on Postgres, against the worker's ten-minute deadline. The read snapshot is held through
+ * pass 1, which blocks SQLite checkpointing (`producer.ts`), but the whole answer ends in
+ * 0.7 s / 2.2 s where the uncollapsed one held it 8.4 s / 14 s for the same range.
  */
 
 import type { Principal } from '@podium/protocol'
