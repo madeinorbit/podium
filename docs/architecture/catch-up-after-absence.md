@@ -62,6 +62,8 @@ Rows may be sparse inside the range. This is already the normal case, because sc
 
 The full reload is not the whole world. `firstDownload` in `apps/server/src/sync/policy.ts` sends the policy's steps in order: always and live, the visible view, recent (30 days on browser and desktop, 7 on phone), sidebar, issue stubs. The policy lives on the server and rides the load header, so its numbers change without a client release.
 
+The wire order does not make the screen usable early. On an empty device the facade withholds each row slice until the load is installed (POD-7122), and `Replica.finishLoad` reports the load installed only once every policy collection and its companions are present. An existing device keeps showing its old rows during the reload. So the first paint of a cold start waits for the whole policy set, not for the view step.
+
 During any reload the old rows stay readable, completeness markers are withdrawn, rows not confirmed are swept only when every policy collection has its marker, and the outbox is untouched.
 
 ### 2.6 Partial reload already skips unchanged rows
@@ -327,7 +329,7 @@ This path needs client code. Feature states already ride `welcome`, so the clien
 
 ## 9. Screen-first refresh (POD-7983, parked)
 
-The idea was to reload only the visible view after a long absence and mark the rest stale. Section 2.5 shows the reload already sends a partial set and paints the always set and the visible view first. The remaining gain is not downloading the recent, sidebar and stubs steps until needed.
+The idea was to reload only the visible view after a long absence and mark the rest stale. Section 2.5 shows the reload already sends a partial set, in view-first order, but the client shows nothing on an empty device until the whole policy set is installed. Two gains remain: not downloading the recent, sidebar and stubs steps until needed, and installing the view step before the rest so the first paint does not wait for them. POD-7980 measures the first; the second is a client change whose benefit is not yet measured.
 
 POD-7980 reports rows per policy step. If those three steps are a small share of the 35,000 rows, the task is closed as not worth building.
 
