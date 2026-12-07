@@ -246,7 +246,13 @@ class World extends CollectionServer {
       if (change === 'show') this.scoped.hidden.delete(key('session', id))
     }
     this.head += 1
-    this.scoped.push({ seq: this.head, entity: EDGE, entityId: grantId, op: 'upsert', payload: '{}' })
+    this.scoped.push({
+      seq: this.head,
+      entity: EDGE,
+      entityId: grantId,
+      op: 'upsert',
+      payload: '{}',
+    })
     this.scoped.edges.set(this.head, {
       audience: [asUserId(ADA)],
       subjects: subjects.map((entityId) => ({ entity: 'session', entityId })),
