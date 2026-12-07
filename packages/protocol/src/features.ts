@@ -129,7 +129,7 @@ export const FEATURES = [
     // POD-7981. Off: `/sync/delta` sends every change in the range. On: it sends each
     // changed record once, in its last state in the range (plus every row carrying
     // command provenance), and refuses a range of more changes than config.json
-    // `sync.deltaCollapseScanBound` (default 20,000) as `gap-too-large`. No client change;
+    // `sync.deltaCollapseScanBound` (default 200,000) as `gap-too-large`. No client change;
     // read per request, no restart needed.
     id: 'sync-delta-collapse',
     name: 'Collapsed delta catch-up',

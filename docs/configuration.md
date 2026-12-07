@@ -325,7 +325,7 @@ changed record once, in its latest state in the gap. It is still a delta: it adv
 client's position, carries removals and visibility changes, and needs no client change.
 
 ```json
-{ "features": { "sync-delta-collapse": true }, "sync": { "deltaCollapseScanBound": 20000 } }
+{ "features": { "sync-delta-collapse": true }, "sync": { "deltaCollapseScanBound": 200000 } }
 ```
 
 - **The switch**, `sync-delta-collapse`, is a hidden feature, **off by default**, set like
@@ -335,9 +335,11 @@ client's position, carries removals and visibility changes, and needs no client 
   declared as a series of steps (none today). Such changes go in feed order, so a record can
   appear more than once.
 - **The scan bound**, `sync.deltaCollapseScanBound`, is a number of changes, default
-  **20,000**. File only; a value that is not a positive whole number is ignored. Before its
-  first byte the collapsed answer reads the name of every change in the gap, so the bound is
-  set from how long that read takes. A gap above it is refused with `gap-too-large`, as the
+  **200,000**. File only; a value that is not a positive whole number is ignored. Before its
+  first byte the collapsed answer reads the name of every change in the gap, through an
+  index that holds the names alone, so the bound is set from how long that read takes: at
+  200,000 changes over 5,000 records the first byte left after half a second on SQLite and
+  under two seconds on Postgres. A gap above it is refused with `gap-too-large`, as the
   cutoff refuses, and the client reloads.
 - **With the cutoff.** While the collapse is on, the scan bound replaces the cutoff on
   `GET /sync/delta`: a gap up to the scan bound is served collapsed, whatever the cutoff

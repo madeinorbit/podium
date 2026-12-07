@@ -21,7 +21,7 @@ import { isFeatureEnabled } from '../features'
 export const SYNC_DELTA_COLLAPSE_FEATURE = 'sync-delta-collapse'
 
 export interface DeltaCollapse {
-  /** The most changes one collapsed delta scans: config.json `sync.deltaCollapseScanBound`, else 20,000. */
+  /** The most changes one collapsed delta scans: config.json `sync.deltaCollapseScanBound`, else 200,000. */
   scanBound(): number
   /** Whether the `sync-delta-collapse` switch is on now. */
   enabled(): Promise<boolean>
