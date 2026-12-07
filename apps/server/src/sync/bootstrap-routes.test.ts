@@ -120,7 +120,7 @@ describe('bootstrap HTTP boundary', () => {
     const response = await request
     expect(response.status).toBe(200)
     expect(transfer.job).toMatchObject({ principal: DEVICE_GRADE_PRINCIPAL, feedId: 'trusted-feed', epoch: 'trusted-epoch', encoding: coding })
-    expect(Object.keys(transfer.job).sort()).toEqual(['encoding', 'epoch', 'feedId', 'principal', 'transferId', 'workspaceId'])
+    expect(Object.keys(transfer.job).sort()).toEqual(['encoding', 'epoch', 'feedId', 'principal', 'transferId', 'wireVersion', 'workspaceId'])
     // The workspace bound to the request, never one the request names (POD-7118).
     expect(transfer.job.workspaceId).toBe(SELF_HOSTED_WORKSPACE_ID)
     expect(response.headers.get('podium-transfer-id')).toBe(transfer.job.transferId)

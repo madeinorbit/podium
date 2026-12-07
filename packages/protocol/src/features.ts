@@ -114,6 +114,17 @@ export const FEATURES = [
       'Show the Shipwright account picker in agent settings. The bounded shipping-repair engine is not wired up yet, so the chosen account is stored but never used.',
     visibility: 'hidden',
   },
+  {
+    // POD-7979. Off: a client behind by any number of changes replays them all
+    // over `/sync/delta`. On: past the threshold in config.json `sync.deltaGapCutoff`
+    // (default 17,000 changes) the delta and the socket resume are refused and the
+    // client reloads instead. Read per request; no restart needed.
+    id: 'sync-delta-gap-cutoff',
+    name: 'Delta gap cutoff',
+    description:
+      'A device that has missed more changes than a full reload would cost reloads instead of replaying them.',
+    visibility: 'hidden',
+  },
 ] as const satisfies readonly FeatureDefinition[]
 
 export type FeatureId = (typeof FEATURES)[number]['id']

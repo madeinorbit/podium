@@ -27,6 +27,12 @@ export interface BootstrapJob {
   /** Absolute epoch milliseconds; omitted means ten minutes from admission. */
   deadlineMs?: number
   /**
+   * POD-7979 — the client wire version the request stated (`syncRequestWireVersion`):
+   * `syncMeta.wireVersion` carries it, since a client refuses any other. Omitted means
+   * this server's own `CLIENT_WIRE_VERSION`.
+   */
+  wireVersion?: number
+  /**
    * The workspace whose feed and records the job reads (POD-6959 design 2.7):
    * every read the worker runs for it is that workspace's. The request binding
    * must name it explicitly, including for self-hosted requests.
@@ -43,6 +49,12 @@ export interface DeltaJob extends Omit<BootstrapJob, 'mode' | 'view'> {
   from: number
   to?: number
   pageRows?: number
+  /**
+   * POD-7979 — the gap cutoff when the `sync-delta-gap-cutoff` switch is on, resolved by the
+   * route: a range of more changes than this is refused as `gap-too-large` before any change
+   * row is read. Omitted: the switch is off and every range is served.
+   */
+  gapCutoff?: number
 }
 export type SyncJob = BootstrapJob | DeltaJob | CollectionsJob
 /** Missing scope is refused before any reads, including at the worker message boundary. */
@@ -50,7 +62,8 @@ export function jobWorkspaceId(job: SyncJob): WorkspaceId {
   if (!job.workspaceId) throw new Error('sync worker requires an explicit workspace')
   return job.workspaceId
 }
-export type SyncMetaSummary = SyncMeta
+/** The meta line as the producer writes it: in the version the request stated (POD-7979). */
+export type SyncMetaSummary = Omit<SyncMeta, 'wireVersion'> & { wireVersion: number }
 export type SyncFailureReason =
   | SyncBootstrapRequiredReason
   | 'queue-full'
@@ -91,6 +104,11 @@ export interface BootstrapMetrics {
   bytesAfter: number
   queueWaitMs: number
   outcome: string
+  /**
+   * POD-7979 — a delta's gap, `to - from` in changes of the feed (visible or not), when its
+   * job carried a gap cutoff. Read from the head alone, so a refused delta has it too.
+   */
+  gap?: number
   /** RSS belongs to the process; heapUsed is sampled in the worker isolate. */
   peakProcessRss: number
   heapBefore: number

@@ -81,6 +81,13 @@ export interface SyncTransferMetrics {
   /** POD-7602 — the keys its keyed instances named together (each stands for one narrow instance). */
   keys?: number
   collections?: string
+  /**
+   * POD-7979 — a delta's gap cutoff, present only while the `sync-delta-gap-cutoff` switch is
+   * on, and its gap (`to - from`, every change of the feed in the range), so served and
+   * refused deltas can be compared with the switch on and off.
+   */
+  gapCutoff?: number
+  gap?: number
   err?: unknown
 }
 

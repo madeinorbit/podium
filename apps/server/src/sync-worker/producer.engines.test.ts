@@ -25,7 +25,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asSessionId, asUserId, layoutRowId } from '@podium/model'
-import { SyncComplete, SyncMeta } from '@podium/protocol'
+import { CLIENT_WIRE_VERSION, SyncComplete, SyncMeta } from '@podium/protocol'
 import { queryKey } from '@podium/runtime/query-attribution'
 import {
   type OpenOptions,
@@ -63,7 +63,7 @@ import {
 } from '../test-support/statement-count'
 import { produceBootstrap } from './producer'
 import { openWorkerReadSession } from './read-session'
-import type { SyncJob } from './types'
+import { type BootstrapMetrics, type SyncJob, SyncWorkerError } from './types'
 
 /** The connection key of every read session opened while `onOpen` is set. */
 const opened = vi.hoisted(() => ({ onOpen: undefined as ((key: object) => void) | undefined }))
@@ -497,3 +497,110 @@ describe(`the producer's statements [${ENGINE}]`, () => {
 
 const LAYOUT_BOOTSTRAP_STATEMENTS = 3
 const SESSION_DELTA_STATEMENTS = 5
+
+/**
+ * POD-7979 — THE DELTA GAP CUTOFF. The gap is `to - from` in changes of the feed, read from the
+ * head alone: a delta over the cutoff is refused before any row of the change log is read.
+ * Pinned at both edges (gap == cutoff serves, gap == cutoff + 1 refuses), and on the mechanism:
+ * the SQL the job's read session ran, with the served edge as the canary that the same probe
+ * does see a change-log read when there is one.
+ */
+describe(`the delta gap cutoff [${ENGINE}]`, () => {
+  let w: World
+
+  beforeEach(async () => {
+    w = await openWorld()
+  })
+
+  afterEach(async () => {
+    await w.close()
+  })
+
+  /** Every statement the job's read session ran, as SQL text, and the job's metrics. */
+  async function traced(request: SyncJob) {
+    const seen: string[] = []
+    const detachers: (() => void)[] = []
+    opened.onOpen = (key) => {
+      detachers.push(probeStatements({ db: key }, (observation) => seen.push(observation.sql)))
+    }
+    let metrics: BootstrapMetrics | undefined
+    let text = ''
+    let error: unknown
+    try {
+      for await (const chunk of produceBootstrap(
+        w.location,
+        request,
+        new AbortController().signal,
+        () => {},
+        (value) => {
+          metrics = value
+        },
+      ))
+        text += new TextDecoder().decode(chunk)
+    } catch (caught) {
+      error = caught
+    } finally {
+      opened.onOpen = undefined
+      for (const detach of detachers) detach()
+    }
+    return { seen, metrics, text, error }
+  }
+  const readsChangeLog = (seen: readonly string[]) => seen.some((sql) => /\bchanges\b/i.test(sql))
+
+  async function gapOf(size: number) {
+    await seed(w, ['before'])
+    const from = await w.sync.maxChangeSeq()
+    await seed(
+      w,
+      Array.from({ length: size }, (_, i) => `s${i}`),
+    )
+    return { from, gap: (await w.sync.maxChangeSeq()) - from }
+  }
+
+  it('gap == cutoff: served exactly as without a cutoff, and the gap is measured', async () => {
+    const { from, gap } = await gapOf(4)
+    expect(gap).toBe(4)
+    const unbounded = await traced(job({ mode: 'delta', from }))
+    const atCutoff = await traced(job({ mode: 'delta', from, gapCutoff: gap }))
+    expect(atCutoff.error).toBeUndefined()
+    expect(atCutoff.text).toBe(unbounded.text)
+    expect(
+      changesOf(JSON.parse(`[${atCutoff.text.trim().split('\n').join(',')}]`), 'feedDelta'),
+    ).toHaveLength(4)
+    // The canary: the probe sees the change-log read of a served delta.
+    expect(readsChangeLog(atCutoff.seen)).toBe(true)
+    expect(atCutoff.metrics).toMatchObject({ outcome: 'complete', gap: 4 })
+    // Without a cutoff (the switch off) nothing new is measured.
+    expect(unbounded.metrics?.gap).toBeUndefined()
+  })
+
+  it('gap == cutoff + 1: refused as gap-too-large before any row of the change log is read', async () => {
+    const { from, gap } = await gapOf(4)
+    const refused = await traced(job({ mode: 'delta', from, gapCutoff: gap - 1 }))
+    expect(refused.error).toBeInstanceOf(SyncWorkerError)
+    expect(refused.error).toMatchObject({ reason: 'gap-too-large' })
+    // Nothing was sent: no `syncMeta`, no frame.
+    expect(refused.text).toBe('')
+    expect(refused.seen.length).toBeGreaterThan(0)
+    expect(readsChangeLog(refused.seen)).toBe(false)
+    expect(refused.metrics).toMatchObject({ outcome: 'gap-too-large', gap: 4, rows: 0 })
+  })
+
+  it('retention is refused first: a compacted cursor past the cutoff is still compacted-or-unknown', async () => {
+    const { from } = await gapOf(4)
+    await w.sync.pruneChangeBatch({ thresholdSeq: from + 2 }, 100)
+    const refused = await traced(job({ mode: 'delta', from, gapCutoff: 1 }))
+    expect(refused.error).toMatchObject({ reason: 'compacted-or-unknown' })
+  })
+
+  it('writes syncMeta in the wire version the job carries', async () => {
+    const { from } = await gapOf(1)
+    const v6 = await traced(job({ mode: 'delta', from, wireVersion: 6 }))
+    expect(JSON.parse(v6.text.split('\n')[0]!)).toMatchObject({ type: 'syncMeta', wireVersion: 6 })
+    const unstated = await traced(job({ mode: 'delta', from }))
+    expect(JSON.parse(unstated.text.split('\n')[0]!)).toMatchObject({
+      type: 'syncMeta',
+      wireVersion: CLIENT_WIRE_VERSION,
+    })
+  })
+})

@@ -13,6 +13,8 @@ import {
   CLIENT_WIRE_VERSION,
   MIN_CLIENT_WIRE_VERSION,
   SYNC_ACCESS_MOVED_HEADER,
+  SYNC_UNSTATED_WIRE_VERSION,
+  SYNC_WIRE_VERSION_HEADER,
   topicKey,
 } from '@podium/protocol'
 import { CAP_MACHINE_REPORTS_V1, type DaemonMessage } from '@podium/protocol/daemon'
@@ -442,17 +444,23 @@ test.each(
         })
       }
     }
-    // The HTTP download names the server's wire in its first record; an app on another wire
-    // refuses it as `unsupported-version` (`client-core/src/sync-stream/sync-stream.test.ts`).
-    const bootstrap = await fetch(`${cluster.route(0).httpUrl}/sync/bootstrap`, {
-      headers: clientHeaders,
-    })
-    expect(bootstrap.status).toBe(200)
-    const [first] = (await bootstrap.text()).trim().split('\n')
-    expect(JSON.parse(first ?? '{}')).toMatchObject({
-      type: 'syncMeta',
-      wireVersion: CLIENT_WIRE_VERSION,
-    })
+    // The HTTP download names the wire the request stated in its first record (POD-7979); an
+    // app on another wire refuses it as `unsupported-version`
+    // (`client-core/src/sync-stream/sync-stream.test.ts`). A request that states none is wire 6.
+    for (const [stated, named] of [
+      [String(CLIENT_WIRE_VERSION), CLIENT_WIRE_VERSION],
+      [undefined, SYNC_UNSTATED_WIRE_VERSION],
+    ] as const) {
+      const bootstrap = await fetch(`${cluster.route(0).httpUrl}/sync/bootstrap`, {
+        headers: {
+          ...clientHeaders,
+          ...(stated === undefined ? {} : { [SYNC_WIRE_VERSION_HEADER]: stated }),
+        },
+      })
+      expect(bootstrap.status).toBe(200)
+      const [first] = (await bootstrap.text()).trim().split('\n')
+      expect(JSON.parse(first ?? '{}')).toMatchObject({ type: 'syncMeta', wireVersion: named })
+    }
     // ACCEPTANCE 8: a frame of the request socket on /feed ends it as a protocol error.
     const feed = await openFeed(cluster, 1)
     await feed.frame('feedResume')

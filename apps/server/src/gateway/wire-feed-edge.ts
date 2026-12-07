@@ -69,6 +69,25 @@ class IdentityWireAdapter implements FeedWireAdapter {
   }
 }
 
+/**
+ * Version 6, translated to itself (POD-7979). Version 7 changed only what HTTP sync says
+ * (the refusal reason a request receives, chosen by the version it states); the feed's
+ * frames are the same in both, so a version-6 socket is served the canonical frames.
+ * An object literal so `scripts/audit-wire-adapters.ts` reads its expiry.
+ */
+const WIRE_V6_ADAPTER: FeedWireAdapter = {
+  version: 6,
+  name: 'identity-v6',
+  expiry: {
+    expiresWhenMinSupportedReaches: 7,
+    deleteByPhase: 'the release that raises MIN_CLIENT_WIRE_VERSION to 7',
+    rationale:
+      'Wire 7 only added the HTTP gap-too-large refusal (POD-7979); a wire-6 socket reads the same frames.',
+  },
+  expressesEvict: true,
+  translate: (frame) => [frame],
+}
+
 export interface WireFeedEdgeDeps {
   /**
    * The grade of the visibility policy the Authority is ACTUALLY running, read
@@ -113,6 +132,7 @@ export class WireFeedEdge {
   constructor(private readonly deps: WireFeedEdgeDeps) {
     this.registry = new WireVersionAdapterRegistry<FeedFrame, ServerMessage>()
     this.register(new IdentityWireAdapter())
+    this.register(WIRE_V6_ADAPTER)
     // A window that advertises a version with no adapter is a boot failure, not
     // a surprise on the first old client to connect.
     this.registry.assertCoversWindow()

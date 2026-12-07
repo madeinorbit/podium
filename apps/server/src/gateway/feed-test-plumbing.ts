@@ -85,6 +85,8 @@ export async function feedTestPlumbing(
     postCommit?: PostCommitFollowUpPort
     /** POD-7288 — the wake-up the log tail follows. Omitted: the store's own hub. */
     wakeUps?: FeedServingDeps['wakeUps']
+    /** POD-7979 — the delta gap cutoff at resume. Omitted: no cutoff, as in production with it off. */
+    gapCutoff?: FeedServingDeps['gapCutoff']
   } = {},
 ): Promise<FeedTestPlumbing> {
   const store = opts.store ?? (await openTestStore(':memory:'))
@@ -125,6 +127,7 @@ export async function feedTestPlumbing(
     accessMoves: store.sync,
     subscriptions,
     ...(opts.beforeAccessMove ? { beforeAccessMove: opts.beforeAccessMove } : {}),
+    ...(opts.gapCutoff ? { gapCutoff: opts.gapCutoff } : {}),
   })
   // As `relay.ts` boots: replay what no delivery pass recorded before serving.
   await ledger.authority.catchUpAccessMoves()

@@ -5,7 +5,13 @@ import { fileURLToPath } from 'node:url'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { asMachineId, asUserId, asWorkspaceId, controlPlaneAvailable, MOBILE_WEB_RELOAD_PATH } from '@podium/model'
+import {
+  asMachineId,
+  asUserId,
+  asWorkspaceId,
+  controlPlaneAvailable,
+  MOBILE_WEB_RELOAD_PATH,
+} from '@podium/model'
 import {
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
@@ -239,6 +245,7 @@ import {
   storeWakeUpOptions,
 } from './store'
 import { syncFeedPrincipal } from './sync/route-support'
+import { gapCutoffGate } from './sync/gap-cutoff'
 import { registerSyncRoutes } from './sync/routes'
 import {
   syncChildCommand as productionSyncChildCommand,
@@ -2347,6 +2354,7 @@ export async function startServer(
   app.use('/sync/*', guard)
   registerSyncRoutes(app, {
     ...registry.syncDelta,
+    gapCutoff: gapCutoffGate(() => store.settings.getSettings()),
     workspaceOf: boundWorkspaceOf,
     worker: () => syncWorker,
     principal: async (request) => syncFeedPrincipal(await principalOfRequest(request)),

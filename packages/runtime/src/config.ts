@@ -494,8 +494,33 @@ export const PodiumConfig = z.object({
       endpoint: z.string().optional(),
     })
     .optional(),
+  /**
+   * HTTP sync tuning, file only. `deltaGapCutoff` (POD-7979): with the
+   * `sync-delta-gap-cutoff` feature on, a client behind by more changes than this
+   * reloads instead of replaying them ({@link resolveSyncDeltaGapCutoff}). A value
+   * that is not a positive integer is ignored, never a reason to drop the file.
+   */
+  sync: z
+    .object({
+      deltaGapCutoff: z.number().int().positive().safe().optional().catch(undefined),
+    })
+    .optional()
+    .catch(undefined),
 })
 export type PodiumConfig = z.infer<typeof PodiumConfig>
+
+/**
+ * POD-7979 — the default gap cutoff, in changes. Measured on a live instance (design
+ * catch-up-after-absence §3): a delta row averages 1.9 KB raw and a reload row 0.93 KB, and
+ * a full reload is about 35,000 rows, so by bytes a delta passes a full reload at about
+ * 17,000 changes.
+ */
+export const DEFAULT_SYNC_DELTA_GAP_CUTOFF = 17_000
+
+/** The gap cutoff in changes: config.json `sync.deltaGapCutoff`, else the default. */
+export function resolveSyncDeltaGapCutoff(config: PodiumConfig = loadConfig()): number {
+  return config.sync?.deltaGapCutoff ?? DEFAULT_SYNC_DELTA_GAP_CUTOFF
+}
 
 /** The Podium state directory: $PODIUM_STATE_DIR, else ~/.podium. Home for config.json, the
  *  run registry (run/), logs (logs/), etc. */

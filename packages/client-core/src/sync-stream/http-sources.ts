@@ -1,11 +1,13 @@
 import {
   CLIENT_TYPE_HEADER,
+  CLIENT_WIRE_VERSION,
   type ClientType,
   type CollectionInstance,
   packInstances,
   SYNC_ACCESS_MOVED_HEADER,
   SYNC_BOOTSTRAP_SINCE_PARAMS,
   SYNC_CONTENT_TYPE,
+  SYNC_WIRE_VERSION_HEADER,
   SyncBootstrapRequired,
   type SyncMeta,
 } from '@podium/protocol'
@@ -100,6 +102,9 @@ async function request(
   const headers: Record<string, string> = {
     ...(port.headers?.() as Record<string, string> | undefined),
     ...(deps.clientType === undefined ? {} : { [CLIENT_TYPE_HEADER]: deps.clientType }),
+    // POD-7979: the server answers in the version a request states (its refusal reasons,
+    // `syncMeta.wireVersion`); a request that states none is answered as version 6.
+    [SYNC_WIRE_VERSION_HEADER]: String(CLIENT_WIRE_VERSION),
     ...(body === undefined ? {} : { 'content-type': 'application/json' }),
     ...extra,
     ...attempt?.headers,
