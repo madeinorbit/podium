@@ -10,14 +10,18 @@ import {
   parseSyncDeltaQuery,
   principalRoutingId,
   SYNC_ACCESS_MOVED_HEADER,
+  SYNC_WIRE_VERSION_HEADER,
   SyncBootstrapRequiredReason,
   syncRecoveryReason,
+  syncRefusalReasonFor,
+  syncRequestWireVersion,
 } from '@podium/protocol'
 import type { Hono } from 'hono'
 import { z } from 'zod'
 import { type SyncWorkerClient, SyncWorkerError } from '../sync-worker/worker-client'
 import { CollectionRequestError, resolveInstance } from './collection-fetch'
 import { UnavailableCollectionError } from './collection-shapes'
+import { activeGapCutoff, type GapCutoff } from './gap-cutoff'
 import {
   collectionSummary,
   logSyncTransfer,
@@ -39,10 +43,23 @@ export interface SyncRouteDeps extends SyncDeltaPorts {
    */
   workspaceOf(request: Request): WorkspaceId
   pageRows?: number
+  /**
+   * POD-7979 — the delta gap cutoff, resolved per request: with its switch on, a range of
+   * more changes than its threshold is refused as `gap-too-large`. Absent: never refused.
+   */
+  gapCutoff?: GapCutoff
   worker?: () =>
     | (Pick<SyncWorkerClient, 'bootstrap'> &
         Partial<Pick<SyncWorkerClient, 'delta' | 'collections'>>)
     | undefined
+}
+
+/**
+ * The client wire version a request states (POD-7979): the version its answer is written in.
+ * Undefined is a version this server does not serve, answered 426.
+ */
+function wireVersionOf(request: Request): number | undefined {
+  return syncRequestWireVersion(request.headers.get(SYNC_WIRE_VERSION_HEADER))
 }
 
 /** The most instances a first download's visible view may name. */
@@ -108,6 +125,9 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (!principal) return syncRefusal('noFeedPrincipal', 'authenticated feed principal required')
     const clientType = clientTypeOf(c.req.raw)
     if (!clientType.ok) return c.json({ error: 'unknown client type' }, 400)
+    const wireVersion = wireVersionOf(c.req.raw)
+    if (wireVersion === undefined)
+      return syncRefusal('unsupportedWireVersion', 'unsupported wire version')
     const url = new URL(c.req.url)
     const view = parseView(url)
     if (!view.ok) return c.json({ error: view.error }, 400)
@@ -180,6 +200,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           epoch,
           encoding: coding,
           workspaceId: deps.workspaceOf(c.req.raw),
+          wireVersion,
           ...(clientType.value && { clientType: clientType.value }),
           ...(view.value.length > 0 && { view: view.value }),
         },
@@ -224,6 +245,9 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (!principal) return syncRefusal('noFeedPrincipal', 'authenticated feed principal required')
     const clientType = clientTypeOf(c.req.raw)
     if (!clientType.ok) return c.json({ error: 'unknown client type' }, 400)
+    const wireVersion = wireVersionOf(c.req.raw)
+    if (wireVersion === undefined)
+      return syncRefusal('unsupportedWireVersion', 'unsupported wire version')
     const query = parseSyncDeltaQuery(new URL(c.req.url).searchParams)
     if (!query.success) return c.json({ error: 'invalid delta range' }, 400)
     const coding = negotiateContentCoding(c.req.raw.headers.get('accept-encoding'))
@@ -264,6 +288,10 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       }
       const worker = deps.worker?.()
       if (!worker?.delta) throw new SyncWorkerError('unavailable')
+      // POD-7979: resolved per request, off the per-row path. A switch that cannot be read
+      // serves the delta, as before the switch existed.
+      const gapCutoff = await activeGapCutoff(deps.gapCutoff).catch(() => undefined)
+      if (gapCutoff !== undefined) metrics.gapCutoff = gapCutoff
       const transfer = worker.delta(
         {
           mode: 'delta',
@@ -276,6 +304,8 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           from: query.data.from,
           to: query.data.to,
           pageRows: deps.pageRows ?? 500,
+          wireVersion,
+          ...(gapCutoff !== undefined && { gapCutoff }),
           ...(clientType.value && { clientType: clientType.value }),
         },
         c.req.raw.signal,
@@ -287,6 +317,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           metrics.rows = captured.rows
           metrics.records = captured.records
           metrics.captureMs = captured.phases.capture?.ms ?? 0
+          if (captured.gap !== undefined) metrics.gap = captured.gap
         }
         metrics.outcome = reason ?? captured?.outcome ?? 'complete'
         if (SyncBootstrapRequiredReason.safeParse(reason).success)
@@ -317,12 +348,13 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
         if (!refusal.success) return syncRefusal('admissionFull', error.reason)
         // POD-7552: the rows that show an access move in the gap are pruned.
         // When the viewer's access moved after the cursor, the reload is a rescope.
+        // POD-7979: a gap past the cutoff is not read either, so it is asked the same.
         if (
-          refusal.data === 'compacted-or-unknown' &&
+          (refusal.data === 'compacted-or-unknown' || refusal.data === 'gap-too-large') &&
           (await deps.serving.accessMovedAfter(principal, query.data.from))
         )
           return syncRefusal('bootstrapRequired', 'rescope')
-        return syncRefusal('bootstrapRequired', refusal.data)
+        return syncRefusal('bootstrapRequired', syncRefusalReasonFor(refusal.data, wireVersion))
       }
       throw error
     }
@@ -332,6 +364,9 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (!principal) return syncRefusal('noFeedPrincipal', 'authenticated feed principal required')
     const clientType = clientTypeOf(c.req.raw)
     if (!clientType.ok) return c.json({ error: 'unknown client type' }, 400)
+    const wireVersion = wireVersionOf(c.req.raw)
+    if (wireVersion === undefined)
+      return syncRefusal('unsupportedWireVersion', 'unsupported wire version')
     let body: unknown
     try {
       body = await c.req.json()
@@ -387,6 +422,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
           // The workspace the request is bound to, never one the body names
           // (POD-7118): the worker's reads are all that workspace's.
           workspaceId: deps.workspaceOf(c.req.raw),
+          wireVersion,
           instances: instances.value,
           ...(clientType.value && { clientType: clientType.value }),
         },

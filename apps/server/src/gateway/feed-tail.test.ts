@@ -29,6 +29,7 @@ import {
 import { testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
+import type { GapCutoff } from '../sync/gap-cutoff'
 import { openTestStore } from '../test-support/open-test-store'
 import { testStoreEngine } from '../test-support/pg-test-database'
 import { countStatements } from '../test-support/statement-count'
@@ -131,7 +132,14 @@ afterEach(async () => {
  * Two processes over one database: `writer` holds no socket, `server` serves them. The
  * server's wake-up is fired by hand; the writer's is a hub nobody fires.
  */
-async function twoProcesses(readers: Readers = new Map(), opts: { store?: SessionStore } = {}) {
+async function twoProcesses(
+  readers: Readers = new Map(),
+  opts: {
+    store?: SessionStore
+    gapCutoff?: GapCutoff
+    accessAnswer?: 'recorded-mark' | 'durable-rows'
+  } = {},
+) {
   const values = new Map<string, unknown>()
   const writerHub = manualWakeUps()
   const hub = manualWakeUps()
@@ -145,6 +153,8 @@ async function twoProcesses(readers: Readers = new Map(), opts: { store?: Sessio
     ...grantPolicy(readers, values),
     store: writer.store,
     wakeUps: hub,
+    ...(opts.gapCutoff === undefined ? {} : { gapCutoff: opts.gapCutoff }),
+    ...(opts.accessAnswer === undefined ? {} : { accessAnswer: opts.accessAnswer }),
   })
   const workspace = writer.store.workspaceId
   /** Commit one session row through `p`, and wait for that process's own delivery pass. */
@@ -434,5 +444,97 @@ describe('a permission change of another process rescopes this process without a
     expect(alice.rows().at(-1)).toEqual(expect.objectContaining({ entityId: 'shared', seq: head }))
     bob.expectContiguous()
     alice.expectContiguous()
+  })
+})
+
+/**
+ * POD-7979 — THE GAP CUTOFF HOLDS ON THE SOCKET TOO. The first socket of a workspace in a
+ * process starts the tail at its own cursor and is handed the whole gap over the socket (the
+ * first case of the block above), so a cutoff on `/sync/delta` alone would be bypassed by
+ * exactly the client it is for. The same threshold is therefore applied at resume admission:
+ * past it the socket is answered as a resync, framed from the head, and reloads.
+ */
+describe('the delta gap cutoff at resume (POD-7979)', () => {
+  /** A cutoff of `threshold` changes whose switch reads `on`; counts the switch reads. */
+  const cutoff = (threshold: number, on: boolean) => {
+    const enabled = vi.fn(async () => on)
+    return { gate: { threshold: () => threshold, enabled } satisfies GapCutoff, enabled }
+  }
+
+  /**
+   * A first socket of the server process resuming `gap` changes behind the head. The server
+   * process answers access questions from the durable rows, as the Sync child does
+   * (`sync-process.ts`); no access moves in the gap.
+   */
+  async function resumeFirst(
+    gapCutoff: GapCutoff,
+    accessAnswer: 'recorded-mark' | 'durable-rows' = 'durable-rows',
+  ) {
+    const t = await twoProcesses(everyone('s1', 's2', 's3'), { gapCutoff, accessAnswer })
+    const cold = await t.connect(t.server, 'cold', BOB)
+    const held = (await t.server.serving.identity()) as { feedId: string; epoch: string }
+    const at = await t.writer.authority.cursor()
+    t.server.serving.detach(cold.id)
+    expect(t.server.serving.followsLog()).toBe(false)
+    await t.commit(t.writer, 's1')
+    await t.commit(t.writer, 's2')
+    await t.commit(t.writer, 's3')
+    const head = await t.writer.authority.cursor()
+    const peer = new Peer('resumed')
+    const routing = t.server.routingPrincipal(peer.id, BOB, 'member')
+    t.server.serving.renegotiate(peer, feedPrincipalOf(routing), routing, { ...held, seq: at })
+    await t.server.serving.admissionSettled()
+    await t.delivered(t.server)
+    return { t, peer, at, head, gap: head - at }
+  }
+
+  it('switch off: the first socket is handed the whole gap, whatever its size', async () => {
+    const off = cutoff(1, false)
+    const { peer, at, gap } = await resumeFirst(off.gate)
+    expect(gap).toBe(3)
+    expect(peer.received[0]?.type).toBe('feedResume')
+    expect(peer.deltas()[0]?.fromSeq).toBe(at)
+    expect(peer.rows().map((row) => row.entityId)).toEqual(['s1', 's2', 's3'])
+    expect(off.enabled).toHaveBeenCalledTimes(1)
+  })
+
+  it('switch on, gap == threshold: resumes and is handed the gap; the switch is not read', async () => {
+    const on = cutoff(3, true)
+    const { peer, at, gap } = await resumeFirst(on.gate)
+    expect(gap).toBe(3)
+    expect(peer.received[0]?.type).toBe('feedResume')
+    expect(peer.deltas()[0]?.fromSeq).toBe(at)
+    expect(peer.rows().map((row) => row.entityId)).toEqual(['s1', 's2', 's3'])
+    expect(on.enabled).not.toHaveBeenCalled()
+  })
+
+  it('switch on, gap == threshold + 1: a resync, framed from the head, with no row of the gap', async () => {
+    const on = cutoff(2, true)
+    const { t, peer, head, gap } = await resumeFirst(on.gate)
+    expect(gap).toBe(3)
+    expect(peer.received.map((m) => m.type)).toEqual(['feedResyncRequired'])
+    expect(peer.received[0]).toMatchObject({
+      type: 'feedResyncRequired',
+      cause: 'authority-shed-load',
+      reason: 'gap-too-large',
+    })
+    expect(peer.rows()).toEqual([])
+    // The tail started at the head, not at the cursor: the gap is never read for it.
+    expect(t.server.serving.logTail().position()).toBe(head)
+    // Live delivery goes on from the head.
+    await t.commit(t.writer, 's1')
+    await t.wake()
+    expect(peer.deltas()[0]?.fromSeq).toBe(head)
+    expect(peer.rows().map((row) => row.entityId)).toEqual(['s1'])
+  })
+
+  // A process answering from its recorded-through mark (one that writes) cannot rule out a
+  // move while the mark trails, so it answers as moved: a rescope, also a reload with no row
+  // of the gap, as a refusal for retention is answered.
+  it('switch on, past the threshold, a trailing recorded mark: a rescope, with no row of the gap', async () => {
+    const on = cutoff(2, true)
+    const { peer } = await resumeFirst(on.gate, 'recorded-mark')
+    expect(peer.received.map((m) => m.type)).toEqual(['feedRescope'])
+    expect(peer.rows()).toEqual([])
   })
 })

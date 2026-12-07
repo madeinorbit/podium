@@ -44,7 +44,13 @@
  *
  * Concrete translators carry mechanical expiry. When the support floor passes
  * their version, remove them and keep the registry, telemetry and 426 backstop
- * for the next rollout. The current window is [6, 6]. Version 6 is saved data
+ * for the next rollout. The current window is [6, 7]. Version 7 (POD-7979) is
+ * version 6 plus one HTTP sync fact: the client states its version on every sync
+ * request (`Podium-Wire-Version`), and the server answers in that version: a
+ * delta longer than the gap cutoff is refused as `gap-too-large` to a version-7
+ * client and as `compacted-or-unknown` to a version-6 one, and `syncMeta`
+ * carries the version the request stated. Socket framing is unchanged, so the
+ * version-6 feed adapter is the identity. Version 6 is saved data
  * on a connection of its own to the Sync process (POD-7766 to POD-7769): a
  * client app opens `/client` for requests, terminals, rooms and topics, and
  * `/feed` for the change feed; `/client` carries no saved data, its `hello`
@@ -68,7 +74,7 @@ import { z } from 'zod'
 /** Client framing evolves independently of daemon framing. Bump only for breaking
  * changes; additive features negotiate capabilities. Each floor retains the edge
  * adapters needed for cached clients and rolling daemon upgrades. */
-export const CLIENT_WIRE_VERSION = 6
+export const CLIENT_WIRE_VERSION = 7
 
 /**
  * @deprecated Use {@link versionSupport}. This equality check is NOT what the

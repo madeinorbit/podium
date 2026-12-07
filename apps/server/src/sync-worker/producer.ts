@@ -163,6 +163,7 @@ async function* produceRecords(
     bytesBefore = 0,
     bytesAfter = 0
   let outcome = 'producer-failed'
+  let gap: number | undefined
   /** One wire line: a record to serialize, or a line's JSON text already serialized. */
   const line = (record: unknown) => {
     const t = performance.now()
@@ -197,8 +198,17 @@ async function* produceRecords(
     if (job.mode === 'delta') {
       const target = job.to ?? seq
       if (job.from > seq || target > seq) throw new SyncWorkerError('future-cursor')
+      // POD-7979: the gap counts every change of the feed in the range, visible or not, so
+      // it is an upper bound on the work and needs no row read. Measured on every delta,
+      // switch on or off and refused for retention too, so the log compares them.
+      gap = target - job.from
+      const cutoff = job.gapCutoff
       // The refusal reads the TRUE floor; only the advertised one is clamped.
       if (floorSeq > job.from + 1) throw new SyncWorkerError('compacted-or-unknown')
+      // Past the cutoff a reload costs less than the replay: refused before any change row
+      // is read or `syncMeta` is written.
+      if (cutoff !== undefined && target - job.from > cutoff)
+        throw new SyncWorkerError('gap-too-large')
       const minAvailableSeq = advertisedFloor(floorSeq, target)
       const { policy, anchors, sync } = context
       const kindTokens = await readKindTokens(sync, options.effectKinds)
@@ -217,7 +227,7 @@ async function* produceRecords(
           type: 'syncMeta',
           formatVersion: 1,
           mode: 'delta',
-          wireVersion: CLIENT_WIRE_VERSION,
+          wireVersion: job.wireVersion ?? CLIENT_WIRE_VERSION,
           wireSchemaDigest: wireSchemaDigest(),
           transferId: job.transferId,
           feedId: job.feedId,
@@ -301,7 +311,7 @@ async function* produceRecords(
       type: 'syncMeta',
       formatVersion: 1,
       mode: 'snapshot',
-      wireVersion: CLIENT_WIRE_VERSION,
+      wireVersion: job.wireVersion ?? CLIENT_WIRE_VERSION,
       wireSchemaDigest: wireSchemaDigest(),
       transferId: job.transferId,
       feedId: job.feedId,
@@ -397,6 +407,7 @@ async function* produceRecords(
       bytesAfter,
       queueWaitMs: 0,
       outcome,
+      ...(gap === undefined ? {} : { gap }),
       peakProcessRss,
       heapBefore,
       heapAfterPrefetch,

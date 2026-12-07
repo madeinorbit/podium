@@ -240,6 +240,12 @@ describe('HTTP sources', () => {
     const source = sources(() => new Response(JSON.stringify({ kind: 'bootstrap-required', reason }), { status: 409 }))
     expect(await source.delta.changesRange(cursor)).toEqual({ kind: 'bootstrap-required', reason })
   })
+  // POD-7979: a client of this version states it, so the server may tell it gap-too-large.
+  it('states its wire version on every sync request, and reads the gap-too-large refusal', async () => {
+    const source = sources(() => new Response(JSON.stringify({ kind: 'bootstrap-required', reason: 'gap-too-large' }), { status: 409 }))
+    expect(await source.delta.changesRange(cursor)).toEqual({ kind: 'bootstrap-required', reason: 'gap-too-large' })
+    expect(source.fetch).toHaveBeenCalledWith(expect.stringContaining('/sync/delta?'), expect.objectContaining({ headers: expect.objectContaining({ 'Podium-Wire-Version': String(CLIENT_WIRE_VERSION) }) }))
+  })
   it('rejects malformed refusals', async () => {
     await expect(sources(() => new Response('{}', { status: 409 })).delta.changesRange(cursor)).rejects.toBeInstanceOf(SyncCorruptContentError)
   })

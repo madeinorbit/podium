@@ -1332,6 +1332,10 @@ export class Replica implements DeviceCollectionReads {
           // POD-7552: the viewer's access moved in the gap the log cannot bridge.
           this.note('D14-RESCOPE')
           this.rebootstrap('rescope', false, range.reason)
+        } else if (range.reason === 'gap-too-large') {
+          // POD-7979: the log can bridge the gap, but a reload costs less.
+          this.note('D7-2-GAP-CUTOFF')
+          this.rebootstrap('gap-cutoff', false, range.reason)
         } else {
           this.note('D7-2-COMPACTED')
           this.rebootstrap('compacted', false, range.reason)
@@ -4896,7 +4900,7 @@ function rungFor(cause: RebootstrapCause): HealRung {
     case 'schema-version':
       return 6
     default:
-      // compacted, resync-required, rescope, cold-start
+      // compacted, gap-cutoff, resync-required, rescope, cold-start
       return 2
   }
 }

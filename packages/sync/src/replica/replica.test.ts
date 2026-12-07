@@ -2818,6 +2818,111 @@ describe('a marker walk that does not finish (POD-7560)', () => {
   })
 })
 
+// ───────────────────────────────────────────────────────────────────────────────
+describe('POD-7979 — a heal refused as gap-too-large reloads, once, under its own cause', () => {
+  /** A covers-by-provenance overlay over the store's own outbox (see the overlay seam block). */
+  const overlayOn = (outbox: InMemoryOutbox): OptimisticOverlayPort => ({
+    pending: (entity, entityId) =>
+      outbox
+        .list()
+        .filter((e) => e.entity === entity && e.entityId === entityId)
+        .map((e) => ({
+          mutationId: e.mutationId,
+          entity: e.entity,
+          entityId: e.entityId,
+          command: e.command,
+        })),
+    reduce: (base, command) => ({
+      kind: 'value',
+      value: { ...(base as object | undefined), ...(command as object) },
+    }),
+    covers: (evidence) => evidence.matches.length > 0,
+    retire: (evidence, span) => outbox.retireBatch(evidence.matches, span),
+  })
+
+  it('keeps the old rows readable until the load installs, and the outbox drains once after', async () => {
+    const h = harness({ overlay: (store) => overlayOn(store.outbox) })
+    await bootstrapped(h, 10, [session(1, 'cached', 'old')])
+    h.replica.disconnect()
+    // Queued while offline, before the reconnect.
+    for (const [id, entityId] of [
+      ['m1', 's1'],
+      ['m2', 's2'],
+    ] as const)
+      h.store.outbox.enqueue({
+        mutationId: asMutationId(id),
+        entity: 'session',
+        entityId,
+        command: { name: id },
+      })
+    h.events.length = 0
+    h.authority.changesRangeQueue = [{ kind: 'bootstrap-required', reason: 'gap-too-large' }]
+    const channel = h.authority.driveManually()
+
+    h.replica.connect()
+    for (let i = 0; i < 100 && h.authority.bootstrapCalls < 2; i += 1)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(h.authority.bootstrapCalls).toBe(2)
+    // Mid-load: the rows the device held are still on screen, the queued work still queued.
+    expect(h.replica.posture).toBe('bootstrapping')
+    expect(h.replica.view('session', 'cached')).toEqual({ name: 'old' })
+    expect(h.store.outbox.list().map((e) => e.mutationId)).toEqual(['m1', 'm2'])
+
+    channel.push(bootstrapChunk(40, [session(40, 'fresh', 'new')], true))
+    await h.replica.settled()
+
+    expect(h.replica.posture).toBe('live')
+    expect(h.replica.cursor?.seq).toBe(40)
+    expect(h.replica.view('session', 'fresh')).toEqual({ name: 'new' })
+    // Not in the finished load: swept only now.
+    expect(h.replica.view('session', 'cached')).toBeUndefined()
+    // One heal, one reload under its own cause and the refusal reason; no second heal or load.
+    expect(h.events.filter((e) => e.type === 'heal')).toMatchObject([
+      { cause: 'gap', rung: 1, reason: 'resume' },
+      { cause: 'gap-cutoff', rung: 2, reason: 'gap-too-large' },
+    ])
+    expect(h.authority.changesRangeCalls).toEqual([cursorAt(10)])
+    expect(h.authority.bootstrapCalls).toBe(2)
+    expect(h.replica.trace).toContain('D7-2-GAP-CUTOFF')
+    expect(h.replica.trace).not.toContain('D7-2-COMPACTED')
+    // The reload left the outbox whole: nothing lost, nothing doubled.
+    expect(h.store.outbox.list().map((e) => e.mutationId)).toEqual(['m1', 'm2'])
+
+    // The queued commands land after the reconnect; each retires exactly once.
+    await h.replica.receive(
+      deltaFrame(40, 42, [
+        session(41, 's1', 'm1', { causationId: 'c1', mutationId: asMutationId('m1') }),
+        session(42, 's2', 'm2', { causationId: 'c2', mutationId: asMutationId('m2') }),
+      ]),
+    )
+    await h.replica.settled()
+    expect(h.store.outbox.list()).toEqual([])
+    expect(h.store.outbox.batches.flat().map((intent) => intent.mutationId)).toEqual([
+      asMutationId('m1'),
+      asMutationId('m2'),
+    ])
+    expect(h.replica.view('session', 's1')).toEqual({ name: 'm1' })
+  })
+
+  it('a socket resync for the cutoff reloads on the resync rung, its reason kept for telemetry', async () => {
+    const h = harness()
+    await bootstrapped(h, 10, [])
+    h.events.length = 0
+    h.authority.slice = { snapshotSeq: 20, rows: [] }
+    await h.replica.receive({
+      kind: 'resync-required',
+      feedId: FEED_ID,
+      epoch: EPOCH,
+      reason: 'gap-too-large',
+    })
+    await h.replica.settled()
+    expect(h.events.filter((e) => e.type === 'heal')).toMatchObject([
+      { cause: 'resync-required', reason: 'gap-too-large' },
+    ])
+    expect(h.authority.bootstrapCalls).toBe(2)
+  })
+})
+
 describe('transition-table totality — the table must AGREE with the machine', () => {
   it('every row of the ADR transition table is driven by this suite', () => {
     const declared = REPLICA_TRANSITIONS.map((row) => row.id)
@@ -2894,6 +2999,7 @@ describe('transition-table totality — the table must AGREE with the machine', 
 /** A rebootstrap cause exists for every terminal rung — a compile-time completeness check. */
 const CAUSES: Record<RebootstrapCause, true> = {
   compacted: true,
+  'gap-cutoff': true,
   'resync-required': true,
   rescope: true,
   malformed: true,

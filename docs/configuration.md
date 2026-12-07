@@ -282,6 +282,41 @@ reachable. Neither should be settable from a process environment that a
 supervisor, a container platform, or a stray `.env` file can populate by
 accident. They are file-and-command only.
 
+## The delta gap cutoff — `features["sync-delta-gap-cutoff"]` and `sync.deltaGapCutoff`
+
+A client that reconnects replays every change it missed (`GET /sync/delta`). Past a
+point the replay costs more than a full reload. With the cutoff on, the server refuses a
+catch-up longer than the threshold and the client reloads instead, over the path it
+already has.
+
+```json
+{ "features": { "sync-delta-gap-cutoff": true }, "sync": { "deltaGapCutoff": 17000 } }
+```
+
+- **The switch**, `sync-delta-gap-cutoff`, is a hidden feature, **off by default**. Set it
+  in `config.json` as above; a source build also lists it in Settings → Labs. It is read
+  for each request, so a change needs no restart.
+- **The threshold**, `sync.deltaGapCutoff`, is a number of changes, default **17,000**.
+  File only. A value that is not a positive whole number is ignored and the default
+  applies. The default is where a replay passes a full reload in bytes on a measured
+  instance: a replayed change averages about 1.9 KB, a reloaded record about 0.93 KB, and
+  a full reload is about 35,000 records.
+- **What counts** is the gap: every change in the feed between the client's position and
+  the head, whether the client may see it or not. It is known from the head alone, so a
+  refusal reads no change.
+- **Where it applies.** `GET /sync/delta` refuses with `bootstrap-required`. A socket that
+  resumes with a gap over the threshold is answered with `feedResyncRequired` (reason
+  `gap-too-large`) instead of being caught up over the socket. In both, an access change
+  inside the gap makes the answer a rescope, as for a position past retention.
+- **Client versions.** A client of wire version 7 or later states its version on every
+  sync request (`Podium-Wire-Version`) and is told `gap-too-large`. An older client sends
+  no version and is told `compacted-or-unknown`; both reload. The client keeps its rows on
+  screen during the reload and keeps its queued changes.
+- **Logs.** Every `sync transfer finished` line of a delta carries `gap`, switch on or
+  off, so days with it on and off can be compared. While the switch is on the line also
+  carries `gapCutoff`; a refused one has outcome `gap-too-large` and recovery reason
+  `gap-cutoff`. With the switch off responses are as before.
+
 ## `PODIUM_VAULT_KEY_FILE` — a path, never the key
 
 The vault that encrypts stored secrets is unlocked by a key file kept outside the

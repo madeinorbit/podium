@@ -216,6 +216,20 @@ export const REPLICA_TRANSITIONS: readonly TransitionRow[] = [
     adr: 'ADR 2 D7 rung 2',
   },
   {
+    id: 'D7-2-GAP-CUTOFF',
+    // POD-7979. The log still holds the gap, but it is longer than a reload costs, so the
+    // authority declines to replay it. The effect is D7-2-COMPACTED's; only the cause differs,
+    // so telemetry tells a cutoff from retention.
+    from: ['healing'],
+    input: 'changesRange reply',
+    condition: 'reply is bootstrap-required with reason gap-too-large',
+    effect:
+      'Re-bootstrap (scoped). Old rows stay readable until the load installs. KEEP THE OUTBOX.',
+    to: ['bootstrapping'],
+    rung: 2,
+    adr: 'ADR 2 D7 rung 2; design catch-up-after-absence §6',
+  },
+  {
     id: 'D7-2-RESYNC',
     from: ['live', 'healing', 'stale'],
     input: 'resync-required control frame',

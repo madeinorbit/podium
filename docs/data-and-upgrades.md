@@ -130,9 +130,16 @@ A client app and the server speak a numbered wire. `/version` reports the server
 (`wireVersion`, `minSupportedVersion`); a client app outside it is refused, not served data it
 cannot read. Each socket upgrade (`/client`, `/feed`) names the app's wire, and the server
 answers one outside its window with HTTP 426, whose body names the window it speaks
-(`Upgrade Required: this server speaks wire 6 to 6`). A saved-data download over HTTP
-(`/sync/bootstrap`, `/sync/delta`) names the server's wire in its first record, and an app on
-another wire refuses it.
+(`Upgrade Required: this server speaks wire 6 to 7`). A saved-data download over HTTP
+(`/sync/bootstrap`, `/sync/delta`) names a wire in its first record, and an app on another
+wire refuses it. Since wire 7 an app states its wire on each such request
+(`Podium-Wire-Version`) and the answer is written in it; a request that states none is
+answered as wire 6, and one outside the window is refused with 426.
+
+Wire 7 (POD-7979) keeps the floor at 6. It adds one refusal a wire-7 app can read: a catch-up
+longer than the server's gap cutoff is refused as `gap-too-large`, and a wire-6 app is told
+`compacted-or-unknown` for the same case. Both reload. Socket frames are the same on both
+wires ([configuration.md](configuration.md#the-delta-gap-cutoff--featuressync-delta-gap-cutoff-and-syncdeltagapcutoff)).
 
 Wire 6 (POD-7769) raised the floor to 6: saved data reaches a client app on `/feed` only, a
 connection of its own to the Sync process. A wire-5 app cannot be served, so:

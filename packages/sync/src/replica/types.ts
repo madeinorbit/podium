@@ -252,6 +252,12 @@ export type HealRung = 0 | 1 | 2 | 3 | 4 | 5 | 6
 export type RebootstrapCause =
   /** rung 2 — cursor below `minAvailableSeq`, or the authority said so. */
   | 'compacted'
+  /**
+   * rung 2 — POD-7979: the authority refused the heal as `gap-too-large`, a gap longer
+   * than a reload costs. A reload like `compacted`, under its own cause so telemetry
+   * separates a cutoff from retention.
+   */
+  | 'gap-cutoff'
   /** rung 2 — ADR 2 D9 backpressure demotion. */
   | 'resync-required'
   /** rung 2 — Amendment 1 D14.4: the principal's rights changed. */

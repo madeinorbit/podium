@@ -31,6 +31,7 @@ import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
+import type { GapCutoff } from '../sync/gap-cutoff'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
 import { FEED_SEND_QUEUE_MAX_BYTES } from './feed-send-budget'
@@ -49,6 +50,8 @@ const log = createLogger('server:gateway')
  * anyone thought to ask.
  */
 const MIN_RESUME_WIRE_VERSION = 2
+/** POD-7979 — a resume refused by the gap cutoff: the `feedResyncRequired` reason. */
+export const GAP_TOO_LARGE = 'gap-too-large'
 
 /** POD-7552 — the reason a refused resume is answered as a rescope. */
 export const ACCESS_MOVED_IN_GAP = 'access-moved-in-gap'
@@ -127,6 +130,14 @@ export interface FeedServingDeps {
   readonly accessAnswer?: 'recorded-mark' | 'durable-rows'
   /** The gateway's ONE routing table, shared with room presence. */
   readonly subscriptions: SubscriptionRegistry
+  /**
+   * POD-7979 — the delta gap cutoff (`sync/gap-cutoff.ts`). The first socket of a workspace
+   * in a process starts the log tail at its own cursor and is handed the whole gap over the
+   * socket, so the bound `/sync/delta` keeps must hold at resume too: a resume behind by
+   * more changes than the threshold, with the switch on, is answered as a resync. Absent:
+   * never.
+   */
+  readonly gapCutoff?: GapCutoff
 
   /**
    * A delivery moves someone's access (a rescope, or a batch with a visibility edge for the
@@ -387,8 +398,9 @@ export class FeedServing {
       }
       // POD-7552: the rows that would show an access move in the gap are pruned,
       // so the log cannot tell; the access-move log can.
+      // POD-7979: a gap past the cutoff is not handed on either, so it is asked the same.
       const rescope =
-        refusal === 'compacted-or-unknown' &&
+        (refusal === 'compacted-or-unknown' || refusal === GAP_TOO_LARGE) &&
         resumeFrom !== undefined &&
         (await this.movedInGap(principal, resumeFrom.seq, cursor.seq))
       await this.serveResume(peer, principal, routingPrincipal, cursor, refusal, rescope)
@@ -440,7 +452,8 @@ export class FeedServing {
     // A cursor from the FUTURE is not resumable either: the replica claims to hold
     // rows this authority has not written, which on a restored/reset database is
     // exactly what happens.
-    if (cursor.seq > (await this.deps.authority.cursor())) return 'future-cursor'
+    const head = await this.deps.authority.cursor()
+    if (cursor.seq > head) return 'future-cursor'
     // RETENTION, in `change-log.ts`'s exact spelling: the log can serve a cursor
     // iff every change in `(cursor, max]` is retained, i.e. iff
     // `cursor + 1 >= minAvailableSeq`. ADR 2 D7 rung 2's shorthand
@@ -448,9 +461,19 @@ export class FeedServing {
     // needless world at exactly `cursor === min - 1`; both are safe, and the
     // exact form is free. The floor is total (POD-7593): a fully pruned log reads
     // `head + 1`, so only a cursor at the head resumes.
-    return cursor.seq + 1 >= (await this.position.retention.minAvailableSeq())
-      ? undefined
-      : 'compacted-or-unknown'
+    if (cursor.seq + 1 < (await this.position.retention.minAvailableSeq()))
+      return 'compacted-or-unknown'
+    // POD-7979: the head was read above, so the gap costs nothing; the switch (a settings
+    // read) is asked only when the gap is over the threshold. A switch that cannot be read
+    // resumes, as before it existed.
+    const cutoff = this.deps.gapCutoff
+    if (
+      cutoff !== undefined &&
+      head - cursor.seq > cutoff.threshold() &&
+      (await cutoff.enabled().catch(() => false))
+    )
+      return GAP_TOO_LARGE
+    return undefined
   }
 
   /**

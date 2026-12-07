@@ -1,6 +1,6 @@
 /** HTTP sync v1: UTF-8 NDJSON. See docs/spec/sync-http-stream.md. */
 import { z } from 'zod'
-import { CLIENT_WIRE_VERSION } from '../version'
+import { CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION } from '../version'
 import { CollectionComplete, FeedStubsMessage, SyncPolicy } from './collections'
 import {
   CertifiedRangeFields,
@@ -55,6 +55,8 @@ export const SyncRecoveryReason = z.enum([
   'markers',
   'interrupted-bootstrap',
   'collection-demand',
+  /** POD-7979: the server refused a delta longer than its gap cutoff. */
+  'gap-cutoff',
   'unknown',
 ])
 export type SyncRecoveryReason = z.infer<typeof SyncRecoveryReason>
@@ -72,6 +74,8 @@ export function syncRecoveryReason(reason: string | undefined): SyncRecoveryReas
       return 'cursor-ahead'
     case 'corrupt-payload':
       return 'malformed'
+    case 'gap-too-large':
+      return 'gap-cutoff'
   }
   const parsed = SyncRecoveryReason.safeParse(reason)
   return parsed.success ? parsed.data : 'unknown'
@@ -86,6 +90,13 @@ export const SyncBootstrapRequiredReason = z.enum([
   'rescope',
   'future-cursor',
   'invalid-target',
+  /**
+   * POD-7979: the range is longer than the server's gap cutoff, so a reload costs less than
+   * the replay. Sent only to a client of {@link SYNC_GAP_TOO_LARGE_WIRE_VERSION} or later
+   * ({@link syncRefusalReasonFor}); an older one, whose parser refuses an unknown reason,
+   * is told `compacted-or-unknown`, which it already answers by reloading.
+   */
+  'gap-too-large',
 ])
 export type SyncBootstrapRequiredReason = z.infer<typeof SyncBootstrapRequiredReason>
 export const SyncBootstrapRequired = z.object({
@@ -93,6 +104,47 @@ export const SyncBootstrapRequired = z.object({
   reason: SyncBootstrapRequiredReason,
 })
 export type SyncBootstrapRequired = z.infer<typeof SyncBootstrapRequired>
+
+/**
+ * POD-7979 — the client wire version an HTTP sync request states. The window is
+ * `[MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]`; an answer is written in the version the
+ * request states (its `syncMeta.wireVersion` and its refusal reasons), because a client
+ * checks `wireVersion` against its own and parses refusal reasons strictly.
+ */
+export const SYNC_WIRE_VERSION_HEADER = 'Podium-Wire-Version'
+/**
+ * The version of a request that states none: every client before version 7 sent no
+ * {@link SYNC_WIRE_VERSION_HEADER}. Fixed at 6, not the floor: once the floor passes 6 a
+ * request without the header comes from a client outside the window.
+ */
+export const SYNC_UNSTATED_WIRE_VERSION = 6
+/** The first client wire version that knows the `gap-too-large` refusal (POD-7979). */
+export const SYNC_GAP_TOO_LARGE_WIRE_VERSION = 7
+
+/**
+ * The client wire version a sync request states: {@link SYNC_UNSTATED_WIRE_VERSION} when it
+ * states none, `undefined` when what it states is not a version this server serves (the
+ * route answers 426).
+ */
+export function syncRequestWireVersion(stated: string | null): number | undefined {
+  if (stated === null) return inWindow(SYNC_UNSTATED_WIRE_VERSION)
+  if (!/^[1-9][0-9]{0,3}$/.test(stated)) return undefined
+  return inWindow(Number(stated))
+}
+function inWindow(version: number): number | undefined {
+  return version >= MIN_CLIENT_WIRE_VERSION && version <= CLIENT_WIRE_VERSION ? version : undefined
+}
+
+/** A refusal reason in the vocabulary of the client wire version that receives it. */
+export function syncRefusalReasonFor(
+  reason: SyncBootstrapRequiredReason,
+  wireVersion: number,
+): SyncBootstrapRequiredReason {
+  return reason === 'gap-too-large' && wireVersion < SYNC_GAP_TOO_LARGE_WIRE_VERSION
+    ? 'compacted-or-unknown'
+    : reason
+}
+
 export const SyncErrorReason = z.enum([
   'compressor-failed',
   'read-failed',

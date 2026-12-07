@@ -96,6 +96,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { ServerMode } from './server-mode'
 import type { SessionStore } from './store'
 import { StoreDatabase, type StoreWakeUpOptions, storeWakeUpOptions } from './store'
+import { gapCutoffGate } from './sync/gap-cutoff'
 import { readKindTokens } from './sync/kind-tokens'
 import { createWorkspaceEdge, routedPath, type ServedWorkspace } from './workspace-edge'
 
@@ -337,6 +338,9 @@ export async function startSyncProcess(options: SyncProcessOptions): Promise<Syn
       position,
       accessAnswer: 'durable-rows',
       subscriptions: new SubscriptionRegistry(),
+      // POD-7979: the bound `/sync/delta` keeps, at resume. The settings are read only for a
+      // resume whose gap is over the threshold.
+      gapCutoff: gapCutoffGate(() => store.settings.getSettings()),
       // A delivery that moved someone's access is held until their member row is read again:
       // a member removed by that commit gets no frame of it, nor of a later one.
       beforeAccessMove: async () => {

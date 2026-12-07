@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   parseSyncDeltaQuery, parseSyncRecord, SyncMeta, SyncRecord, SyncErrorReason,
   SyncBootstrapRequired, SYNC_LINE_MAX_BYTES, validateSyncDeltaChain,
-  type SyncRecordLenient,
+  type SyncRecordLenient, SyncBootstrapRequiredReason, syncRecoveryReason, syncRefusalReasonFor,
+  syncRequestWireVersion, SYNC_GAP_TOO_LARGE_WIRE_VERSION, SYNC_UNSTATED_WIRE_VERSION,
 } from './sync-stream'
+import { CLIENT_WIRE_VERSION, MIN_CLIENT_WIRE_VERSION } from '../version'
 import { SYNC_WIRE_FIXTURES } from './sync-stream.fixtures'
 import golden from './wire-golden.json'
 import { WelcomeMessage } from './terminal'
@@ -168,5 +170,32 @@ describe('the policy in the load header (POD-7161)', () => {
     // A policy of the release before (a record cap, no budgets) is refused.
     const { memoryBudgetMb: _m, diskBudgetMb: _d, diskMaxIdleDays: _a, ...old } = policy
     expect(SyncPolicy.safeParse({ ...old, cacheCap: 1_000 }).success).toBe(false)
+  })
+})
+
+describe('the gap cutoff refusal and the stated wire version (POD-7979)', () => {
+  it('parses gap-too-large and maps it to its own recovery reason', () => {
+    expect(SyncBootstrapRequired.parse({ kind: 'bootstrap-required', reason: 'gap-too-large' }))
+      .toEqual({ kind: 'bootstrap-required', reason: 'gap-too-large' })
+    expect(syncRecoveryReason('gap-too-large')).toBe('gap-cutoff')
+    expect(syncRecoveryReason('gap-cutoff')).toBe('gap-cutoff')
+    expect(syncRecoveryReason('compacted-or-unknown')).toBe('retention')
+  })
+
+  it('reads the version a request states; none is version 6; outside the window is none', () => {
+    expect(SYNC_UNSTATED_WIRE_VERSION).toBe(6)
+    expect(syncRequestWireVersion(null)).toBe(6)
+    expect(syncRequestWireVersion('6')).toBe(6)
+    expect(syncRequestWireVersion(String(CLIENT_WIRE_VERSION))).toBe(CLIENT_WIRE_VERSION)
+    for (const stated of [String(MIN_CLIENT_WIRE_VERSION - 1), String(CLIENT_WIRE_VERSION + 1), '', '07', 'x', '7.0'])
+      expect(syncRequestWireVersion(stated)).toBeUndefined()
+  })
+
+  it('tells gap-too-large only to a client that knows it', () => {
+    expect(SYNC_GAP_TOO_LARGE_WIRE_VERSION).toBe(7)
+    expect(syncRefusalReasonFor('gap-too-large', 7)).toBe('gap-too-large')
+    expect(syncRefusalReasonFor('gap-too-large', 6)).toBe('compacted-or-unknown')
+    for (const reason of SyncBootstrapRequiredReason.options.filter((r) => r !== 'gap-too-large'))
+      expect(syncRefusalReasonFor(reason, 6)).toBe(reason)
   })
 })
