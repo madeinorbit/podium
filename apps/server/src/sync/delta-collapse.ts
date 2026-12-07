@@ -4,8 +4,10 @@
  * With `sync-delta-collapse` on, `GET /sync/delta` answers a range with each changed record
  * once, in its last state in the range, and refuses a range of more changes than the scan
  * bound as `gap-too-large`. The route resolves it per request and hands the bound to the
- * worker job, which must not read settings. The socket resume is not touched: it carries
- * the gap uncollapsed and stays bounded by the gap cutoff (`gap-cutoff.ts`).
+ * worker job, which must not read settings. A socket resume asks it too
+ * (`FeedServing.resumeRefusal`): a gap past the gap cutoff's threshold and inside the scan
+ * bound is framed from the head, so the socket does not carry it uncollapsed and the client
+ * heals it over the collapsed delta; a gap past the scan bound is `gap-too-large` there too.
  *
  * Two halves, as the cutoff's: {@link DeltaCollapse.scanBound} is config.json, cached by
  * `loadConfig` and read without I/O inside its stat window; {@link DeltaCollapse.enabled}

@@ -31,6 +31,7 @@ import { perfPrincipal } from '../modules/perf/principal'
 import { perf } from '../modules/perf/registry'
 import { runAtRoot, withReadScope } from '../publication-scope'
 import type { WorkspaceWakeUps } from '../store/workspace-wake-up'
+import type { DeltaCollapse } from '../sync/delta-collapse'
 import type { GapCutoff } from '../sync/gap-cutoff'
 import { feedPeerTraceEnabled, traceFeedPeer } from './feed-peer-trace'
 import { type FeedAccessMovesPort, FeedPosition } from './feed-position'
@@ -52,6 +53,12 @@ const log = createLogger('server:gateway')
 const MIN_RESUME_WIRE_VERSION = 2
 /** POD-7979 — a resume refused by the gap cutoff: the `feedResyncRequired` reason. */
 export const GAP_TOO_LARGE = 'gap-too-large'
+/**
+ * POD-7981 — a resume granted, but framed from the head: the gap is past the cutoff and
+ * inside the collapsed delta's scan bound, so the client heals it over the collapsed HTTP
+ * delta instead of being handed it uncollapsed over the socket. Never on the wire.
+ */
+const HEAL_OVER_HTTP = Symbol('heal-over-http')
 
 /** POD-7552 — the reason a refused resume is answered as a rescope. */
 export const ACCESS_MOVED_IN_GAP = 'access-moved-in-gap'
@@ -138,6 +145,14 @@ export interface FeedServingDeps {
    * never.
    */
   readonly gapCutoff?: GapCutoff
+  /**
+   * POD-7981 — the collapsed delta switch (`sync/delta-collapse.ts`). On, a resume behind by
+   * more changes than the gap cutoff's threshold and at most the collapse scan bound is
+   * granted but framed from the head, so the gap is healed by one collapsed `/sync/delta`;
+   * one behind by more than the scan bound is answered `gap-too-large`, as that delta would
+   * be. Absent or off: the cutoff alone decides, as POD-7979 left it.
+   */
+  readonly deltaCollapse?: DeltaCollapse
 
   /**
    * A delivery moves someone's access (a rescope, or a batch with a visibility edge for the
@@ -384,9 +399,9 @@ export class FeedServing {
   ): Promise<void> {
     // Capture the resume decision and install publication position in one read scope.
     return withReadScope(async () => {
-      const refusal =
+      const decision =
         resumeFrom === undefined ? undefined : await this.resumeRefusal(peer, resumeFrom)
-      if (resumeFrom !== undefined && refusal === undefined) {
+      if (resumeFrom !== undefined && decision === undefined) {
         await this.serveResume(peer, principal, routingPrincipal, resumeFrom)
         return
       }
@@ -399,10 +414,29 @@ export class FeedServing {
       // POD-7552: the rows that would show an access move in the gap are pruned,
       // so the log cannot tell; the access-move log can.
       // POD-7979: a gap past the cutoff is not handed on either, so it is asked the same.
+      // POD-7981: nor is one healed over HTTP from the head: an access move rescopes it.
       const rescope =
-        (refusal === 'compacted-or-unknown' || refusal === GAP_TOO_LARGE) &&
+        (decision === 'compacted-or-unknown' ||
+          decision === GAP_TOO_LARGE ||
+          decision === HEAL_OVER_HTTP) &&
         resumeFrom !== undefined &&
         (await this.movedInGap(principal, resumeFrom.seq, cursor.seq))
+      if (decision === HEAL_OVER_HTTP && resumeFrom !== undefined && !rescope) {
+        // Resumed at the client's own cursor and framed from the head, as a socket that
+        // joins a tail already past its cursor is: its first frame starts above the cursor,
+        // and the client heals `(cursor, head]` over the collapsed `/sync/delta` by cursor.
+        await this.serveResume(
+          peer,
+          principal,
+          routingPrincipal,
+          resumeFrom,
+          undefined,
+          false,
+          cursor.seq,
+        )
+        return
+      }
+      const refusal = decision === HEAL_OVER_HTTP ? GAP_TOO_LARGE : decision
       await this.serveResume(peer, principal, routingPrincipal, cursor, refusal, rescope)
     })
   }
@@ -440,7 +474,7 @@ export class FeedServing {
   private async resumeRefusal(
     peer: FeedPeer,
     cursor: FeedCursorField,
-  ): Promise<string | undefined> {
+  ): Promise<string | typeof HEAL_OVER_HTTP | undefined> {
     if (peer.wireVersion < MIN_RESUME_WIRE_VERSION) return 'cursor-rejected'
     // IDENTITY FIRST (ADR 2 D1). A seq from another feed, or one presented against
     // an epoch this server has rolled past, is not a smaller number — it is a
@@ -466,10 +500,20 @@ export class FeedServing {
     // POD-7979: the head was read above, so the gap costs nothing; the switch (a settings
     // read) is asked only when the gap is over the threshold. A switch that cannot be read
     // resumes, as before it existed.
+    const gap = head - cursor.seq
     const cutoff = this.deps.gapCutoff
+    // POD-7981: with the collapsed delta on, its scan bound is the bound, and a gap past the
+    // cutoff's threshold is healed over HTTP, collapsed. Asked only for a gap over either.
+    const collapse = this.deps.deltaCollapse
+    if (
+      collapse !== undefined &&
+      (gap > collapse.scanBound() || (cutoff !== undefined && gap > cutoff.threshold())) &&
+      (await collapse.enabled().catch(() => false))
+    )
+      return gap > collapse.scanBound() ? GAP_TOO_LARGE : HEAL_OVER_HTTP
     if (
       cutoff !== undefined &&
-      head - cursor.seq > cutoff.threshold() &&
+      gap > cutoff.threshold() &&
       (await cutoff.enabled().catch(() => false))
     )
       return GAP_TOO_LARGE
@@ -504,6 +548,8 @@ export class FeedServing {
     cursor: FeedCursorField,
     resyncReason?: string,
     rescope = false,
+    /** POD-7981 — frame the connection from here, above the cursor it is resumed at. */
+    framedFrom: number = cursor.seq,
   ): Promise<void> {
     const t0 = performance.now()
     const perfKey = perfPrincipal(this.deps.workspaceId, principal)
@@ -541,7 +587,7 @@ export class FeedServing {
     // POD-7288: framed from the later of its own position and this process's log tail, in
     // the same turn as the tail is told: below the tail it would be certified a range the
     // tail handed on before it arrived (`feed-tail.ts`).
-    const position = this.retainPrincipal(peer.id, principal, routingPrincipal, cursor.seq)
+    const position = this.retainPrincipal(peer.id, principal, routingPrincipal, framedFrom)
     this.connections.set(peer.id, this.publisher.connect(peer.id, position, principal))
     const durationMs = performance.now() - t0
     // The counterpart of `feedBootstrap.total`, under its own name: a resumed
