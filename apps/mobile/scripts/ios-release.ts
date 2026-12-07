@@ -210,6 +210,7 @@ async function awaitBuild(build: string): Promise<void> {
   const app = await findApp(get, bundleId)
   if (!app) throw new Error(`No App Store Connect app record for ${bundleId}.`)
   const deadline = Date.now() + 45 * 60_000
+  let validSince: number | undefined
   for (;;) {
     const builds = await get(
       `/v1/builds?filter[app]=${app.id}&filter[version]=${encodeURIComponent(build)}&include=betaGroups`,
@@ -222,16 +223,20 @@ async function awaitBuild(build: string): Promise<void> {
       const groups = (builds.included ?? [])
         .filter((x: any) => x.type === 'betaGroups')
         .map((x: any) => x.attributes.name)
-      summary('TestFlight', [
-        `Build ${build} processed by Apple (VALID).`,
-        `TestFlight groups: ${groups.length ? groups.join(', ') : 'none yet'}`,
-      ])
-      if (!groups.includes(TESTFLIGHT_GROUP)) {
-        throw new Error(
-          `Build ${build} is not in the "${TESTFLIGHT_GROUP}" group; turn on its automatic distribution.`,
-        )
+      // Automatic distribution adds the build to the group a minute or two after processing.
+      validSince ??= Date.now()
+      if (groups.includes(TESTFLIGHT_GROUP) || Date.now() - validSince > 15 * 60_000) {
+        summary('TestFlight', [
+          `Build ${build} processed by Apple (VALID).`,
+          `TestFlight groups: ${groups.length ? groups.join(', ') : 'none'}`,
+        ])
+        if (!groups.includes(TESTFLIGHT_GROUP)) {
+          throw new Error(
+            `Build ${build} did not reach the "${TESTFLIGHT_GROUP}" group within 15 minutes; turn on its automatic distribution.`,
+          )
+        }
+        return
       }
-      return
     }
     if (state === 'FAILED' || state === 'INVALID')
       throw new Error(`Apple rejected build ${build}: ${state}`)
