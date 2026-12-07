@@ -788,3 +788,79 @@ describe(`the collapsed delta's statements [${ENGINE}]`, () => {
 
 /** The uncollapsed delta's five, plus the names read and the rows read by seq. */
 const COLLAPSED_DELTA_STATEMENTS = 6
+
+/**
+ * POD-7981 criterion 8 — THE BENCH, on whichever engine the lane runs: 200,000 changes over
+ * 5,000 records, served uncollapsed and collapsed over the same range at the production page
+ * size. Reports rows sent, bytes, time to first byte, total time and peak memory for each, cold
+ * (first job after seeding) and warm. Off unless `PODIUM_COLLAPSE_BENCH=1`; it asserts only that
+ * the collapsed answer sends at most one row per record.
+ */
+describe.runIf(process.env.PODIUM_COLLAPSE_BENCH === '1')(`collapse bench [${ENGINE}]`, () => {
+  const CHANGES = Number(process.env.PODIUM_COLLAPSE_BENCH_CHANGES ?? 200_000)
+  const RECORDS = 5_000
+
+  it(`${CHANGES} changes over ${RECORDS} records`, async () => {
+    const w = await openWorld()
+    try {
+      const ids = Array.from({ length: RECORDS }, (_, i) => `s${i}`)
+      for (const id of ids) await w.sessions.upsertSession(fixtureWriteScope(), session(id))
+      await w.sync.appendChanges(
+        [{ entity: 'session', entityId: 'before', op: 'upsert', payload: '{}' }],
+        1,
+      )
+      const from = await w.sync.maxChangeSeq()
+      // A realistic row: a session value of about 1.5 KB.
+      const payload = JSON.stringify({ title: 'x'.repeat(1_400), n: 0 })
+      const batch: { entity: 'session'; entityId: string; op: 'upsert'; payload: string }[] = []
+      for (let i = 0; i < CHANGES; i += 1) {
+        batch.push({ entity: 'session', entityId: ids[i % RECORDS]!, op: 'upsert', payload })
+        if (batch.length === 1_000) await w.sync.appendChanges(batch.splice(0), 1)
+      }
+      if (batch.length > 0) await w.sync.appendChanges(batch.splice(0), 1)
+      const head = await w.sync.maxChangeSeq()
+      const measure = async (label: string, extra: Partial<SyncJob>) => {
+        const started = performance.now()
+        let firstByteMs: number | undefined
+        let bytes = 0
+        let metrics: BootstrapMetrics | undefined
+        let rss = process.memoryUsage().rss
+        for await (const chunk of produceBootstrap(
+          w.location,
+          job({ mode: 'delta', from, deadlineMs: Date.now() + 600_000, ...extra }),
+          new AbortController().signal,
+          () => {},
+          (value) => {
+            metrics = value
+          },
+        )) {
+          firstByteMs ??= performance.now() - started
+          bytes += chunk.byteLength
+          rss = Math.max(rss, process.memoryUsage().rss)
+        }
+        const row = {
+          engine: ENGINE,
+          label,
+          gap: head - from,
+          rows: metrics?.rows,
+          scanned: metrics?.scanned,
+          bytes,
+          firstByteMs: Math.round(firstByteMs ?? 0),
+          totalMs: Math.round(performance.now() - started),
+          peakRssMb: Math.round(Math.max(rss, metrics?.peakProcessRss ?? 0) / 1e6),
+          heapAfterMb: Math.round(process.memoryUsage().heapUsed / 1e6),
+        }
+        console.log(`COLLAPSE-BENCH ${JSON.stringify(row)}`)
+        return row
+      }
+      const collapse = { collapse: { scanBound: 1_000_000 } }
+      await measure('collapsed cold', collapse)
+      const collapsed = await measure('collapsed warm', collapse)
+      await measure('uncollapsed cold', {})
+      await measure('uncollapsed warm', {})
+      expect(collapsed.rows).toBeLessThanOrEqual(RECORDS)
+    } finally {
+      await w.close()
+    }
+  }, 1_800_000)
+})
