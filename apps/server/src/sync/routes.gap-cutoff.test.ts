@@ -143,7 +143,7 @@ const gateOf = (threshold: number, on: boolean | 'unreadable' = true) => {
 }
 
 /** The fields of the one 'sync transfer finished' line a request logged. */
-function finished(log: ReturnType<typeof vi.spyOn>): Record<string, unknown> {
+function finished(log: { mock: { calls: unknown[][] } }): Record<string, unknown> {
   const calls = log.mock.calls.filter((call) => call[0] === 'sync transfer finished')
   expect(calls).toHaveLength(1)
   return calls[0]![1] as Record<string, unknown>
