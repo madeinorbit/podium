@@ -2,12 +2,13 @@
 /**
  * App Store Connect side of the iOS TestFlight workflow (.github/workflows/ios-testflight.yml).
  *
- *   bun scripts/ios-release.ts check            read-only: app record, registered bundle ID, next build number
+ *   bun scripts/ios-release.ts check                     app record, bundle ID, signing profile, Founders group, next build number
  *   bun scripts/ios-release.ts stamp <build> [version]   write the build number (and version) into app.json
+ *   bun scripts/ios-release.ts profile <file>            download the App Store profile into <file>; prints its UUID
+ *   bun scripts/ios-release.ts await <build>             wait until Apple has processed <build>, then report its TestFlight groups
  *
- * `check` only sends GET requests, each with its own two-minute JWT scoped to that one request,
- * so the token cannot write even if it leaked. With GITHUB_ENV set it exports
- * PODIUM_IOS_BUILD_NUMBER for the later steps; the job summary gets the report.
+ * The API key only reads, except Apple's own processing of an upload. With GITHUB_ENV set, `check`
+ * exports PODIUM_IOS_BUILD_NUMBER for the later steps; reports go to the job summary.
  *
  * Credentials: APPLE_API_KEY (key ID), APPLE_API_ISSUER, and APPLE_API_KEY_PATH (the .p8 file).
  */
@@ -16,6 +17,10 @@ import { join } from 'node:path'
 
 const appJsonPath = join(import.meta.dir, '..', 'app.json')
 const api = 'https://api.appstoreconnect.apple.com'
+/** The App Store provisioning profile CI signs with. It must contain the Apple Distribution certificate in APPLE_CERTIFICATE. */
+export const PROFILE_NAME = 'Podium App Store'
+/** The internal TestFlight group that receives every build. */
+export const TESTFLIGHT_GROUP = 'Founders'
 
 interface AppJson {
   expo: { version: string; ios: { bundleIdentifier: string; buildNumber: string } }
@@ -56,23 +61,16 @@ function pemToPkcs8(pem: string): Uint8Array {
   return Buffer.from(body, 'base64')
 }
 
-/** An ES256 App Store Connect token valid for two minutes and for exactly one request. */
-export async function scopedToken(
+/** An ES256 App Store Connect token, valid for ten minutes. */
+export async function apiToken(
   key: CryptoKey,
   keyId: string,
   issuer: string,
-  request: string,
   now = Math.floor(Date.now() / 1000),
 ): Promise<string> {
   const header = base64url(JSON.stringify({ alg: 'ES256', kid: keyId, typ: 'JWT' }))
   const claims = base64url(
-    JSON.stringify({
-      iss: issuer,
-      iat: now,
-      exp: now + 120,
-      aud: 'appstoreconnect-v1',
-      scope: [request],
-    }),
+    JSON.stringify({ iss: issuer, iat: now, exp: now + 600, aud: 'appstoreconnect-v1' }),
   )
   const unsigned = `${header}.${claims}`
   // WebCrypto's ECDSA output is already the raw r||s form JWT wants.
@@ -86,18 +84,14 @@ export async function scopedToken(
 
 function required(name: string): string {
   const value = process.env[name]
-  if (!value)
-    throw new Error(`Missing ${name}. Configure the testflight environment's Apple secrets.`)
+  if (!value) throw new Error(`Missing ${name}. Configure the repository's Apple secrets.`)
   return value
 }
 
-interface Records<T> {
-  data: Array<{ id: string; attributes: T }>
-}
+// biome-ignore lint/suspicious/noExplicitAny: App Store Connect JSON:API documents
+type Doc = { data: any; included?: any[] }
 
-async function check(): Promise<void> {
-  const config = JSON.parse(readFileSync(appJsonPath, 'utf8')) as AppJson
-  const bundleId = config.expo.ios.bundleIdentifier
+async function client() {
   const keyId = required('APPLE_API_KEY')
   const issuer = required('APPLE_API_ISSUER')
   const key = await crypto.subtle.importKey(
@@ -107,11 +101,9 @@ async function check(): Promise<void> {
     false,
     ['sign'],
   )
-
-  async function get<T>(pathAndQuery: string): Promise<Records<T>> {
-    const token = await scopedToken(key, keyId, issuer, `GET ${pathAndQuery}`)
-    const response = await fetch(`${api}${pathAndQuery}`, {
-      headers: { authorization: `Bearer ${token}` },
+  return async function get(path: string): Promise<Doc> {
+    const response = await fetch(`${api}${path}`, {
+      headers: { authorization: `Bearer ${await apiToken(key, keyId, issuer)}` },
       signal: AbortSignal.timeout(45_000),
     })
     if (!response.ok) {
@@ -119,78 +111,151 @@ async function check(): Promise<void> {
         errors?: Array<{ code?: string; title?: string; detail?: string }>
       }
       const detail = (body.errors ?? [])
-        .map((e) => [e.code, e.title, e.detail].filter(Boolean).join(': '))
+        .map((e) => [e.code, e.detail ?? e.title].filter(Boolean).join(': '))
         .join('; ')
-        .slice(0, 1000)
+        .slice(0, 600)
       throw new Error(
-        `App Store Connect GET ${pathAndQuery.split('?')[0]} returned HTTP ${response.status}. ${detail} ` +
-          "Check the API key's role and app access. Nothing was signed or uploaded.",
+        `App Store Connect GET ${path.split('?')[0]} returned HTTP ${response.status}. ${detail}`,
       )
     }
-    return (await response.json()) as Records<T>
+    return (await response.json()) as Doc
   }
+}
 
-  const apps = await get<{ bundleId: string; name: string }>(
-    `/v1/apps?filter[bundleId]=${bundleId}`,
-  )
-  const app = apps.data.find((record) => record.attributes.bundleId === bundleId)
-  const bundles = await get<{ identifier: string; platform: string }>(
-    `/v1/bundleIds?filter[identifier]=${bundleId}`,
-  )
-  const bundle = bundles.data.find((record) => record.attributes.identifier === bundleId)
+function summary(title: string, lines: string[]): void {
+  const text = lines.join('\n')
+  console.log(text)
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `### ${title}\n\n\`\`\`\n${text}\n\`\`\`\n\n`)
+  }
+}
 
+function appConfig(): AppJson {
+  return JSON.parse(readFileSync(appJsonPath, 'utf8')) as AppJson
+}
+
+async function findApp(get: Awaited<ReturnType<typeof client>>, bundleId: string) {
+  const apps = await get(`/v1/apps?filter[bundleId]=${encodeURIComponent(bundleId)}`)
+  // biome-ignore lint/suspicious/noExplicitAny: JSON:API record
+  return (apps.data as any[]).find((record) => record.attributes.bundleId === bundleId)
+}
+
+async function findProfile(get: Awaited<ReturnType<typeof client>>) {
+  const profiles = await get(
+    `/v1/profiles?filter[name]=${encodeURIComponent(PROFILE_NAME)}&filter[profileType]=IOS_APP_STORE&include=bundleId,certificates`,
+  )
+  // biome-ignore lint/suspicious/noExplicitAny: JSON:API record
+  return (profiles.data as any[]).find((record) => record.attributes.name === PROFILE_NAME)
+}
+
+async function check(): Promise<void> {
+  const config = appConfig()
+  const bundleId = config.expo.ios.bundleIdentifier
+  const get = await client()
+  const app = await findApp(get, bundleId)
+  const profile = await findProfile(get)
   let uploaded: string[] = []
+  let group = 'MISSING'
   if (app) {
-    const builds = await get<{ version: string }>(
+    const builds = await get(
       `/v1/builds?filter[app]=${app.id}&sort=-uploadedDate&fields[builds]=version&limit=200`,
     )
-    uploaded = builds.data.map((record) => record.attributes.version)
+    // biome-ignore lint/suspicious/noExplicitAny: JSON:API record
+    uploaded = (builds.data as any[]).map((record) => record.attributes.version)
+    const groups = await get(
+      `/v1/betaGroups?filter[app]=${app.id}&filter[name]=${encodeURIComponent(TESTFLIGHT_GROUP)}`,
+    )
+    // biome-ignore lint/suspicious/noExplicitAny: JSON:API record
+    const found = (groups.data as any[]).find(
+      (record) => record.attributes.name === TESTFLIGHT_GROUP,
+    )
+    if (found) {
+      const testers = await get(`/v1/betaGroups/${found.id}/betaTesters?limit=200`)
+      group =
+        `internal=${found.attributes.isInternalGroup}, automatic distribution=${found.attributes.hasAccessToAllBuilds}, ` +
+        `testers=${testers.data.length}`
+    }
   }
   const next = nextBuildNumber(config.expo.ios.buildNumber, uploaded)
-  const latest = uploaded.length ? Math.max(...uploaded.map(leadingInteger)) : undefined
-
-  const report = [
+  summary('App Store Connect preflight', [
     `Bundle identifier: ${bundleId}`,
-    `Developer portal registration: ${bundle ? `present (${bundle.attributes.platform})` : 'MISSING'}`,
-    `App Store Connect app record: ${app ? `present (${app.attributes.name}, ${app.id})` : 'MISSING'}`,
-    `Highest uploaded build: ${latest ?? 'none'}; app.json floor: ${config.expo.ios.buildNumber}`,
+    `App Store Connect app record: ${app ? `${app.attributes.name} (${app.id})` : 'MISSING'}`,
+    `Signing profile "${PROFILE_NAME}": ${profile ? `${profile.attributes.profileState}, expires ${profile.attributes.expirationDate?.slice(0, 10)}` : 'MISSING'}`,
+    `TestFlight group "${TESTFLIGHT_GROUP}": ${group}`,
     `Next build number: ${next}`,
-  ].join('\n')
-  console.log(report)
-  if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(
-      process.env.GITHUB_STEP_SUMMARY,
-      `### App Store Connect preflight\n\n\`\`\`\n${report}\n\`\`\`\n\n`,
-    )
-  }
+  ])
   if (process.env.GITHUB_ENV)
     appendFileSync(process.env.GITHUB_ENV, `PODIUM_IOS_BUILD_NUMBER=${next}\n`)
-
-  if (!bundle) {
+  if (!app) throw new Error(`No App Store Connect app record for ${bundleId}.`)
+  if (!profile || profile.attributes.profileState !== 'ACTIVE') {
     throw new Error(
-      `${bundleId} is not registered as a bundle ID for this team. Register it in the developer portal.`,
+      `The App Store profile "${PROFILE_NAME}" is missing or not active; a team admin must (re)create it.`,
     )
   }
-  if (!app) {
-    throw new Error(
-      `No App Store Connect app record for ${bundleId}. Create it before archiving or uploading.`,
+}
+
+async function profile(file: string): Promise<void> {
+  const get = await client()
+  const record = await findProfile(get)
+  if (!record || record.attributes.profileState !== 'ACTIVE') {
+    throw new Error(`The App Store profile "${PROFILE_NAME}" is missing or not active.`)
+  }
+  writeFileSync(file, Buffer.from(record.attributes.profileContent, 'base64'))
+  console.log(record.attributes.uuid)
+}
+
+async function awaitBuild(build: string): Promise<void> {
+  const bundleId = appConfig().expo.ios.bundleIdentifier
+  const get = await client()
+  const app = await findApp(get, bundleId)
+  if (!app) throw new Error(`No App Store Connect app record for ${bundleId}.`)
+  const deadline = Date.now() + 45 * 60_000
+  for (;;) {
+    const builds = await get(
+      `/v1/builds?filter[app]=${app.id}&filter[version]=${encodeURIComponent(build)}&include=betaGroups`,
     )
+    const record = builds.data[0]
+    const state = record?.attributes.processingState ?? 'NOT YET VISIBLE'
+    console.log(`${new Date().toISOString()} build ${build}: ${state}`)
+    if (state === 'VALID') {
+      // biome-ignore lint/suspicious/noExplicitAny: JSON:API record
+      const groups = (builds.included ?? [])
+        .filter((x: any) => x.type === 'betaGroups')
+        .map((x: any) => x.attributes.name)
+      summary('TestFlight', [
+        `Build ${build} processed by Apple (VALID).`,
+        `TestFlight groups: ${groups.length ? groups.join(', ') : 'none yet'}`,
+      ])
+      if (!groups.includes(TESTFLIGHT_GROUP)) {
+        throw new Error(
+          `Build ${build} is not in the "${TESTFLIGHT_GROUP}" group; turn on its automatic distribution.`,
+        )
+      }
+      return
+    }
+    if (state === 'FAILED' || state === 'INVALID')
+      throw new Error(`Apple rejected build ${build}: ${state}`)
+    if (Date.now() > deadline) throw new Error(`Build ${build} still ${state} after 45 minutes.`)
+    await Bun.sleep(30_000)
   }
 }
 
 if (import.meta.main) {
   const [mode, ...rest] = process.argv.slice(2)
   try {
-    if (mode === 'check') {
-      await check()
-    } else if (mode === 'stamp' && rest[0]) {
+    if (mode === 'check') await check()
+    else if (mode === 'stamp' && rest[0]) {
       writeFileSync(
         appJsonPath,
         stampAppJson(readFileSync(appJsonPath, 'utf8'), rest[0], rest[1] || undefined),
       )
       console.log(`app.json stamped: build ${rest[0]}${rest[1] ? `, version ${rest[1]}` : ''}`)
-    } else {
-      console.error('Usage: bun scripts/ios-release.ts check | stamp <build> [version]')
+    } else if (mode === 'profile' && rest[0]) await profile(rest[0])
+    else if (mode === 'await' && rest[0]) await awaitBuild(rest[0])
+    else {
+      console.error(
+        'Usage: bun scripts/ios-release.ts check | stamp <build> [version] | profile <file> | await <build>',
+      )
       process.exit(2)
     }
   } catch (error) {

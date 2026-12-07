@@ -3,9 +3,9 @@ name: iOS TestFlight
 # Manual only. Pick the reviewed branch or tag under "Use workflow from", then a mode:
 #   check    read-only App Store Connect preflight: app record, bundle ID, next build number
 #   archive  signed App Store IPA kept as a run artifact, no upload
-#   upload   signed build uploaded to TestFlight as "TestFlight Internal Only"
-# The `testflight` environment admits only main, release/* and v* refs and needs a reviewer's
-# approval. Secrets are the repository's Apple secrets (shared with the desktop release, whose
+#   upload   signed build uploaded to TestFlight as "TestFlight Internal Only"; waits until Apple
+#            has processed it and it is in the Founders group
+# The `testflight` environment admits only main, release/* and v* refs. Secrets are the repository's Apple secrets (shared with the desktop release, whose
 # Developer ID identity the iOS script ignores); an environment secret of the same name overrides
 # one for this job only. Runs on GitHub's hosted Macs (free for this public repo); never on pull requests.
 # docs/mobile-ios-release.md
@@ -105,9 +105,21 @@ jobs:
           APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
           APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
           APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
-          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+
+      - name: Wait for Apple's processing and the Founders group
+        if: inputs.mode == 'upload'
+        env:
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_CONTENT: ${{ secrets.APPLE_API_KEY_CONTENT }}
+        run: |
+          umask 077
+          key_dir=$(mktemp -d "$RUNNER_TEMP/asc-key.XXXXXX")
+          trap 'rm -rf "$key_dir"' EXIT
+          printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$key_dir/AuthKey.p8"
+          APPLE_API_KEY_PATH="$key_dir/AuthKey.p8" bun scripts/ios-release.ts await "$PODIUM_IOS_BUILD_NUMBER"
 
       - name: Remove signing credentials
         if: always()
