@@ -12,6 +12,8 @@
 # creates a development certificate per machine, which a throwaway CI keychain loses after the
 # first run. Credentials live under RUNNER_TEMP and are removed on success, failure and cancellation.
 set -euo pipefail
+# Not ${VAR:?}: under macOS /bin/bash 3.2 that error exits 0 once an EXIT trap is set.
+require() { if [[ -z "${!1:-}" ]]; then echo "::error::$2" >&2; exit 1; fi; }
 
 mode=${1:-}
 case "$mode" in archive|upload|cleanup) ;; *) echo 'Usage: release/testflight.sh archive|upload|cleanup' >&2; exit 2 ;; esac
@@ -79,19 +81,20 @@ cleanup() {
     release_signing_lock
 }
 if [[ "$mode" == cleanup ]]; then cleanup; exit 0; fi
-trap cleanup EXIT
+# Keep the failing status through cleanup.
+trap 'status=$?; cleanup; exit "$status"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 umask 077
 mkdir -p "$signing_dir"
 
-: "${APPLE_TEAM_ID:?Missing APPLE_TEAM_ID}"
-: "${APPLE_API_KEY:?Missing App Store Connect key ID (APPLE_API_KEY)}"
-: "${APPLE_API_ISSUER:?Missing App Store Connect issuer ID (APPLE_API_ISSUER)}"
-: "${APPLE_API_KEY_CONTENT:?Missing App Store Connect .p8 content (APPLE_API_KEY_CONTENT)}"
-: "${APPLE_CERTIFICATE:?Missing the base64 Apple Distribution .p12 (APPLE_CERTIFICATE)}"
-: "${APPLE_CERTIFICATE_PASSWORD:?Missing the .p12 password (APPLE_CERTIFICATE_PASSWORD)}"
-: "${PODIUM_IOS_BUILD_NUMBER:?Missing build number; run scripts/ios-release.ts check first}"
+require APPLE_TEAM_ID "Missing APPLE_TEAM_ID"
+require APPLE_API_KEY "Missing App Store Connect key ID (APPLE_API_KEY)"
+require APPLE_API_ISSUER "Missing App Store Connect issuer ID (APPLE_API_ISSUER)"
+require APPLE_API_KEY_CONTENT "Missing App Store Connect .p8 content (APPLE_API_KEY_CONTENT)"
+require APPLE_CERTIFICATE "Missing the base64 Apple Distribution .p12 (APPLE_CERTIFICATE)"
+require APPLE_CERTIFICATE_PASSWORD "Missing the .p12 password (APPLE_CERTIFICATE_PASSWORD)"
+require PODIUM_IOS_BUILD_NUMBER "Missing build number; run scripts/ios-release.ts check first"
 export APPLE_API_KEY_PATH="$signing_dir/AuthKey_${APPLE_API_KEY}.p8"
 printf '%s\n' "$APPLE_API_KEY_CONTENT" > "$APPLE_API_KEY_PATH"
 unset APPLE_API_KEY_CONTENT
