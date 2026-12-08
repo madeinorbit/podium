@@ -6019,6 +6019,13 @@ export class SessionRegistry {
       },
     })
     this.bus.on('machine.disconnected', ({ machineId }) => {
+      // THE DAEMON'S LINK ENDS WITH THE DAEMON'S SOCKET (POD-7994). `machine.disconnected` also
+      // fires when a machine's parent supervisor socket closes, while its daemon socket stays
+      // up. Forgetting the command link then left the machine with no link until the daemon
+      // reconnected, since only a connect states the mark again, and every machine command for
+      // it (session runs, parks, worktree frees) waited unsent. A daemon detach removes the
+      // daemon before it emits, so this still forgets on every real daemon disconnect.
+      if (machines.hasDaemon(machineId)) return
       this.machineCommands.onDisconnected(machineId)
       this.machineReports.onDisconnected(machineId)
       machineNudges.forget(machineId)

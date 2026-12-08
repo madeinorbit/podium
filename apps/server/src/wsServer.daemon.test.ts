@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { firstAdminMemberId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
+import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { wireDaemonSocket } from './gateway/daemon-socket'
 import { PairingManager } from './hub/pairing'
@@ -111,7 +112,10 @@ describe('daemon socket auth', () => {
     expect(attach).not.toHaveBeenCalled()
 
     // A valid hello whose token is in the store → attach + helloOk.
-    await ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }))
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }),
+    )
     expect(attach).toHaveBeenCalledWith(
       machinePrincipal('m1'),
       expect.objectContaining({ send: expect.any(Function), sendInput: expect.any(Function) }),
@@ -208,7 +212,10 @@ describe('daemon socket auth', () => {
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
 
-    await ws.emit('message', frame({ type: 'hello', machineId: 'ghost', token: 'nope', hostname: 'box' }))
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'ghost', token: 'nope', hostname: 'box' }),
+    )
     expect(attach).not.toHaveBeenCalled()
     expect(ws.sent.some((s) => s.includes('helloRejected'))).toBe(true)
   })
@@ -235,7 +242,9 @@ describe('daemon socket auth', () => {
         name: 'newbox',
       }),
     )
-    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual(expect.objectContaining({ type: 'pairRejected' }))
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual(
+      expect.objectContaining({ type: 'pairRejected' }),
+    )
     expect(attach).not.toHaveBeenCalled()
     expect(await store.machines.getMachine('mNew')).toBeUndefined()
   })
@@ -279,32 +288,156 @@ describe('daemon socket auth', () => {
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
     // A failed handshake (bad token) never attaches — closing must not detach the
     // machine, which may well have a healthy daemon on another socket.
-    await ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'wrong', hostname: 'h' }))
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'wrong', hostname: 'h' }),
+    )
     await ws.emit('close')
     expect(detach).not.toHaveBeenCalled()
   })
+
+  // POD-7994: the reply goes out before the attach, and a daemon answers it at once. A machine
+  // command mark read while the registry did not hold the daemon yet was dropped, and the
+  // machine's commands waited for the next reconnect.
+  it('holds frames read during the attach until the daemon is attached, in order', async () => {
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: 'm1',
+      name: 'h',
+      hostname: 'h',
+      tokenHash: sha256('tok'),
+      ownerUserId: firstAdminMemberId(),
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const attachDaemon = reg.gateway.attachDaemon.bind(reg.gateway)
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    vi.spyOn(reg.gateway, 'attachDaemon').mockImplementation(async (...args) => {
+      await gate
+      await attachDaemon(...args)
+    })
+    const routed: Array<{ type: string; attached: boolean }> = []
+    vi.spyOn(reg.gateway, 'routeDaemonFrame').mockImplementation(async (_principal, message) => {
+      routed.push({
+        type: message.type,
+        attached: reg.modules.machines.hasDaemon(asMachineId('m1')),
+      })
+    })
+    const ws = fakeWs()
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+
+    const hello = ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'h' }),
+    )
+    await vi.waitFor(() => expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true))
+    const mark = ws.emit(
+      'message',
+      frame({ type: 'machineCommandsReceived', databaseId: 'db-1', epoch: 0, mark: 0 }),
+    )
+    const bind = ws.emit(
+      'message',
+      frame({
+        type: 'bind',
+        sessionId: asSessionId('s1'),
+        cmd: 'claude',
+        cwd: '/tmp',
+        agentKind: 'claude-code',
+        geometry: { cols: 80, rows: 24 },
+      }),
+    )
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(routed).toEqual([])
+
+    release()
+    await Promise.all([hello, mark, bind])
+    expect(routed).toEqual([
+      { type: 'machineCommandsReceived', attached: true },
+      { type: 'bind', attached: true },
+    ])
+
+    // Once the held frames are out, a frame routes at once again.
+    await ws.emit(
+      'message',
+      frame({ type: 'machineCommandsReceived', databaseId: 'db-1', epoch: 0, mark: 0 }),
+    )
+    expect(routed).toHaveLength(3)
+    await ws.emit('close')
+  })
 })
 
+// POD-7994: `machine.disconnected` also fires when the machine's parent supervisor socket closes.
+// The daemon's command link used to be forgotten then, while its socket stayed up; only a
+// reconnect states the mark again, so every machine command for the machine waited unsent.
+describe('the machine command link', () => {
+  it('outlives a disconnect announced while the daemon stays attached, and ends with the daemon', async () => {
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: 'm1',
+      name: 'h',
+      hostname: 'h',
+      tokenHash: sha256('tok'),
+      ownerUserId: firstAdminMemberId(),
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    const machineId = asMachineId('m1')
+    const transport = { send: vi.fn(), sendInput: vi.fn() }
+    await reg.gateway.attachDaemon(machineId, transport as never, [CAP_MACHINE_COMMANDS_V1])
+    await reg.gateway.routeDaemonFrame(machineId, {
+      type: 'machineCommandsReceived',
+      databaseId: 'db-1',
+      epoch: 0,
+      mark: 0,
+    })
+    await reg.machineCommands.settled()
+    expect(reg.machineCommands.linkDatabaseId(machineId)).toBe('db-1')
+
+    // What a parent supervisor's socket closing announces; the daemon is still attached.
+    reg.bus.emit('machine.disconnected', { machineId })
+    expect(reg.machineCommands.linkDatabaseId(machineId)).toBe('db-1')
+
+    // The daemon's own detach ends the link.
+    reg.gateway.detachDaemon(machineId, transport as never)
+    expect(reg.machineCommands.linkDatabaseId(machineId)).toBeUndefined()
+  })
+})
 
 describe('revoked daemon connection', () => {
   it('terminates the old socket and refuses its subsequent frames and hello', async () => {
     const store = await openTestStore(':memory:')
     const id = asMachineId('revoked-daemon')
-    await store.machines.upsertMachine({ id, name: 'box', hostname: 'box', tokenHash: sha256('old-token'), ownerUserId: firstAdminMemberId() })
+    await store.machines.upsertMachine({
+      id,
+      name: 'box',
+      hostname: 'box',
+      tokenHash: sha256('old-token'),
+      ownerUserId: firstAdminMemberId(),
+    })
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
-    await ws.emit('message', frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }))
-    expect(ws.sent.some(s => s.includes('helloOk'))).toBe(true)
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }),
+    )
+    expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
     await reg.modules.machines.revokeMachine(id)
     expect(ws.terminate).toHaveBeenCalledOnce()
-    await ws.emit('message', frame({ type: 'inventoryReport', inventory: { os: 'linux', arch: 'x64', agents: [] } }))
+    await ws.emit(
+      'message',
+      frame({ type: 'inventoryReport', inventory: { os: 'linux', arch: 'x64', agents: [] } }),
+    )
     expect(route).not.toHaveBeenCalled()
     const retry = fakeWs()
     wireDaemonSocket(retry as never, reg, reg.workspaceId)
-    await retry.emit('message', frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }))
-    expect(retry.sent.some(s => s.includes('helloRejected'))).toBe(true)
+    await retry.emit(
+      'message',
+      frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }),
+    )
+    expect(retry.sent.some((s) => s.includes('helloRejected'))).toBe(true)
     await ws.emit('close')
   })
 })

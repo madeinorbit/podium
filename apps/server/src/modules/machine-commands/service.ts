@@ -244,7 +244,17 @@ export class MachineCommandService {
   // ---- the mark and the epochs -----------------------------------------------------------------
 
   private async applyMark(machineId: MachineId, message: MachineCommandsReceivedMessage) {
-    if (!this.deps.linkSupports(machineId)) return
+    if (!this.deps.linkSupports(machineId)) {
+      // A daemon sends its mark only once the server accepted machine commands, so a mark that
+      // finds no such daemon here means this process holds no command link for the machine:
+      // its commands wait until the next connect. Never silent (POD-7994).
+      log.warn('dropped a machine command mark: no daemon with machine commands is attached', {
+        machineId,
+        mark: message.mark,
+        epoch: message.epoch,
+      })
+      return
+    }
     const now = this.now()
     const decision = await this.store.transact(async (): Promise<MarkDecision> => {
       const heads = await this.store.machineCommands.heads(machineId, now)

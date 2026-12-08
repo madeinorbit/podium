@@ -207,6 +207,16 @@ export function wireDaemonSocket(
   let acceptor: HandshakeAcceptor | undefined
   let pendingPreAuthFrames = 0
   let preAuthSerial = Promise.resolve()
+  // FRAMES THAT ARRIVE DURING THE ATTACH WAIT FOR IT (POD-7994). The handshake reply goes out
+  // before the attach (see there), and a daemon answers it at once: its machine-command mark,
+  // its settings list, its report handshake. Read while the machine registry does not hold this
+  // daemon yet, a mark is judged against "no daemon here" and dropped without a word, and nothing
+  // sends it again until the next reconnect, so every command for the machine waits that long.
+  // `attaching` is published synchronously with the attach's start; frames read meanwhile queue
+  // behind it in arrival order, and later frames queue behind those until the queue is empty.
+  let attaching: Promise<void> | undefined
+  let heldFrames = 0
+  let heldSerial = Promise.resolve()
   const receiveDaemonMessage = async (raw: string | Buffer): Promise<void> => {
     if (failed) return
     if (typeof raw !== 'string') {
@@ -386,11 +396,22 @@ export function wireDaemonSocket(
           })
         },
       }
-      if (recoveryTransportOnly(registry)) {
-        await registry.modules.machines.attach(principal.machine, send, [...acceptedCaps])
-        await registry.modules.machines.flushQueued(principal.machine)
-      } else {
-        await registry.gateway.attachDaemon(principal, transport, [...acceptedCaps])
+      const machine = principal.machine
+      const attach = recoveryTransportOnly(registry)
+        ? registry.modules.machines
+            .attach(machine, send, [...acceptedCaps])
+            .then(() => registry.modules.machines.flushQueued(machine))
+        : registry.gateway.attachDaemon(principal, transport, [...acceptedCaps])
+      // Published before the first await, so no frame of this socket is read between the
+      // reply above and the hold. Never rejects: the attach's own failure is awaited below.
+      attaching = attach.then(
+        () => undefined,
+        () => undefined,
+      )
+      try {
+        await attach
+      } finally {
+        attaching = undefined
       }
       // A machine that just paired reports an EMPTY agent list: `install.sh` pairs
       // FIRST and installs Codex/Claude/Grok after, while the daemon's own inventory
@@ -478,6 +499,20 @@ export function wireDaemonSocket(
     }
   }
   ws.on('message', (raw) => {
+    if (principal !== undefined && !failed && (attaching !== undefined || heldFrames > 0)) {
+      const attached = attaching ?? Promise.resolve()
+      heldFrames += 1
+      heldSerial = heldSerial
+        .then(() => attached)
+        .then(() => receiveDaemonMessage(raw))
+        .catch((error: unknown) => {
+          log.warn('a daemon frame held during the attach could not be handled', { err: error })
+        })
+        .finally(() => {
+          heldFrames -= 1
+        })
+      return heldSerial
+    }
     if (typeof raw !== 'string' || principal !== undefined || failed) {
       return receiveDaemonMessage(raw)
     }
