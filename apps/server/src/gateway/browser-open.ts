@@ -9,6 +9,7 @@ import type {
 import { asSubscriberId, roomRoutingKey } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { mayReachPrivate } from '../issue-authz'
+import { isRefusedSend } from '../modules/machines/refused-send'
 import type { ClientConn, ClientRegistry } from './client-registry'
 
 interface BrowserOpenSession {
@@ -25,7 +26,8 @@ export interface BrowserOpenGatewayDeps {
   subscriptions: SubscriptionRegistry
   session(sessionId: SessionId): BrowserOpenSession | undefined
   sessionOwner(sessionId: SessionId): Promise<BrowserOpenOwnership | undefined>
-  toMachine(machineId: MachineId, message: ControlMessage): void
+  /** A refused callback (no link to the machine here, POD-8023) rejects or throws. */
+  toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
 }
 
 /**
@@ -119,13 +121,27 @@ export class BrowserOpenGateway {
       return
     }
     this.resolvers.set(requestKey, resolvedBy)
-    this.deps.toMachine(session.machineId, {
-      type: 'sessionOpenUrlCallback',
-      sessionId: message.sessionId,
-      requestId: message.requestId,
-      url: message.url,
-      resolvedBy,
-    })
+    try {
+      await this.deps.toMachine(session.machineId, {
+        type: 'sessionOpenUrlCallback',
+        sessionId: message.sessionId,
+        requestId: message.requestId,
+        url: message.url,
+        resolvedBy,
+      })
+    } catch (error) {
+      if (!isRefusedSend(error)) throw error
+      // Never queued for a later connect (POD-8023). The request stays open, so the
+      // person can paste the address again once the machine is back.
+      this.deps.clients.deliverAccountEvent(client, {
+        type: 'sessionOpenUrlResult',
+        sessionId: message.sessionId,
+        requestId: message.requestId,
+        status: 'failed',
+        error: 'The machine running this session is offline. Try again once it is back.',
+        resolvedBy,
+      })
+    }
   }
 
   async dismiss(

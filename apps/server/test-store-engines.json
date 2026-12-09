@@ -230,7 +230,6 @@
     "apps/server/src/modules/machines/install-notices.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/login-propagation.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/machine-read-parity.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
-    "apps/server/src/modules/machines/queued-retract.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/rpc.codex.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/rpc.history.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/rpc.installs.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

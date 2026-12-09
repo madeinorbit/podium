@@ -91,8 +91,12 @@ describe('toMachine with a frame that carries a secret', () => {
   })
 
   test('a home delivery holds no secret and is not held back', async () => {
+    // A link whose kind the server cannot tell: an env secret would be refused over it.
     const svc = makeService({ kind: undefined })
-    expect(() => svc.toMachine(MACHINE, spawnWith('home'))).not.toThrow()
+    const daemon = recorder()
+    await svc.attach(MACHINE, daemon.send, [CAP_SESSION_ACCESS])
+    await svc.toMachine(MACHINE, spawnWith('home'))
+    expect(daemon.got).toEqual([spawnWith('home')])
   })
 })
 

@@ -26,6 +26,7 @@ import type { EffectRow, EffectsRepository } from '../../store/effects'
 import { withWriteProvenance } from '../../write-provenance'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
 import { WRITER_NO_LONGER_ALLOWED } from '../effects/writer'
+import { isRefusedSend } from '../machines/refused-send'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET, type SyncWriteContext, type SyncWriteTarget } from '../sync-write/registry'
 import { type ApprovalOpPermissionDeps, isRequestPerson, mayRunApprovalOp } from './op-permission'
@@ -74,7 +75,8 @@ export interface ApprovalServiceDeps {
   writer: Pick<LedgerWriter, 'commit'>
   /** Epoch milliseconds: record times and the stall clock. */
   nowMs(): number
-  toMachine(machineId: MachineId, msg: ControlMessage): void
+  /** Rejects (or throws) a refusal: no link to that machine here, nothing sent (POD-8023). */
+  toMachine(machineId: MachineId, msg: ControlMessage): void | Promise<void>
   /**
    * The requesting session's own owner (POD-6284). An approval belongs to that
    * person alone: only they decide it. Absent (unit tests that predate it) = the
@@ -205,11 +207,13 @@ export class ApprovalService {
    * When each handed-off approval's stall clock started: the first sweep that
    * found its daemon reachable.
    *
-   * A clock, not a timestamp, because `toMachine` QUEUES for an offline machine
-   * and flushes on its next attach: a record parked for three days has not been
-   * waiting on anything. So the recovery DELETES the entry whenever the daemon is
-   * away and restarts it on the next sweep that finds it back; the deadline only
-   * ever measures time a daemon had the frame and stayed silent.
+   * A clock, not a timestamp, because a daemon that took the frame and then went
+   * away may still answer once it is back: a record whose machine was away for
+   * three days has not been waiting on a connected daemon. So the recovery
+   * DELETES the entry whenever the daemon is away and restarts it on the next
+   * sweep that finds it back; the deadline only ever measures time a daemon was
+   * connected and stayed silent. (The frame itself is never queued: with no link
+   * at the send, the approval fails at once, POD-8023.)
    *
    * In memory on purpose. A server restart loses it, the next sweep re-seeds from
    * now, and the only cost is one extra deadline of patience on a record that was
@@ -485,12 +489,26 @@ export class ApprovalService {
       }
       return await this.finish(record.id, approval, outcome)
     }
-    // The owning daemon runs it; `toMachine` queues while it is away.
-    this.deps.toMachine(approval.machineId, {
-      type: 'approvalExecRequest',
-      requestId: record.id,
-      op: approval.op,
-    })
+    // The owning daemon runs it. With no link to it here the frame is refused, never
+    // queued (POD-8023): the approval ends now, as its deadline ends one, and says so.
+    try {
+      await this.deps.toMachine(approval.machineId, {
+        type: 'approvalExecRequest',
+        requestId: record.id,
+        op: approval.op,
+      })
+    } catch (error) {
+      if (!isRefusedSend(error)) throw error
+      const name = (await this.deps.machineName(approval.machineId)) ?? approval.machineId
+      return await this.finish(
+        record.id,
+        approval,
+        failed(
+          'machine-offline',
+          `machine '${name}' is offline: the operation was not sent and did not run. Ask again once it is back.`,
+        ),
+      )
+    }
     if (approval.op.kind === 'stop') {
       // A stop kills the daemon mid-exec: its result may never arrive, so the
       // decision is the last thing we can reliably deliver.
@@ -513,11 +531,11 @@ export class ApprovalService {
       return { status: 'unknown', error: { code: 'lost-track', message: MAY_HAVE_RUN } }
     }
     if (approval.op.kind === 'stop') {
-      // Its frame reaches the daemon on attach; there is no result to wait for.
+      // Its frame went out; a stop has no result to wait for once the daemon is back.
       return this.daemonReachable(approval.machineId) ? succeeded(STOP_SENT) : { status: 'running' }
     }
     if (!this.daemonReachable(approval.machineId)) {
-      // Parked, not stalled: the frame is queued for this machine's next attach.
+      // Away, not stalled: the daemon took the frame and may answer once it is back.
       this.stallClock.delete(record.id)
       return { status: 'running' }
     }

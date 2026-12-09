@@ -193,7 +193,7 @@ describe('MachinesService daemon socket identity', () => {
     expect(() => svc.attachUpdateParticipant(MACHINE, () => {})).toThrow(/already has/i)
   })
 
-  test('flushes queued control and canonical input in FIFO order without re-encoding', async () => {
+  test('flushes a queued session frame and drops typed input while offline (POD-8023)', async () => {
     const svc = makeService()
     const events: string[] = []
     const input: DaemonPtyInputBatch = {
@@ -201,17 +201,20 @@ describe('MachinesService daemon socket identity', () => {
       inputOrigin: 'human',
       bytes: Uint8Array.of(0, 0xff, 0x1b),
     }
+    const kill: ControlMessage = { type: 'kill', sessionId: asSessionId('s1') }
     svc.toMachine(MACHINE, keystroke)
     svc.toPtyInput(MACHINE, input)
+    svc.toMachine(MACHINE, kill)
     await svc.attach(MACHINE, {
-      send: () => events.push('control'),
-      sendInput: (received) => {
-        expect(received.bytes).toEqual(input.bytes)
-        events.push('input')
-      },
+      send: (message) => events.push(message.type),
+      sendInput: () => events.push('input'),
     })
     await svc.flushQueued(MACHINE)
-    expect(events).toEqual(['control', 'input'])
+    // Typed bytes, as a frame or canonical, are never typed later; the kill still goes.
+    expect(events).toEqual(['kill'])
+    // Counterfactual: with the link up, canonical input goes out unchanged.
+    svc.toPtyInput(MACHINE, input)
+    expect(events).toEqual(['kill', 'input'])
   })
 
   test('adapts canonical input to legacy base64 only at a function transport', async () => {

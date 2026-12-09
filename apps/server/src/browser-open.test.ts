@@ -282,6 +282,43 @@ describe('remote browser-open routing', () => {
     })
   })
 
+  it('a sign-in callback for an offline machine fails at once and is never sent later (POD-8023)', async () => {
+    const { registry, sessionId, m1 } = await setup()
+    const messages: ServerMessage[] = []
+    const clientId = attachTestClient(registry.clientGateway, (message) => messages.push(message))
+    await registry.clientGateway.routeClientFrame(clientId, {
+      type: 'presenceSubscribe',
+      room: { kind: 'session', id: sessionId },
+    })
+    registry.gateway.routeDaemonFrame('m1', request(sessionId, 'open-offline'))
+    registry.gateway.detachDaemon('m1')
+    messages.length = 0
+
+    await registry.clientGateway.routeClientFrame(clientId, {
+      type: 'sessionOpenUrlCallback',
+      sessionId,
+      requestId: 'open-offline',
+      url: 'http://localhost:1455/callback?code=x',
+    })
+    expect(messages).toContainEqual(
+      expect.objectContaining({
+        type: 'sessionOpenUrlResult',
+        requestId: 'open-offline',
+        status: 'failed',
+        error: expect.stringContaining('offline'),
+      }),
+    )
+
+    const after: ControlMessage[] = []
+    await attachDaemonWithInventory(
+      registry,
+      'm1',
+      (message) => after.push(message),
+      fixtureInventory({ agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }] }),
+    )
+    expect([...m1, ...after].filter((m) => m.type === 'sessionOpenUrlCallback')).toEqual([])
+  })
+
   it('lets the owner dismiss from outside the session room, and only the owner', async () => {
     // The pending-login card is shell-wide, but the session room is joined only
     // while that session's agent panel is open. A dismiss from anywhere else

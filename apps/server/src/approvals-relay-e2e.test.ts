@@ -129,6 +129,36 @@ describe('approval broker relay e2e (#410)', () => {
     expect(await pending()).toHaveLength(0)
   })
 
+  it('approved while its machine is offline: fails at once and never runs on reconnect (POD-8023)', async () => {
+    const r = await relay('request', { op: { kind: 'update' } })
+    const { id } = r.result as { id: string }
+    registry.gateway.detachDaemon(machineId)
+    const row = await registry.sessionStore.effects.get(id)
+    const reply = await registry.modules.syncWrite.submit(
+      {
+        mutationId: asMutationId(`m-approve-offline-${id}`),
+        command: 'records.effect.edit',
+        version: 1,
+        input: { id, patch: { decision: 'approve' }, expectedRevision: row?.revision },
+      },
+      userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin'),
+      'trpc',
+    )
+    expect(reply).toMatchObject({ outcome: 'applied' })
+    await settledEffects(registry.sessionStore, registry.modules.effects?.runner)
+
+    const ended = await registry.sessionStore.effects.get(id)
+    expect(ended?.status).toBe('failed')
+    expect(JSON.stringify(ended?.error)).toContain('is offline')
+
+    const after: ControlMessage[] = []
+    await attachHostDaemon(registry, (msg) => {
+      after.push(msg)
+    })
+    expect(after.filter((m) => m.type === 'approvalExecRequest')).toEqual([])
+    expect(daemonInbox.filter((m) => m.type === 'approvalExecRequest')).toEqual([])
+  })
+
   it('approved current-session schedule creates an armed server-owned one-off', async () => {
     const runAt = '2099-07-17T02:00:00.000Z'
     const r = await relay('request', {

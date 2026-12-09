@@ -109,6 +109,7 @@ import {
   raiseInstallNotices,
   reportsManagedInstalls,
 } from './install-notices'
+import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { supersedeMachine } from './supersession'
@@ -128,10 +129,9 @@ export const MACHINE_PRESENCE_GRACE_MS = 30_000
  */
 export type MachineUseResolver = (machineId: MachineId) => MachineUseDecision
 
-type PendingDaemonDelivery = (
-  | { readonly kind: 'control'; readonly message: ControlMessage }
-  | { readonly kind: 'input'; readonly input: DaemonPtyInputBatch }
-) & {
+/** A frame of a `queue` type in {@link OFFLINE_FRAME_RULES}, kept for the machine's next attach. */
+interface PendingDaemonDelivery {
+  readonly message: ControlMessage
   /** When it was queued (epoch ms): the reconnect fence's comparison point. */
   readonly queuedAt: number
 }
@@ -148,7 +148,6 @@ const RETIRING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
 
 /** The session whose owner's authority a queued frame carries, if any. */
 const fencedSessionOf = (delivery: PendingDaemonDelivery): SessionId | undefined => {
-  if (delivery.kind === 'input') return delivery.input.sessionId
   if (RETIRING_CONTROL_TYPES.has(delivery.message.type)) return undefined
   const sessionId = (delivery.message as { sessionId?: unknown }).sessionId
   return typeof sessionId === 'string' ? (sessionId as SessionId) : undefined
@@ -666,6 +665,8 @@ export class MachinesService {
   // Per-machine queue for control messages produced while that daemon is briefly
   // offline (e.g. the local daemon during boot, or a survivor session's reattach
   // before its machine re-attaches). Flushed in order on attach (flushQueued).
+  // ONLY the `queue` frames of OFFLINE_FRAME_RULES (POD-8023): every request is
+  // refused at once instead, and a frame the machine repeats is dropped.
   //
   // NOT the daemon-RPC correlator (POD-318), judged deliberately: this is an
   // OFFLINE SEND QUEUE keyed by machine, not correlation state keyed by request.
@@ -1117,39 +1118,11 @@ export class MachinesService {
     const transport = this.daemons.get(machineId)
     if (!transport) return
     const pending = this.pendingByMachine.get(machineId)
-    if (pending && pending.length > 0) {
-      this.pendingByMachine.delete(machineId)
-      // A retract recorded while the transport was away must reach the daemon
-      // before the buffered input it withdraws. The durable inbox will send the
-      // retract on its next drain too, but this older transport copy would type
-      // first. Keep preceding setup frames and unrelated delivery order intact.
-      const retracts = new Map<string, PendingDaemonDelivery[]>()
-      const key = (sessionId: SessionId, rowId: string) => JSON.stringify([sessionId, rowId])
-      for (const delivery of pending) {
-        if (delivery.kind !== 'control') continue
-        const message = delivery.message
-        if (message.type !== 'runtimeInterruptRequest' || !message.cancelRowId) continue
-        const row = key(message.sessionId, message.cancelRowId)
-        const requests = retracts.get(row) ?? []
-        requests.push(delivery)
-        retracts.set(row, requests)
-      }
-      const sent = new Set<PendingDaemonDelivery>()
-      for (const delivery of pending) {
-        if (delivery.kind === 'control' && delivery.message.type === 'runtimeDurableSendRequest') {
-          const message = delivery.message
-          for (const retract of retracts.get(key(message.sessionId, message.rowId)) ?? []) {
-            if (sent.has(retract) || retract.kind !== 'control') continue
-            sendControl(transport, retract.message)
-            sent.add(retract)
-          }
-        }
-        if (sent.has(delivery)) continue
-        if (delivery.kind === 'control') sendControl(transport, delivery.message)
-        else sendPtyInput(transport, delivery.input)
-        sent.add(delivery)
-      }
-    }
+    if (!pending) return
+    this.pendingByMachine.delete(machineId)
+    // In the order they were queued: only `queue` frames are here (POD-8023), and
+    // none of them withdraws another.
+    for (const delivery of pending) sendControl(transport, delivery.message)
   }
 
   /** Drop a machine's daemon socket (the bookkeeping half of detachDaemon).
@@ -1336,8 +1309,9 @@ export class MachinesService {
   }
 
   /**
-   * Route a control message to the daemon that owns `machineId`; queue it if
-   * that machine is briefly offline (flushed in order on its next attach).
+   * Route a control message to the daemon that owns `machineId`. With no link
+   * here, {@link OFFLINE_FRAME_RULES} decides: refused, dropped, or (a short
+   * named list) queued and flushed in order on the machine's next attach.
    *
    * Settles once the frame was sent, queued or dropped. A refusal
    * (`RefusedSendError` and the others below) means nothing was sent and
@@ -1406,40 +1380,38 @@ export class MachinesService {
     kind: DaemonLinkKind | undefined,
   ): void {
     if (this.revokedMachines.has(machineId)) return
+    // With no link here, OFFLINE_FRAME_RULES decides (below). The checks before it
+    // are about the link a frame would go over.
+    const linked = this.daemons.has(machineId)
     // One-off context reads/cancellations belong to the currently connected
-    // peer. Never queue a native probe for a later opening or older peer.
+    // peer. Never sent to an older peer.
     if (
       (msg.type === 'runtimeContextReadRequest' || msg.type === 'runtimeContextReadCancel') &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_CONTEXT_READ_V1))
+      linked &&
+      !this.daemonSupports(machineId, CAP_CONTEXT_READ_V1)
     )
       throw new RefusedSendError('Context read transport is disconnected or unsupported')
-    // A MACHINE-COMMAND FRAME IS NEVER QUEUED (POD-7688). The database holds every command;
-    // the daemon's next mark on a live link sends what is missing, in order.
+    // A MACHINE-COMMAND FRAME GOES ONLY OVER A LINK THAT TAKES THEM (POD-7688). The database
+    // holds every command; the daemon's next mark on a live link sends what is missing, in order.
     if (
       MACHINE_COMMAND_CONTROL_TYPES.has(msg.type) &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1))
+      linked &&
+      !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)
     )
       throw new RefusedSendError(`no machine-command link to ${machineId}`)
-    // NOR IS A MACHINE REPORT ANSWER (POD-7725): it answers the handshake or batch of a live
+    // SO DOES A MACHINE REPORT ANSWER (POD-7725): it answers the handshake or batch of a live
     // link, and the daemon asks again after its next connect.
     if (
       (msg.type === 'machineReportsResume' || msg.type === 'machineReportsSaved') &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_MACHINE_REPORTS_V1))
+      linked &&
+      !this.daemonSupports(machineId, CAP_MACHINE_REPORTS_V1)
     )
       throw new RefusedSendError(`no machine-report link to ${machineId}`)
-    // A ROOT CHECKED AGAINST ITS REPOSITORY IS NEVER QUEUED (POD-7503). The frame
-    // names the repository so the daemon can refuse a symlinked root; an older
-    // daemon drops that field unseen and would follow the link. Parked, the frame
-    // would reach whatever daemon attaches next, older or not.
-    if (
-      carriesRepoRoot(msg) &&
-      (!this.daemons.has(machineId) || !this.daemonSupports(machineId, CAP_REPO_ROOT_CHECK))
-    )
-      throw new RefusedSendError(
-        this.daemons.has(machineId)
-          ? REPO_ROOT_UNCHECKED
-          : `no daemon is connected to ${machineId}`,
-      )
+    // A ROOT CHECKED AGAINST ITS REPOSITORY GOES ONLY TO A DAEMON THAT CHECKS IT
+    // (POD-7503). The frame names the repository so the daemon can refuse a
+    // symlinked root; an older daemon drops that field unseen and would follow the link.
+    if (carriesRepoRoot(msg) && linked && !this.daemonSupports(machineId, CAP_REPO_ROOT_CHECK))
+      throw new RefusedSendError(REPO_ROOT_UNCHECKED)
     // A LOGIN FILE CROSSES ONLY A SAFE LINK AND IS NEVER QUEUED (credential
     // management §8; POD-6906 S2). The install carries the file; the export asks
     // the daemon to send it back over the same link. Both are judged at the send,
@@ -1483,11 +1455,7 @@ export class MachinesService {
     // a link that is not plain. The capability that matters (taking the key) is
     // the transfer's own preflight, so only the live link is judged here.
     if (msg.type === 'serverTransferPromoteRequest') {
-      const unsafe = carriesVaultKey(msg)
-        ? this.linkUnsafe(machineId, kind)
-        : this.daemons.has(machineId)
-          ? undefined
-          : 'no daemon is connected'
+      const unsafe = carriesVaultKey(msg) ? this.linkUnsafe(machineId, kind) : undefined
       if (unsafe) {
         throw new RefusedSendError(
           `refusing to send the server promotion to ${machineId}: ${unsafe}`,
@@ -1500,7 +1468,7 @@ export class MachinesService {
       log.info('session kill requested', {
         sessionId: msg.sessionId,
         machineId,
-        delivery: this.daemons.has(machineId) ? 'connected' : 'queued',
+        delivery: linked ? 'connected' : 'queued',
         caller: new Error('kill origin').stack,
       })
     }
@@ -1516,9 +1484,6 @@ export class MachinesService {
         return
       }
     }
-    // THE SESSIONS-HELD REQUEST IS NEVER QUEUED (POD-7684): the next connect asks again.
-    if (msg.type === 'machineSessionsHeldRequest' && !this.daemons.has(machineId))
-      throw new RefusedSendError(`no daemon is connected to ${machineId}`)
     const transport = this.daemons.get(machineId)
     if (transport) {
       // A start or a reattach sent after the request: the list may not hold it (POD-7684).
@@ -1528,10 +1493,19 @@ export class MachinesService {
       sendControl(transport, msg)
       return
     }
-    const q = this.pendingByMachine.get(machineId)
-    const delivery = { kind: 'control' as const, message: msg, queuedAt: Date.now() }
-    if (q) q.push(delivery)
-    else this.pendingByMachine.set(machineId, [delivery])
+    // NO LINK HERE (POD-8023): the table decides, and only its `queue` frames wait.
+    switch (OFFLINE_FRAME_RULES[msg.type]) {
+      case 'refuse':
+        throw new RefusedSendError(`no daemon is connected to ${machineId}`)
+      case 'drop':
+        return
+      case 'queue': {
+        const q = this.pendingByMachine.get(machineId)
+        const delivery = { message: msg, queuedAt: Date.now() }
+        if (q) q.push(delivery)
+        else this.pendingByMachine.set(machineId, [delivery])
+      }
+    }
   }
 
   /** Route canonical PTY bytes without re-encoding on a capable daemon transport. */
@@ -1547,15 +1521,9 @@ export class MachinesService {
   private deliverPtyInput(machineId: MachineId, input: DaemonPtyInputBatch): void {
     if (this.revokedMachines.has(machineId)) return
     if (input.bytes.byteLength === 0) return
+    // Typed bytes for a machine with no link here are dropped, never typed later (POD-8023).
     const transport = this.daemons.get(machineId)
-    if (transport) {
-      sendPtyInput(transport, input)
-      return
-    }
-    const q = this.pendingByMachine.get(machineId)
-    const delivery = { kind: 'input' as const, input, queuedAt: Date.now() }
-    if (q) q.push(delivery)
-    else this.pendingByMachine.set(machineId, [delivery])
+    if (transport) sendPtyInput(transport, input)
   }
 
   // ---- machine admin + daemon pairing/auth ----
