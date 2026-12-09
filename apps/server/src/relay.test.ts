@@ -606,6 +606,37 @@ describe('SessionRegistry', () => {
     ).toBe('/repo/.worktrees/feat')
   })
 
+  it.each([
+    { name: 'with a driver', agentKind: 'codex' as const, driverId: 'codex-app-server' },
+    { name: 'without a driver', agentKind: 'shell' as const, driverId: undefined },
+  ])('updates the folder of a session $name (6)', async ({ agentKind, driverId }) => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg, () => {})
+    const machineId = reg.sessionStore.hostMachine!.id
+    const { sessionId } = await reg.modules.sessions.createSession({ agentKind, cwd: '/repo' })
+    await reg.gateway.routeDaemonFrame(machineId, {
+      type: 'bind',
+      sessionId,
+      cmd: agentKind,
+      cwd: '/repo',
+      agentKind,
+      geometry: { cols: 80, rows: 24 },
+      ...(driverId ? { driverId } : {}),
+    })
+    expect(reg.modules.sessions.sessions.get(asSessionId(sessionId))?.hasBoundDriver).toBe(
+      driverId !== undefined,
+    )
+    await reportToServer(reg, machineId, 'sessionCwd', {
+      sessionId,
+      cwd: '/repo/.worktrees/feat',
+      kind: 'worktree',
+      repoRoot: '/repo',
+    })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.cwd).toBe(
+      '/repo/.worktrees/feat',
+    )
+  })
+
   it('refuses an empty folder and writes nothing for an unchanged one', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
