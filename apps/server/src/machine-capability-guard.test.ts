@@ -173,6 +173,19 @@ describe('repo actions refuse a machine that runs no daemon', () => {
   })
 })
 
+/** Wait until a quiet 100 ms passes with no statement on the store. */
+async function settleAttach(registry: SessionRegistry): Promise<void> {
+  let last = performance.now()
+  const stop = probeStatements(registry.sessionStore as never, () => {
+    last = performance.now()
+  })
+  try {
+    while (performance.now() - last < 100) await new Promise((resolve) => setTimeout(resolve, 20))
+  } finally {
+    stop()
+  }
+}
+
 /** The one frame a machine query sends, found among what the laptop received. */
 function sentQuery(messages: readonly ControlMessage[]) {
   const frame = messages.find((message) => message.type === 'machineQuery')
@@ -281,6 +294,8 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
 
   it('a successful ask runs no write statement on the server', async () => {
     const { call, registry, laptop, laptopMessages } = await fleet()
+    // The attach in `fleet()` records availability after it returns; let that land first.
+    await settleAttach(registry)
     const writes: string[] = []
     const stop = probeStatements(registry.sessionStore as never, (observation) => {
       // The raw seam declares no intent; a select there is still a read.
@@ -301,7 +316,8 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
     } finally {
       stop()
     }
-    expect(writes).toEqual([])
+    // Joined, so a failure names the statements.
+    expect(writes.join('\n')).toBe('')
   })
 
   it('refuses a link that did not accept machine queries as too old', async () => {

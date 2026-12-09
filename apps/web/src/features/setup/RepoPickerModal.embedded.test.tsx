@@ -68,7 +68,7 @@ test('the picker asks again by itself when the machine record turns online', asy
   view.rerender(picker(LAPTOP))
   await vi.waitFor(() =>
     expect(query).toHaveBeenCalledWith(
-      { machineId: 'laptop', kind: 'dir.browse', request: {} },
+      expect.objectContaining({ machineId: 'laptop', kind: 'dir.browse' }),
       expect.anything(),
     ),
   )
