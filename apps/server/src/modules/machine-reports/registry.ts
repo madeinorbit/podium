@@ -14,11 +14,23 @@
  * - `afterCommit(result, body, ctx)`: what follows from the saved report (broadcasts, reactions,
  *   events), once the transaction committed. Not run for a report whose apply failed.
  *
+ * A VALUE kind may further give (POD-8012), each run in the batch's transaction:
+ * - `applyMany(bodies, ctx)` INSTEAD of `apply`: the mechanism hands it the longest run of
+ *   consecutive value reports of the kind in a batch, in number order (a removal or a mark ends
+ *   a run), so a kind that writes a whole list in a fixed number of statements does that once.
+ *   A failure parks the whole run. Such a kind has no `afterCommit`.
+ * - `remove(body, ctx)`: required for a kind whose spec declares `removal`; called for a report
+ *   marked `removed`, with a body of the removal's shape.
+ * - `restated(ctx)`: optional; called for the mark that follows the re-report of every current
+ *   value of the kind in `ctx.epoch`. A kind that stamps its rows with the epoch in `apply` can
+ *   drop here the rows of the machine not written in this epoch. A kind without it ignores the
+ *   mark.
+ *
  * Everything else (numbers, repeats, epochs, sizes, shapes, ownership, parking, confirmation) is
  * the mechanism's (`service.ts`); a kind author writes none of it.
  */
 import type { MachineId, SessionId } from '@podium/model'
-import type { MachineReportKindSpec } from '@podium/protocol/daemon'
+import type { MachineReportKindSpec, MachineReportSpecRemoval } from '@podium/protocol/daemon'
 import type { z } from 'zod'
 
 /** What a session subject's report is checked and held under. */
@@ -30,8 +42,10 @@ export interface SessionReportSubject {
 export interface MachineReportApplyContext<Ports = unknown> {
   /** The machine that reported, from the authenticated transport. */
   readonly machineId: MachineId
-  /** The report's number on that machine. */
+  /** The report's number on that machine; for a run given to `applyMany`, the last one's. */
   readonly seq: number
+  /** The machine's report epoch the report was made in (POD-8012). */
+  readonly epoch: number
   readonly now: number
   /** The features of this workspace a kind applies through. */
   readonly ports: Ports
@@ -50,7 +64,20 @@ export interface ReportKindDefinition<
    * judged without loading it. `any`: every session of this machine.
    */
   readonly loads?: 'running' | 'any'
-  apply(body: z.infer<Spec['body']>, ctx: MachineReportApplyContext<Ports>): Promise<Result>
+  /** Save one report. Exactly one of `apply` and `applyMany` is given. */
+  apply?(body: z.infer<Spec['body']>, ctx: MachineReportApplyContext<Ports>): Promise<Result>
+  /** Value kinds: save a run of consecutive reports of the kind, in number order. */
+  applyMany?(
+    bodies: readonly z.infer<Spec['body']>[],
+    ctx: MachineReportApplyContext<Ports>,
+  ): Promise<void>
+  /** Kinds with a removal: the key the body names no longer exists on the machine. */
+  remove?(
+    body: MachineReportSpecRemoval<Spec>,
+    ctx: MachineReportApplyContext<Ports>,
+  ): Promise<void>
+  /** Value kinds: every current value of the kind was reported again in `ctx.epoch`. */
+  restated?(ctx: MachineReportApplyContext<Ports>): Promise<void>
   afterCommit?(
     result: Result,
     body: z.infer<Spec['body']>,
@@ -58,17 +85,36 @@ export interface ReportKindDefinition<
   ): Promise<void> | void
 }
 
-/** Define how the server saves one kind of report. Refuses a definition without a subject. */
+/**
+ * Define how the server saves one kind of report. Refuses a definition without a subject, one
+ * with neither or both of `apply` and `applyMany`, a removal kind without `remove`, and the value
+ * kind members on a kind they do not fit.
+ */
 export function defineReportKind<Spec extends MachineReportKindSpec, Ports, Result>(
   definition: ReportKindDefinition<Spec, Ports, Result>,
 ): ReportKindDefinition<Spec, Ports, Result> {
+  const name = definition.kind.kind
+  const refuse = (why: string): never => {
+    throw new Error(`the report kind '${name}' ${why}`)
+  }
   const subject = (definition as { subject?: unknown }).subject
   if (subject !== 'session' && subject !== 'machine') {
-    throw new Error(
-      `the report kind '${definition.kind.kind}' names no subject: a kind says whether it is ` +
-        "about a 'session' or the reporting 'machine'",
+    refuse(
+      "names no subject: a kind says whether it is about a 'session' or the reporting 'machine'",
     )
   }
+  const one = typeof definition.apply === 'function'
+  const many = typeof definition.applyMany === 'function'
+  if (one === many) refuse('gives exactly one of apply and applyMany')
+  const value = definition.kind.form === 'value'
+  if (many && !value) refuse('is an event: only a value kind has applyMany')
+  if (many && definition.afterCommit) refuse('has applyMany: a run has no afterCommit')
+  if (definition.restated && !value) refuse('is an event: only a value kind has restated')
+  const removal = definition.kind.removal !== undefined
+  if (removal && typeof definition.remove !== 'function') {
+    refuse('declares a removal: its definition gives remove')
+  }
+  if (!removal && definition.remove) refuse('declares no removal: it has no remove')
   return definition
 }
 

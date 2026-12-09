@@ -1969,6 +1969,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "a report kind's save, run by the machine report mechanism inside the batch's transaction with that transaction's store, after the mechanism checked the report's number, shape, size and ownership: a throw rolls the batch back and the report is parked. By contract it only writes to the database; what follows from the report runs in the kind's `afterCommit`, after the commit. The body is the feature's (`modules/machine-reports/definitions.ts` binds each kind to the feature that owns the record), analysed where the feature writes it down.",
   },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.applyMany': {
+    kind: 'opaque',
+    why: "a value report kind's save of a run of its consecutive reports (POD-8012), run by the machine report mechanism inside the batch's transaction with that transaction's store, after each report was checked: a throw rolls the batch back and the whole run is parked. By contract it only writes to the database. The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.remove': {
+    kind: 'opaque',
+    why: "a value report kind's removal of a key the machine no longer has (POD-8012), run by the machine report mechanism inside the batch's transaction with that transaction's store, after the removal body's shape, size and ownership were checked: a throw rolls the batch back and the removal is parked. By contract it only writes to the database. The body is the feature's, analysed where the feature writes it down.",
+  },
+  'apps/server/src/modules/machine-reports/registry.ts#ReportKindDefinition.restated': {
+    kind: 'opaque',
+    why: "a value report kind's step after the machine reported every current value again in an epoch (POD-8012), run by the machine report mechanism inside the batch's transaction with that transaction's store: it may delete the machine's rows not written in that epoch. A throw rolls the batch back and the mark is parked. By contract it only writes to the database. The body is the feature's, analysed where the feature writes it down.",
+  },
   // Machine settings (POD-7689). A definition's members are supplied by the
   // feature that owns the setting, with `defineMachineSetting`; each runs in
   // the caller's transaction with that transaction's store, by contract. No

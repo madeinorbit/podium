@@ -22,6 +22,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
+import {
+  seedTestItem,
+  TEST_ITEM,
+  type TestItemCalls,
+  testItemCalls,
+  testItemDefinition,
+  testItems,
+} from '../../test-support/machine-report-items'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countRoundTrips } from '../../test-support/round-trip-count'
 import { seedRows } from '../../test-support/seed-rows'
@@ -717,5 +725,370 @@ describe('counters (17)', () => {
     expect(counters.kinds[BOOM.kind]).toMatchObject({ received: 1, parked: 1, applied: 0 })
     expect(counters.machines[f.machineId]).toMatchObject({ waiting: 7, oldestWaitingMs: 1_234 })
     expect(() => p.svc.logCounters()).not.toThrow()
+  })
+})
+
+// ---- removals, the restated mark and runs (POD-8012) ----------------------------------------
+
+/** A value kind with removal whose `applyMany` takes runs; it logs each call. */
+const MANY = machineReportKind({
+  kind: 'test.many',
+  form: 'value',
+  body: z.object({ n: z.number() }),
+  removal: z.object({ n: z.number() }),
+})
+
+interface Marked {
+  readonly store: SessionStore
+  readonly machineId: MachineId
+  /** `true`: `test.many`'s applyMany throws for a run holding n = 99. */
+  boom: boolean
+  /** Every call of a `test.many` member and of `test.note`, rolled back or not. */
+  readonly log: string[]
+  readonly calls: TestItemCalls
+  service(): ServiceProbe
+}
+
+/** A store with `test.item` (stamps the epoch), `test.many` (runs) and `test.note` (an event). */
+async function marked(): Promise<Marked> {
+  const store = await openTestStore(':memory:')
+  closers.push(() => store.close())
+  const calls = testItemCalls()
+  const log: string[] = []
+  const f = {
+    store,
+    machineId: store.hostMachine!.id,
+    boom: false,
+    log,
+    calls,
+    service: () => probe(store, registry, sessions),
+  } as Marked
+  const registry = createReportKindRegistry<unknown>([
+    testItemDefinition(store, calls),
+    defineReportKind({
+      kind: MANY,
+      subject: 'machine',
+      applyMany: async (bodies, ctx) => {
+        log.push(`many ${bodies.map((b) => b.n).join(',')} @${ctx.seq}/${ctx.epoch}`)
+        if (f.boom && bodies.some((b) => b.n === 99)) throw new Error('boom: the run is broken')
+      },
+      remove: async (body) => {
+        log.push(`remove ${body.n}`)
+      },
+    }),
+    defineReportKind({
+      kind: NOTE,
+      subject: 'machine',
+      apply: async (body) => {
+        log.push(`note ${body.n}`)
+      },
+    }),
+  ])
+  const sessions: MachineReportSessions = {
+    owned: async () => new Map(),
+    hold: async (_load, _write, inTurns, afterTurns) => {
+      await afterTurns(await inTurns())
+    },
+    freshen: () => {},
+  }
+  return f
+}
+
+const itemOf = (seq: number, key: number, v: number) => ({
+  seq,
+  kind: TEST_ITEM.kind,
+  body: { key, v },
+})
+const itemGone = (seq: number, key: number) => ({
+  seq,
+  kind: TEST_ITEM.kind,
+  body: { key },
+  removed: true as const,
+})
+const restatedOf = (seq: number, kind: string = TEST_ITEM.kind) => ({
+  seq,
+  kind,
+  restated: true as const,
+})
+const many = (seq: number, n = seq) => ({ seq, kind: MANY.kind, body: { n } })
+const manyGone = (seq: number, n = seq) => ({
+  seq,
+  kind: MANY.kind,
+  body: { n },
+  removed: true as const,
+})
+const plainItems = async (f: Marked) =>
+  (await testItems(f.store, f.machineId)).map(({ key, v }) => ({ key, v }))
+
+describe('removals (POD-8012)', () => {
+  it("runs the kind's remove once for a removal; the key is gone (1)", async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(await p.batch(1, [itemOf(1, 1, 1), itemOf(2, 2, 1)])).toMatchObject({ through: 2 })
+    expect(await p.batch(1, [itemGone(3, 1)])).toMatchObject({ through: 3, refused: [] })
+    expect(f.calls.remove).toBe(1)
+    expect(await plainItems(f)).toEqual([{ key: 2, v: 1 }])
+  })
+
+  it('applies set, remove, set of one key and remove, set, remove of another in number order (2)', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 2, 0)])
+    // Out of order on the wire: the server applies by number.
+    expect(
+      await p.batch(1, [
+        itemOf(7, 2, 3),
+        itemGone(8, 2),
+        itemOf(2, 1, 1),
+        itemGone(3, 1),
+        itemOf(4, 1, 2),
+        itemGone(5, 2),
+      ]),
+    ).toMatchObject({ through: 8, refused: [] })
+    expect(await plainItems(f)).toEqual([{ key: 1, v: 2 }])
+  })
+
+  it('a removal of a kind without removal is refused invalid; so is a mark of an event kind or with a body (8)', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(
+      await p.batch(1, [
+        { seq: 1, kind: NOTE.kind, body: { n: 1 }, removed: true },
+        { seq: 2, kind: NOTE.kind, restated: true },
+        ...notes(3),
+      ]),
+    ).toEqual({
+      type: 'machineReportsSaved',
+      epoch: 1,
+      through: 3,
+      refused: [
+        { seq: 1, reason: 'invalid' },
+        { seq: 2, reason: 'invalid' },
+      ],
+    })
+    expect(await f.witnessed()).toEqual([3])
+    const g = await marked()
+    const q = g.service()
+    await q.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(
+      await q.batch(1, [
+        { seq: 1, kind: TEST_ITEM.kind, body: { key: 1 }, restated: true },
+        { seq: 2, kind: TEST_ITEM.kind, body: { nokey: 1 }, removed: true },
+        { seq: 3, kind: TEST_ITEM.kind, restated: true, removed: true },
+      ]),
+    ).toMatchObject({
+      through: 3,
+      refused: [
+        { seq: 1, reason: 'invalid' },
+        { seq: 2, reason: 'invalid' },
+        { seq: 3, reason: 'invalid' },
+      ],
+    })
+    expect(g.calls).toEqual({ apply: 0, remove: 0, restated: 0 })
+  })
+
+  it('the registry refuses a kind with removal and no remove, and the members a kind does not fit (8)', () => {
+    const noRemove = { kind: TEST_ITEM, subject: 'machine', apply: async () => {} }
+    expect(() => defineReportKind(noRemove as never)).toThrow(/declares a removal/)
+    expect(() => createReportKindRegistry([noRemove as never])).toThrow(/declares a removal/)
+    expect(() =>
+      defineReportKind({
+        kind: NOTE,
+        subject: 'machine',
+        apply: async () => {},
+        remove: async () => {},
+      } as never),
+    ).toThrow(/declares no removal/)
+    expect(() => defineReportKind({ kind: NOTE, subject: 'machine' } as never)).toThrow(
+      /exactly one of apply and applyMany/,
+    )
+    expect(() =>
+      defineReportKind({ kind: NOTE, subject: 'machine', applyMany: async () => {} } as never),
+    ).toThrow(/only a value kind has applyMany/)
+    expect(() =>
+      defineReportKind({
+        kind: NOTE,
+        subject: 'machine',
+        apply: async () => {},
+        restated: async () => {},
+      } as never),
+    ).toThrow(/only a value kind has restated/)
+  })
+})
+
+describe('runs given to applyMany (POD-8012)', () => {
+  it('gets consecutive reports of its kind together and in order; a removal, a mark or another kind ends a run (7)', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    expect(
+      await p.batch(1, [
+        many(3),
+        many(1),
+        many(2),
+        manyGone(4),
+        many(5),
+        many(6),
+        restatedOf(7, MANY.kind),
+        many(8),
+        ...notes(9),
+        many(10),
+      ]),
+    ).toMatchObject({ through: 10, refused: [] })
+    // The mark of a kind without `restated` is saved and ignored.
+    expect(f.log).toEqual([
+      'many 1,2,3 @3/1',
+      'remove 4',
+      'many 5,6 @6/1',
+      'many 8 @8/1',
+      'note 9',
+      'many 10 @10/1',
+    ])
+    expect(p.svc.counters().kinds[MANY.kind]).toMatchObject({ applied: 9 })
+  })
+
+  it('parks a whole run when applyMany throws, and applies the rest of the batch (7)', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    f.boom = true
+    expect(await p.batch(1, [many(1), many(2, 99), many(3), ...notes(4), many(5)])).toMatchObject({
+      through: 5,
+      refused: [],
+    })
+    // The batch's transaction, then each unit in its own: the run fails again and is parked.
+    expect(f.log).toEqual(['many 1,99,3 @3/1', 'many 1,99,3 @3/1', 'note 4', 'many 5 @5/1'])
+    const parked = (await p.svc.parked()).filter((row) => row.kind === MANY.kind)
+    expect(parked.map((row) => [row.seq, JSON.parse(row.body)])).toEqual([
+      [1, { n: 1 }],
+      [2, { n: 99 }],
+      [3, { n: 3 }],
+    ])
+    expect(p.svc.counters().kinds[MANY.kind]).toMatchObject({ parked: 3, applied: 1 })
+    // Fixed: each parked report is applied again, as a run of one.
+    f.boom = false
+    expect(await p.svc.reapplyParked(MANY.kind)).toEqual({ applied: 3, failed: 0, dropped: 0 })
+    expect(f.log.slice(-3)).toEqual(['many 1 @1/1', 'many 99 @2/1', 'many 3 @3/1'])
+  })
+
+  it('parks a removal and a mark with their marks, and applies them again as such', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    await p.batch(1, [itemOf(1, 1, 1), itemOf(2, 2, 1)])
+    const remove = vi.spyOn(f.store.machineReports, 'unpark').mockRejectedValueOnce(new Error('x'))
+    // The removal's unpark fails twice (batch, then alone); the mark after it is saved.
+    remove.mockRejectedValueOnce(new Error('x'))
+    expect(await p.batch(1, [itemGone(3, 1), restatedOf(4)])).toMatchObject({ through: 4 })
+    remove.mockRestore()
+    const parked = (await p.svc.parked()).filter((row) => row.kind === TEST_ITEM.kind)
+    expect(parked.map((row) => [row.seq, JSON.parse(row.body)])).toEqual([
+      [3, { $mark: 'removed', body: { key: 1 } }],
+    ])
+    // The mark ran in the fallback; key 1 was written in this epoch, so it stays for now.
+    expect(await plainItems(f)).toEqual([
+      { key: 1, v: 1 },
+      { key: 2, v: 1 },
+    ])
+    expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({
+      applied: 1,
+      failed: 0,
+      dropped: 0,
+    })
+    expect(await plainItems(f)).toEqual([{ key: 2, v: 1 }])
+  })
+})
+
+describe('the restated mark (POD-8012)', () => {
+  const causes = [
+    'first handshake',
+    'other database',
+    'daemon restored from a backup',
+    'server restored from a backup',
+  ] as const
+  for (const cause of causes) {
+    it(`after a new epoch (${cause}), the values again and the mark leave exactly the daemon's set (5)`, async () => {
+      const f = await marked()
+      const p = f.service()
+      if (cause === 'first handshake') {
+        // Rows of a history this server no longer holds a record of.
+        await seedTestItem(f.store, f.machineId, { key: 2, v: 1, epoch: 0 })
+        await seedTestItem(f.store, f.machineId, { key: 3, v: 1, epoch: 0 })
+      } else {
+        await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+        await p.batch(1, [itemOf(1, 1, 1), itemOf(2, 2, 1), itemOf(3, 3, 1)])
+      }
+      const stated = {
+        'first handshake': { databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 },
+        'other database': { databaseId: 'disk-2', epoch: 0, issued: 0, confirmed: 0 },
+        'daemon restored from a backup': {
+          databaseId: 'disk-1',
+          epoch: 1,
+          issued: 1,
+          confirmed: 1,
+        },
+        'server restored from a backup': {
+          databaseId: 'disk-1',
+          epoch: 1,
+          issued: 9,
+          confirmed: 9,
+        },
+      }[cause]
+      const resumed = await p.state(stated)
+      expect(resumed.through).toBe(0)
+      const epoch = resumed.epoch
+      expect(await p.batch(epoch, [itemOf(1, 1, 9), itemOf(2, 4, 1), restatedOf(3)])).toMatchObject(
+        { through: 3, refused: [] },
+      )
+      expect(f.calls.restated).toBe(1)
+      expect(await testItems(f.store, f.machineId)).toEqual([
+        { key: 1, v: 9, epoch },
+        { key: 4, v: 1, epoch },
+      ])
+    })
+  }
+
+  it('a repeated batch runs remove, applyMany and restated once each, also through another process (4)', async () => {
+    const f = await marked()
+    const one = f.service()
+    await one.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const batch = [itemOf(1, 1, 1), many(2), many(3), manyGone(4), itemGone(5, 1), restatedOf(6)]
+    expect(await one.batch(1, batch)).toMatchObject({ through: 6, refused: [] })
+    // The confirmation was lost: the same batch to the same process, then to another.
+    expect(await one.batch(1, batch)).toMatchObject({ through: 6, refused: [] })
+    const two = f.service()
+    await two.state({ databaseId: 'disk-1', epoch: 1, issued: 6, confirmed: 0 })
+    expect(await two.batch(1, batch)).toMatchObject({ through: 6, refused: [] })
+    expect(f.calls).toEqual({ apply: 1, remove: 1, restated: 1 })
+    expect(f.log).toEqual(['many 2,3 @3/1', 'remove 4'])
+    expect(two.svc.counters().kinds[TEST_ITEM.kind]).toMatchObject({ applied: 0, repeated: 3 })
+  })
+
+  it('a parked mark is not applied again in a later epoch', async () => {
+    const f = await marked()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const unpark = vi.spyOn(f.store.machineReports, 'unpark')
+    await p.batch(1, [itemOf(1, 1, 1)])
+    await seedTestItem(f.store, f.machineId, { key: 7, v: 1, epoch: 0 })
+    unpark.mockRejectedValueOnce(new Error('x')).mockRejectedValueOnce(new Error('x'))
+    expect(await p.batch(1, [restatedOf(2)])).toMatchObject({ through: 2 })
+    unpark.mockRestore()
+    expect(
+      (await p.svc.parked())
+        .filter((row) => row.kind === TEST_ITEM.kind)
+        .map((row) => JSON.parse(row.body)),
+    ).toEqual([{ $mark: 'restated' }])
+    await p.state({ databaseId: 'disk-2', epoch: 1, issued: 0, confirmed: 0 })
+    expect(await p.svc.reapplyParked(TEST_ITEM.kind)).toEqual({
+      applied: 0,
+      failed: 0,
+      dropped: 1,
+    })
+    // The row of epoch 0 is still there: the old mark dropped nothing in the new epoch.
+    expect((await plainItems(f)).map((row) => row.key)).toEqual([1, 7])
   })
 })

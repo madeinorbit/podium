@@ -3413,6 +3413,7 @@
         "src/test-support/machine-command-end.ts",
         "src/test-support/machine-id.ts",
         "src/test-support/machine-records.ts",
+        "src/test-support/machine-report-items.ts",
         "src/test-support/machine-reports.ts",
         "src/test-support/machine-setting-test-keys.ts",
         "src/test-support/mail-move.ts",

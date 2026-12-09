@@ -50,6 +50,7 @@ import { coreDeliveryRuns, coreTestDelivery } from './core-test-delivery'
 import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
+import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import { coreTestQueuedInput } from './core-test-queued-input'
 import { coreTestShipping } from './core-test-shipping'
@@ -924,6 +925,21 @@ process.on('message', (command: CoreTestCommand) => {
           error: error instanceof Error ? error.message : String(error),
         } satisfies CoreTestReply),
     )
+})
+let machineReports: ReturnType<typeof coreTestMachineReports> | undefined
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'machineReports') return
+  machineReports ??= coreTestMachineReports(server.registry)
+  void machineReports(command).then(
+    (value) =>
+      process.send?.({ type: 'machineReportsDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'machineReportsDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
 })
 process.once('SIGTERM', () => {
   globalThis
