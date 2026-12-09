@@ -1955,6 +1955,19 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'opaque',
     why: "a kind's optional hand-over step: it builds the body to send from current data, inside the hand-over transaction, with that transaction's store. The frame goes to the daemon only after that transaction commits (`MachineCommandService.handOver`). The body is the feature's, analysed where the feature writes it down.",
   },
+  // Command status (POD-8015): a kind's declaration and the record writes of its commands.
+  'apps/server/src/modules/machine-commands/command-status.ts#<module>.write': {
+    kind: 'contained',
+    why: "the record write `systemWrite` hands to the store's system writer (`effects.command-status`): it writes the effect row through the scope of that writer's commit, inside the command's own transaction, so a rollback takes it back; the feed publishes it after the outer commit.",
+  },
+  'apps/server/src/modules/machine-commands/command-status.ts#ServerCommandStatus.about': {
+    kind: 'contained',
+    why: "a kind's declared mapping from a command body to its record's target (the issue of a worktree free). It computes and returns; it reads no store and publishes nothing.",
+  },
+  'packages/protocol/src/command-status/define.ts#CommandStatusDeclaration.shortfall': {
+    kind: 'contained',
+    why: "a kind's declared mapping from a succeeded command's result to the reason it fell short (a worktree kept for its changes). It computes and returns; it reads no store and publishes nothing.",
+  },
   'apps/server/src/modules/machine-commands/service.ts#MachineCommandServiceDeps.mayUseMachine': {
     kind: 'contained',
     why: "the hand-over's access recheck for kinds declared with `recheck` (ADR 15). The composition root (relay.ts) reads the member's user row, then the fleet's ownership rows and machine grants, and returns `checkMachineUse`'s answer. Reads only; nothing is written or sent.",
