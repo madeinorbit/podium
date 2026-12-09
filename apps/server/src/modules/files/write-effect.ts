@@ -25,7 +25,14 @@
  */
 
 import { FILE_CONTRACTS } from '@podium/commands'
-import { asMachineId, asSessionId, type MachineId, mintDeviceId } from '@podium/model'
+import {
+  asMachineId,
+  asSessionId,
+  type MachineId,
+  mintDeviceId,
+  type SessionId,
+} from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import { privateResourceAccess } from '../../private-resources'
@@ -34,6 +41,7 @@ import { isAllowedRoot } from '../../root-allowlist'
 import type { EffectRow } from '../../store/effects'
 import { publishedInputOf } from '../effects/published-input'
 import type { EffectOutcome, EffectRunContext } from '../effects/registry'
+import { isMachineQueryRefused } from '../machine-queries/refusal'
 import { NO_TARGET } from '../sync-write/registry'
 import { resolveFileRootMachine } from './root-machine'
 
@@ -61,6 +69,8 @@ export interface FileWriteEffectDeps {
   repoPaths(machineId: MachineId): Promise<string[]>
   /** Machines that registered this root or a repository containing it. */
   repoMachines(root: string): Promise<MachineId[]>
+  /** The stored session's machine, without acquiring a resident session. */
+  sessionMachine(sessionId: SessionId): Promise<MachineId | undefined>
 }
 
 /** The target an input addresses. */
@@ -98,19 +108,28 @@ export function registerFileWriteEffect(deps: FileWriteEffectDeps): void {
 
   /** Did the save land? Reads the file back through the same daemon. */
   const readBack = async (input: FileWriteInput): Promise<EffectOutcome> => {
-    const read = await rpc().readFile(
-      'sessionId' in input
-        ? { sessionId: input.sessionId, path: input.path }
-        : {
-            root: input.root,
-            path: input.path,
-            ...(input.machineId ? { machineId: input.machineId } : {}),
-          },
-    )
-    if (read.ok && read.content === input.content) {
+    const machineId =
+      'sessionId' in input ? await deps.sessionMachine(input.sessionId) : input.machineId
+    const read =
+      machineId === undefined
+        ? undefined
+        : await deps
+            .modules()
+            .machineQueries.ask(
+              MACHINE_QUERY_KINDS.fileRead,
+              machineId,
+              'sessionId' in input
+                ? { sessionId: input.sessionId, path: input.path }
+                : { root: input.root, path: input.path },
+            )
+            .catch((error: unknown) => {
+              if (isMachineQueryRefused(error)) return undefined
+              throw error
+            })
+    if (read?.ok && read.content === input.content) {
       return { status: 'succeeded', result: read.baseHash ? { baseHash: read.baseHash } : {} }
     }
-    if (read.ok && input.baseHash !== undefined && read.baseHash === input.baseHash) {
+    if (read?.ok && input.baseHash !== undefined && read.baseHash === input.baseHash) {
       return {
         status: 'failed',
         error: { code: 'interrupted', message: 'The save did not reach the file.' },

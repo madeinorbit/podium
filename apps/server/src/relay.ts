@@ -5711,6 +5711,8 @@ export class SessionRegistry {
       modules: () => this.modules,
       repoPaths: async (machineId) => await this.store.repos.listRepoPaths(machineId),
       repoMachines: async (root) => await fleetRepos.machinesForRoot(root),
+      sessionMachine: async (sessionId) =>
+        (await this.store.sessions.loadSession(sessionId))?.machineId,
     })
     // Scans and clones on a machine (POD-6396).
     this.repoDiscovery = new MachineRepoDiscovery({

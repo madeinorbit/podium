@@ -37,7 +37,7 @@ function fixture() {
         api,
         fileMachine: () => asMachineId('m-file'),
         machineName: () => 'laptop',
-      } as CommandDeps<PodiumClientApi>,
+      } as unknown as CommandDeps<PodiumClientApi>,
       () => {},
     ),
     read,

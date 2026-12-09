@@ -137,7 +137,7 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
     await expect(
       askMachine(alice, MACHINE_QUERY_KINDS.fileList, f.machines.bob, { root: REPO_PATH }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
-    expect(askedPaths('bob')).not.toContain('trpc-probe.txt')
+    expect(askedPaths('bob').some((path) => path.endsWith('trpc-probe.txt'))).toBe(false)
   })
 })
 

@@ -78,3 +78,20 @@ it('navigates Windows directories and opens files with native paths', async () =
   await screen.findByText('src')
   expect((screen.getByLabelText('Up') as HTMLButtonElement).disabled).toBe(true)
 })
+
+it('Try again repeats the failed subfolder rather than reopening its parent', async () => {
+  listDir.mockReset()
+  listDir.mockResolvedValueOnce({ ok: true, path: '/w', entries: [{ name: 'src', isDir: true }] })
+  listDir.mockRejectedValueOnce(new Error('laptop is offline. Start Podium on it and try again.'))
+  listDir.mockResolvedValueOnce({
+    ok: true,
+    path: '/w/src',
+    entries: [{ name: 'index.ts', isDir: false }],
+  })
+  render(<FileBrowserModal root="/w" title="files" onClose={vi.fn()} />)
+  fireEvent.click(await screen.findByText('src'))
+  await screen.findByText('laptop is offline. Start Podium on it and try again.')
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+  await screen.findByText('index.ts')
+  expect(listDir).toHaveBeenLastCalledWith({ root: '/w', path: '/w/src', machineId: undefined })
+})

@@ -84,7 +84,7 @@ export const FileBrowserModal = observer(function FileBrowserModal({
         {error && (
           <div className="border-b border-border px-3.5 py-2 text-xs text-destructive">
             {error}
-            <Button variant="outline" size="sm" className="ml-3" onClick={() => void load(path)}>
+            <Button variant="outline" size="sm" className="ml-3" onClick={() => void view.retry()}>
               Try again
             </Button>
           </div>

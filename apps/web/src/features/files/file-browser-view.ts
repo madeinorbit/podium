@@ -1,15 +1,16 @@
 import { RequestAnswer } from '@podium/client-graph/request-answer'
-import { action, observable } from 'mobx'
 import { lazy } from '@podium/mobx-helpers'
 import type { MachineId } from '@podium/model'
-import type { FileTreePorts } from './file-tree-view'
-import { compareEntries } from './entry-order'
+import { action, observable } from 'mobx'
 import { formatAppError } from '@/app/AppErrorPage'
+import { compareEntries } from './entry-order'
+import type { FileTreePorts } from './file-tree-view'
 
 type DirectoryAnswer = Awaited<ReturnType<FileTreePorts['listDir']>>
 export class FileBrowserView extends RequestAnswer<DirectoryAnswer> {
   @observable accessor path: string
   @observable accessor resolvedRoot: string | null = null
+  private requestedPath: string
   constructor(
     readonly root: string,
     readonly machineId: MachineId | undefined,
@@ -17,11 +18,13 @@ export class FileBrowserView extends RequestAnswer<DirectoryAnswer> {
   ) {
     super((cause) => formatAppError(cause, 'Could not open directory'))
     this.path = root
+    this.requestedPath = root
   }
   @lazy get entries() {
     return this.answer?.entries ?? []
   }
   @action async open(next = this.root): Promise<void> {
+    this.requestedPath = next
     await this.load(
       async () => {
         const result = await this.listDir({
@@ -40,9 +43,13 @@ export class FileBrowserView extends RequestAnswer<DirectoryAnswer> {
       },
     )
   }
+  retry(): Promise<void> {
+    return this.open(this.requestedPath)
+  }
   @action override close(): void {
     super.close()
     this.path = this.root
     this.resolvedRoot = null
+    this.requestedPath = this.root
   }
 }

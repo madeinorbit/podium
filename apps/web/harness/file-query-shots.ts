@@ -1,5 +1,9 @@
 /** VM-only layout witness: capture the real refusal UI, then exercise Try again. */
+
+import { existsSync } from 'node:fs'
 import { mkdir, readdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from '@playwright/test'
 
@@ -34,7 +38,12 @@ try {
     .filter((name) => name.startsWith('chromium_headless_shell-'))
     .sort()
     .at(-1)
+  const browserEnv = { ...process.env }
+  const userLib = join(homedir(), '.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu')
+  if (existsSync(userLib))
+    browserEnv.LD_LIBRARY_PATH = [userLib, browserEnv.LD_LIBRARY_PATH].filter(Boolean).join(':')
   const browser = await chromium.launch({
+    env: browserEnv,
     executablePath: shell
       ? `${cache}/${shell}/chrome-headless-shell-linux64/chrome-headless-shell`
       : undefined,

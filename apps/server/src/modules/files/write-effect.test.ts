@@ -7,11 +7,12 @@
  */
 
 import { asMachineId, type MachineId, mintDeviceId } from '@podium/model'
-import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureCommitWriter, fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { EffectsRunner } from '../effects/runner'
 import { localRefreshOf } from '../local-refresh'
+import { MachineQueryRefused } from '../machine-queries/refusal'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { changeRows, envelope, submit } from '../sync-write/outbox-test-support'
 import { FILE_WRITE_EFFECT_KIND } from './write-effect'
@@ -191,7 +192,7 @@ describe('files.write runs as an effect record', () => {
     const o = await oracle()
     vi.spyOn(rpc(o), 'writeFile').mockResolvedValue({ ok: false, error: 'timeout' })
     const read = vi
-      .spyOn(rpc(o), 'readFile')
+      .spyOn(o.reg.modules.machineQueries, 'ask')
       .mockResolvedValue({ ok: true, path: 'a.txt', content: 'new', baseHash: '7:3' })
     expect(
       await o.call.files.write({ root: '/p', path: 'a.txt', content: 'new', baseHash: '1:3' }),
@@ -199,13 +200,16 @@ describe('files.write runs as an effect record', () => {
       ok: true,
       baseHash: '7:3',
     })
-    expect(read).toHaveBeenCalledWith({ root: '/p', path: 'a.txt', machineId: o.machineId })
+    expect(read).toHaveBeenCalledWith(MACHINE_QUERY_KINDS.fileRead, o.machineId, {
+      root: '/p',
+      path: 'a.txt',
+    })
   })
 
   it('a timed-out write whose file still has the old snapshot did not land', async () => {
     const o = await oracle()
     vi.spyOn(rpc(o), 'writeFile').mockResolvedValue({ ok: false, error: 'timeout' })
-    vi.spyOn(rpc(o), 'readFile').mockResolvedValue({
+    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue({
       ok: true,
       path: 'a.txt',
       content: 'old',
@@ -219,6 +223,36 @@ describe('files.write runs as an effect record', () => {
     })
     expect(answer).toEqual({ ok: false, error: 'The save did not reach the file.' })
     expect((await fileEffects(o)).records[0]?.error?.code).toBe('interrupted')
+  })
+
+  it('keeps a refused recovery read unknown rather than claiming the save failed', async () => {
+    const o = await oracle()
+    vi.spyOn(rpc(o), 'writeFile').mockResolvedValue({ ok: false, error: 'timeout' })
+    vi.spyOn(o.reg.modules.machineQueries, 'ask').mockRejectedValue(
+      new MachineQueryRefused('machine-offline'),
+    )
+    expect(await o.call.files.write({ root: '/p', path: 'a.txt', content: 'new' })).toEqual({
+      ok: false,
+      error: expect.stringContaining('unknown:'),
+    })
+    expect((await fileEffects(o)).records[0]?.status).toBe('unknown')
+  })
+
+  it('resolves a session recovery read from its stored machine', async () => {
+    const o = await makeOracle({ machineId: asMachineId('file-session-machine') })
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+    vi.spyOn(rpc(o), 'writeFile').mockResolvedValue({ ok: false, error: 'timeout' })
+    const read = vi
+      .spyOn(o.reg.modules.machineQueries, 'ask')
+      .mockResolvedValue({ ok: true, path: '/p/a.txt', content: 'new', baseHash: '7:3' })
+    expect(await o.call.files.write({ sessionId, path: 'a.txt', content: 'new' })).toEqual({
+      ok: true,
+      baseHash: '7:3',
+    })
+    expect(read).toHaveBeenCalledExactlyOnceWith(MACHINE_QUERY_KINDS.fileRead, o.machineId, {
+      sessionId,
+      path: 'a.txt',
+    })
   })
 
   it('refuses a record whose input addresses another target than it names', async () => {
@@ -266,7 +300,7 @@ describe('a save left running by a stopped server', () => {
     )
     await o.store.effects.claim(fixtureWriteScope(), id, Date.now())
     const write = vi.spyOn(rpc(o), 'writeFile')
-    const read = vi.spyOn(rpc(o), 'readFile').mockResolvedValue({
+    const read = vi.spyOn(o.reg.modules.machineQueries, 'ask').mockResolvedValue({
       ok: true,
       path: 'a.txt',
       content: 'saved',
@@ -285,7 +319,10 @@ describe('a save left running by a stopped server', () => {
     const row = await o.store.effects.get(id)
     expect(row?.status).toBe('succeeded')
     expect(row?.result).toEqual({ baseHash: '9:5' })
-    expect(read).toHaveBeenCalledExactlyOnceWith({ root: '/p', path: 'a.txt', machineId })
+    expect(read).toHaveBeenCalledExactlyOnceWith(MACHINE_QUERY_KINDS.fileRead, machineId, {
+      root: '/p',
+      path: 'a.txt',
+    })
     // Checked, never written again.
     expect(write).not.toHaveBeenCalled()
   })

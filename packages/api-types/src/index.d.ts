@@ -2052,18 +2052,6 @@ type Input_desktop_act = {
     };
     sessionId: string;
 };
-type Input_files_read = ({
-    artifactId: string;
-    issueId: string;
-    path: string;
-}) | ({
-    machineId?: string | undefined;
-    path: string;
-    root: string;
-}) | ({
-    path: string;
-    sessionId: string;
-});
 type Input_files_write = ({
     baseHash?: string | undefined;
     content: string;
@@ -3268,15 +3256,6 @@ type Output_discovery_scanMachine = {
     machineId: _podium_model.MachineId;
     repos: DiscoveredRepo[];
     startedAt: number;
-};
-type Output_files_read = {
-    baseHash?: string | undefined;
-    binary?: boolean | undefined;
-    content?: string | undefined;
-    error?: string | undefined;
-    ok: boolean;
-    path: string;
-    tooLarge?: boolean | undefined;
 };
 type Output_hosts_memoryBreakdown = {
     agents: {
@@ -7924,26 +7903,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "files": {
-        "list": TRPC.TRPCQueryProcedure<{
+        "read": TRPC.TRPCQueryProcedure<{
             input: {
-                machineId?: string | undefined;
-                path?: string | undefined;
-                root: string;
-            };
-            output: {
-                entries: {
-                    isDir: boolean;
-                    name: string;
-                }[];
-                error?: string | undefined;
-                ok: boolean;
+                artifactId: string;
+                issueId: string;
                 path: string;
             };
-            meta: unknown;
-        }>;
-        "read": TRPC.TRPCQueryProcedure<{
-            input: Input_files_read;
-            output: Output_files_read;
+            output: Protocol.FileReadAnswer;
             meta: unknown;
         }>;
         "search": TRPC.TRPCQueryProcedure<{
