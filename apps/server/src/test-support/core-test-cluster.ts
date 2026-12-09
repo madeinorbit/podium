@@ -1088,10 +1088,18 @@ export async function startCoreTestCluster(
   }
 
   async function enrollDaemon(index = 0): Promise<CoreTestDaemon> {
+    const { code } = await client(index).machines.pairingCode.mutate({ podiumManaged: false })
+    return await pairDaemon(index, code)
+  }
+
+  /**
+   * A new daemon pairs with `code` through process `index` (POD-7998): the code may have been
+   * minted by any process. Throws when the handshake is refused; the error names the reason.
+   */
+  async function pairDaemon(index: number, code: string): Promise<CoreTestDaemon> {
     const machineId = asMachineId(randomUUID())
     const key = mintSigningKeyPair()
     const publicKey = machinePublicKeyWire(key)
-    const { code } = await client(index).machines.pairingCode.mutate({ podiumManaged: false })
     const { socket, reply } = await openDaemonSocket(route(index), {
       credential: { kind: 'pairCode', code, publicKey },
       claims: { machineId, hostname: 'core-test-daemon' },
@@ -1133,6 +1141,7 @@ export async function startCoreTestCluster(
     route,
     client,
     enrollDaemon,
+    pairDaemon,
     async connectDaemon(
       index: number,
       daemon: CoreTestDaemon,
