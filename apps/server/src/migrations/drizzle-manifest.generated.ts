@@ -250,6 +250,7 @@ export const DRIZZLE_MIGRATIONS: DrizzleMigration[] = [
   { name: "20261209142014_machine-harness-descriptors", sql: "ALTER TABLE `machines` ADD `harness_descriptors` text;" },
   { name: "20261209181458_session-drafts-listed-at", sql: "ALTER TABLE `session_drafts` ADD `listed_at` text;" },
   { name: "20261209181509_session-drafts-listed-at-backfill", sql: "-- POD-8045: THE COARSE DRAFT TIME OF EXISTING DRAFTS.\n-- `session_drafts.listed_at` is the time a session record carries as\n-- `draftUpdatedAt`; until now the record read `updated_at`. An existing\n-- non-empty draft keeps the time its record already shows, so no session record\n-- changes and no kind generation moves. A row with empty text has no draft and\n-- no listed time (a cleared draft deletes its row, so none is expected).\n-- reactions: none, because no session record changes: `draftUpdatedAt` reads the same time before and after.\nUPDATE `session_drafts` SET `listed_at` = `updated_at` WHERE `text` != '';\n" },
+  { name: "20261209223408_effect-machine-id", sql: "ALTER TABLE `effects` ADD `machine_id` text;--> statement-breakpoint\nCREATE INDEX `idx_effects_machine` ON `effects` (`workspace_id`,`machine_id`,`created_at`) WHERE machine_id IS NOT NULL;" },
 ]
 
 /**

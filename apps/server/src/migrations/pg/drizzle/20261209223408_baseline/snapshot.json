@@ -1,13 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-<<<<<<<< HEAD:apps/server/src/migrations/pg/drizzle/20261209181509_baseline/snapshot.json
-  "id": "00871a4f-fc4f-43a0-8c19-ba0ea38f45fd",
-|||||||| parent of 47315aa8d6 (Command status declarations and effect records with a machine):apps/server/src/migrations/pg/drizzle/20261207072748_baseline/snapshot.json
-  "id": "ba7ca93e-8ee1-4ee9-85df-84386d18f6b6",
-========
-  "id": "677f22bd-f1e7-403c-81f9-8d2c1b0ea95f",
->>>>>>>> 47315aa8d6 (Command status declarations and effect records with a machine):apps/server/src/migrations/pg/drizzle/20261209072440_baseline/snapshot.json
+  "id": "9e233304-76e2-49df-8e3b-606f8d8afb5b",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
