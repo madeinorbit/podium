@@ -5,7 +5,7 @@
  *
  * 1. The member holds `use` of the machine now (ADR 3 D8, the check machine commands make at the
  *    hand-over). A member may not list folders on a machine they may not use. The old
- *    `repos.browse` never checked this; asked first, so a refusal says nothing about the machine.
+ *    The old folder-browse query never checked this; asked first, so a refusal says nothing about the machine.
  * 2. The machine can host repositories (POD-2700), so the server-only coordinator is refused with
  *    words that name the machine and the reason, instead of a browse that waits on a daemon that
  *    is not there.

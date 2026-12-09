@@ -19,6 +19,11 @@ const shots = [
   { name: 'local-light', query: 'theme=light' },
   { name: 'github-dark', query: 'source=github' },
   { name: 'github-light', query: 'source=github&theme=light' },
+  // A refused listing (POD-8022): the reason's sentence with "Try again".
+  ...['machine-offline', 'timeout', 'failed', 'forbidden'].map((reason) => ({
+    name: `refused-${reason}`,
+    query: `refuse=${reason}`,
+  })),
 ]
 for (const shot of shots) {
   const page = await browser.newPage({ viewport: { width: 760, height: 720 } })
@@ -29,6 +34,9 @@ for (const shot of shots) {
     .getByText('Podium tells each agent the folder is trusted', { exact: false })
     .filter({ visible: true })
     .waitFor()
+  if (shot.query.startsWith('refuse=')) {
+    await page.getByRole('button', { name: 'Try again' }).waitFor()
+  }
   await page.screenshot({ path: `${out}/repo-picker-${shot.name}.png` })
   await page.close()
 }

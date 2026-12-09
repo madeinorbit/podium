@@ -291,6 +291,65 @@ describe('asking a machine', () => {
   })
 })
 
+describe('nothing outlives a query', () => {
+  it('idle, the service holds no timer and asks nothing of its dependencies for 5 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const deps = {
+        link: vi.fn(),
+        linkSupports: vi.fn(),
+        send: vi.fn(),
+        daemonConnectedSomewhere: vi.fn(),
+        secretLinkUnsafe: vi.fn(),
+        mayUseMachine: vi.fn(),
+      }
+      const service = new MachineQueryService({ ...deps, machines: {} as never })
+      // One query answered first, so the idle state is the one after real use.
+      const { service: used, lastQueryId } = harness()
+      const asked = used.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'hi' })
+      await vi.waitFor(() => lastQueryId())
+      used.onAnswer(LAPTOP, {
+        type: 'machineQueryAnswer',
+        id: lastQueryId(),
+        ok: true,
+        answer: { text: 'hi' },
+      })
+      await asked
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(service.inFlight + used.inFlight).toBe(0)
+      for (const dep of Object.values(deps)) expect(dep).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('a machine offline is refused in well under 200 ms, keeps nothing, and its later link gets no frame', async () => {
+    const { service, links, refusal, sent } = harness({ connectedSomewhere: false })
+    const link = links.get(LAPTOP)
+    links.clear()
+    const started = performance.now()
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'machine-offline',
+    )
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(service.inFlight).toBe(0)
+    // The daemon connects later: the service holds nothing for it to be sent.
+    links.set(LAPTOP, link as object)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a server that stops ends every waiting query at once', async () => {
+    const { service, lastQueryId, refusal } = harness()
+    const asked = service.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'hi' })
+    await vi.waitFor(() => lastQueryId())
+    service.close()
+    expect((await refusal(asked)).reason).toBe('link-lost')
+    expect(service.inFlight).toBe(0)
+  })
+})
+
 describe('dir.browse access', () => {
   function browseService(mayUse: boolean, rejection?: string) {
     const sent: ControlMessage[] = []
@@ -311,7 +370,7 @@ describe('dir.browse access', () => {
     return { service, sent, capabilityRejection }
   }
 
-  it('refuses a member who may not use the machine, and asks it nothing (a gap repos.browse had)', async () => {
+  it('refuses a member who may not use the machine, and asks it nothing (a gap the old browse query had)', async () => {
     const { service, sent, capabilityRejection } = browseService(false)
     const error = await service
       .ask(MACHINE_QUERY_KINDS.dirBrowse, LAPTOP, {}, { member: MEMBER })

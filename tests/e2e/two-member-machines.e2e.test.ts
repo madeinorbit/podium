@@ -2,11 +2,16 @@
  * identities. This proves real file transport and ownership, not provider login
  * execution or the native desktop/phone storage boundary. */
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { askMachine } from '@podium/client-core/machine-queries'
 import { asMachineId, type MachineId } from '@podium/model'
-import { CAP_CREDENTIAL_IDENTITY_GUARD, wireSchemaDigest } from '@podium/protocol'
+import {
+  CAP_CREDENTIAL_IDENTITY_GUARD,
+  MACHINE_QUERY_KINDS,
+  wireSchemaDigest,
+} from '@podium/protocol'
 import { ensureInstanceStateIdentity } from '@podium/runtime/instance'
 import {
   createMachineSupervisorConnection,
@@ -37,7 +42,10 @@ describe('two members on independent machine processes', () => {
 
   it('enrolls independent machines and enforces file and git access', async () => {
     f = await startTwoMemberInstance()
-    const machines = new Map<'alice' | 'bob', { id: MachineId; root: string; pid: number }>()
+    const machines = new Map<
+      'alice' | 'bob',
+      { id: MachineId; root: string; home: string; pid: number }
+    >()
     for (const who of ['alice', 'bob'] as const) {
       const dir = mkdtempSync(join(tmpdir(), `mu-6303-${who}-`))
       dirs.push(dir)
@@ -131,7 +139,7 @@ describe('two members on independent machine processes', () => {
       await expect
         .poll(() => f!.handle.registry.modules.machines.hasDaemon(machineId), { timeout: 25_000 })
         .toBe(true)
-      machines.set(who, { id: machineId, root, pid: child.pid })
+      machines.set(who, { id: machineId, root, home, pid: child.pid })
       await f.handle.registry.sessionStore.repos.addRepo(root, asMachineId(machineId))
       expect(await f.handle.registry.sessionStore.machines.custodian(asMachineId(machineId))).toBe(
         f.members[who].id,
@@ -177,6 +185,15 @@ describe('two members on independent machine processes', () => {
     await expect(
       bob.git.status.query({ machineId: aliceMachine.id, root: aliceMachine.root }),
     ).rejects.toThrow(/not found/i)
+    // FOLDER BROWSING IS A MACHINE QUERY (POD-8022), asked through client-core's `askMachine`
+    // of a real daemon process: the member's own machine lists its home folder, and a member
+    // who may not use the machine is refused `forbidden` before anything reaches it.
+    const homeListing = await askMachine(alice, MACHINE_QUERY_KINDS.dirBrowse, aliceMachine.id, {})
+    expect(homeListing.homePath).toBe(aliceMachine.home)
+    expect(homeListing.path).toBe(realpathSync(aliceMachine.home))
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.dirBrowse, aliceMachine.id, {}),
+    ).rejects.toMatchObject({ reason: 'forbidden' })
     await alice.machines.share.mutate({
       id: aliceMachine.id,
       grantee: f.members.bob.id,
@@ -187,6 +204,10 @@ describe('two members on independent machine processes', () => {
       ok: true,
       content: "alice's independent machine",
     })
+    // Granted `use`, Bob may list Alice's folders too.
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.dirBrowse, aliceMachine.id, { path: aliceMachine.root }),
+    ).resolves.toMatchObject({ path: realpathSync(aliceMachine.root) })
     await expect(
       bob.git.status.query({ machineId: aliceMachine.id, root: aliceMachine.root }),
     ).resolves.toMatchObject({ ok: true })

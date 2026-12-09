@@ -26,6 +26,7 @@ import { SessionRegistry } from './relay'
 import { RepoRegistry } from './repo-registry'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { probeStatements } from './store/executor/statement-probe'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -258,6 +259,49 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
     })
     expect(result).toMatchObject({ ok: false, reason: 'machine-offline' })
     expect(laptopMessages.some((m) => m.type === 'machineQuery')).toBe(false)
+  })
+
+  it('an offline machine is refused within 200 ms, and its daemon connecting later gets no query', async () => {
+    const { call, registry, laptop, dropLaptopDaemon } = await fleet()
+    dropLaptopDaemon()
+    const started = performance.now()
+    const result = await call.machineQueries.ask({
+      machineId: laptop,
+      kind: 'dir.browse',
+      request: {},
+    })
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(result).toMatchObject({ ok: false, reason: 'machine-offline' })
+    expect(registry.modules.machineQueries.inFlight).toBe(0)
+    const later: ControlMessage[] = []
+    await registry.gateway.attachDaemon(laptop, (m) => later.push(m), [CAP_MACHINE_QUERIES_V1])
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    expect(later.some((m) => m.type === 'machineQuery')).toBe(false)
+  })
+
+  it('a successful ask runs no write statement on the server', async () => {
+    const { call, registry, laptop, laptopMessages } = await fleet()
+    const writes: string[] = []
+    const stop = probeStatements(registry.sessionStore as never, (observation) => {
+      // The raw seam declares no intent; a select there is still a read.
+      if (observation.intent === 'read') return
+      if (observation.intent === 'undeclared' && /^\s*select\b/i.test(observation.sql)) return
+      writes.push(observation.sql)
+    })
+    try {
+      const asked = call.machineQueries.ask({ machineId: laptop, kind: 'dir.browse', request: {} })
+      await expect.poll(() => laptopMessages.some((m) => m.type === 'machineQuery')).toBe(true)
+      await registry.gateway.routeDaemonFrame(laptop, {
+        type: 'machineQueryAnswer',
+        id: sentQuery(laptopMessages).id,
+        ok: true,
+        answer: { path: '/work', homePath: '/work', parentPath: '/', entries: [] },
+      })
+      await expect(asked).resolves.toMatchObject({ ok: true })
+    } finally {
+      stop()
+    }
+    expect(writes).toEqual([])
   })
 
   it('refuses a link that did not accept machine queries as too old', async () => {

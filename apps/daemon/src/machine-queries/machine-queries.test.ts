@@ -166,6 +166,25 @@ describe('the machine query runner', () => {
   })
 })
 
+describe('an idle runner', () => {
+  it('holds no timer after its queries are answered, for 5 s', async () => {
+    vi.useFakeTimers()
+    try {
+      const { runner, ask, answerTo } = harness()
+      await answerTo(ask({ text: 'hi' }))
+      // One that runs out its limit, which raises the handler's signal and clears its timer.
+      const late = ask({ text: 'late', wait: 60_000 }, { timeoutMs: 1_000 })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await answerTo(late)).toMatchObject({ reason: 'timeout' })
+      await vi.advanceTimersByTimeAsync(5_000)
+      expect(vi.getTimerCount()).toBe(0)
+      expect(runner.inFlight).toBe(0)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe("the daemon's kinds", () => {
   it('registers every declared kind', () => {
     for (const kind of Object.values(MACHINE_QUERY_KINDS)) {

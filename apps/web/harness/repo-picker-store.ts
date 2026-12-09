@@ -4,14 +4,28 @@
  * `vite.repo-picker-harness.config.ts` points the picker's settings access and
  * settings readers here. `machineQueries.ask` answers `dir.browse` with one fixed folder listing and
  * `repos.githubList` one signed-in GitHub CLI, so both sources render as a
- * connected machine shows them.
+ * connected machine shows them. `?refuse=<reason>` makes the listing a refusal instead.
  */
 import type { Dispatch, SetStateAction } from 'react'
 import { useState } from 'react'
 
 const home = '/home/ada'
 
-const browse = async ({ request }: { request: { path?: string } }) => ({
+/** `?refuse=<reason>` answers every listing with that refusal, so the picker shows its sentence. */
+const REFUSALS: Record<string, string> = {
+  'machine-offline': 'laptop has no daemon connected.',
+  timeout: 'laptop did not answer in 20 s.',
+  failed: "ENOENT: no such file or directory, scandir '/home/ada/src'",
+  forbidden: "you do not have access to browse directories on machine 'laptop'",
+}
+const refuse = new URLSearchParams(location.search).get('refuse')
+
+const browse = async ({ request }: { request: { path?: string } }) =>
+  refuse !== null && refuse in REFUSALS
+    ? { ok: false as const, reason: refuse, message: REFUSALS[refuse] }
+    : listing(request)
+
+const listing = (request: { path?: string }) => ({
   ok: true as const,
   answer: {
     path: request.path ?? `${home}/src`,
