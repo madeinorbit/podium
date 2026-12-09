@@ -15,7 +15,7 @@ import {
   SESSION_TITLE_MAX_CHARS,
   SessionTitleReport,
 } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { daemonDatabaseIdentity, machineReportsOf } from './db'
 import {
   fakeReportServerState,
@@ -45,8 +45,7 @@ function daemon() {
     send: loopbackReportServer(server, sent, () => sender),
     linked: () => linked,
   })
-  const observed = vi.fn()
-  const titles = createSessionTitles({ report: kinds.sessionTitle, observe: observed })
+  const titles = createSessionTitles({ report: kinds.sessionTitle })
   const flush = async (): Promise<void> => {
     for (let i = 0; i < 4; i++) {
       await sender.idle()
@@ -70,8 +69,8 @@ function daemon() {
     reports,
     store,
     sender,
+    sent,
     titles,
-    observed,
     flush,
     received,
     waiting,
@@ -162,7 +161,6 @@ describe('session titles on the daemon (POD-7671)', () => {
     await d.flush()
     expect(d.store.position().issued).toBe(before)
     expect(d.received()).toEqual([])
-    expect(d.observed).not.toHaveBeenCalled()
     // Codex's own reading is a title.
     d.titles.seen(SESSION, 'codex', 'Native summary', 'native')
     await d.flush()
@@ -213,13 +211,6 @@ describe('session titles on the daemon (POD-7671)', () => {
       SessionTitleReport.safeParse({ ...report, title: 'x'.repeat(SESSION_TITLE_MAX_CHARS + 1) })
         .success,
     ).toBe(false)
-    // The driver is handed the same cut title, so both paths carry one text.
-    expect(d.observed).toHaveBeenCalledWith({
-      type: 'terminalTitle',
-      sessionId: SESSION,
-      title: report!.title,
-      source: 'osc',
-    })
   })
 
   it('cuts without splitting a surrogate pair, and leaves a title at the limit as it is', () => {
@@ -233,13 +224,19 @@ describe('session titles on the daemon (POD-7671)', () => {
     expect(beforeEllipsis >= 0xd800 && beforeEllipsis <= 0xdbff).toBe(false)
   })
 
-  it('hands the driver each stable title in process', () => {
-    const observed = vi.fn()
-    const titles = createSessionTitles({ observe: observed })
-    titles.seen(SESSION, 'claude-code', '✳ Fix the parser', 'osc')
-    titles.seen(SESSION, 'claude-code', '⠐ Fix the parser', 'osc')
-    expect(observed.mock.calls).toEqual([
-      [{ type: 'terminalTitle', sessionId: SESSION, title: 'Fix the parser', source: 'osc' }],
-    ])
+  it('one path (POD-8002): a title change makes one sessionTitle report and nothing else', async () => {
+    const d = daemon()
+    d.setLinked(true)
+    await d.flush()
+    d.titles.seen(SESSION, 'claude-code', '✳ Fix the parser', 'osc')
+    d.titles.seen(SESSION, 'claude-code', '⠐ Fix the parser', 'osc')
+    await d.flush()
+    // Every frame the daemon sent (the fake server lists each saved report as a frame of its
+    // kind): the report handshake and one batch with one title. No runtime event, no metadata,
+    // no other frame.
+    expect(new Set(d.sent.map((frame) => frame.type))).toEqual(
+      new Set(['machineReportsState', 'machineReports', 'sessionTitle']),
+    )
+    expect(d.received()).toEqual([{ sessionId: SESSION, title: 'Fix the parser', source: 'osc' }])
   })
 })

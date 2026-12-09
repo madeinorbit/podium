@@ -44,6 +44,12 @@ export interface ReportValueOptions<Body> {
   /** Equal values store nothing. Default: equal JSON text. Used with the generic table. */
   readonly equals?: (a: Body, b: Body) => boolean
   /**
+   * Generic table only: the value to set, from the stored one and the one given, before the two
+   * are compared (POD-8002: a model without an effort keeps the stored effort). Default: the one
+   * given.
+   */
+  readonly merge?: (stored: Body, next: Body) => Body
+  /**
    * Where the kind keeps its current values, as bodies to report again in a new epoch. Omitted:
    * the generic `report_values` table, which `set` writes.
    */
@@ -240,6 +246,7 @@ export function openMachineReportStore(
         reportValueKey(spec.kind, options.key(body as never))
       const generic = options.source === undefined
       const equals = (options.equals ?? sameJson) as (a: unknown, b: unknown) => boolean
+      const merge = options.merge as ((stored: unknown, next: unknown) => unknown) | undefined
       const current = generic
         ? () =>
             (listValues.all(spec.kind) as { body: string }[]).map(
@@ -273,12 +280,15 @@ export function openMachineReportStore(
             return forgotten
           })
         },
-        set: (body) =>
+        set: (given) =>
           reports.transaction(() => {
+            let body: unknown = given
             if (generic) {
-              const key = options.key(body)
+              const key = options.key(given)
               const row = selectValue.get(spec.kind, key) as { body: string } | undefined
-              if (row && equals(JSON.parse(row.body) as unknown, body)) return undefined
+              const stored = row ? (JSON.parse(row.body) as unknown) : undefined
+              if (row && merge) body = merge(stored, given)
+              if (row && equals(stored, body)) return undefined
               upsertValue.run(spec.kind, key, JSON.stringify(body), now())
             }
             return reports.insertNumbered({

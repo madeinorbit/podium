@@ -61,6 +61,7 @@ import {
   opencodeHarnessKind,
   type ServerSessionFramePorts,
   type SessionDriverSlots,
+  type SessionFactsPort,
   startHookIngest,
   type TerminalRuntime,
 } from '@podium/harness/driver/host'
@@ -243,6 +244,7 @@ import {
   type SessionActivityKeeperDeps,
 } from './session-activity'
 import { SessionBinding } from './session-binding'
+import { createSessionFacts, type SessionFactsDeps } from './session-facts'
 import {
   driverHarnessContextFrom,
   engineSessionHarnessContext,
@@ -449,6 +451,9 @@ export async function createDaemonHostRuntime(args: {
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
   sessionActivityReport?: SessionActivityKeeperDeps['report']
+  /** The `sessionModel`, `sessionMode` and `sessionColor` kinds (POD-8002). Absent (tests): the
+   *  three are not reported. */
+  sessionFactReports?: SessionFactsDeps
   /** The last-active values (POD-7678), set at `daemon.ts`'s send point; dropped here. */
   sessionLastActive?: Pick<SessionLastActive, 'drop' | 'retain'>
   /** The sessions this daemon holds (POD-7684). */
@@ -504,19 +509,24 @@ export async function createDaemonHostRuntime(args: {
    * Seeded from the values it last set, before any frame passes.
    */
   const activity = createSessionActivityKeeper({ report: args.sessionActivityReport })
+  /** Each session's model, mode and colour, kept as report values (POD-8002). */
+  const facts = createSessionFacts(args.sessionFactReports ?? {})
   /**
    * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
-   * (POD-7679) and its last-active time (POD-7678). A report of either that already waits is
-   * still sent. `retain` does the same for every session not held at start.
+   * (POD-7679), its last-active time (POD-7678) and its model, mode and colour (POD-8002). A
+   * report of any that already waits is still sent. `retain` does the same for every session not
+   * held at start.
    */
   const sessionValues = {
     drop(sessionId: SessionId): void {
       activity.drop(sessionId)
       args.sessionLastActive?.drop(sessionId)
+      facts.drop(sessionId)
     },
     retain(sessionIds: ReadonlySet<string>): void {
       activity.retain(sessionIds)
       args.sessionLastActive?.retain(sessionIds)
+      facts.retain(sessionIds)
     },
   }
   /**
@@ -916,15 +926,13 @@ export async function createDaemonHostRuntime(args: {
   // always runs after it. The session's one TerminalScreen model is created on
   // first use here, so production observers never construct a second emulator.
   let daemonCtx: DaemonContext | undefined
-  // POD-7671: every terminal title, filtered and reported only when it changed, and handed to
-  // the terminal driver in process.
-  const titles = createSessionTitles({
-    report: args.sessionTitleReport,
-    observe: (observation) => terminalRuntime?.observe(observation),
-  })
+  // POD-7671: every terminal title, filtered and reported only when it changed; the report is
+  // its one path (POD-8002).
+  const titles = createSessionTitles({ report: args.sessionTitleReport })
   const observers = createSessionObservers({
     sessionBinding,
     send,
+    facts,
     onLook: (sessionId, signature) => hibernation?.look(sessionId, signature),
     titles,
     homeDir,
@@ -1761,6 +1769,12 @@ export async function createDaemonHostRuntime(args: {
     traceRuntimeEvent,
     startMailContinuation,
     askUserGate,
+    // The model, mode and thread title a driver reads, kept as report values (POD-8002).
+    sessionFacts: {
+      model: facts.model,
+      mode: facts.mode,
+      title: (sessionId, agentKind, title) => titles.seen(sessionId, agentKind, title, 'native'),
+    } satisfies SessionFactsPort,
   }
   /**
    * THE CLAUDE STREAM ENGINE (POD-4499), composed like every other engine:

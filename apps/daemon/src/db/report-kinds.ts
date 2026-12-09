@@ -20,6 +20,9 @@
  * `sessionLastActive` (POD-7678) keeps its current values in the generic table, one per session:
  * the time of its last runtime event, whole seconds. A value that is not newer stores nothing; the
  * smallest gap `SESSION_LAST_ACTIVE_MIN_GAP_MS` bounds what is sent.
+ * `sessionModel`, `sessionMode` and `sessionColor` (POD-8002) keep their current values in the
+ * generic table, one per session, with no smallest gap: equal bodies store nothing, and a model
+ * without an effort keeps the stored effort. `session-facts.ts` sets and removes them.
  */
 import {
   gitRefTipKey,
@@ -48,6 +51,9 @@ export interface DaemonReportKinds {
   readonly gitRefTip: ReportValue<MachineReportBody<'gitRefTip'>>
   readonly sessionActivity: ReportValue<MachineReportBody<'sessionActivity'>>
   readonly sessionLastActive: ReportValue<MachineReportBody<'sessionLastActive'>>
+  readonly sessionModel: ReportValue<MachineReportBody<'sessionModel'>>
+  readonly sessionMode: ReportValue<MachineReportBody<'sessionMode'>>
+  readonly sessionColor: ReportValue<MachineReportBody<'sessionColor'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -158,5 +164,16 @@ function declareDaemonReportKinds(
       minGapMs: SESSION_LAST_ACTIVE_MIN_GAP_MS,
       equals: (stored, next) => Date.parse(next.at) <= Date.parse(stored.at),
     }),
+    // The model with its effort (POD-8002): an omitted effort is not a reset.
+    sessionModel: store.value(kinds.sessionModel, {
+      key: (body) => body.sessionId,
+      merge: (stored, next) =>
+        next.effort === undefined && stored.effort !== undefined
+          ? { ...next, effort: stored.effort }
+          : next,
+    }),
+    // The permission mode and the accent colour (POD-8002): equal bodies store nothing.
+    sessionMode: store.value(kinds.sessionMode, { key: (body) => body.sessionId }),
+    sessionColor: store.value(kinds.sessionColor, { key: (body) => body.sessionId }),
   }
 }
