@@ -1,0 +1,197 @@
+/**
+ * A WORKSPACE'S TWO COMPOSITIONS ON SQLITE (POD-8101, acceptance 4 to 6).
+ *
+ * `composeData` alone, with no registry built, opens the identity (a self-hosted store adopts
+ * its member, a member write that commits through the data composition's ledger) and resolves
+ * a member's request. `composeLive` then builds the registry on that same ledger composition:
+ * no second one is composed, and the registry's effect families register on the data
+ * composition's executor registry. The Postgres half is `workspace-composition.pg.bun.test.ts`.
+ */
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  asMachineId,
+  firstAdminMemberId,
+  parseMachineAccessRowId,
+  SESSION_INTERRUPT_KIND,
+} from '@podium/model'
+import { loadConfig, type ServerProcessRole } from '@podium/runtime/config'
+import { readOrCreateUpdateSigningKey } from '@podium/runtime/update-signing-key'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { composedLedgerOf } from './composed-ledger'
+import { LifecyclePort } from './composition/lifecycle-port'
+import { createServerFileStorage } from './file-storage'
+import type { HostMachine } from './host-machine'
+import type { MemberOfRequest } from './identity/member-of-request'
+import { startInstallation } from './installation'
+import { composeLive, type LiveComposition } from './live/live-composition'
+import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import { resolveServerRole } from './roles'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
+import { serverCapabilities } from './server-mode'
+import type { InstallationFacts, ServerProcess } from './server-process-context'
+import { StoreDatabase } from './store'
+import { composeData, type DataComposition } from './workspace-composition'
+
+const HOST: NonNullable<HostMachine> = { id: asMachineId('m-workspace-composition') }
+const SEEDED_MACHINE = 'm-workspace-composition-seeded'
+
+/** The process a self-hosted all-in-one start describes, over `database`. */
+function selfHostedProcess(
+  database: StoreDatabase,
+  location: string,
+  stateDir: string,
+): ServerProcess {
+  const fence = new PortableStateFence()
+  const fileStorage = createServerFileStorage({ backend: 'local' }, { stateDir, fence })
+  const roles = new Set<ServerProcessRole>(['api', 'machine'])
+  return {
+    options: {},
+    config: loadConfig(),
+    database,
+    databaseLocation: location,
+    fileStorage,
+    files: fileStorage.storage,
+    fence,
+    capabilities: serverCapabilities({}),
+    role: resolveServerRole(),
+    roles,
+    runs: { api: true, machine: true, worker: false },
+    rolesNamed: true,
+    recoveryOnly: false,
+    rehearsal: false,
+    instanceId: 'workspace-composition-test',
+    appVersion: '0.0.0-test',
+    hostMachine: HOST,
+    serverPlacement: { kind: 'fleet', machineId: HOST.id },
+    fleetOnly: false,
+    trustedProxyHops: 0,
+    started: new Set(),
+    bootEnteredAt: Date.now(),
+    port: () => 0,
+    claimedPublicUrl: () => undefined,
+    mcpUrl: () => undefined,
+    dataPlane: { deferred: false },
+    desktopSupervised: false,
+    allowedOrigins: new Set(),
+    observedRequest: (request) => request,
+    memberOfRequest: new LifecyclePort<MemberOfRequest>('member of a bound request'),
+    installation: new LifecyclePort<InstallationFacts>('installation facts'),
+  }
+}
+
+describe('composeData and composeLive on SQLite', () => {
+  let stateDir: string
+  let priorStateDir: string | undefined
+  let database: StoreDatabase
+  let process_: ServerProcess
+  let api: DataComposition | undefined
+  let machine: LiveComposition | undefined
+
+  beforeEach(async () => {
+    stateDir = mkdtempSync(join(tmpdir(), 'podium-workspace-composition-'))
+    priorStateDir = process.env.PODIUM_STATE_DIR
+    process.env.PODIUM_STATE_DIR = stateDir
+    const location = join(stateDir, 'podium.db')
+    // An enrolled machine with no custodian, seeded before any change log attaches: an
+    // administrator's arrival moves its access record, which is how a member change is on the feed.
+    const seeding = await StoreDatabase.open(location, HOST, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+      changeCapture: 'whenLogAttaches',
+    })
+    await (await seeding.workspace(SELF_HOSTED_WORKSPACE_ID)).machines.upsertMachine({
+      id: SEEDED_MACHINE,
+      name: SEEDED_MACHINE,
+      hostname: SEEDED_MACHINE,
+      tokenHash: 'seeded',
+      ownerUserId: null,
+    })
+    await seeding.close()
+    // An installation with an enrolled machine already has its update key.
+    readOrCreateUpdateSigningKey(stateDir)
+    database = await StoreDatabase.open(location, HOST, {
+      bootWorkspace: SELF_HOSTED_WORKSPACE_ID,
+    })
+    process_ = selfHostedProcess(database, location, stateDir)
+  })
+
+  afterEach(async () => {
+    if (machine) await machine.close()
+    else await api?.close()
+    machine = undefined
+    api = undefined
+    await database.close()
+    if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
+    else process.env.PODIUM_STATE_DIR = priorStateDir
+    rmSync(stateDir, { recursive: true, force: true })
+  })
+
+  it('opens the identity with no registry: the store adopts its member, through the ledger', async () => {
+    const member = firstAdminMemberId()
+    const before = await (await database.workspace(SELF_HOSTED_WORKSPACE_ID)).users.get(member)
+    expect(before?.accountId ?? null).toBeNull()
+
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+
+    // The upgrade adopted the sole member: its row now names its account.
+    expect(api.identity.local).toBe(true)
+    expect((await api.store.users.get(member))?.accountId).toEqual(expect.any(String))
+    expect(await api.identity.workspace.memberships.list()).toMatchObject([
+      { memberId: member, status: 'active' },
+    ])
+    // The adoption keeps the member's role and disabled state, so it moves no access record.
+    // A member who joins through this identity does: the write commits through the data
+    // composition's ledger, and the member change is on the feed (one read of the change log).
+    const { invitation } = await api.identity.workspace.memberships.invite({
+      actor: { memberId: member },
+      role: 'admin',
+      email: 'second@example.com',
+    })
+    const joined = await api.identity.workspace.memberships.accept({
+      token: invitation.token,
+      account: { kind: 'new', name: 'Second admin', email: 'second@example.com' },
+    })
+    const access = (await api.store.sync.changesSince(0))
+      .filter((change) => change.entity === 'machineAccess')
+      .map((change) => ({ op: change.op, ...parseMachineAccessRowId(change.entityId) }))
+    expect(access).toContainEqual({
+      op: 'upsert',
+      userId: joined.memberId,
+      machineId: SEEDED_MACHINE,
+    })
+    // The ledger composition is the store's, and nothing has registered an effect kind.
+    expect(composedLedgerOf(api.store)).toBe(api.ledger)
+    expect(api.effectExecutors.kinds()).toEqual([])
+  })
+
+  it("resolves a member's request with the data composition alone", async () => {
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    // The same-machine rule admits the sole member's request from this computer.
+    const resolution = await api.memberOfRequest(
+      new Request('http://127.0.0.1:18787/trpc/x', {
+        headers: { 'x-podium-peer-address': '127.0.0.1' },
+      }),
+    )
+    expect(resolution).toMatchObject({ kind: 'member', memberId: firstAdminMemberId() })
+  })
+
+  it('builds the registry on the data composition: one ledger, one executor registry', async () => {
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    const composition = api.ledger
+    process_.memberOfRequest.install(api.memberOfRequest)
+    await startInstallation(process_, api)
+
+    machine = await composeLive(process_, api)
+
+    expect(machine.data).toBe(api)
+    // No second composition replaced the data composition's on the store.
+    expect(composedLedgerOf(api.store)).toBe(composition)
+    const registry = machine.registry as unknown as { ledger: unknown; writes: unknown }
+    expect(registry.ledger).toBe(composition.ledger)
+    expect(registry.writes).toBe(composition.writes)
+    // The registry's effect families registered on the data composition's executor registry.
+    expect(machine.registry.modules.effects?.executors).toBe(api.effectExecutors)
+    expect(api.effectExecutors.get(SESSION_INTERRUPT_KIND)).toBeDefined()
+  })
+})
