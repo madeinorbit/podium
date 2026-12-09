@@ -59,6 +59,7 @@ import { testStoreEngine } from '../test-support/pg-test-database'
 import { seedRows } from '../test-support/seed-rows'
 import { quietBackgroundWork } from '../test-support/statement-count'
 import type { WriteContexts } from '../write-contexts'
+import currentCaptureTriggers from './__fixtures__/capture-triggers.json'
 import currentTokens from './__fixtures__/kind-tokens.json'
 import frozen from './__fixtures__/one-row-oracles.json'
 import { NO_CAPTURE_COLUMNS } from './capture-columns'
@@ -67,6 +68,7 @@ import { readKindTokens } from './kind-tokens'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 import {
   RECORD_SOURCES,
+  type RecordSource,
   type RecordSources,
   type SourceChange,
   sourceTableName,
@@ -524,20 +526,43 @@ const onSqliteTriggers = it.runIf(testStoreEngine() !== 'pg')
 /** Where a frozen table's rows live now: the settings blob moved to `workspace_meta`. */
 const replayedTable = (table: string): string => (table === 'meta' ? 'workspace_meta' : table)
 
-/**
- * A capture trigger with the workspace's additions (POD-7021, POD-7013) taken out:
- * the key column, the test for a move between workspaces, each lookup's workspace
- * term, and the table the settings blob moved to.
- */
-function withoutWorkspaceTerms(trigger: string): string {
-  return trigger
-    .replaceAll('OLD."workspace_id", ', '')
-    .replaceAll('NEW."workspace_id", ', '')
-    .replaceAll('OLD."workspace_id" IS NOT NEW."workspace_id" OR ', '')
-    .replace(/"?workspace_id"? = (OLD|NEW)\."?workspace_id"? AND /g, '')
-    .replace(/(\w+)\."workspace_id" = (OLD|NEW)\."workspace_id" AND /g, '')
-    .replace(' ON "workspace_meta" ', ' ON "meta" ')
-}
+describe('capture trigger text', () => {
+  // Reaction imports decide the named columns, independently of these declarations.
+  // Their `changed` form is held by the capture oracle on both engines.
+  const render = (sources: RecordSources = RECORD_SOURCES) =>
+    captureTriggerStatements(sources, NO_CAPTURE_COLUMNS)
+
+  it('pins every generated capture trigger to the current SQL golden', () => {
+    expect(render()).toEqual(currentCaptureTriggers)
+  })
+
+  it.each(['issueDep', 'session'] as const)('rejects a missing %s source', (kind) => {
+    // Cover a row kind and a joined kind: neither side may silently omit either.
+    expect(render({ ...RECORD_SOURCES, [kind]: [] })).not.toEqual(currentCaptureTriggers)
+  })
+
+  const mutations: { name: string; change: (source: RecordSource) => RecordSource }[] = [
+    { name: 'watched columns', change: (source) => ({ ...source, reads: [] }) },
+    { name: 'capture keys', change: (source) => ({ ...source, keys: source.keys.slice(1) }) },
+    { name: 'row filter', change: (source) => ({ ...source, rows: undefined }) },
+    { name: 'derived values', change: (source) => ({ ...source, derived: undefined }) },
+    { name: 'operations', change: (source) => ({ ...source, ops: ['i', 'u'] }) },
+  ]
+  it.each(mutations)('rejects changed $name', ({ change }) => {
+    const [source, ...rest] = RECORD_SOURCES.session
+    if (!source) throw new Error('session: missing capture source')
+    expect(render({ ...RECORD_SOURCES, session: [change(source), ...rest] })).not.toEqual(
+      currentCaptureTriggers,
+    )
+  })
+
+  it('keys every workspace capture by its row workspace', () => {
+    // `meta` is an install table: its fleet keys capture no workspace.
+    for (const trigger of render().filter((text) => !text.includes(' ON "meta" '))) {
+      expect(trigger, trigger.slice(0, 80)).toMatch(/json_array\((OLD|NEW)\."workspace_id", /)
+    }
+  })
+})
 
 describe('record sources (POD-6920)', () => {
   let corpus: Corpus
@@ -566,123 +591,13 @@ describe('record sources (POD-6920)', () => {
      * WHAT CREDENTIAL MANAGEMENT CHANGED SINCE THE ORACLE (POD-6857), each named, so
      * everything else stays byte-equal to it. The instance record gained the daemon
      * link's trusted networks; the session rows gained their credential columns,
-     * which its capture trigger watches. Shape tokens have their own current golden
-     * below: collection predicates became fingerprint inputs after this oracle.
+     * which the current capture SQL golden watches. Shape tokens also have a current
+     * golden below: collection predicates became fingerprint inputs after this oracle.
      */
     const sinceTheOracle = (kind: string, recordBytes: string): string =>
       kind === 'instancePreferences'
         ? recordBytes.replaceAll(',"daemonLink.trustedNetworks":[]', '')
         : recordBytes
-    const CREDENTIAL_COLUMNS_WATCHED =
-      ' OR OLD."credential_id" IS NOT NEW."credential_id" OR OLD."effective_auth" IS NOT NEW."effective_auth" OR OLD."credential_mismatch" IS NOT NEW."credential_mismatch"'
-    // The column the oracle watched and POD-7417 dropped with chat/CLI draft sync.
-    const DRAFT_SYNC_ENGINE_WATCHED = ' OR OLD."draft_sync_engine" IS NOT NEW."draft_sync_engine"'
-    /**
-     * The session record's last-active time (POD-7678): the record reads the stored time itself,
-     * so the trigger watches `last_active_at` where the oracle watched the published copy.
-     */
-    const PUBLISHED_ACTIVITY_WATCHED: readonly [string, string] = [
-      ' OR OLD."published_last_active_at" IS NOT NEW."published_last_active_at"',
-      ' OR OLD."last_active_at" IS NOT NEW."last_active_at"',
-    ]
-    /** The Concertmaster mark (POD-7211): a session column its capture trigger watches. */
-    const CONCERTMASTER_COLUMN_WATCHED = ' OR OLD."concertmaster" IS NOT NEW."concertmaster"'
-    /** The open access stop (POD-7880): a session column its capture trigger watches. */
-    const STOPPING_COLUMN_WATCHED = ' OR OLD."stopping_json" IS NOT NEW."stopping_json"'
-    /**
-     * WHAT THE DAEMON-OWNED AGENT STATE TOOK OUT (POD-7682). The session record reads its
-     * agent state from the row alone: the observation checkpoint's turn state is no longer
-     * watched, and the runtime checkpoint's turn state is no longer a source, so the
-     * session's later sources each move down one place. Everything else is the frozen text.
-     */
-    const CHECKPOINT_TURN_STATE_WATCHED =
-      " OR (CASE WHEN json_valid(OLD.checkpoint_json) THEN json_extract(OLD.checkpoint_json, '$.turnState') END) IS NOT (CASE WHEN json_valid(NEW.checkpoint_json) THEN json_extract(NEW.checkpoint_json, '$.turnState') END)"
-    const RUNTIME_TURN_STATE_SOURCE = 4
-    const withoutCheckpointTurnState = (triggers: readonly string[]): string[] =>
-      triggers
-        .filter(
-          (text) =>
-            !text.startsWith(
-              `CREATE TRIGGER "sync_capture__session__${RUNTIME_TURN_STATE_SOURCE}__`,
-            ),
-        )
-        .map((text) => {
-          const source = /^CREATE TRIGGER "sync_capture__session__(\d+)__/.exec(text)?.[1]
-          if (source === undefined || Number(source) < RUNTIME_TURN_STATE_SOURCE) {
-            return text.replace(CHECKPOINT_TURN_STATE_WATCHED, '')
-          }
-          const moved = Number(source) - 1
-          return text
-            .replace(`"sync_capture__session__${source}__`, `"sync_capture__session__${moved}__`)
-            .replace(`VALUES ('session', ${source}, `, `VALUES ('session', ${moved}, `)
-        })
-    /**
-     * WHAT THE OBSERVER LEASE TOOK OUT (POD-7757). The server keeps no checkpoint: the session
-     * record reads of its lease only whether it names a provider session, and only a bound
-     * lease is on the record. The frozen text read the same fact from the checkpoint's copy.
-     */
-    const LEASE_FROM_CHECKPOINT: readonly (readonly [string, string])[] = [
-      [
-        " OR (CASE WHEN json_valid(OLD.checkpoint_json) THEN json_extract(OLD.checkpoint_json, '$.providerSessionId') IS NOT NULL END) IS NOT (CASE WHEN json_valid(NEW.checkpoint_json) THEN json_extract(NEW.checkpoint_json, '$.providerSessionId') IS NOT NULL END)",
-        ' OR (OLD.provider_session_id IS NOT NULL) IS NOT (NEW.provider_session_id IS NOT NULL)',
-      ],
-      ['OLD.checkpoint_json IS NOT NULL', 'OLD.provider_session_id IS NOT NULL'],
-      ['NEW.checkpoint_json IS NOT NULL', 'NEW.provider_session_id IS NOT NULL'],
-    ]
-    const leaseFromCheckpoint = (text: string): string =>
-      text.includes(' ON "session_observation_checkpoints" ')
-        ? LEASE_FROM_CHECKPOINT.reduce((out, [from, to]) => out.replaceAll(from, to), text)
-        : text
-    /**
-     * THE TRANSCRIPT FLAG'S FIRST ITEM (POD-7890). The runtime-events source (session source 4)
-     * captures an insert only when it can change the flag: a reset, or a complete item whose
-     * session's decider before it said no. Its deletes and updates moved to a source of their
-     * own, the session's last, filtered to the rows that decide: a retention batch deletes many
-     * rows in one statement, so that filter reads no table.
-     */
-    const TRANSCRIPT_SOURCE = 4
-    const TRANSCRIPT_REMOVALS_SOURCE = 9
-    const decides = (row: string) =>
-      `(json_extract(${row}.payload, '$.t') = 'transcript-reset' OR (json_extract(${row}.payload, '$.t') = 'item' AND json_extract(${row}.payload, '$.item.kind') = 'complete'))`
-    const transcriptTypes = (row: string) =>
-      `json_extract(${row}.payload, '$.t') IN ('transcript-reset', 'item')`
-    const PRIOR_SAYS_NO = `(SELECT json_extract(prior.payload, '$.t') = 'item' OR coalesce(json_array_length(prior.payload, '$.items'), 0) > 0 FROM podium_events AS prior WHERE NEW.workspace_id = prior.workspace_id AND prior.kind = 'session.runtime' AND prior.subject = NEW.subject AND prior.id < NEW.id AND ${decides('prior')} ORDER BY prior.id DESC LIMIT 1) IS NOT TRUE`
-    const transcriptTrigger = (op: 'i' | 'u' | 'd') =>
-      `CREATE TRIGGER "sync_capture__session__${TRANSCRIPT_SOURCE}__${op}"`
-    const withTranscriptFirstItem = (triggers: readonly string[]): string[] => {
-      const removals = triggers
-        .filter(
-          (text) =>
-            text.startsWith(transcriptTrigger('u')) || text.startsWith(transcriptTrigger('d')),
-        )
-        .map((text) =>
-          text
-            .replaceAll(transcriptTypes('OLD'), decides('OLD'))
-            .replaceAll(transcriptTypes('NEW'), decides('NEW'))
-            .replace(
-              `"sync_capture__session__${TRANSCRIPT_SOURCE}__`,
-              `"sync_capture__session__${TRANSCRIPT_REMOVALS_SOURCE}__`,
-            )
-            .replace(
-              `VALUES ('session', ${TRANSCRIPT_SOURCE}, `,
-              `VALUES ('session', ${TRANSCRIPT_REMOVALS_SOURCE}, `,
-            ),
-        )
-      // The removals follow the session's last frozen source.
-      const lastFrozen = `CREATE TRIGGER "sync_capture__session__${TRANSCRIPT_REMOVALS_SOURCE - 1}__d"`
-      return triggers.flatMap((text) => {
-        if (text.startsWith(transcriptTrigger('i')))
-          return [
-            text.replace(
-              transcriptTypes('NEW'),
-              `${decides('NEW')} AND (json_extract(NEW.payload, '$.t') = 'transcript-reset' OR ${PRIOR_SAYS_NO})`,
-            ),
-          ]
-        if (text.startsWith(transcriptTrigger('u')) || text.startsWith(transcriptTrigger('d')))
-          return []
-        return text.startsWith(lastFrozen) ? [text, ...removals] : [text]
-      })
-    }
     const bytes = (rows: readonly unknown[]) => JSON.stringify(rows)
     const byId = (streamed: string): string =>
       JSON.stringify(
@@ -811,65 +726,6 @@ describe('record sources (POD-6920)', () => {
         const mutated = new RecordBuilderRegistry([wrong])
         const wrongBytes = bytes(await mutated.build(replay.reads, kind, expected.ids))
         expect(() => expect(wrongBytes, kind).toBe(expected.buildBytes), kind).toThrow()
-      }
-    })
-
-    // The frozen triggers predate the workspace (POD-7118): the integration's
-    // capture keys lead with `workspace_id`, a move of a row's workspace is a
-    // change, every lookup a filter makes matches the row's workspace, and the
-    // settings blob is captured on `workspace_meta`. With exactly those taken out,
-    // the agent state's checkpoint sources (POD-7682) and the lease read in place of
-    // the checkpoint's (POD-7757) and the transcript flag's first item (POD-7890),
-    // every trigger is the frozen text; and every
-    // trigger keys its row's workspace. The frozen text predates the reactions'
-    // named columns (POD-7844), whose update triggers also write
-    // `sync_capture.changed`: which reactions this file's imports define is no
-    // property of the declarations, so the comparison renders none, and the
-    // capture oracle holds the `changed` form on both engines.
-    it('keeps every generated capture trigger textually equal to before, with the workspace added', () => {
-      const triggers = captureTriggerStatements(RECORD_SOURCES, NO_CAPTURE_COLUMNS)
-      expect(
-        triggers
-          .filter(
-            (text) =>
-              !text.includes('"sync_capture__inboxNotice__') &&
-              !text.includes('"sync_capture__concertmasterEntry__') &&
-              !text.includes('"sync_capture__memoryFact__') &&
-              // The session's open asks (POD-7536), its last source.
-              !(
-                text.includes('"sync_capture__session__') &&
-                text.includes(' ON "concertmaster_entries" ')
-              ),
-          )
-          .map((text) =>
-            withoutWorkspaceTerms(text)
-              .replace(CREDENTIAL_COLUMNS_WATCHED, '')
-              .replace(CONCERTMASTER_COLUMN_WATCHED, '')
-              .replace(STOPPING_COLUMN_WATCHED, '')
-              // The frozen oracle predates the server's optional install capability.
-              // Its capture and worker visibility are proved in store/host-machine.test.ts.
-              .replaceAll(
-                "IN ('machines.fleet-channel.v1', 'machines.server-move.v1')",
-                "= 'machines.fleet-channel.v1'",
-              ),
-          ),
-      ).toEqual(
-        withTranscriptFirstItem(
-          withoutCheckpointTurnState(
-            frozen.triggers
-              .filter((text) => {
-                const kind = /sync_capture__([^_]+)__/.exec(text)?.[1]
-                return kind !== undefined && Object.hasOwn(ROW_RECORDS, kind)
-              })
-              .map((text) =>
-                text.replace(DRAFT_SYNC_ENGINE_WATCHED, '').replace(...PUBLISHED_ACTIVITY_WATCHED),
-              ),
-          ).map(leaseFromCheckpoint),
-        ),
-      )
-      // `meta` is an install table: its fleet keys capture no workspace.
-      for (const trigger of triggers.filter((text) => !text.includes(' ON "meta" '))) {
-        expect(trigger, trigger.slice(0, 80)).toMatch(/json_array\((OLD|NEW)\."workspace_id", /)
       }
     })
 

@@ -14,9 +14,20 @@ The JSON contains the relevant raw SQLite input rows (with foreign-key parents),
 the served effect kinds and the token generations. This keeps generated IDs and timestamps
 fixed without normalizing or ignoring record fields. No server secrets or unrelated metadata
 are included: only `meta['settings']` is needed. Tests replay the inputs in a fresh SQLite store
-and compare JSON bytes, trigger text, capture identities and tokens directly to the frozen
-outputs. They also retain the wrong-answer mutation check. The fixture has no automatic
-snapshot-update path.
+and compare record bytes and capture identities directly to the frozen outputs. They also
+retain the wrong-answer mutation check. The original trigger text and tokens remain historical
+evidence; current SQL and tokens have separate goldens below. The original fixture has no
+automatic snapshot-update path.
+
+`capture-triggers.json` pins the exact current SQLite capture SQL for every declared kind,
+including joined kinds and kinds added after the original oracle. The comparison does not
+filter kinds or normalize SQL. It renders with `NO_CAPTURE_COLUMNS`, since reaction imports
+decide the named `changed` columns independently; the capture oracle covers that form on both
+engines. Mutation checks require the golden to reject removed row or joined sources and changes
+to watched columns, keys, row filters, derived values and operations. Regenerate it with
+`bun --conditions=@podium/source apps/server/scripts/update-capture-trigger-fixture.ts`, then
+review every SQL change against the declarations. This command leaves the original oracle
+and the token golden intact.
 
 `kind-tokens.json` separately pins every current token, using the original generations
 and served effect kinds. Collection predicates became fingerprint inputs in `73a902e8a2`,

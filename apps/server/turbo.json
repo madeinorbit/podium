@@ -4012,6 +4012,7 @@
         "src/sync-worker/types.ts",
         "src/sync-worker/visibility.ts",
         "src/sync-worker/worker-client.ts",
+        "src/sync/__fixtures__/capture-triggers.json",
         "src/sync/__fixtures__/kind-tokens.json",
         "src/sync/__fixtures__/one-row-oracles.json",
         "src/sync/asking-pg.ts",
