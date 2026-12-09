@@ -23,6 +23,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type { PeerBuild } from '@podium/protocol'
+import { DaemonLogLevelSettingValue } from '@podium/protocol/daemon'
 import { verifyWithMachineKey } from '@podium/runtime/machine-credential'
 import type { LedgerWriter } from '@podium/sync'
 import { and, asc, eq, gt, isNull, type SQL, sql } from 'drizzle-orm'
@@ -397,6 +398,46 @@ const machineRowById = prepared((db, t) =>
     .select()
     .from(t.machines)
     .where(inWorkspace(t.machines, eq(t.machines.id, param(t.machines.id, 'id'))))
+    .prepare(),
+)
+
+/** Unsynced feature columns: changing verbosity changes no client app record. */
+const logLevelOf = prepared((db, t) =>
+  db
+    .select({ revision: t.machines.logLevelRevision, value: t.machines.logLevelJson })
+    .from(t.machines)
+    .where(liveMachineById(t))
+    .prepare(),
+)
+
+const logLevelTargetsOf = preparedFamily((db, t, mode: 'all' | 'one') =>
+  db
+    .select({
+      id: t.machines.id,
+      name: t.machines.name,
+      assignment: t.machines.serviceAssignmentJson,
+      availability: t.machines.availabilityJson,
+    })
+    .from(t.machines)
+    .where(
+      inWorkspace(
+        t.machines,
+        isNull(t.machines.revokedAt),
+        mode === 'one' ? eq(t.machines.id, param(t.machines.id, 'id')) : undefined,
+      ),
+    )
+    .orderBy(asc(t.machines.id))
+    .prepare(),
+)
+
+const setLogLevelsOf = preparedFamily((db, t, size: number) =>
+  db
+    .update(t.machines)
+    .set({
+      logLevelJson: sql.placeholder('value'),
+      logLevelRevision: sql`${t.machines.logLevelRevision} + 1`,
+    })
+    .where(inWorkspace(t.machines, inListOf(t.machines.id, size), isNull(t.machines.revokedAt)))
     .prepare(),
 )
 
@@ -964,6 +1005,47 @@ export class MachinesRepository {
     const r = await machineById(this.db).get({ id: id as MachineId })
     if (!r) return undefined
     return machineRecordFromRow(r)
+  }
+
+  /** The saved setting, read independently of the synced machine record. */
+  async getLogLevel(
+    id: MachineId,
+  ): Promise<{ revision: number; value: DaemonLogLevelSettingValue } | undefined> {
+    const row = await logLevelOf(this.db).get({ id })
+    if (row === undefined || row.value === null) return undefined
+    return {
+      revision: row.revision,
+      value: DaemonLogLevelSettingValue.parse(JSON.parse(row.value)),
+    }
+  }
+
+  /** Only the selection and reply fields: no inventory or synced machine record hydration. */
+  async logLevelTargets(
+    id?: MachineId,
+  ): Promise<{ id: MachineId; name: string; connected: boolean }[]> {
+    const rows = await logLevelTargetsOf(this.db, id === undefined ? 'all' : 'one').all(
+      id === undefined ? {} : { id },
+    )
+    return rows
+      .filter((row) => id !== undefined || parseAssignment(row.assignment).agentExecution)
+      .map((row) => ({
+        id: row.id,
+        name: row.name,
+        connected: parseStored(MachineAvailability, row.availability)?.daemon === true,
+      }))
+  }
+
+  /** Save a whole selection in the caller's transaction, with one write per bounded batch. */
+  async setLogLevels(ids: readonly MachineId[], value: DaemonLogLevelSettingValue): Promise<void> {
+    const unique = [...new Set(ids)]
+    const text = JSON.stringify(DaemonLogLevelSettingValue.parse(value))
+    await this.createOrJoinTransaction(async () => {
+      for (let offset = 0; offset < unique.length; offset += 500) {
+        const chunk = unique.slice(offset, offset + 500)
+        const size = inListSize(chunk.length)
+        await setLogLevelsOf(this.db, size).run({ ...inListValues(chunk, size), value: text })
+      }
+    })
   }
 
   /** {@link getMachine} for many ids in one query per 500; a missing id is absent. */

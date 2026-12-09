@@ -911,6 +911,8 @@ CREATE TABLE "machines" (
 	"wire_schema_digest" text COLLATE "C",
 	"install_kind" text COLLATE "C",
 	"delivery_caps_json" json,
+	"log_level_json" json,
+	"log_level_revision" bigint DEFAULT 0 NOT NULL,
 	"presence_source" text COLLATE "C",
 	"service_assignment_json" json DEFAULT '{"server":false,"agentExecution":true}' NOT NULL,
 	"assignment_evidence_json" json,

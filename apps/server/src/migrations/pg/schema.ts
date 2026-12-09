@@ -1836,6 +1836,11 @@ export const machines = pgTable(
     installKind: textC('install_kind').$type<SqliteRow<'machines'>['installKind']>(),
     deliveryCapsJson:
       jsonText('delivery_caps_json').$type<SqliteRow<'machines'>['deliveryCapsJson']>(),
+    logLevelJson: jsonText('log_level_json').$type<SqliteRow<'machines'>['logLevelJson']>(),
+    logLevelRevision: int8('log_level_revision')
+      .notNull()
+      .default(0)
+      .$type<SqliteRow<'machines'>['logLevelRevision']>(),
     presenceSource: textC('presence_source').$type<SqliteRow<'machines'>['presenceSource']>(),
     serviceAssignmentJson: jsonText('service_assignment_json')
       .notNull()

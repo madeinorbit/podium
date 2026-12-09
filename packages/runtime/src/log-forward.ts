@@ -288,8 +288,7 @@ function steadyLevelFor(ns: string): LogLevel {
  */
 export const DEFAULT_ERROR_CONTEXT = 100
 
-/** What the server asks for. Structurally `SetDaemonLogLevelMessage` minus its
- *  `type`, restated so this module imports no wire schema. */
+/** A saved log-level value translated to the remaining duration by the daemon. */
 export interface DaemonLogLevelCommand {
   /** `null` restores the boot default AND stops forwarding. */
   level: LogLevel | null

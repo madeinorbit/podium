@@ -237,14 +237,6 @@ export interface DaemonContext {
   serverReapIo?: ServerReapIo
 
   /**
-   * FLEET DAEMON LOG CAPTURE (POD-3156) — the operator's knob, as this daemon
-   * holds it. The `setDaemonLogLevel` handler is the only caller; everything
-   * else about the raise (the TTL, the flight recorder, the bounded queue) is
-   * the forwarding module's, so the context carries the handle and no policy.
-   */
-  logForwarding: import('@podium/runtime/log-forward').DaemonLogForwarding
-
-  /**
    * TOPIC DEMAND (ADR 7 Amendment 2 D22): the one watch registry, kind → start
    * and stop. The `topicWatch` handler is the only caller of `apply`.
    */

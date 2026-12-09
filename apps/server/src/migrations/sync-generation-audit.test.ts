@@ -76,6 +76,10 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261209084628_daemon-log-level-setting':
+    'adds machines.log_level_json and log_level_revision outside the synced machine record; ' +
+    'existing record values are unchanged and the setting has its own revision',
+
   '20261204191821_session-stopping':
     'adds nullable sessions.stopping_json and its partial index without a backfill (POD-7880); ' +
     'an existing session has no stopping value before or after the migration, so no record changes',

@@ -20,7 +20,6 @@ import {
   FileWriteRequestMessage,
   ImageUploadRequestMessage,
 } from './files'
-import { SetDaemonLogLevelMessage } from './fleet-logs'
 import { GitStateProbeRequestMessage } from './git-watch'
 import { GitHubCliRequestMessage } from './github'
 import {
@@ -230,7 +229,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  of this union for the same reason it is appended at the end of
    *  `RuntimeCommandMessage`: the golden corpus samples arms by index. */
   RuntimeConfigureRequestMessage,
-  SetDaemonLogLevelMessage,
   RuntimeDurableSendRequestMessage,
   /** Server-side LLM over a catalog Codex login (POD-4750). Appended at the
    *  END for the same index-stability reason — an older daemon that does not

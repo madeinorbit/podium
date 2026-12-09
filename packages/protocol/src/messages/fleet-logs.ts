@@ -1,5 +1,5 @@
 /**
- * FLEET DAEMON LOG CAPTURE — the two daemon-plane frames that give an operator
+ * FLEET DAEMON LOG CAPTURE — the daemon log stream and expiring setting that give an operator
  * on the coordinating server the same reach into a remote DAEMON that
  * `setLogLevel` already gives them into a running browser, desktop or mobile
  * CLIENT (POD-3156, under [spec:2026-08-11-logging-strategy-design]).
@@ -8,7 +8,7 @@
  * WHY THESE ARE NOT IN `./logs.ts`
  * ---------------------------------------------------------------------------
  * `./logs.ts` is in the common barrel, so its schemas are in every browser
- * bundle that imports `@podium/protocol`. These two are daemon-plane only and
+ * bundle that imports `@podium/protocol`. These schemas are daemon-plane only and
  * are exported from `@podium/protocol/daemon`, for exactly the reason that
  * barrel exists: a browser has no daemon socket and must not carry its schemas.
  * The shape is deliberately the same as the client family's next door, because
@@ -42,7 +42,7 @@
  */
 
 import { z } from 'zod'
-import { ClientLogLevel, MAX_LOG_LEVEL_TTL_MS } from './logs'
+import { ClientLogLevel } from './logs'
 
 /** Longest single text field accepted, matching the client family's `MAX_TEXT`. */
 const MAX_TEXT = 8192
@@ -103,31 +103,12 @@ export const DaemonLogBatchMessage = z.object({
 })
 export type DaemonLogBatchMessage = z.infer<typeof DaemonLogBatchMessage>
 
-/**
- * server -> one daemon: run at this level for this long, and forward what you
- * emit.
- *
- * SAME ONE-KNOB RULE as `setLogLevel` next door: `level` is the daemon's whole
- * verbosity, the forwarding sink pins no threshold of its own, and there is
- * deliberately no second field for the forwarding side. Two controls that can
- * disagree about what a daemon is currently reporting is the failure the client
- * design already refuses, and a daemon is the worse place to have it — nobody
- * reloads a daemon to find out.
- *
- * THE TTL MATTERS MORE HERE THAN IT DOES FOR A CLIENT. A browser tab at `debug`
- * is put back by the next page load; a daemon runs for weeks. So the expiry is
- * not a safety net behind three other ways back — it IS the way back, and
- * `level: null` is the only other one. `ttlMs` is a DURATION rather than a
- * deadline for the client family's reason: a remote host's clock is not this
- * server's, and a skewed `expiresAt` either never applies or never lifts.
- */
-export const SetDaemonLogLevelMessage = z.object({
-  type: z.literal('setDaemonLogLevel'),
-  /** `null` restores the daemon's boot default and stops forwarding. */
+/** The whole machine setting; the deadline survives reconnects and restarts. */
+export const DAEMON_LOG_LEVEL_SETTING_KEY = 'log-level'
+export const DaemonLogLevelSettingValue = z.object({
+  /** Null restores the daemon's boot default immediately. */
   level: ClientLogLevel.nullable(),
-  /** How long the raise lasts, from arrival. Absent takes the daemon's own
-   *  default, because the daemon is the thing holding the timer. Ignored when
-   *  `level` is `null`. */
-  ttlMs: z.number().int().positive().max(MAX_LOG_LEVEL_TTL_MS).optional(),
+  /** Absolute Unix time in milliseconds. An expired value always means the default. */
+  until: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
 })
-export type SetDaemonLogLevelMessage = z.infer<typeof SetDaemonLogLevelMessage>
+export type DaemonLogLevelSettingValue = z.infer<typeof DaemonLogLevelSettingValue>

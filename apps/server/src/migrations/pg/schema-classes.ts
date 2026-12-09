@@ -274,7 +274,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   machines: {
     timestamp: 'revoked_at created_at last_seen_at build_reported_at',
-    json: 'inventory_json harness_versions_json delivery_caps_json service_assignment_json assignment_evidence_json availability_json service_report_json components_json',
+    json: 'log_level_json inventory_json harness_versions_json delivery_caps_json service_assignment_json assignment_evidence_json availability_json service_report_json components_json',
     text: 'superseded_by id name hostname token_hash credential_kind public_key update_channel update_channel_override app_version wire_schema_digest install_kind presence_source workspace_id',
   },
   maintenance_commands: {

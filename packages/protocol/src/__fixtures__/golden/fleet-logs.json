@@ -73,6 +73,30 @@
       "encoded": "{\"name\":\"name\",\"message\":\"message\",\"stack\":\"stack\"}"
     },
     {
+      "schema": "DaemonLogLevelSettingValue",
+      "variant": "minimal",
+      "wire": {
+        "level": null,
+        "until": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"level\":null,\"until\":1}"
+    },
+    {
+      "schema": "DaemonLogLevelSettingValue",
+      "variant": "full",
+      "wire": {
+        "level": "error",
+        "until": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"level\":\"error\",\"until\":1}"
+    },
+    {
       "schema": "DaemonLogRecord",
       "variant": "minimal",
       "wire": {
@@ -104,31 +128,6 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"ts\":\"ts\",\"level\":\"error\",\"ns\":\"ns\",\"msg\":\"msg\",\"err\":{\"name\":\"err.name\",\"message\":\"err.message\",\"stack\":\"err.stack\"}}"
-    },
-    {
-      "schema": "SetDaemonLogLevelMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "setDaemonLogLevel",
-        "level": null
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"setDaemonLogLevel\",\"level\":null}"
-    },
-    {
-      "schema": "SetDaemonLogLevelMessage",
-      "variant": "full",
-      "wire": {
-        "type": "setDaemonLogLevel",
-        "level": "error",
-        "ttlMs": 1
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"setDaemonLogLevel\",\"level\":\"error\",\"ttlMs\":1}"
     }
   ]
 }

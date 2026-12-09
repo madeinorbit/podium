@@ -1091,6 +1091,9 @@ export const machines = sqliteTable(
     wireSchemaDigest: text('wire_schema_digest'),
     installKind: text('install_kind'),
     deliveryCapsJson: text('delivery_caps_json'),
+    /** Expiring daemon log-level setting; never part of the synced machine record. */
+    logLevelJson: text('log_level_json'),
+    logLevelRevision: integer('log_level_revision').notNull().default(0),
     // The daemon says a desktop app supervises its process. Payload delivery is
     // decided independently from deliveryCapsJson; current Macs are ordinary fleet installs.
     // NULL is the honest reading for every row written before the field existed

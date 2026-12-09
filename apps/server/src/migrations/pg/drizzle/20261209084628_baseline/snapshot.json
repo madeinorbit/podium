@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "34ccdf33-e2ac-4b1b-854c-e66929d0e229",
+  "id": "d665eceb-06bf-4a59-8fba-d2257775477a",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -9360,6 +9360,32 @@
       "generated": null,
       "identity": null,
       "name": "delivery_caps_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machines"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "log_level_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machines"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "0",
+      "generated": null,
+      "identity": null,
+      "name": "log_level_revision",
       "entityType": "columns",
       "schema": "public",
       "table": "machines"

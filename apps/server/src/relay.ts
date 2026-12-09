@@ -62,6 +62,7 @@ import {
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
+  DAEMON_LOG_LEVEL_SETTING_KEY,
   GIT_WATCHED_REFS_SETTING_KEY,
   gitProbeTargetToWire,
   HIBERNATION_SESSION_SETTING_KEY,
@@ -709,9 +710,7 @@ export interface RegistryModules {
   /** Where a raised REMOTE DAEMON's records land (POD-3156). A separate store
    *  from `logs` above, deliberately — see `modules/logs/fleet-store.ts`. */
   fleetLogs: FleetLogStore
-  /** The operator's runtime log-level control over connected DAEMONS — the
-   *  service behind `logs.setDaemonLevel` (POD-3156). Stateless, like its client
-   *  sibling: it selects live machines and pushes a control frame. */
+  /** Saved daemon verbosity with an absolute expiry. Machine settings own delivery and repair. */
   fleetLogLevels: FleetLogLevelDirector
   /** Framework idempotency (POD-382) — the ONE mutationId dedup, exposed on the
    *  module seam so a transport wires the framework's implementation rather than
@@ -1280,19 +1279,19 @@ export class SessionRegistry {
     })
     // Machine rows come from explicit setup or pairing. A server without its
     // own install has no host row to provision.
-    // The fleet's log-level valve (POD-3156), built after the machine registry
-    // it selects over. It reaches the registry through a PORT (online set, name,
-    // one send) rather than holding the service: which machines a raise is for
-    // is the logs feature's decision, and touching a daemon socket stays the
-    // machines module's.
-    const fleetLogLevels = new FleetLogLevelDirector(
-      {
-        onlineMachineIds: () => machines.onlineMachineIds(),
-        machineName: async (id) => await machines.machineName(id),
-        toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
-      },
-      fleetLogs,
+    // Setting callbacks run after the machine settings service is composed with its nudges.
+    const machineSettingsChanges = new LifecyclePort<Pick<MachineSettingsService, 'changed'>>(
+      'machine settings changes',
     )
+    const fleetLogLevels = new FleetLogLevelDirector({
+      store: this.store,
+      settingChanged: async (machineId) =>
+        await machineSettingsChanges
+          .read()
+          .changed('machine', machineId, DAEMON_LOG_LEVEL_SETTING_KEY),
+      drops: fleetLogs,
+      now: this.now,
+    })
     const updatesService = new UpdatesService({
       recovery: {
         read: () => boot.updateRecovery,
@@ -2417,10 +2416,6 @@ export class SessionRegistry {
       )
     })
 
-    // Setting callbacks run after the machine settings service is composed with its nudges.
-    const machineSettingsChanges = new LifecyclePort<Pick<MachineSettingsService, 'changed'>>(
-      'machine settings changes',
-    )
     // THE PARKING FACTS THE DAEMONS' HIBERNATION READS (POD-7681; ADR 15 D1): each running
     // session's `hibernation-session` setting, worked out again where a fact can change and sent
     // only when it changed. The policy itself is the machine setting `hibernation`.

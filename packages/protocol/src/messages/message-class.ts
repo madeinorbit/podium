@@ -300,7 +300,6 @@ export const CONTROL_PLANE_CLASS = {
   runtimeWatch: 'control.command',
   // FLEET DAEMON LOG CAPTURE (POD-3156). A command, not a stream: it is one
   // frame that changes what the daemon does, and it carries no records.
-  setDaemonLogLevel: 'control.command',
   // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750). A correlated
   // request/reply like every other daemon verb: a lost one is a failed RPC
   // the caller already handles.

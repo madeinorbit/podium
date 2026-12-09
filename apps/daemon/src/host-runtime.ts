@@ -186,6 +186,7 @@ import { loadIdentity } from './identity'
 import { HarnessInstalls } from './installs/service'
 import { HarnessUpdater } from './installs/updater'
 import type { DaemonInstanceBootstrap } from './instance-bootstrap'
+import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
 import type { CommandKinds } from './machine-commands/kinds'
 import type { MachineCommandRunner } from './machine-commands/runner'
@@ -1390,6 +1391,13 @@ export async function createDaemonHostRuntime(args: {
   const sessionRecords = args.sessionRecords ?? inMemorySessionRecords()
   if (args.sessionRecords) importLegacySessionRecordFiles(args.sessionRecords, stateDir())
   useSessionPostureRecords(sessionRecords)
+  const unregisterLogLevelSetting = args.machineSettings
+    ? registerLogLevelSetting({
+        settings: args.machineSettings,
+        machineId: () => machineId,
+        forwarding: logForwarding,
+      })
+    : undefined
   const ctx: DaemonContext = {
     send,
     topicWatches,
@@ -1410,7 +1418,6 @@ export async function createDaemonHostRuntime(args: {
     ...(args.picturesAccepted ? { picturesAccepted: args.picturesAccepted } : {}),
     acknowledgeQueueDrainReport: args.acknowledgeQueueDrainReport,
     acknowledgeRuntimeEvent: args.acknowledgeRuntimeEvent,
-    logForwarding,
     machineId,
     instanceId: instance.instanceId,
     durableLabelFor: (sessionId) => durableSessionLabel(sessionId, instance.instanceId),
@@ -2537,6 +2544,7 @@ export async function createDaemonHostRuntime(args: {
     if (recoveryRetry) clearTimeout(recoveryRetry)
     observers.stopAllTails()
     await desktops.stopAll().catch(() => {})
+    unregisterLogLevelSetting?.()
     logForwarding.dispose()
     await ingest.close()
     await agentRelay.close()
