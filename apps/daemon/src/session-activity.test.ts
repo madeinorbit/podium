@@ -20,6 +20,7 @@ import {
   activityAfterSend,
   activityBeforeSend,
   createSessionActivityKeeper,
+  type SessionActivityFacts,
 } from './session-activity'
 
 const SHELL = asSessionId('activity-shell')
@@ -42,18 +43,23 @@ function daemon(dir = mkdtempSync(join(tmpdir(), 'podium-session-activity-'))) {
   const reports = testReportStore(dir)
   const { store, kinds } = machineReportsOf(reports)
   const keeper = createSessionActivityKeeper({ report: kinds.sessionActivity })
-  /** Every `sessionActivity` value set, in order (the waiting reports keep only the newest). */
-  const set: SessionActivityReport[] = []
+  /**
+   * Every `sessionActivity` value set, in order (the waiting reports keep only the newest). The
+   * keeper sets the facts; the store stamps `observedAt` (POD-8050).
+   */
+  const set: SessionActivityFacts[] = []
   const original = kinds.sessionActivity.set
   ;(kinds.sessionActivity as { set: typeof original }).set = (body) => {
-    set.push(SessionActivityReport.parse(body))
+    set.push(SessionActivityReport.omit({ observedAt: true }).parse(body))
     return original(body)
   }
   return {
     dir,
     keeper,
+    /** The kind itself, for a value set by hand. */
+    report: kinds.sessionActivity,
     set,
-    /** The newest value of each session, as it waits for the server. */
+    /** The newest value of each session, as it waits for the server (stamped `observedAt`). */
     waiting: () =>
       store
         .pending(100)
@@ -168,7 +174,7 @@ describe('active and quiet, and when the value is set', () => {
       [false, false],
     ])
     // Only the newest value of the session waits for the server.
-    expect(d.waiting()).toEqual([d.last()])
+    expect(d.waiting()).toEqual([{ ...d.last(), observedAt: expect.any(String) }])
   })
 
   it('an input is set before the session gets it: the call returns with the value stored', () => {
@@ -218,6 +224,7 @@ describe('restart and the end of a session', () => {
         lastInputAt: null,
         lastHumanInputAt: null,
         lastOutputAt: null,
+        observedAt: expect.any(String),
       },
     ])
     d.keeper.input(SHELL, 'human', bytes('ls\r'))
@@ -312,5 +319,56 @@ describe('contract input recency (POD-3995)', () => {
     activityAfterSend(d.keeper, { type: 'agentExit', sessionId: AGENT, code: 0 } as DaemonMessage)
     expect(d.keeper.current(AGENT)).toBeUndefined()
     expect(d.values()).toEqual([])
+  })
+})
+
+describe('observedAt, stamped by the value store (POD-8050)', () => {
+  const facts = (busy: boolean): SessionActivityFacts => ({
+    sessionId: SHELL,
+    active: true,
+    busy,
+    lastInputAt: null,
+    lastHumanInputAt: null,
+    lastOutputAt: null,
+  })
+  const observedAt = (d: ReturnType<typeof daemon>): string | undefined =>
+    d.values().find((value) => value.sessionId === SHELL)?.observedAt
+
+  it('stamps a changed value with the time, and an unchanged one stores nothing', () => {
+    const d = daemon()
+    expect(d.report.set(facts(true))).toBeTypeOf('number')
+    expect(observedAt(d)).toBe(new Date(START).toISOString())
+    vi.advanceTimersByTime(5_000)
+    expect(d.report.set(facts(true))).toBeUndefined()
+    expect(observedAt(d)).toBe(new Date(START).toISOString())
+    expect(d.waiting().map((value) => value.observedAt)).toEqual([new Date(START).toISOString()])
+  })
+
+  it('(6b) rises strictly when the clock steps back ten minutes, so every flip is saved', () => {
+    const d = daemon()
+    d.report.set(facts(true))
+    const first = Date.parse(observedAt(d)!)
+    vi.setSystemTime(START - 10 * 60_000)
+    d.report.set(facts(false))
+    const second = Date.parse(observedAt(d)!)
+    d.report.set(facts(true))
+    const third = Date.parse(observedAt(d)!)
+    expect(second).toBe(first + 1)
+    expect(third).toBe(second + 1)
+    // The clock catches up: the time is the clock's again.
+    vi.setSystemTime(START + 60_000)
+    d.report.set(facts(false))
+    expect(Date.parse(observedAt(d)!)).toBe(START + 60_000)
+  })
+
+  it('(6c) rises across a daemon restart, read from the value last stored', () => {
+    const d = daemon()
+    d.report.set(facts(true))
+    const before = Date.parse(observedAt(d)!)
+    releaseTestReportStores()
+    vi.setSystemTime(START - 60_000)
+    const after = daemon(d.dir)
+    after.report.set(facts(false))
+    expect(Date.parse(observedAt(after)!)).toBe(before + 1)
   })
 })

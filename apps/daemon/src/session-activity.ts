@@ -38,7 +38,10 @@ import {
   type SessionActivityReport,
   SHELL_BUSY_WINDOW_MS,
 } from '@podium/protocol/daemon'
-import type { ReportValue } from './db'
+import type { ReportValue, ReportValueInput } from './db'
+
+/** A session's activity facts as the keeper sets them; the value store stamps `observedAt`. */
+export type SessionActivityFacts = ReportValueInput<SessionActivityReport>
 
 const log = createLogger('daemon:session-activity')
 
@@ -93,7 +96,7 @@ export interface SessionActivityKeeper {
   /** The real times of a session; undefined for a time that never happened. */
   times(sessionId: SessionId): ActivityTimes
   /** The session's current facts as the report states them; undefined for an unknown session. */
-  current(sessionId: SessionId): SessionActivityReport | undefined
+  current(sessionId: SessionId): SessionActivityFacts | undefined
   close(): void
 }
 
@@ -116,7 +119,7 @@ export function createSessionActivityKeeper(
   const sessions = new Map<SessionId, Facts>()
   let closed = false
 
-  const bodyOf = (sessionId: SessionId, f: Facts): SessionActivityReport => ({
+  const bodyOf = (sessionId: SessionId, f: Facts): SessionActivityFacts => ({
     sessionId,
     active: f.active,
     busy: f.busy,

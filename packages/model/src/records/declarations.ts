@@ -70,6 +70,8 @@ import {
 import { type CollectionSpec, defineRecord } from './define-record'
 import {
   MachineConditionLive,
+  SessionActivityLive,
+  SessionActivitySaved,
   SessionConditionLive,
   SessionMurmurLabelLive,
   SessionTerminalStateLive,
@@ -186,9 +188,15 @@ const session = defineRecord({
   key: 'sessionId',
   group: 'byRule',
   // What only the running process knows (POD-6764): pushed on the session
-  // topics while a reader watches, never on the record, never stored.
+  // topics while a reader watches, never on the record. Only `session.activity`
+  // is saved, in a table of its own outside the change log (POD-8050).
   liveReadings: {
     'session.condition': SessionConditionLive,
+    'session.activity': {
+      schema: SessionActivityLive,
+      saved: { table: 'session_activity', schema: SessionActivitySaved },
+      source: { report: 'sessionActivity' },
+    },
     'session.terminalState': SessionTerminalStateLive,
     // A Concertmaster's activity label for the call in flight (POD-7528).
     'session.murmurLabel': SessionMurmurLabelLive,

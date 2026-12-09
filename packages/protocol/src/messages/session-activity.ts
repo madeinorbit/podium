@@ -12,7 +12,8 @@
  *
  * It sets the session's current value of the `sessionActivity` kind (`machine-reports.ts`) only
  * when `active` or `busy` changes; the three times ride along as they stand at that moment. The
- * server stores the last value and counts no input or output of its own.
+ * server saves the last value as the saved reading `session.activity` (POD-8050) and counts no
+ * input or output of its own.
  *
  * The two windows are shared constants, not settings.
  *
@@ -47,6 +48,13 @@ export const SessionActivityReport = z.object({
   lastHumanInputAt: ActivityTime,
   /** The last terminal output of the session; null when it never printed. */
   lastOutputAt: ActivityTime,
+  /**
+   * When the daemon observed this value (ISO 8601, its own clock). The daemon's value store
+   * stamps it, strictly increasing per session even across a restart or a clock step back
+   * (POD-8050): the server saves a value only when it is newer than the one it holds from the
+   * same machine. A body without it is refused as invalid.
+   */
+  observedAt: z.string().datetime(),
 })
 export type SessionActivityReport = z.infer<typeof SessionActivityReport>
 

@@ -28,7 +28,7 @@ import {
   type SessionModelReport,
   type SessionModeReport,
 } from '@podium/protocol/daemon'
-import type { ReportValue } from './db'
+import type { ReportValue, ReportValueInput } from './db'
 
 const log = createLogger('daemon:session')
 
@@ -61,7 +61,11 @@ function name(text: string | undefined, max: number): string | undefined {
 }
 
 export function createSessionFacts(deps: SessionFactsDeps): SessionFacts {
-  const set = <Body>(kind: Kind<Body> | undefined, body: Body, sessionId: SessionId): void => {
+  const set = <Body>(
+    kind: Kind<Body> | undefined,
+    body: ReportValueInput<Body>,
+    sessionId: SessionId,
+  ): void => {
     try {
       kind?.set(body)
     } catch (err) {

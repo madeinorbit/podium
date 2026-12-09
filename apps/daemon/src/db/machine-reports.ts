@@ -37,6 +37,7 @@
  *   that stops in the middle runs it again from the first page after its next handshake.
  */
 import { createLogger } from '@podium/logger'
+import { SAVED_READING_SOURCE_REPORTS } from '@podium/model'
 import type {
   MachineReportKindSpec,
   MachineReportSpecBody,
@@ -105,6 +106,14 @@ export interface ReportEvent<Body> {
   report(body: Body): number
 }
 
+/**
+ * What `set` takes: the body, except the `observedAt` the store stamps on a kind that is the
+ * source of a saved reading (POD-8050).
+ */
+export type ReportValueInput<Body> = Body extends { readonly observedAt: string }
+  ? Omit<Body, 'observedAt'>
+  : Body
+
 /** A value kind: set the current value of a key. */
 export interface ReportValue<Body, Removal = never> {
   readonly kind: string
@@ -112,8 +121,15 @@ export interface ReportValue<Body, Removal = never> {
    * Set the current value. With the generic table, an unchanged value stores nothing and returns
    * `undefined`; a kind with a table of its own decides about change itself and always stores.
    * Joins the caller's transaction. Returns the report's number.
+   *
+   * A kind that is the SOURCE OF A SAVED READING (`SAVED_READING_SOURCE_REPORTS`, POD-8050) gets
+   * `observedAt` stamped here, on a changed value only: the later of now and one millisecond after
+   * the `observedAt` of the value last stored for the key, read from `report_values`. So it rises
+   * strictly per key across a daemon restart and a clock step back, and the server, which saves a
+   * value of one machine only when it is newer, saves every change. The comparison with the stored
+   * value leaves `observedAt` out.
    */
-  set(body: Body): number | undefined
+  set(body: ReportValueInput<Body>): number | undefined
   /**
    * Generic table only: remove every key not in `keys`, as {@link remove} does; a kind with
    * removal names each removed key with `removalOf`. Returns how many values were removed.
@@ -230,6 +246,25 @@ interface PagedRun {
 }
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+
+/** A body without its `observedAt`, for comparing two values of a stamped kind. */
+const withoutObservedAt = (body: unknown): unknown => {
+  if (typeof body !== 'object' || body === null || !('observedAt' in body)) return body
+  const { observedAt: _observedAt, ...rest } = body as Record<string, unknown>
+  return rest
+}
+
+/**
+ * The `observedAt` of a new value of a stamped kind (POD-8050): now, but at least one millisecond
+ * after the one stored for the key, so it never goes back or repeats.
+ */
+export function nextObservedAt(stored: unknown, nowMs: number): string {
+  const last =
+    typeof stored === 'object' && stored !== null && 'observedAt' in stored
+      ? Date.parse(String((stored as { observedAt: unknown }).observedAt))
+      : Number.NaN
+  return new Date(Number.isFinite(last) ? Math.max(nowMs, last + 1) : nowMs).toISOString()
+}
 
 /** The store on an open database, writing through `reports`. One per database. */
 export function openMachineReportStore(
@@ -407,7 +442,16 @@ export function openMachineReportStore(
       const source = options.source as ReportValueSource<unknown> | undefined
       const generic = source === undefined
       const removes = spec.removal !== undefined
-      const equals = (options.equals ?? sameJson) as (a: unknown, b: unknown) => boolean
+      // POD-8050: a saved reading's source is stamped with a strictly increasing observedAt.
+      const stamped = SAVED_READING_SOURCE_REPORTS.has(spec.kind)
+      if (stamped && !generic)
+        throw new Error(
+          `the report kind '${spec.kind}' is the source of a saved reading: it keeps its values in the generic table, which stamps observedAt`,
+        )
+      const compare = (options.equals ?? sameJson) as (a: unknown, b: unknown) => boolean
+      const equals = stamped
+        ? (a: unknown, b: unknown) => compare(withoutObservedAt(a), withoutObservedAt(b))
+        : compare
       const merge = options.merge as ((stored: unknown, next: unknown) => unknown) | undefined
       const pages = source?.pages
         ? () => (source.pages as () => AsyncIterable<unknown[]>)()
@@ -493,6 +537,7 @@ export function openMachineReportStore(
               const stored = row ? (JSON.parse(row.body) as unknown) : undefined
               if (row && merge) body = merge(stored, given)
               if (row && equals(stored, body)) return undefined
+              if (stamped) body = { ...(body as object), observedAt: nextObservedAt(stored, now()) }
               upsertValue.run(spec.kind, key, JSON.stringify(body), now())
             }
             const reportKey = valueKey(body)

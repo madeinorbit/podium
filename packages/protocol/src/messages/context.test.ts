@@ -69,9 +69,9 @@ describe('context wire vocabulary', () => {
     expect(ModelContextSummary.parse(ContextObservation.parse(observation).context)).toEqual(
       summary,
     )
-    expect(
-      SessionConditionPayload.parse({ busy: false, requestsGated: 0, context: summary }).context,
-    ).toEqual(summary)
+    expect(SessionConditionPayload.parse({ requestsGated: 0, context: summary }).context).toEqual(
+      summary,
+    )
     expect(CAP_CONTEXT_OBSERVATION_V1).toBe('context.observation.v1')
   })
   it('preserves native provenance when its stream cursor and turn have advanced', () => {

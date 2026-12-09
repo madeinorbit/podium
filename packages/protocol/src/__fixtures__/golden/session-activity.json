@@ -11,12 +11,13 @@
         "busy": true,
         "lastInputAt": null,
         "lastHumanInputAt": null,
-        "lastOutputAt": null
+        "lastOutputAt": null,
+        "observedAt": "2026-01-02T03:04:05.000Z"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":null,\"lastHumanInputAt\":null,\"lastOutputAt\":null}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":null,\"lastHumanInputAt\":null,\"lastOutputAt\":null,\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionActivityReport",
@@ -27,12 +28,13 @@
         "busy": true,
         "lastInputAt": "2026-01-02T03:04:05.000Z",
         "lastHumanInputAt": "2026-01-02T03:04:05.000Z",
-        "lastOutputAt": "2026-01-02T03:04:05.000Z"
+        "lastOutputAt": "2026-01-02T03:04:05.000Z",
+        "observedAt": "2026-01-02T03:04:05.000Z"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastHumanInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastOutputAt\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"active\":true,\"busy\":true,\"lastInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastHumanInputAt\":\"2026-01-02T03:04:05.000Z\",\"lastOutputAt\":\"2026-01-02T03:04:05.000Z\",\"observedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionLastActiveReport",

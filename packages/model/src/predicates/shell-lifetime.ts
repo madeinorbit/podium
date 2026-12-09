@@ -76,7 +76,7 @@ export interface ShellLifetimeInputs {
   /** No per-kind branches: a dock shell, a tab shell, a login pane and an
    *  attach TUI all go through this table; purpose is the one discriminator. */
   purpose: ShellLifetimePurpose
-  /** Whether the shell ever received input (`last_input_at` is non-null). */
+  /** Whether the shell ever received input (its saved `session.activity` names a last input). */
   hasInput: boolean
   /** Whether any tab still holds the shell (rendering or streaming it). */
   heldByTab: boolean

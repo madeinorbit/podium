@@ -201,7 +201,7 @@ describe('context measurement vocabulary', () => {
     )
   })
   it('preserves old percentage peers but refuses an independent percentage beside normalized data', () => {
-    const live = { busy: false, requestsGated: 0 }
+    const live = { requestsGated: 0 }
     expect(SessionConditionLive.parse({ ...live, contextUsagePercent: 35 })).toHaveProperty(
       'contextUsagePercent',
       35,
@@ -224,14 +224,12 @@ describe('context measurement vocabulary', () => {
   })
   it('omits incompatible legacy projections while old validators accept the whole live reading', () => {
     const oldSchema = z.object({
-      busy: z.boolean(),
       requestsGated: z.number().int().nonnegative(),
       contextUsagePercent: z.number().finite().min(0).max(100).optional(),
     })
     for (const percent of [0, 100, 100.01, 125]) {
       const context = ContextSummary.parse(summary(125, percent))
       const live = SessionConditionLive.parse({
-        busy: false,
         requestsGated: 0,
         context,
         contextUsagePercent: contextUsagePercentOf(context),
@@ -240,9 +238,7 @@ describe('context measurement vocabulary', () => {
       expect(live.context).toHaveProperty('occupancy.percent.value', percent)
       expect(live.contextUsagePercent).toBe(percent <= 100 ? percent : undefined)
     }
-    expect(
-      oldSchema.safeParse({ busy: false, requestsGated: 0, contextUsagePercent: 125 }).success,
-    ).toBe(false)
+    expect(oldSchema.safeParse({ requestsGated: 0, contextUsagePercent: 125 }).success).toBe(false)
   })
 })
 
