@@ -1301,8 +1301,8 @@ export class IssueGitWorkflowModule {
    * path, clear it and store the branch the machine found when the row had none; `freed` also
    * adds the comment and the `issue.worktree_freed` event a stop's free writes. After the commit:
    * the worktree watchers, and the dock shells of the path with their shell rule. Anything else
-   * (`in-use`, `kept-dirty`, `refused`, a failed or lost command) is one log line; nothing asks
-   * again on a timer, and a cancel (a reopen, a session started there) says nothing.
+   * (`in-use`, `kept-dirty`, `refused`, a failed, lost or cancelled command) changes nothing
+   * here: the command's effect record, ended before this runs, tells a person (POD-8015).
    *
    * A failure here is logged and the command's end still commits: the transaction's own
    * savepoint takes the half-written apply back.
@@ -1314,18 +1314,8 @@ export class IssueGitWorkflowModule {
     const parsed =
       command.state === 'succeeded' ? WorktreeFreeCommandResult.safeParse(command.result) : null
     const result = parsed?.success ? parsed.data : undefined
-    if (command.state === 'cancelled') return
-    if (!result || (result.outcome !== 'freed' && result.outcome !== 'gone')) {
-      log.info('a closed issue’s worktree was not freed', {
-        issueId,
-        worktreePath,
-        state: command.state,
-        outcome: result?.outcome,
-        reason: result?.reason ?? command.reason ?? undefined,
-        ...(result?.changes ? { changes: result.changes.length } : {}),
-      })
-      return
-    }
+    // Anything else is on the command's effect record, which a person sees (POD-8015).
+    if (!result || (result.outcome !== 'freed' && result.outcome !== 'gone')) return
     const job = 'issue-close' as const
     try {
       await this.store.d.store.transact(async () => {

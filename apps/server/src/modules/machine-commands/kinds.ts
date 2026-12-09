@@ -9,6 +9,7 @@
 import type { MachineId, UserId } from '@podium/model'
 import type { MachineCommandKind, MachineCommandState } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
+import type { ServerCommandStatus } from './command-status'
 
 /** A body's shape: a zod schema fits. */
 export interface CommandBodySchema<Body> {
@@ -65,6 +66,12 @@ export interface ServerCommandKind<Body = unknown> {
    * for that write's turn would wait forever.
    */
   readonly writeTurns?: (body: unknown) => readonly string[]
+  /**
+   * What a person sees of the kind's commands (POD-8015): with it, every command of the kind
+   * has an effect record, written with the command and moved by its start and end, in their
+   * transactions (`command-status.ts`). Its id is `effect:<effect id>`.
+   */
+  readonly status?: ServerCommandStatus<Body>
 }
 
 /**

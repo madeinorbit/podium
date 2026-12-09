@@ -1,0 +1,309 @@
+/**
+ * A MACHINE COMMAND'S EFFECT RECORD (POD-8015, design POD-8010 §4).
+ *
+ * A kind that declares a `status` gets one effect record per command, the record a person sees.
+ * One command, one record: the record's kind is the command's kind, and the command's id is
+ * `effect:<effect id>` ({@link commandIdOfEffect}). The record has the command's machine
+ * (`effects.machine_id`), so the effect runner never claims, expires or recovers it.
+ *
+ * Every write here is in the command's own transaction, through the effects repository:
+ * - the creation of the command writes the record, `pending` ({@link insertCommandRecord});
+ * - a start report that moved the command to `running` claims it ({@link commandStarted});
+ * - every end of the command (a result, an expiry, a cancel of an unsent command, a deleted
+ *   machine, a replaced daemon database) settles it ({@link commandEnded}), with the failure
+ *   code and the text of the kind's declaration ({@link recordEndOf}).
+ *
+ * Nothing is held in a server process's memory and nothing waits on a timer. A throw rolls the
+ * command's move back, as an `onCommandEnded` handler's does; nothing here catches it.
+ *
+ * The writer is the composed store's system writer (origin `effects.command-status`), registered
+ * by the ledger composition of every store it builds, the background worker's included
+ * ({@link registerCommandStatusWriter}). A person's create writes the record with the command's
+ * own writer, so its receipt covers the record.
+ */
+import { randomUUID } from 'node:crypto'
+import type { EffectStatus, EffectTarget, MachineId, UserId } from '@podium/model'
+import type { SyncSubmitRefusal } from '@podium/protocol'
+import { type AnyCommandStatus, commandReasonText } from '@podium/protocol/command-status'
+import type { LedgerWriter, WriteScope } from '@podium/sync'
+import type { z } from 'zod'
+import type { CommandPrincipal } from '../../command-principal'
+import type { RegistryModules } from '../../relay'
+import type { SessionStore } from '../../store'
+import type { EffectRow, EffectSettlement } from '../../store/effects'
+import type { MachineCommandRow } from '../../store/machine-commands'
+import { withWriteProvenance } from '../../write-provenance'
+import type { SyncWriteTarget } from '../sync-write/registry'
+import type { MachineCommandView, ServerCommandKind } from './kinds'
+
+const EFFECT_COMMAND_PREFIX = 'effect:'
+
+/** The id of the command that does an effect record's work. */
+export const commandIdOfEffect = (effectId: string): string => `${EFFECT_COMMAND_PREFIX}${effectId}`
+
+/** The effect record a command serves, or `undefined` for a command no record asked for. */
+export const effectIdOfCommand = (commandId: string): string | undefined =>
+  commandId.startsWith(EFFECT_COMMAND_PREFIX)
+    ? commandId.slice(EFFECT_COMMAND_PREFIX.length)
+    : undefined
+
+/** A new command-backed record's id, when no client app minted one. */
+export const mintCommandEffectId = (): string => `eff_${randomUUID()}`
+
+/** What a person's request builds: the command, without its id and kind. */
+export interface RequestedCommand<Body> {
+  readonly machineId: MachineId
+  readonly partition: string
+  readonly body: Body
+  readonly startBy?: number
+  readonly runIf?: unknown
+}
+
+/**
+ * What a request reads with: the workspace's store and its composed modules. A kind is declared
+ * at module load, before any workspace is composed, so the serving process hands them in.
+ */
+export interface CommandRequestContext {
+  readonly store: SessionStore
+  readonly modules: RegistryModules
+}
+
+/**
+ * A kind a person may ask for directly, through `effects.create` with its kind name (the "Remove
+ * worktree" action). No effect executor is registered for it: the command does the work.
+ */
+export interface CommandStatusRequest<Body, Input = unknown> {
+  /** The client app's input. */
+  readonly input: z.ZodType<Input, z.ZodTypeDef, unknown>
+  /**
+   * The live permission check on the target, as `EffectExecutor.target`: it decides create,
+   * cancel, dismiss and the wait. `undefined` refuses.
+   */
+  allowed(
+    target: EffectTarget,
+    principal: CommandPrincipal,
+    context: CommandRequestContext,
+  ): Promise<SyncWriteTarget>
+  /** The command for this target, read now; a refusal is the create's answer. */
+  build(
+    input: Input,
+    target: EffectTarget,
+    principal: CommandPrincipal,
+    context: CommandRequestContext,
+  ): Promise<RequestedCommand<Body> | SyncSubmitRefusal>
+}
+
+/** The status of a kind, on its server kind. */
+export interface ServerCommandStatus<Body> {
+  /** The shared declaration (`@podium/protocol/command-status`). */
+  readonly view: AnyCommandStatus
+  /** What the command is about: the record's target, which decides who sees it. */
+  about(body: Body): EffectTarget
+  /**
+   * A new record of the kind on a target removes the ENDED records of the kind on that target,
+   * in its transaction: one closed issue does not collect a failed removal per session ended.
+   */
+  readonly supersede?: true
+  /** Only for a kind a person may ask for directly. */
+  // biome-ignore lint/suspicious/noExplicitAny: each kind's own client input.
+  readonly request?: CommandStatusRequest<Body, any>
+}
+
+/** Is `request` a refusal rather than a built command? */
+export const isRefusal = (
+  built: RequestedCommand<unknown> | SyncSubmitRefusal,
+): built is SyncSubmitRefusal =>
+  'kind' in built && typeof (built as { kind?: unknown }).kind === 'string'
+
+type CommitWriter = Pick<LedgerWriter, 'commit'>
+
+interface CommandStatusWriter {
+  readonly writer: CommitWriter
+  readonly now: () => number
+}
+
+/** Every store this process writes records for, with its system writer. */
+const writers = new WeakMap<SessionStore, CommandStatusWriter>()
+
+/** Write `store`'s command-backed records with `writer` (origin `effects.command-status`). */
+export function registerCommandStatusWriter(deps: {
+  readonly store: SessionStore
+  readonly writer: CommitWriter
+  readonly now: () => number
+}): void {
+  writers.set(deps.store, { writer: deps.writer, now: deps.now })
+}
+
+function writerOf(store: SessionStore): CommandStatusWriter {
+  const found = writers.get(store)
+  if (found === undefined) {
+    // A store with no composed ledger cannot write a synced record: a composition fault, never a
+    // state of the world. The command's transaction rolls back with it.
+    throw new Error('machine command status: no record writer for this store (compose its ledger)')
+  }
+  return found
+}
+
+/** One write of the system writer, caused by the record. */
+async function systemWrite<T>(
+  store: SessionStore,
+  effectId: string,
+  write: (scope: WriteScope, now: number) => Promise<T>,
+): Promise<T> {
+  const { writer, now } = writerOf(store)
+  return await withWriteProvenance({ causationId: effectId }, async () => {
+    return (await writer.commit({ write: async (scope) => await write(scope, now()) })).result
+  })
+}
+
+export interface NewCommandRecord {
+  readonly effectId: string
+  readonly kind: string
+  readonly machineId: MachineId
+  readonly body: unknown
+  readonly onBehalfOf: UserId | null
+  readonly startBy: number | undefined
+  /** Who acted (`session:<id>` for an agent), with a person's create. */
+  readonly actor?: string
+}
+
+/**
+ * Write the record of a command being created, `pending`, in the creation's transaction; with
+ * `supersede`, the kind's ended records on the same target leave the feed. With no `writer`, the
+ * store's system writer writes it.
+ */
+export async function insertCommandRecord(
+  store: SessionStore,
+  status: ServerCommandStatus<unknown>,
+  record: NewCommandRecord,
+  now: number,
+  writer?: CommitWriter,
+): Promise<EffectRow> {
+  const target = status.about(record.body)
+  const write = async (scope: WriteScope): Promise<EffectRow> => {
+    const row = await store.effects.insert(
+      scope,
+      {
+        id: record.effectId,
+        kind: record.kind,
+        target,
+        input: record.body,
+        deadlineAt: record.startBy,
+        createdBy: record.onBehalfOf,
+        actor: record.actor ?? record.onBehalfOf,
+        machineId: record.machineId,
+      },
+      now,
+    )
+    if (status.supersede) {
+      await store.effects.supersedeEnded(scope, record.kind, target, record.effectId, now)
+    }
+    return row
+  }
+  if (writer !== undefined) return (await writer.commit({ write })).result
+  return await systemWrite(store, record.effectId, async (scope) => await write(scope))
+}
+
+/** The start report moved `row` to `running`: its record runs. */
+export async function commandStarted(
+  store: SessionStore,
+  kind: ServerCommandKind | undefined,
+  row: MachineCommandRow,
+): Promise<void> {
+  if (kind?.status === undefined) return
+  const effectId = effectIdOfCommand(row.id)
+  if (effectId === undefined) return
+  await systemWrite(store, effectId, async (scope, now) =>
+    store.effects.claimCommand(scope, effectId, now),
+  )
+}
+
+/** How a record ends: its status and what it says. */
+export interface RecordEnd {
+  readonly status: EffectStatus
+  readonly settlement: EffectSettlement
+}
+
+const withResult = (result: unknown): EffectSettlement => (result === undefined ? {} : { result })
+
+/** A failure whose code is a reason name, with its declared text ("the machine" for its name). */
+const ended = (
+  status: EffectStatus,
+  view: AnyCommandStatus,
+  code: string,
+  fallback: string,
+  result?: unknown,
+): RecordEnd => ({
+  status,
+  settlement: {
+    error: { code, message: commandReasonText(view, code) ?? fallback },
+    ...withResult(result),
+  },
+})
+
+/**
+ * How a command's end ends its record (design POD-8010 Q2, Q8):
+ * - `succeeded`: `succeeded` with the result; or `failed` with the reason the kind's `shortfall`
+ *   names, its text, and the result kept;
+ * - `failed`: the reason as the code when it is a declared name; else the code `failed` with
+ *   the reason as the text;
+ * - `skipped`: the kind's `skipped` (default `cancelled`, code `skipped`);
+ * - `cancelled`; `expired` (`start-by-passed`); `unknown` with its reason.
+ * `undefined` for a state that has not ended.
+ */
+export function recordEndOf(
+  view: AnyCommandStatus,
+  command: Pick<MachineCommandView, 'state' | 'reason' | 'result'>,
+): RecordEnd | undefined {
+  switch (command.state) {
+    case 'succeeded': {
+      let shortfall: string | undefined
+      try {
+        shortfall = view.shortfall?.(command.result)
+      } catch {
+        // A result of another shape is no shortfall the kind can name: it succeeded.
+        shortfall = undefined
+      }
+      if (shortfall !== undefined)
+        return ended('failed', view, shortfall, shortfall, command.result)
+      return { status: 'succeeded', settlement: withResult(command.result) }
+    }
+    case 'failed': {
+      const reason = command.reason ?? 'failed'
+      if (commandReasonText(view, reason) !== undefined)
+        return ended('failed', view, reason, reason)
+      return { status: 'failed', settlement: { error: { code: 'failed', message: reason } } }
+    }
+    case 'skipped':
+      return view.skipped === 'succeeded'
+        ? { status: 'succeeded', settlement: withResult(command.result) }
+        : ended('cancelled', view, 'skipped', 'The machine skipped it.')
+    case 'cancelled':
+      return { status: 'cancelled', settlement: {} }
+    case 'expired':
+      return ended('expired', view, 'start-by-passed', 'It was not started in time.')
+    case 'unknown': {
+      const reason = command.reason ?? 'unknown'
+      return ended('unknown', view, reason, reason)
+    }
+    default:
+      return undefined
+  }
+}
+
+/** The command ended: its record ends with it, before the kind's own handlers run. */
+export async function commandEnded(
+  store: SessionStore,
+  kind: ServerCommandKind | undefined,
+  command: MachineCommandView,
+): Promise<void> {
+  const status = kind?.status
+  if (status === undefined) return
+  const effectId = effectIdOfCommand(command.id)
+  if (effectId === undefined) return
+  const end = recordEndOf(status.view, command)
+  if (end === undefined) return
+  await systemWrite(store, effectId, async (scope, now) =>
+    store.effects.settle(scope, effectId, end.status, end.settlement, now),
+  )
+}

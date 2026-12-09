@@ -16,7 +16,7 @@ import type { EffectRecordWire } from '@podium/model'
 import type { LedgerWriter } from '@podium/sync'
 import { changeLogCommit } from '../../store/change-log-commit'
 import type { EffectFeedCapture, EffectRow } from '../../store/effects'
-import { SYSTEM_EFFECT_KINDS_OFF_FEED } from './published-input'
+import { commandRecordInput, SYSTEM_EFFECT_KINDS_OFF_FEED } from './published-input'
 import type { EffectExecutorRegistry } from './registry'
 
 /**
@@ -38,6 +38,8 @@ const iso = (ms: number | undefined): string | undefined =>
  * none.
  */
 function publishedInput(row: EffectRow, registry: Pick<EffectExecutorRegistry, 'get'>): unknown {
+  // A machine command's record (POD-8015): its kind's declaration is in every process.
+  if (row.machineId !== undefined) return commandRecordInput(row.kind, row.input)
   const executor = registry.get(row.kind)
   if (executor === undefined) return null
   if (executor.publish === undefined) return row.input ?? null
@@ -68,6 +70,7 @@ export function effectRecordOf(
       ? {}
       : { decision: row.decision === 'awaiting' ? null : row.decision }),
     ...(row.deciders === undefined ? {} : { deciders: [...row.deciders] }),
+    ...(row.machineId === undefined ? {} : { machineId: row.machineId }),
     effect: {
       status: row.status,
       ...(row.error === undefined ? {} : { error: row.error }),

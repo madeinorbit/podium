@@ -219,6 +219,11 @@ export type CoreSessionOp =
   /** An effect record as the Core's database holds it (POD-7675), or null. */
   | { op: 'effect'; effectId: string }
   /**
+   * An issue with its own worktree on `machineId`, in a repository of that machine, closed when
+   * `close` is set (POD-8015): the close asks for the worktree's removal.
+   */
+  | { op: 'worktreeIssue'; machineId: string; slug: string; close: boolean }
+  /**
    * Change the workspace's hibernation policy through the settings service, as a person's save
    * does (POD-7681); answers the policy revision after the commit.
    */

@@ -2,6 +2,19 @@
  * Machine commands on the server (POD-7688): what a feature declares and calls, and the
  * service that hands commands over and applies what comes back.
  */
+
+export {
+  type CommandRequestContext,
+  type CommandStatusRequest,
+  commandIdOfEffect,
+  effectIdOfCommand,
+  isRefusal,
+  type RecordEnd,
+  type RequestedCommand,
+  recordEndOf,
+  registerCommandStatusWriter,
+  type ServerCommandStatus,
+} from './command-status'
 export {
   announceEnded,
   type CreatedMachineCommand,

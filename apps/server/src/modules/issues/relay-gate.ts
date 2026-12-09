@@ -3,6 +3,7 @@ import type { MachineId, SessionId, WorkspaceId } from '@podium/model'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { CLIENT_ERROR_DIAGNOSTICS, failureForClient } from '../../client-error-diagnostics'
 import type { Capability } from '../../issue-authz'
+import { machineCommandKinds } from '../machine-commands/kinds'
 
 const log = createLogger('server:issues')
 
@@ -17,6 +18,11 @@ export const RELAY_ALLOWED: Readonly<Record<string, ReadonlySet<string> | null>>
   // one this list allows directly, and the entry point then checks its exposure
   // on the relay, its role and its target, as for any caller.
   sync: new Set(['submit']),
+  // A machine command's record (POD-8015): `podium command` and `podium issue
+  // remove-worktree`. The reads check the caller as a cancel does; a cancel and a
+  // create go inside a `sync.submit` envelope, and a create only for a kind a person
+  // may ask for directly ({@link relayCreatesEffect}), never an executor's kind.
+  effects: new Set(['create', 'cancel', 'wait', 'list']),
   // null = every issues.* command, which includes the agent-mail procs
   // (mailSend/mailInbox/mailClaim/mailPending, issue #103).
   issues: null,
@@ -169,6 +175,16 @@ function relayAllows(router: string, proc: string): boolean {
   return allowed === null || (allowed !== undefined && allowed.has(proc))
 }
 
+/**
+ * Whether an agent may create this effect record over the relay (POD-8015): only a machine
+ * command kind whose status a person may ask for. The executors' kinds keep their own routes.
+ */
+function relayCreatesEffect(envelope: unknown): boolean {
+  const input = (envelope as { input?: unknown } | null | undefined)?.input
+  const kind = (input as { kind?: unknown } | null | undefined)?.kind
+  return typeof kind === 'string' && machineCommandKinds.get(kind)?.status?.request !== undefined
+}
+
 /** The command a `sync.submit` envelope names, split at its first dot. */
 function envelopeCommand(envelope: unknown): { router: string; proc: string } | undefined {
   const command = (envelope as { command?: unknown } | null | undefined)?.command
@@ -301,7 +317,9 @@ export class AgentRelayGate {
         msg.router === 'sync' && msg.proc === 'submit' ? envelopeCommand(msg.input) : undefined
       if (
         msg.router === 'sync' &&
-        (inner === undefined || !relayAllows(inner.router, inner.proc))
+        (inner === undefined ||
+          !relayAllows(inner.router, inner.proc) ||
+          (inner.router === 'effects' && inner.proc === 'create' && !relayCreatesEffect(msg.input)))
       ) {
         const name = inner === undefined ? 'this command' : `${inner.router}.${inner.proc}`
         reply({ ok: false, error: `${name} is not permitted via relay` })

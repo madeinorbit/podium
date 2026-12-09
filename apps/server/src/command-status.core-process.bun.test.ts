@@ -1,0 +1,132 @@
+/**
+ * A machine command's status across Core processes (POD-8015). A closed issue's worktree removal
+ * is stored by the process that closed it, handed to a daemon connected to another process, and
+ * a person waiting on its record (`effects.wait`) through yet another process is answered as soon
+ * as the record ends: the record is in the database, written and moved in the command's
+ * transactions, and the wait is woken by the change notice of whichever process wrote it. Nothing
+ * is held in server memory and no timer runs. The daemon is played by the test on a raw socket.
+ */
+import { expect, test } from 'bun:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import {
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
+  type ControlMessage,
+  type DaemonMessage,
+  type MachineCommandMessage,
+} from '@podium/protocol/daemon'
+import type WebSocket from 'ws'
+import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { daemonReportHistory } from './test-support/machine-reports'
+
+const DATABASE_ID = 'core-test-daemon-db'
+const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_REPORTS_V1]
+
+/** The test's daemon: what the server sent it, and a way to answer. */
+function daemonOn(socket: WebSocket) {
+  const frames: ControlMessage[] = []
+  socket.on('message', (raw, isBinary) => {
+    if (isBinary) return
+    try {
+      frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    } catch {
+      // Not a control frame.
+    }
+  })
+  return {
+    frames,
+    send: (message: DaemonMessage) => socket.send(JSON.stringify(message)),
+    async waitFor<T extends ControlMessage>(
+      matches: (frame: ControlMessage) => frame is T,
+      timeoutMs = 15_000,
+    ): Promise<T> {
+      const until = Date.now() + timeoutMs
+      while (Date.now() < until) {
+        const found = frames.find(matches)
+        if (found) return found
+        await delay(25)
+      }
+      throw new Error(`no matching frame within ${timeoutMs} ms: ${JSON.stringify(frames)}`)
+    },
+  }
+}
+
+const isFree = (frame: ControlMessage): frame is MachineCommandMessage =>
+  frame.type === 'machineCommand' && frame.kind === 'worktree.free'
+
+interface WaitReply {
+  readonly record: { readonly id: string; readonly effect: { readonly status: string } }
+  readonly machineOnline: boolean | undefined
+}
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: a person waiting on a removal through one process hears its end on another', async (engine) => {
+  const cluster = await startCoreTestCluster(engine)
+  try {
+    const holder = cluster.size - 1
+    const waiter = 0
+    const daemon = await cluster.enrollDaemon(0)
+    const reports = daemonReportHistory(DATABASE_ID)
+    const socket = await cluster.connectDaemon(holder, daemon, CAPS)
+    const link = daemonOn(socket)
+    await reports.attach(link)
+    link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark: 0 })
+
+    // The close through process 0 asks for the removal: a command and its record.
+    await cluster.session(0, {
+      op: 'worktreeIssue',
+      machineId: daemon.machineId,
+      slug: 'two-process',
+      close: true,
+    })
+    const command = await link.waitFor(isFree)
+    expect(command.id.startsWith('effect:')).toBe(true)
+    const effectId = command.id.slice('effect:'.length)
+    link.send({
+      type: 'machineCommandsReceived',
+      databaseId: DATABASE_ID,
+      epoch: 0,
+      mark: command.seq,
+    })
+    const client = cluster.client(waiter) as unknown as {
+      effects: { wait: { query(input: unknown): Promise<WaitReply> } }
+    }
+    const first = await client.effects.wait.query({ id: effectId, waitMs: 0 })
+    expect(first.record.effect.status).toBe('pending')
+
+    // The machine starts it; the record runs.
+    await reports.send([{ kind: 'machineCommandStarted', body: { epoch: 0, id: command.id } }])
+    const startedBy = Date.now() + 10_000
+    let now = first
+    while (now.record.effect.status === 'pending' && Date.now() < startedBy) {
+      await delay(50)
+      now = await client.effects.wait.query({ id: effectId, waitMs: 0 })
+    }
+    expect(now.record.effect.status).toBe('running')
+
+    // A person waits through process 0; the result reaches the process holding the socket.
+    const asked = Date.now()
+    const waiting = client.effects.wait.query({ id: effectId, waitMs: 20_000 })
+    await delay(200)
+    await reports.send([
+      {
+        kind: 'machineCommandResult',
+        body: {
+          epoch: 0,
+          id: command.id,
+          state: 'succeeded',
+          result: { outcome: 'freed', branch: 'issue/two-process' },
+        },
+      },
+    ])
+    const ended = await waiting
+    expect(ended.record.effect.status).toBe('succeeded')
+    // Woken by the end, not by the wait running out.
+    expect(Date.now() - asked).toBeLessThan(15_000)
+    socket.terminate()
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)

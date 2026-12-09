@@ -12,6 +12,7 @@
  * not serve publishes none (`effectPublication`).
  */
 
+import { commandStatusOf } from '@podium/protocol/command-status'
 import type { EffectExecutorRegistry } from './registry'
 
 type Stored = Record<string, unknown>
@@ -63,6 +64,14 @@ export const EFFECT_PUBLISHED_INPUT = {
     },
   },
   'session.handoff': { fields: { machineId: 'machineId' } },
+  // A worktree removal (POD-8015) shows what is removed, not the sessions the machine checks.
+  'worktree.free': {
+    fields: {
+      issueId: 'issueId',
+      worktreePath: 'worktreePath',
+      branch: defined('branch'),
+    },
+  },
   'session.launch': {
     fields: {
       agentKind: defined('agentKind'),
@@ -110,6 +119,25 @@ function publish(rule: PublicationRule, input: Stored): Stored {
 }
 
 export type PublishingEffectKind = keyof typeof EFFECT_PUBLISHED_INPUT
+
+/**
+ * A machine command's record (POD-8015): its stored input is the command's body, published by
+ * the kind's rule above or whole. A kind with no declaration in `@podium/protocol/command-status`
+ * publishes none, as a kind the server does not serve.
+ */
+export function commandRecordInput(kind: string, input: unknown): unknown {
+  if (commandStatusOf(kind) === undefined) return null
+  const rule = (EFFECT_PUBLISHED_INPUT as Readonly<Record<string, PublicationRule | undefined>>)[
+    kind
+  ]
+  if (rule === undefined) return input ?? null
+  if (input === null || typeof input !== 'object') return null
+  try {
+    return publish(rule, input as Stored)
+  } catch {
+    return null
+  }
+}
 
 /** A kind's rule as its executor declares it (`EffectExecutor.publish`). */
 export function publishedInputOf<In>(kind: PublishingEffectKind): (input: In) => unknown {

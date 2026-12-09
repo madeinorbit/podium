@@ -12,9 +12,16 @@ import {
   type MachineCommandKind,
   type MachineCommandState,
 } from '@podium/protocol/daemon'
+import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { nudgeMachine } from '../machine-nudges'
+import {
+  commandEnded,
+  commandIdOfEffect,
+  insertCommandRecord,
+  mintCommandEffectId,
+} from './command-status'
 import { type MachineCommandKinds, type MachineCommandView, machineCommandKinds } from './kinds'
 import { scheduleCommandExpiry, scheduleCommandPurge } from './sweep-jobs'
 
@@ -73,8 +80,16 @@ const BACKLOG_LIMITS: BacklogLimits = {
 }
 
 export interface CreateMachineCommandInput {
-  /** Chosen from the thing the command serves, for example `effect:<effect id>`. */
-  readonly id: string
+  /**
+   * Chosen from the thing the command serves. For a kind with a `status` it is
+   * `effect:<effect id>`, and is derived: leave it out.
+   */
+  readonly id?: string
+  /**
+   * For a kind with a `status`: the id of its effect record, when a client app minted it (a
+   * person's create). Absent, one is minted.
+   */
+  readonly effectId?: string
   readonly machineId: MachineId
   readonly kind: MachineCommandKind
   /** Commands with the same partition run one at a time in number order. */
@@ -92,6 +107,8 @@ export interface CreatedMachineCommand {
   readonly command: MachineCommandView
   /** False when a command with this id existed: it is returned and nothing else happens. */
   readonly created: boolean
+  /** The effect record of a kind with a `status`, when this call wrote it. */
+  readonly effectId?: string
 }
 
 const parseJson = (text: string | null): unknown => {
@@ -139,9 +156,12 @@ export async function announceEnded(
   // leaves its retention (POD-7291).
   await scheduleCommandPurge(store, rows)
   for (const row of rows) {
+    const kind = kinds.get(row.kind)
     const handlers = kinds.endedHandlers(row.kind)
-    if (handlers.length === 0) continue
+    if (kind?.status === undefined && handlers.length === 0) continue
     const view = viewOf(row)
+    // A kind with a status: its record ends first, then the kind's own handlers (POD-8015).
+    await commandEnded(store, kind, view)
     for (const handler of handlers) await handler(view, store)
   }
 }
@@ -159,13 +179,29 @@ export async function createMachineCommand(
     readonly now?: number
     /** For tests: smaller caps than {@link BACKLOG_LIMITS}. */
     readonly backlog?: BacklogLimits
+    /**
+     * A person's create (`effects.create`): the command's own writer writes the record, and
+     * `actor` is who acted. Absent: the store's system writer, for a command the server decides.
+     */
+    readonly record?: {
+      readonly writer: Pick<LedgerWriter, 'commit'>
+      readonly actor?: string
+    }
   } = {},
 ): Promise<CreatedMachineCommand> {
   const kinds = opts.kinds ?? machineCommandKinds
+  const kind = kinds.get(input.kind)
+  const status = kind?.status
+  // One command, one record (POD-8015): a kind with a status names its command after its record.
+  const effectId = status === undefined ? undefined : (input.effectId ?? mintCommandEffectId())
+  const id = effectId === undefined ? input.id : commandIdOfEffect(effectId)
+  if (id === undefined) throw new Error(`a '${input.kind}' command needs an id`)
+  if (effectId !== undefined && input.id !== undefined && input.id !== id) {
+    throw new Error(`a '${input.kind}' command's id is its record's: ${id}, not ${input.id}`)
+  }
   return await store.transact(async () => {
-    const existing = await store.machineCommands.get(input.id)
+    const existing = await store.machineCommands.get(id)
     if (existing) return { command: viewOf(existing), created: false }
-    const kind = kinds.get(input.kind)
     if (!kind) {
       throw new MachineCommandRefusedError(
         'unknown-kind',
@@ -213,7 +249,7 @@ export async function createMachineCommand(
     const now = opts.now ?? Date.now()
     const seq = await store.machineCommands.nextSeq(input.machineId, now)
     const row = await store.machineCommands.insert({
-      id: input.id,
+      id,
       machineId: input.machineId,
       seq,
       kind: input.kind,
@@ -227,8 +263,25 @@ export async function createMachineCommand(
     // A command that must start by a time expires at that time if it was not handed over: the
     // expiry job is due by then (POD-7291).
     if (row.startBy !== null) await scheduleCommandExpiry(store, row.startBy)
+    if (status !== undefined && effectId !== undefined) {
+      await insertCommandRecord(
+        store,
+        status as Parameters<typeof insertCommandRecord>[1],
+        {
+          effectId,
+          kind: input.kind,
+          machineId: input.machineId,
+          body: input.body,
+          onBehalfOf: input.onBehalfOf ?? null,
+          startBy: input.startBy,
+          ...(opts.record?.actor !== undefined ? { actor: opts.record.actor } : {}),
+        },
+        now,
+        opts.record?.writer,
+      )
+    }
     await nudgeMachine(store, input.machineId, MACHINE_COMMANDS_NUDGE, now)
-    return { command: viewOf(row), created: true }
+    return { command: viewOf(row), created: true, ...(effectId === undefined ? {} : { effectId }) }
   })
 }
 

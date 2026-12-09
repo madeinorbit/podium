@@ -56,6 +56,7 @@ import {
   CONCERTMASTER_NOT_SERVED as NOT_SERVED,
 } from '../concertmaster/service'
 import { DesktopRefusal } from '../desktop/service'
+import { EffectsListInput, EffectsWaitInput } from '../effects/queries'
 import type { LockCommandDispatcher } from '../lock/registry'
 import type { MessageGate } from '../messages/gate'
 import { memoryRelayRead } from '../person-memory/relay-reads'
@@ -226,6 +227,17 @@ export function makeAgentRelayDispatch(
         principal,
         'relay',
       )
+    }
+    // A machine command's record (POD-8015): the reads of `podium command`. Its writes came
+    // through `sync.submit` above.
+    if (router === 'effects') {
+      const records = modules().effects?.commandRecords
+      if (records === undefined) return NO_SUCH_PROCEDURE
+      if (proc === 'wait')
+        return await records.wait(await relayPrincipal(), EffectsWaitInput.parse(input))
+      if (proc === 'list')
+        return await records.list(await relayPrincipal(), EffectsListInput.parse(input))
+      return NO_SUCH_PROCEDURE
     }
     if (router === 'features' && proc === 'state') {
       return await Promise.resolve(featureStates())

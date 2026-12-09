@@ -163,6 +163,14 @@ import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
+import {
+  type CommandRecordReadDeps,
+  type CommandRecordReply,
+  type EffectsListInput,
+  type EffectsWaitInput,
+  listCommandRecords,
+  waitForRecord,
+} from './modules/effects/queries'
 import { type EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
@@ -559,6 +567,15 @@ export interface EffectsModule {
    * unit: the record commits or rolls back with the write.
    */
   createInUnit(writer: Pick<LedgerWriter, 'commit'>, effect: NewEffectInUnit): Promise<EffectRow>
+  /** A machine command's record, as the command line app reads it (POD-8015). */
+  readonly commandRecords: {
+    wait(
+      principal: CommandPrincipal,
+      input: EffectsWaitInput,
+      signal?: AbortSignal,
+    ): Promise<CommandRecordReply>
+    list(principal: CommandPrincipal, input: EffectsListInput): Promise<CommandRecordReply[]>
+  }
 }
 
 interface NewEffectInUnit {
@@ -5483,6 +5500,13 @@ export class SessionRegistry {
         log.warn('credential health on a session state change failed', { sessionId, err })
       })
     })
+    // A machine command's record, as the command line app reads it (POD-8015).
+    const commandRecordReads = (): CommandRecordReadDeps => ({
+      store: this.store,
+      modules: () => this.modules,
+      executors: effectExecutors,
+      machineOnline: (machineId) => machines.condition(machineId).online,
+    })
     this.modules = {
       workspaceId: this.store.workspaceId,
       effects: {
@@ -5505,6 +5529,12 @@ export class SessionRegistry {
             actor: attributionOf(systemPrincipal(this.store.workspaceId, effect.job)).actor,
           }),
         createInUnit: async (writer, effect) => await createEffectInUnit(writer, effect),
+        commandRecords: {
+          wait: async (principal, input, signal) =>
+            await waitForRecord(commandRecordReads(), principal, input, signal),
+          list: async (principal, input) =>
+            await listCommandRecords(commandRecordReads(), principal, input),
+        },
       },
       bus: this.bus,
       funnel,
@@ -5604,6 +5634,8 @@ export class SessionRegistry {
       repo: this.store.effects,
       executors: effectExecutors,
       now: this.now,
+      store: this.store,
+      modules: () => this.modules,
     })
     // The effect kinds (POD-6394..6396): each family registers its executors.
     registerIssueGitEffects({ modules: () => this.modules })

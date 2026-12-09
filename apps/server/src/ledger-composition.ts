@@ -12,6 +12,7 @@ import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { makeEffectFeedCapture } from './modules/effects/feed'
 import { EffectExecutorRegistry } from './modules/effects/registry'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
+import { registerCommandStatusWriter } from './modules/machine-commands/command-status'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'
@@ -137,6 +138,9 @@ export function composeLedger(
     writer: writes.system('effects.session-interrupt'),
     now,
   })
+  // A machine command's effect record is written and moved in the command's transaction, in
+  // this process (POD-8015).
+  registerCommandStatusWriter({ store, writer: writes.system('effects.command-status'), now })
   const composition: LedgerComposition = {
     store,
     records,

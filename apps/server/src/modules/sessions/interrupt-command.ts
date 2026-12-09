@@ -15,8 +15,10 @@ import type { MachineId, SessionId, UserId } from '@podium/model'
 import { SessionInterruptCommandBody, SessionInterruptCommandResult } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import {
+  commandIdOfEffect,
   createMachineCommand,
   defineCommandKind,
+  effectIdOfCommand,
   type MachineCommandView,
 } from '../machine-commands'
 
@@ -38,11 +40,11 @@ defineCommandKind({
 })
 
 /** The command that carries the stop of an effect record: one per record. */
-export const interruptCommandIdFor = (effectId: string): string => `effect:${effectId}`
+export const interruptCommandIdFor = (effectId: string): string => commandIdOfEffect(effectId)
 
 /** The effect id a stop's command serves, or `undefined` for a stop no record asked for. */
 export const effectIdOfInterruptCommand = (commandId: string): string | undefined =>
-  commandId.startsWith('effect:') ? commandId.slice('effect:'.length) : undefined
+  effectIdOfCommand(commandId)
 
 export interface CreateInterruptCommandInput {
   readonly sessionId: SessionId

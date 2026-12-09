@@ -45,6 +45,7 @@ import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
 import type { MachineNudges } from '../machine-nudges'
+import { commandStarted } from './command-status'
 import { announceEnded, MACHINE_COMMANDS_NUDGE, viewOf } from './commands'
 import { type MachineCommandKinds, machineCommandKinds, PrepareRefusal } from './kinds'
 
@@ -178,7 +179,9 @@ export class MachineCommandService {
       })
       return
     }
-    await this.store.machineCommands.startReported(report.id, machineId, this.now())
+    const started = await this.store.machineCommands.startReported(report.id, machineId, this.now())
+    // A kind with a status: its record runs, in this transaction (POD-8015).
+    if (started) await commandStarted(this.store, this.kinds.get(started.kind), started)
   }
 
   /**

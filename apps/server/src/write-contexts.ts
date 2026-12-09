@@ -91,6 +91,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: "a stop's settlement of its session.interrupt effect record, in the transaction that ended its machine command (POD-7675)",
     kind: 'server',
   },
+  'effects.command-status': {
+    what: "a machine command's effect record (POD-8015): written with the command the server stores, and moved by the command's start and end, in the command's own transaction",
+    kind: 'server',
+  },
   'effects.system': {
     what: 'an effect record the server itself asks for, with no caller (the connect-scan job)',
     kind: 'server',

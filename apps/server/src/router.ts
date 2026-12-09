@@ -9,6 +9,7 @@ import { conversationFamilyProcedures } from './modules/conversations/trpc'
 import { credentialFamilyProcedures } from './modules/credentials/trpc'
 import { familyState, queryProcedures } from './modules/derived-family'
 import { desktopFamilyProcedures } from './modules/desktop/trpc'
+import { EFFECT_QUERIES } from './modules/effects/queries'
 import { fileFamilyProcedures } from './modules/files/trpc'
 import { REPO_QUERIES } from './modules/fleet/queries'
 import { hostFamilyProcedures } from './modules/hosts/trpc'
@@ -264,6 +265,9 @@ export const appRouter = t.router({
   // outbox envelope and replies with the result and a receipt. Every write to
   // synced data moves onto it (POD-6350, POD-6359).
   sync: t.router(syncWriteProcedures()),
+  // A machine command's record (POD-8015): the command line app's wait and list. Its writes
+  // (create, cancel, dismiss) are on `sync.submit`.
+  effects: t.router(queryProcedures('effects', EFFECT_QUERIES)),
   // PER-USER STATE (POD-380 / POD-1350): each list is the CALLER's, not the instance's.
   // layout: sidebar/tab chrome that follows a person across devices (not device-local
   // route/selection/pane geometry — those stay in client ui-state, POD-403).

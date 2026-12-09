@@ -485,6 +485,25 @@ process.on('message', (command: CoreTestCommand) => {
         return (await server.registry.modules.sessionToolTokens.sessionOf(command.token)) ?? null
       }
       if (command.op === 'effect') return (await store.effects.get(command.effectId)) ?? null
+      if (command.op === 'worktreeIssue') {
+        const machineId = asMachineId(command.machineId)
+        const repoPath = `/repo-${command.slug}`
+        await store.repos.addRepo(repoPath, machineId, `git@example.com:test/${command.slug}.git`)
+        const { crud, reports } = server.registry.modules.issues
+        const writer = reports.store.serverWriter
+        const issue = await crud.create(writer, {
+          repoPath,
+          title: `Worktree ${command.slug}`,
+          startNow: false,
+          machineId,
+        })
+        await crud.update(writer, issue.id, {
+          worktreePath: `${repoPath}/.worktrees/issue-${command.slug}`,
+          branch: `issue/${command.slug}`,
+        })
+        if (command.close) await crud.update(writer, issue.id, { stage: 'done' })
+        return { issueId: issue.id }
+      }
       if (command.op === 'setHibernation') {
         const owner = await store.users.earliestAdmin()
         if (!owner) throw new Error('Core fixture has no administrator')

@@ -6,6 +6,11 @@
  * that rolled back. A `pending` row is dispatched to its registered executor. That is the transactional-outbox guarantee: a
  * record is dispatched if and only if it committed, at least once.
  *
+ * NOT A COMMAND'S RECORD (POD-8015). A record with a machine (`machineId`) is a
+ * machine command's status: the command's start and end move it, in the command's
+ * transaction. The runner never dispatches, expires or recovers one (its SQL
+ * reads leave them out); the retention sweep removes it like any other.
+ *
  * RECOVERY PATH. At startup and on a slow sweep:
  *   - `pending` records past their deadline expire and never run;
  *   - `pending` records are dispatched again (a trigger lost in a crash between
@@ -154,6 +159,8 @@ export class EffectsRunner {
     if (this.stopped) return
     for (const row of rows) {
       if (row.deletedAt !== undefined) continue
+      // A machine command does its work (POD-8015): the command's moves move it.
+      if (row.machineId !== undefined) continue
       // Waiting for its person (POD-6674): an approve commits it again.
       if (row.decision === 'awaiting') continue
       if (row.status === 'pending') {
@@ -271,6 +278,8 @@ export class EffectsRunner {
       const row = await repo.get(id)
       if (row === undefined || row.status !== 'pending' || row.deletedAt !== undefined) return
       if (row.decision === 'awaiting') return
+      // Never a record a machine command does (POD-8015): it has no executor, and is no failure.
+      if (row.machineId !== undefined) return
       const executor = registry.get(row.kind)
       if (executor === undefined) {
         await this.write(id, async (scope) =>
@@ -307,6 +316,8 @@ export class EffectsRunner {
   /** A `running` record with no live run: the executor checks the world. */
   private async recover(row: EffectRow): Promise<void> {
     if (this.live.has(row.id) || this.stopped) return
+    // A record a machine command does ends with its command (POD-8015).
+    if (row.machineId !== undefined) return
     const live: LiveRun = { abort: new AbortController(), stop: new AbortController() }
     this.live.set(row.id, live)
     try {
