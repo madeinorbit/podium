@@ -119,11 +119,22 @@ export const MachineReportsResumeMessage = z.object({
 })
 export type MachineReportsResumeMessage = z.infer<typeof MachineReportsResumeMessage>
 
-/** One report in a batch. `body` is checked against the kind's shape by the server. */
+/**
+ * One report in a batch. `body` is checked against the kind's shape by the server.
+ *
+ * Two marks, for value kinds only (POD-8012), at most one per report:
+ * - `removed`: the key no longer exists on the machine. `body` names it, in the shape of the
+ *   kind's `removal`; a kind without `removal` is refused `invalid`.
+ * - `restated`: every current value of the kind was reported again in this epoch (after a new
+ *   epoch, or once the server newly knows the kind), by the reports numbered below this one. It
+ *   carries no body.
+ */
 export const MachineReportItem = z.object({
   seq: Seq.min(1),
   kind: KindName,
   body: z.unknown(),
+  removed: z.literal(true).optional(),
+  restated: z.literal(true).optional(),
 })
 export type MachineReportItem = z.infer<typeof MachineReportItem>
 
@@ -150,21 +161,42 @@ export interface MachineReportKindSpec<Body extends z.ZodTypeAny = z.ZodTypeAny>
   /** `event`: every one arrives once, in order. `value`: only the newest per key must arrive. */
   readonly form: 'event' | 'value'
   readonly body: Body
-  /** The largest body, in bytes of its JSON text. */
+  /** The largest body (and removal body), in bytes of its JSON text. */
   readonly maxBytes: number
+  /**
+   * Value kinds only: the shape of the body that names a removed key (POD-8012). A kind with it
+   * tells the server when a key no longer exists (`removed` on a report); the server's
+   * definition of the kind must then give `remove`. Its re-report of every current value (a new
+   * epoch, or the server newly knows the kind) ends with a `restated` mark, so the server can
+   * drop the keys it was not told again.
+   */
+  readonly removal?: z.ZodTypeAny
 }
 
 /** Declare a kind of report: the default largest body is 64 KiB. */
-export function machineReportKind<Body extends z.ZodTypeAny>(spec: {
+export function machineReportKind<
+  Body extends z.ZodTypeAny,
+  Removal extends z.ZodTypeAny | undefined = undefined,
+>(spec: {
   readonly kind: string
   readonly form: 'event' | 'value'
   readonly body: Body
   readonly maxBytes?: number
-}): MachineReportKindSpec<Body> {
+  readonly removal?: Removal
+}): MachineReportKindSpec<Body> &
+  (Removal extends z.ZodTypeAny ? { readonly removal: Removal } : Record<never, never>) {
   if (!KindName.safeParse(spec.kind).success) {
     throw new Error(`a report kind name is 1 to 128 characters: '${spec.kind}'`)
   }
-  return { ...spec, maxBytes: spec.maxBytes ?? MACHINE_REPORT_BODY_DEFAULT_MAX_BYTES }
+  if (spec.removal !== undefined && spec.form !== 'value') {
+    throw new Error(`the report kind '${spec.kind}' is an event: only a value kind has a removal`)
+  }
+  const { removal, ...rest } = spec
+  return {
+    ...rest,
+    ...(removal !== undefined ? { removal } : {}),
+    maxBytes: spec.maxBytes ?? MACHINE_REPORT_BODY_DEFAULT_MAX_BYTES,
+  } as never
 }
 
 /**
@@ -272,6 +304,12 @@ export const MACHINE_REPORT_KINDS = {
 
 /** The body a kind spec declares, for code that holds the spec rather than its name. */
 export type MachineReportSpecBody<Spec extends MachineReportKindSpec> = z.infer<Spec['body']>
+/** The removal body a kind spec declares; `never` for a kind without removal. */
+export type MachineReportSpecRemoval<Spec extends MachineReportKindSpec> = Spec extends {
+  readonly removal: infer Removal extends z.ZodTypeAny
+}
+  ? z.infer<Removal>
+  : never
 export type MachineReportKindName = keyof typeof MACHINE_REPORT_KINDS
 export type MachineReportBody<K extends MachineReportKindName> = z.infer<
   (typeof MACHINE_REPORT_KINDS)[K]['body']

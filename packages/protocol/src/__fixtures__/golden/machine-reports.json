@@ -25,12 +25,14 @@
         "kind": "kind",
         "body": {
           "unknownFixture": "body"
-        }
+        },
+        "removed": true,
+        "restated": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"seq\":1,\"kind\":\"kind\",\"body\":{\"unknownFixture\":\"body\"}}"
+      "encoded": "{\"seq\":1,\"kind\":\"kind\",\"body\":{\"unknownFixture\":\"body\"},\"removed\":true,\"restated\":true}"
     },
     {
       "schema": "MachineReportRefusal",
@@ -83,14 +85,16 @@
             "kind": "items[0].kind",
             "body": {
               "unknownFixture": "items[0].body"
-            }
+            },
+            "removed": true,
+            "restated": true
           }
         ]
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineReports\",\"epoch\":1,\"items\":[{\"seq\":1,\"kind\":\"items[0].kind\",\"body\":{\"unknownFixture\":\"items[0].body\"}}]}"
+      "encoded": "{\"type\":\"machineReports\",\"epoch\":1,\"items\":[{\"seq\":1,\"kind\":\"items[0].kind\",\"body\":{\"unknownFixture\":\"items[0].body\"},\"removed\":true,\"restated\":true}]}"
     },
     {
       "schema": "MachineReportsResumeMessage",
