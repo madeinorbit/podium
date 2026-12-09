@@ -26,7 +26,7 @@ import type {
   MachineHarnessDescriptorsReport,
 } from '@podium/protocol'
 import { type ControlMessage, MachineRefreshCommandBody } from '@podium/protocol/daemon'
-import type { ReportValue } from '../db/machine-reports'
+import type { ReportValue } from '../db'
 import {
   type HarnessManagementContext,
   managementAccountFor,
