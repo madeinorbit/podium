@@ -12,6 +12,7 @@ import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { type AgentRuntimeState, asSessionId } from '@podium/model'
 import {
+  CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   CAP_SESSION_AGENT_STATE_V1,
@@ -19,6 +20,7 @@ import {
   type DaemonMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
+import { startCoreSession } from './test-support/core-session-start'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
@@ -61,12 +63,12 @@ const isHeldRequest = (
  * What the test's daemon offers: it reports agent state as machine reports, and lists the
  * sessions it holds.
  */
-const CAPS = [CAP_SESSION_AGENT_STATE_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
-
-const isSpawn =
-  (sessionId: string) =>
-  (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'spawn' }> =>
-    frame.type === 'spawn' && frame.sessionId === sessionId
+const CAPS = [
+  CAP_MACHINE_COMMANDS_V1,
+  CAP_SESSION_AGENT_STATE_V1,
+  CAP_MACHINE_SESSIONS_HELD_V1,
+  CAP_MACHINE_REPORTS_V1,
+]
 
 interface StoredSession {
   status?: string
@@ -125,8 +127,6 @@ test.each([
       agentKind: 'codex',
       geometry: { cols: 80, rows: 24 },
     } as const
-    const bind = (sessionId: string) =>
-      link.send({ type: 'bind', sessionId, ...bindFacts } as DaemonMessage)
 
     // A Codex session on the daemon's machine, made live by the daemon's bind. It is created on
     // the process holding the daemon's socket: a machine is online only on the process its
@@ -146,8 +146,13 @@ test.each([
       }
     }
     const { sessionId } = created
-    const spawn = await link.waitFor(isSpawn(sessionId))
-    bind(sessionId)
+    const { spawn, savedThrough } = await startCoreSession(
+      link,
+      reports,
+      `database-${daemon.machineId}`,
+      sessionId,
+      bindFacts,
+    )
     const read = async (index: number) =>
       (await cluster.session(index, { op: 'read', sessionId })) as StoredSession
     const until = Date.now() + 10_000
@@ -165,7 +170,7 @@ test.each([
     // The process it reached resumes the daemon's report history from the database: the same
     // epoch, saved through the same number.
     const epoch = reports.epoch
-    expect(await reports.attach(link)).toMatchObject({ epoch, through: 0 })
+    expect(await reports.attach(link)).toMatchObject({ epoch, through: savedThrough })
     await reportInventory()
     // The server asks the reconnected daemon for the sessions it holds (POD-7684). Its running
     // session, with the facts of its bind, is bound again on this process; no reattach is ordered.
@@ -272,15 +277,13 @@ test.each([
       }
     }
     const { sessionId } = created
-    const spawn = await link.waitFor(isSpawn(sessionId))
-    link.send({
-      type: 'bind',
+    const { spawn } = await startCoreSession(
+      link,
+      reports,
+      `database-${daemon.machineId}`,
       sessionId,
-      cmd: 'codex',
-      cwd: '/proj',
-      agentKind: 'codex',
-      geometry: { cols: 80, rows: 24 },
-    } as DaemonMessage)
+      { cmd: 'codex', cwd: '/proj', agentKind: 'codex', geometry: { cols: 80, rows: 24 } },
+    )
     const read = async (index: number) =>
       (await cluster.session(index, { op: 'read', sessionId })) as StoredSession
     // Only the holder reads before the move: the process the daemon moves to has never seen it.

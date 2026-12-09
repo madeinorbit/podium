@@ -11,7 +11,6 @@ import { asMutationId, mintDeviceId } from '@podium/model'
 import {
   CAP_TOPICS_V1,
   CLIENT_WIRE_VERSION,
-  MIN_CLIENT_WIRE_VERSION,
   SYNC_ACCESS_MOVED_HEADER,
   SYNC_UNSTATED_WIRE_VERSION,
   SYNC_WIRE_VERSION_HEADER,
@@ -405,17 +404,21 @@ async function upgradeAnswer(
 
 test.each(
   ENGINES,
-)('/feed refuses an upgrade exactly as /client does, and ends the socket on any frame but hello and ping (%s)', async (engine) => {
+)('/feed shares current-client upgrade refusals and ends the socket on any frame but hello and ping (%s)', async (engine) => {
   const cluster = await startCoreTestCluster(engine, { roles: { 0: 'api,machine', 1: 'sync' } })
   try {
     const { clientHeaders } = cluster.route(0)
     const { cookie: _cookie, ...signedOut } = clientHeaders
     const base = (url: string) => url.replace(/\?.*$/, '')
     const cases: [string, (url: string) => string, Record<string, string>][] = [
-      ['an unsupported wire version (426)', (url) => `${url}&v=1&vmin=1`, clientHeaders],
       [
-        'a wire-5 app, below the floor (426)',
-        (url) => `${url}&v=${MIN_CLIENT_WIRE_VERSION - 1}&vmin=${MIN_CLIENT_WIRE_VERSION - 1}`,
+        'a wire version above the window (426)',
+        (url) => `${url}&v=${CLIENT_WIRE_VERSION + 1}&vmin=${CLIENT_WIRE_VERSION + 1}`,
+        clientHeaders,
+      ],
+      [
+        'an invalid wire window (426)',
+        (url) => `${url}&v=${CLIENT_WIRE_VERSION}&vmin=${CLIENT_WIRE_VERSION + 1}`,
         clientHeaders,
       ],
       ['no sync.http.v1 capability (426)', (url) => base(url), clientHeaders],

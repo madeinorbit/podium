@@ -18,6 +18,7 @@ import {
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
+import { startCoreSession } from './test-support/core-session-start'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
@@ -58,10 +59,6 @@ const isHeldRequest = (
   frame: ControlMessage,
 ): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
   frame.type === 'machineSessionsHeldRequest'
-const isSpawn =
-  (sessionId: string) =>
-  (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'spawn' }> =>
-    frame.type === 'spawn' && frame.sessionId === sessionId
 const isStop =
   (sessionId: string) =>
   (frame: ControlMessage): frame is MachineCommandMessage =>
@@ -112,14 +109,13 @@ test.each([
       }
     }
     const { sessionId } = created
-    const spawn = await link.waitFor(isSpawn(sessionId))
     const bindFacts = {
       cmd: 'codex',
       cwd: '/proj',
       agentKind: 'codex',
       geometry: { cols: 80, rows: 24 },
     } as const
-    link.send({ type: 'bind', sessionId, ...bindFacts } as DaemonMessage)
+    const { spawn } = await startCoreSession(link, reports, DATABASE_ID, sessionId, bindFacts)
     const until = Date.now() + 10_000
     const status = async () =>
       ((await cluster.session(holder, { op: 'read', sessionId })) as { status?: string }).status

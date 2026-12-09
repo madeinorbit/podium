@@ -15,6 +15,7 @@ import {
   type MachineCommandMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
+import { startCoreSession } from './test-support/core-session-start'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
@@ -55,10 +56,6 @@ const isHeldRequest = (
   frame: ControlMessage,
 ): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>
   frame.type === 'machineSessionsHeldRequest'
-const isSpawn =
-  (sessionId: string) =>
-  (frame: ControlMessage): frame is Extract<ControlMessage, { type: 'spawn' }> =>
-    frame.type === 'spawn' && frame.sessionId === sessionId
 const isPark =
   (id: string) =>
   (frame: ControlMessage): frame is MachineCommandMessage =>
@@ -105,15 +102,12 @@ test.each([
       }
     }
     const { sessionId } = created
-    await link.waitFor(isSpawn(sessionId))
-    link.send({
-      type: 'bind',
-      sessionId,
+    await startCoreSession(link, reports, DATABASE_ID, sessionId, {
       cmd: 'claude',
       cwd: '/proj',
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
-    } as DaemonMessage)
+    })
     link.send({
       type: 'sessionResumeRef',
       sessionId,
