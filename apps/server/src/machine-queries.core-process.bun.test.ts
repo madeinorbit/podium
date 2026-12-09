@@ -178,7 +178,12 @@ const askVia = (cluster: Cluster, index: number, machineId: string, request: unk
 const serverAsk = async (
   cluster: Cluster,
   index: number,
-  op: { machineId: string; kind: 'dir.browse' | 'test.echo'; request: unknown; count?: boolean },
+  op: {
+    machineId: string
+    kind: 'dir.browse' | 'github.status' | 'test.echo'
+    request: unknown
+    count?: boolean
+  },
 ): Promise<Asked> =>
   (await cluster.machineQueries(index, {
     op: 'ask',
