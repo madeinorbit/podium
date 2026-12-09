@@ -1203,34 +1203,6 @@
       "encoded": "{\"timeoutMs\":1}"
     },
     {
-      "schema": "CwdChanged",
-      "variant": "minimal",
-      "wire": {
-        "ev": "cwd-changed",
-        "cwd": "cwd"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"ev\":\"cwd-changed\",\"cwd\":\"cwd\"}"
-    },
-    {
-      "schema": "CwdChanged",
-      "variant": "full",
-      "wire": {
-        "ev": "cwd-changed",
-        "cwd": "cwd",
-        "kind": "main",
-        "branch": "branch",
-        "repoRoot": "repoRoot",
-        "explicit": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"ev\":\"cwd-changed\",\"cwd\":\"cwd\",\"kind\":\"main\",\"branch\":\"branch\",\"repoRoot\":\"repoRoot\",\"explicit\":true}"
-    },
-    {
       "schema": "DeliveryCancelResult",
       "variant": "minimal",
       "wire": {

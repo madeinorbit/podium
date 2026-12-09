@@ -73,6 +73,7 @@ import * as sessionAccess from '../messages/session-access'
 import * as sessionActivity from '../messages/session-activity'
 import * as sessionAgentState from '../messages/session-agent-state'
 import * as sessionAuth from '../messages/session-auth'
+import * as sessionCwd from '../messages/session-cwd'
 import * as sessionFacts from '../messages/session-facts'
 import * as sessionRun from '../messages/session-run'
 import * as sessionTitle from '../messages/session-title'
@@ -155,6 +156,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['server-transfer', serverTransfer],
   ['session-access', sessionAccess],
   ['session-auth', sessionAuth],
+  // The folder a session works in (POD-8004): a machine report body.
+  ['session-cwd', sessionCwd],
   ['session-run', sessionRun],
   // Registered late (the module shipped before its family did), which is why
   // `shippingJobRequest` / `shippingJobResult` reached ControlMessage and

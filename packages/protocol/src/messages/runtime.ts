@@ -480,19 +480,6 @@ export const TranscriptItemDelta = z.discriminatedUnion('kind', [
 ])
 export type TranscriptItemDelta = z.infer<typeof TranscriptItemDelta>
 
-export const CwdChanged = z.object({
-  ev: z.literal('cwd-changed'),
-  cwd: z.string().min(1),
-  // Full native worktree facts from the daemon's git classification (the only
-  // side that can run git here). Mirrors SessionCwdMessage so the contract-only
-  // projection can update the session row and adopt the issue worktree without
-  // the legacy frame. All optional for rolling upgrades: absent means "cwd only",
-  // which degrades to prior grouping without adoption.
-  kind: z.enum(['main', 'worktree', 'none']).optional(),
-  branch: z.string().optional(),
-  repoRoot: z.string().optional(),
-  explicit: z.boolean().optional(),
-})
 export const GitActivity = z.object({
   ev: z.literal('git-activity'),
   /** READONLY on the wire as well as in the contract: these are observations,
@@ -672,7 +659,7 @@ export const RuntimeEventBody = z.discriminatedUnion('t', [
   z.object({ t: z.literal('interaction'), ev: InteractionEvent }),
   z.object({ t: z.literal('turn'), ev: TurnEvent }),
   z.object({ t: z.literal('process'), ev: ProcessEvent }),
-  z.object({ t: z.literal('workspace'), ev: z.union([CwdChanged, GitActivity]) }),
+  z.object({ t: z.literal('workspace'), ev: GitActivity }),
   z.object({
     t: z.literal('open-url'),
     // Full native browser-open identity. A URL-only event cannot replace the
@@ -709,17 +696,15 @@ export type RuntimeEvent = z.infer<typeof RuntimeEvent>
 
 /**
  * Daemon retention, independent of the server's coarse-event projection path.
- * State and cwd-changed workspace observations are superseded by later
- * observations: send them live, without a delivery id, fsync, retry or
- * acknowledgement. They can be lost across a link drop. Fine item fragments
- * remain live-only too.
+ * State observations are superseded by later observations: send them live,
+ * without a delivery id, fsync, retry or acknowledgement. They can be lost
+ * across a link drop. Fine item fragments remain live-only too.
  *
- * Git-activity is the workspace exception: commits are additive, not
- * superseded — a dropped git-activity is a lost commit attribution no later
- * observation repairs. It is retained like any other one-shot effect so late
- * Git results survive a link drop as well as a turn boundary. Cwd-changed
- * stays live-only: the next move supersedes it, and the snapshot/bootstrap
- * carries the current workdir for reconnect.
+ * Git-activity, the one workspace event, is retained: commits are additive,
+ * not superseded — a dropped git-activity is a lost commit attribution no later
+ * observation repairs, so late Git results must survive a link drop as well as
+ * a turn boundary. The session's folder is not on this stream: it is the
+ * `sessionCwd` machine report (POD-8004).
  *
  * Bootstrap overrides the coarse kind: the server needs it to admit a replacement
  * observer generation, so losing it can strand later durable events as well.
@@ -739,9 +724,8 @@ export function isDurableRuntimeEvent(event: RuntimeEvent): boolean {
     case 'state':
       return false
     case 'workspace':
-      // Git-activity is additive (one lost event is one lost commit ledger);
-      // cwd-changed is superseded (the next move replaces it).
-      return event.ev.ev === 'git-activity'
+      // Git-activity is additive: one lost event is one lost commit ledger.
+      return true
     case 'delivery':
       // `accepted` is live-only: see CAP_DELIVERY_ACCEPTED. Every settlement
       // is retained until acknowledged.

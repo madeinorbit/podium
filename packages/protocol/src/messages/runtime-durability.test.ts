@@ -4,7 +4,7 @@ import { parseControlMessage } from '../daemon'
 import {
   isDurableRuntimeEvent,
   RuntimeDurableSendRequestMessage,
-  type RuntimeEvent,
+  RuntimeEvent,
   type RuntimeEventBody,
   RuntimeEventMessage,
   RuntimeSendRequestMessage,
@@ -87,7 +87,7 @@ const bodies = {
   interaction: { t: 'interaction', ev: { ev: 'expired', id: 'ask', at } },
   turn: { t: 'turn', ev: { ev: 'started', turnEpoch: 1, origin: 'human' } },
   process: { t: 'process', ev: { ev: 'exited', code: 0, signal: null, classification: 'clean' } },
-  workspace: { t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/repo' } },
+  workspace: { t: 'workspace', ev: { ev: 'git-activity', commits: ['sha'], touchedFiles: [] } },
   'open-url': { t: 'open-url', ev: { url: 'https://example.com/login', intent: 'login' } },
   'transcript-reset': { t: 'transcript-reset', items: [] },
 } satisfies Record<RuntimeEventBody['t'], RuntimeEventBody>
@@ -117,6 +117,7 @@ describe('runtime event retention contract', () => {
     'turn',
     'process',
     'open-url',
+    'workspace',
   ] as const)('retains %s because loss is not repaired by the next observation', (kind) => {
     expect(isDurableRuntimeEvent(event(bodies[kind]))).toBe(true)
   })
@@ -129,15 +130,17 @@ describe('runtime event retention contract', () => {
     expect(isDurableRuntimeEvent(git)).toBe(true)
   })
 
-  it.each([
-    'state',
-    'workspace',
-  ] as const)('sends %s live without a delivery id, but retains its bootstrap', (kind) => {
-    const live = event(bodies[kind])
+  it('sends state live without a delivery id, but retains its bootstrap', () => {
+    const live = event(bodies.state)
     expect(isDurableRuntimeEvent(live)).toBe(false)
     const frame = { type: 'runtimeEvent', sessionId: asSessionId('session'), event: live }
     expect(RuntimeEventMessage.parse(frame)).toEqual(frame)
-    expect(isDurableRuntimeEvent(event(bodies[kind], 'bootstrap'))).toBe(true)
+    expect(isDurableRuntimeEvent(event(bodies.state, 'bootstrap'))).toBe(true)
+  })
+
+  it('has no cwd-changed workspace event: the folder is the sessionCwd report (POD-8004)', () => {
+    const cwd = { ...event(bodies.state), t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/r' } }
+    expect(RuntimeEvent.safeParse(cwd).success).toBe(false)
   })
 
   it.each([

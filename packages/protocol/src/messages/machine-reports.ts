@@ -51,6 +51,7 @@ import {
   SessionProviderReboundReport,
 } from './session-agent-state'
 import { SessionAuthReport } from './session-auth'
+import { SESSION_CWD_REPORT_MAX_BYTES, SessionCwdReport } from './session-cwd'
 import {
   SESSION_FACT_REPORT_MAX_BYTES,
   SESSION_MODEL_REPORT_MAX_BYTES,
@@ -329,6 +330,16 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: MachineHarnessDescriptorsReport,
     maxBytes: MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
+  }),
+  /**
+   * The root of the checkout a session works in (POD-8004), with what git says it is. A declared
+   * folder carries `declaredAt`, so each declaration is reported.
+   */
+  sessionCwd: machineReportKind({
+    kind: 'sessionCwd',
+    form: 'value',
+    body: SessionCwdReport,
+    maxBytes: SESSION_CWD_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

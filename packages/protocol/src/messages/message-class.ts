@@ -391,8 +391,6 @@ export const DAEMON_PLANE_CLASS = {
   imageUploadResult: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).
   sessionResumeRef: 'control.command',
-  sessionCwd: 'control.command',
-  sessionGitActivity: 'control.command',
   devArtifactProbeResult: 'control.command',
   updateStatus: 'control.command',
   // Host-local configuration warning, durably routed to the machine owner/admins.

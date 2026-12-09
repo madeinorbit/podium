@@ -42,14 +42,12 @@ export type AgentRelayFrame = (typeof AGENT_RELAY_FRAMES)[number]
 export const HOST_EDGE_FRAMES = [
   // The machine reports (POD-7725), which carry the agent state the daemon owns and its
   // observer identity (POD-7682, POD-7757), and what native harness hooks see: the terminal
-  // title (POD-7671), the model, mode and colour (POD-8002).
+  // title (POD-7671), the model, mode and colour (POD-8002), and the session's folder (POD-8004).
   'machineReports',
   // Resume-ref receipts — explicitly "separate from the agent
   // command relay" in that spec's own words.
   'sessionResumeRef',
   'sessionResumeRefAck',
-  'sessionCwd',
-  'sessionGitActivity',
   // Browser-open family: daemon→server→client, not an RPC.
   'sessionOpenUrl',
   'sessionOpenUrlResult',
