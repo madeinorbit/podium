@@ -244,7 +244,41 @@ describe('ChatGPT sign-in attempts (store/chatgpt-sign-in-attempts.ts)', () => {
     expect(row).toMatchObject({ ownerUserId: `${tag}-owner`, label: `${tag} attempt` })
     expect(row?.stateHash).toBe(signInStateHash(CHATGPT_ATTEMPT_STATE))
     expect(row?.sealed?.ciphertext.toString()).toBe(`${tag}-sealed`)
+    expect(await store.chatgptSignInAttempts.listenerForState(CHATGPT_ATTEMPT_STATE)).toMatchObject(
+      {
+        id: CHATGPT_ATTEMPT,
+        ownerUserId: `${tag}-owner`,
+        listenerMachineId: null,
+        listenerId: null,
+      },
+    )
+    expect(await store.chatgptSignInAttempts.listenerForState('unknown-state')).toBeUndefined()
     expect(await store.chatgptSignInAttempts.earliestDeleteAt()).toBe(SEEN - 10 * 60_000)
+  })
+
+  it.each(TAGS)('saveListener in %s changes only its own waiting attempt', async (tag) => {
+    const machineId = asMachineId('machine:shared-listener')
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(
+        await store.chatgptSignInAttempts.saveListener(CHATGPT_ATTEMPT, machineId, 'ol-1'),
+      ).toBe(true)
+      expect(
+        await store.chatgptSignInAttempts.saveListener('unknown-attempt', machineId, 'ol-1'),
+      ).toBe(false)
+    })
+    const attempts = stores[tag].chatgptSignInAttempts
+    expect(await attempts.listenerForState(CHATGPT_ATTEMPT_STATE)).toMatchObject({
+      listenerMachineId: machineId,
+      listenerId: 'ol-1',
+    })
+    await attempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+    const claimed = await attempts.get(CHATGPT_ATTEMPT)
+    expect(await attempts.saveListener(CHATGPT_ATTEMPT, machineId, 'ol-2')).toBe(false)
+    expect(await attempts.get(CHATGPT_ATTEMPT)).toEqual(claimed)
+    await attempts.finish(CHATGPT_ATTEMPT, '{}', SEEN + 2)
+    const done = await attempts.get(CHATGPT_ATTEMPT)
+    expect(await attempts.saveListener(CHATGPT_ATTEMPT, machineId, 'ol-3')).toBe(false)
+    expect(await attempts.get(CHATGPT_ATTEMPT)).toEqual(done)
   })
 
   it.each(TAGS)("claim in %s takes only its own attempt; the other's is untouched", async (tag) => {
