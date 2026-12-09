@@ -295,23 +295,19 @@ describe('the inventory report raises install notices in its own transaction (PO
         (await store.notices.allOpen()).filter(
           (notice) => notice.dedupeKey === failingNoticeKey(MACHINE, 'grok'),
         )
-      const machineChanges = async (after: number) =>
-        (await store.sync.changesSince(after, 10_000)).filter(
-          (change) => change.entityId === MACHINE,
-        )
       const start = await store.sync.maxChangeSeq()
       await reportInventoryToServer(reg, MACHINE, failing)
       expect(afterCommit).toHaveBeenCalledTimes(1)
       expect(await failingNotices()).toHaveLength(1)
-      // The first value changed the machine record: the change log holds it.
-      expect((await machineChanges(start)).length).toBeGreaterThan(0)
-      // The daemon sends the same value again: nothing is applied, nothing raised, and the
-      // machine record is not written (no change-log row for the machine).
+      // The first value changed the machine's records: the change log moved.
+      expect(await store.sync.maxChangeSeq()).toBeGreaterThan(start)
+      // The daemon sends the same value again: nothing is applied, nothing raised, and no record
+      // is written (the change log does not move).
       const repeated = await store.sync.maxChangeSeq()
       await reportInventoryToServer(reg, MACHINE, failing)
       expect(afterCommit).toHaveBeenCalledTimes(1)
       expect(await failingNotices()).toHaveLength(1)
-      expect(await machineChanges(repeated)).toEqual([])
+      expect(await store.sync.maxChangeSeq()).toBe(repeated)
     } finally {
       await reg.dispose()
     }
