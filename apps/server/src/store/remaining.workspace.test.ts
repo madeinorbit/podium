@@ -25,7 +25,7 @@
  * `meta`: every workspace's store reads and writes the same row.
  */
 
-import { asSessionId, asUserId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { PersistedOperation } from '../modules/operations/store'

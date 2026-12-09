@@ -273,7 +273,7 @@ describe('ChatGPT sign-in', () => {
         plan.onOauthLoopbackCallback(MACHINE, 'ol-shared', callback(state)),
       )
       expect(relay.statements).toBe(1)
-      expect([...relay.byQuery.keys()][0]).toMatch(/state_hash/)
+      expect([...relay.byQuery.keys()][0]).toMatch(/^select .*from "?chatgpt_sign_in_attempts/i)
       expect(complete).toHaveBeenCalledExactlyOnceWith({
         attemptId,
         actorUserId: OWNER,

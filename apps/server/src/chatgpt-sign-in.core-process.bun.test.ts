@@ -9,9 +9,10 @@
  */
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
+import { once } from 'node:events'
 import { CAP_OAUTH_LOOPBACK, type OauthLoopbackRequestMessage } from '@podium/protocol'
 import postgres from 'postgres'
-import type WebSocket from 'ws'
+import WebSocket from 'ws'
 import { INTERRUPTED_REASON } from './modules/credentials/chatgpt-plan/authorize'
 import { FAKE_CLIENT_ID, fakeOpenAi } from './modules/credentials/chatgpt-plan/fake-openai'
 import { OPENAI_AUTH_ISSUER } from './modules/credentials/chatgpt-plan/openai'
@@ -272,7 +273,11 @@ test.each([
     const requests: OauthLoopbackRequestMessage[] = []
     const cancels: string[] = []
     const move = async (index: number) => {
-      socket?.terminate()
+      if (socket && socket.readyState !== WebSocket.CLOSED) {
+        const closed = once(socket, 'close', { signal: AbortSignal.timeout(5000) })
+        socket.terminate()
+        await closed
+      }
       socket = await cluster.connectDaemon(index, daemon, [CAP_OAUTH_LOOPBACK])
       const connected = socket
       connected.on('message', (raw) => {
