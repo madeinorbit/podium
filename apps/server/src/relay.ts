@@ -116,7 +116,7 @@ import { createDaemonTopicIngress } from './gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gateway/topic-routing'
 import type { MemberCredentials } from './identity/member-credentials'
 import { checkIssueAccess, mayReachPrivate } from './issue-authz'
-import { composeLedger } from './ledger-composition'
+import { composeWorkspaceLedger, type WorkspaceLedger } from './ledger-composition'
 import {
   checkMachineUse,
   checkMachineVerb,
@@ -163,7 +163,7 @@ import { DaemonRequestBroker } from './modules/daemon-request'
 import { DesktopService, desktopPersonKey } from './modules/desktop/service'
 import { DesktopTopic } from './modules/desktop/topic'
 import { awaitEffectSettled } from './modules/effects/await'
-import { EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
+import { type EffectExecutorRegistry, effectDeadlineAt } from './modules/effects/registry'
 import { EffectsRunner } from './modules/effects/runner'
 import { registerEffectCommands } from './modules/effects/sync-write'
 import { registerFileWriteEffect } from './modules/files/write-effect'
@@ -402,6 +402,14 @@ interface SessionRegistryBoot {
 }
 
 interface SessionRegistryOptions {
+  /**
+   * HOW THIS PROCESS WRITES THE WORKSPACE'S RECORDS (POD-8101): the data composition's ledger
+   * composition and effect executor registry (`workspace-composition.ts`), built before the
+   * identity opens. The registry composes no ledger of its own: its writes, subscribers and
+   * effect families sit on this one. Absent (a registry built alone, as tests and scripts
+   * build one): it composes the same pair for its store (`composeWorkspaceLedger`).
+   */
+  data?: WorkspaceLedger
   serverPlacement?: ServerPlacement
   /** What this server's mode allows (server-mode.ts). Absent: a self-hosted install. */
   capabilities?: ServerCapabilities
@@ -1429,18 +1437,17 @@ export class SessionRegistry {
     // AND conversation writes append their change rows ATOMICALLY with the
     // entity write (one transact span on the shared connection). One changes
     // table + one seq sequence — changesSince consumers see one unified feed.
-    // The effect kinds this server serves. Made here because the effect
-    // record's builder reads it; the kinds register on it further down.
-    const effectExecutors = new EffectExecutorRegistry()
     // HOW THIS PROCESS WRITES RECORDS (POD-7755): the records, feed visibility,
     // the Ledger, the write contexts, the hooks on the store's write funnels and
     // the command-ended settlers, built by the one composition every process that
-    // writes records uses (the background worker's too). The relay adds the
-    // subscribers and the serving edge on top of it.
-    const { feedVisibility, visibility, ledger, writes } = composeLedger(this.store, {
-      effectExecutors,
-      now: this.now,
-    })
+    // writes records uses (the background worker's too). The data composition
+    // built it before the identity opened (POD-8101); the relay adds the
+    // subscribers and the serving edge on top of it. The effect kinds this
+    // server serves register on its executor registry further down: the effect
+    // record's builder reads it.
+    const { ledger: composition, effectExecutors } =
+      options.data ?? composeWorkspaceLedger(this.store, { now: this.now })
+    const { feedVisibility, visibility, ledger, writes } = composition
     this.ledger = ledger
     this.writes = writes
     const settings = new SettingsService(this.store.settings, this.store.secrets, this.bus, {

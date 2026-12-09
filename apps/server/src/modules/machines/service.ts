@@ -61,8 +61,8 @@ import {
   CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
-  MACHINE_QUERY_CONTROL_TYPES,
   HarnessDescriptorWire,
+  MACHINE_QUERY_CONTROL_TYPES,
   SERVER_MOVE_CAPABILITY,
   supervisorGenerationOf,
   UPDATE_SPACE_CAPABILITY,
@@ -107,6 +107,7 @@ import {
   machineTransition,
   sha256,
 } from './enrollment'
+import { grantHostMachineIfUnowned } from './host-grant'
 import {
   type InstallNoticeDeps,
   raiseInstallNotices,
@@ -1789,13 +1790,7 @@ export class MachinesService {
   }
 
   async grantHostMachineIfUnowned(ownerUserId: UserId): Promise<boolean> {
-    const host = this.deps.hostMachine
-    if (!host) return false
-    const row = await this.deps.store.machines.getMachine(host.id)
-    if (!row || row.revokedAt || (await this.deps.store.machines.custodian(host.id)) !== null)
-      return false
-    await this.deps.store.machines.setMachineOwner(host.id, ownerUserId)
-    return true
+    return await grantHostMachineIfUnowned(this.deps.store, this.deps.hostMachine, ownerUserId)
   }
 
   /** Display name for a machineId (the machines table); falls back to the id. */

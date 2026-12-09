@@ -10,6 +10,7 @@ import { composedLedgerOf, registerComposedLedger } from './composed-ledger'
 import { edgeMovesAccess, type FeedVisibility } from './feed-visibility'
 import { makeConcertmasterFeedCapture } from './modules/concertmaster/records'
 import { makeEffectFeedCapture } from './modules/effects/feed'
+import { EffectExecutorRegistry } from './modules/effects/registry'
 import { InteractionFeedPublisher } from './modules/interactions/feed'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
@@ -147,6 +148,31 @@ export function composeLedger(
   }
   registerComposedLedger(store, composition)
   return composition
+}
+
+/**
+ * HOW THIS PROCESS WRITES ONE WORKSPACE'S RECORDS: its ledger composition, on the one effect
+ * executor registry of that workspace in this process. The effect families of a registry built
+ * on it register on that instance; a process that runs none leaves it empty, so its effects are
+ * published, not run (`effectPublication`, the background worker's).
+ */
+export interface WorkspaceLedger {
+  readonly ledger: LedgerComposition
+  readonly effectExecutors: EffectExecutorRegistry
+}
+
+/**
+ * Compose {@link WorkspaceLedger} for `store`, in place of any made before: a new executor
+ * registry and the ledger composition on it. Composition only, as {@link composeLedger}; the
+ * caller attaches the store's change capture first. The data composition calls it once per
+ * workspace (`workspace-composition.ts`); a registry built without one calls it for itself.
+ */
+export function composeWorkspaceLedger(
+  store: SessionStore,
+  options: { readonly now: () => number },
+): WorkspaceLedger {
+  const effectExecutors = new EffectExecutorRegistry()
+  return { ledger: composeLedger(store, { effectExecutors, now: options.now }), effectExecutors }
 }
 
 /** The workspaces' stores a job runner runs its jobs on, each with its ledger composition. */

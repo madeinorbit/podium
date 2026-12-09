@@ -1,0 +1,137 @@
+/**
+ * WHAT ONE SERVER PROCESS GIVES THE STEPS OF ITS START (POD-8101).
+ *
+ * `startServer` (server.ts) resolves these once, before any workspace is opened, and hands
+ * them to the four steps it is built from: the data composition of a workspace
+ * (`composeData`, workspace-composition.ts), its live composition (`composeLive`,
+ * live/live-composition.ts), and the self-hosted installation's two halves
+ * (`startInstallation`, `startLiveInstallation`, installation.ts). Nothing in those steps
+ * reads a variable of `startServer`'s scope: what they need of the process is here.
+ *
+ * Types only, and one class: this file must stay importable by the data composition, which
+ * loads nothing of the live layer.
+ */
+import type { BlobStorage } from '@podium/blob-store'
+import type { PodiumConfig, ServerProcessRole } from '@podium/runtime/config'
+import type { InstallationIdentity } from '@podium/runtime/installation-identity'
+import type { UpdateSigningKey } from '@podium/runtime/update-signing-key'
+import type { LifecyclePort } from './composition/lifecycle-port'
+import type { ServerFileStorage } from './file-storage'
+import type { HostMachine } from './host-machine'
+import type { MemberOfRequest } from './identity/member-of-request'
+import type { PortableStateFence } from './modules/server-transfer/portable-fence'
+import type { DevelopmentRuntime } from './modules/updates/development-runtime'
+import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
+import type { ChannelFeed } from './modules/updates/release-target'
+import type { ServerPlacement } from './modules/updates/service'
+import type { ServerRoleConfig } from './roles'
+import type { ServerCapabilities } from './server-mode'
+import type { StartServerOptions } from './server-options'
+import type { StoreDatabase } from './store'
+
+/** The parts this process runs (POD-7332): each listener, timer and loop asks these. */
+export interface ProcessRuns {
+  readonly api: boolean
+  readonly machine: boolean
+  readonly worker: boolean
+}
+
+/**
+ * What the self-hosted installation's start read and built that the later steps take: the
+ * registry of a workspace (the update signing key, the installation id for pairing, the dev
+ * feed; POD-8148 takes them out of it) and the installation's live half (the coordinator's
+ * update and restart). Installed by `startInstallation` before the first `composeLive`.
+ */
+export interface InstallationFacts {
+  /** The installation identity (PDM-51); it follows server authority across transfers. */
+  readonly identity: InstallationIdentity
+  /** Its public key in wire form (POD-4533). */
+  readonly publicKey: string
+  readonly updateSigningKey: UpdateSigningKey
+  /** Whether this process runs from a source checkout, and the checkout it may publish from. */
+  readonly development: DevelopmentRuntime
+  /** The token the dev artifact routes ask of a fleet machine. */
+  readonly devArtifactToken: string
+  /** The coordinator's own restart, where this server has one to ask for (PDM-26). */
+  readonly requestCoordinatorRestart: (() => void | Promise<void>) | undefined
+  /** The coordinator's own install step, on an installed server that replaces itself. */
+  readonly prepareCoordinatorUpdate: PrepareCoordinatorUpdate | undefined
+  /**
+   * This installation's own `dev` feed, read per resolve: none until `startLiveInstallation`
+   * has wired its publisher, and none on an installed server that publishes nothing.
+   */
+  devChannelFeed(): ChannelFeed | undefined
+  /** Set once by `startLiveInstallation`: its publisher's feed. */
+  useDevChannelFeed(feed: () => ChannelFeed | undefined): void
+  /**
+   * Pause and resume the background work that writes user files (a server move): this
+   * process's background worker child. A workspace's registry takes it.
+   */
+  readonly backgroundFileWork: { pause(): Promise<void>; resume(): void }
+}
+
+export interface ServerProcess {
+  readonly options: StartServerOptions
+  readonly config: PodiumConfig
+  readonly database: StoreDatabase
+  /** The database's location (`storeLocation`): the children open their own connections on it. */
+  readonly databaseLocation: string
+  /** Where user files live (POD-6963 design 2.8). */
+  readonly fileStorage: ServerFileStorage
+  /** The same storage with this process's file cleanup jobs bound: each workspace takes its handle. */
+  readonly files: BlobStorage
+  readonly fence: PortableStateFence
+  readonly capabilities: ServerCapabilities
+  /** Which optional module groups this process activates (roles.ts). */
+  readonly role: ServerRoleConfig
+  readonly roles: ReadonlySet<ServerProcessRole>
+  readonly runs: ProcessRuns
+  /** True when a role list named the roles; a process named by none runs everything. */
+  readonly rolesNamed: boolean
+  /** A server-move recovery start: the store is query-only and nothing writes. */
+  readonly recoveryOnly: boolean
+  /** An upgrade rehearsal (PODIUM_REHEARSAL): no background dispatch, no traffic. */
+  readonly rehearsal: boolean
+  readonly instanceId: string
+  /** This binary's own version label. */
+  readonly appVersion: string
+  readonly hostMachine: HostMachine
+  readonly serverPlacement: ServerPlacement
+  /** `updateScope: 'fleet-only'`: the deployment replaces this server's binary itself. */
+  readonly fleetOnly: boolean
+  readonly trustedProxyHops: number
+  /** The listeners and loops this process started, by name, as they start. */
+  readonly started: Set<string>
+  /** Wall time the start began: a temp file older than it is a crashed write's. */
+  readonly bootEnteredAt: number
+  /** The port this process listens on once bound; the requested one before. */
+  port(): number
+  /**
+   * The address this server claims: what Connect publishes, what the locate proof signs over and
+   * what a member's request is judged against. None while a server move holds the data plane.
+   */
+  claimedPublicUrl(): string | undefined
+  /** Where an agent reaches this deployment's `/mcp` route (POD-7901), asked at each start. */
+  mcpUrl(): string | undefined
+  /** Whether a server move holds this process's data plane back (set at update adoption). */
+  readonly dataPlane: { deferred: boolean }
+  /**
+   * The origins besides this server's own that may make credentialed calls and open sockets,
+   * resolved once at boot (PDM-24): a trust decision, never re-read under an open socket.
+   */
+  readonly allowedOrigins: ReadonlySet<string>
+  /**
+   * The request as the HTTP app sees it: `x-podium-peer-address` is the peer the native server
+   * reported, never whatever the client sent (POD-4664). One per native request.
+   */
+  observedRequest(request: Request): Request
+  /**
+   * Who a request is, in the workspace the edge bound it to (workspace-edge.ts): installed once
+   * the edge is built, right after the first data composition.
+   */
+  readonly memberOfRequest: LifecyclePort<MemberOfRequest>
+  /** A parent desktop app supervises this process (PODIUM_DESKTOP_SUPERVISED). */
+  readonly desktopSupervised: boolean
+  /** The installation's facts a registry takes, once `startInstallation` has read them. */
+  readonly installation: LifecyclePort<InstallationFacts>
+}
