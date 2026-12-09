@@ -25,8 +25,14 @@
  * of its body and its largest body. The daemon declares how it stores each kind; the server
  * defines what the report is about and how it is saved.
  */
+import { Inventory } from '@podium/model'
 import { z } from 'zod'
 import { GitRefTipReport } from './git-watch'
+import {
+  MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
+  MACHINE_INVENTORY_REPORT_MAX_BYTES,
+  MachineHarnessDescriptorsReport,
+} from './inventory'
 import {
   MACHINE_COMMAND_JSON_MAX_BYTES,
   MachineCommandResultReport,
@@ -306,6 +312,23 @@ export const MACHINE_REPORT_KINDS = {
     kind: 'sessionAuth',
     form: 'value',
     body: SessionAuthReport,
+  }),
+  /**
+   * The machine's inventory (POD-8005): its agents, tools, logins, Podium homes, home folder and
+   * runtime drivers, one value per machine. Set after every probe; an equal value stores nothing.
+   */
+  machineInventory: machineReportKind({
+    kind: 'machineInventory',
+    form: 'value',
+    body: Inventory,
+    maxBytes: MACHINE_INVENTORY_REPORT_MAX_BYTES,
+  }),
+  /** The machine's served harness descriptors (POD-8005), one value per machine. */
+  machineHarnessDescriptors: machineReportKind({
+    kind: 'machineHarnessDescriptors',
+    form: 'value',
+    body: MachineHarnessDescriptorsReport,
+    maxBytes: MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

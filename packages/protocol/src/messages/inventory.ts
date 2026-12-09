@@ -1,4 +1,3 @@
-import { Inventory, MachineIdField } from '@podium/model'
 import { z } from 'zod'
 
 /**
@@ -170,34 +169,36 @@ export const HarnessDescriptorWire = z.object({
 })
 export type HarnessDescriptorWire = z.infer<typeof HarnessDescriptorWire>
 
-// daemon -> server: unsolicited right after auth (and on every reconnect), and
-// in reply to an inventoryRequest.
-export const InventoryReportMessage = z.object({
-  type: z.literal('inventoryReport'),
-  machineId: MachineIdField,
-  inventory: Inventory,
-  /**
-   * Served harness descriptors, one per harness this daemon's build knows
-   * (POD-4475). Optional so a daemon predating the field keeps parsing: the
-   * server forwards what it gets and clients fall back to the bundled copy in
-   * `@podium/harness/browser` when a machine (or its daemon) has nothing to
-   * say. Carries the first two §4.7 capability facts (implemented + available
-   * on this machine); effective-for-this-session is never a descriptor field.
-   */
-  descriptors: z.array(HarnessDescriptorWire).optional(),
-})
-export type InventoryReportMessage = z.infer<typeof InventoryReportMessage>
+// ── The machine's inventory as machine reports (POD-8005) ──────────────────
+// The inventory and the served descriptors are two value kinds of machine
+// report (`machine-reports.ts`, `machineInventory` and
+// `machineHarnessDescriptors`): the daemon sets them when its probe finds them
+// changed, they wait on the machine until the server saved them, and the server
+// never asks for them. A person's "check again now" is the machine command
+// `machine.refresh` (`machine-commands.ts`).
 
-// server -> daemon: on-demand refresh (e.g. `podium doctor`, manual refresh).
-export const InventoryRequestMessage = z.object({
-  type: z.literal('inventoryRequest'),
-})
-export type InventoryRequestMessage = z.infer<typeof InventoryRequestMessage>
+/** The largest inventory body: about 15 KiB with five homes per harness; room for many more. */
+export const MACHINE_INVENTORY_REPORT_MAX_BYTES = 128 * 1024
 
-// ── Live model enumeration (POD-1466). Sibling of the inventory pair above, and
-// deliberately shaped differently: inventory is a per-machine fact the daemon
-// PUSHES on connect and refreshes on a timer, while the model lists are probed
-// only when a client opens a picker — so this pair is REQUEST-CORRELATED
+/** The largest descriptor list: about 22 KiB for seven harnesses. */
+export const MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES = 256 * 1024
+
+/**
+ * The body of a `machineHarnessDescriptors` report: one served descriptor per
+ * harness this daemon's build knows (POD-4475), adapter DATA plus this
+ * machine's availability, so client apps render harnesses they never shipped.
+ * Carries the first two §4.7 capability facts (implemented + available on this
+ * machine); effective-for-this-session is never a descriptor field.
+ */
+export const MachineHarnessDescriptorsReport = z.object({
+  descriptors: z.array(HarnessDescriptorWire),
+})
+export type MachineHarnessDescriptorsReport = z.infer<typeof MachineHarnessDescriptorsReport>
+
+// ── Live model enumeration (POD-1466). Shaped differently from the inventory
+// above: inventory is a per-machine fact the daemon reports when it changed,
+// while the model lists are probed only when a client opens a picker — so this
+// pair is REQUEST-CORRELATED
 // (`requestId`) and settles through the one daemon-request broker.
 //
 // Which models a harness offers is a fact about the machine whose CLIs answered,

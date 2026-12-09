@@ -66,7 +66,7 @@ import {
   HarnessResumeResultMessage,
   HarnessTakeSettingsResultMessage,
 } from './installs'
-import { InventoryReportMessage, ModelProbeResultMessage } from './inventory'
+import { ModelProbeResultMessage } from './inventory'
 import { AgentRelayRequestMessage } from './issues'
 import { MachineCommandsReceivedMessage } from './machine-commands'
 import { MachineQueryAnswerMessage } from './machine-queries'
@@ -215,7 +215,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   SessionResumeRefMessage,
   SessionCwdMessage,
   SessionGitActivityMessage,
-  InventoryReportMessage,
   DevArtifactProbeResultMessage,
   UpdateStatusMessage,
   ModelProbeResultMessage,

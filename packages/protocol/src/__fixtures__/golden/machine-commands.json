@@ -196,6 +196,28 @@
       "encoded": "{\"epoch\":1,\"id\":\"id\"}"
     },
     {
+      "schema": "MachineRefreshCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "what": ["inventory"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"what\":[\"inventory\"]}"
+    },
+    {
+      "schema": "MachineRefreshCommandBody",
+      "variant": "full",
+      "wire": {
+        "what": ["inventory"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"what\":[\"inventory\"]}"
+    },
+    {
       "schema": "SessionInterruptCommandBody",
       "variant": "minimal",
       "wire": {

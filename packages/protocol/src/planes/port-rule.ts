@@ -55,10 +55,7 @@ export const HOST_EDGE_FRAMES = [
   'sessionOpenUrlResult',
   'sessionOpenUrlCallback',
   'sessionOpenUrlDismiss',
-  // Inventory probes and host metrics.
-  'inventoryRequest',
-  'inventoryReport',
-  // Live model enumeration (POD-1466) — the same host edge, request-correlated.
+  // Live model enumeration (POD-1466): the host edge, request-correlated.
   'modelProbeRequest',
   'modelProbeResult',
   'hostMetrics',

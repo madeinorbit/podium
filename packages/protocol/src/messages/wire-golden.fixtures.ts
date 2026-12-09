@@ -921,11 +921,6 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.inventoryReport',
-    schema: DaemonMessage,
-    value: { type: 'inventoryReport', machineId: 'machine-1', inventory: INVENTORY_FULL },
-  },
-  {
     name: 'frame.hostMetrics',
     schema: DaemonMessage,
     value: {

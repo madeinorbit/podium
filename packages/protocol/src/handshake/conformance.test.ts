@@ -13,17 +13,18 @@
 
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
-import { PeerHello } from './envelope'
 import { DAEMON_WIRE_VERSION } from '../version'
 import { createHandshakeAcceptor } from './acceptor'
 import {
+  HANDSHAKE_CONFORMANCE_CASES,
   type HandshakeEndProbe,
   type HandshakeEndSession,
   type HandshakeObservation,
-  HANDSHAKE_CONFORMANCE_CASES,
   runHandshakeConformance,
 } from './conformance'
 import { createHandshakeDialer } from './dialer'
+import { PeerHello } from './envelope'
+import { createMachineTokenStrategy } from './strategies/machine-token'
 import { createAuthStrategyRegistry } from './strategies/registry'
 import type { PeerAuthStrategy } from './strategies/types'
 import {
@@ -33,9 +34,8 @@ import {
   machineRecord,
   transportFacts,
 } from './test-support'
-import { createMachineTokenStrategy } from './strategies/machine-token'
 
-const APP_FRAME = JSON.stringify({ type: 'inventoryRequest' })
+const APP_FRAME = JSON.stringify({ type: 'modelProbeRequest', requestId: 'r1' })
 
 // --------------------------------------------------------------------------
 // Gateway end
@@ -44,7 +44,9 @@ const APP_FRAME = JSON.stringify({ type: 'inventoryRequest' })
 const gatewayProbe = (): HandshakeEndProbe => {
   let consulted = false
   const inner = createMachineTokenStrategy({
-    machines: fakeMachines({ tokens: { 'tok-ok': machineRecord('mach-vps', { owner: 'usr-ada' }) } }),
+    machines: fakeMachines({
+      tokens: { 'tok-ok': machineRecord('mach-vps', { owner: 'usr-ada' }) },
+    }),
     mint: createRecordingMinter(),
   })
   const counting: PeerAuthStrategy = {
@@ -55,9 +57,7 @@ const gatewayProbe = (): HandshakeEndProbe => {
       consulted = true
       // The registry is heterogeneous by design; the acceptor only ever routes a
       // machineToken credential to this entry.
-      return inner.authenticate(
-        input as Parameters<typeof inner.authenticate>[0],
-      )
+      return inner.authenticate(input as Parameters<typeof inner.authenticate>[0])
     },
   }
   const registry = createAuthStrategyRegistry([counting])
@@ -103,8 +103,7 @@ const gatewayProbe = (): HandshakeEndProbe => {
   }
 }
 
-const goodHello = (): string =>
-  JSON.stringify(helloFor({ kind: 'machineToken', token: 'tok-ok' }))
+const goodHello = (): string => JSON.stringify(helloFor({ kind: 'machineToken', token: 'tok-ok' }))
 
 // --------------------------------------------------------------------------
 // Daemon end
@@ -160,18 +159,18 @@ const daemonProbe = (): HandshakeEndProbe => ({
 
 // --------------------------------------------------------------------------
 
-describe.each([gatewayProbe(), daemonProbe()])(
-  'shared handshake conformance — $end end ($name)',
-  (probe) => {
-    for (const scenario of HANDSHAKE_CONFORMANCE_CASES) {
-      it(scenario.name, () => {
-        const result = scenario.run(probe)
-        expect(result.detail ?? 'ok').toBe('ok')
-        expect(result.ok).toBe(true)
-      })
-    }
-  },
-)
+describe.each([
+  gatewayProbe(),
+  daemonProbe(),
+])('shared handshake conformance — $end end ($name)', (probe) => {
+  for (const scenario of HANDSHAKE_CONFORMANCE_CASES) {
+    it(scenario.name, () => {
+      const result = scenario.run(probe)
+      expect(result.detail ?? 'ok').toBe('ok')
+      expect(result.ok).toBe(true)
+    })
+  }
+})
 
 describe('the suite covers both ends and every case', () => {
   it('runs every case at each end', () => {
@@ -247,32 +246,45 @@ describe('the two ends agree end to end', () => {
   })
 })
 
-
 describe('daemon range dialer', () => {
   it('offers the daemon window independently of the client version', () => {
     const dialer = createHandshakeDialer({ credential: { kind: 'machineToken', token: 'tok' } })
     expect(dialer.hello()).toMatchObject({ vmin: 1, v: DAEMON_WIRE_VERSION })
-    expect(dialer.receive(JSON.stringify({ type: 'peerHelloOk', v: 1, caps: [] })))
-      .toMatchObject({ action: 'established', agreedVersion: 1 })
+    expect(dialer.receive(JSON.stringify({ type: 'peerHelloOk', v: 1, caps: [] }))).toMatchObject({
+      action: 'established',
+      agreedVersion: 1,
+    })
   })
   it('refuses an acceptor answer outside its offer', () => {
-    const dialer = createHandshakeDialer({ credential: { kind: 'machineToken', token: 'tok' }, support: { min: 1, wire: 2 } })
+    const dialer = createHandshakeDialer({
+      credential: { kind: 'machineToken', token: 'tok' },
+      support: { min: 1, wire: 2 },
+    })
     dialer.hello()
-    expect(dialer.receive(JSON.stringify({ type: 'peerHelloOk', v: 3, caps: [] })))
-      .toMatchObject({ action: 'rejected', reply: { reason: 'unsupported-version' } })
+    expect(dialer.receive(JSON.stringify({ type: 'peerHelloOk', v: 3, caps: [] }))).toMatchObject({
+      action: 'rejected',
+      reply: { reason: 'unsupported-version' },
+    })
   })
 })
 
-
-it.each([[2, 4], [4, 2]])('daemon %i and server %i establish the older common dialect', (daemonMax, serverMax) => {
-  const dialer = createHandshakeDialer({ credential: { kind: 'machineToken', token: 'tok-ok' }, support: { min: 1, wire: daemonMax } })
+it.each([
+  [2, 4],
+  [4, 2],
+])('daemon %i and server %i establish the older common dialect', (daemonMax, serverMax) => {
+  const dialer = createHandshakeDialer({
+    credential: { kind: 'machineToken', token: 'tok-ok' },
+    support: { min: 1, wire: daemonMax },
+  })
   const hello = dialer.hello()
   const acceptor = createHandshakeAcceptor({
     support: { min: 1, wire: serverMax },
     transport: transportFacts({ endpoint: '/daemon' }),
     registry: createAuthStrategyRegistry([
       createMachineTokenStrategy({
-        machines: fakeMachines({ tokens: { 'tok-ok': machineRecord('mach-vps', { owner: 'usr-ada' }) } }),
+        machines: fakeMachines({
+          tokens: { 'tok-ok': machineRecord('mach-vps', { owner: 'usr-ada' }) },
+        }),
         mint: createRecordingMinter(),
       }),
     ]),
@@ -282,8 +294,10 @@ it.each([[2, 4], [4, 2]])('daemon %i and server %i establish the older common di
   if (outcome.action !== 'establish') throw new Error('expected overlap')
   expect(outcome.peer.agreedVersion).toBe(2)
   expect(outcome.reply.v).toBe(2)
-  expect(dialer.receive(JSON.stringify(outcome.reply)))
-    .toMatchObject({ action: 'established', agreedVersion: 2 })
+  expect(dialer.receive(JSON.stringify(outcome.reply))).toMatchObject({
+    action: 'established',
+    agreedVersion: 2,
+  })
 })
 
 it('serializes a dialer hello that the deployed integer-only schema parses', () => {

@@ -237,7 +237,6 @@ export const CONTROL_PLANE_CLASS = {
   redraw: 'control.command',
   memoryBreakdownRequest: 'control.command',
   reclaimDiskEstimateRequest: 'control.command',
-  inventoryRequest: 'control.command',
   devArtifactProbeRequest: 'control.command',
   updateGrant: 'control.command',
   transcriptRead: 'bulk.bulk',
@@ -396,7 +395,6 @@ export const DAEMON_PLANE_CLASS = {
   sessionGitActivity: 'control.command',
   devArtifactProbeResult: 'control.command',
   updateStatus: 'control.command',
-  inventoryReport: 'control.command',
   // Host-local configuration warning, durably routed to the machine owner/admins.
   machineDiagnostic: 'control.command',
   machineHarnessVersion: 'control.command',
