@@ -108,6 +108,8 @@ export interface MachineQueryKind<
 export type AnyMachineQueryKind = MachineQueryKind<string, z.ZodTypeAny, z.ZodTypeAny>
 /** What a caller sends for a kind. */
 export type QueryRequest<Q extends AnyMachineQueryKind> = z.input<Q['request']>
+/** The request as a handler gets it: parsed with the kind's shape, defaults filled. */
+export type QueryParsedRequest<Q extends AnyMachineQueryKind> = z.output<Q['request']>
 /** What a caller gets back for a kind. */
 export type QueryAnswer<Q extends AnyMachineQueryKind> = z.output<Q['answer']>
 

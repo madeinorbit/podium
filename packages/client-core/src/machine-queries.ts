@@ -17,7 +17,7 @@ import type {
 
 /** What `machineQueries.ask` answers: the answer, or a refusal with its reason. */
 export type MachineQueryResultWire =
-  | { readonly ok: true; readonly answer: unknown }
+  | { readonly ok: true; readonly answer?: unknown }
   | { readonly ok: false; readonly reason: MachineQueryReason; readonly message: string }
 
 /** The slice of the server's tRPC router `askMachine` calls (structural, as in `api.ts`). */

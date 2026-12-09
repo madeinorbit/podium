@@ -1472,8 +1472,6 @@ interface CrashResult {
     id?: string;
 }
 
-type OperationActionResult = Record<string, unknown>;
-
 /** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
 
 declare const TunnelHealthReport: z.ZodObject<{
@@ -1561,6 +1559,8 @@ type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED
  | 'PORT_UNSUPPORTED'
 /** Connect itself could not be reached or refused the request. Never a failed check. */
  | 'CONNECT_UNAVAILABLE';
+
+type OperationActionResult = Record<string, unknown>;
 
 /**
  * PERSON MEMORY (POD-7745, person memory design §5–§9, §11).
@@ -5994,6 +5994,14 @@ type Output_issues_subscriptionAdd = {
     subscriberId: string;
     subscriberKind: "issue" | "session";
 };
+type Output_machineQueries_ask = ({
+    readonly answer: unknown;
+    readonly ok: true;
+}) | ({
+    readonly message: string;
+    readonly ok: false;
+    readonly reason: Protocol.MachineQueryReason;
+});
 type Output_machines_applyUpdate = {
     machines: {
         adoptable?: boolean | undefined;
@@ -8830,6 +8838,17 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             meta: unknown;
         }>;
     };
+    "machineQueries": {
+        "ask": TRPC.TRPCQueryProcedure<{
+            input: {
+                kind: string;
+                machineId: string;
+                request?: unknown;
+            };
+            output: Output_machineQueries_ask;
+            meta: unknown;
+        }>;
+    };
     "machines": {
         "adopt": TRPC.TRPCMutationProcedure<{
             input: {
@@ -9156,15 +9175,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 }[];
                 repos: string[];
             };
-            meta: unknown;
-        }>;
-        "browse": TRPC.TRPCQueryProcedure<{
-            input: {
-                includeHidden?: boolean | undefined;
-                machineId: string;
-                path?: string | undefined;
-            };
-            output: _podium_model.DirectoryListingWire;
             meta: unknown;
         }>;
         "cloneGithub": TRPC.TRPCMutationProcedure<{

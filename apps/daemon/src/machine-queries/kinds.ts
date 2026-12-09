@@ -11,8 +11,7 @@
  * command (`../machine-commands/`). Throw {@link QueryFailure} for an outcome a person should
  * read ("No such folder"); any other throw is answered `failed` with its message too.
  */
-import type { AnyMachineQueryKind, QueryAnswer } from '@podium/protocol'
-import type { z } from 'zod'
+import type { AnyMachineQueryKind, QueryAnswer, QueryParsedRequest } from '@podium/protocol'
 
 /** What a handler gets besides the request. */
 export interface QueryRunContext {
@@ -31,7 +30,7 @@ export class QueryFailure extends Error {
 }
 
 export type QueryHandler<Q extends AnyMachineQueryKind> = (
-  request: z.output<Q['request']>,
+  request: QueryParsedRequest<Q>,
   context: QueryRunContext,
 ) => QueryAnswer<Q> | Promise<QueryAnswer<Q>>
 

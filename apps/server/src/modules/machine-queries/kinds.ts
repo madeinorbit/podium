@@ -54,7 +54,7 @@ export function createMachineQueryKinds(): MachineQueryKinds {
           `machine query kind '${name}' may be asked by a member, so it must define mayAsk`,
         )
       }
-      kinds.set(name, definition as ServerQueryKind)
+      kinds.set(name, definition as unknown as ServerQueryKind)
     },
     get: (kind) => kinds.get(kind),
     names: () => [...kinds.keys()].sort(),

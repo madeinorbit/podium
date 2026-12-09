@@ -292,11 +292,12 @@ describe('asking a machine', () => {
 })
 
 describe('dir.browse access', () => {
-  function browseService(mayUse: boolean) {
+  function browseService(mayUse: boolean, rejection?: string) {
     const sent: ControlMessage[] = []
-    const capabilityRejection = vi.fn(async () => undefined)
+    const capabilityRejection = vi.fn(async () => rejection)
+    const link = {}
     const service = new MachineQueryService({
-      link: () => ({}),
+      link: () => link,
       linkSupports: () => true,
       send: (_machineId, message) => {
         sent.push(message)
@@ -321,11 +322,33 @@ describe('dir.browse access', () => {
     expect(error).toBeInstanceOf(MachineQueryRefused)
     expect(error).toMatchObject({
       reason: 'forbidden',
+      // Named by the id asked about, not the record: no existence oracle.
       message: "you do not have access to browse directories on machine 'laptop'",
     })
     // Asked before anything else, so the refusal says nothing about the machine's state.
     expect(capabilityRejection).not.toHaveBeenCalled()
     expect(sent).toHaveLength(0)
+  })
+
+  it('refuses a machine that runs no daemon with words that say so (POD-2700)', async () => {
+    const { service, sent } = browseService(true, 'no-daemon')
+    const error = await service
+      .ask(MACHINE_QUERY_KINDS.dirBrowse, LAPTOP, {}, { member: MEMBER })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      )
+    expect(error).toMatchObject({ reason: 'forbidden' })
+    expect((error as Error).message).toContain('runs no Podium daemon')
+    expect(sent).toHaveLength(0)
+  })
+
+  it('leaves a presence rejection to the route', async () => {
+    const { service, sent } = browseService(true, 'offline')
+    const asked = service.ask(MACHINE_QUERY_KINDS.dirBrowse, LAPTOP, {}, { member: MEMBER })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    service.close()
+    await asked.catch(() => undefined)
   })
 
   it('asks for a member who may use the machine', async () => {

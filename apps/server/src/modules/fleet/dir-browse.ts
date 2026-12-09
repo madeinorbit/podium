@@ -22,10 +22,11 @@ defineQueryKind({
   kind: MACHINE_QUERY_KINDS.dirBrowse,
   mayAsk: async ({ member, machineId, machines, mayUseMachine }) => {
     if (!(await mayUseMachine(member, machineId))) {
-      const name = await machines.machineName(machineId)
+      // Named by the id the member sent, never by its record: a machine they may not see and
+      // one never paired get the same words (`checkMachineVerb`), so this is no existence oracle.
       throw new MachineQueryRefused(
         'forbidden',
-        machineRejectionMessage(name, 'unauthorized', 'browse directories'),
+        machineRejectionMessage(machineId, 'unauthorized', 'browse directories'),
       )
     }
     const rejection = await machines.capabilityRejection(machineId, HOST_REPOS)

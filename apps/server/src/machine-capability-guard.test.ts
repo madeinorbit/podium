@@ -151,7 +151,7 @@ describe('repo actions refuse a machine that runs no daemon', () => {
     expectNoDaemonRefusal(new Error(result.failed[0]?.message ?? ''), 'source')
   })
 
-  it('dir.browse refuses the coordinator instead of timing out on a daemon that is not there', async () => {
+  it('dir.browse refuses the coordinator at once instead of timing out on a daemon that is not there', async () => {
     const { call, coordinator, registry } = await fleet()
     const send = vi.spyOn(registry.modules.machines, 'toMachine')
     const result = await call.machineQueries.ask({
@@ -159,8 +159,15 @@ describe('repo actions refuse a machine that runs no daemon', () => {
       kind: 'dir.browse',
       request: {},
     })
-    expect(result).toMatchObject({ ok: false, reason: 'forbidden' })
-    expectNoDaemonRefusal(new Error(result.ok ? '' : result.message), 'source')
+    // The member's `use` is asked first (POD-8022), as machine commands ask it; the server-only
+    // coordinator is not a machine the operator holds `use` of, so it is refused before any
+    // machine fact is read.
+    // The no-daemon words for a usable machine are pinned in machine-queries/service.test.ts.
+    expect(result).toMatchObject({
+      ok: false,
+      reason: 'forbidden',
+      message: `you do not have access to browse directories on machine '${coordinator}'`,
+    })
     expect(send).not.toHaveBeenCalled()
   })
 })
