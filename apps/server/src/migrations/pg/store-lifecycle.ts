@@ -179,6 +179,7 @@ export async function openPgStoreLifecycle(
   const connection = pgConnectionKey()
   const probes = statementProbeHubFor(connection)
   installQueryAttributionProbe(probes)
+  if (options.bootStatementProbe !== undefined) probes.attach(options.bootStatementProbe)
   // As the SQLite composition root: the lane's audit only when a corpus run asks.
   if (process.env.PODIUM_STATEMENT_INTENT_REPORT) attachLaneIntentAudit(probes)
   const openStarted = performance.now()

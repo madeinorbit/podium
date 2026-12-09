@@ -214,10 +214,10 @@ export function currentStoreContext(): StoreContext | undefined {
  *
  * A workspace handle's statement run outside any transaction has no frame, so
  * {@link currentStoreContext} is undefined and a driver could not tell it from a
- * global write. On Postgres the handle's bound view therefore runs such a statement
- * inside {@link runRootStatementIn} (`sync-drizzle.ts` supplies the hook to Postgres
- * stores only), and the driver reads {@link rootStatementContext} to take that
- * workspace's lock in the root write's own pipeline.
+ * global write. The handle's bound view therefore runs such a statement inside
+ * {@link runRootStatementIn} (`sync-drizzle.ts`, both engines): the Postgres driver reads
+ * {@link rootStatementContext} to take that workspace's lock in the root write's own
+ * pipeline, and the executor to refuse a statement of an unhealthy workspace (POD-8089).
  *
  * Separate from {@link currentStoreContext} on purpose: the workspace checks of the
  * bound views and the join rules read only transaction frames and are unchanged.

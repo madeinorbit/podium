@@ -23,6 +23,7 @@
  * scope-bound.
  */
 
+import type { WorkspaceId } from '@podium/model'
 import { GLOBAL_CONTEXT, type StoreContext } from './transaction-context'
 
 export { GLOBAL_CONTEXT, type StoreContext, workspaceContext } from './transaction-context'
@@ -35,6 +36,7 @@ import {
   createFrame,
   createInFlight,
   currentScope,
+  currentStoreContext,
   poisonUnit,
   rootStatementContext,
   runInScope,
@@ -226,6 +228,10 @@ export interface StoreExecutor<TClient = QueryClient> {
 export interface StoreDiagnostics {
   /** Post-commit runners still owned: those still draining or still settling effects. */
   readonly retainedRunners: number
+  /** Workspaces with an after-commit effect in flight (POD-8089). */
+  readonly workspacesWithEffects: number
+  /** Workspaces marked unhealthy and not yet released (POD-8089). */
+  readonly unhealthyWorkspaces: number
 }
 
 export interface StoreHealth {
@@ -255,6 +261,25 @@ export interface RootStoreExecutor<TClient = QueryClient> extends StoreExecutor<
   /** Every external effect started on any lease so far has settled. */
   effectsSettled(): Promise<void>
   /**
+   * Every external effect started for `workspaceId`'s work so far has settled, including
+   * those such an effect starts (POD-8089). Another workspace's effects are not waited for.
+   */
+  workspaceEffectsSettled(workspaceId: WorkspaceId): Promise<void>
+  /**
+   * `listener` runs once when a commit application of `workspaceId`'s work fails and marks
+   * that workspace unhealthy (POD-8089). Returns the unsubscribe.
+   */
+  onWorkspaceUnhealthy(
+    listener: (workspaceId: WorkspaceId, error: unknown, label: string) => void,
+  ): () => void
+  /** Whether `workspaceId` is marked unhealthy (the handle's own flag aside). */
+  workspaceHealthy(workspaceId: WorkspaceId): boolean
+  /**
+   * Forget `workspaceId`'s unhealthy mark: its store was released, so the memory that no
+   * longer matched the database is gone, and a fresh open starts healthy.
+   */
+  clearWorkspaceHealth(workspaceId: WorkspaceId): void
+  /**
    * Mechanism 3 from wherever the caller stands [POD-6226]. Inside a write span
    * it registers on that span, exactly as {@link afterCommit} does. At the root
    * the caller is already past its commit, so it starts now, but on a span
@@ -263,7 +288,7 @@ export interface RootStoreExecutor<TClient = QueryClient> extends StoreExecutor<
    * Without that, an effect still reading when `close()` began draining had its
    * read refused, and the refusal surfaced as an unhandled rejection.
    */
-  effect(step: PostCommitStep, label: string): void
+  effect(step: PostCommitStep, label: string, context?: StoreContext): void
   close(persist?: () => Promise<void>): Promise<void>
 }
 
@@ -448,20 +473,79 @@ export function createStoreExecutor<TClient>(
   const runners = new Set<PostCommitRunner>()
   let healthy = true
   let healthError: unknown
+  /**
+   * HEALTH PER WORKSPACE (POD-8089, design 4.3). A commit application writes memory that one
+   * workspace's objects own (its store's repositories, its registry, its ledger), so when
+   * one of a workspace's fails, only that workspace's projection is wrong: its work is
+   * refused until its store is released, and every other workspace goes on. A failure in
+   * work that names no workspace keeps the whole-handle flag above.
+   */
+  const unhealthyWorkspaces = new Map<WorkspaceId, unknown>()
+  const workspaceUnhealthyListeners = new Set<
+    (workspaceId: WorkspaceId, error: unknown, label: string) => void
+  >()
+  /** Each workspace's after-commit effects in flight; an empty set is removed. */
+  const workspaceEffects = new Map<WorkspaceId, Set<Promise<void>>>()
 
-  function markUnhealthy(error: unknown, label: string): void {
-    healthy = false
-    healthError = error
+  function markUnhealthy(error: unknown, label: string, context?: StoreContext): void {
+    if (context?.kind === 'workspace') {
+      const workspaceId = context.workspaceId
+      if (!unhealthyWorkspaces.has(workspaceId)) {
+        unhealthyWorkspaces.set(workspaceId, error)
+        for (const listener of [...workspaceUnhealthyListeners]) {
+          try {
+            listener(workspaceId, error, label)
+          } catch (listenerError) {
+            report(listenerError, label)
+          }
+        }
+      }
+    } else {
+      healthy = false
+      healthError = error
+    }
     options.onUnhealthy?.(error, label)
   }
 
-  function assertHealthy(): void {
-    if (healthy) return
+  /**
+   * Refuse work on an unhealthy handle, or of an unhealthy workspace. `context` is the
+   * work's when the caller knows it; otherwise the open transaction's, or the workspace of
+   * the root statement being run.
+   */
+  function assertHealthy(context?: StoreContext): void {
+    if (!healthy) {
+      throw new StoreUnhealthyError(
+        'the store is unhealthy: a commit application failed, so the in-memory projection no ' +
+          'longer matches the database. A reseed or a restart is required.',
+        healthError,
+      )
+    }
+    if (unhealthyWorkspaces.size === 0) return
+    const work = context ?? currentStoreContext() ?? rootStatementContext()
+    if (work?.kind !== 'workspace' || !unhealthyWorkspaces.has(work.workspaceId)) return
     throw new StoreUnhealthyError(
-      'the store is unhealthy: a commit application failed, so the in-memory projection no ' +
-        'longer matches the database. A reseed or a restart is required.',
-      healthError,
+      `workspace ${work.workspaceId} is unhealthy: a commit application of its work failed, so ` +
+        'its in-memory projection no longer matches the database. Its store must be released ' +
+        'and opened again.',
+      unhealthyWorkspaces.get(work.workspaceId),
     )
+  }
+
+  function trackEffect(settled: Promise<void>, context: StoreContext | undefined): void {
+    if (context?.kind !== 'workspace') return
+    const workspaceId = context.workspaceId
+    let inFlight = workspaceEffects.get(workspaceId)
+    if (inFlight === undefined) {
+      inFlight = new Set()
+      workspaceEffects.set(workspaceId, inFlight)
+    }
+    const set = inFlight
+    set.add(settled)
+    void settled.finally(() => {
+      set.delete(settled)
+      if (set.size === 0 && workspaceEffects.get(workspaceId) === set)
+        workspaceEffects.delete(workspaceId)
+    })
   }
 
   /**
@@ -487,6 +571,7 @@ export function createStoreExecutor<TClient>(
     const runner = new PostCommitRunner({
       active,
       markUnhealthy,
+      onEffect: trackEffect,
       effectSink,
       runEffect: (body) => scheduler.retain(body),
       ...(options.onReportFailure ? { onReportFailure: options.onReportFailure } : {}),
@@ -512,8 +597,17 @@ export function createStoreExecutor<TClient>(
     }
   }
 
+  /**
+   * The workspace a statement is for, read in the caller's own turn: inside the scheduler's
+   * admission the ambient storage may be whoever released the slot.
+   */
+  function statementContext(scope: StoreScope): StoreContext | undefined {
+    return scope.kind === 'transaction' ? scope.frame.context : rootStatementContext()
+  }
+
   async function routeStatement(statement: Statement, scope: StoreScope): Promise<StatementResult> {
-    assertHealthy()
+    const work = statementContext(scope)
+    assertHealthy(work)
     assertReadBatchIntent(statement)
     if (scope.kind === 'transaction') {
       assertAddressable(scope.frame)
@@ -542,7 +636,7 @@ export function createStoreExecutor<TClient>(
         statement,
         async (statements) =>
           await scheduler.run('read', async (lease) => {
-            assertHealthy()
+            assertHealthy(work)
             return statements.length === 1
               ? [await lease.session.execute(statement)]
               : await lease.session.executeBatch(statements)
@@ -556,7 +650,7 @@ export function createStoreExecutor<TClient>(
       // was made; a write can sit in the queue behind the very transaction
       // whose commit application fails, and mechanism 1 says the store refuses
       // further work from that moment — including work already waiting.
-      assertHealthy()
+      assertHealthy(work)
       return lane === 'write'
         ? await lease.atomicWrite(async () => await lease.session.execute(statement))
         : await lease.session.execute(statement)
@@ -596,7 +690,8 @@ export function createStoreExecutor<TClient>(
     statements: readonly Statement[],
     scope: StoreScope,
   ): Promise<readonly StatementResult[]> {
-    assertHealthy()
+    const work = statementContext(scope)
+    assertHealthy(work)
     for (const statement of statements) assertReadBatchIntent(statement)
     if (scope.kind === 'transaction') {
       assertAddressable(scope.frame)
@@ -613,7 +708,7 @@ export function createStoreExecutor<TClient>(
     }
     const lane = laneFor(statements)
     return await scheduler.run(lane, async (lease) => {
-      assertHealthy()
+      assertHealthy(work)
       return lane === 'write'
         ? await lease.atomicWrite(async () => await lease.session.executeBatch(statements))
         : await lease.session.executeBatch(statements)
@@ -655,7 +750,7 @@ export function createStoreExecutor<TClient>(
   function frameRouter(frame: TransactionFrame): StatementRouter {
     return async (statement) => {
       try {
-        assertHealthy()
+        assertHealthy(frame.context)
         assertReadBatchIntent(statement)
         assertAddressable(frame)
         assertWritable(frame, [statement])
@@ -670,7 +765,7 @@ export function createStoreExecutor<TClient>(
   function frameBatchRouter(frame: TransactionFrame): BatchRouter {
     return async (statements) => {
       try {
-        assertHealthy()
+        assertHealthy(frame.context)
         for (const statement of statements) assertReadBatchIntent(statement)
         assertAddressable(frame)
         assertWritable(frame, statements)
@@ -763,7 +858,7 @@ export function createStoreExecutor<TClient>(
     scopeAlive: () => boolean = ALWAYS_ALIVE,
   ): Promise<T> {
     const alive = (): boolean => lease.active() && scopeAlive()
-    const registry = new PostCommitRegistry()
+    const registry = new PostCommitRegistry(context)
     const frame = createFrame({
       lane,
       lease,
@@ -950,7 +1045,7 @@ export function createStoreExecutor<TClient>(
     fn: (tx: StoreExecutor<TClient>) => Promise<T>,
     openedAt: string,
   ): Promise<T> {
-    const registry = new PostCommitRegistry()
+    const registry = new PostCommitRegistry(parent.context)
     const frame = createFrame({
       lane: parent.lane,
       lease: parent.lease,
@@ -1058,7 +1153,7 @@ export function createStoreExecutor<TClient>(
     context?: StoreContext,
   ): Promise<T> {
     try {
-      assertHealthy()
+      assertHealthy(context?.kind === 'workspace' ? context : frame.context)
       assertAddressable(frame)
       assertJoinable(frame, context)
       if (frame.lane === 'read') {
@@ -1086,7 +1181,7 @@ export function createStoreExecutor<TClient>(
     context?: StoreContext,
   ): Promise<T> {
     try {
-      assertHealthy()
+      assertHealthy(context?.kind === 'workspace' ? context : frame.context)
       assertAddressable(frame)
       assertJoinable(frame, context)
     } catch (error) {
@@ -1110,7 +1205,7 @@ export function createStoreExecutor<TClient>(
     // FIRST, before any await: this is the caller's own turn and the only place
     // the site that opens the scope is still on the stack.
     const openedAt = captureOpenSite()
-    assertHealthy()
+    assertHealthy(context)
     const scope = currentScope()
     if (scope.kind === 'transaction') return await transactOn(scope.frame, fn, openedAt, context)
     const opens = context ?? GLOBAL_CONTEXT
@@ -1133,7 +1228,7 @@ export function createStoreExecutor<TClient>(
       return await scheduler.run(
         'write',
         async (lease) => {
-          assertHealthy()
+          assertHealthy(opens)
           runner = newRunner(lease.active)
           return await runTopLevel(lease, 'write', openedAt, opens, fn, runner)
         },
@@ -1151,7 +1246,7 @@ export function createStoreExecutor<TClient>(
     context?: StoreContext,
   ): Promise<T> {
     const openedAt = captureOpenSite()
-    assertHealthy()
+    assertHealthy(context)
     const scope = currentScope()
     if (scope.kind === 'transaction') return await readOn(scope.frame, fn, context)
     const opens = context ?? GLOBAL_CONTEXT
@@ -1162,7 +1257,7 @@ export function createStoreExecutor<TClient>(
       )
     }
     return await scheduler.run('read', async (lease) => {
-      assertHealthy()
+      assertHealthy(opens)
       return await runTopLevel(lease, 'read', openedAt, opens, fn, undefined)
     })
   }
@@ -1250,18 +1345,41 @@ export function createStoreExecutor<TClient>(
       return { healthy, error: healthError }
     },
     get diagnostics() {
-      return { retainedRunners: runners.size }
+      return {
+        retainedRunners: runners.size,
+        workspacesWithEffects: workspaceEffects.size,
+        unhealthyWorkspaces: unhealthyWorkspaces.size,
+      }
     },
     async effectsSettled() {
       await Promise.all([...runners].map((runner) => runner.effectsSettled()))
     },
-    effect(step, label) {
+    async workspaceEffectsSettled(workspaceId) {
+      for (;;) {
+        const inFlight = workspaceEffects.get(workspaceId)
+        if (inFlight === undefined || inFlight.size === 0) return
+        await Promise.all([...inFlight])
+      }
+    },
+    onWorkspaceUnhealthy(listener) {
+      workspaceUnhealthyListeners.add(listener)
+      return () => {
+        workspaceUnhealthyListeners.delete(listener)
+      }
+    },
+    workspaceHealthy(workspaceId) {
+      return !unhealthyWorkspaces.has(workspaceId)
+    },
+    clearWorkspaceHealth(workspaceId) {
+      unhealthyWorkspaces.delete(workspaceId)
+    },
+    effect(step, label, context) {
       const scope = currentScope()
       if (scope.kind === 'transaction' && scope.frame.lane !== 'read' && addressable(scope.frame)) {
         scope.frame.postCommit.effect(step, label)
         return
       }
-      const registry = new PostCommitRegistry()
+      const registry = new PostCommitRegistry(context ?? rootStatementContext())
       registry.effect(step, label)
       // Effects are dispatched, never awaited, so the drain cannot fail; the
       // runner stays owned until they settle, which is what close() counts.

@@ -64,6 +64,7 @@ import {
   type StoreContext,
   workspaceContext,
 } from './store/executor/executor'
+import type { StatementProbe } from './store/executor/statement-probe'
 import {
   fleetDb,
   type GlobalQueries,
@@ -286,8 +287,13 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * full-text index, and the imports that predate workspaces (the enrollment
    * ledger) write into it. A self-hosted install passes
    * `SELF_HOSTED_WORKSPACE_ID`; nothing here chooses one.
+   *
+   * Absent (POD-8089): a hosted process that serves many workspaces boots none. The boot
+   * provisions nothing and reads no workspace's settings, so search stays off; each
+   * workspace opens on demand ({@link StoreDatabase.workspace}). A SQLite file and a second
+   * writer need one: their boot imports and search decision are the self-hosted workspace's.
    */
-  bootWorkspace: WorkspaceId
+  bootWorkspace?: WorkspaceId
   /**
    * POSTGRES ONLY: apply pending migrations at boot (tests and local development).
    * Without it a Postgres store checks the migration ledger and refuses a database
@@ -300,6 +306,11 @@ export type StoreDatabaseOptions = SnapshotVerifierDeps & {
    * store opens a small one: a test file may hold many stores at once.
    */
   poolSize?: number
+  /**
+   * POSTGRES ONLY: a statement probe attached before the boot's first statement, so a test
+   * counts what the boot itself runs (POD-8089).
+   */
+  bootStatementProbe?: StatementProbe
   /**
    * POSTGRES ONLY: the rows a write transaction writes before it re-plans its statements,
    * doubling after each (`PgDriverOptions.replanRowsWritten`, POD-7587). The driver's
@@ -378,8 +389,13 @@ export class StoreDatabase {
   }
   /** See {@link SessionStore.hostMachine}; one per process, so one per database. */
   readonly hostMachine: HostMachine
-  /** Each workspace's store, made once: a workspace's repositories hold its caches. */
+  /**
+   * Each workspace's store, made once and kept until {@link releaseWorkspace}: a workspace's
+   * repositories hold its caches.
+   */
   private readonly workspaces = new Map<WorkspaceId, Promise<SessionStore>>()
+  /** A release in progress; an open of the same workspace waits for it (POD-8089). */
+  private readonly releasing = new Map<WorkspaceId, Promise<void>>()
   private closing: Promise<void> | undefined
 
   private searchIndexEnabledValue = false
@@ -437,11 +453,14 @@ export class StoreDatabase {
     // store-lifecycle port is the engine's; nothing below asks again.
     const lifecycle = await openStoreLifecycle(location, {
       queryOnly: options.queryOnly === true,
-      bootWorkspace: options.bootWorkspace,
+      ...(options.bootWorkspace === undefined ? {} : { bootWorkspace: options.bootWorkspace }),
       sinks,
       snapshotVerifier: options,
       ...(options.migrateAtBoot === undefined ? {} : { migrateAtBoot: options.migrateAtBoot }),
       ...(options.poolSize === undefined ? {} : { poolSize: options.poolSize }),
+      ...(options.bootStatementProbe === undefined
+        ? {}
+        : { bootStatementProbe: options.bootStatementProbe }),
       ...(options.replanRowsWritten === undefined
         ? {}
         : { replanRowsWritten: options.replanRowsWritten }),
@@ -466,9 +485,13 @@ export class StoreDatabase {
       // further writer never commits while nobody could hear it.
       await store.localWakeUps?.start()
       const backfillStarted = performance.now()
-      // A reader (POD-7766) boots nothing: its workspaces open on demand, read only.
-      if (options.secondWriter === true) await store.bootSecondWriter(options.bootWorkspace)
-      else if (options.readOnly !== true)
+      // A reader (POD-7766) boots nothing: its workspaces open on demand, read only. Nor does
+      // a store opened with no boot workspace (POD-8089).
+      if (options.secondWriter === true) {
+        if (options.bootWorkspace === undefined)
+          throw new Error("a second writer opens the booting store's workspace: name it")
+        await store.bootSecondWriter(options.bootWorkspace)
+      } else if (options.readOnly !== true && options.bootWorkspace !== undefined)
         await store.boot(options.bootWorkspace, options.queryOnly === true)
       bootStage('backfill', backfillStarted)
       // DERIVED CHANGE CAPTURE (POD-6920): from here every write of a row a
@@ -634,6 +657,88 @@ export class StoreDatabase {
   }
 
   /**
+   * `workspaceId`'s post-commit external effects have settled, those they start included
+   * (POD-8089). Another workspace's effects in flight are not waited for:
+   * {@link effectsSettled} covers the whole database and, with many workspaces, may never
+   * settle.
+   */
+  async workspaceEffectsSettled(workspaceId: WorkspaceId): Promise<void> {
+    await this.executor.workspaceEffectsSettled(workspaceId)
+  }
+
+  /**
+   * `listener` runs once when a commit application of `workspaceId`'s work fails (POD-8089):
+   * that workspace's statements are refused with `StoreUnhealthyError` until its store is
+   * released ({@link releaseWorkspace}); other workspaces go on. Returns the unsubscribe.
+   */
+  onWorkspaceUnhealthy(
+    listener: (workspaceId: WorkspaceId, error: unknown, label: string) => void,
+  ): () => void {
+    return this.executor.onWorkspaceUnhealthy(listener)
+  }
+
+  /** Whether `workspaceId`'s work is accepted (it is not marked unhealthy). */
+  workspaceHealthy(workspaceId: WorkspaceId): boolean {
+    return this.executor.workspaceHealthy(workspaceId)
+  }
+
+  /**
+   * DROP ONE WORKSPACE'S STORE (POD-8089, design 3.5): wait for its post-commit effects,
+   * write its grouped event appends, end what it registered on the database, and forget it.
+   * A later {@link workspace} call opens a fresh store; its unhealthy mark is cleared, as the
+   * memory that no longer matched the database went with the old store. The database's own
+   * timers and the wake-ups stay. Nothing of the released store fires afterwards. A caller
+   * that still holds the old object must not use it.
+   */
+  async releaseWorkspace(workspaceId: WorkspaceId): Promise<void> {
+    const pending = this.releasing.get(workspaceId)
+    if (pending !== undefined) return await pending
+    const open = this.workspaces.get(workspaceId)
+    if (open === undefined) return
+    // Gone from the map first: an open from here on waits for this release, then opens fresh.
+    this.workspaces.delete(workspaceId)
+    const release = (async () => {
+      let store: SessionStore
+      try {
+        store = await open
+      } catch {
+        return
+      }
+      try {
+        await this.executor.workspaceEffectsSettled(workspaceId)
+        await store.release()
+      } finally {
+        this.executor.clearWorkspaceHealth(workspaceId)
+      }
+    })()
+    this.releasing.set(workspaceId, release)
+    try {
+      await release
+    } finally {
+      if (this.releasing.get(workspaceId) === release) this.releasing.delete(workspaceId)
+    }
+  }
+
+  /**
+   * What the database holds per workspace, for the leak tests: the open stores, the releases
+   * in progress, and the executor's per-workspace counts.
+   */
+  get workspaceDiagnostics(): {
+    readonly stores: number
+    readonly releasing: number
+    readonly workspacesWithEffects: number
+    readonly unhealthyWorkspaces: number
+  } {
+    const { workspacesWithEffects, unhealthyWorkspaces } = this.executor.diagnostics
+    return {
+      stores: this.workspaces.size,
+      releasing: this.releasing.size,
+      workspacesWithEffects,
+      unhealthyWorkspaces,
+    }
+  }
+
+  /**
    * The connection, for the tests that read rows under the repositories and the
    * statement probe: the SQLite handle, or on Postgres a key that refuses use as one
    * (`StoreLifecycle.connection`).
@@ -755,6 +860,11 @@ export class StoreDatabase {
   async workspace(workspaceId: WorkspaceId): Promise<SessionStore> {
     const open = this.workspaces.get(workspaceId)
     if (open !== undefined) return await open
+    const released = this.releasing.get(workspaceId)
+    if (released !== undefined) {
+      await released.catch(() => undefined)
+      return await this.workspace(workspaceId)
+    }
     const opening = (async () => {
       const store = new SessionStore(this, workspaceId)
       try {
@@ -1149,9 +1259,10 @@ export class StoreDatabase {
 
   /** An external effect after the caller's commit: on the open span, or at once
    *  when none is open, retained, isolated and waited for by {@link close}
-   *  either way [POD-6226]. */
-  effect(step: () => void | Promise<void>, label: string): void {
-    this.executor.effect(step, label)
+   *  either way [POD-6226]. `context` names the workspace it is for when no span is
+   *  open, so {@link workspaceEffectsSettled} counts it (POD-8089). */
+  effect(step: () => void | Promise<void>, label: string, context?: StoreContext): void {
+    this.executor.effect(step, label, context)
   }
 
   private plannerStatisticsTimer: ReturnType<typeof setInterval> | undefined
@@ -1453,7 +1564,8 @@ export class SessionStore {
     // A SECOND WRITER'S COMMITS (POD-7704): what this workspace's repositories remember of
     // rows forgets it when another connection committed to the file. See
     // `forgetForeignWrites`, and `docs/agents/server-data.md` ("Caching") for each rule.
-    database.onForeignCommit(() => this.forgetForeignWrites())
+    // Unsubscribed when the store is released (POD-8089).
+    this.stopForeignCommits = database.onForeignCommit(() => this.forgetForeignWrites())
     this.layout = new UserLayoutRepository(this.queries)
     this.dockShells = new UserDockShellRepository(this.queries)
     this.settingsAudit = new SettingsAuditRepository(this.queries)
@@ -1652,7 +1764,8 @@ export class SessionStore {
     void this.repos.invalidateRegistry()
     if (this.snapshotRereadPending) return
     this.snapshotRereadPending = true
-    setImmediate(() => {
+    this.snapshotReread = setImmediate(() => {
+      this.snapshotReread = undefined
       void runAtRoot(async () => {
         this.snapshotRereadPending = false
         try {
@@ -1666,6 +1779,31 @@ export class SessionStore {
 
   /** A settings snapshot read for a second writer's commit is scheduled and not yet begun. */
   private snapshotRereadPending = false
+  /** The scheduled re-read, cleared when it begins; cancelled by {@link release}. */
+  private snapshotReread: ReturnType<typeof setImmediate> | undefined
+  /** Ends this store's listener on the database's foreign commits. */
+  private readonly stopForeignCommits: () => void
+
+  /**
+   * End what this workspace's store left running on the database (POD-8089): write its
+   * grouped event appends, stop listening for another writer's commits, cancel a settings
+   * re-read not yet begun. Called by {@link StoreDatabase.releaseWorkspace} only, after the
+   * workspace's post-commit effects settled.
+   */
+  async release(): Promise<void> {
+    this.stopForeignCommits()
+    if (this.snapshotReread !== undefined) clearImmediate(this.snapshotReread)
+    this.snapshotReread = undefined
+    await this.events.settleGroupedAppends()
+  }
+
+  /**
+   * This workspace's post-commit external effects have settled (POD-8089); another
+   * workspace's effects in flight are not waited for.
+   */
+  async effectsSettled(): Promise<void> {
+    await this.database.workspaceEffectsSettled(this.workspaceId)
+  }
 
   /**
    * The workspace's first boot steps, ahead of every reader of its rows: the
@@ -1886,7 +2024,7 @@ export class SessionStore {
   }
 
   effect(step: () => void | Promise<void>, label: string): void {
-    this.database.effect(step, label)
+    this.database.effect(step, label, this.context)
   }
 
   async refreshPlannerStatistics(when: 'open' | 'periodic'): Promise<void> {

@@ -44,6 +44,7 @@ import {
 } from '../store/executor/bun-driver'
 import type { DriverSession, QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor, StoreExecutorOptions } from '../store/executor/executor'
+import type { StatementProbe } from '../store/executor/statement-probe'
 import { sweepOldNativeLoginTransfers } from '../store/native-login-transfer-sweep'
 import { openStoreDatabase, storeEngineFor } from '../store-database'
 import {
@@ -80,8 +81,11 @@ export type StoreLifecycleSinks = Pick<
 export interface StoreLifecycleOptions {
   /** A store that must not be written (a recovery-only boot): no capture switch-off. */
   readonly queryOnly: boolean
-  /** The workspace the boot imports write into (the self-hosted install's). */
-  readonly bootWorkspace: WorkspaceId
+  /**
+   * The workspace the boot imports write into (the self-hosted install's). A SQLite file's
+   * boot needs it; a Postgres store opened for many workspaces names none (POD-8089).
+   */
+  readonly bootWorkspace?: WorkspaceId
   readonly sinks: StoreLifecycleSinks
   /** The recovery-snapshot verifier's seams (SQLite). */
   readonly snapshotVerifier: SnapshotVerifierDeps
@@ -93,6 +97,12 @@ export interface StoreLifecycleOptions {
   readonly migrateAtBoot?: boolean
   /** Postgres only: the connection pool's size. */
   readonly poolSize?: number
+  /**
+   * Postgres only: a statement probe attached before the store's first statement, so a
+   * count covers the boot itself (a test's; POD-8089). A probe attached after the open
+   * misses it: the connection key it attaches to is made here.
+   */
+  readonly bootStatementProbe?: StatementProbe
   /** Postgres only: when a growing write transaction re-plans (`PgDriverOptions`). */
   readonly replanRowsWritten?: number | null
   /** A boot stage's timing, reported as `store.ts` reports its own. */
@@ -245,7 +255,9 @@ export async function openSqliteStoreLifecycle(
   path: string,
   options: StoreLifecycleOptions,
 ): Promise<StoreLifecycle> {
-  const { sinks, stage } = options
+  const { sinks, stage, bootWorkspace } = options
+  if (bootWorkspace === undefined)
+    throw new Error('a SQLite store boots its self-hosted workspace: bootWorkspace is required')
   const memory = path === ':memory:'
   if (!memory) mkdirSync(dirname(path), { recursive: true })
   const foreign = foreignCommitListeners()
@@ -268,11 +280,11 @@ export async function openSqliteStoreLifecycle(
       const directory = memory ? undefined : dirname(path)
       // The settings blob and the fingerprint key are the boot workspace's
       // (POD-7013); the import receipts stay the install's.
-      importConfigSettings(database, options.bootWorkspace, directory)
-      importFingerprintKey(database, options.bootWorkspace, directory)
+      importConfigSettings(database, bootWorkspace, directory)
+      importFingerprintKey(database, bootWorkspace, directory)
       importInstallationIdentity(database, directory)
       if (directory !== undefined) {
-        importEnrollmentLedger(database, directory, options.bootWorkspace)
+        importEnrollmentLedger(database, directory, bootWorkspace)
         importUpdateSigningKey(database, directory)
       }
       // Before anything else opens the file: the sweep checkpoints the WAL.

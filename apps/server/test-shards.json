@@ -109,6 +109,7 @@
         "apps/server/src/upstream-retirement.test.ts",
         "apps/server/src/web-bundle-stamp.test.ts",
         "apps/server/src/well-known-route.test.ts",
+        "apps/server/src/workspace-host.test.ts",
         "apps/server/src/write-provenance.test.ts"
       ],
       "inputs": [
@@ -356,6 +357,8 @@
         "src/web-bundle-stamp.ts",
         "src/well-known-route.test.ts",
         "src/well-known-route.ts",
+        "src/workspace-host.test.ts",
+        "src/workspace-host.ts",
         "src/write-provenance.test.ts",
         "src/write-provenance.ts",
         "test-shard-report.ts",
@@ -593,6 +596,7 @@
         "apps/server/src/store/workspace-caches.test.ts",
         "apps/server/src/store/workspace-isolation.test.ts",
         "apps/server/src/store/workspace-manifest.test.ts",
+        "apps/server/src/store/workspace-release.test.ts",
         "apps/server/src/store/workspace-wake-up.test.ts",
         "apps/server/src/store/written-columns.test.ts",
         "apps/server/src/sync/routes.delta-collapse.test.ts",
@@ -1618,6 +1622,7 @@
         "src/store/workspace-isolation.test.ts",
         "src/store/workspace-manifest.test.ts",
         "src/store/workspace-manifest.ts",
+        "src/store/workspace-release.test.ts",
         "src/store/workspace-wake-up-local.ts",
         "src/store/workspace-wake-up-pg.ts",
         "src/store/workspace-wake-up.test.ts",
