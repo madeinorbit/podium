@@ -40,7 +40,7 @@ for (const shot of shots.filter((shot) => !process.argv[3] || shot.name === proc
       console.error(errors.join('\n'))
       throw error
     })
-  if (shot.query.startsWith('refuse=')) {
+  if (shot.query.includes('refuse=')) {
     await page.getByRole('button', { name: 'Try again' }).waitFor()
   }
   await page.screenshot({ path: `${out}/repo-picker-${shot.name}.png` })

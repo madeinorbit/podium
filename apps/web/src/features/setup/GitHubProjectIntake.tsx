@@ -310,13 +310,32 @@ export function GitHubProjectIntake({
                   <GitFork size={19} aria-hidden="true" />
                 </span>
                 <p className="mt-3 text-[15px] leading-none font-semibold text-foreground">
-                  {checking ? 'Checking GitHub authorization…' : 'Authorize GitHub first'}
+                  {checking
+                    ? 'Checking GitHub authorization…'
+                    : error && status === null
+                      ? 'Could not list repositories'
+                      : 'Authorize GitHub first'}
                 </p>
-                <p className="mt-2 text-[13px] leading-[1.5] text-muted-foreground">
-                  {status?.state === 'missing'
-                    ? 'Install GitHub CLI before Podium can list repositories.'
-                    : 'Podium can list and clone your repositories once the CLI is signed in.'}
+                <p
+                  role={error && status === null ? 'alert' : undefined}
+                  className="mt-2 text-[13px] leading-[1.5] text-muted-foreground"
+                >
+                  {error && status === null
+                    ? error
+                    : status?.state === 'missing'
+                      ? 'Install GitHub CLI before Podium can list repositories.'
+                      : 'Podium can list and clone your repositories once the CLI is signed in.'}
                 </p>
+                {error && status === null && !checking && (
+                  <Button
+                    className="mt-3"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void refresh(true)}
+                  >
+                    Try again
+                  </Button>
+                )}
               </div>
             </div>
           </div>
@@ -391,7 +410,7 @@ export function GitHubProjectIntake({
           </Button>
         </div>
         <FolderTrustNotice id="github-clone-destination-trust" />
-        {error && (
+        {error && status !== null && (
           <div className="mt-3">
             <SetupError>{error}</SetupError>
             <Button
