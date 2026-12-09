@@ -48,11 +48,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: reconnect this process’s local change-notice socket.',
   },
   {
-    file: 'gateway/daemon-socket.ts',
-    name: 'wireDaemonSocket.receiveDaemonMessage:settle',
-    reason: 'stays: inventory settling on the daemon socket held by this process.',
-  },
-  {
     file: 'gateway/feed-serving.ts',
     name: 'FeedServing.owe:retry',
     reason: 'stays: retry this process’s owed feed delivery.',
@@ -265,7 +260,8 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   {
     file: 'workspace-host.ts',
     name: 'setTimeout:handle',
-    reason: 'stays: clock adapter for this process’s workspace idle expiry and bounded drain waits.',
+    reason:
+      'stays: clock adapter for this process’s workspace idle expiry and bounded drain waits.',
   },
   {
     file: 'modules/machine-queries/service.ts',

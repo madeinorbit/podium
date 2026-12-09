@@ -71,8 +71,9 @@ test.each([
     const daemon = await cluster.enrollDaemon(0)
     let socket = await cluster.connectDaemon(writer, daemon, CAPS)
     let link = daemonOn(socket)
+    let mark = 0
     const hello = async () => {
-      link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark: 0 })
+      link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark })
       link.send({
         type: 'machineSessionsHeld',
         requestId: (await link.waitFor(isHeldRequest)).requestId,
@@ -102,12 +103,13 @@ test.each([
       }
     }
     const { sessionId } = created
-    await startCoreSession(link, reports, DATABASE_ID, sessionId, {
+    const { command: start } = await startCoreSession(link, reports, DATABASE_ID, sessionId, {
       cmd: 'claude',
       cwd: '/proj',
       agentKind: 'claude-code',
       geometry: { cols: 80, rows: 24 },
     })
+    mark = start.seq
     link.send({
       type: 'sessionResumeRef',
       sessionId,

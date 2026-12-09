@@ -57,5 +57,5 @@ export async function startCoreSession(
     },
   ])
   if (saved.refused.length) throw new Error(`first-start result refused: ${JSON.stringify(saved)}`)
-  return { spawn: setup.spawn, savedThrough: saved.through }
+  return { command, spawn: setup.spawn, savedThrough: saved.through }
 }
