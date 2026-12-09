@@ -2414,7 +2414,6 @@
         "src/modules/files/cleanup-jobs.ts",
         "src/modules/files/cleanup-refs.ts",
         "src/modules/files/file-isolation.test.ts",
-        "src/modules/files/file-jobs.ts",
         "src/modules/files/file-sweeps.test.ts",
         "src/modules/files/job-storage.ts",
         "src/modules/files/orphan-audit.test.ts",

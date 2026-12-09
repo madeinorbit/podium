@@ -7,9 +7,9 @@
  * composer sweep lists nothing; the transfer sweep lists only the staging
  * prefix of each upload its query found (a chunk's offset is the client's, so
  * the row cannot name the keys). Both are safe to
- * run twice, one after the other or side by side (two server processes before
- * POD-6962's leases), and after a crash between a blob delete and its row
- * delete. The job runner is the seam POD-6962 replaces.
+ * run twice, one after the other or side by side, and after a crash between a
+ * blob delete and its row delete. Production cleanup runs under database job
+ * holds; `store/recurring-timer-jobs.test.ts` covers their retry after a crash.
  */
 
 import { randomUUID } from 'node:crypto'
@@ -22,7 +22,6 @@ import type { SessionStore } from '../../store'
 import { openTestStore } from '../../test-support/open-test-store'
 import { type ArtifactRpc, IssueArtifactStore } from '../issues/artifact-store'
 import { PENDING_UPLOAD_MAX_AGE_MS, PendingUploadStore } from '../issues/pending-uploads'
-import { fileStorageJobs } from './file-jobs'
 
 const DAY = PENDING_UPLOAD_MAX_AGE_MS
 const HOUR = 60 * 60 * 1000
@@ -172,31 +171,5 @@ describe('the hourly file sweeps', () => {
     await f.artifacts.sweepUploads()
     expect(await f.store.pendingUploads.get(upload.id)).toBeUndefined()
     expect(await f.store.artifactUploads.get(ISSUE, transfer)).toBeUndefined()
-  })
-})
-
-describe('the file storage job runner (the seam POD-6962 replaces)', () => {
-  it('skips a start while the same job runs, and runs other jobs beside it', async () => {
-    const jobs = fileStorageJobs()
-    let release: () => void = () => {}
-    const blocked = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const first = jobs.run('orphan-audit', () => blocked)
-    expect(await jobs.run('orphan-audit', async () => {})).toBe(false)
-    expect(await jobs.run('pending-upload-sweep', async () => {})).toBe(true)
-    release()
-    expect(await first).toBe(true)
-    expect(await jobs.run('orphan-audit', async () => {})).toBe(true)
-  })
-
-  it('rejects with a job’s failure and lets the job start again', async () => {
-    const jobs = fileStorageJobs()
-    await expect(
-      jobs.run('artifact-upload-sweep', async () => {
-        throw new Error('fenced')
-      }),
-    ).rejects.toThrow('fenced')
-    expect(await jobs.run('artifact-upload-sweep', async () => {})).toBe(true)
   })
 })
