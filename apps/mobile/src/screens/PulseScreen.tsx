@@ -250,7 +250,7 @@ function LiveMachines({
         onToggle={onToggle}
         trailing={fleet.machines.length > 0 ? fleet.fleetLabel : undefined}
       />
-      {open ? <Machines fleet={fleet} /> : null}
+      {open ? <Machines fleet={fleet} onRetry={feed.reload} /> : null}
     </>
   )
 }

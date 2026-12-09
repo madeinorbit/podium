@@ -264,7 +264,7 @@ export const PulseBody = memo(function PulseBody(props: PulseBodyProps) {
             onToggle={() => toggle('machines')}
             trailing={props.fleet.machines.length > 0 ? props.fleet.fleetLabel : undefined}
           />
-          {open('machines') ? <Machines fleet={props.fleet} /> : null}
+          {open('machines') ? <Machines fleet={props.fleet} onRetry={props.onRetry} /> : null}
         </>
       )}
 
@@ -558,7 +558,7 @@ const SEVERITY_TONE: Record<'ok' | 'warn' | 'critical', MeterTone> = {
 
 const PREVIEW_MACHINES = 12
 
-export function Machines({ fleet }: { fleet: Fleet }) {
+export function Machines({ fleet, onRetry }: { fleet: Fleet; onRetry?: () => void }) {
   const [visible, setVisible] = useState(PREVIEW_MACHINES)
   if (fleet.machines.length === 0) {
     return (
@@ -572,7 +572,7 @@ export function Machines({ fleet }: { fleet: Fleet }) {
   return (
     <Card>
       {shown.map((machine, i) => (
-        <MachineRow key={machine.id} machine={machine} first={i === 0} />
+        <MachineRow key={machine.id} machine={machine} first={i === 0} onRetry={onRetry} />
       ))}
       {remaining > 0 ? (
         <Pressable
@@ -595,7 +595,15 @@ function diskState(machine: MachineOperationsView): string {
   return 'Not reported'
 }
 
-function MachineRow({ machine, first }: { machine: MachineOperationsView; first: boolean }) {
+function MachineRow({
+  machine,
+  first,
+  onRetry,
+}: {
+  machine: MachineOperationsView
+  first: boolean
+  onRetry?: (() => void) | undefined
+}) {
   const load = machine.load?.perCore != null ? machine.load : null
   return (
     <View style={[styles.machine, !first && rowDivider]}>
@@ -623,6 +631,18 @@ function MachineRow({ machine, first }: { machine: MachineOperationsView; first:
         severity={load?.severity ?? 'ok'}
         value={load ? `${load.label} per core` : 'Not reported'}
       />
+      {machine.capacityError ? (
+        <View>
+          <Text accessibilityRole="alert" style={styles.rowStatus}>
+            {machine.capacityError}
+          </Text>
+          {onRetry ? (
+            <Pressable accessibilityRole="button" onPress={onRetry}>
+              <Text style={styles.moreText}>Try again</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   )
 }

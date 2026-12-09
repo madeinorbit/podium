@@ -498,6 +498,9 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
           {detail.error ?? detail.lastError}
         </Text>
       ) : null}
+      {detail.canRetryRead ? (
+        <ActionRow label="Try again" onPress={() => detail.retryRead()} />
+      ) : null}
       {detail.pendingSessionsNote ? (
         <Text style={styles.notice}>{detail.pendingSessionsNote}</Text>
       ) : null}

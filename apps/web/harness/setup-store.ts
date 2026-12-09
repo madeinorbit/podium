@@ -95,6 +95,14 @@ pool.sources.register(['settingsCatalog', 'settingsRepository', 'preference'], {
   dispose() {},
 })
 const trpc = {
+  machineQueries: {
+    ask: {
+      query: async () => ({
+        ok: true,
+        answer: { ok: true, homeExists: false, conversations: [], changes: [] },
+      }),
+    },
+  },
   credentials: { list: { query: async () => [] } },
   harnessInstalls: {
     action: {

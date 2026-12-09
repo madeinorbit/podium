@@ -29,6 +29,7 @@ const machineId = asMachineId('machine-a')
 
 // The shared panel owns one view per opening, keyed by the stable request client.
 const trpc = {
+  machineQueries: { ask: { query: vi.fn() } },
   harnessInstalls: { action: { mutate: harnessAction } },
   settings: {
     get: {
