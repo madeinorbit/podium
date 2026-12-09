@@ -330,14 +330,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.daemonProjection = new SessionDaemonProjection({
     sessions: bag.sessions,
     ensureTranscript: (session) => bag.repository.ensureTranscript(session),
-    recordSessionGitActivity: (sessionId, input) => {
-      if (
-        bag.sessions.get(sessionId)?.hasBoundDriver ||
-        runtimeEventGate?.ready(sessionId) === true
-      )
-        return
-      bag.bus.emit('issue.sessionDerived', { kind: 'gitActivity', sessionId, ...input })
-    },
     binding: bag.bindingReceipts,
     persist: (session) => bag.repository.persist(bag.deps.writers.daemon, session),
     write: (session, mutate) => bag.repository.write(bag.deps.writers.daemon, session, mutate),
@@ -352,8 +344,14 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         items,
         ...(reset !== undefined ? { reset } : {}),
       }),
-    adoptWorktree: (issueId, machineId, message) =>
-      bag.bus.emit('issue.sessionDerived', { kind: 'adoptWorktree', issueId, machineId, message }),
+    // Awaited in the report's transaction (POD-8004): `emitDurable`, never the deferred `emit`.
+    adoptWorktree: (issueId, machineId, folder) =>
+      bag.bus.emitDurable('issue.sessionDerived', {
+        kind: 'adoptWorktree',
+        issueId,
+        machineId,
+        folder,
+      }),
   })
 
   bag.workspace = new SessionWorkspace({
@@ -1115,24 +1113,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         await bag.daemonProjection.metadataSnapshot(sessionId, snapshot, {
           contextReplay: machines.daemonSupports(machineId, CAP_CONTEXT_OBSERVATION_V1),
         })
-        // Reconnect: the driver's snapshot binding carries its current
-        // worktree root (session.cwd is kept current on every sessionCwd).
-        // Restamp the row so grouping survives a daemon restart without
-        // waiting for the next move. Adoption itself already happened via the
-        // workspace oplog before the restart (the row and issue worktreePath
-        // persist), and the snapshot carries no kind/branch to re-adopt
-        // safely, so this is grouping only.
-        const workdir = reply.result.snapshot.binding.workdir
-        if (typeof workdir === 'string' && workdir !== '' && session.cwd !== workdir) {
-          await bag.repository.write(
-            bag.deps.writers.daemon,
-            session,
-            (draft: SessionDurableState) => {
-              draft.cwd = workdir
-            },
-          )
-          bag.broadcastSessions()
-        }
+        // The folder is not read from the snapshot: it is the daemon's `sessionCwd` report
+        // (POD-8004), saved on the row already.
       }
     } finally {
       session.finishContextBootstrap(ticket.epoch)
@@ -1215,43 +1197,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     append: (sessionId, write) =>
       bag.repository.commitWithoutRow(bag.deps.writers.daemon, sessionId, write),
     board: (event) => bag.bus.emitDurable('issue.runtimeDerived', event),
-    // Contract-only workspace moves: the single projection that updates the
-    // row and adopts the issue worktree without the legacy sessionCwd frame.
-    // Mirrors SessionDaemonProjection's sessionCwd handling (cwd ask-before-
-    // write, broadcast, adoptWorktree) so contract-only external projections
-    // reproduce the user-visible effect. Safe to repeat: row write asks first,
-    // adoption is guarded on worktreePath null.
-    workspace: async (input) => {
-      const session = bag.sessions.get(input.sessionId)
-      if (!session) return
-      if (input.cwd && session.cwd !== input.cwd) {
-        const cwd = input.cwd
-        await bag.repository.write(
-          bag.deps.writers.daemon,
-          session,
-          (draft: SessionDurableState) => {
-            draft.cwd = cwd
-          },
-        )
-        bag.broadcastSessions()
-      }
-      if (input.cwd && session.issueId) {
-        bag.bus.emit('issue.sessionDerived', {
-          kind: 'adoptWorktree',
-          issueId: session.issueId,
-          machineId: session.machineId,
-          message: {
-            type: 'sessionCwd',
-            sessionId: input.sessionId,
-            cwd: input.cwd,
-            ...(input.kind ? { kind: input.kind } : {}),
-            ...(input.branch ? { branch: input.branch } : {}),
-            ...(input.repoRoot ? { repoRoot: input.repoRoot } : {}),
-            ...(input.explicit ? { explicit: true } : {}),
-          },
-        })
-      }
-    },
     // Contract-only browser opens: how the gateway learns the request without
     // the legacy sessionOpenUrl frame. The daemon's BrowserOpenManager still
     // owns the pending capability and executes the callback; this only routes

@@ -130,7 +130,7 @@ export type IssueGitWorkflowCapability = Pick<
   | 'linearSearch'
   | 'onSessionAttention'
   | 'onSessionActivity'
-  | 'recordSessionGitActivity'
+  | 'projectSessionGitActivity'
   | 'onSessionTurnEnd'
   | 'onSessionRemovedOrArchived'
   | 'refreshGitState'

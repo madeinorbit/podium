@@ -900,6 +900,14 @@ export class SessionDaemonLifecycle {
     return this.daemonProjection.reportAuth(machineId, report)
   }
 
+  /** The `sessionCwd` report (POD-8004): the projection saves the folder and adopts it. */
+  reportCwd(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionCwd'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    return this.daemonProjection.reportCwd(machineId, report)
+  }
+
   /**
    * THE OBSERVER IDENTITY THE DAEMON HOLDS (POD-7757): its `sessionObserverIdentity` report, set
    * when its lease's provider, provider session id, binding version or generation changes. The

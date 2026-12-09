@@ -209,6 +209,7 @@ import { type ReassignmentFacts, reassignmentNotices } from './modules/issues/re
 import { makeAgentRelayDispatch } from './modules/issues/relay-dispatch'
 import { AgentRelayGate } from './modules/issues/relay-gate'
 import { IssueService } from './modules/issues/service'
+import { IssueRefusal } from './modules/issues/service/refusal'
 import { seatText } from './modules/issues/service/seat'
 import { registerIssueStartEffect } from './modules/issues/start-effect'
 import {
@@ -2938,12 +2939,6 @@ export class SessionRegistry {
     })
     const applySessionDerived = async (event: EventMap['issue.sessionDerived']): Promise<void> => {
       switch (event.kind) {
-        case 'gitActivity':
-          await issues.gitWorkflow.recordSessionGitActivity(event.sessionId, {
-            ...(event.commits ? { commits: event.commits } : {}),
-            ...(event.touched ? { touched: event.touched } : {}),
-          })
-          break
         case 'activity':
           await issues.gitWorkflow.onSessionActivity(event.sessionId)
           break
@@ -2954,27 +2949,27 @@ export class SessionRegistry {
           await issues.gitWorkflow.onSessionTurnEnd(event.sessionId)
           break
         case 'adoptWorktree': {
+          // IN THE `sessionCwd` REPORT'S TRANSACTION (POD-8004): the adoption commits with the
+          // report or not at all, and is guarded, so a report applied again adopts nothing.
           const issue = await issueAccess.getMeta(event.issueId)
-          const message = event.message
-          if (
-            !issue ||
-            issue.archived ||
-            issue.worktreePath !== null ||
-            message.kind !== 'worktree'
-          )
+          const folder = event.folder
+          if (!issue || issue.archived || issue.worktreePath !== null || folder.kind !== 'worktree')
             break
-          if (
-            message.repoRoot !== undefined &&
-            !machinePathsEqual(message.repoRoot, issue.repoPath)
-          )
+          if (folder.repoRoot !== undefined && !machinePathsEqual(folder.repoRoot, issue.repoPath))
             break
-          if (await issueAccess.isIssueWorktree(message.cwd)) break
+          if (await issueAccess.isIssueWorktree(folder.cwd)) break
           // A daemon's worktree report: the server's own issue write.
-          await issues.crud.update(writes.system('issues.server'), issue.id, {
-            worktreePath: message.cwd,
-            machineId: event.machineId,
-            ...(message.branch ? { branch: message.branch } : {}),
-          })
+          try {
+            await issues.crud.update(writes.system('issues.server'), issue.id, {
+              worktreePath: folder.cwd,
+              machineId: event.machineId,
+              ...(folder.branch ? { branch: folder.branch } : {}),
+            })
+          } catch (err) {
+            // Refused before anything was written: the folder is still saved, nothing adopted.
+            if (!(err instanceof IssueRefusal)) throw err
+            log.info('worktree not adopted', { issueId: issue.id, reason: err.message })
+          }
           break
         }
       }

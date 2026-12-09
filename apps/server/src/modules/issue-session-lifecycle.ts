@@ -93,7 +93,6 @@ export class IssueSessionLifecycle {
       freeWorktreeKeepBranch: async (...args) => await workflow.freeWorktreeKeepBranch(...args),
       rehome: async (issueId, where) =>
         await workflow.rehome(this.deps.sessions.serverWriter, issueId, where),
-      recordSessionGitActivity: async (...args) => await workflow.recordSessionGitActivity(...args),
     }
   }
 

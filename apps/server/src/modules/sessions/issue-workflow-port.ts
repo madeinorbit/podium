@@ -1,10 +1,4 @@
-import type {
-  IssueId,
-  IssueProjection,
-  IssueRehomeTarget,
-  MachineId,
-  SessionId,
-} from '@podium/model'
+import type { IssueId, IssueProjection, IssueRehomeTarget, MachineId } from '@podium/model'
 import type { CommandPrincipal } from '../../command-principal'
 
 /**
@@ -52,8 +46,4 @@ export interface SessionIssueWorkflowPort {
     options: { force: boolean },
   ): Promise<{ ok: boolean; output: string; worktreeFreed: boolean }>
   rehome(issueId: IssueId, where: IssueRehomeTarget): Promise<IssueProjection | null>
-  recordSessionGitActivity?(
-    sessionId: SessionId,
-    input: { commits?: string[]; touched?: string[] },
-  ): Promise<void>
 }

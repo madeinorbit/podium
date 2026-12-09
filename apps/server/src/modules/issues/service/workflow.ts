@@ -192,7 +192,6 @@ export class IssueGitWorkflowModule {
     this.linearSearch = this.linearSearch.bind(this)
     this.onSessionAttention = this.onSessionAttention.bind(this)
     this.onSessionActivity = this.onSessionActivity.bind(this)
-    this.recordSessionGitActivity = this.recordSessionGitActivity.bind(this)
     this.onSessionTurnEnd = this.onSessionTurnEnd.bind(this)
     this.onSessionRemovedOrArchived = this.onSessionRemovedOrArchived.bind(this)
     this.refreshGitState = this.refreshGitState.bind(this)
@@ -2332,14 +2331,6 @@ export class IssueGitWorkflowModule {
       return await this.refreshGitState(resolved.row.id, resolved.sess.cwd)
     }
     return undefined
-  }
-
-  /** Legacy live notification path; its next event remains the retry backstop. */
-  async recordSessionGitActivity(
-    sessionId: SessionId,
-    activity: { commits?: string[]; touched?: string[] },
-  ): Promise<void> {
-    void this.captureSessionGitActivity(sessionId, activity).catch(() => {})
   }
 
   /** Durable runtime projection path: completion is the projector cursor fence. */

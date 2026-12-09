@@ -129,7 +129,7 @@ export const REACTIONS = [
     replay: {
       mode: 'none',
       reason:
-        'Boot rebuilds row-derived projections; live-only daemon facts retry on the next event.',
+        'Boot rebuilds row-derived projections; live-only daemon facts retry on the next event. Worktree adoption runs awaited inside the sessionCwd report transaction (POD-8004), so it is saved with the report.',
     },
     idempotency: {
       key: 'event kind + issue/session id + derived payload hash',

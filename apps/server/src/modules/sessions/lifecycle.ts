@@ -207,6 +207,11 @@ export interface SessionMachineReports {
     machineId: MachineId,
     body: MachineReportBody<'sessionAuth'>,
   ): Promise<ReportAfterCommit | undefined>
+  /** The folder (POD-8004): saved when moved, adopted by the issue in the same transaction. */
+  cwd(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionCwd'>,
+  ): Promise<ReportAfterCommit | undefined>
   activity(
     machineId: MachineId,
     body: MachineReportBody<'sessionActivity'>,
@@ -1216,6 +1221,7 @@ export class SessionLifecycle {
     mode: (machineId, body) => this.daemonLifecycle.reportMode(machineId, body),
     color: (machineId, body) => this.daemonLifecycle.reportColor(machineId, body),
     auth: (machineId, body) => this.daemonLifecycle.reportAuth(machineId, body),
+    cwd: (machineId, body) => this.daemonLifecycle.reportCwd(machineId, body),
     activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
     lastActive: (machineId, body) => this.daemonLifecycle.reportLastActive(machineId, body),
   }

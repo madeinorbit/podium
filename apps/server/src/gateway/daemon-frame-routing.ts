@@ -63,8 +63,6 @@ export const DAEMON_FRAME_PORTS = {
   transcriptDelta: ['sessions'],
   agentContext: ['sessions'],
   sessionResumeRef: ['sessions'],
-  sessionCwd: ['sessions'],
-  sessionGitActivity: ['sessions'],
   sessionOpenUrl: ['sessions'],
   sessionOpenUrlResult: ['sessions'],
   // AGENT RUNTIME CONTRACT (POD-1761 W3): the causal event stream a flagged

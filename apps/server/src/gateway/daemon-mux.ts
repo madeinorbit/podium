@@ -130,8 +130,6 @@ const DISPATCH: Dispatcher = {
   transcriptDelta: toSessions,
   agentContext: toSessions,
   sessionResumeRef: toSessions,
-  sessionCwd: toSessions,
-  sessionGitActivity: toSessions,
   sessionOpenUrl: toSessions,
   sessionOpenUrlResult: toSessions,
   // AGENT RUNTIME CONTRACT (POD-1761 W3) — the driver's causal stream.

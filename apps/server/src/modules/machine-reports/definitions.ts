@@ -150,6 +150,20 @@ export const sessionAuthReport = define({
   afterCommit: runAfter,
 })
 
+/**
+ * The folder a session works in (POD-8004), for every session of the machine, running or not: the
+ * row is written when it moved, and the session's issue adopts the worktree in the same
+ * transaction (guarded, so a report applied again adopts nothing). The sessions broadcast after
+ * the commit, only when the row moved.
+ */
+export const sessionCwdReport = define({
+  kind: K.sessionCwd,
+  subject: 'session',
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.cwd(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
 /** The tip of a ref the machine watches (POD-7677): a moved tip refreshes its issues. */
 export const gitRefTipReport = define({
   kind: K.gitRefTip,
@@ -201,5 +215,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionAuthReport,
     machineInventoryReport,
     machineHarnessDescriptorsReport,
+    sessionCwdReport,
   ])
 }

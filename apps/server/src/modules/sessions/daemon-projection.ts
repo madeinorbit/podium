@@ -2,7 +2,6 @@ import { compareProviderCursor } from '@podium/harness/metadata'
 import { createLogger } from '@podium/logger'
 import type { CredentialId, IssueId, MachineId, SessionId, TranscriptItem } from '@podium/model'
 import type {
-  DaemonMessage,
   MachineReportBody,
   RuntimeEvent,
   SessionMetadataChange,
@@ -26,12 +25,7 @@ import type { SessionBindingReceipts } from './session-binding'
 export type SessionProjectionDaemonFrame = Extract<
   SessionsDaemonFrame,
   {
-    type:
-      | 'agentContext'
-      | 'sessionResumeRef'
-      | 'sessionCwd'
-      | 'sessionGitActivity'
-      | 'transcriptDelta'
+    type: 'agentContext' | 'sessionResumeRef' | 'transcriptDelta'
   }
 >
 
@@ -39,10 +33,6 @@ export interface SessionDaemonProjectionPorts {
   sessions: ReadonlyMap<SessionId, Session>
   /** A restored parked session's transcript, replayed before it is read (POD-6160). */
   ensureTranscript?(session: Session): Promise<void>
-  recordSessionGitActivity(
-    sessionId: SessionId,
-    input: { commits?: string[]; touched?: string[] },
-  ): void
   binding: SessionBindingReceipts
   /** Persist a session whose durable half this pass did not change. */
   persist(session: Session): Promise<void>
@@ -58,11 +48,16 @@ export interface SessionDaemonProjectionPorts {
     id: CredentialId,
   ): Promise<{ type: string; identity: ChosenCredential['identity'] } | undefined>
   transcriptDelta(sessionId: SessionId, items: TranscriptItem[], reset?: boolean): void
+  /**
+   * The issue adopts the worktree its session reported (POD-8004), guarded (only a linked
+   * worktree, only into an issue without one, only of the issue's repository). Awaited in the
+   * `sessionCwd` report's transaction, so it commits with the report or not at all.
+   */
   adoptWorktree(
     issueId: IssueId,
     machineId: MachineId,
-    message: Extract<DaemonMessage, { type: 'sessionCwd' }>,
-  ): void
+    folder: MachineReportBody<'sessionCwd'>,
+  ): Promise<void>
 }
 
 const log = createLogger('server:sessions')
@@ -290,6 +285,32 @@ export class SessionDaemonProjection {
     return this.broadcastAfterCommit
   }
 
+  /**
+   * THE FOLDER A SESSION WORKS IN (POD-8004), from the daemon's `sessionCwd` report, for every
+   * session of the machine, with or without a driver, running or not. In the report batch's
+   * transaction: the row's `cwd` is written when it moved, and the session's issue adopts the
+   * worktree, guarded. Both happen on every report, so a declaration of the folder the session
+   * already has still hands it to an issue attached since. The sessions broadcast after the
+   * commit, only when the row was written.
+   */
+  async reportCwd(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionCwd'>,
+  ): Promise<ReportBroadcast | undefined> {
+    const session = this.ports.sessions.get(report.sessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    let moved = false
+    if (session.cwd !== report.cwd) {
+      const cwd = report.cwd
+      await this.ports.write(session, (draft) => {
+        draft.cwd = cwd
+      })
+      moved = true
+    }
+    if (session.issueId) await this.ports.adoptWorktree(session.issueId, machineId, report)
+    return moved ? this.broadcastAfterCommit : undefined
+  }
+
   private async reportFact(
     machineId: MachineId,
     sessionId: string,
@@ -349,32 +370,6 @@ export class SessionDaemonProjection {
       }
       case 'sessionResumeRef':
         await this.ports.binding.observeResumeRef(machineId, message)
-        break
-      case 'sessionCwd': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session || session.machineId !== machineId) break
-        // Driver-bound sessions project cwd through the runtime workspace
-        // port, not this legacy frame. The daemon sends both (tap + legacy);
-        // ignoring the legacy here is what keeps the projection single-writer
-        // while plain shell/login sessions keep their existing path.
-        if (session.hasBoundDriver) break
-        if (message.cwd && session.cwd !== message.cwd) {
-          const cwd = message.cwd
-          const result: Promise<void> = this.ports.write(session, (draft) => {
-            draft.cwd = cwd
-          })
-          await result
-          this.ports.broadcastSessions()
-        }
-        if (message.cwd && session.issueId)
-          this.ports.adoptWorktree(session.issueId, machineId, message)
-        break
-      }
-      case 'sessionGitActivity':
-        this.ports.recordSessionGitActivity(message.sessionId, {
-          ...(message.commits ? { commits: message.commits } : {}),
-          ...(message.touched ? { touched: message.touched } : {}),
-        })
         break
       case 'transcriptDelta': {
         const session = this.ports.sessions.get(message.sessionId)

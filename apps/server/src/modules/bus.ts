@@ -20,7 +20,7 @@ import type {
   SessionOpenUrlMessage,
   TopicPayload,
 } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { SessionCwdReport } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
@@ -73,22 +73,17 @@ export interface EventMap {
   /** System derived-field maintenance driven by committed/live session facts. */
   'issue.sessionDerived':
     | {
-        kind: 'gitActivity'
-        sessionId: SessionId
-        eventId?: number
-        commits?: string[]
-        touched?: string[]
-      }
-    | {
         kind: 'activity' | 'attention' | 'turnEnd'
         sessionId: SessionId
         eventId?: number
       }
     | {
+        /** The session's `sessionCwd` report (POD-8004), in its batch's transaction: emitted
+         *  with `emitDurable`, so the adoption commits with the report or not at all. */
         kind: 'adoptWorktree'
         issueId: IssueId
         machineId: MachineId
-        message: Extract<DaemonMessage, { type: 'sessionCwd' }>
+        folder: SessionCwdReport
       }
   /** Oplog-replayed board/recency vertical slice; every input has a durable id. */
   'issue.runtimeDerived':
