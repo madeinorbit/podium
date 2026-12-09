@@ -442,6 +442,8 @@ describe('ownership over the whole registry (6)', () => {
         return { sessionId, color: 'blue' }
       case 'sessionAuth':
         return { sessionId, method: 'subscription', identity: { fingerprint: 'fp-login' } }
+      case 'sessionCwd':
+        return { sessionId, cwd: '/w/.worktrees/x', kind: 'worktree', repoRoot: '/w' }
       default:
         throw new Error(`no test body for the session kind '${kind}'`)
     }

@@ -739,11 +739,12 @@ describe('SessionRegistry', () => {
       reg.modules.issues.reports.store.serverWriter,
       { repoPath: '/repo', title: 'Attached later', startNow: false },
     )
-    const row = (await reg.sessionStore.sessions.getSession(sessionId))!
-    await seedRows(reg.sessionStore, () =>
-      reg.sessionStore.sessions.upsertSession(fixtureWriteScope(), { ...row, issueId: issue.id }),
+    await reg.modules.issues.attention.attachSession(
+      reg.modules.issues.reports.store.serverWriter,
+      { sessionId: asSessionId(sessionId), targetId: issue.id },
     )
-    reg.modules.sessions.residency.sweep()
+    // Attaching adopts nothing; the daemon's re-declaration of the folder does.
+    expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({ worktreePath: null })
     await reportToServer(reg, machineId, 'sessionCwd', {
       ...folder,
       declaredAt: '2026-12-09T10:00:00.000Z',
