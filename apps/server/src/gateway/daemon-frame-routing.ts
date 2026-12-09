@@ -28,7 +28,6 @@ export const DAEMON_PORT_IDS = [
   'hosts',
   'conversations',
   'rpc',
-  'headless',
   'agentRelay',
   'approvals',
   'updates',
@@ -42,10 +41,8 @@ export const DAEMON_PORT_IDS = [
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
 /**
- * Frame → owning port(s), TOTAL over `DaemonMessage`. A frame with two entries
- * is fanned out in array order (only `scanResult`, which is both a conversation
- * discovery and an RPC reply — that dual ownership predates this extraction and
- * is preserved deliberately rather than silently collapsed).
+ * Frame → owning port(s), TOTAL over `DaemonMessage`. A frame with multiple
+ * entries is fanned out in array order.
  */
 export const DAEMON_FRAME_PORTS = {
   // ---- session-owned: session-keyed runtime, lifecycle and host callbacks ----
@@ -102,7 +99,6 @@ export const DAEMON_FRAME_PORTS = {
   // ---- conversation-owned ----
   conversationsChanged: ['conversations'],
   transcriptMirrorResult: ['conversations'],
-  scanResult: ['conversations', 'rpc'],
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   scanReposResult: ['rpc'],
@@ -111,12 +107,10 @@ export const DAEMON_FRAME_PORTS = {
   githubCliResult: ['rpc'],
   repoOpResult: ['rpc'],
   gitStateProbeResult: ['rpc'],
-  harnessExecResult: ['rpc'],
   usageResult: ['rpc'],
   agentQuotaResult: ['rpc'],
   quotaHistoryResult: ['rpc'],
   modelProbeResult: ['rpc'],
-  devArtifactProbeResult: ['rpc'],
   codexCompleteResult: ['rpc'],
   imageUploadResult: ['rpc'],
   transcriptReadResult: ['rpc'],
@@ -177,11 +171,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeContextReadResult: ['rpc'],
   runtimeHistoryResult: ['rpc'],
 
-  // ---- headless-owned ----
-  headlessTurnEvent: ['headless'],
-  headlessTurnResult: ['headless'],
-  headlessBindResult: ['headless'],
-
   // ---- approvals ----
   approvalExecResult: ['approvals'],
 
@@ -219,8 +208,7 @@ export type SessionsDaemonFrame = Extract<DaemonMessage, { type: SessionsDaemonF
 /**
  * The RPC-owned subset, as a type — DERIVED from the table above rather than
  * restated, so the correlator's fan-in stays total over exactly the frames the
- * gateway routes to it. This is MEMBERSHIP, not sole ownership: `scanResult` is
- * both a conversation discovery and an RPC reply, and belongs in both.
+ * gateway routes to it.
  */
 export type RpcDaemonFrameType = {
   [K in keyof typeof DAEMON_FRAME_PORTS]: 'rpc' extends (typeof DAEMON_FRAME_PORTS)[K][number]
@@ -272,7 +260,6 @@ export const MACHINE_SCOPE_CARRIER = {
   machineSettingsHeld: 'principal',
   memoryBreakdownResult: 'request-correlated',
   reclaimDiskEstimateResult: 'request-correlated',
-  scanResult: 'principal',
   conversationsChanged: 'principal',
   scanReposResult: 'request-correlated',
   transcriptPathsResult: 'request-correlated',
@@ -280,7 +267,6 @@ export const MACHINE_SCOPE_CARRIER = {
   desktopResult: 'request-correlated',
   desktopHomeResult: 'request-correlated',
   githubCliResult: 'request-correlated',
-  devArtifactProbeResult: 'request-correlated',
   gitStateProbeResult: 'request-correlated',
   repoOpResult: 'request-correlated',
   transcriptMirrorResult: 'request-correlated',

@@ -37,7 +37,8 @@ function harness(defaultMachine = 'm1') {
       kind: PROBE,
       timeoutMs: 1_000,
       onTimeout: () => ({ answer: 'timeout' }),
-      build: async (requestId) => ({ type: 'scanRequest', requestId }) as ControlMessage,
+      build: async (requestId) =>
+        ({ type: 'scanReposRequest', requestId, roots: [] }) as ControlMessage,
       machineId: machineId ? asMachineId(machineId) : undefined,
     })
   /** The id the broker minted for the Nth send. */
@@ -72,7 +73,7 @@ describe('correlation', () => {
         kind: PROBE,
         timeoutMs: 1_000,
         onTimeout: () => ({ answer: 'timeout' }),
-        build: (requestId) => ({ type: 'scanRequest', requestId }),
+        build: (requestId) => ({ type: 'scanReposRequest', requestId, roots: [] }),
       }),
     ).rejects.toThrow(/upgrade.*daemon/i)
     expect(broker.inFlight).toBe(0)
@@ -92,7 +93,7 @@ describe('correlation', () => {
         kind: PROBE,
         timeoutMs: 1_000,
         onTimeout: () => ({ answer: 'timeout' }),
-        build: (requestId) => ({ type: 'scanRequest', requestId }),
+        build: (requestId) => ({ type: 'scanReposRequest', requestId, roots: [] }),
       }),
     ).rejects.toThrow('not encrypted')
     expect(broker.inFlight).toBe(0)
@@ -127,7 +128,8 @@ describe('correlation', () => {
       kind: PROBE,
       timeoutMs: 1_000,
       onTimeout: () => ({ answer: 'timeout' }),
-      build: async (requestId) => ({ type: 'scanRequest', requestId }) as ControlMessage,
+      build: async (requestId) =>
+        ({ type: 'scanReposRequest', requestId, roots: [] }) as ControlMessage,
     })
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]?.machineId).toBe('m1')
@@ -148,7 +150,8 @@ describe('correlation', () => {
       kind: OTHER,
       timeoutMs: 1_000,
       onTimeout: () => ({ answer: 'timeout' }),
-      build: async (requestId) => ({ type: 'scanRequest', requestId }) as ControlMessage,
+      build: async (requestId) =>
+        ({ type: 'scanReposRequest', requestId, roots: [] }) as ControlMessage,
     })
     const last = h.ask()
     await h.waitForSends(3)
@@ -587,7 +590,7 @@ describe('a machine with no link here (POD-8023)', () => {
         timeoutMs: 60_000,
         onTimeout: () => ({ answer: 'timeout' }),
         ...(onOffline ? { onOffline } : {}),
-        build: (requestId) => ({ type: 'scanRequest', requestId }),
+        build: (requestId) => ({ type: 'scanReposRequest', requestId, roots: [] }),
         machineId: asMachineId(machineId),
       })
     return { broker, sent, ask }
@@ -634,7 +637,7 @@ describe('a machine with no link here (POD-8023)', () => {
       onOffline: (cause) => ({ answer: cause }),
       build: async (requestId) => {
         links.delete('m1')
-        return { type: 'scanRequest', requestId }
+        return { type: 'scanReposRequest', requestId, roots: [] }
       },
     })
     expect(answer).toEqual({ answer: 'not-sent' })

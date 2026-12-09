@@ -10,8 +10,6 @@ const log = createLogger('daemon:discovery')
 export const DEFAULT_DISCOVERY_SCAN_INTERVAL_MS = 15_000
 
 export interface DiscoveryLoop {
-  /** Run a scan on the worker and publish the delta; `full` requests the entire list. */
-  refreshAndPublishConversations(full?: boolean): Promise<ConversationDeltaWire>
   /** Event-driven refresh: a live transcript tail appended to this path. */
   markConversationDirty(path: string): void
   /** Kick off the connect-time full snapshot + the periodic delta loop (once). */
@@ -39,7 +37,7 @@ export function createDiscoveryLoop(opts: {
   let timer: ReturnType<typeof setTimeout> | undefined
   let running = false
   // Coalesce overlapping scans: a safety-net tick that fires while a worker job is still
-  // in flight (or an on-demand scanRequest racing the timer) shares the one result.
+  // in flight shares the one result.
   let inFlight: Promise<ConversationDeltaWire> | undefined
 
   // Send the conversation delta. The common safety-net result is "nothing moved": an
@@ -89,8 +87,8 @@ export function createDiscoveryLoop(opts: {
   // A worker failure (crash, timeout) surfaces as an error diagnostic, never silent.
   //
   // `full: true` asks the worker for the ENTIRE conversation list (mapped into
-  // `changed`), not just the cache-miss delta. Connect-time and on-demand scans use
-  // it so a snapshot upserts everything — repopulating a cold/reset server index
+  // `changed`), not just the cache-miss delta. The connect-time snapshot uses it
+  // to upsert everything — repopulating a cold/reset server index
   // even when the daemon's warm discovery.db cache reports nothing as "changed".
   // The periodic loop omits it and forwards only the delta.
   const runDiscoveryDelta = (full = false): Promise<ConversationDeltaWire> => {
@@ -135,7 +133,6 @@ export function createDiscoveryLoop(opts: {
   }
 
   return {
-    refreshAndPublishConversations,
     markConversationDirty: (path) => activeRefresh.markConversationDirty(path),
     start(): void {
       if (!opts.background || running) return

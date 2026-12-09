@@ -34,7 +34,6 @@ import { shippingHandlers } from './shipping'
 import { topicHandlers } from './topics'
 import { transcriptHandlers } from './transcripts'
 import { uninstallHandlers } from './uninstall'
-import { updateHandlers } from './update'
 import { workspaceHandlers } from './workspace'
 
 const log = createLogger('daemon:control')
@@ -79,35 +78,8 @@ function credentialPorts(ctx: DaemonContext) {
   }
 }
 
-/**
- * THE LEGACY HEADLESS FRAMES (POD-4614). Headless turns run through the
- * driver-contract relay (`RuntimeDriver 'headless'`, under podium-host); the
- * legacy port that served `headlessTurnRequest`/`headlessInterrupt`/
- * `headlessBind` is deleted. A server old enough to still send them gets a
- * loud refusal on the frame it waits for, never silence. `headlessTurnAck`
- * is live: the relay has no ack verb yet, so the server still releases a
- * turn's host through it.
- */
-const LEGACY_HEADLESS_REFUSAL =
-  'the legacy headless port is retired (POD-4614): dispatch headless turns through the runtime relay'
-
-const legacyHeadlessHandlers: Pick<
-  ControlHandlers,
-  'headlessTurnRequest' | 'headlessInterrupt' | 'headlessTurnAck' | 'headlessBind'
-> = {
-  headlessTurnRequest: (ctx, msg) => {
-    ctx.send({
-      type: 'headlessTurnResult',
-      requestId: msg.requestId,
-      ok: false,
-      error: LEGACY_HEADLESS_REFUSAL,
-      accountId: msg.accountId,
-      requestDigest: msg.requestDigest,
-    })
-  },
-  headlessInterrupt: (_ctx, msg) => {
-    log.warn('legacy headlessInterrupt refused', { sessionId: msg.sessionId })
-  },
+/** The runtime relay still releases a committed turn's host through this frame. */
+const headlessHandlers: Pick<ControlHandlers, 'headlessTurnAck'> = {
   headlessTurnAck: (ctx, msg) => {
     const runtime = ctx.agentRuntime
     if (!runtime) return
@@ -121,14 +93,6 @@ const legacyHeadlessHandlers: Pick<
       .catch((err: unknown) =>
         log.warn('headless turn acknowledgement refused', { err, turnId: msg.turnId }),
       )
-  },
-  headlessBind: (ctx, msg) => {
-    ctx.send({
-      type: 'headlessBindResult',
-      requestId: msg.requestId,
-      ok: false,
-      error: LEGACY_HEADLESS_REFUSAL,
-    })
   },
 }
 
@@ -161,7 +125,7 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...transcriptHandlers,
   ...fileHandlers,
   ...execHandlers,
-  ...legacyHeadlessHandlers,
+  ...headlessHandlers,
   ...handoffHandlers,
   ...workspaceHandlers,
   ...approvalHandlers,
@@ -172,7 +136,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...inventoryHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,
-  ...updateHandlers,
   ...serverTransferHandlers,
   ...serverEndpointHandlers,
   ...shippingHandlers,

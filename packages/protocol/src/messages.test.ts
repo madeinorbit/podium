@@ -1,9 +1,7 @@
 import {
   AgentKind,
   AgentRuntimeState,
-  asAccountId,
   asSessionId,
-  asThreadId,
   asUserId,
   ConversationDiscoveryWire,
   ConversationSummaryWire,
@@ -513,23 +511,7 @@ describe('ControlMessage (server -> daemon)', () => {
       resume: { kind: 'grok-session', value: 'g9' },
       geometry,
     },
-    {
-      type: 'harnessExecRequest',
-      requestId: 'hx-grok',
-      agent: 'grok',
-      prompt: 'summarize this repo',
-      cwd: '/w',
-    },
-    {
-      type: 'harnessExecRequest',
-      requestId: 'hx-sa',
-      agent: 'codex',
-      prompt: 'orchestrate',
-      mcpConfig: '{"mcpServers":{}}',
-      timeoutMs: 600_000,
-    },
     { type: 'kill', sessionId: asSessionId('s1') },
-    { type: 'scanRequest', requestId: 'r1' },
     { type: 'scanReposRequest', requestId: 'rr1', roots: ['/home/u/src'] },
     {
       type: 'machineQuery',
@@ -619,7 +601,6 @@ describe('DaemonMessage (daemon -> server)', () => {
       ackRequested: true,
     },
     { type: 'spawnError', sessionId: asSessionId('s1'), message: 'enoent' },
-    { type: 'scanResult', requestId: 'r1', conversations: [], diagnostics: [] },
     { type: 'conversationsChanged', conversations: [conversation], diagnostics: [] },
     {
       type: 'scanReposResult',
@@ -1303,112 +1284,6 @@ describe('agent relay messages', () => {
 })
 
 describe('headless harness frames', () => {
-  it('round-trips a headlessTurnRequest through the ControlMessage codec', () => {
-    const msg: ControlMessage = {
-      type: 'headlessTurnRequest',
-      requestId: 'ht1',
-      turnId: 'turn-1',
-      sessionId: asSessionId('s1'),
-      accountId: asAccountId('native:claude-code:fingerprint'),
-      requestDigest: 'a'.repeat(64),
-      threadId: asThreadId('shipping:order-one'),
-      agent: 'claude-code',
-      model: 'opus',
-      effort: 'low',
-      cwd: '/repo',
-      prompt: 'hello',
-      systemPrompt: 'be the orchestrator',
-      mcpConfig: '{"mcpServers":{}}',
-      allowedTools: ['Read'],
-      permissionMode: 'bypassPermissions',
-      sessionUuid: '11111111-2222-3333-4444-555555555555',
-      timeoutMs: 600_000,
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips a minimal resume-turn request (only required fields + resumeValue)', () => {
-    const msg: ControlMessage = {
-      type: 'headlessTurnRequest',
-      requestId: 'ht2',
-      turnId: 'turn-2',
-      sessionId: asSessionId('s1'),
-      accountId: asAccountId('native:codex:fingerprint'),
-      requestDigest: 'b'.repeat(64),
-      threadId: asThreadId('shipping:order-two'),
-      agent: 'codex',
-      cwd: '/repo',
-      prompt: 'continue',
-      resumeValue: '019f0000-aaaa-bbbb-cccc-000000000000',
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips headlessInterrupt and headlessBind', () => {
-    const interrupt: ControlMessage = {
-      type: 'headlessInterrupt',
-      requestId: 'hi1',
-      sessionId: asSessionId('s1'),
-    }
-    expect(parseControlMessage(encode(interrupt))).toEqual(interrupt)
-    const bind: ControlMessage = {
-      type: 'headlessBind',
-      requestId: 'hb1',
-      sessionId: asSessionId('s1'),
-      agentKind: 'grok',
-      cwd: '/repo',
-      resumeValue: 'abc',
-    }
-    expect(parseControlMessage(encode(bind))).toEqual(bind)
-  })
-
-  it('round-trips headlessTurnEvent/Result/BindResult through the DaemonMessage codec', () => {
-    const partial: DaemonMessage = {
-      type: 'headlessTurnEvent',
-      requestId: 'ht1',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'partial-text', text: 'Hel', itemHint: 'u1' },
-    }
-    expect(parseDaemonMessage(encode(partial))).toEqual(partial)
-    const status: DaemonMessage = {
-      type: 'headlessTurnEvent',
-      requestId: 'ht1',
-      sessionId: asSessionId('s1'),
-      event: { kind: 'status', status: 'tool', label: 'Bash' },
-    }
-    expect(parseDaemonMessage(encode(status))).toEqual(status)
-    const result: DaemonMessage = {
-      type: 'headlessTurnResult',
-      requestId: 'ht1',
-      ok: true,
-      harnessSessionId: 'abc',
-      output: 'done',
-      accountId: asAccountId('native:claude-code:fingerprint'),
-      requestDigest: 'a'.repeat(64),
-    }
-    expect(parseDaemonMessage(encode(result))).toEqual(result)
-    const bindResult: DaemonMessage = {
-      type: 'headlessBindResult',
-      requestId: 'hb1',
-      ok: false,
-      error: 'no such kind',
-    }
-    expect(parseDaemonMessage(encode(bindResult))).toEqual(bindResult)
-  })
-
-  it('rejects a turn event with an unknown kind', () => {
-    expect(() =>
-      parseDaemonMessage(
-        encode({
-          type: 'headlessTurnEvent',
-          requestId: 'x',
-          sessionId: asSessionId('s'),
-          event: { kind: 'bogus' },
-        } as unknown as DaemonMessage),
-      ),
-    ).toThrow()
-  })
-
   // POD-2199: the brokered channel op is the AGENT's only way to pin a machine's
   // update channel, and it admitted only the two published channels — so a source
   // machine could not be pinned to `dev`, the one channel its own `dev+<sha>`

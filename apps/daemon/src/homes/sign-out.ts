@@ -24,8 +24,8 @@ import {
   type ResolvedHarnessInventory,
   withHarnessHome,
 } from '@podium/harness'
-import { defaultRunChild } from '../buffered-harness'
 import type { DaemonContext } from '../control/context'
+import { defaultRunChild } from '../harness-child'
 import { resolveManagementCredentialHome } from '../harness-management'
 import type { HarnessHome } from './registry'
 

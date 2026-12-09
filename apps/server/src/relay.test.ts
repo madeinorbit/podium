@@ -1920,7 +1920,7 @@ describe('SessionRegistry', () => {
       )
   })
 
-  it('scanResult updates the latest conversation snapshot and broadcasts it', async () => {
+  it('conversationsChanged updates the latest conversation snapshot and broadcasts it', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
@@ -1937,20 +1937,12 @@ describe('SessionRegistry', () => {
     const c = sink()
     await attachCurrent(reg, c.send)
     c.sent.length = 0
-    const p = reg.modules.rpc.scan()
-    await expect.poll(() => daemon.some((m) => m.type === 'scanRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'scanRequest') as { requestId: string } | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('scanRequest not sent')
-
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanResult',
-      requestId: req.requestId,
+      type: 'conversationsChanged',
       conversations: [{ id: 'conv-3', agentKind: 'codex', providerId: 'codex-jsonl' }],
       diagnostics: [],
     })
 
-    await expect(p).resolves.toMatchObject({ conversations: [{ id: 'conv-3' }] })
     await expect
       .poll(() => feedValues(c.sent, 'conversation'))
       .toContainEqual(
@@ -1961,24 +1953,6 @@ describe('SessionRegistry', () => {
           podiumId: expect.stringMatching(/^conv_/),
         }),
       )
-  })
-
-  it('scan correlates the daemon scanResult back to the caller', async () => {
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    const daemon: ControlMessage[] = []
-    await attachHostDaemon(reg, (m) => daemon.push(m))
-    const p = reg.modules.rpc.scan()
-    await expect.poll(() => daemon.some((m) => m.type === 'scanRequest')).toBe(true)
-    const req = daemon.find((m) => m.type === 'scanRequest') as { requestId: string } | undefined
-    expect(req).toBeDefined()
-    if (!req) throw new Error('scanRequest not sent')
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'scanResult',
-      requestId: req.requestId,
-      conversations: [{ id: 'x', agentKind: 'claude-code', providerId: 'p' }],
-      diagnostics: [],
-    })
-    await expect(p).resolves.toMatchObject({ conversations: [{ id: 'x' }], diagnostics: [] })
   })
 
   it('scanRepos correlates the daemon scanReposResult back to the caller', async () => {

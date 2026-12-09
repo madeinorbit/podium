@@ -3016,87 +3016,6 @@ export async function recoverTerminalProcess(
 }
 
 /**
- * Deliberate writer-lease takeover (POD-4434): the explicit operator verb that
- * pairs with the lease refusal above. Refusal says "another writer holds it, I
- * will not read silently"; steal says "take it anyway, on purpose".
- *
- * Locate the master, take the lease over a fresh attachment (the revoked
- * holder hears LEASE_LOST on its own connection), and wire the stolen surface
- * through the same ONE construction site as spawn and reattach. The session
- * never changes owner; only the attachment is replaced. A missing master
- * answers 'session not found'.
- * Success reports a bind (the attach applied nothing, so it carries no
- * geometry); failure answers reattachFailed with the reason named.
- */
-export async function stealTerminalWriter(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'stealWriter' }>,
-): Promise<void> {
-  const owned = ctx.sessions.ensure(msg.sessionId)
-  const label = msg.durableLabel ?? owned.label ?? ctx.durableLabelFor(msg.sessionId)
-  owned.label = label
-  // Park first: the losing attachment detaches while the master and screen
-  // stay owned. The stolen attachment
-  // replaces the surface below; nothing is reaped. The slot would park it on
-  // replace too — first is about ORDER: the old connection lets go before the
-  // lease is taken over.
-  owned.park()
-  const durable = durableProcessFor(ctx)
-  if (!durable) throw new Error('durable backend unavailable')
-  const env = ctx.homeDir ? { ...process.env, HOME: ctx.homeDir } : process.env
-  const located = await durable.locate(label, env, { waitMs: 1500 })
-  if (!located) throw new Error('session not found')
-  const modelSize = owned.peekScreen()?.modelSize
-  const found = await located.adapter.steal({
-    label,
-    socketPath: located.socketPath,
-    lastKnownGeometry: msg.lastKnownGeometry ?? modelSize ?? { cols: 80, rows: 24 },
-  })
-  log.warn('writer lease stolen on operator action', { sessionId: msg.sessionId, label })
-  // The stolen connection's WELCOME states the size through the size event.
-  const terminal = wireBridge(ctx, msg.sessionId, found.attachment, msg.agentKind, label)
-  // The observers were subscribed to the parked attachment: re-subscribe them
-  // to the stolen one through the same path spawn and reattach use. The
-  // synthetic reattach carries only daemon-held or operator-authored facts —
-  // no binding or resume fencing, which the live row never lost.
-  const observerMsg = {
-    type: 'reattach',
-    sessionId: msg.sessionId,
-    durableLabel: label,
-    agentKind: msg.agentKind,
-    cwd: msg.cwd,
-    lastKnownGeometry: msg.lastKnownGeometry ?? modelSize ?? { cols: 80, rows: 24 },
-  } as const
-  const harnessContext = await sessionHarnessContextFor(ctx, msg.sessionId, msg.agentKind)
-  ctx.observers.initSessionObservers(
-    observerMsg,
-    found.attachment,
-    agentStateProviderFor(msg.agentKind),
-    { seedOnFrame: false, ...(harnessContext ? { harnessContext } : {}) },
-  )
-  const screens = terminal.size() ?? observerMsg.lastKnownGeometry
-  ctx.observers.onResize?.(msg.sessionId, screens.cols, screens.rows)
-  const recoveryProfile = terminalProfileFor(msg.agentKind)
-  if (recoveryProfile) requireTerminalHandle(ctx, observerMsg, recoveryProfile)
-  const driverId = runtimeDriverIdFor(ctx, msg.sessionId)
-  sendBind(ctx, {
-    sessionId: msg.sessionId,
-    cmd: found.cmd,
-    cwd: msg.cwd,
-    agentKind: msg.agentKind,
-    ...(driverId
-      ? {
-          driverId,
-          configureFields: [
-            ...configureFieldsForDriver(driverId, handleFor(ctx, msg.sessionId)?.binding.harness),
-          ],
-          attachKinds: [...attachKindsForDriver(driverId)],
-        }
-      : {}),
-  })
-}
-
-/**
  * The daemon half of the survival table: drop the bridge, stop the observers,
  * reap the durable host, and clean the session's per-session dirs.
  *
@@ -3321,7 +3240,6 @@ export const sessionHandlers: Pick<
   ControlHandlers,
   | 'spawn'
   | 'reattach'
-  | 'stealWriter'
   | 'kill'
   | 'sessionBindingRetire'
   | 'sessionResumeRefConflict'
@@ -3336,15 +3254,6 @@ export const sessionHandlers: Pick<
   // it carries no secret, no instructions and no first prompt. Every other start is a
   // `session.run` command.
   spawn: (ctx, msg) => startSessionProcess(ctx, msg),
-  stealWriter: (ctx, msg) => {
-    void stealTerminalWriter(ctx, msg).catch((error) => {
-      ctx.send({
-        type: 'reattachFailed',
-        sessionId: msg.sessionId,
-        reason: error instanceof Error ? error.message : String(error),
-      })
-    })
-  },
   reattach: (ctx, msg) => {
     ctx.agentState?.onReattach(msg.sessionId, msg.workingMsTotal)
     // The daemon holds the session from here (POD-7684): the server ordered it picked up again.

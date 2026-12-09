@@ -66,7 +66,6 @@ function fakePorts() {
     hosts: proxyFor('hosts'),
     conversations,
     rpc: proxyFor('rpc'),
-    headless: proxyFor('headless'),
     approvals: proxyFor('approvals'),
     agentRelay: proxyFor('agentRelay'),
     updates: proxyFor('updates'),
@@ -98,24 +97,30 @@ const sampleFrame = (type: DaemonMessage['type']): DaemonMessage =>
 const PRINCIPAL: MachinePrincipal = inProcessMachinePrincipal(asMachineId('m1'))
 
 describe('the routing table', () => {
-  it('retains scan discovery completion while settling its RPC reply immediately', async () => {
+  it('awaits scan discovery completion', async () => {
     const { ports } = fakePorts()
     let release!: () => void
     const discovery = new Promise<void>((resolve) => {
       release = resolve
     })
     const onDiscovery = vi.fn(() => discovery)
-    const settleDaemonReply = vi.fn()
     ports.conversations = { ...ports.conversations, onDiscovery }
-    ports.rpc = { ...ports.rpc, settleDaemonReply }
-    const frame = sampleFrame('scanResult')
+    const frame = sampleFrame('conversationsChanged') as Extract<
+      DaemonMessage,
+      { type: 'conversationsChanged' }
+    >
     let completed = false
     const routed = muxWith(ports)
       .routeDaemonFrame(PRINCIPAL, frame)
       .then(() => {
         completed = true
       })
-    expect(ports.rpc.settleDaemonReply).toHaveBeenCalledWith(PRINCIPAL.machine, frame)
+    expect(onDiscovery).toHaveBeenCalledWith(
+      PRINCIPAL.machine,
+      frame.conversations,
+      frame.diagnostics,
+      frame.removed,
+    )
     await Promise.resolve()
     expect(completed).toBe(false)
     release()
@@ -299,7 +304,7 @@ describe('machine scope and the writer class', () => {
     // 37 after merging dev/mw into the agent-runtime epic (POD-3070). DERIVED
     // from the merged table rather than added up from the two sides: the epic
     // contributed the five contract replies (runtimeSend/Answer/Lifecycle/
-    // Snapshot/StageAttachment) and dev/mw contributed `devArtifactProbeResult`
+    // Snapshot/StageAttachment) and dev/mw contributed the retired artifact probe reply
     // and `quotaHistoryResult`, and the merged table is exactly that union. The
     // arithmetic would have given 36, because dev/mw's own ratchet was standing
     // one behind ITS table at 31 against 32 — the same silent drift the note
@@ -356,7 +361,8 @@ describe('machine scope and the writer class', () => {
     expect(rpcFrames).toEqual(
       expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult', 'desktopHomeResult']),
     )
-    expect(rpcFrames.length).toBe(64)
+    // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
+    expect(rpcFrames.length).toBe(61)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
@@ -382,7 +388,6 @@ describe('machine scope and the writer class', () => {
       'updateStatus',
       'hostMetrics',
       'memoryBreakdownResult',
-      'scanResult',
       'scanReposResult',
       'conversationsChanged',
       'machineQueryAnswer',

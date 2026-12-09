@@ -4,7 +4,6 @@ import type { DurableBackend, DurableProcess } from '@podium/process/durable'
 import type { ServerTransferServingProof } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { ProvisionedAccountHome } from '../account-home'
-import type { ConversationDeltaWire } from '../active-refresh'
 import type { AgentRelayHub } from '../agent-relay'
 import type { AgentStateOwner } from '../agent-state'
 import type { BindingStore } from '../binding-store'
@@ -186,8 +185,6 @@ export interface DaemonContext {
   desktops?: DesktopManager
   /** Runs /proc walks + discovery scans off the interactive loop. */
   workerClient: DiscoveryWorkerClient
-  /** Discovery scan + publish; `full` requests the entire conversation list. */
-  refreshAndPublishConversations(full?: boolean): Promise<ConversationDeltaWire>
   /** Each Podium home's quota, tagged with its home id (credential management §10). */
   homeQuota?: (refresh: boolean) => Promise<import('@podium/model').AgentQuotaWire[]>
   /** Per-agent plan-quota reader (TTL-cached). */

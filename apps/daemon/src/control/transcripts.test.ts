@@ -3,8 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { scan } from './discovery'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   checkTranscriptPaths,
   readTranscript,
@@ -116,16 +115,6 @@ describe('retained native archive boundary', () => {
         error: 'denied',
       })
     }
-  })
-
-  it('requests a full discovery snapshot without any live-agent service', async () => {
-    const delta = { changed: [], removed: [], diagnostics: [] }
-    const refreshAndPublishConversations = vi.fn(async () => delta)
-    await scan({ send: ctx.send, refreshAndPublishConversations }, 'scan')
-    expect(refreshAndPublishConversations).toHaveBeenCalledWith(true)
-    expect(replies).toEqual([
-      { type: 'scanResult', requestId: 'scan', conversations: [], removed: [], diagnostics: [] },
-    ])
   })
 
   it('checks distinct registry paths and reports only confirmed missing files', async () => {

@@ -2256,39 +2256,6 @@
       "encoded": "{\"type\":\"spawn\",\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"cursor\",\"loginHarness\":\"cursor\",\"cwd\":\"cwd\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"geometry\":{\"cols\":5,\"rows\":5},\"binding\":{\"delegation\":{\"actor\":\"binding.delegation.actor\",\"onBehalfOf\":\"binding.delegation.onBehalfOf\",\"grantedScope\":{\"kind\":\"self\",\"userId\":\"binding.delegation.grantedScope.userId\"},\"parentBindingId\":\"binding.delegation.parentBindingId\",\"revision\":5},\"transitionId\":\"binding.transitionId\",\"machineAccess\":\"unreachable\",\"principal\":{\"kind\":\"system\",\"job\":\"binding.principal.job\"},\"issueId\":\"binding.issueId\",\"requestedScope\":{\"kind\":\"self\",\"userId\":\"binding.requestedScope.userId\"},\"scopeOverrideConfirmed\":true,\"relaunch\":true},\"adoptedBinding\":{\"transitionId\":\"adoptedBinding.transitionId\",\"machineAccess\":\"unreachable\",\"transferId\":\"adoptedBinding.transferId\",\"role\":\"target\",\"fromMachineId\":\"adoptedBinding.fromMachineId\",\"toMachineId\":\"adoptedBinding.toMachineId\"},\"model\":\"model\",\"subagentModel\":\"subagentModel\",\"effort\":\"effort\",\"env\":{\"env.key\":\"env.env.key\"},\"seedCliTheme\":true,\"observationGeneration\":5,\"observationBindingVersion\":5,\"observationProviderSessionId\":\"observationProviderSessionId\",\"requestedDriverId\":\"requestedDriverId\",\"posture\":{\"mode\":{\"native\":\"posture.mode.native\"}},\"workingMsTotal\":5}"
     },
     {
-      "schema": "StealWriterMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "stealWriter",
-        "sessionId": "sessionId",
-        "agentKind": "claude-code",
-        "cwd": "cwd"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"stealWriter\",\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\"}"
-    },
-    {
-      "schema": "StealWriterMessage",
-      "variant": "full",
-      "wire": {
-        "type": "stealWriter",
-        "sessionId": "sessionId",
-        "durableLabel": "durableLabel",
-        "agentKind": "claude-code",
-        "cwd": "cwd",
-        "lastKnownGeometry": {
-          "cols": 1,
-          "rows": 1
-        }
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"stealWriter\",\"sessionId\":\"sessionId\",\"durableLabel\":\"durableLabel\",\"agentKind\":\"claude-code\",\"cwd\":\"cwd\",\"lastKnownGeometry\":{\"cols\":1,\"rows\":1}}"
-    },
-    {
       "schema": "TabReleaseMessage",
       "variant": "minimal",
       "wire": {

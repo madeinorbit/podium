@@ -6,7 +6,7 @@ import type { DurableBackend } from './control/context'
 import type { DiscoveryWorkerClient } from './worker-client'
 
 export interface DaemonDiscoveryOptions {
-  /** Disable unsolicited cached/background conversation pushes; scanRequest still works. */
+  /** Disable unsolicited cached/background conversation pushes. */
   background?: boolean
   /** Defaults to the selected instance state root/discovery.db. */
   cachePath?: string

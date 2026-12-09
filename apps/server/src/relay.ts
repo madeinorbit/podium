@@ -377,7 +377,6 @@ import type { WriteContexts } from './write-contexts'
 export type {
   OpResult,
   ScanReposResult,
-  ScanResult,
 } from './modules/machines/rpc'
 
 import { createLogger } from '@podium/logger'
@@ -6086,7 +6085,6 @@ export class SessionRegistry {
         hosts,
         conversations: memory,
         rpc,
-        headless,
         approvals,
         agentRelay: {
           // The frame's operation owns every awaited phase of its relay and policy memo.

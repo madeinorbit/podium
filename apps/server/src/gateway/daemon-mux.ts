@@ -171,20 +171,6 @@ const DISPATCH: Dispatcher = {
     ),
   transcriptMirrorResult: (ports, principal, msg) =>
     ports.conversations.onTranscriptMirrorResult(principal.machine, msg),
-  // Dual ownership, preserved from the pre-extraction switch: a scan is BOTH a
-  // conversation discovery and the reply to an RPC. Order matters and is the
-  // table's, not a send site's.
-  scanResult: (ports, principal, msg) => {
-    const discovered = ports.conversations.onDiscovery(
-      principal.machine,
-      msg.conversations,
-      msg.diagnostics,
-      msg.removed,
-    )
-    ports.rpc.settleDaemonReply(principal.machine, msg)
-    return discovered
-  },
-
   // ---- RPC replies: ONE correlator, and it is told WHO answered ----
   //
   // Twenty-three near-identical `(ports, _p, msg) => ports.rpc.onXResult(msg)`
@@ -199,12 +185,10 @@ const DISPATCH: Dispatcher = {
   dirOpResult: toRpc,
   githubCliResult: toRpc,
   repoOpResult: toRpc,
-  harnessExecResult: toRpc,
   usageResult: toRpc,
   agentQuotaResult: toRpc,
   quotaHistoryResult: toRpc,
   modelProbeResult: toRpc,
-  devArtifactProbeResult: toRpc,
   gitStateProbeResult: toRpc,
   // SERVER-SIDE LLM OVER A CATALOG CODEX LOGIN (POD-4750) — a correlated
   // reply like every other daemon verb: one correlator, told who answered.
@@ -262,10 +246,6 @@ const DISPATCH: Dispatcher = {
   runtimeSnapshotResult: toRpc,
   runtimeContextReadResult: toRpc,
   runtimeHistoryResult: toRpc,
-  // ---- headless ----
-  headlessTurnEvent: (ports, _p, msg) => ports.headless.onTurnEvent(msg),
-  headlessTurnResult: (ports, _p, msg) => ports.headless.onTurnResult(msg),
-  headlessBindResult: (ports, _p, msg) => ports.headless.onBindResult(msg),
 
   // ---- fleet daemon logs: filed under the AUTHENTICATED machine (POD-3156) ----
   daemonLogBatch: (ports, principal, msg) => ports.logs.onDaemonLogBatch(principal.machine, msg),

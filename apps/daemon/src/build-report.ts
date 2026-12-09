@@ -8,7 +8,6 @@ import {
   wireSchemaDigest,
 } from '@podium/protocol'
 import {
-  ARTIFACT_PROBE_CAPABILITY,
   CAP_MACHINE_COMMANDS_V1,
   MACHINE_SETTINGS_CAPABILITY,
   SHIPPING_TRAIN_CAPABILITY,
@@ -109,7 +108,6 @@ export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'
       ]
     : [
         'update.delivery.feed',
-        ARTIFACT_PROBE_CAPABILITY,
         SHIPPING_TRAIN_CAPABILITY,
         SERVER_MOVE_CAPABILITY,
         SERVER_MOVE_VAULT_KEY_CAPABILITY,

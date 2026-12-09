@@ -3,12 +3,9 @@ import type {
   AgentKind,
   AgentQuotaWire,
   BuiltinHarnessKind,
-  ConversationDiagnosticWire,
-  ConversationDiscoveryWire,
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
   HANDOFF_HARNESS_KINDS,
-  HarnessAgent,
   IssueGitState,
   IssueId,
   MachineId,
@@ -42,7 +39,6 @@ import type {
   DesktopBrowserSummary,
   DesktopHomeResultMessage,
   DesktopResultMessage,
-  DevArtifactProbeResultMessage,
   DirListResultMessage,
   DirOp,
   FileAssetResultMessage,
@@ -130,7 +126,6 @@ import type { MemoryReader } from '../memory/types'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import type { PortableStateWriteFence } from '../server-transfer/portable-fence'
 import { type HandoffStageToken, stageTokenAsFrozenWireField } from '../sessions/handoff-transfer'
-import { sessionPostureFor } from '../sessions/session-posture'
 import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
 import { isRefusedSend, REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
@@ -159,11 +154,6 @@ const RUNTIME_SEND_TIMEOUT_MS = 12_000
 /** The other four verbs are local operations on the machine — a lease check, a
  *  keystroke, a state read — with no verification window to wait out. */
 const RUNTIME_VERB_TIMEOUT_MS = 10_000
-
-export interface ScanResult {
-  conversations: ConversationDiscoveryWire[]
-  diagnostics: ConversationDiagnosticWire[]
-}
 
 export interface ScanReposResult {
   repositories: GitRepositoryWire[]
@@ -297,13 +287,11 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * that read a requestId back off the wire, and nothing about this refactor is a
  * reason to renumber the world.
  */
-const SCAN = daemonRequestKind<ScanResult>('r')
 const SCAN_REPOS = daemonRequestKind<ScanReposResult>('rr')
 const TRANSCRIPT_PATHS = daemonRequestKind<{ missingPaths: string[] }>('tp')
 const DIR_OP = daemonRequestKind<DirOpResult>('dp')
 const GITHUB_CLI = daemonRequestKind<Payload<GitHubCliResultMessage>>('gh')
 const REPO_OP = daemonRequestKind<OpResult>('ro')
-const HARNESS_EXEC = daemonRequestKind<OpResult>('hx')
 const USAGE = daemonRequestKind<{
   hostname: string
   sampledAt?: string
@@ -322,7 +310,6 @@ const MODEL_PROBE = daemonRequestKind<Record<string, ModelChoiceWire[]>>('mp')
  */
 const CODEX_COMPLETE_TIMEOUT_MS = 125_000
 const CODEX_COMPLETE = daemonRequestKind<Payload<CodexCompleteResultMessage>>('cc')
-const DEV_ARTIFACT_PROBE = daemonRequestKind<Payload<DevArtifactProbeResultMessage>>('up')
 const GIT_STATE_PROBE = daemonRequestKind<Payload<GitStateProbeResultMessage>>('gs')
 /** The whole git state of a checkout is about six git processes on the machine, each bounded by
  *  the daemon's own git timeout; one minute covers a slow disk without holding a refresh forever. */
@@ -436,11 +423,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(TRANSCRIPT_PATHS, msg.requestId, machineId, payloadOf(msg)),
   runtimeContextReadResult: (broker, machineId, msg) =>
     void broker.settle(CONTEXT_READ, msg.requestId, machineId, payloadOf(msg)),
-  scanResult: (broker, machineId, msg) =>
-    void broker.settle(SCAN, msg.requestId, machineId, {
-      conversations: msg.conversations,
-      diagnostics: msg.diagnostics,
-    }),
   scanReposResult: (broker, machineId, msg) =>
     void broker.settle(SCAN_REPOS, msg.requestId, machineId, {
       repositories: msg.repositories,
@@ -455,8 +437,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(GITHUB_CLI, msg.requestId, machineId, payloadOf(msg)),
   repoOpResult: (broker, machineId, msg) =>
     void broker.settle(REPO_OP, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
-  harnessExecResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_EXEC, msg.requestId, machineId, { ok: msg.ok, output: msg.output }),
   usageResult: (broker, machineId, msg) =>
     void broker.settle(USAGE, msg.requestId, machineId, {
       hostname: msg.hostname,
@@ -475,8 +455,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(MODEL_PROBE, msg.requestId, machineId, msg.byAgent),
   codexCompleteResult: (broker, machineId, msg) =>
     void broker.settle(CODEX_COMPLETE, msg.requestId, machineId, payloadOf(msg)),
-  devArtifactProbeResult: (broker, machineId, msg) =>
-    void broker.settle(DEV_ARTIFACT_PROBE, msg.requestId, machineId, payloadOf(msg)),
   gitStateProbeResult: (broker, machineId, msg) =>
     void broker.settle(GIT_STATE_PROBE, msg.requestId, machineId, payloadOf(msg)),
   imageUploadResult: (broker, machineId, msg) =>
@@ -801,18 +779,6 @@ export class DaemonRpcService {
     }
   }
 
-  async scan(): Promise<ScanResult> {
-    return await this.request(
-      SCAN,
-      SCAN_TIMEOUT_MS,
-      () => ({
-        conversations: [],
-        diagnostics: [{ severity: 'error', message: 'discovery scan timed out' }],
-      }),
-      (requestId) => ({ type: 'scanRequest', requestId }),
-    )
-  }
-
   async scanRepos(
     roots: string[],
     opts: { includeHome?: boolean; maxDepth?: number } = {},
@@ -1025,30 +991,6 @@ export class DaemonRpcService {
         messages: input.messages,
         tools: input.tools,
         effort: input.effort,
-      }),
-      machineId,
-    )
-  }
-
-  /**
-   * Prove the exact authenticated development artifact route from one managed
-   * machine. A timeout is a failed proof, never permission to publish.
-   */
-  async probeDevArtifact(
-    url: string,
-    machineId: MachineId,
-  ): Promise<Payload<DevArtifactProbeResultMessage>> {
-    return await this.request(
-      DEV_ARTIFACT_PROBE,
-      20_000,
-      () => ({
-        ok: false,
-        detail: 'the machine did not answer the artifact reachability probe',
-      }),
-      (requestId) => ({
-        type: 'devArtifactProbeRequest',
-        requestId,
-        url,
       }),
       machineId,
     )
@@ -2047,46 +1989,6 @@ export class DaemonRpcService {
       () => ({ ok: false, error: 'workspace clean timed out' }),
       (requestId) => ({ type: 'workspaceCleanRequest', requestId, repoPath }),
       machineId,
-    )
-  }
-
-  /** One-shot `claude -p` / `codex exec` / `grok -p` on a dev machine. */
-  async harnessExec(input: {
-    agent: HarnessAgent
-    model?: string
-    effort?: string
-    prompt: string
-    cwd?: string
-    systemPrompt?: string
-    mcpConfig?: string
-    /** The run's launch terms (POD-6858). Absent: the default posture. */
-    posture?: SessionPosture
-    /** The old Claude-worded allow list, for a daemon that predates posture. */
-    // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-    allowedTools?: string[]
-    /** Kill budget for the CLI run, ms (daemon default 240s). The server-side
-     *  wait adds 10s slack over it so the daemon's own timeout reports first. */
-    timeoutMs?: number
-  }): Promise<OpResult> {
-    return await this.request(
-      HARNESS_EXEC,
-      (input.timeoutMs ?? 240_000) + 10_000,
-      () => ({ ok: false, output: 'harness run timed out' }),
-      (requestId) => ({
-        type: 'harnessExecRequest',
-        requestId,
-        agent: input.agent,
-        prompt: input.prompt,
-        ...(input.model && input.model !== 'auto' ? { model: input.model } : {}),
-        ...(input.effort && input.effort !== 'auto' ? { effort: input.effort } : {}),
-        ...(input.cwd ? { cwd: input.cwd } : {}),
-        ...(input.systemPrompt ? { systemPrompt: input.systemPrompt } : {}),
-        ...(input.mcpConfig ? { mcpConfig: input.mcpConfig } : {}),
-        // LEGACY(remove-after: 2027-02): pre-posture daemons read this; removing it drops them
-        ...(input.allowedTools ? { allowedTools: input.allowedTools } : {}),
-        ...(input.timeoutMs ? { timeoutMs: input.timeoutMs } : {}),
-        posture: input.posture ?? sessionPostureFor({}),
-      }),
     )
   }
 

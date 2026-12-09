@@ -5,7 +5,6 @@ import { scanHostUsageSources, scanQuotaHistory, UsageScanCache } from '@podium/
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import type { QuotaHistorySampleWire } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
-import { executeBufferedHarnessTurn } from '../buffered-harness.js'
 import { githubCliClone, githubCliList, githubCliStatus } from '../github-cli'
 import { bundleStagePath } from '../handoff-package'
 import type { HarnessManagementContext } from '../harness-management.js'
@@ -104,17 +103,6 @@ async function runRepoOp(
       output: err instanceof Error ? err.message : String(err),
     })
   }
-}
-
-async function runHarnessExec(
-  ctx: DaemonContext,
-  msg: Extract<ControlMessage, { type: 'harnessExecRequest' }>,
-): Promise<void> {
-  const result = await executeBufferedHarnessTurn(
-    { homeDir: ctx.homeDir, harnessRuntime: ctx.harnessRuntime },
-    msg,
-  )
-  ctx.send({ type: 'harnessExecResult', requestId: msg.requestId, ...result })
 }
 
 // A usage scan reads every recently-active transcript — memo it (ctx.usageMemo)
@@ -291,7 +279,6 @@ async function runGitHubCli(
 export const execHandlers: Pick<
   ControlHandlers,
   | 'repoOpRequest'
-  | 'harnessExecRequest'
   | 'usageRequest'
   | 'agentQuotaRequest'
   | 'quotaHistoryRequest'
@@ -299,9 +286,6 @@ export const execHandlers: Pick<
 > = {
   repoOpRequest: (ctx, msg) => {
     void runRepoOp(ctx, msg)
-  },
-  harnessExecRequest: (ctx, msg) => {
-    void runHarnessExec(ctx, msg)
   },
   usageRequest: (ctx, msg) => {
     void runUsageScan(ctx, msg)

@@ -36,8 +36,7 @@ export type ClientPortId = (typeof CLIENT_PORT_IDS)[number]
 /**
  * Frame → owning port, TOTAL over `ClientMessage`. Single-owner throughout: no
  * client frame is dual-routed today, and the array shape is kept (rather than a
- * bare id) so adding a second owner later is a table edit, not a type change —
- * the daemon table already carries one such row (`scanResult`).
+ * bare id) so adding a second owner later is a table edit, not a type change.
  */
 export const CLIENT_FRAME_PORTS = {
   // ---- session-owned: everything that names a session, plus the connection's

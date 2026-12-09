@@ -6,12 +6,7 @@ import { CodexCompleteRequestMessage } from './codex'
 import { ConversationPrepareRequestMessage } from './conversation'
 import { CredentialExportRequestMessage, CredentialInstallRequestMessage } from './credentials'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
-import {
-  DirOpRequestMessage,
-  RepoOpRequestMessage,
-  ScanReposRequestMessage,
-  ScanRequestMessage,
-} from './discovery'
+import { DirOpRequestMessage, RepoOpRequestMessage, ScanReposRequestMessage } from './discovery'
 import {
   DirListRequestMessage,
   FileAssetRequestMessage,
@@ -28,13 +23,7 @@ import {
   HandoffImportChunkMessage,
   HandoffImportRequestMessage,
 } from './handoff'
-import { HarnessExecRequestMessage } from './harness'
-import {
-  HeadlessBindMessage,
-  HeadlessInterruptMessage,
-  HeadlessTurnAckMessage,
-  HeadlessTurnRequestMessage,
-} from './headless'
+import { HeadlessTurnAckMessage } from './headless'
 import {
   CredentialRemoveRequestMessage,
   HomeEnsureRequestMessage,
@@ -124,7 +113,6 @@ import {
   SessionResumeRefAckMessage,
   SessionResumeRefConflictMessage,
   SpawnMessage,
-  StealWriterMessage,
 } from './terminal'
 import {
   TranscriptContextRequestMessage,
@@ -133,7 +121,7 @@ import {
   TranscriptReadRequestMessage,
 } from './transcript'
 import { MachineUninstallRequestMessage } from './uninstall'
-import { DevArtifactProbeRequestMessage, UpdateGrantMessage } from './update'
+import { UpdateGrantMessage } from './update'
 import {
   WorkspaceCleanRequestMessage,
   WorkspaceExportRequestMessage,
@@ -150,7 +138,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   GitHubCliRequestMessage,
   RepoOpRequestMessage,
   AgentRelayResultMessage,
-  HarnessExecRequestMessage,
   HandoffExportRequestMessage,
   HandoffChunkReadRequestMessage,
   HandoffImportChunkMessage,
@@ -159,27 +146,21 @@ export const ControlMessage = z.discriminatedUnion('type', [
   WorkspaceExportRequestMessage,
   WorkspaceImportRequestMessage,
   WorkspaceCleanRequestMessage,
-  HeadlessTurnRequestMessage,
-  HeadlessInterruptMessage,
   HeadlessTurnAckMessage,
-  HeadlessBindMessage,
   UsageRequestMessage,
   AgentQuotaRequestMessage,
   QuotaHistoryRequestMessage,
   ModelProbeRequestMessage,
-  DevArtifactProbeRequestMessage,
   UpdateGrantMessage,
   ImageUploadRequestMessage,
   SpawnMessage,
   ReattachMessage,
   KillMessage,
-  StealWriterMessage,
   SessionBindingRetireMessage,
   SessionResumeRefAckMessage,
   SessionResumeRefConflictMessage,
   TranscriptMirrorReadMessage,
   SessionPriorityMessage,
-  ScanRequestMessage,
   ScanReposRequestMessage,
   DirOpRequestMessage,
   InputMessage,

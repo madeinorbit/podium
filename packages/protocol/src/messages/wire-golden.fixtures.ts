@@ -998,11 +998,10 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.scanResult',
+    name: 'frame.conversationsChanged',
     schema: DaemonMessage,
     value: {
-      type: 'scanResult',
-      requestId: 'req-5',
+      type: 'conversationsChanged',
       conversations: [
         {
           ...CONVERSATION_SUMMARY_FULL,

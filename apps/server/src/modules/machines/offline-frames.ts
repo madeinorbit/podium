@@ -83,11 +83,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   sessionOpenUrlCallback: 'refuse',
   // The daemon asks again after its reconnect.
   sessionStartMaterial: 'refuse',
-  // No server code sends these.
-  stealWriter: 'refuse',
-  headlessTurnRequest: 'refuse',
-  headlessInterrupt: 'refuse',
-  headlessBind: 'refuse',
   // Machine commands live in the database; the daemon's next mark sends what is missing.
   machineCommand: 'refuse',
   machineCommandCancel: 'refuse',
@@ -102,7 +97,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   oauthLoopbackRequest: 'refuse',
   githubCliRequest: 'refuse',
   repoOpRequest: 'refuse',
-  harnessExecRequest: 'refuse',
   handoffExportRequest: 'refuse',
   handoffChunkReadRequest: 'refuse',
   handoffImportChunk: 'refuse',
@@ -115,10 +109,8 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   agentQuotaRequest: 'refuse',
   quotaHistoryRequest: 'refuse',
   modelProbeRequest: 'refuse',
-  devArtifactProbeRequest: 'refuse',
   imageUploadRequest: 'refuse',
   transcriptMirrorRead: 'refuse',
-  scanRequest: 'refuse',
   scanReposRequest: 'refuse',
   dirOpRequest: 'refuse',
   memoryBreakdownRequest: 'refuse',

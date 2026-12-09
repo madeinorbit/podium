@@ -121,8 +121,7 @@ export interface TurnInput {
    * Harness kill budget for THIS TURN ONLY (ms).
    *
    * Distinct from `ProcedureOptions.timeoutMs`, which bounds the caller's
-   * WAIT: this bounds the harness child itself, exactly as the legacy
-   * `HeadlessTurnRequestMessage.timeoutMs` did. Absent = no deadline.
+   * WAIT: this bounds the harness child itself. Absent = no deadline.
    */
   timeoutMs?: number
   /**

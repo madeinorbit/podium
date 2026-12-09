@@ -12,7 +12,6 @@ import {
   DirOpResultMessage,
   RepoOpResultMessage,
   ScanReposResultMessage,
-  ScanResultMessage,
 } from './discovery'
 import {
   DirListResultMessage,
@@ -31,12 +30,6 @@ import {
   HandoffImportChunkResultMessage,
   HandoffImportResultMessage,
 } from './handoff'
-import { HarnessExecResultMessage } from './harness'
-import {
-  HeadlessBindResultMessage,
-  HeadlessTurnEventMessage,
-  HeadlessTurnResultMessage,
-} from './headless'
 import {
   CredentialRemoveResultMessage,
   HomeEnsureResultMessage,
@@ -115,7 +108,7 @@ import {
   TranscriptReadResultMessage,
 } from './transcript'
 import { MachineUninstallResultMessage } from './uninstall'
-import { DevArtifactProbeResultMessage, UpdateStatusMessage } from './update'
+import { UpdateStatusMessage } from './update'
 import {
   WorkspaceCleanResultMessage,
   WorkspaceExportResultMessage,
@@ -150,7 +143,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   GitHubCliResultMessage,
   AgentRelayRequestMessage,
   ApprovalExecResultMessage,
-  HarnessExecResultMessage,
   HandoffExportResultMessage,
   HandoffChunkReadResultMessage,
   HandoffImportChunkResultMessage,
@@ -159,15 +151,11 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   WorkspaceExportResultMessage,
   WorkspaceImportResultMessage,
   WorkspaceCleanResultMessage,
-  HeadlessTurnEventMessage,
-  HeadlessTurnResultMessage,
-  HeadlessBindResultMessage,
   UsageResultMessage,
   AgentQuotaResultMessage,
   QuotaHistoryResultMessage,
   ImageUploadResultMessage,
   SessionResumeRefMessage,
-  DevArtifactProbeResultMessage,
   UpdateStatusMessage,
   ModelProbeResultMessage,
   BindMessage,
@@ -180,7 +168,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ReattachFailedMessage,
   SessionKillResultMessage,
   AgentContextMessage,
-  ScanResultMessage,
   ConversationsChangedMessage,
   ScanReposResultMessage,
   DirOpResultMessage,

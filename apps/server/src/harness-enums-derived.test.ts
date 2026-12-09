@@ -21,7 +21,7 @@ import { describe, expect, it } from 'vitest'
 import { harnessSupportsNoTools } from './harness-manifest'
 
 describe('POD-4539 derived harness enums — wire identity', () => {
-  it('keeps the full closed set byte-identical (machines/rpc harnessExec, shipwright find)', () => {
+  it('keeps the full closed set byte-identical (harness identities, shipwright find)', () => {
     expect([...HarnessAgent.options]).toEqual([
       'claude-code',
       'codex',

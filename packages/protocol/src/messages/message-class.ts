@@ -203,11 +203,7 @@ export const CONTROL_PLANE_CLASS = {
   workspaceCleanRequest: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayResult: 'control.command',
-  harnessExecRequest: 'control.command',
-  headlessTurnRequest: 'control.command',
-  headlessInterrupt: 'control.command',
   headlessTurnAck: 'control.command',
-  headlessBind: 'control.command',
   usageRequest: 'control.command',
   agentQuotaRequest: 'control.command',
   quotaHistoryRequest: 'control.command',
@@ -220,7 +216,6 @@ export const CONTROL_PLANE_CLASS = {
   kill: 'control.command',
   // Deliberate writer-lease takeover (POD-4434): one frame that changes what
   // the daemon does, and it carries no records.
-  stealWriter: 'control.command',
   sessionBindingRetire: 'control.command',
   sessionResumeRefAck: 'control.command',
   sessionResumeRefConflict: 'control.command',
@@ -228,7 +223,6 @@ export const CONTROL_PLANE_CLASS = {
   transcriptPathsRequest: 'control.command',
   transcriptContextRequest: 'control.command',
   sessionPriority: 'control.command',
-  scanRequest: 'control.command',
   scanReposRequest: 'control.command',
   dirOpRequest: 'control.command',
   githubCliRequest: 'control.command',
@@ -237,7 +231,6 @@ export const CONTROL_PLANE_CLASS = {
   redraw: 'control.command',
   memoryBreakdownRequest: 'control.command',
   reclaimDiskEstimateRequest: 'control.command',
-  devArtifactProbeRequest: 'control.command',
   updateGrant: 'control.command',
   transcriptRead: 'bulk.bulk',
   fileReadRequest: 'control.command',
@@ -380,10 +373,6 @@ export const DAEMON_PLANE_CLASS = {
   workspaceCleanResult: 'control.command',
   // AGENT RELAY ONLY (ADR 7 D2 / port-rule.ts).
   agentRelayRequest: 'control.command',
-  harnessExecResult: 'control.command',
-  headlessTurnEvent: 'control.command',
-  headlessTurnResult: 'control.command',
-  headlessBindResult: 'control.command',
   usageResult: 'control.command',
   agentQuotaResult: 'control.command',
   quotaHistoryResult: 'control.command',
@@ -391,7 +380,6 @@ export const DAEMON_PLANE_CLASS = {
   imageUploadResult: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).
   sessionResumeRef: 'control.command',
-  devArtifactProbeResult: 'control.command',
   updateStatus: 'control.command',
   // Host-local configuration warning, durably routed to the machine owner/admins.
   machineDiagnostic: 'control.command',
@@ -415,7 +403,6 @@ export const DAEMON_PLANE_CLASS = {
   // same stream as agentState, not a durable fact about the session. The model, mode and
   // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
-  scanResult: 'control.command',
   conversationsChanged: 'control.entity',
   scanReposResult: 'control.command',
   dirOpResult: 'control.command',

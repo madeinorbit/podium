@@ -30,12 +30,7 @@ import type {
   SessionBindingSpawnInstruction,
   SessionPosture,
 } from '@podium/protocol'
-import type {
-  ControlMessage,
-  DaemonMessage,
-  RuntimeEvent,
-  TurnReceipt,
-} from '@podium/protocol/daemon'
+import type { ControlMessage, RuntimeEvent, TurnReceipt } from '@podium/protocol/daemon'
 import { harnessSupportsNoTools } from '../../harness-manifest'
 import type { ObservationLeaseRecord } from '../../store/types'
 import { authorReattachBinding, authorSpawnBinding } from '../sessions/binding-mint'
@@ -789,23 +784,5 @@ export class HeadlessService {
     } catch (error) {
       return { ok: false, error: describeError(error) }
     }
-  }
-
-  // ---- legacy daemon result fan-in (kept as no-ops for the mux) ----
-  // Contract turns report via `gateway.events`/the shared transcript read,
-  // never via `headlessTurnEvent`/`headlessTurnResult`. These stay only because the
-  // daemon mux's `HeadlessDaemonPort` names them; they must not resolve
-  // anything.
-
-  onTurnEvent(_msg: Extract<DaemonMessage, { type: 'headlessTurnEvent' }>): void {
-    return
-  }
-
-  onTurnResult(_msg: Extract<DaemonMessage, { type: 'headlessTurnResult' }>): void {
-    return
-  }
-
-  onBindResult(_msg: Extract<DaemonMessage, { type: 'headlessBindResult' }>): void {
-    return
   }
 }

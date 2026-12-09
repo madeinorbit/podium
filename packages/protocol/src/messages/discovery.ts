@@ -24,10 +24,6 @@ export const ConversationsChangedMessage = z.object({
 })
 
 // ---- Daemon <-> server: repo/conversation discovery scans ----
-export const ScanRequestMessage = z.object({
-  type: z.literal('scanRequest'),
-  requestId: z.string(),
-})
 export const ScanReposRequestMessage = z.object({
   type: z.literal('scanReposRequest'),
   requestId: z.string(),
@@ -38,14 +34,6 @@ export const ScanReposRequestMessage = z.object({
   // Bound on how deep the walk descends from each root. 0 only inspects the roots
   // themselves (used to enrich already-registered repos without a filesystem walk).
   maxDepth: z.number().int().nonnegative().optional(),
-})
-export const ScanResultMessage = z.object({
-  type: z.literal('scanResult'),
-  requestId: z.string(),
-  conversations: z.array(ConversationDiscoveryWire),
-  diagnostics: z.array(ConversationDiagnosticWire),
-  // Conversation ids pruned this pass. Optional for back-compat (see above).
-  removed: z.array(z.string()).optional(),
 })
 export const ScanReposResultMessage = z.object({
   type: z.literal('scanReposResult'),

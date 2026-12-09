@@ -139,7 +139,6 @@ const BROKER_SETTLED = (Object.keys(DAEMON_FRAME_PORTS) as DaemonMessage['type']
   (type) => {
     const ports = DAEMON_FRAME_PORTS[type] as readonly string[]
     return (
-      type !== 'scanResult' &&
       // A loopback listener streams callbacks after its opening request has
       // settled. RPC owns that stream, but it is not a broker settlement.
       type !== 'oauthLoopbackCallback' &&
@@ -252,13 +251,12 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   const scan = (rescan: boolean) =>
     pin(
-      `scanResult (${rescan ? 'known' : 'new'} conversations)`,
+      `conversationsChanged (${rescan ? 'known' : 'new'} conversations)`,
       async (size) => {
         const f = await fixture(size)
         if (rescan)
           await route(f, {
-            type: 'scanResult',
-            requestId: 'r-first',
+            type: 'conversationsChanged',
             conversations: conversations(size),
             diagnostics: [],
           })
@@ -266,8 +264,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
       },
       async (f, size) =>
         await route(f, {
-          type: 'scanResult',
-          requestId: 'r-unasked',
+          type: 'conversationsChanged',
           conversations: conversations(size),
           diagnostics: [],
         }),
@@ -283,7 +280,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   // Discovery has fixed work apart from the 100-row change-log INSERT chunks.
   // There is no per-record copy-table write (POD-6228 is superseded).
-  it('scanResult that discovers as many new conversations as the size', async () => {
+  it('conversationsChanged that discovers as many new conversations as the size', async () => {
     const counts = await measureAtSizes(scan(false))
     const matching = (tally: StatementTally, pattern: RegExp) =>
       [...tally.byQuery].reduce((n, [key, count]) => (pattern.test(key) ? n + count : n), 0)
@@ -300,7 +297,7 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   // A report of conversations the server knows writes nothing: every row is
   // unchanged, so no change is appended either.
-  it('scanResult that reports as many known conversations as the size', async () => {
+  it('conversationsChanged that reports as many known conversations as the size', async () => {
     // POD-6920: derived change capture (no build before the write; one drain
     // after it, the registry's writes inside the same commit): 6 -> 4.
     await expectConstantStatements(scan(true), 4)
@@ -308,25 +305,8 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
 
   // The same discovery path, on the frame a daemon's watcher sends whenever its
   // corpus changes; it re-offers every conversation it holds.
-  it('conversationsChanged that re-offers as many known conversations as the size', async () => {
-    await expectConstantStatements(
-      {
-        ...scan(true),
-        name: 'conversationsChanged (known conversations)',
-        run: async (f, size) =>
-          await route(f, {
-            type: 'conversationsChanged',
-            conversations: conversations(size),
-            diagnostics: [],
-          }),
-      },
-      // POD-6920: derived change capture (no build before the write; one drain
-      // after it, the registry's writes inside the same commit): 6 -> 4.
-      4,
-    )
-  })
 
-  it('scanResult pin is armed', async () => {
+  it('conversationsChanged pin is armed', async () => {
     await expectArmed(scan(true), 5, plantPerSession)
   })
 
@@ -427,16 +407,6 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
         async (f) =>
           await route(f, { type: 'sessionKillResult', sessionId: f.ids[0], killed: true }),
       ),
-      0,
-    )
-  })
-
-  it('headlessTurnResult and headlessBindResult', async () => {
-    await expectConstantStatements(
-      pin('headless results', fixture, async (f) => {
-        await route(f, { type: 'headlessTurnResult', requestId: 'h1', ok: true })
-        await route(f, { type: 'headlessBindResult', requestId: 'h2', ok: true })
-      }),
       0,
     )
   })

@@ -1473,7 +1473,6 @@ export async function createDaemonHostRuntime(args: {
     browserOpen,
     desktops,
     workerClient,
-    refreshAndPublishConversations: (full) => discoveryLoop.refreshAndPublishConversations(full),
     // The ACCOUNT's quota (POD-6534, F08): the credential home, with the
     // command env of the generation current at each fetch, so every harness's
     // credential is read from the folder its session child uses.

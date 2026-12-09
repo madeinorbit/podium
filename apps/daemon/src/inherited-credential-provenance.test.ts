@@ -16,7 +16,6 @@ import type { ResolvedHarnessInventory } from '@podium/harness'
 import { testHarnessContext } from '@podium/harness/driver/testing'
 import type { SessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { type BufferedHarnessRequest, executeBufferedHarnessTurn } from './buffered-harness.js'
 import { headlessTurnChildEnv } from './control/session-env.js'
 import { engineEnvBuilder } from './runtime/host.js'
 import { driverHarnessContextFrom } from './session-harness-context.js'
@@ -58,29 +57,6 @@ function atProcessBoundary(env: Record<string, string | undefined>, strip: reado
 }
 
 describe('an inherited credential never reaches a harness child as if it were chosen (F10)', () => {
-  it('buffered exec: the command env folded into the exec env does not exempt its key', async () => {
-    let childEnv: NodeJS.ProcessEnv | undefined
-    const result = await executeBufferedHarnessTurn(
-      { homeDir: '/state/agent-home', harnessRuntime: undefined },
-      {
-        type: 'harnessExecRequest',
-        requestId: 'f10-buffered',
-        agent: 'claude-code',
-        prompt: 'summarize',
-        cwd: '/repo',
-      } as BufferedHarnessRequest,
-      {
-        snapshot: async () => snapshotWithInheritedKey(),
-        runChild: async (_command, opts) => {
-          childEnv = opts.env
-          return { stdout: 'ok' }
-        },
-      },
-    )
-    expect(result.ok).toBe(true)
-    expect(childEnv?.ANTHROPIC_API_KEY).toBeUndefined()
-  })
-
   it('headless turn: the instance env built over the command env does not exempt its key', () => {
     // The daemon's two headless ports, composed as host-runtime wires them:
     // `sessionEnv` builds the turn's instance env, and `turnChildEnv` composes

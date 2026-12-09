@@ -45,27 +45,6 @@ function gitDiagnosticToWire(d: GitDiscoveryDiagnostic): GitDiscoveryDiagnosticW
   return { severity: d.severity, path: d.path, message: d.message }
 }
 
-/** Retained inventory service: a full refresh includes conversations Podium did
- * not launch. It must never require a runtime handle or process inventory. */
-export async function scan(
-  ctx: Pick<DaemonContext, 'refreshAndPublishConversations' | 'send'>,
-  requestId: string,
-): Promise<void> {
-  // On-demand (user-triggered) scan requests a FULL snapshot so a manual rescan can
-  // recover a cold/reset server index — not just whatever moved since the last tick.
-  // It runs on the worker + publishes to all clients; the requester additionally gets
-  // a scanResult tagged with its requestId so its pending request resolves. Both carry
-  // the (now full-list) changed + removed fields.
-  const delta = await ctx.refreshAndPublishConversations(true)
-  ctx.send({
-    type: 'scanResult',
-    requestId,
-    conversations: delta.changed,
-    removed: delta.removed,
-    diagnostics: delta.diagnostics,
-  })
-}
-
 async function scanRepos(
   ctx: DaemonContext,
   requestId: string,
@@ -338,15 +317,8 @@ async function reclaimDiskEstimate(
 
 export const discoveryHandlers: Pick<
   ControlHandlers,
-  | 'scanRequest'
-  | 'scanReposRequest'
-  | 'dirOpRequest'
-  | 'memoryBreakdownRequest'
-  | 'reclaimDiskEstimateRequest'
+  'scanReposRequest' | 'dirOpRequest' | 'memoryBreakdownRequest' | 'reclaimDiskEstimateRequest'
 > = {
-  scanRequest: (ctx, msg) => {
-    void scan(ctx, msg.requestId)
-  },
   scanReposRequest: (ctx, msg: Extract<ControlMessage, { type: 'scanReposRequest' }>) => {
     void scanRepos(ctx, msg.requestId, msg.roots, {
       ...(msg.includeHome === undefined ? {} : { includeHome: msg.includeHome }),

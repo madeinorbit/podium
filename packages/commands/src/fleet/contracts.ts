@@ -1374,15 +1374,6 @@ export const discoveryScanMachineContract = {
 // The table
 // ---------------------------------------------------------------------------
 
-/**
- * THE TWELVE, keyed by their dotted wire name.
- *
- * `discovery.scan` is NOT here and its absence is deliberate: despite the name it
- * scans CONVERSATIONS (`rpc.scan()` returns `{ conversations, diagnostics }`),
- * not repos, so it belongs to the session-discovery family rather than to fleet.
- * Migrating it here would have been a scope grab justified by a shared router
- * name. It is named in POD-384's report as deliberately not done.
- */
 export const FLEET_CONTRACTS = {
   'machines.setAssignment': machineSetAssignmentContract,
   'machines.share': machineShareContract,

@@ -163,13 +163,6 @@ export interface RpcDaemonPort {
   settleDaemonReply(machineId: MachineId, msg: RpcDaemonFrame): void
 }
 
-/** HEADLESS turns. */
-export interface HeadlessDaemonPort {
-  onTurnEvent(msg: DaemonFrame<'headlessTurnEvent'>): void
-  onTurnResult(msg: DaemonFrame<'headlessTurnResult'>): void
-  onBindResult(msg: DaemonFrame<'headlessBindResult'>): void
-}
-
 /** APPROVALS. */
 export interface ApprovalsDaemonPort {
   onExecResult(msg: DaemonFrame<'approvalExecResult'>): void
@@ -245,7 +238,6 @@ export interface DaemonFeaturePorts {
   hosts: HostsDaemonPort
   conversations: ConversationsDaemonPort
   rpc: RpcDaemonPort
-  headless: HeadlessDaemonPort
   approvals: ApprovalsDaemonPort
   agentRelay: AgentRelayDaemonPort
   updates: UpdatesDaemonPort

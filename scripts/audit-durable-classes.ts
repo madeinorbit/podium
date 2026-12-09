@@ -757,11 +757,6 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Downloads the tunnel executable into its installation cache; the binary is replaceable build material and contains no independently authored product record.',
     },
     {
-      file: 'apps/daemon/src/buffered-harness.ts',
-      reason:
-        'Stages a prompt in a temporary launch file for the selected harness and deletes it after use; this is transport of the already classified session input, not a separate record.',
-    },
-    {
       file: 'apps/daemon/src/github-cli.ts',
       reason:
         'Creates a directory for the selected GitHub CLI execution environment; the caller owns the operation and this module stores no independent product entity.',

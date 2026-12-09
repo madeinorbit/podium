@@ -11,7 +11,7 @@ import { type BoundCommand, harnessCommand, noAgentTerms, shellCommand } from '@
 import type { EngineSpawnRequest } from '@podium/harness/driver/host'
 import { testHarnessContext } from '@podium/harness/driver/testing'
 import { describe, expect, it } from 'vitest'
-import type { BufferedHarnessRunChild } from '../buffered-harness.js'
+import type { defaultRunChild } from '../harness-child'
 import type { ClientProcessOwner } from './clients.js'
 import type { SessionSpawnOptions } from './harness-spawn.js'
 
@@ -45,11 +45,11 @@ describe('harness spawn sites take only a BoundCommand', () => {
     expect([ok, refused, flat].length).toBe(3)
   })
 
-  it('buffered exec', () => {
-    const run: BufferedHarnessRunChild = async () => ({ stdout: '' })
+  it('the sign-out child runner', () => {
+    const run: typeof defaultRunChild = async () => ({ stdout: '' })
     const opts = { timeout: 1, maxBuffer: 1, env: {} }
     void run(bound, opts, '')
-    // @ts-expect-error a plain { cmd, args } cannot reach the buffered exec child
+    // @ts-expect-error a plain { cmd, args } cannot reach the sign-out child
     void run(plain, opts, '')
     expect(typeof run).toBe('function')
   })
