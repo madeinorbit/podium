@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import {
   BINARY_ENVELOPE_MAX_MESSAGE_BYTES,
+  CAP_OAUTH_LOOPBACK,
   CAP_TERMINAL_INPUT_BINARY_V1,
   CAP_TERMINAL_OUTPUT_BINARY_V1,
   CAP_TERMINAL_PICTURE_V1,
@@ -26,7 +27,7 @@ import {
   encodeBinaryEnvelope,
   machineUseAllowed,
 } from '@podium/protocol'
-import { CAP_DELIVERY_ACCEPTED, CAP_OAUTH_LOOPBACK } from '@podium/protocol/daemon'
+import { CAP_DELIVERY_ACCEPTED } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { mintPairingToken, openEnrollmentLedger } from '../enrollment-ledger'
