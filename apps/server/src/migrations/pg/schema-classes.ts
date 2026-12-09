@@ -402,7 +402,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'key value',
   },
   session_drafts: {
-    timestamp: 'updated_at',
+    timestamp: 'updated_at listed_at',
     json: 'history',
     text: 'session_id text origin workspace_id',
   },

@@ -38,6 +38,15 @@ import type { SessionId } from '../ids'
 export const DEFAULT_LEASE_MS = 1500
 /** How many superseded non-empty drafts the history ring keeps (design §1). */
 export const DEFAULT_HISTORY_LIMIT = 5
+/**
+ * The least time between two moves of a draft's LISTED time (POD-8045): the
+ * coarse `draftUpdatedAt` a session record carries. It is set when a draft
+ * appears and dropped when it is cleared; while the draft is edited it moves
+ * only once the stored time is at least this old. The exact edit time stays on
+ * the draft document (`editedAt`), so typing does not rewrite the session record
+ * for every client app on each saved edit.
+ */
+export const DRAFT_LISTED_AT_MIN_GAP_MS = 5 * 60_000
 
 export interface DraftDoc {
   sessionId: SessionId

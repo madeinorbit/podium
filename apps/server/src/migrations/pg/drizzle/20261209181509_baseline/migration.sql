@@ -1364,6 +1364,7 @@ CREATE TABLE "session_drafts" (
 	"rev" bigint DEFAULT 0 NOT NULL,
 	"origin" text COLLATE "C",
 	"history" json,
+	"listed_at" timestamp(3) with time zone,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "session_drafts_pk" PRIMARY KEY("workspace_id","session_id")
 );

@@ -1257,6 +1257,10 @@ export const sessionDrafts = sqliteTable(
     rev: integer('rev').default(0).notNull(),
     origin: text('origin'),
     history: text('history'),
+    // The coarse time the session record carries as `draftUpdatedAt` (POD-8045):
+    // set when the draft appears, moved at most once per
+    // `DRAFT_LISTED_AT_MIN_GAP_MS` while it is edited. `updated_at` stays exact.
+    listedAt: text('listed_at'),
     ...workspaceColumn(),
   },
   (table) => [

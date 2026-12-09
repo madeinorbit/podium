@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "b432e6f3-702f-4653-8ffd-f96f336402a1",
+  "id": "00871a4f-fc4f-43a0-8c19-ba0ea38f45fd",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -13353,6 +13353,19 @@
       "generated": null,
       "identity": null,
       "name": "history",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_drafts"
+    },
+    {
+      "type": "timestamp(3) with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "listed_at",
       "entityType": "columns",
       "schema": "public",
       "table": "session_drafts"

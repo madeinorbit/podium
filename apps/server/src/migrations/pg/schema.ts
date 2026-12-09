@@ -2865,6 +2865,7 @@ export const sessionDrafts = pgTable(
     rev: int8('rev').notNull().default(0).$type<SqliteRow<'sessionDrafts'>['rev']>(),
     origin: textC('origin').$type<SqliteRow<'sessionDrafts'>['origin']>(),
     history: jsonText('history').$type<SqliteRow<'sessionDrafts'>['history']>(),
+    listedAt: isoTimestamp('listed_at').$type<SqliteRow<'sessionDrafts'>['listedAt']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sessionDrafts'>['workspaceId']>(),
   },
   (table) => [
