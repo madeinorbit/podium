@@ -217,6 +217,8 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/shipping.ts:activeOrdersOfLane', SIZES],
   ['apps/server/src/store/grants.ts:audiencesOf', SIZES],
   ['apps/server/src/store/machines.ts:machinesByIds', SIZES],
+  ['apps/server/src/store/machines.ts:logLevelTargetsOf', ['all', 'one']],
+  ['apps/server/src/store/machines.ts:setLogLevelsOf', SIZES],
   // A machine's checkouts, its roots, and each member's reach and lost
   // checkouts on it, for a batch of machines (POD-6644).
   ['apps/server/src/store/checkouts.ts:pathsOfMachines', SIZES],
