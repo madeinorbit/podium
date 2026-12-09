@@ -70,19 +70,24 @@ function answering(socket: WebSocket) {
       id: frame.id,
       ok: true,
       answer:
-        frame.kind === 'file.read'
-          ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
-          : frame.kind === 'file.list'
-            ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
-            : frame.kind === 'dir.browse'
-              ? listing
-              : { text: request.text ?? '' },
+        frame.kind === 'git.read'
+          ? { ok: true, output: '## main' }
+          : frame.kind === 'file.read'
+            ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
+            : frame.kind === 'file.list'
+              ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
+              : frame.kind === 'dir.browse'
+                ? listing
+                : { text: request.text ?? '' },
     }
     socket.send(JSON.stringify(answer))
   })
   return {
     asked,
     cancelled,
+    resume: () => {
+      paused = false
+    },
     pause: () => {
       paused = true
     },
@@ -524,3 +529,73 @@ test.each([
     await cluster.close()
   }
 }, 180_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: git reads cross the API boundary and survive an asker restart', async (engine) => {
+  const roles = { 0: 'api', 1: 'machine' }
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 2,
+    sqliteProcesses: 2,
+    roles,
+    env: await pipeEnv(engine, roles),
+  })
+  try {
+    const daemon = await pairedThrough(cluster, 1)
+    const machineId = daemon.machineId
+    const machine = await linkTo(cluster, 1, daemon)
+    await until(
+      async () => (await linkRow(cluster, 0, machineId)) !== null,
+      'the git machine is linked',
+    )
+    const root = '/core-test/git-read'
+    await cluster.client(0).repos.add.mutate({ machineId, path: root })
+    const marker = `git-read-marker-${engine}-${Date.now()}`
+    const request = { op: 'statusProbe' as const, cwd: root, args: { ref: marker } }
+    const local = (await cluster.machineQueries(1, {
+      op: 'ask',
+      machineId,
+      kind: 'git.read',
+      request,
+    })) as Asked
+    expect(local).toMatchObject({ ok: true, answer: { ok: true, output: '## main' } })
+    expect(
+      await askMachine(cluster.client(0), MACHINE_QUERY_KINDS.gitRead, machineId, request),
+    ).toEqual({ ok: true, output: '## main' })
+    expect(machine.asked.filter((query) => query.kind === 'git.read')).toHaveLength(2)
+    expect(machine.asked.at(-1)?.request).toMatchObject({ cwd: root, repoRoot: root })
+    expect(await cluster.machineQueries(0, { op: 'search', marker })).toEqual([])
+
+    machine.pause()
+    const before = machine.asked.length
+    const pending = askMachine(
+      cluster.client(0),
+      MACHINE_QUERY_KINDS.gitRead,
+      machineId,
+      request,
+    ).catch((error) => error)
+    await until(() => machine.asked.length > before, 'the git read is in flight')
+    const id = machine.asked.at(-1)?.id
+    await cluster.kill(0)
+    const error = await pending
+    expect(error).toBeInstanceOf(MachineQueryError)
+    expect(['not-connected', 'link-lost']).toContain(error.reason)
+    await until(
+      () => id !== undefined && machine.cancelled.includes(id),
+      'the abandoned git read is cancelled',
+    )
+    await until(
+      async () => (await cluster.machineQueries(1, { op: 'inFlight' })) === 0,
+      'the holder retains no read',
+    )
+    await cluster.start(0)
+    machine.resume()
+    expect(
+      await askMachine(cluster.client(0), MACHINE_QUERY_KINDS.gitRead, machineId, request),
+    ).toEqual({ ok: true, output: '## main' })
+    expect(await cluster.machineQueries(0, { op: 'search', marker })).toEqual([])
+  } finally {
+    await cluster.close()
+  }
+}, 120_000)

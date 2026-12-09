@@ -27,7 +27,6 @@ export async function searchMachineFiles(
       isMachineQueryError(error) &&
       ([
         'machine-offline',
-        'not-linked-here',
         'machine-too-old',
         'unknown-kind',
         'busy',

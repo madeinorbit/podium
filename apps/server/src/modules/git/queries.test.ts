@@ -40,10 +40,12 @@ async function harness() {
       if (frame.type === 'machineQuery') sent.push(frame)
       return true
     },
-    daemonConnectedSomewhere: async () => false,
+    links: { of: async () => undefined, release: async () => {} },
     secretLinkUnsafe: async () => undefined,
-    machines: { capabilityRejection: async () => undefined, machineName: async () => 'laptop' },
-    mayUseMachine: async () => access.allowed,
+    access: {
+      machines: { capabilityRejection: async () => undefined, machineName: async () => 'laptop' },
+      mayUseMachine: async () => access.allowed,
+    },
   }
   let service = new MachineQueryService(deps)
   const answer = (output = '## main') => {

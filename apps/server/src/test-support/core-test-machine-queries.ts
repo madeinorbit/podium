@@ -43,7 +43,7 @@ export type CoreMachineQueriesOp =
   | {
       op: 'ask'
       machineId: string
-      kind: 'dir.browse' | 'test.echo' | 'test.secret'
+      kind: 'dir.browse' | 'test.echo' | 'test.secret' | 'git.read'
       request: unknown
       /** Count the statements on `machine_links` the ask ran on this process's connection. */
       countStatements?: boolean
@@ -70,6 +70,7 @@ export interface LinkWrites {
 }
 
 const KINDS = {
+  'git.read': MACHINE_QUERY_KINDS.gitRead,
   'dir.browse': MACHINE_QUERY_KINDS.dirBrowse,
   'test.echo': TEST_ECHO_QUERY,
   'test.secret': TEST_SECRET_QUERY,
