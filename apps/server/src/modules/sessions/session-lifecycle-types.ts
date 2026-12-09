@@ -83,6 +83,8 @@ export interface SessionLifecycleDeps {
   /** Deployment-qualified durable namespace, injected by the composition root. */
   durableLabelFor(sessionId: SessionId): string
   store: SessionStore
+  /** The saved readings (POD-8050): `session.activity` is a session's terminal activity. */
+  savedReadings: import('../live-readings').SavedReadings
   now(): number
   bus: EventBus
   /** Lazy source-message re-authorization; resolved on every inbox drain. */

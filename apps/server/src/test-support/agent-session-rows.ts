@@ -49,8 +49,6 @@ export async function seedAgentSessions(
       archived: false,
       workState: null,
       machineId: asMachineId(machineId),
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: placement.spawnedBy ? `session:${placement.spawnedBy}` : null,
     }

@@ -39,7 +39,6 @@ const SESSION_VALUES = {
   id: 'text COLLATE "C"',
   deleted_at: 'timestamptz',
   archived: 'boolean',
-  last_input_at: 'timestamptz',
   agent_state_json: 'json',
 } as const
 

@@ -169,8 +169,6 @@ function session(id: string, over: Partial<SessionRow> = {}): SessionRow {
     archived: false,
     workState: null,
     machineId: asMachineId('mch_1'),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     ...over,
   }

@@ -63,8 +63,8 @@ export interface SessionIdentity {
 
 /**
  * A SESSION THAT DOES NOT RUN: its identity and durable state, read from the
- * database, exactly as a freshly restored `Session` reports it. Its activity is
- * the daemon's last report as stored (POD-7679), read through `stored-activity.ts`.
+ * database, exactly as a freshly restored `Session` reports it. Its terminal
+ * activity is the saved reading `session.activity`, not part of it (POD-8050).
  */
 export interface SessionRecord extends SessionIdentity, SessionDurableState {
   /** The row's open access stop (POD-7880): on the record only, never on a resident session. */
@@ -150,14 +150,6 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     resume: init.resume,
     conversationBinding: init.resume ? 'bound' : init.conversationBinding,
     lastActiveAt: init.lastActiveAt ?? init.createdAt,
-    // The daemon's last activity report (POD-7679), as stored.
-    activity: {
-      lastInputAt: init.lastInputAt ?? null,
-      lastHumanInputAt: init.lastHumanInputAt ?? null,
-      lastOutputAt: init.lastOutputAt ?? null,
-      active: init.active === true,
-      busy: init.busy === true,
-    },
     title: init.title,
     titleLocked: init.titleLocked === true,
     name: init.name || '',
@@ -246,11 +238,6 @@ export function storedSessionInit(
     durableLabel: r.durableLabel,
     lastActiveAt: r.lastActiveAt,
     ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
-    lastOutputAt: r.lastOutputAt,
-    lastInputAt: r.lastInputAt,
-    lastHumanInputAt: r.lastHumanInputAt ?? null,
-    ...(r.active === true ? { active: true } : {}),
-    ...(r.busy === true ? { busy: true } : {}),
     lastResumedAt: r.lastResumedAt,
     status: reloadStatus,
     exitCode: exitCode ?? undefined,

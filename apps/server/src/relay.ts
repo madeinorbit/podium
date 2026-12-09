@@ -228,6 +228,7 @@ import {
   registerIssueWorkEffects,
 } from './modules/issues/work-effects'
 import { LayoutService } from './modules/layout/service'
+import { SavedReadings } from './modules/live-readings'
 import { localRefreshOf } from './modules/local-refresh'
 import { LockCommandDispatcher } from './modules/lock/registry'
 import { LockService } from './modules/lock/service'
@@ -607,6 +608,12 @@ export interface RegistryModules {
   bus: EventBus
   funnel: WriteFunnel
   sessions: SessionLifecycle
+  /**
+   * Saved readings (POD-8050): the last-known value of each live reading the server keeps,
+   * read and delivered as live, last known or never. Optional for a module set assembled by
+   * hand, which serves no saved reading.
+   */
+  savedReadings?: SavedReadings
   machines: MachinesService
   /** Each machine's checkouts as synced records (POD-6644). */
   checkouts: CheckoutsService
@@ -1655,6 +1662,25 @@ export class SessionRegistry {
     })
     // The desktop picture and murmur labels publish through topic routing, composed further down.
     const topicPublish = new LifecyclePort<Pick<TopicRouting, 'publish'>>('session topic routing')
+    // SAVED READINGS (POD-8050): the last-known value of a live reading, outside the change log.
+    // A value is live while its machine is linked. PROVISIONAL until POD-8030 lands: the link
+    // fact is this process's daemon map; it becomes the `machine_links` row.
+    const savedReadings = new SavedReadings({
+      repository: this.store.savedReadings,
+      links: {
+        linked: async (machineIds) =>
+          new Set(machineIds.filter((machineId) => machines.hasDaemon(machineId))),
+      },
+      publish: (topic, id, value) => topicPublish.read().publish(topic, id, value),
+      // A saved value reaches the watchers of every process through the workspace wake-up.
+      signal: {
+        announce: (names) =>
+          this.store.database.wakeUps.publishSavedReadings(this.store.workspaceId, names),
+        listen: (listener) =>
+          this.store.database.wakeUps.subscribeSavedReadings(this.store.workspaceId, listener),
+      },
+    })
+    this.offMemoryRefreshes.push(() => savedReadings.dispose())
     const desktopTopic = new DesktopTopic({
       machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
       online: (machineId) => machines.hasDaemon(machineId),
@@ -1719,6 +1745,8 @@ export class SessionRegistry {
       },
       'session.terminalState': sessionLiveProducer('session.terminalState'),
       'session.condition': sessionLiveProducer('session.condition'),
+      // A saved reading (POD-8050): its last-known value, live or last known.
+      'session.activity': savedReadings.producer('session.activity'),
       // A Concertmaster's desktop (POD-7526): produced by the live session's
       // machine while someone watches.
       'session.desktop': desktopTopic,
@@ -1758,9 +1786,11 @@ export class SessionRegistry {
       now: this.now,
     })
     topicPublish.install(topics)
-    this.bus.on('machine.conditionChanged', ({ machineId, value }) =>
-      topics.publish('machine.condition', machineId, value),
-    )
+    this.bus.on('machine.conditionChanged', ({ machineId, value }) => {
+      topics.publish('machine.condition', machineId, value)
+      // The link went down or came back: every held saved reading of the machine, again.
+      savedReadings.machineLinkChanged(machineId, value.online)
+    })
     this.bus.on('machine.processesChanged', ({ id, value }) =>
       topics.publish('machine.processes', id, value),
     )
@@ -2192,6 +2222,7 @@ export class SessionRegistry {
       >
     >('session issue workflows')
     const sessionsSvc = new SessionLifecycle({
+      savedReadings,
       issueToken: async (credentialId, to) => {
         if (!issueSessionToken) throw new Error('the ChatGPT plan keeper is not wired yet')
         return await issueSessionToken(credentialId, to)
@@ -2751,6 +2782,8 @@ export class SessionRegistry {
       // teardown/kill verbs the policy maps onto.
       shellPolicy: {
         liveSession: (sessionId) => sessionsSvc.sessions.get(sessionId),
+        activity: async (sessionId) =>
+          (await savedReadings.readSavedReading('session.activity', sessionId))?.value,
         isHeld: (sessionId) => sessionsSvc.state.isHeld(sessionId),
         isWatched: (sessionId) => sessionsSvc.state.isWatched(sessionId),
         park: async (sessionId) => await sessionsSvc.parkShellSession({ sessionId }),
@@ -4141,6 +4174,14 @@ export class SessionRegistry {
         await sessionsSvc.readSessionFactsByIssue(worktreePath, issueId),
       readSessionFactsSpawnedBy: async (parentIds) =>
         await sessionsSvc.readSessionFactsSpawnedBy(parentIds),
+      liveBusy: async (sessionIds) => {
+        const readings = await savedReadings.readSavedReadings('session.activity', sessionIds)
+        return new Set(
+          [...readings]
+            .filter(([, reading]) => reading.state === 'live' && reading.value.busy)
+            .map(([id]) => asSessionId(id)),
+        )
+      },
       sessionById: async (sessionId) => await sessionsSvc.sessionById(sessionId),
       sessionsById: async (sessionIds) => await sessionsSvc.sessionsById(sessionIds),
       issues,
@@ -4992,6 +5033,7 @@ export class SessionRegistry {
       bus: this.bus,
       funnel,
       sessions: sessionsSvc,
+      savedReadings,
       machines,
       checkouts: this.checkouts,
       updates: updatesService,
@@ -5504,6 +5546,7 @@ export class SessionRegistry {
         quota: quotaReports,
         checkouts,
         machines,
+        savedReadings,
       },
       sessions: sessionsSvc.machineReports,
       send: (machineId, message) => {

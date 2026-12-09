@@ -103,8 +103,6 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
     durableLabel: `podium-${name}`,
     createdAt: AT,
     lastActiveAt: AT,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     archived: false,
     workState: null,

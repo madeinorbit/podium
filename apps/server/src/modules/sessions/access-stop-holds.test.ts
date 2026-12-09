@@ -113,8 +113,6 @@ async function session(id: string, owner: UserId = BOB): Promise<SessionId> {
         archived: false,
         workState: null,
         machineId: asMachineId(store.hostMachine!.id),
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         spawnedBy: null,
         credentialId: KEY,

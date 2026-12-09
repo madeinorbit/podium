@@ -59,7 +59,6 @@ import {
   withColumnsOf,
 } from './session-row-fields'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
-import { storedLastInputAtMs } from './stored-activity'
 import type { SessionView } from './view'
 
 const log = createLogger('server:sessions')
@@ -1280,11 +1279,9 @@ export class SessionRepository {
   async prepareStoredSessionInstall(
     session: Session,
     offers: Awaited<ReturnType<SessionStore['sessions']['listOffers']>>,
-  ): Promise<{ writes: boolean; write(scope: WriteScope): Promise<void>; apply(): void }> {
-    const offer = offers[session.sessionId]
-    // The stored last input of the daemon's activity report (POD-7679).
-    const staleOffer = !!offer && storedLastInputAtMs(session) > Date.parse(offer.createdAt)
-    session.offer = staleOffer ? undefined : offer
+  ): Promise<{ apply(): void }> {
+    // An offer input followed is not read (`offers.input_seen_at`, POD-8050): nothing to clear.
+    session.offer = offers[session.sessionId]
     if (session.resume?.value) {
       session.conversationPodiumId = await this.ports.memory.conversationPodiumId(
         { kind: 'system', id: 'session-boot-reconcile' },
@@ -1293,10 +1290,6 @@ export class SessionRepository {
       )
     }
     return {
-      writes: staleOffer,
-      write: async (scope: WriteScope) => {
-        if (staleOffer) await this.store.sessions.clearOffer(scope, session.sessionId)
-      },
       apply: () => {
         this.registerSession(session)
         this.commitDurableBaseline(session.sessionId, session.captureDurableState())
@@ -1311,12 +1304,6 @@ export class SessionRepository {
     offers: Awaited<ReturnType<SessionStore['sessions']['listOffers']>>,
   ): Promise<void> {
     const install = await this.prepareStoredSessionInstall(session, offers)
-    // Only a stale offer is written: the boot's own account, in one commit.
-    if (install.writes) {
-      await this.ports.writers.boot.commit({
-        write: async (scope) => await install.write(scope),
-      })
-    }
     install.apply()
   }
 
@@ -1324,9 +1311,9 @@ export class SessionRepository {
    * RESTORE ONE PARKED SESSION FROM ITS ROW AND INSTALL IT (POD-6160 D2f): what
    * the boot load does for a row, with the satellites read for this session
    * alone, so the object a lease gets is the one a restart would have built
-   * (and the one its durable record describes). It writes nothing: a stale
-   * offer is not adopted (the boot load also clears its row; a record reads it
-   * as absent either way), and a parked row's status is the one it restores.
+   * (and the one its durable record describes). It writes nothing: an offer
+   * input followed is read as absent (`offers.input_seen_at`, POD-8050), and a
+   * parked row's status is the one it restores.
    * A session that became resident while this read wins and is returned.
    */
   async materializeStoredSession(r: SessionRow): Promise<Session | undefined> {

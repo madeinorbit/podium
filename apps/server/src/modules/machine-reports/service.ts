@@ -43,7 +43,7 @@
  * them; {@link MachineReportService.logCounters} writes them as one log line.
  */
 import { createLogger, describeError } from '@podium/logger'
-import type { MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId, SessionStatus } from '@podium/model'
 import {
   type ControlMessage,
   jsonByteLength,
@@ -130,6 +130,8 @@ interface Checked {
   readonly body: unknown
   readonly definition: ReportKindDefinition
   readonly sessionId?: SessionId
+  /** A session subject's row status, as the ownership read found it. */
+  readonly status?: SessionStatus
   readonly mark?: 'removed' | 'restated'
 }
 
@@ -490,11 +492,16 @@ export class MachineReportService<Ports> {
     const owned = named.length > 0 ? await this.deps.sessions.owned(machineId, named) : new Map()
     const toApply: Checked[] = []
     for (const item of accepted) {
-      if (item.sessionId !== undefined && !owned.has(item.sessionId)) {
+      if (item.sessionId === undefined) {
+        toApply.push(item)
+        continue
+      }
+      const row = owned.get(item.sessionId)
+      if (!row) {
         refuse(item.seq, item.kind, 'not-yours')
         continue
       }
-      toApply.push(item)
+      toApply.push({ ...item, status: row.status })
     }
     const write = [...new Set(toApply.flatMap((item) => item.sessionId ?? []))]
     const load = write.filter((sessionId) => {
@@ -697,7 +704,13 @@ export class MachineReportService<Ports> {
     const end = unit.at(-1)
     if (!head || !end) return []
     const { definition } = head
-    const ctx = this.context(machineId, end.seq, epoch, later)
+    const ctx = this.context(
+      machineId,
+      end.seq,
+      epoch,
+      later,
+      unit.length === 1 ? head.status : undefined,
+    )
     if (head.mark === 'restated') {
       await definition.restated?.(ctx)
       return []
@@ -723,7 +736,11 @@ export class MachineReportService<Ports> {
       const step = item.definition.afterCommit
       if (!step) continue
       try {
-        await step(result, item.body as never, this.context(machineId, item.seq, epoch))
+        await step(
+          result,
+          item.body as never,
+          this.context(machineId, item.seq, epoch, [], item.status),
+        )
       } catch (err) {
         // The report is saved; what follows from it is not repeated.
         log.error('a machine report step after commit failed', {
@@ -741,6 +758,7 @@ export class MachineReportService<Ports> {
     seq: number,
     epoch: number,
     later: readonly Checked[] = [],
+    status?: SessionStatus,
   ): MachineReportApplyContext<Ports> {
     return {
       machineId,
@@ -749,6 +767,7 @@ export class MachineReportService<Ports> {
       now: this.now(),
       ports: this.deps.ports,
       later: later.map((item) => ({ kind: item.kind, body: item.body })),
+      ...(status !== undefined ? { sessionStatus: status } : {}),
     }
   }
 

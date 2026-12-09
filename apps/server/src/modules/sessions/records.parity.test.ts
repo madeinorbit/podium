@@ -509,8 +509,6 @@ describe('durable session records: the database answers as the session does', ()
           durableLabel: `podium-${s.id}`,
           createdAt: s.createdAt,
           lastActiveAt: s.lastActiveAt,
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: s.archived,
           workState: null,

@@ -109,8 +109,6 @@ async function runningSession(
     archived: false,
     workState: null,
     machineId: asMachineId(store.hostMachine!.id),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
     ...(credentialId ? { credentialId } : {}),

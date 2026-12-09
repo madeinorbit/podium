@@ -127,6 +127,7 @@ import { QueuedInputRepository } from './store/queued-input'
 import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
+import { SavedReadingsRepository } from './store/saved-readings'
 import {
   readInstallationIdentity,
   ServerSecretsRepository,
@@ -1464,6 +1465,8 @@ export class SessionStore {
   /** The files machine commands name (POD-8060). */
   readonly machineCommandFiles: MachineCommandFilesRepository
   readonly machineReports: MachineReportsRepository
+  /** The last-known values of live readings, outside the change log (POD-8050). */
+  readonly savedReadings: SavedReadingsRepository
   /** The refs each machine watches and their last reported tips (POD-7677). */
   readonly gitWatch: GitWatchRepository
   /** The parking facts of each running session, the daemons' `hibernation-session` settings (POD-7681). */
@@ -1670,6 +1673,7 @@ export class SessionStore {
     this.machineCommands = new MachineCommandsRepository(this.queries)
     this.machineCommandFiles = new MachineCommandFilesRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
+    this.savedReadings = new SavedReadingsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)
     this.parkingFacts = new ParkingFactsRepository(this.queries)
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)

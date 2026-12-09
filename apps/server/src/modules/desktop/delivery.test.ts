@@ -104,6 +104,7 @@ function world() {
     'machine.processes': {},
     'session.terminalState': {},
     'session.condition': {},
+    'session.activity': {},
     'session.desktop': desktopTopic,
     'session.murmurLabel': {},
   }

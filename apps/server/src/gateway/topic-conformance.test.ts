@@ -121,7 +121,7 @@ const VALUE_CASES = [
     describeValue: (value) => `${value.controller}@${value.geometry.cols}x${value.geometry.rows}`,
   } satisfies TopicConformanceCase<'session.terminalState'>,
   {
-    // POD-6764: busy, gated requests, last input time and context use.
+    // POD-6764: gated requests and context use.
     kind: 'session.condition',
     id: SESSION,
     hiddenId: OTHER_SESSION,
@@ -131,8 +131,24 @@ const VALUE_CASES = [
       await world.session.produce('session.condition')
       await settle()
     },
-    describeValue: (value) => `${value.busy}/${value.contextUsagePercent}`,
+    describeValue: (value) => `${value.requestsGated}/${value.contextUsagePercent}`,
   } satisfies TopicConformanceCase<'session.condition'>,
+  {
+    // POD-8050: the saved reading of the session's terminal activity, live while its machine is.
+    kind: 'session.activity',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async (world) => {
+      await world.attachDaemon()
+      await world.activity.produce()
+    },
+    produce: async (world) => {
+      await world.activity.produce()
+      await settle()
+    },
+    describeValue: (value) => `${value.busy}/${value.lastInputAt}`,
+  } satisfies TopicConformanceCase<'session.activity'>,
   {
     // POD-7526: a Concertmaster's desktop, sampled by the session's machine.
     kind: 'session.desktop',

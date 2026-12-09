@@ -109,8 +109,6 @@ export async function seedMessageHop(store: SessionStore, machineId: MachineId):
           durableLabel: `podium-${id}`,
           createdAt: HOP_AT,
           lastActiveAt: HOP_AT,
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,

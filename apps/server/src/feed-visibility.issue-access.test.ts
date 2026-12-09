@@ -69,8 +69,6 @@ const session = (id: string, ownerUserId: UserId): SessionRow =>
     archived: false,
     workState: null,
     machineId: asMachineId(store.hostMachine!.id),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
     issueId: null,

@@ -412,8 +412,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return row && !row.deletedAt
         ? {
             geometry: row.geometry,
-            lastInputAt: row.lastInputAt,
-            busy: row.busy === true,
             status: row.status,
             exitCode: row.exitCode,
           }
@@ -904,6 +902,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     state: bag.state,
     inbox,
     browserOpen: bag.browserOpen,
+    outputSeen: async (sessionId) =>
+      ((await deps.savedReadings.readSavedReading('session.activity', sessionId))?.value
+        .lastOutputAt ?? null) !== null,
     mutate: (sessionId, change, issueRelevant) =>
       bag.repository.mutateSessionView(sessionId, change, issueRelevant),
     broadcastSessions: () => bag.broadcastSessions(),
@@ -1288,7 +1289,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
   })
   bag.daemonLifecycle = new SessionDaemonLifecycle({
-    sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
+    savedReadings: deps.savedReadings,
+    markOfferInputSeen: async (sessionId, at) =>
+      await store.sessions.markOfferInputSeen(bag.deps.writers.daemon, sessionId, at),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       return row && !row.deletedAt
@@ -1397,6 +1400,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     broadcastSessions: () => bag.broadcastSessions(),
     issueAccess: bag.deps.issueAccess,
     installedIssueProjection: (issueId) => bag.deps.installedIssueProjection(issueId),
+    sessionActivity: async (sessionId) =>
+      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
     killSession: (input) => bag.sessionKill.killSession(bag.deps.writers.lifecycle, input),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
   })

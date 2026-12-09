@@ -85,6 +85,7 @@ import {
   runWorkspaceOp,
   watchHostDrops,
 } from './core-test-workspaces'
+import { coreTestSavedReadings } from './core-test-saved-readings'
 import { EFFECT_ONCE_SCENARIOS } from './effect-once-scenarios'
 import {
   housekeepingRemaining,
@@ -805,8 +806,6 @@ process.on('message', (command: CoreTestCommand) => {
       durableLabel: `podium-${sessionId}`,
       createdAt: '2026-12-01T00:00:00.000Z',
       lastActiveAt: '2026-12-01T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,
@@ -1132,6 +1131,21 @@ process.on('message', (command: CoreTestCommand) => {
     (error: unknown) =>
       process.send?.({
         type: 'machineQueriesDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
+})
+let savedReadings: ReturnType<typeof coreTestSavedReadings> | undefined
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'savedReadings') return
+  savedReadings ??= coreTestSavedReadings(server.registry)
+  void savedReadings(command).then(
+    (value) =>
+      process.send?.({ type: 'savedReadingsDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'savedReadingsDone',
         id: command.id,
         error: error instanceof Error ? error.message : String(error),
       } satisfies CoreTestReply),

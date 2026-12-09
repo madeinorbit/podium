@@ -42,6 +42,11 @@ export interface SessionClientControlPorts {
   inbox: SessionInbox
   browserOpen: BrowserOpenGateway
   mutate(sessionId: SessionId, change: (session: Session) => void, issueRelevant?: boolean): void
+  /**
+   * R5: whether the session printed before, from the saved activity's last output (POD-8050).
+   * Absent in unit fixtures: never.
+   */
+  outputSeen?(sessionId: SessionId): Promise<boolean>
   broadcastSessions(): void
   pushPriorities(): void
   /** `client` is the sending connection: its id and the workspace whose gateway
@@ -247,7 +252,10 @@ export class SessionClientControl {
         // Visibility + machine use both gate attach (POD-1081 §4). Absent session
         // and denied rights share the same unauthorized outcome — no existence
         // oracle (ADR 3 Amendment 1 D20).
-        const allowed = await this.authorizeAttach(principal, message.sessionId)
+        const [allowed, outputSeen] = await Promise.all([
+          this.authorizeAttach(principal, message.sessionId),
+          session && this.ports.outputSeen ? this.ports.outputSeen(message.sessionId) : false,
+        ])
         if (!allowed || !session || this.ports.sessions.get(message.sessionId) !== session) {
           client.send({
             type: 'terminalOutcome',
@@ -274,7 +282,7 @@ export class SessionClientControl {
         this.ports.mutate(
           message.sessionId,
           (current) => {
-            current.terminal.attachClient(client)
+            current.terminal.attachClient(client, outputSeen)
           },
           false,
         )

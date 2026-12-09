@@ -8580,8 +8580,6 @@ describe('IssueService agent mail (#103)', () => {
           // Started AFTER the message was sent and consumed.
           createdAt: '2026-06-30T01:00:00.000Z',
           lastActiveAt: '2026-06-30T01:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),
@@ -8624,8 +8622,6 @@ describe('IssueService agent mail (#103)', () => {
           durableLabel: 'podium-sLate',
           createdAt: '2026-06-30T01:00:00.000Z',
           lastActiveAt: '2026-06-30T01:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           spawnedBy: null,
           machineId: asMachineId('m1'),

@@ -20,7 +20,6 @@ import {
   type SessionRecord,
   storedSessionInit,
 } from './session-record'
-import { storedLastInputAtMs } from './stored-activity'
 
 /**
  * THE DURABLE SESSION RECORD, READ FROM THE DATABASE (POD-6160, design §6).
@@ -494,11 +493,8 @@ export class SessionRecords {
         record.transcriptAvailable = true
         markConversationBound(record)
       }
-      // A stale offer is cleared by the boot install; a record only reads, so
-      // it reads it as absent.
-      const offer = offers[record.sessionId]
-      record.offer =
-        offer && !(storedLastInputAtMs(record) > Date.parse(offer.createdAt)) ? offer : undefined
+      // An offer input followed is not read (`offers.input_seen_at`, POD-8050).
+      record.offer = offers[record.sessionId]
       const resume = record.resume?.value
       record.conversationPodiumId = resume
         ? conversations.get(record.machineId)?.get(resume)
@@ -620,15 +616,15 @@ function rowFields(row: SessionRow): SelectionFields {
 /**
  * What a session's record and the session must agree on: its WHOLE wire
  * projection, which reads only stored state since POD-6764 (the live plane left
- * the record for the session topics), and its facts without the two readings
- * only a running process has (busy, context use).
+ * the record for the session topics), and its facts without the reading only a
+ * running process has (context use).
  */
 export function durableView(
   subject: SessionSubject,
   options: { agentState?: boolean } = {},
 ): unknown {
   const meta: Record<string, unknown> = { ...subjectMeta(subject) }
-  const { busy: _busy, contextUsagePercent: _context, ...facts } = subjectFacts(subject)
+  const { contextUsagePercent: _context, ...facts } = subjectFacts(subject)
   if (options.agentState === false) {
     delete meta.agentState
     delete (facts as Record<string, unknown>).agentState

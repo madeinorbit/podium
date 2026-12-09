@@ -61,9 +61,9 @@ import { orderPark, type ParkTarget } from './park-command'
 import type { SessionRepository } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
+import { type SessionActivity, shellActivityInputs } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
-import { shellActivityInputs } from './stored-activity'
 import type { SessionView } from './view'
 
 /** Only the ledger face killSession needs — avoids importing lifecycle for a type. */
@@ -111,6 +111,8 @@ export interface SessionTeardownPorts {
     sessionIds: readonly SessionId[],
     opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ) => Promise<void>
+  /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
+  sessionActivity(sessionId: SessionId): Promise<SessionActivity | undefined>
   /** Issue meta / cwd ownership for stop/stopIssue. */
   issueAccess: DurableIssueAccessIndex
   /** The issue's installed projection for the auto-archive parent check: the
@@ -400,11 +402,16 @@ export class SessionTeardown {
 
     const wasRunning = session.status === 'live' || session.status === 'starting'
     const freesWorktree = Boolean(issueId && worktreePath)
+    // The shell rule reads the saved activity as it stood before the stop (POD-8050).
+    const activity =
+      wasRunning && session.agentKind === 'shell' && !input.selfStop
+        ? await this.ports.sessionActivity(session.sessionId)
+        : undefined
     // With no worktree to free, the shell lifetime policy's answer (below) is
     // known before the write, so the park command can join the row's write
     // unless the policy deletes the shell instead.
     const killsShellNow =
-      !freesWorktree && this.shellPolicyKills(session, wasRunning, input, issue, false)
+      !freesWorktree && this.shellPolicyKills(session, wasRunning, input, issue, false, activity)
     const ordersPark = wasRunning && !input.selfStop && input.processEnded !== true
     const parkInWrite = ordersPark && !freesWorktree && !killsShellNow
 
@@ -498,7 +505,7 @@ export class SessionTeardown {
     // process kill is deferred until after the relay reply, and tombstoning
     // the caller mid-reply would break exactly what the deferral protects.
     const killsShell = freesWorktree
-      ? this.shellPolicyKills(session, wasRunning, input, issue, worktreeFreed)
+      ? this.shellPolicyKills(session, wasRunning, input, issue, worktreeFreed, activity)
       : killsShellNow
     if (killsShell) {
       try {
@@ -533,13 +540,14 @@ export class SessionTeardown {
     input: { selfStop?: boolean },
     issue: Awaited<ReturnType<DurableIssueAccessIndex['getMeta']>> | undefined,
     worktreeFreed: boolean,
+    activity: SessionActivity | undefined,
   ): boolean {
     if (!wasRunning || session.agentKind !== 'shell' || input.selfStop) return false
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: session.loginHarness !== undefined ? 'login' : 'shell',
-        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
-        ...shellActivityInputs(this.ports.now(), session),
+        // The saved activity report (POD-7679, POD-8050): an input ever reported, the quiet time.
+        ...shellActivityInputs(this.ports.now(), session, activity),
         heldByTab: this.ports.state.isHeld(session.sessionId),
         watched: this.ports.state.isWatched(session.sessionId),
         lastTabReleased: false,

@@ -1509,8 +1509,6 @@ describe('SessionRegistry', () => {
     durableLabel: `podium-${id}`,
     createdAt: '2026-01-01T00:00:00.000Z',
     lastActiveAt: '2026-01-01T00:00:00.000Z',
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     archived: false,
     workState: null,
@@ -2186,10 +2184,15 @@ describe('SessionRegistry', () => {
       lastInputAt: typedAt,
       lastHumanInputAt: typedAt,
       lastOutputAt: null,
+      observedAt: typedAt,
     })
-    expect(reg.modules.sessions.sessions.get(sessionId)?.activity.busy).toBe(true)
+    expect(
+      await reg.modules.savedReadings!.readSavedReading('session.activity', sessionId),
+    ).toMatchObject({
+      state: 'live',
+      value: { busy: true, active: true, lastHumanInputAt: typedAt },
+    })
     const row = (await store.sessions.loadSessions()).find((r) => r.id === sessionId)
-    expect(row).toMatchObject({ busy: true, active: true, lastHumanInputAt: typedAt })
     expect(row?.lastActiveAt).toBe(typedAt)
   })
 
@@ -2660,8 +2663,6 @@ describe('SessionRegistry', () => {
           durableLabel: 'podium-good',
           createdAt: '2026-06-09T00:00:00.000Z',
           lastActiveAt: '2026-06-09T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
         }),
     )
@@ -2690,8 +2691,6 @@ describe('SessionRegistry', () => {
           durableLabel: 'podium-bad',
           createdAt: '2026-06-09T00:00:00.000Z',
           lastActiveAt: '2026-06-09T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
         }),
     )
@@ -4136,7 +4135,7 @@ describe('hibernation', () => {
     }
   })
 
-  it('seeds the stored activity report from the DB on a fresh registry (survives restart)', async () => {
+  it('reads the saved activity last known on a fresh registry (survives restart)', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
@@ -4150,12 +4149,18 @@ describe('hibernation', () => {
       lastInputAt: null,
       lastHumanInputAt: null,
       lastOutputAt: outputAt,
+      observedAt: outputAt,
     })
-    // New registry on the SAME store — simulates a restart.
+    // New registry on the SAME store — simulates a restart. No daemon has linked to it yet,
+    // so the value is the last known one, with its time (POD-8050, acceptance 7).
     const reg2 = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    // biome-ignore lint/suspicious/noExplicitAny: inspect the rehydrated session
-    const seeded = (reg2 as any).modules.sessions.sessions.get(sessionId)
-    expect(seeded.activity).toMatchObject({ lastOutputAt: outputAt, active: true })
+    expect(
+      await reg2.modules.savedReadings!.readSavedReading('session.activity', sessionId),
+    ).toMatchObject({
+      state: 'lastKnown',
+      observedAt: outputAt,
+      value: { lastOutputAt: outputAt, active: true },
+    })
   })
 
   /**
@@ -6654,8 +6659,6 @@ describe('SessionRegistry snooze', () => {
           durableLabel: 'd',
           createdAt: '2026-06-19T00:00:00.000Z',
           lastActiveAt: '2026-06-19T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,
@@ -6696,8 +6699,6 @@ describe('SessionRegistry boot over model rows at feed head 0', () => {
           durableLabel: 'd',
           createdAt: '2026-06-19T00:00:00.000Z',
           lastActiveAt: '2026-06-19T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,

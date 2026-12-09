@@ -295,8 +295,6 @@ describe('rows are attributed from birth — there is no placeholder phase', () 
       durableLabel: 'podium-s-no-machine',
       createdAt: 't',
       lastActiveAt: 't',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,

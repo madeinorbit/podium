@@ -636,8 +636,6 @@ it('a device holding a session record from before the row-only agent state gets 
       durableLabel: `podium-${sessionId}`,
       createdAt: '2026-12-01T00:00:00.000Z',
       lastActiveAt: '2026-12-01T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,

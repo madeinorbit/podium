@@ -112,7 +112,7 @@ describe('session topics on a real server (POD-6764)', () => {
     const condition = await subscribe(second, 'session.condition', sessionId)
     expect(condition[0]).toMatchObject({
       type: 'topicSnapshot',
-      payload: { busy: false, requestsGated: 0 },
+      payload: { requestsGated: 0 },
     })
     // Subscribing read the row; it did not load the session.
     expect(second.modules.sessions.sessions.has(sessionId)).toBe(false)

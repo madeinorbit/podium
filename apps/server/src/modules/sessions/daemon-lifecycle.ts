@@ -14,15 +14,16 @@ import type { SessionsDaemonFrame } from '../../gateway/daemon-frame-routing'
 import { harnessObservationProvider } from '../../harness-manifest'
 import type { DaemonObservationStore } from '../../hot-path-ports'
 import type { EventBus } from '../bus'
+import type { SavedReadings } from '../live-readings'
 import type { MemoryService } from '../memory/service'
 import type { SessionDaemonProjection } from './daemon-projection'
 import type { SessionInbox } from './inbox'
 import type { SessionRecordReads } from './records'
 import type { Session, SessionDurableState } from './session'
+import { activityAfter, activityMs } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 import { markConversationBound } from './session-record'
 import type { SessionStateService } from './session-state/service'
-import { activityMs, sameStoredActivity, storedActivityAfter } from './stored-activity'
 
 const log = createLogger('server:sessions')
 
@@ -80,8 +81,6 @@ export interface SessionDaemonLifecyclePorts {
     additionalWrite?: () => Promise<void>,
   ): Promise<void>
   broadcastSessions(): void
-  /** A session's live readings moved: its live topics publish again (POD-7679). */
-  sessionLiveChanged?(sessionId: SessionId): void
   /** The volatile Session-view seam: mutate live, capture once in the
    *  coalesced flush (no synchronous row write). */
   mutateSessionView(sessionId: SessionId, mutate: (session: Session) => void): boolean
@@ -105,6 +104,14 @@ export interface SessionDaemonLifecyclePorts {
   now(): number
   broadcastToClients(message: LiveServerMessage): void
   clearOffer(sessionId: SessionId): Promise<void>
+  /** The saved reading `session.activity` (POD-8050): its write, read and push to watchers. */
+  savedReadings: Pick<SavedReadings, 'saveReading' | 'readSavedReading' | 'changed'>
+  /**
+   * Input at `at` followed the session's offer: hide it on its row (`offers.input_seen_at`). A
+   * write of the session record: run it as a session write's additional write, in its
+   * change-log commit. True when this hid it.
+   */
+  markOfferInputSeen(sessionId: SessionId, at: string): Promise<boolean>
   /**
    * The machine retired a session itself (POD-7681): remove its row the way a kill does, sending
    * nothing to the machine (`SessionKill.retiredByMachine`).
@@ -688,12 +695,19 @@ export class SessionDaemonLifecycle {
     // Bound to the offer and input evidence present at ingress: a later offer must not be
     // consumed by this earlier state when the writes below resume.
     const offer = session.offer
-    const retireOffer =
+    const turnsWorking =
       offer !== undefined &&
       prev?.phase !== 'working' &&
       next.phase === 'working' &&
-      Date.parse(next.since) > Date.parse(offer.createdAt) &&
-      activityMs(session.activity.lastHumanInputAt) > Date.parse(offer.createdAt)
+      Date.parse(next.since) > Date.parse(offer.createdAt)
+    // R1: the saved activity's last human input, read in the report's transaction (POD-8050).
+    const retireOffer =
+      turnsWorking &&
+      offer !== undefined &&
+      activityMs(
+        (await this.ports.savedReadings.readSavedReading('session.activity', sessionId))?.value
+          .lastHumanInputAt,
+      ) > Date.parse(offer.createdAt)
     // The status is judged again on the draft, inside this session's write turn: a stop that took
     // the turn first has parked the session, and a state reported for its old process must not
     // land on the parked row or run its reactions (POD-4992).
@@ -777,22 +791,27 @@ export class SessionDaemonLifecycle {
   }
 
   /**
-   * THE DAEMON'S ACTIVITY REPORT (POD-7679; ADR 15 D2, D4, D6), a machine report value set when
-   * the session turns active or quiet, busy or not busy. The server counts no input or output and
-   * runs no timer about a shell: it stores the last report and nothing else.
+   * THE DAEMON'S ACTIVITY REPORT (POD-7679, POD-8050; ADR 15 D2, D4, D6), a machine report value
+   * set when the session turns active or quiet, busy or not busy, the source of the saved reading
+   * `session.activity`. The server counts no input or output and runs no timer about a shell: it
+   * saves the last report and nothing else. The long form of `defineSavedReadingKind`, for the
+   * merge, the busy edge and the offer:
    *
-   * - A report for a session that is not `starting` or `live` changes nothing.
-   * - The five facts are written through the session's own write: the flags as reported, each time
-   *   the later of the stored and the reported one (`storedActivityAfter`).
-   * - When `busy` changes, the last-active time moves forward to the latest of the report's times,
+   * - A report for a session that is not `starting` or `live`, or not this machine's, is dropped.
+   * - The value saved: the flags as reported, each time the later of the saved and the reported
+   *   one (`activityAfter`), with the report's `observedAt`. A value of the same machine that is
+   *   not newer saves nothing (`saveReading`); nothing else below happens then.
+   * - When `busy` changed, the last-active time moves forward to the latest of the report's times,
    *   never backwards (a shell's busy edges were its only recency before; `onActivity`).
-   * - The offer is retired when it is older than the report's last human input and the stored
+   * - R2: the offer is retired when it is older than the report's last human input and the stored
    *   agent state is `working` since after the offer was made: the rule of the agent state report,
    *   run again here because an activity value that waited on the machine can be numbered after
    *   the agent state it belongs to.
+   * - The offer is hidden (`offers.input_seen_at`) when the last input moved past it: the one part
+   *   of the activity a record depends on (sync membership of the asking collection).
    *
-   * After the commit: the sessions broadcast when `busy` changed, and the session's live topics
-   * publish again (`session.condition` carries busy and the last input).
+   * After the commit: the value goes to the watchers of `session.activity`, and the sessions
+   * broadcast when `busy` changed.
    */
   async reportActivity(
     machineId: MachineId,
@@ -806,9 +825,18 @@ export class SessionDaemonLifecycle {
       (session.status !== 'starting' && session.status !== 'live')
     )
       return undefined
-    const prev = session.activity
-    const next = storedActivityAfter(prev, report)
-    const busyChanged = next.busy !== prev.busy
+    const saved = (await this.ports.savedReadings.readSavedReading('session.activity', sessionId))
+      ?.value
+    const next = activityAfter(saved, report)
+    const changed = await this.ports.savedReadings.saveReading(
+      'session.activity',
+      sessionId,
+      next,
+      report.observedAt,
+      machineId,
+    )
+    if (!changed) return undefined
+    const busyChanged = next.busy !== (saved?.busy ?? false)
     const offer = session.offer
     const offerAt = offer ? Date.parse(offer.createdAt) : Number.NaN
     const state = session.agentState
@@ -817,25 +845,45 @@ export class SessionDaemonLifecycle {
       activityMs(report.lastHumanInputAt) > offerAt &&
       state?.phase === 'working' &&
       Date.parse(state.since) > offerAt
-    if (sameStoredActivity(prev, next) && !retireOffer) return undefined
+    // The input moved past the offer: hide it, one captured change of the session record.
+    const seenAt = next.lastInputAt
+    const hide =
+      seenAt !== null &&
+      seenAt !== (saved?.lastInputAt ?? null) &&
+      offer !== undefined &&
+      activityMs(seenAt) > offerAt
     const latest = Math.max(
       activityMs(report.lastInputAt),
       activityMs(report.lastHumanInputAt),
       activityMs(report.lastOutputAt),
     )
-    let stored = false
-    await this.write(session, (draft) => {
-      if (draft.status !== 'starting' && draft.status !== 'live') return
-      draft.activity = next
-      if (busyChanged && latest > Date.parse(draft.lastActiveAt))
-        draft.lastActiveAt = new Date(latest).toISOString()
-      stored = true
-    })
-    if (!stored) return undefined
+    const moveLastActive = busyChanged && latest > Date.parse(session.lastActiveAt)
+    // One session write for both: the offer row is a synced row, written in the write's
+    // change-log commit; the offer leaves this process's copy in the same breath.
+    if (hide || moveLastActive) {
+      await this.write(
+        session,
+        (draft) => {
+          if (draft.status !== 'starting' && draft.status !== 'live') return
+          if (moveLastActive && latest > Date.parse(draft.lastActiveAt))
+            draft.lastActiveAt = new Date(latest).toISOString()
+          if (hide && draft.offer?.createdAt === offer?.createdAt) draft.offer = undefined
+        },
+        hide
+          ? async () => {
+              await this.ports.markOfferInputSeen(sessionId, seenAt)
+            }
+          : undefined,
+      )
+    }
     return async () => {
       if (busyChanged) this.broadcastSessions()
-      this.ports.sessionLiveChanged?.(sessionId)
-      if (retireOffer && session.offer?.createdAt === offer?.createdAt) {
+      await this.ports.savedReadings.changed('session.activity', sessionId)
+      // R2. An offer this report hid is retired all the same: its row goes.
+      if (
+        retireOffer &&
+        (session.offer === undefined || session.offer.createdAt === offer?.createdAt)
+      ) {
         await this.clearOffer(sessionId)
       }
     }

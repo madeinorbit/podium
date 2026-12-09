@@ -18,7 +18,7 @@ import type { IssueRow, SessionStore } from '../../../store'
 import type { CompleteInput, CompleteResult } from '../../inference/complete'
 import type { SessionFacts, SessionSeatFacts } from '../../sessions/facts'
 import type { SeatFactsQuery } from '../../sessions/records'
-import type { StoredSessionActivity } from '../../sessions/stored-activity'
+import type { SessionActivity } from '../../sessions/session-activity'
 import type { PendingUploadStore } from '../pending-uploads'
 
 /**
@@ -469,11 +469,11 @@ export interface IssueDeps {
           issueId?: IssueId | null
           status: string
           lastActiveAt: string
-          /** The daemon's last activity report, as stored (POD-7679). */
-          activity: StoredSessionActivity
           terminal: { lastResumedAtMs: number }
         }
       | undefined
+    /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
+    activity(sessionId: SessionId): Promise<SessionActivity | undefined>
     isHeld(sessionId: SessionId): boolean
     isWatched(sessionId: SessionId): boolean
     park(sessionId: SessionId): Promise<{ ok: boolean; reason?: string }>

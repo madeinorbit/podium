@@ -126,9 +126,12 @@ function sessionAgentState(d: RuleSqlDialect): string {
   return d.jsonObject(col(sessions.agentStateJson))
 }
 
-/** A session's offer as its record carries it: the offer's time, or NULL. */
+/**
+ * A session's offer as its record carries it: the offer's time, or NULL. An offer input followed
+ * (`input_seen_at` set by the activity report, POD-8050) is absent.
+ */
 const sessionOffer = (): string =>
-  `(SELECT o.${offers.createdAt.name} FROM ${getTableName(offers)} AS o WHERE ${sameWorkspaceAs('o')} AND o.${offers.sessionId.name} = ${col(sessions.id)} AND (${col(sessions.lastInputAt)} IS NULL OR NOT (${col(sessions.lastInputAt)} > o.${offers.createdAt.name})))`
+  `(SELECT o.${offers.createdAt.name} FROM ${getTableName(offers)} AS o WHERE ${sameWorkspaceAs('o')} AND o.${offers.sessionId.name} = ${col(sessions.id)} AND o.${offers.inputSeenAt.name} IS NULL)`
 
 /** A field as a rule reads it; `notNull` when the column never holds NULL. */
 type ColumnSql = FieldSql & { readonly notNull?: boolean }

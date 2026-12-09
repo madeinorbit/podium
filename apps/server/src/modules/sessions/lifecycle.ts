@@ -109,6 +109,7 @@ import type {
 } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
+import { shellActivityInputs } from './session-activity'
 import type { SessionAuthz } from './session-authz'
 import type { SessionBindingReceipts } from './session-binding'
 import type { SessionClientPlane } from './session-client-plane'
@@ -121,7 +122,6 @@ import { SessionStateRegistry } from './session-state/registry'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import type { SessionTeardown } from './session-teardown'
 import { wireSessionLifecycle } from './session-wiring'
-import { shellActivityInputs } from './stored-activity'
 import type { SessionListCaller, SessionView } from './view'
 import type { SessionWorkspace } from './workspace'
 
@@ -397,6 +397,11 @@ export class SessionLifecycle {
   get serverWriter(): SessionWriter {
     return this.deps.writers.lifecycle
   }
+  /** The saved reading `session.activity`'s value, whatever its state (POD-8050). */
+  private async sessionActivity(sessionId: SessionId) {
+    return (await this.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value
+  }
+
   constructor(private readonly deps: SessionLifecycleDeps) {
     // ORDER UNCHANGED — body lives in session-wiring.ts as a verbatim move.
     // scripts/server-construction-order.ts walks that interior (POD-1411).
@@ -1033,11 +1038,12 @@ export class SessionLifecycle {
     )
     const issue = ownerIssueId ? await this.deps.issueAccess.getMeta(ownerIssueId) : undefined
     const lastHeld = this.state.lastHeldAtMs(sessionId)
+    const activity = await this.sessionActivity(sessionId)
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: session.loginHarness !== undefined ? 'login' : 'shell',
-        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
-        ...shellActivityInputs(this.now(), session),
+        // The saved activity report (POD-7679, POD-8050): an input ever reported, the quiet time.
+        ...shellActivityInputs(this.now(), session, activity),
         heldByTab: this.state.isHeld(sessionId, reporterClientId),
         watched: this.state.isWatched(sessionId, reporterClientId),
         lastTabReleased: true,

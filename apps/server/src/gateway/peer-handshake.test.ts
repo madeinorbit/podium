@@ -1057,8 +1057,6 @@ describe('legacy binding ownership handoff', () => {
         durableLabel: `podium-legacy-${machineId}`,
         createdAt: '2026-07-01T00:00:00.000Z',
         lastActiveAt: '2026-07-01T00:00:00.000Z',
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         spawnedBy: null,
         machineId: asMachineId(machineId),

@@ -6,6 +6,7 @@
 import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
 import type { CheckoutsService } from '../checkouts/service'
 import type { GitRefWatch } from '../issues/git-ref-watch'
+import type { SavedReadingPorts } from '../live-readings'
 import type { MachineCommandService } from '../machine-commands/service'
 import type { MachinesService } from '../machines/service'
 import type { MemoryService } from '../memory/service'
@@ -20,7 +21,7 @@ import {
 } from './registry'
 
 /** The features of one workspace the kinds apply through. */
-export interface MachineReportPorts {
+export interface MachineReportPorts extends SavedReadingPorts {
   readonly memory: Pick<
     MemoryService,
     | 'indexConversations'
@@ -125,8 +126,9 @@ export const sessionTitleReport = define({
 })
 
 /**
- * The daemon's activity facts of a session (POD-7679): stored on the session row; the broadcast
- * and the live topics after the commit.
+ * The daemon's activity facts of a session (POD-7679), the source of the saved reading
+ * `session.activity` (POD-8050). The long form of `defineSavedReadingKind`: its merge, the busy
+ * edge and the offer (`reportActivity`).
  */
 export const sessionActivityReport = define({
   kind: K.sessionActivity,

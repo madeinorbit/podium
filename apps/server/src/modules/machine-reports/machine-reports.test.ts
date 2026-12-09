@@ -432,6 +432,7 @@ describe('ownership over the whole registry (6)', () => {
           lastInputAt: null,
           lastHumanInputAt: null,
           lastOutputAt: null,
+          observedAt: '2999-01-01T00:00:00.000Z',
         }
       case 'sessionLastActive':
         return { sessionId, at: '2999-01-01T00:00:00.000Z' }
@@ -492,8 +493,6 @@ describe('ownership over the whole registry (6)', () => {
           durableLabel: `podium-${id}`,
           createdAt: '2026-12-01T00:00:00.000Z',
           lastActiveAt: '2026-12-01T00:00:00.000Z',
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: false,
           workState: null,

@@ -619,7 +619,6 @@ export class SessionMetaOps {
       sessionIds: restored.map(({ session }) => session.sessionId),
       write: async (scope) => {
         await this.ports.store.sessions.restoreDeletedForIssue(scope, issueId)
-        for (const install of installs) await install.write(scope)
       },
       apply: (changes, ledgerCursor) => {
         for (const install of installs) install.apply()

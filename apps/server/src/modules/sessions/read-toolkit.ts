@@ -71,6 +71,11 @@ export interface SessionReadToolkitDeps {
   readSessionFactsByIssue(worktreePath: string | null, issueId: IssueId): Promise<SessionFacts[]>
   /** The sessions spawned by any of these sessions. */
   readSessionFactsSpawnedBy(parentIds: readonly SessionId[]): Promise<SessionFacts[]>
+  /**
+   * R6 (POD-8050): the sessions among these whose saved `session.activity` is LIVE and busy. A
+   * last-known busy (the machine is offline) answers not busy.
+   */
+  liveBusy(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
   /** ONE session by id, wired [POD-1646]. */
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
   /** A KNOWN SET, wired [POD-2322] — the subagent tree, once it is known. */
@@ -125,13 +130,14 @@ export type ReaderRef = SessionId | 'operator'
 export class SessionReadToolkit {
   constructor(private readonly deps: SessionReadToolkitDeps) {}
 
-  private phaseOf(session: {
-    agentState?: { phase?: string | undefined } | undefined
-    busy?: boolean | undefined
-  }): string {
+  /** The phase a reader is shown; `busy` is the live shell busy (R6), for a session with none. */
+  private phaseOf(
+    session: { agentState?: { phase?: string | undefined } | undefined },
+    busy: boolean,
+  ): string {
     const phase = session.agentState?.phase
     if (phase === 'needs_user') return 'blocked'
-    return phase ?? (session.busy ? 'working' : 'idle')
+    return phase ?? (busy ? 'working' : 'idle')
   }
 
   /**
@@ -196,6 +202,9 @@ export class SessionReadToolkit {
       }
     }
     const result: SessionStatusSubagent[] = []
+    const busy = await this.deps.liveBusy(
+      found.filter(({ child }) => visible.has(child.sessionId)).map(({ child }) => child.sessionId),
+    )
     const refs = await this.deps.sessionRefs(
       found.filter(({ child }) => visible.has(child.sessionId)).map(({ child }) => child),
     )
@@ -211,7 +220,7 @@ export class SessionReadToolkit {
         effort: child.observedEffort ?? child.requestedEffort ?? child.effort ?? null,
         contextUsagePercent: child.contextUsagePercent ?? null,
         status: this.shownStatus(child),
-        phase: this.phaseOf(child),
+        phase: this.phaseOf(child, busy.has(child.sessionId)),
       })
     }
     return result
@@ -383,7 +392,10 @@ export class SessionReadToolkit {
       (t: { text: string; done: boolean }) => `[${t.done ? 'x' : ' '}] ${t.text}`,
     )
     const agentPhase = target.agentState?.phase
-    const phase = this.phaseOf(target)
+    const phase = this.phaseOf(
+      target,
+      (await this.deps.liveBusy([target.sessionId])).has(target.sessionId),
+    )
     const error = agentPhase === 'errored' ? (target.agentState?.error ?? null) : null
     return {
       sessionId: target.sessionId,

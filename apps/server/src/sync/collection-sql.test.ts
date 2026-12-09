@@ -57,6 +57,8 @@ interface Planted {
   readonly id: string
   readonly row?: Partial<SessionRow>
   readonly offerAt?: string
+  /** An input the daemon reported after the offer was made (POD-8050: `input_seen_at`). */
+  readonly inputAt?: string
   readonly checkpoint?: AgentRuntimeState
 }
 
@@ -89,9 +91,9 @@ const PLANTED: readonly Planted[] = [
     checkpoint: state('idle', 'done'),
   },
   { id: 's-idle-question', row: { agentState: state('idle', 'question'), status: 'starting' } },
-  { id: 's-offer', row: { lastInputAt: ago(3), issueId: 'iss_a' as IssueId }, offerAt: ago(2) },
+  { id: 's-offer', row: { issueId: 'iss_a' as IssueId }, offerAt: ago(2), inputAt: ago(3) },
   // A later input makes the offer stale: the record carries none.
-  { id: 's-stale-offer', row: { lastInputAt: ago(1) }, offerAt: ago(2) },
+  { id: 's-stale-offer', offerAt: ago(2), inputAt: ago(1) },
   {
     id: 's-archived',
     row: { agentState: state('needs_user'), archived: true, issueId: 'iss_a' as IssueId },
@@ -193,8 +195,6 @@ function sessionRow(
     archived: false,
     workState: null,
     machineId,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
     issueId: null,
@@ -235,6 +235,8 @@ async function plant(store: SessionStore): Promise<void> {
         actions: [],
         createdAt: planted.offerAt,
       })
+      if (planted.inputAt)
+        await store.sessions.markOfferInputSeen(fixtureWriteScope(), id, planted.inputAt)
     }
     if (planted.checkpoint) {
       await store.observationCheckpoints.advanceGeneration(id, 'codex', `thread-${planted.id}`)

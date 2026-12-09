@@ -43,6 +43,7 @@ import {
   type TopicKind,
   type TopicRef,
   type TopicServerMessage,
+  type TopicValueState,
   topicKey,
   topicRefFromRoutingKey,
   topicRoutingKey,
@@ -62,6 +63,36 @@ export const TOPIC_RESEND_DELAY_MS = 250
  * with {@link daemonTopicProducer}. Every method is optional: a kind with no
  * lifecycle (machine condition) only answers snapshots.
  */
+/**
+ * A SAVED READING'S VALUE (POD-8050): the payload with its state and the reporting machine's
+ * time of it. A producer of a saved topic answers `snapshot` with one, and publishes one; the
+ * frame carries `state` and `observedAt` beside the payload. Any other value is a memory-only
+ * topic's payload, sent as it is (absent `state` means live).
+ */
+export class TopicReading {
+  constructor(
+    readonly payload: unknown,
+    readonly state: TopicValueState,
+    readonly observedAt: string,
+  ) {}
+}
+
+/** The payload fields of a value frame: a {@link TopicReading} adds its state and time. */
+function valueFields(value: unknown): {
+  payload?: unknown
+  state?: TopicValueState
+  observedAt?: string
+} {
+  if (value instanceof TopicReading) {
+    return {
+      ...(value.payload !== undefined ? { payload: value.payload } : {}),
+      state: value.state,
+      observedAt: value.observedAt,
+    }
+  }
+  return value !== undefined ? { payload: value } : {}
+}
+
 export interface TopicProducer {
   /** Explicit focus/retry on an already held key. */
   refresh?(id: string): void
@@ -424,7 +455,7 @@ export class TopicRouting {
       type: 'topicSnapshot',
       key: state.key,
       position: { epoch: state.epoch, seq: state.seq },
-      ...(payload !== undefined ? { payload } : {}),
+      ...valueFields(payload),
     }
   }
 
@@ -490,7 +521,7 @@ export class TopicRouting {
       type: 'topicUpdate',
       key: state.key,
       position: { epoch: state.epoch, seq: state.seq },
-      ...(payload !== undefined ? { payload } : {}),
+      ...valueFields(payload),
     })
     // Coalescing by key makes this unreachable at the cap, but the registry was
     // changed by the router itself, so the producer rule still has to run.

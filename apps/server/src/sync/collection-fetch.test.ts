@@ -170,7 +170,6 @@ const SESSIONS: readonly PlantedSession[] = [
     owner: 'a',
     row: {
       status: 'exited',
-      lastInputAt: ago(3),
       lastActiveAt: ago(3),
       issueId: 'iss_grand' as IssueId,
     },
@@ -239,8 +238,6 @@ function sessionRow(
     archived: false,
     workState: null,
     machineId,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'user',
     issueId: null,

@@ -1661,8 +1661,6 @@ describe('StewardService stored subscriptions (Phase B)', () => {
       durableLabel: 'podium-esess',
       createdAt: T,
       lastActiveAt: T,
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,

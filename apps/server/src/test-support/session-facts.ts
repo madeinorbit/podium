@@ -26,8 +26,9 @@ import type { SeatFactsQuery } from '../modules/sessions/records'
  * WIRED read and should keep using one.
  */
 export function metaAsFacts(
-  // A fixture may state the two readings only a running process has (POD-6764):
-  // they are facts of a resident session, never record fields.
+  // A fixture may state the reading only a running process has (POD-6764): a fact of a
+  // resident session, never a record field. (A shell's busy is the saved reading
+  // `session.activity`, POD-8050: `sessionReadPorts().liveBusy` answers it.)
   meta: SessionMeta & { busy?: boolean; contextUsagePercent?: number },
 ): SessionFacts {
   return {
@@ -52,7 +53,6 @@ export function metaAsFacts(
     ...(meta.stoppedAt ? { stoppedAt: meta.stoppedAt } : {}),
     ...(meta.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
     ...(meta.agentState ? { agentState: meta.agentState } : {}),
-    busy: meta.busy === true,
     ...(meta.resume ? { resume: meta.resume } : {}),
     ...(meta.workState ? { workState: meta.workState } : {}),
     ...(meta.model ? { model: meta.model } : {}),
@@ -114,10 +114,22 @@ export function sessionReadPorts(source: () => readonly SessionMeta[]): {
   sessionById(sessionId: SessionId): Promise<SessionMeta | undefined>
   listSessionsForIssue(worktreePath: string | null, issueId: IssueId): Promise<SessionMeta[]>
   sessionsById(sessionIds: Iterable<SessionId>): Promise<SessionMeta[]>
+  liveBusy(sessionIds: readonly SessionId[]): Promise<ReadonlySet<SessionId>>
 } {
   const facts = () => metasAsFacts(source())
   const running = (s: SessionFacts) => s.status === 'live' || s.status === 'starting'
   return {
+    // A fixture's `busy` stands for a LIVE saved busy (POD-8050).
+    liveBusy: async (sessionIds) => {
+      const wanted = new Set(sessionIds)
+      return new Set(
+        source()
+          .filter(
+            (meta) => wanted.has(meta.sessionId) && (meta as { busy?: boolean }).busy === true,
+          )
+          .map((meta) => meta.sessionId),
+      )
+    },
     runningSessionFacts: () => facts().filter(running),
     readSessionFacts: async () => facts(),
     readSessionFactsByIds: async (sessionIds) => {

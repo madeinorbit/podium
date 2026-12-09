@@ -87,12 +87,6 @@ export interface SessionTerminalInit {
   toDaemon: Send<ControlMessage>
   sendInput?: Send<DaemonPtyInputBatch>
   lastResumedAt?: string | null
-  /**
-   * Whether the session printed before this terminal was built: the daemon's last activity
-   * report has a last output (POD-7679). Output this terminal forwarded counts too; the server
-   * keeps no count of it. Absent: never.
-   */
-  outputSeen?: () => boolean
   onTranscriptAvailable?: () => void
   /**
    * Whether this session asks its daemon for a token-level watch while a viewer
@@ -249,7 +243,12 @@ export class SessionTerminal {
     this.resumedAtMs_ = Date.now()
   }
 
-  attachClient(client: ClientConn): void {
+  /**
+   * A viewer attached. `outputSeen`: the session printed before, as the saved activity's last
+   * output says (POD-7679, POD-8050), read by the caller; output this terminal forwarded counts
+   * too. The server keeps no count of it.
+   */
+  attachClient(client: ClientConn, outputSeen = false): void {
     this.clients.set(client.id, client)
     if (this.controllerId === null) {
       this.setController(client.id, client)
@@ -263,7 +262,7 @@ export class SessionTerminal {
       geometry: { ...this.geometry },
       epoch: this.epoch,
       resumed: true,
-      outputSeen: this.forwardedOutput || this.init.outputSeen?.() === true,
+      outputSeen: this.forwardedOutput || outputSeen,
     })
     // Before the first bind, wait for it to decide. Picture sessions get the
     // picture and tail; a bind without pictures releases viewers to live bytes.

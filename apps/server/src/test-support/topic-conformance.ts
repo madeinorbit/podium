@@ -56,11 +56,13 @@ import { createDaemonTopicIngress } from '../gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { DesktopTopic } from '../modules/desktop/topic'
+import { SavedReadings } from '../modules/live-readings'
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/quota-topic'
 import { type SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
 import { Session } from '../modules/sessions/session'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import type { SavedSessionActivityRow } from '../store/saved-readings'
 
 export const MACHINE = asMachineId('m-conformance')
 export const OTHER_MACHINE = asMachineId('m-other')
@@ -289,6 +291,14 @@ export interface TopicWorld {
     readonly live: SessionLiveTopics
     produce(kind: SessionLiveKind): Promise<void>
   }
+  /**
+   * The saved reading `session.activity` (POD-8050) over an in-memory table: `produce` saves a
+   * newer value of the running session, as its machine's report does, and sends it on.
+   */
+  readonly activity: {
+    readonly readings: SavedReadings
+    produce(): Promise<void>
+  }
   /** The `session.murmurLabel` producer over a fake model: each produce is a new call in flight. */
   readonly murmur: {
     readonly topic: MurmurLabelTopic
@@ -485,6 +495,30 @@ export async function createTopicWorld(
     stop: (id) => sessionLive.stop(kind, asSessionId(id)),
     snapshot: (id) => sessionLive.snapshot(kind, asSessionId(id)),
   })
+  // POD-8050: the saved reading `session.activity` over an in-memory table, live while the
+  // session's machine is attached.
+  const savedActivity = new Map<string, SavedSessionActivityRow>()
+  let activityReading = 0
+  const savedReadings = new SavedReadings({
+    repository: {
+      saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
+        savedActivity.set(sessionId, {
+          sessionId,
+          value,
+          observedAt,
+          machineId,
+          savedAt: 0,
+          session: { status: 'live', machineId: MACHINE, deleted: false },
+        })
+        return true
+      },
+      sessionActivities: async (ids) =>
+        new Map(ids.flatMap((id) => (savedActivity.has(id) ? [[id, savedActivity.get(id)!]] : []))),
+    },
+    links: { linked: async (ids) => new Set(daemon.connected ? ids : []) },
+    publish: (topic, id, value) => topics.publish(topic, id, value),
+    defer: (fn) => void Promise.resolve().then(fn),
+  })
   // POD-7526: a session's desktop, produced by the session's machine.
   const desktopTopic = new DesktopTopic({
     machineOf: (id) => (id === SESSION || id === OTHER_SESSION ? MACHINE : undefined),
@@ -524,6 +558,7 @@ export async function createTopicWorld(
       sessionProducer('session.terminalState'),
     ),
     'session.condition': counted('session.condition', sessionProducer('session.condition')),
+    'session.activity': counted('session.activity', savedReadings.producer('session.activity')),
     'machine.condition': counted('machine.condition', {
       snapshot: (id) => conditions.snapshot(asMachineId(id)),
     }),
@@ -642,6 +677,26 @@ export async function createTopicWorld(
       async produce() {
         quotaReading += 1
         await quotaTopic.pass()
+      },
+    },
+    activity: {
+      readings: savedReadings,
+      async produce() {
+        activityReading += 1
+        await savedReadings.saveReading(
+          'session.activity',
+          SESSION,
+          {
+            busy: activityReading % 2 === 1,
+            active: true,
+            lastInputAt: new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString(),
+            lastHumanInputAt: null,
+            lastOutputAt: null,
+          },
+          new Date(Date.UTC(2026, 10, 10, 0, 0, activityReading)).toISOString(),
+          MACHINE,
+        )
+        await savedReadings.changed('session.activity', SESSION)
       },
     },
     murmur: {

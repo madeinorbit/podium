@@ -29,7 +29,7 @@
  * Everything else (numbers, repeats, epochs, sizes, shapes, ownership, parking, confirmation) is
  * the mechanism's (`service.ts`); a kind author writes none of it.
  */
-import type { MachineId, SessionId } from '@podium/model'
+import type { MachineId, SessionId, SessionStatus } from '@podium/model'
 import type { MachineReportKindSpec, MachineReportSpecRemoval } from '@podium/protocol/daemon'
 import type { z } from 'zod'
 
@@ -55,6 +55,11 @@ export interface MachineReportApplyContext<Ports = unknown> {
    * leaves the record to that result, so the batch writes one change for it (POD-8015).
    */
   readonly later: readonly { readonly kind: string; readonly body: unknown }[]
+  /**
+   * A session subject's one report (`apply`, `afterCommit`): the session row's status as the
+   * batch's ownership read found it (POD-8050). Absent for a machine subject and a run.
+   */
+  readonly sessionStatus?: SessionStatus
 }
 
 export interface ReportKindDefinition<

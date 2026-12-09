@@ -152,8 +152,6 @@ async function world(history: number): Promise<World> {
           durableLabel: `podium-${s.id}`,
           createdAt: s.createdAt,
           lastActiveAt: s.lastActiveAt,
-          lastOutputAt: null,
-          lastInputAt: null,
           lastResumedAt: null,
           archived: s.archived,
           workState: null,

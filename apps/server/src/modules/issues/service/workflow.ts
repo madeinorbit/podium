@@ -40,7 +40,7 @@ import { afterCommit } from '../../../store/executor/executor'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
 import type { LocalRefreshChange } from '../../local-refresh'
 import type { MachineCommandView } from '../../machine-commands'
-import { shellActivityInputs } from '../../sessions/stored-activity'
+import { shellActivityInputs } from '../../sessions/session-activity'
 import { resolveShellOwningIssue } from '../../shells/service'
 import { deepestOwner } from '../folder-owner'
 import { registerWorktreeFreeApplier } from '../worktree-free-command'
@@ -1407,11 +1407,12 @@ export class IssueGitWorkflowModule {
     )
     const ownerRow = ownerIssueId ? await this.store.row(ownerIssueId) : undefined
     const issueClosed = ownerRow ? this.store.isClosed(ownerRow) : false
+    const activity = await policy.activity(sessionId)
     const decision = decideShellLifetime(
       buildShellLifetimeInputs({
         purpose: live.loginHarness !== undefined ? 'login' : 'shell',
-        // The stored activity report (POD-7679): an input ever reported, and the quiet time.
-        ...shellActivityInputs(Date.now(), live),
+        // The saved activity report (POD-7679, POD-8050): an input ever reported, the quiet time.
+        ...shellActivityInputs(Date.now(), live, activity),
         heldByTab: policy.isHeld(sessionId),
         watched: policy.isWatched(sessionId),
         lastTabReleased: false,

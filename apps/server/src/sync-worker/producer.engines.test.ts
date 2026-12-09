@@ -200,8 +200,6 @@ function session(id: string): SessionRow {
     archived: false,
     workState: null,
     machineId: asMachineId('machine-1'),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
   } as SessionRow
 }

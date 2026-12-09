@@ -56,18 +56,6 @@ function client(id: string): ClientConn {
   } as unknown as ClientConn
 }
 
-/** The daemon's activity report of a submitted command line, as the server stores it. */
-function reportBusy(session: Session): void {
-  const at = '2026-11-10T00:00:05.000Z'
-  session.activity = {
-    lastInputAt: at,
-    lastHumanInputAt: at,
-    lastOutputAt: null,
-    active: true,
-    busy: true,
-  }
-}
-
 function fixture(
   options: {
     resident?: boolean
@@ -103,10 +91,7 @@ describe('session live topics (POD-6764)', () => {
       controllerIdentity: expect.anything(),
       geometry: { cols: 132, rows: 43 },
     })
-    expect(await topics.snapshot('session.condition', ID)).toEqual({
-      busy: false,
-      requestsGated: 0,
-    })
+    expect(await topics.snapshot('session.condition', ID)).toEqual({ requestsGated: 0 })
     expect(stored).not.toHaveBeenCalled()
   })
 
@@ -118,7 +103,6 @@ describe('session live topics (POD-6764)', () => {
       resident: false,
       row: {
         geometry: { cols: 132, rows: 43 },
-        lastInputAt: '2026-11-09T10:00:00.000Z',
         status: 'hibernated',
         exitCode: null,
       },
@@ -127,18 +111,14 @@ describe('session live topics (POD-6764)', () => {
       controller: null,
       geometry: { cols: 132, rows: 43 },
     })
-    expect(await topics.snapshot('session.condition', ID)).toEqual({
-      busy: false,
-      requestsGated: 0,
-      lastInputAt: '2026-11-09T10:00:00.000Z',
-    })
+    expect(await topics.snapshot('session.condition', ID)).toEqual({ requestsGated: 0 })
     expect(stored).toHaveBeenCalledTimes(2)
   })
 
   it('a stopped session states its exit; a session that is gone is unknown', async () => {
     const exited = fixture({
       resident: false,
-      row: { geometry: { cols: 100, rows: 30 }, lastInputAt: null, status: 'exited', exitCode: 3 },
+      row: { geometry: { cols: 100, rows: 30 }, status: 'exited', exitCode: 3 },
     })
     expect(await exited.topics.snapshot('session.terminalState', ID)).toEqual({
       controller: null,
@@ -153,7 +133,7 @@ describe('session live topics (POD-6764)', () => {
   it('a session that became resident while its row was read answers from its terminal', async () => {
     const { sessions, session, topics } = fixture({
       resident: false,
-      row: { geometry: { cols: 80, rows: 24 }, lastInputAt: null, status: 'live', exitCode: null },
+      row: { geometry: { cols: 80, rows: 24 }, status: 'live', exitCode: null },
     })
     const pending = topics.snapshot('session.terminalState', ID)
     session.terminal.applyDaemonGeometry({ cols: 150, rows: 50 })
@@ -185,7 +165,7 @@ describe('session live topics (POD-6764)', () => {
     expect(sent).toHaveLength(1)
   })
 
-  it('control changes reach the terminal state; busy and context use reach the condition', () => {
+  it('control changes reach the terminal state; context use reaches the condition', () => {
     const { session, topics, sent } = fixture()
     for (const kind of ['session.terminalState', 'session.condition'] as const) {
       topics.start(kind, ID)
@@ -197,14 +177,6 @@ describe('session live topics (POD-6764)', () => {
       kind: 'session.terminalState',
       value: { controller: 'a' },
     })
-
-    // The daemon reports a command line submitted (POD-7679): the shell is busy, and the stored
-    // report rechecks the topic.
-    reportBusy(session)
-    topics.changed(ID)
-    const busy = sent.filter((s) => s.kind === 'session.condition').at(-1)
-    expect(busy?.value).toMatchObject({ busy: true })
-    expect((busy?.value as { lastInputAt?: string }).lastInputAt).toEqual(expect.any(String))
 
     // A context reading is not the terminal's: the session broadcast rechecks.
     session.setContextUsagePercent(42)
@@ -266,7 +238,6 @@ describe('session live topics (POD-6764)', () => {
     }
     session.terminal.attachClient(client('a'))
     session.terminal.applyDaemonGeometry({ cols: 120, rows: 40 })
-    reportBusy(session)
     topics.changed(ID)
     sent.length = 0
 
@@ -276,10 +247,9 @@ describe('session live topics (POD-6764)', () => {
       controller: null,
       geometry: { cols: 120, rows: 40 },
     })
-    expect(sent.find((s) => s.kind === 'session.condition')?.value).toMatchObject({
-      busy: false,
-      requestsGated: 0,
-    })
+    // The condition at rest is what was sent (nothing gated, no context): no frame. Busy is
+    // the saved reading `session.activity` now (POD-8050), not a fact this process drops.
+    expect(sent.find((s) => s.kind === 'session.condition')).toBeUndefined()
   })
 
   describe('a stopped session context, from its transcript (POD-7657)', () => {
@@ -302,7 +272,6 @@ describe('session live topics (POD-6764)', () => {
     }
     const row: StoredSessionLive = {
       geometry: { cols: 80, rows: 24 },
-      lastInputAt: null,
       status: 'hibernated',
       exitCode: null,
     }

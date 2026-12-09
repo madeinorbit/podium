@@ -71,8 +71,6 @@ async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number
       durableLabel: `setup-session-${i}`,
       createdAt: '2026-11-01T00:00:00.000Z',
       lastActiveAt: '2026-11-01T00:00:00.000Z',
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: true,
       workState: null,

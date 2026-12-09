@@ -165,8 +165,6 @@ export async function seedCorpusSessions(store: SessionStore) {
         durableLabel: `podium-${s.id}`,
         createdAt: s.createdAt,
         lastActiveAt: s.lastActiveAt,
-        lastOutputAt: null,
-        lastInputAt: index % 10 === 0 ? '2026-09-01T00:00:00.000Z' : null,
         lastResumedAt: null,
         archived: s.archived,
         workState: index % 9 === 0 ? 'done' : null,

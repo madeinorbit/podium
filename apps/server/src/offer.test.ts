@@ -45,6 +45,7 @@ async function personTyped(reg: SessionRegistry, sessionId: string, atIso: strin
     lastInputAt: atIso,
     lastHumanInputAt: atIso,
     lastOutputAt: null,
+    observedAt: atIso,
   })
 }
 
@@ -52,6 +53,17 @@ async function metaOffer(reg: SessionRegistry, sessionId: string) {
   return (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
     (s) => s.sessionId === sessionId,
   )?.offer
+}
+
+/**
+ * Input after the offer hid it (`offers.input_seen_at`, POD-8050): it reads absent, and its row
+ * stays, because no turn retired it.
+ */
+async function hiddenNotRetired(reg: SessionRegistry, sessionId: string) {
+  expect(await metaOffer(reg, sessionId)).toBeUndefined()
+  expect(await reg.sessionStore.sessions.offerCreatedAt(asSessionId(sessionId))).toBeTypeOf(
+    'string',
+  )
 }
 
 describe('agent action offer', () => {
@@ -506,7 +518,7 @@ describe('agent action offer', () => {
     await reg2.dispose()
   })
 
-  it('boot reconciliation: user input after the offer drops it on reload', async () => {
+  it('an offer input followed reads absent on reload, and its row stays, hidden', async () => {
     const dir = trackTmp('podium-offer-')
     const file = join(dir, 'store.db')
     const reg = await SessionRegistry.create(await openTestStore(file), undefined, {
@@ -521,13 +533,10 @@ describe('agent action offer', () => {
     const createdAt = (await metaOffer(reg, sessionId))?.createdAt as string
     await reg.dispose()
 
-    // The user typed into the session after the offer was posted (e.g. via the
-    // raw PTY while the server was down / before the stale-clear shipped).
+    // Input followed the offer: the activity report marked it seen (POD-8050).
+    const seenAt = new Date(Date.parse(createdAt) + 60_000).toISOString()
     const db = openDatabase(file)
-    db.prepare('UPDATE sessions SET last_input_at = ? WHERE id = ?').run(
-      new Date(Date.parse(createdAt) + 60_000).toISOString(),
-      sessionId,
-    )
+    db.prepare('UPDATE offers SET input_seen_at = ? WHERE session_id = ?').run(seenAt, sessionId)
     db.close()
 
     const reg2 = await SessionRegistry.create(await openTestStore(file), undefined, {
@@ -536,9 +545,11 @@ describe('agent action offer', () => {
     expect(await metaOffer(reg2, sessionId)).toBeUndefined()
     await reg2.dispose()
 
-    // ...and the offers table row is gone too, not just the in-memory overlay.
+    // The boot writes nothing: the row is kept, marked seen.
     const check = openDatabase(file)
-    expect(check.prepare('SELECT COUNT(*) n FROM offers').get()).toEqual({ n: 0 })
+    expect(check.prepare('SELECT input_seen_at FROM offers').all()).toEqual([
+      { input_seen_at: seenAt },
+    ])
     check.close()
   })
 
@@ -619,17 +630,17 @@ describe('agent action offer', () => {
       expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
     })
 
-    it('a boot replay of the turn that produced the offer (older event-time) leaves it', async () => {
+    it('typing hides it; a boot replay of the turn that produced the offer (older event-time) retires nothing', async () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: working(minusMinute(createdAt)),
       })
-      expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
+      await hiddenNotRetired(reg, sessionId)
     })
 
-    it('non-working phases and continued working do not clear', async () => {
+    it('typing hides it; non-working phases and continued working retire nothing', async () => {
       const { reg, sessionId, createdAt } = await seed()
       await typeIntoPty(reg, sessionId, createdAt)
       // Turn end after the offer — the offer is exactly for this moment.
@@ -637,7 +648,7 @@ describe('agent action offer', () => {
         sessionId,
         state: idle(plusMinute(createdAt)),
       })
-      expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
+      await hiddenNotRetired(reg, sessionId)
       // working → working (hook updates mid-turn) never re-triggers: only the
       // ENTRY into working counts, so an offer set mid-turn survives its turn.
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
@@ -660,7 +671,7 @@ describe('agent action offer', () => {
         sessionId,
         state: working(plusMinute(plusMinute(createdAt))),
       })
-      expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
+      await hiddenNotRetired(reg, sessionId)
     })
   })
 
@@ -743,11 +754,11 @@ describe('agent action offer', () => {
       expect(await metaOffer(reg, sessionId)).toBeUndefined()
     })
 
-    it('a turn that opened BEFORE the offer cannot consume it', async () => {
+    it('typing hides it; a turn that opened BEFORE the offer retires nothing', async () => {
       const { reg, sessionId, createdAt, report } = await seed('claude-code')
       await typeIntoPty(reg, sessionId, shift(createdAt, 30))
       await report(state('working', shift(createdAt, -30)))
-      expect((await metaOffer(reg, sessionId))?.message).toBe(OFFER.message)
+      await hiddenNotRetired(reg, sessionId)
     })
 
     it('the turn end that posts the offer leaves it', async () => {
@@ -787,9 +798,10 @@ describe('offer retirement across awaited owner notification', () => {
       )
       vi.setSystemTime(new Date('2026-09-07T12:01:00.000Z'))
       await personTyped(reg, sessionId, '2026-09-07T12:01:00.000Z')
-      expect(reg.modules.sessions.sessions.get(sessionId)?.activity.lastHumanInputAt).toBe(
-        '2026-09-07T12:01:00.000Z',
-      )
+      expect(
+        (await reg.modules.savedReadings!.readSavedReading('session.activity', sessionId))?.value
+          .lastHumanInputAt,
+      ).toBe('2026-09-07T12:01:00.000Z')
       vi.spyOn(reg.modules.sessions.inbox, 'stateChanged').mockImplementationOnce(async () => {
         entered()
         await released

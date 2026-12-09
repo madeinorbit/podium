@@ -915,18 +915,15 @@ export const RECORD_SOURCES: RecordSources = {
     ),
   ],
   session: [
-    // Not the activity and terminal counters and times or the terminal size: these are live
-    // topics, not record fields (POD-6764). The record carries `last_active_at`, which only the
-    // daemon's reports move: sessionLastActive at most once per 5 minutes per session (POD-7678,
-    // POD-8052).
+    // Not the terminal size: it is a live topic, not a record field (POD-6764). The terminal
+    // activity is the saved reading `session.activity`, in a table of its own outside the change
+    // log (POD-8050). The record carries `last_active_at`, which only the daemon's reports move:
+    // sessionLastActive at most once per 5 minutes per session (POD-7678, POD-8052).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
     // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback
     // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
-    // stored agent state was reported live, which only the server's boot reads (POD-7757). Nor
-    // the daemon's activity report (`last_human_input_at`, `active`, `busy`, POD-7679), which
-    // client apps read from the `session.condition` topic; `input_count` and `output_count` are
-    // read and written by nothing since then.
+    // stored agent state was reported live, which only the server's boot reads (POD-7757).
     byId(sessions, sessions.id, {
       reads: {
         allBut: [
@@ -935,13 +932,6 @@ export const RECORD_SOURCES: RecordSources = {
           sessions.titleLocked,
           sessions.terminalCols,
           sessions.terminalRows,
-          sessions.inputCount,
-          sessions.outputCount,
-          sessions.lastOutputAt,
-          sessions.lastInputAt,
-          sessions.lastHumanInputAt,
-          sessions.active,
-          sessions.busy,
           sessions.workingMsTotal,
           sessions.conversationBinding,
         ],
@@ -954,6 +944,8 @@ export const RECORD_SOURCES: RecordSources = {
         derived: [`{row}.${sessions.conversationBinding.name} IS NOT DISTINCT FROM 'never'`],
       },
     }),
+    // Every column of the offer, `input_seen_at` included (POD-8050): input that hides the offer
+    // is one captured change of the session record.
     own(offers, [offers.sessionId], (key) => str(key[0]), {
       rows: ofLiveSession(offers.sessionId),
     }),

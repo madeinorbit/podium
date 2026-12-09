@@ -247,8 +247,12 @@ const idle: AgentRuntimeState = {
  */
 const IDENTITY_STATEMENTS = 27
 
-/** The activity report of one session (POD-7679), measured on the polaris VM. */
-const ACTIVITY_STATEMENTS = 6
+/**
+ * The activity report of one session (POD-7679), measured on the polaris VM. POD-8050: the value
+ * is the saved reading `session.activity`, read and upserted in its own table; the session row
+ * is written only for the last-active time. Measured on vega2: 6 -> 5.
+ */
+const ACTIVITY_STATEMENTS = 5
 
 /**
  * The last-active report of one session (POD-7678), measured on vega3 over integrate 2bd7423b01
@@ -300,13 +304,12 @@ describe('daemon frames: pinned statement counts at 5 and 200', () => {
             lastInputAt: at(30),
             lastHumanInputAt: at(30),
             lastOutputAt: at(31),
+            observedAt: at(31),
           }),
         async (f) => {
-          expect(await f.store.sessions.getSession(f.ids[0]!)).toMatchObject({
-            active: true,
-            busy: true,
-            lastHumanInputAt: at(30),
-          })
+          expect(
+            (await f.store.savedReadings.sessionActivities([f.ids[0]!])).get(f.ids[0]!),
+          ).toMatchObject({ value: { active: true, busy: true, lastHumanInputAt: at(30) } })
         },
       ),
       // POD-7679: the mechanism's statements and the session row's write, constant in the

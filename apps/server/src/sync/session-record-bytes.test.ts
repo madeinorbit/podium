@@ -64,8 +64,6 @@ async function world(): Promise<Fixture> {
       archived: false,
       workState: null,
       machineId: store.hostMachine!.id,
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: null,
     } as never)

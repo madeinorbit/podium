@@ -31,6 +31,7 @@ import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
 import { type CoreWorkspaceOp, ON_DEMAND_WORKSPACES_ENV } from './core-test-on-demand'
 import type { CoreQueuedInputOp } from './core-test-queued-input'
 import type { CoreRecurringTimerOp } from './core-test-recurring-timers'
+import type { CoreSavedReadingsOp } from './core-test-saved-readings'
 import type { MailMove } from './mail-move'
 import type { TestStoreEngine } from './pg-test-database'
 import type { CoreSessionFollowUpOp } from './session-follow-ups'
@@ -303,6 +304,7 @@ export type CoreTestCommand =
   | ({ type: 'machineQueries'; id: number } & CoreMachineQueriesOp)
   /** One named workspace of a Core that loads its workspaces on demand (POD-8102). */
   | ({ type: 'workspace'; id: number } & CoreWorkspaceOp)
+  | ({ type: 'savedReadings'; id: number } & CoreSavedReadingsOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectOnceDone'; id: number; value?: unknown; error?: string }
@@ -329,6 +331,7 @@ export type CoreTestReply =
   | { type: 'machineReportsDone'; id: number; value?: unknown; error?: string }
   | { type: 'machineQueriesDone'; id: number; value?: unknown; error?: string }
   | { type: 'workspaceDone'; id: number; value?: unknown; error?: string }
+  | { type: 'savedReadingsDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
 export interface CoreSyncChild {
@@ -929,6 +932,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async savedReadings(op: CoreSavedReadingsOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'savedReadingsDone' }> =>
+          reply.type === 'savedReadingsDone' && reply.id === id,
+        () => describe('running a saved readings operation'),
+        10_000,
+      )
+      child.send({ type: 'savedReadings', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async memoryRefresh(op: CoreMemoryRefreshOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1474,6 +1491,10 @@ export async function startCoreTestCluster(
     /** Machine queries and `machine_links` through process `index` (POD-8030). */
     async machineQueries(index: number, op: CoreMachineQueriesOp): Promise<unknown> {
       return await coreAt(index).machineQueries(op)
+    },
+    /** The saved reading `session.activity` through process `index`'s module (POD-8050). */
+    async savedReadings(index: number, op: CoreSavedReadingsOp): Promise<unknown> {
+      return await coreAt(index).savedReadings(op)
     },
     /** Observe settings, fencing and git attribution in one real server process. */
     async memoryRefresh(index: number, op: CoreMemoryRefreshOp): Promise<unknown> {

@@ -302,7 +302,7 @@ describe('oracle: activity flush and cumulative compute', () => {
     }
     // The server counts no output since POD-7679: frames write nothing.
     expect(writes).not.toHaveBeenCalled()
-    // The daemon's activity report is what moves the row: one write.
+    // The daemon's activity report is saved apart from the row (POD-8050): no session write.
     const activity = {
       sessionId,
       active: true,
@@ -310,13 +310,12 @@ describe('oracle: activity flush and cumulative compute', () => {
       lastInputAt: null,
       lastHumanInputAt: null,
       lastOutputAt: '2999-01-01T00:00:01.000Z',
+      observedAt: '2999-01-01T00:00:01.000Z',
     }
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
-    expect(writes).toHaveBeenCalledTimes(1)
-    expect(
-      (await o.store.sessions.loadSessions()).find((row) => row.id === sessionId)?.lastOutputAt,
-    ).toBe('2999-01-01T00:00:01.000Z')
-    writes.mockClear()
+    expect(writes).not.toHaveBeenCalled()
+    const saved = await o.store.savedReadings.sessionActivities([sessionId])
+    expect(saved.get(sessionId)?.value.lastOutputAt).toBe('2999-01-01T00:00:01.000Z')
     await reportToServer(o.reg, o.reg.sessionStore.hostMachine!.id, 'sessionActivity', activity)
     expect(writes).not.toHaveBeenCalled()
 

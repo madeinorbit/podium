@@ -640,8 +640,6 @@ describe('subscriptions store (Phase B)', () => {
         durableLabel: `podium-${id}`,
         createdAt: T1,
         lastActiveAt: T1,
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,

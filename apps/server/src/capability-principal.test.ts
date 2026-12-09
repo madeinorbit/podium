@@ -56,8 +56,6 @@ const row = (id: string, owner = BOB, spawnedBy: string | null = null): SessionR
   archived: false,
   workState: null,
   machineId: asMachineId('machine-1'),
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
   spawnedBy,
 })

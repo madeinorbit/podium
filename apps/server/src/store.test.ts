@@ -200,8 +200,6 @@ function row(overrides: Partial<SessionRow> = {}): SessionRow {
     createdAt: '2026-06-09T00:00:00.000Z',
     lastActiveAt: '2026-06-09T00:00:00.000Z',
     geometry: { cols: 80, rows: 24 },
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     // The machine column is NOT NULL with no default (POD-318), so every row —
     // including this fixture — names the machine it belongs to.
@@ -288,14 +286,13 @@ describe('SessionStore sessions', () => {
       loginHarness: 'claude-code',
     })
     const batch = [
-      row({ id: asSessionId('a'), title: 'first', busy: true }),
+      row({ id: asSessionId('a'), title: 'first' }),
       row({
         id: asSessionId('b'),
         createdAt: '2026-06-10T00:00:00.000Z',
         conversationBinding: 'never',
         loginHarness: null,
         status: 'live',
-        lastHumanInputAt: '2026-06-10T00:00:07.000Z',
       }),
       row({ id: asSessionId('c'), geometry: { cols: 120, rows: 40 } }),
     ]
@@ -313,7 +310,6 @@ describe('SessionStore sessions', () => {
       conversationBinding: 'bound',
       loginHarness: 'claude-code',
       status: 'live',
-      lastHumanInputAt: '2026-06-10T00:00:07.000Z',
     })
 
     // Every row is checked before the first is written.
@@ -600,7 +596,7 @@ describe('SessionStore sessions', () => {
     await store.close()
   })
 
-  it('round-trips the activity timestamps (output/input/resumed)', async () => {
+  it('round-trips the resumed timestamp (activity is a saved reading, POD-8050)', async () => {
     const store = await openTestStore(':memory:')
     await seedSessionRow(
       store,
@@ -608,19 +604,15 @@ describe('SessionStore sessions', () => {
       row({
         id: asSessionId('s1'),
         durableLabel: 'podium-s1',
-        lastOutputAt: '2026-06-29T01:00:00.000Z',
-        lastInputAt: '2026-06-29T02:00:00.000Z',
         lastResumedAt: '2026-06-29T03:00:00.000Z',
       }),
     )
     const [r] = await store.sessions.loadSessions()
-    expect(r?.lastOutputAt).toBe('2026-06-29T01:00:00.000Z')
-    expect(r?.lastInputAt).toBe('2026-06-29T02:00:00.000Z')
     expect(r?.lastResumedAt).toBe('2026-06-29T03:00:00.000Z')
     await store.close()
   })
 
-  it('reads null activity timestamps for a row that never had them', async () => {
+  it('reads a null resumed timestamp for a row that never had one', async () => {
     const store = await openTestStore(':memory:')
     await seedSessionRow(
       store,
@@ -628,8 +620,6 @@ describe('SessionStore sessions', () => {
       row({ id: asSessionId('s2'), durableLabel: 'podium-s2' }),
     )
     const [r] = await store.sessions.loadSessions()
-    expect(r?.lastOutputAt).toBeNull()
-    expect(r?.lastInputAt).toBeNull()
     expect(r?.lastResumedAt).toBeNull()
     await store.close()
   })

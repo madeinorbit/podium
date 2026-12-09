@@ -141,8 +141,6 @@ async function session(over: Partial<SessionRow> = {}): Promise<SessionRow> {
     durableLabel: `d${seq}`,
     createdAt: '2026-08-01T00:00:00.000Z',
     lastActiveAt: '2026-08-01T00:00:00.000Z',
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     archived: false,
     workState: null,

@@ -14,7 +14,6 @@ import type {
 import type { SeatFactsQuery, SessionRecordReads } from './records'
 import { Session, type SessionDurableFields } from './session'
 import { isRunningStatus, type SessionIdentity, type SessionRecord } from './session-record'
-import { storedBusy } from './stored-activity'
 
 /**
  * THE CHEAP SESSION READ — WHAT THE SERVER KNOWS ABOUT ITSELF [POD-3857].
@@ -100,9 +99,6 @@ export interface SessionFacts {
   stoppedAt?: string
   exitCode?: number
   agentState?: AgentRuntimeState
-  /** Terminal busy flag — "a turn is in flight" for a session whose harness
-   *  reports no phase at all. */
-  busy: boolean
   resume?: ResumeRef
   workState?: WorkState
   model?: string
@@ -142,13 +138,15 @@ export type SessionSeatFacts = Pick<
  *  may never grow a call into the store or another service. */
 export function sessionFactsOf(session: Session): SessionFacts {
   session.freshenDurable()
-  // Busy is the daemon's last activity report, as stored (POD-7679).
-  return factsOf(session, storedBusy(session), session.contextUsagePercent)
+  return factsOf(session, session.contextUsagePercent)
 }
 
-/** A durable record's facts (POD-6160): busy as the daemon last reported it (POD-7679). */
+/**
+ * A durable record's facts (POD-6160). A shell's busy is no fact: it is the saved reading
+ * `session.activity` (POD-8050), which a reader that needs it asks for.
+ */
 export function recordFactsOf(record: SessionRecord): SessionFacts {
-  return factsOf(record, storedBusy(record))
+  return factsOf(record)
 }
 
 /** Either answer's facts: a resident session's or a durable record's. */
@@ -159,7 +157,6 @@ export function subjectFacts(subject: Session | SessionRecord): SessionFacts {
 /** THE facts projection, over a live session or a durable record. */
 function factsOf(
   session: SessionIdentity & SessionDurableFields,
-  busy: boolean,
   // A live reading (POD-6764): only a session this process runs has one.
   contextUsagePercent?: number,
 ): SessionFacts {
@@ -180,7 +177,6 @@ function factsOf(
     ...(session.stoppedAt ? { stoppedAt: session.stoppedAt } : {}),
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
     ...(session.agentState ? { agentState: session.agentState } : {}),
-    busy,
     ...(session.resume ? { resume: session.resume } : {}),
     ...(session.workState ? { workState: session.workState } : {}),
     ...(session.model ? { model: session.model } : {}),
