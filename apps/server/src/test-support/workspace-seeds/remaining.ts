@@ -47,6 +47,7 @@ export const TABLES = [
   'memory_facts',
   'memory_fact_evidence',
   'machine_pairing_codes',
+  'chatgpt_sign_in_attempts',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -59,6 +60,14 @@ export async function rowsOf(store: SessionStore, tag: Tag): Promise<Record<stri
 /** Machine pairing codes both workspaces hold (POD-7998): one live at {@link SEEN}, one expired. */
 export const PAIRING_CODE = 'SAME-CODE'
 export const EXPIRED_PAIRING_CODE = 'OLD0-CODE'
+
+/**
+ * ChatGPT sign-in attempts both workspaces hold (POD-7999), the same ids and states: one waiting
+ * and live at {@link SEEN}, one ended and due for deletion.
+ */
+export const CHATGPT_ATTEMPT = 'chatgpt_same-attempt'
+export const CHATGPT_ATTEMPT_STATE = 'same-attempt-state'
+export const ENDED_CHATGPT_ATTEMPT = 'chatgpt_ended-attempt'
 
 /** A setting's delivery state on a machine (POD-7689), the same key in both workspaces. */
 export const SETTING = {
@@ -283,6 +292,30 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     SEEN - 20 * 60_000,
     SEEN - 10 * 60_000,
   )
+
+  // A live ChatGPT sign-in attempt and an ended one, the same ids and states in both workspaces,
+  // each owned by a member of its own (POD-7999). The sealed value is a stand-in.
+  for (const [id, state, createdAt] of [
+    [CHATGPT_ATTEMPT, CHATGPT_ATTEMPT_STATE, SEEN],
+    [ENDED_CHATGPT_ATTEMPT, `${CHATGPT_ATTEMPT_STATE}-ended`, SEEN - 30 * 60_000],
+  ] as const) {
+    await store.chatgptSignInAttempts.insert({
+      id,
+      ownerUserId: asUserId(`${tag}-owner`),
+      label: `${tag} attempt`,
+      state,
+      redirectUri: 'http://127.0.0.1:1455/auth/callback',
+      returningJson: undefined,
+      sealed: {
+        ciphertext: Buffer.from(`${tag}-sealed`),
+        nonce: Buffer.from(`${tag}-nonce`),
+        keyId: `${tag}-key`,
+      },
+      createdAt,
+      expiresAt: createdAt + 10 * 60_000,
+      deleteAt: createdAt + 20 * 60_000,
+    })
+  }
 
   // Two series: `main` with one window, `spare` with an older and a newer window.
   await store.quotaHistory.record(sample(tag), SAMPLING, null)

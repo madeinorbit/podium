@@ -61,6 +61,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id setup_id bot_id user_id code',
     timestamp: 'created_at expires_at',
   },
+  chatgpt_sign_in_attempts: {
+    text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_machine_id listener_id',
+    json: 'returning_json outcome_json',
+  },
   machine_pairing_codes: {
     text: 'workspace_id code_hash',
     json: 'grant_json',

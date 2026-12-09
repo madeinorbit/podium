@@ -140,6 +140,29 @@ CREATE TABLE "changes" (
 	CONSTRAINT "changes_pkey" PRIMARY KEY("workspace_id","seq")
 );
 --> statement-breakpoint
+CREATE TABLE "chatgpt_sign_in_attempts" (
+	"workspace_id" text COLLATE "C",
+	"id" text COLLATE "C",
+	"owner_user_id" text COLLATE "C" NOT NULL,
+	"label" text COLLATE "C",
+	"state_hash" text COLLATE "C" NOT NULL,
+	"redirect_uri" text COLLATE "C" NOT NULL,
+	"returning_json" json,
+	"sealed_ciphertext" bytea,
+	"sealed_nonce" bytea,
+	"sealed_key_id" text COLLATE "C",
+	"phase" text COLLATE "C" NOT NULL,
+	"claimed_at" bigint,
+	"outcome_json" json,
+	"listener_machine_id" text COLLATE "C",
+	"listener_id" text COLLATE "C",
+	"created_at" bigint NOT NULL,
+	"expires_at" bigint NOT NULL,
+	"delete_at" bigint NOT NULL,
+	CONSTRAINT "chatgpt_sign_in_attempts_pk" PRIMARY KEY("workspace_id","id"),
+	CONSTRAINT "chatgpt_sign_in_attempts_phase" CHECK (phase IN ('waiting', 'completing', 'done'))
+);
+--> statement-breakpoint
 CREATE TABLE "checkout_lost" (
 	"user_id" text COLLATE "C",
 	"machine_id" text COLLATE "C",
@@ -2138,6 +2161,8 @@ CREATE INDEX "idx_carried_sign_ins_label" ON "carried_sign_ins" ("workspace_id",
 CREATE INDEX "changes_entity" ON "changes" ("workspace_id","entity","entity_id","seq");--> statement-breakpoint
 CREATE INDEX "changes_event_time" ON "changes" ("workspace_id","event_time","seq");--> statement-breakpoint
 CREATE INDEX "changes_names" ON "changes" ("workspace_id","seq","entity","entity_id","causation_id","mutation_id");--> statement-breakpoint
+CREATE UNIQUE INDEX "chatgpt_sign_in_attempts_state_hash" ON "chatgpt_sign_in_attempts" ("workspace_id","state_hash");--> statement-breakpoint
+CREATE INDEX "idx_chatgpt_sign_in_attempts_delete" ON "chatgpt_sign_in_attempts" ("workspace_id","delete_at");--> statement-breakpoint
 CREATE INDEX "idx_checkout_lost_machine" ON "checkout_lost" ("workspace_id","machine_id");--> statement-breakpoint
 CREATE INDEX "idx_checkout_reach_machine" ON "checkout_reach" ("workspace_id","machine_id");--> statement-breakpoint
 CREATE INDEX "idx_checkouts_root" ON "checkouts" ("workspace_id","machine_id","root");--> statement-breakpoint

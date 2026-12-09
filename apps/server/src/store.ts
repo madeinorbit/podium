@@ -48,6 +48,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AutomationsRepository } from './store/automations'
+import { ChatgptSignInAttemptsRepository } from './store/chatgpt-sign-in-attempts'
 import { CheckoutsRepository } from './store/checkouts'
 import { ConcertmasterRepository } from './store/concertmaster'
 import { ConversationsRepository } from './store/conversations'
@@ -1314,6 +1315,8 @@ export class SessionStore {
   readonly quotaHistory: QuotaHistoryRepository
   /** Machine pairing codes, saved as hashes, single use in any process (POD-7998). */
   readonly machinePairingCodes: MachinePairingCodesRepository
+  /** ChatGPT sign-in attempts, secrets sealed, completed once in any process (POD-7999). */
+  readonly chatgptSignInAttempts: ChatgptSignInAttemptsRepository
   /** One row per transcript the usage harvest has read (POD-1858) — what a task
    *  cost, after the harvest's 7-day window has rolled past the work. */
   readonly transcriptCosts: TranscriptCostsRepository
@@ -1509,6 +1512,10 @@ export class SessionStore {
     this.personMemory = new PersonMemoryRepository(this.queries)
     this.quotaHistory = new QuotaHistoryRepository(this.queries, { database, workspaceId })
     this.machinePairingCodes = new MachinePairingCodesRepository(this.queries, {
+      database,
+      workspaceId,
+    })
+    this.chatgptSignInAttempts = new ChatgptSignInAttemptsRepository(this.queries, {
       database,
       workspaceId,
     })

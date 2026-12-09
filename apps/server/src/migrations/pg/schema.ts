@@ -56,6 +56,7 @@ export { transcriptText } from './pg-only-tables'
 import { sql } from 'drizzle-orm'
 import {
   boolean,
+  bytea,
   check,
   doublePrecision,
   foreignKey,
@@ -337,6 +338,52 @@ export const carriedSignIns = pgTable(
     index('idx_carried_sign_ins_expires').on(table.workspaceId, table.expiresAt),
     index('idx_carried_sign_ins_member').on(table.workspaceId, table.memberId),
     index('idx_carried_sign_ins_label').on(table.workspaceId, table.oldLabel),
+  ],
+)
+
+export const chatgptSignInAttempts = pgTable(
+  'chatgpt_sign_in_attempts',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'chatgptSignInAttempts'>['id']>(),
+    ownerUserId: textC('owner_user_id')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['ownerUserId']>(),
+    label: textC('label').$type<SqliteRow<'chatgptSignInAttempts'>['label']>(),
+    stateHash: textC('state_hash')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['stateHash']>(),
+    redirectUri: textC('redirect_uri')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['redirectUri']>(),
+    returningJson:
+      jsonText('returning_json').$type<SqliteRow<'chatgptSignInAttempts'>['returningJson']>(),
+    sealedCiphertext:
+      bytea('sealed_ciphertext').$type<SqliteRow<'chatgptSignInAttempts'>['sealedCiphertext']>(),
+    sealedNonce: bytea('sealed_nonce').$type<SqliteRow<'chatgptSignInAttempts'>['sealedNonce']>(),
+    sealedKeyId: textC('sealed_key_id').$type<SqliteRow<'chatgptSignInAttempts'>['sealedKeyId']>(),
+    phase: textC('phase').notNull().$type<SqliteRow<'chatgptSignInAttempts'>['phase']>(),
+    claimedAt: int8('claimed_at').$type<SqliteRow<'chatgptSignInAttempts'>['claimedAt']>(),
+    outcomeJson:
+      jsonText('outcome_json').$type<SqliteRow<'chatgptSignInAttempts'>['outcomeJson']>(),
+    listenerMachineId:
+      textC('listener_machine_id').$type<SqliteRow<'chatgptSignInAttempts'>['listenerMachineId']>(),
+    listenerId: textC('listener_id').$type<SqliteRow<'chatgptSignInAttempts'>['listenerId']>(),
+    createdAt: int8('created_at')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['createdAt']>(),
+    expiresAt: int8('expires_at')
+      .notNull()
+      .$type<SqliteRow<'chatgptSignInAttempts'>['expiresAt']>(),
+    deleteAt: int8('delete_at').notNull().$type<SqliteRow<'chatgptSignInAttempts'>['deleteAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'chatgpt_sign_in_attempts_pk', columns: [table.workspaceId, table.id] }),
+    uniqueIndex('chatgpt_sign_in_attempts_state_hash').on(table.workspaceId, table.stateHash),
+    index('idx_chatgpt_sign_in_attempts_delete').on(table.workspaceId, table.deleteAt),
+    check('chatgpt_sign_in_attempts_phase', sql`phase IN ('waiting', 'completing', 'done')`),
   ],
 )
 

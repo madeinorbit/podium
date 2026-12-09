@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "d665eceb-06bf-4a59-8fba-d2257775477a",
+  "id": "a5decab6-2acb-4b5b-84c0-a63162cb6c5e",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -63,6 +63,12 @@
     {
       "isRlsEnabled": false,
       "name": "changes",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "chatgpt_sign_in_attempts",
       "entityType": "tables",
       "schema": "public"
     },
@@ -2173,6 +2179,240 @@
       "entityType": "columns",
       "schema": "public",
       "table": "changes"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "owner_user_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "label",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "state_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "redirect_uri",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "returning_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sealed_ciphertext",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "bytea",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sealed_nonce",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "sealed_key_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "phase",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "claimed_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "outcome_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "listener_machine_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "listener_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "delete_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -20260,6 +20500,62 @@
           "opclass": null
         },
         {
+          "value": "state_hash",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": true,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "chatgpt_sign_in_attempts_state_hash",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "delete_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_chatgpt_sign_in_attempts_delete",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
           "value": "machine_id",
           "isExpression": false,
           "asc": true,
@@ -28657,6 +28953,17 @@
     {
       "columns": [
         "workspace_id",
+        "id"
+      ],
+      "nameExplicit": true,
+      "name": "chatgpt_sign_in_attempts_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
+    },
+    {
+      "columns": [
+        "workspace_id",
         "user_id",
         "machine_id",
         "path"
@@ -30527,6 +30834,13 @@
       "entityType": "checks",
       "schema": "public",
       "table": "automations"
+    },
+    {
+      "value": "phase IN ('waiting', 'completing', 'done')",
+      "name": "chatgpt_sign_in_attempts_phase",
+      "entityType": "checks",
+      "schema": "public",
+      "table": "chatgpt_sign_in_attempts"
     },
     {
       "value": "kind IN ('home', 'propagated-file')",

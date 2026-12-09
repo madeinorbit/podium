@@ -76,6 +76,8 @@ const CREATED_AFTER_M1 = new Set([
   'telegram_setups',
   // Created already keyed by workspace: machine pairing codes (POD-7998).
   'machine_pairing_codes',
+  // Created already keyed by workspace: ChatGPT sign-in attempts (POD-7999).
+  'chatgpt_sign_in_attempts',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

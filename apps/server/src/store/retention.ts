@@ -67,6 +67,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   telegram_setups: pruned(
     'The deadline-driven telegram.prune job: pairing setups at their stored 24-hour expiry, at most 100 per run.',
   ),
+  chatgpt_sign_in_attempts: pruned(
+    'The deadline-driven credentials.chatgpt-attempt-expiry job deletes each attempt ten minutes after it ended or expired, at most 100 per run (POD-7999).',
+  ),
   machine_pairing_codes: pruned(
     'A redeem deletes its code; the deadline-driven machines.pairing-code-expiry job deletes the rest at their ten-minute expiry, at most 100 per run (POD-7998).',
   ),

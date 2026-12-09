@@ -143,6 +143,7 @@ import type {
 } from '@podium/model'
 import { desc, sql } from 'drizzle-orm'
 import {
+  blob,
   check,
   index,
   integer,
@@ -3572,6 +3573,53 @@ export const machinePairingCodes = sqliteTable(
       name: 'machine_pairing_codes_pk',
     }),
     index('idx_machine_pairing_codes_expiry').on(table.workspaceId, table.expiresAt),
+  ],
+)
+
+/**
+ * CHATGPT SIGN-IN ATTEMPTS (POD-7999, design POD-7997 section 3). One "sign in with ChatGPT"
+ * attempt, so any server process can complete it, exactly once, and it survives a restart.
+ * `state` is kept only as its SHA-256; the `nonce` and PKCE `verifier` are sealed by the vault,
+ * bound to the attempt id, and cleared once the attempt is done. Server-only: not a record
+ * source, never synced, no change-log row. The background worker deletes a row ten minutes after
+ * its attempt ended (`credentials.chatgpt-attempt-expiry`).
+ */
+export const chatgptSignInAttempts = sqliteTable(
+  'chatgpt_sign_in_attempts',
+  {
+    ...workspaceColumn(),
+    /** `chatgpt_<uuid>`. */
+    id: text().notNull(),
+    ownerUserId: text('owner_user_id').$type<UserId>().notNull(),
+    label: text(),
+    /** SHA-256 hex of the attempt's `state`. The state itself is never stored. */
+    stateHash: text('state_hash').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    /** A sign-in again to an existing credential: its id, client id and account fingerprint. */
+    returningJson: text('returning_json'),
+    /** `{ nonce, verifier }` sealed by the vault; null once the attempt is done. */
+    sealedCiphertext: blob('sealed_ciphertext', { mode: 'buffer' }),
+    sealedNonce: blob('sealed_nonce', { mode: 'buffer' }),
+    sealedKeyId: text('sealed_key_id'),
+    /** `waiting`, `completing` (claimed by one process) or `done`. */
+    phase: text().$type<'waiting' | 'completing' | 'done'>().notNull(),
+    claimedAt: integer('claimed_at'),
+    /** The `ChatgptSignInStatus` the attempt ended with. */
+    outcomeJson: text('outcome_json'),
+    /** The machine listener of the attempt (POD-8000). */
+    listenerMachineId: text('listener_machine_id').$type<MachineId>(),
+    listenerId: text('listener_id'),
+    createdAt: integer('created_at').notNull(),
+    /** Created plus ten minutes: a completion after it is refused. */
+    expiresAt: integer('expires_at').notNull(),
+    /** When the background worker deletes the row: ten minutes after the attempt ended. */
+    deleteAt: integer('delete_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'chatgpt_sign_in_attempts_pk' }),
+    uniqueIndex('chatgpt_sign_in_attempts_state_hash').on(table.workspaceId, table.stateHash),
+    index('idx_chatgpt_sign_in_attempts_delete').on(table.workspaceId, table.deleteAt),
+    check('chatgpt_sign_in_attempts_phase', sql`phase IN ('waiting', 'completing', 'done')`),
   ],
 )
 

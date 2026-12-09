@@ -34,6 +34,9 @@ import type { SessionStore } from '../store'
 import { storeSql } from '../test-support/store-sql'
 import {
   account,
+  CHATGPT_ATTEMPT,
+  CHATGPT_ATTEMPT_STATE,
+  ENDED_CHATGPT_ATTEMPT,
   EXPIRED_PAIRING_CODE,
   MARKED_AT,
   operation,
@@ -54,6 +57,7 @@ import {
   WS,
 } from '../test-support/workspace-seeds/remaining'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { signInStateHash } from './chatgpt-sign-in-attempts'
 
 let stores: Record<Tag, SessionStore>
 
@@ -82,6 +86,7 @@ describe('each workspace holds its own rows', () => {
       expect(rows.quota_windows).toHaveLength(3)
       expect(rows.operations).toHaveLength(5)
       expect(rows.machine_pairing_codes).toHaveLength(2)
+      expect(rows.chatgpt_sign_in_attempts).toHaveLength(2)
     }
   })
 })
@@ -228,6 +233,56 @@ describe('machine pairing codes (store/machine-pairing-codes.ts)', () => {
       // Its own row is.
       expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(false)
     })
+  })
+})
+
+describe('ChatGPT sign-in attempts (store/chatgpt-sign-in-attempts.ts)', () => {
+  it.each(TAGS)('get and earliestDeleteAt in %s read only its own attempts', async (tag) => {
+    const store = stores[tag]
+    // The same id in both: each reads its own owner, label and sealed value.
+    const row = await store.chatgptSignInAttempts.get(CHATGPT_ATTEMPT)
+    expect(row).toMatchObject({ ownerUserId: `${tag}-owner`, label: `${tag} attempt` })
+    expect(row?.stateHash).toBe(signInStateHash(CHATGPT_ATTEMPT_STATE))
+    expect(row?.sealed?.ciphertext.toString()).toBe(`${tag}-sealed`)
+    expect(await store.chatgptSignInAttempts.earliestDeleteAt()).toBe(SEEN - 10 * 60_000)
+  })
+
+  it.each(TAGS)("claim in %s takes only its own attempt; the other's is untouched", async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      const claimed = await store.chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+      expect(claimed).toMatchObject({ phase: 'completing', ownerUserId: `${tag}-owner` })
+      expect(await store.chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)).toBeUndefined()
+    })
+    // The other workspace's attempt of the same id is still waiting and can be claimed there.
+    expect(
+      await stores[other(tag)].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1),
+    ).toMatchObject({ phase: 'completing', ownerUserId: `${other(tag)}-owner` })
+  })
+
+  it.each(TAGS)('finish and discard in %s change only its own attempt', async (tag) => {
+    await stores[tag].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+    await stores[other(tag)].chatgptSignInAttempts.claim(CHATGPT_ATTEMPT, SEEN + 1)
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.chatgptSignInAttempts.finish(CHATGPT_ATTEMPT, '{}', SEEN + 2)).toBe(true)
+      // Discard deletes only a waiting attempt: this one is done.
+      await store.chatgptSignInAttempts.discard(CHATGPT_ATTEMPT)
+    })
+    expect(await stores[tag].chatgptSignInAttempts.get(CHATGPT_ATTEMPT)).toMatchObject({
+      phase: 'done',
+      sealed: null,
+    })
+    expect(await stores[other(tag)].chatgptSignInAttempts.get(CHATGPT_ATTEMPT)).toMatchObject({
+      phase: 'completing',
+      sealed: { keyId: `${other(tag)}-key` },
+    })
+  })
+
+  it.each(TAGS)('removeExpired in %s deletes only its own ended attempts', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.chatgptSignInAttempts.removeExpired(SEEN, 100)).toBe(1)
+    })
+    expect(await stores[tag].chatgptSignInAttempts.get(ENDED_CHATGPT_ATTEMPT)).toBeUndefined()
+    expect((await rowsOf(stores[other(tag)], other(tag))).chatgpt_sign_in_attempts).toHaveLength(2)
   })
 })
 

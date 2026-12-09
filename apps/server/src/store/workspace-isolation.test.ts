@@ -779,6 +779,35 @@ const remainingGroup: Group = {
         )
       },
     },
+    chatgptSignInAttempts: {
+      read: async ({ store }) => ({
+        live: await store.chatgptSignInAttempts.get(remaining.CHATGPT_ATTEMPT),
+        ended: await store.chatgptSignInAttempts.get(remaining.ENDED_CHATGPT_ATTEMPT),
+        earliest: await store.chatgptSignInAttempts.earliestDeleteAt(),
+      }),
+      write: async ({ store, tag }) => {
+        await store.chatgptSignInAttempts.claim(remaining.CHATGPT_ATTEMPT, remaining.SEEN + 1)
+        await store.chatgptSignInAttempts.finish(
+          remaining.CHATGPT_ATTEMPT,
+          '{}',
+          remaining.SEEN + 2,
+        )
+        await store.chatgptSignInAttempts.discard(remaining.ENDED_CHATGPT_ATTEMPT)
+        await store.chatgptSignInAttempts.removeExpired(remaining.SEEN + 60 * 60_000, 100)
+        await store.chatgptSignInAttempts.insert({
+          id: `chatgpt_${tag}-new`,
+          ownerUserId: asUserId(`${tag}-new`),
+          label: undefined,
+          state: `${tag}-new-state`,
+          redirectUri: 'http://127.0.0.1:1455/auth/callback',
+          returningJson: undefined,
+          sealed: { ciphertext: Buffer.from('s'), nonce: Buffer.from('n'), keyId: 'k' },
+          createdAt: remaining.SEEN,
+          expiresAt: remaining.SEEN + 60_000,
+          deleteAt: remaining.SEEN + 120_000,
+        })
+      },
+    },
     notices: {
       read: async ({ store }) => ({
         open: await store.notices.listOpen(remaining.RECIPIENT, { limit: 10 }),

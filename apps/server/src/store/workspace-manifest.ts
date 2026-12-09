@@ -83,6 +83,10 @@ export const TABLE_MANIFEST = {
   ),
   telegram_inbox: workspace('natural', 'durable incoming bot updates and dispatch receipts'),
   telegram_setups: workspace('random', 'member claim codes read through the shared Telegram inbox'),
+  chatgpt_sign_in_attempts: workspace(
+    'random',
+    'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
+  ),
   machine_pairing_codes: workspace(
     'random',
     'machine pairing codes as hashes, single use in any process; private server state (POD-7998)',
