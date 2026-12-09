@@ -4,6 +4,7 @@
  * one. Over a real registry; the machine is played by the test (`endCommandAsMachine`).
  */
 import {
+  asMachineId,
   asMutationId,
   asSessionId,
   firstAdminMemberId,
@@ -13,12 +14,20 @@ import {
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
+import { recordWritingStores } from '../../ledger-composition'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { captureLogs } from '../../test-support/capture-logs'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
-import { effectIdOfCommand, getMachineCommand } from '../machine-commands'
+import {
+  cancelMachineCommand,
+  createMachineCommand,
+  effectIdOfCommand,
+  expireDueCommands,
+  getMachineCommand,
+} from '../machine-commands'
 
 const registries: SessionRegistry[] = []
 afterEach(async () => {
@@ -294,6 +303,66 @@ describe('an agent’s "Remove worktree"', () => {
     expect(reply.outcome).toBe('rejected')
     expect(await r.store.effects.get(id)).toBeUndefined()
     expect(await getMachineCommand(r.store, `effect:${id}`)).toBeUndefined()
+  })
+})
+
+describe('in a role with no issue workflow: the background worker, an api process', () => {
+  it('ends a removal’s record when it expires or is cancelled there, and asks nothing of the issue', async () => {
+    const store = await openTestStore(':memory:')
+    const logs = captureLogs()
+    try {
+      const owner = await firstAdminMemberId(store)
+      const machineId = asMachineId('machine-elsewhere')
+      await store.machines.upsertMachine({
+        id: machineId,
+        name: 'build-box',
+        hostname: 'build-box',
+        tokenHash: 'test',
+        ownerUserId: owner,
+        assignment: { server: false, agentExecution: true },
+      })
+      // As the background worker composes its stores: a ledger, no SessionRegistry, no daemon
+      // link, no effect runner.
+      await recordWritingStores(store.database, {
+        now: Date.now,
+        effectExecutors: { get: () => undefined },
+      }).store(store.workspaceId)
+      const T = Date.now()
+      const free = async (slug: string, startBy?: number) =>
+        (
+          await createMachineCommand(
+            store,
+            {
+              kind: 'worktree.free',
+              machineId,
+              partition: `worktree:/r/.worktrees/issue-${slug}`,
+              body: {
+                issueId: `iss_${slug}`,
+                repoPath: '/r',
+                worktreePath: `/r/.worktrees/issue-${slug}`,
+                sessionIds: [],
+              },
+              ...(startBy === undefined ? {} : { startBy }),
+            },
+            { now: T },
+          )
+        ).id
+      const expiring = await free('expiring', T + 1_000)
+      const cancelled = await free('cancelled')
+
+      await store.transact(async () => await expireDueCommands(store, 10, { now: () => T + 2_000 }))
+      await cancelMachineCommand(store, cancelled)
+
+      expect((await store.effects.get(effectIdOfCommand(expiring)!))?.status).toBe('expired')
+      expect((await store.effects.get(effectIdOfCommand(cancelled)!))?.status).toBe('cancelled')
+      // Neither end changes the issue, so neither needs the issue workflow of a serving process.
+      expect(logs.at('warn').map((entry) => entry.msg)).not.toContain(
+        'a worktree free ended in a process that cannot apply it',
+      )
+    } finally {
+      logs.restore()
+      await store.close()
+    }
   })
 })
 

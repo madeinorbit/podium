@@ -55,7 +55,11 @@ export type EffectsListInput = z.infer<typeof EffectsListInput>
 /** What the command line app reads of one record. */
 export interface CommandRecordReply {
   readonly record: EffectRecordWire
-  /** Whether the record's machine is online, as this server process sees its link. */
+  /**
+   * Whether the record's machine has a daemon link, from the machine's SAVED row
+   * (`machines.availability_json`), never from this process's links: an api process holds
+   * none. `undefined` when the machine never saved one.
+   */
   readonly machineOnline: boolean | undefined
   readonly machineName: string | undefined
 }
@@ -65,8 +69,6 @@ export interface CommandRecordReadDeps {
   readonly modules: () => RegistryModules
   readonly executors: EffectExecutorRegistry
   readonly kinds?: MachineCommandKinds
-  /** Whether the machine's daemon is linked to this process now. */
-  readonly machineOnline: (machineId: MachineId) => boolean
 }
 
 async function replyOf(deps: CommandRecordReadDeps, row: EffectRow): Promise<CommandRecordReply> {
@@ -74,7 +76,7 @@ async function replyOf(deps: CommandRecordReadDeps, row: EffectRow): Promise<Com
     row.machineId === undefined ? undefined : await deps.store.machines.getMachine(row.machineId)
   return {
     record: effectRecordOf(row, deps.executors),
-    machineOnline: row.machineId === undefined ? undefined : deps.machineOnline(row.machineId),
+    machineOnline: machine?.availability?.daemon,
     machineName: machine?.name,
   }
 }

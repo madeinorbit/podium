@@ -5505,7 +5505,6 @@ export class SessionRegistry {
       store: this.store,
       modules: () => this.modules,
       executors: effectExecutors,
-      machineOnline: (machineId) => machines.condition(machineId).online,
     })
     this.modules = {
       workspaceId: this.store.workspaceId,

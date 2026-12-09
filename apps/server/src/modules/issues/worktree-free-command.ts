@@ -42,7 +42,11 @@ import {
 } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { worktreeFreeStatus } from '@podium/protocol/command-status'
-import { WORKTREE_FREE_SESSIONS_MAX, WorktreeFreeCommandBody } from '@podium/protocol/daemon'
+import {
+  WORKTREE_FREE_SESSIONS_MAX,
+  WorktreeFreeCommandBody,
+  WorktreeFreeCommandResult,
+} from '@podium/protocol/daemon'
 import { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import { isMemberCwd } from '../../issue-util'
@@ -351,6 +355,12 @@ onCommandEnded(WORKTREE_FREE_KIND, async (command, store) => {
       }, 'worktree-free-after-skip')
     }
   }
+  // THIS HANDLER IS REGISTERED AT MODULE LOAD, IN EVERY ROLE (POD-8015): a free ends in the
+  // process that applies the machine's result, in the background worker's expiry, in the process
+  // that deletes the machine and in whichever process cancels it. The record has already ended
+  // by the store's system writer, which every role composes with its ledger. Only a `freed` or
+  // `gone` result changes the issue, and only a machine's result report carries one.
+  if (!changesTheIssue(command)) return
   const apply = appliers.get(store)
   if (!apply) {
     log.warn('a worktree free ended in a process that cannot apply it', { commandId: command.id })
@@ -358,6 +368,13 @@ onCommandEnded(WORKTREE_FREE_KIND, async (command, store) => {
   }
   await apply(command)
 })
+
+/** Whether a free's end changes its issue: the machine removed the worktree or found it gone. */
+function changesTheIssue(command: MachineCommandView): boolean {
+  if (command.state !== 'succeeded') return false
+  const result = WorktreeFreeCommandResult.safeParse(command.result)
+  return result.success && (result.data.outcome === 'freed' || result.data.outcome === 'gone')
+}
 
 // A park of a session in a closed issue's worktree ended: the worktree may be unused now. (A
 // wake whose run failed asks from its settle, `SessionRun.settle`, once the row is put

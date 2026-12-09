@@ -4,7 +4,9 @@
  * a person waiting on its record (`effects.wait`) through yet another process is answered as soon
  * as the record ends: the record is in the database, written and moved in the command's
  * transactions, and the wait is woken by the change notice of whichever process wrote it. Nothing
- * is held in server memory and no timer runs. The daemon is played by the test on a raw socket.
+ * is held in server memory and no timer runs. The waiting process holds no daemon link and its
+ * effect runner never takes a record with a machine: the wait reads the table, the machine's
+ * online state its saved row. The daemon is played by the test on a raw socket.
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -95,6 +97,9 @@ test.each([
     }
     const first = await client.effects.wait.query({ id: effectId, waitMs: 0 })
     expect(first.record.effect.status).toBe('pending')
+    // The waiter holds no link to the machine: it reads the machine's SAVED availability, which
+    // the holder wrote when the daemon connected, never its own links (an api process has none).
+    expect(first.machineOnline).toBe(true)
 
     // The machine starts it; the record runs.
     await reports.send([{ kind: 'machineCommandStarted', body: { epoch: 0, id: command.id } }])
