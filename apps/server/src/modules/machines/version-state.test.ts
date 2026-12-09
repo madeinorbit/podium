@@ -1,13 +1,11 @@
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { wireSchemaDigest } from '@podium/protocol'
-import { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
-import { DaemonMux } from '../../gateway/daemon-mux'
-import type { DaemonFeaturePorts } from '../../gateway/daemon-ports'
 import { SessionRegistry } from '../../relay'
 
 import { SessionStore } from '../../store'
 import { assignHostMachine } from '../../test-support/host-daemon'
+import { reportAnyToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { deriveServerMoveEligibility, deriveVersionState, MachinesService } from './service'
 
@@ -171,24 +169,17 @@ describe('per-machine harness versions', () => {
       store,
       hostMachine: { id: id },
     })
-    const mux = new DaemonMux({
-      ports: { machines: service } as unknown as DaemonFeaturePorts,
-      bus: { emit: () => {} } as never,
-    })
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const first = '2026-09-16T10:00:00.000Z'
     const second = '2026-09-16T11:00:00.000Z'
     const third = '2026-09-16T12:00:00.000Z'
     const report = (version: string, probedAt: string) =>
-      mux.routeDaemonFrame(
-        id,
-        DaemonMessage.parse({
-          type: 'machineHarnessVersion',
-          harness: 'codex',
-          version,
-          probedAt,
-          machineId: 'other-machine', // Payload identity cannot redirect the authenticated observation.
-        }),
-      )
+      reportAnyToServer(registry, id, 'machineHarnessVersion', {
+        harness: 'codex',
+        version,
+        probedAt,
+        machineId: 'other-machine', // The report channel owns identity, never the body.
+      })
     try {
       await report('0.154.0', first)
       expect((await store.machines.getMachine(id))?.harnessVersions).toEqual([
@@ -224,6 +215,7 @@ describe('per-machine harness versions', () => {
       ).toEqual(row?.harnessVersions)
       fresh.dispose()
     } finally {
+      await registry.dispose()
       service.dispose()
       await store.close()
     }

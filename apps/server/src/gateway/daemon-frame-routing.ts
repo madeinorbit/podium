@@ -84,8 +84,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeInteractionAsked: ['sessions'],
 
   // ---- machine-owned ----
-  machineDiagnostic: ['machines'],
-  machineHarnessVersion: ['machines'],
   updateStatus: ['updates'],
 
   // ---- fleet daemon log capture (POD-3156) ----
@@ -247,8 +245,6 @@ export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }
  */
 export const MACHINE_SCOPE_CARRIER = {
   runtimeContextReadResult: 'request-correlated',
-  machineDiagnostic: 'principal',
-  machineHarnessVersion: 'principal',
   updateStatus: 'principal',
   // Filed UNDER the machine, so the machine had better not come from the frame.
   daemonLogBatch: 'principal',

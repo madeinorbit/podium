@@ -2126,7 +2126,7 @@ const reportedHarnessVersions = new Set<string>()
 
 /** One notice per machine, harness and version, across sessions and probe retries. */
 export function reportHarnessVersionDiagnostic(
-  ctx: Pick<DaemonContext, 'machineId' | 'send'>,
+  ctx: Pick<DaemonContext, 'machineId' | 'machineDiagnosticReport'>,
   harness: string,
   diagnostic: HarnessVersionDiagnostic,
 ): void {
@@ -2146,7 +2146,7 @@ export function reportHarnessVersionDiagnostic(
     : 'unparseable'
   const key = JSON.stringify([ctx.machineId, harness, observed])
   if (reportedHarnessVersions.has(key)) return
-  ctx.send({ type: 'machineDiagnostic', ...diagnostic })
+  ctx.machineDiagnosticReport?.set(diagnostic)
   reportedHarnessVersions.add(key)
 }
 

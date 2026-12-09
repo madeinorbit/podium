@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
-import { asIssueId, type IssueId, type UserId, type MachineId } from '@podium/model'
-import type { EventMap } from '../bus'
-import type { CreateIssueInput } from '../issues/service'
+import { asIssueId, type IssueId, type MachineId, type UserId } from '@podium/model'
+import type { MachineDiagnosticReport } from '@podium/protocol/daemon'
+import type { SystemIssueInput } from '../issues/service/creation'
 
-export type MachineDiagnostic = EventMap['machine.diagnostic']
+export type MachineDiagnostic = MachineDiagnosticReport & { readonly machineId: MachineId }
 
 export interface MachineDiagnosticRouterDeps {
   recipients(machineId: MachineId): UserId[] | Promise<UserId[]>
   repoPath(machineId: MachineId): string | undefined | Promise<string | undefined>
   issueExists(id: IssueId): boolean | Promise<boolean>
-  createIssue(input: CreateIssueInput): void | Promise<unknown>
+  createIssue(input: SystemIssueInput): void | Promise<unknown>
   sendMail(issueId: IssueId, body: string): void | Promise<unknown>
   notify(userId: UserId, notice: { title: string; body: string }): void | Promise<unknown>
   warn(message: string): void
@@ -28,7 +28,7 @@ const issueIdFor = (recipient: UserId, diagnostic: MachineDiagnostic): IssueId =
 }
 
 /**
- * Turn a transport-scoped machine warning into one durable, personal attention
+ * Turn a saved machine warning into one durable, personal attention
  * item per owner/admin. Deterministic ids make daemon restarts idempotent.
  */
 export async function routeMachineDiagnostic(

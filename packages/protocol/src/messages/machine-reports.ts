@@ -29,6 +29,11 @@ import { Inventory } from '@podium/model'
 import { z } from 'zod'
 import { GitRefTipReport } from './git-watch'
 import {
+  MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
+  MachineDiagnosticReport,
+  MachineHarnessVersionReport,
+} from './host'
+import {
   MACHINE_HARNESS_DESCRIPTORS_REPORT_MAX_BYTES,
   MACHINE_INVENTORY_REPORT_MAX_BYTES,
   MachineHarnessDescriptorsReport,
@@ -340,6 +345,19 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionCwdReport,
     maxBytes: SESSION_CWD_REPORT_MAX_BYTES,
+  }),
+  /** The installed harness version (POD-8006), one value per harness. */
+  machineHarnessVersion: machineReportKind({
+    kind: 'machineHarnessVersion',
+    form: 'value',
+    body: MachineHarnessVersionReport,
+  }),
+  /** A machine warning (POD-8006), one value per code and observed version. */
+  machineDiagnostic: machineReportKind({
+    kind: 'machineDiagnostic',
+    form: 'value',
+    body: MachineDiagnosticReport,
+    maxBytes: MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

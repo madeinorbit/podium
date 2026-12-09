@@ -12,6 +12,7 @@ import { recordReadsOver } from '../sync-worker/record-reads'
 import { assignHostMachine } from '../test-support/host-daemon'
 import { rawSql } from '../test-support/issue-corpus'
 import { loggedRows } from '../test-support/logged-rows'
+import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { quietBackgroundWork } from '../test-support/statement-count'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
@@ -119,15 +120,13 @@ describe('stored observations (POD-6765)', () => {
       )
 
       // A repeated harness observation advances internal lastSeen only.
-      await registry.modules.machines.recordHarnessVersion(machine, {
-        type: 'machineHarnessVersion',
+      await reportToServer(registry, machine, 'machineHarnessVersion', {
         harness: 'codex',
         version: '0.154.0',
         probedAt: AT,
       })
       const beforeRepeat = await store.sync.maxChangeSeq()
-      await registry.modules.machines.recordHarnessVersion(machine, {
-        type: 'machineHarnessVersion',
+      await reportToServer(registry, machine, 'machineHarnessVersion', {
         harness: 'codex',
         version: '0.154.0',
         probedAt: '2026-11-10T13:00:00.000Z',

@@ -38,7 +38,7 @@ import {
   resolveManagementAccount,
   resolveManagementCredentialHome,
 } from '../harness-management.js'
-import { sendHarnessVersion, withHarnessVersionReporting } from '../harness-version-reporting'
+import { reportHarnessVersion, withHarnessVersionReporting } from '../harness-version-reporting'
 import { withHomeLogins } from '../homes/logins'
 import { homeModelProbe } from '../homes/probes'
 import { isPodiumHome } from '../homes/registry'
@@ -232,13 +232,16 @@ export function driverCapabilityInventory(
 
 const inventoryProbeTimes = new WeakMap<Inventory, string>()
 
-function reportHarnessInventory(send: DaemonContext['send'], inventory: Inventory): void {
+function reportHarnessInventory(
+  ctx: Pick<DaemonContext, 'machineHarnessVersionReport'>,
+  inventory: Inventory,
+): void {
   // Replaying the same completed wave is not another probe.
   const probedAt = inventoryProbeTimes.get(inventory) ?? new Date().toISOString()
   inventoryProbeTimes.set(inventory, probedAt)
   for (const agent of inventory.agents) {
     if (agent.installed && agent.version) {
-      sendHarnessVersion(send, agent.kind, agent.version, probedAt)
+      reportHarnessVersion(ctx.machineHarnessVersionReport, agent.kind, agent.version, probedAt)
     }
   }
 }
@@ -342,7 +345,7 @@ async function probeInventory(
         buildServedDescriptors(snapshot.inventory),
       )
       // Explicit unchanged checks must not write version-freshness timestamps on the server.
-      if (changed || !opts.signal) reportHarnessInventory(ctx.send, snapshot.inventory)
+      if (changed || !opts.signal) reportHarnessInventory(ctx, snapshot.inventory)
       return changed
     } catch (err) {
       if (opts.signal) throw err
@@ -427,7 +430,7 @@ async function probeInventory(
       // Served descriptors (POD-4475): see the harnessRuntime path above.
       buildServedDescriptors(inventory),
     )
-    if (changed || !opts.signal) reportHarnessInventory(ctx.send, inventory)
+    if (changed || !opts.signal) reportHarnessInventory(ctx, inventory)
     return changed
   } catch (err) {
     // Evict only OUR failed build — a concurrent rebuild may have already stored
@@ -472,9 +475,8 @@ export async function refreshInventory(
     const abort = new AbortController()
     probe = {
       pending: request.what.includes('inventory')
-        ? withHarnessVersionReporting(
-            () => {},
-            () => probeInventory(ctx, { rebuild: true, signal: abort.signal }),
+        ? withHarnessVersionReporting(undefined, () =>
+            probeInventory(ctx, { rebuild: true, signal: abort.signal }),
           )
         : Promise.resolve(false),
       abort,
@@ -587,10 +589,7 @@ export function probeModelCatalog(
   signal: AbortSignal,
 ): Promise<ModelCatalogProbeAnswer> {
   // Probe-time version telemetry is a separate write, not part of this query's answer.
-  return withHarnessVersionReporting(
-    () => {},
-    () => readModelCatalog(ctx, signal),
-  )
+  return withHarnessVersionReporting(undefined, () => readModelCatalog(ctx, signal))
 }
 
 async function readModelCatalog(

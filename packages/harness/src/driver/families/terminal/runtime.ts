@@ -3355,8 +3355,8 @@ export function createTerminalRuntime(
           spec,
           () => host.installInstrumentation(sessionId, spec),
         )
-        reportInstrumentationDegradation(host, spec.harness, instrumentation, (message) =>
-          host.send(message as TerminalDriverReport),
+        reportInstrumentationDegradation(host, spec.harness, instrumentation, (diagnostic) =>
+          host.reportDiagnostic(diagnostic),
         )
         const launched = await host.launch({
           sessionId,

@@ -69,6 +69,7 @@ import {
   unknownUpdateSpace,
   wireSchemaDigest,
 } from '@podium/protocol'
+import type { MachineReportBody } from '@podium/protocol/daemon'
 import {
   CAP_CONTEXT_READ_V1,
   CAP_MACHINE_COMMANDS_V1,
@@ -98,8 +99,10 @@ import type { SettingsAuditRow } from '../../store/settings-audit'
 import type { SyncCommandWriter } from '../../write-contexts'
 import type { EventBus } from '../bus'
 import { custodianFromEdges } from '../issues/execution-visibility'
+import { scheduleJob } from '../jobs/schedule'
 import { localRefreshOf } from '../local-refresh'
 import type { Send } from '../sessions/session'
+import { MACHINE_DIAGNOSTIC_JOB, machineDiagnosticJobKey } from './diagnostic-job-ref'
 import * as credentials from './enrollment'
 import {
   type EnrollmentHost,
@@ -2621,9 +2624,10 @@ export class MachinesService {
     this.deps.conditionChanged?.(machineId)
   }
 
-  async recordHarnessVersion(
+  /** Apply the version value inside its report batch's transaction (POD-8006). */
+  async applyHarnessVersionReport(
     machineId: MachineId,
-    report: Extract<DaemonMessage, { type: 'machineHarnessVersion' }>,
+    report: MachineReportBody<'machineHarnessVersion'>,
   ): Promise<void> {
     await this.deps.store.machines.recordHarnessVersion(machineId, {
       ...report,
@@ -2631,13 +2635,17 @@ export class MachinesService {
     })
   }
 
-  /** Route a daemon-local warning with machine scope supplied by the transport. */
-  recordDiagnostic(
+  /** Save the owed routing work in the same transaction as the report (POD-8006). */
+  async applyDiagnosticReport(
     machineId: MachineId,
-    diagnostic: Extract<DaemonMessage, { type: 'machineDiagnostic' }>,
-  ): void {
-    const { type: _type, ...detail } = diagnostic
-    this.deps.bus?.emit('machine.diagnostic', { machineId, ...detail })
+    diagnostic: MachineReportBody<'machineDiagnostic'>,
+  ): Promise<void> {
+    const payload = { machineId, diagnostic }
+    await scheduleJob(this.deps.store.database, MACHINE_DIAGNOSTIC_JOB, {
+      workspaceId: this.deps.store.workspaceId,
+      key: machineDiagnosticJobKey(payload),
+      payload,
+    })
   }
 
   /**

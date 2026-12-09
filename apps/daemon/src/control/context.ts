@@ -216,6 +216,10 @@ export interface DaemonContext {
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725): takes the server's answers. */
   machineReports?: MachineReportSender
+  /** The installed harness versions, saved until confirmed (POD-8006). */
+  machineHarnessVersionReport?: import('../harness-version-reporting').HarnessVersionReports
+  /** Machine warnings, saved until confirmed (POD-8006). */
+  machineDiagnosticReport?: Pick<DaemonReportKinds['machineDiagnostic'], 'set'>
   /** The harness's sign-in reading, saved until confirmed (POD-8003). */
   sessionAuthReport?: DaemonReportKinds['sessionAuth']
   /** The sessions this daemon holds, over the daemon database (POD-7684). */

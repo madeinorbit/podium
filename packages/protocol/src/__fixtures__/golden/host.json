@@ -291,10 +291,9 @@
       "encoded": "{\"type\":\"hostMetrics\",\"daemonReadiness\":{\"state\":\"attached\",\"reason\":\"daemonReadiness.reason\",\"quarantinedBindings\":1},\"quarantinedBindings\":1,\"hostname\":\"hostname\",\"machineId\":\"machineId\",\"name\":\"name\",\"sampledAt\":\"sampledAt\",\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"load\":{\"one\":1,\"five\":1,\"fifteen\":1,\"cpuCount\":1},\"disk\":{\"path\":\"disk.path\",\"totalBytes\":1,\"usedBytes\":1,\"availableBytes\":1},\"idleCapUnmet\":1,\"reclaimableAttachments\":1,\"sessionsMemory\":{\"currentBytes\":1,\"highBytes\":1,\"stalledPct\":1},\"loop\":{\"at\":\"loop.at\",\"component\":\"server\",\"level\":\"off\",\"utilizationPct\":1,\"utilizationMaxPct\":1,\"runqueueWaitPct\":1,\"blockedPct\":1,\"stalls\":1,\"stallP50Ms\":1,\"stallP99Ms\":1,\"stallMaxMs\":1,\"heapUsedBytes\":1,\"rssBytes\":1,\"selfCostPct\":1,\"profileSuppressed\":1,\"profilerCostMs\":1,\"buckets\":{\"loop.buckets.key\":{\"wallMs\":1,\"count\":1}},\"coverage\":1,\"nestedBuckets\":[\"loop.nestedBuckets[0]\"],\"inclusive\":[\"loop.inclusive[0]\"]}}"
     },
     {
-      "schema": "MachineDiagnosticMessage",
+      "schema": "MachineDiagnosticReport",
       "variant": "minimal",
       "wire": {
-        "type": "machineDiagnostic",
         "code": "code",
         "title": "title",
         "body": "body"
@@ -302,13 +301,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineDiagnostic\",\"code\":\"code\",\"title\":\"title\",\"body\":\"body\"}"
+      "encoded": "{\"code\":\"code\",\"title\":\"title\",\"body\":\"body\"}"
     },
     {
-      "schema": "MachineDiagnosticMessage",
+      "schema": "MachineDiagnosticReport",
       "variant": "full",
       "wire": {
-        "type": "machineDiagnostic",
         "code": "code",
         "title": "title",
         "body": "body",
@@ -318,13 +316,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineDiagnostic\",\"code\":\"code\",\"title\":\"title\",\"body\":\"body\",\"description\":\"description\",\"observedVersion\":\"observedVersion\"}"
+      "encoded": "{\"code\":\"code\",\"title\":\"title\",\"body\":\"body\",\"description\":\"description\",\"observedVersion\":\"observedVersion\"}"
     },
     {
-      "schema": "MachineHarnessVersionMessage",
+      "schema": "MachineHarnessVersionReport",
       "variant": "minimal",
       "wire": {
-        "type": "machineHarnessVersion",
         "harness": "claude-code",
         "version": "version",
         "probedAt": "2026-01-02T03:04:05.000Z"
@@ -332,13 +329,12 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineHarnessVersion\",\"harness\":\"claude-code\",\"version\":\"version\",\"probedAt\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"harness\":\"claude-code\",\"version\":\"version\",\"probedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
-      "schema": "MachineHarnessVersionMessage",
+      "schema": "MachineHarnessVersionReport",
       "variant": "full",
       "wire": {
-        "type": "machineHarnessVersion",
         "harness": "claude-code",
         "version": "version",
         "probedAt": "2026-01-02T03:04:05.000Z"
@@ -346,7 +342,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineHarnessVersion\",\"harness\":\"claude-code\",\"version\":\"version\",\"probedAt\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"harness\":\"claude-code\",\"version\":\"version\",\"probedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "MemoryBreakdownRequestMessage",

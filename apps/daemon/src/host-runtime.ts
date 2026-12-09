@@ -469,6 +469,8 @@ export async function createDaemonHostRuntime(args: {
   sessionActivityReport?: SessionActivityKeeperDeps['report']
   /** The `sessionAuth` value kind (POD-8003). Absent (tests): sign-in is not reported. */
   sessionAuthReport?: DaemonContext['sessionAuthReport']
+  machineHarnessVersionReport?: DaemonContext['machineHarnessVersionReport']
+  machineDiagnosticReport?: DaemonContext['machineDiagnosticReport']
   /** The `sessionCwd` value kind (POD-8004). Absent (tests): the folder is not reported. */
   sessionCwdReport?: SessionCwdValues
   /** The `sessionModel`, `sessionMode` and `sessionColor` kinds (POD-8002). Absent (tests): the
@@ -607,8 +609,7 @@ export async function createDaemonHostRuntime(args: {
    * NO DURABLE PROCESS, NO SESSIONS (POD-4617). The daemon still boots — so the
    * machine stays visible and inventory and credentials keep working — but
    * every spawn refuses (`launchSpawn`), and the machine carries the reason as
-   * a standing diagnostic the app shows, replayed on every connect like the
-   * port conflicts below.
+   * a saved diagnostic the app shows, even when it starts offline.
    */
   const backendDiagnostics = durable ? [] : [noDurableBackendDiagnostic()]
   /**
@@ -1126,11 +1127,8 @@ export async function createDaemonHostRuntime(args: {
   /**
    * A stable agent-facing port was taken, so the endpoint moved (POD-1229).
    *
-   * Collected rather than sent, because nothing is connected yet at this point
-   * in boot and `send` would drop it on the floor — which is the whole failure
-   * being fixed here. `connected()` replays them, so a reconnect re-asserts a
-   * condition that is still true, and the server's per-code dedup makes that
-   * idempotent.
+   * Saved during boot, before any link exists. The report store retains them across a
+   * daemon restart and sends them after the server resumes its report history.
    */
   const portConflicts = [
     ...(ingest.portConflict
@@ -1140,6 +1138,9 @@ export async function createDaemonHostRuntime(args: {
       ? [describePortConflict(AGENT_RELAY_ENDPOINT, agentRelay.portConflict, instance.instanceId)]
       : []),
   ]
+  for (const diagnostic of [...portConflicts, ...backendDiagnostics]) {
+    args.machineDiagnosticReport?.set(diagnostic)
+  }
   for (const diagnostic of portConflicts) {
     // Two audiences, deliberately. This line is for whoever is watching the
     // daemon's journal; the diagnostic below is for the person who only ever
@@ -1520,6 +1521,12 @@ export async function createDaemonHostRuntime(args: {
     }),
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
+    ...(args.machineHarnessVersionReport
+      ? { machineHarnessVersionReport: args.machineHarnessVersionReport }
+      : {}),
+    ...(args.machineDiagnosticReport
+      ? { machineDiagnosticReport: args.machineDiagnosticReport }
+      : {}),
     ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
     ...(args.inventoryValues
       ? { inventoryValues: { ...args.inventoryValues, probed: () => inventoryValuesSet() } }
@@ -2561,9 +2568,6 @@ export async function createDaemonHostRuntime(args: {
       // before the reattach storm.
       sweepStaleDurableBindTemps()
     }
-    for (const diagnostic of [...portConflicts, ...backendDiagnostics]) {
-      send({ type: 'machineDiagnostic', ...diagnostic })
-    }
     void reportInventory(ctx)
     void replayPendingBindingReceipts().catch((error) =>
       log.warn('Codex identity receipt replay failed', { err: error }),
@@ -2670,7 +2674,8 @@ export async function createDaemonHostRuntime(args: {
       bindingReaper.arm()
       return ids
     },
-    receive: (raw) => withHarnessVersionReporting(send, () => frameGuard.receive(raw)),
+    receive: (raw) =>
+      withHarnessVersionReporting(args.machineHarnessVersionReport, () => frameGuard.receive(raw)),
     receiveBinaryInput: (metadata, payload) => frameGuard.receiveBinaryInput(metadata, payload),
     close,
   }

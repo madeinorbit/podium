@@ -245,7 +245,6 @@ import {
 } from './modules/machine-reports'
 import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from './modules/machine-settings'
 import { MachineConditionTopic } from './modules/machines/condition-topic'
-import { routeMachineDiagnostic } from './modules/machines/diagnostics'
 import { LoginPropagationService } from './modules/machines/login-propagation'
 import { type MachineRecordsDeps, storeCheckoutReach } from './modules/machines/records'
 import { DaemonRpcService } from './modules/machines/rpc'
@@ -4457,33 +4456,6 @@ export class SessionRegistry {
       stopIssueSessions: async (input) => await issueSessionLifecycle.stopIssue(input),
     })
     this.issues = issues
-    this.bus.on('machine.diagnostic', async (diagnostic) => {
-      await routeMachineDiagnostic(diagnostic, {
-        recipients: async (machineId) => {
-          const owner = await machines.effectiveOwner(machineId)
-          return [
-            ...(owner ? [asUserId(owner)] : []),
-            ...(await this.store.users.list())
-              .filter((user) => user.role === 'admin')
-              .map((user) => asUserId(user.id)),
-          ]
-        },
-        repoPath: async (machineId) =>
-          (await this.store.repos.listRepoPaths(machineId))[0] ??
-          (await this.store.repos.listRepoPaths())[0],
-        issueExists: async (id) => (await readIssue(this.store.issues, id)) !== null,
-        createIssue: async (input) =>
-          await issues.crud.create(writes.system('issues.server'), input),
-        sendMail: async (issueId, body) =>
-          await systemIssueNotice(
-            messagesSvc,
-            writes.system('messages.server'),
-            'machine-diagnostic',
-          )(issueId, body),
-        notify: (ownerUserId, notice) => notify.notifyExternal(notice, ownerUserId),
-        warn: (message) => log.warn(message),
-      })
-    })
     this.issueCommands = issueCommands
     const shippingWorkerIncarnation = randomUUID()
     const shippingLocks = new Map<string, Set<string>>()

@@ -127,15 +127,6 @@ export interface EventMap {
   /** Durable machine metadata changed; session machine-name projections recapture.
    * `inventory` distinguishes a fresh daemon report from rename/grant changes. */
   'machine.metadataChanged': { machineId: MachineId; inventory?: true }
-  /** Host integration degradation, scoped from the authenticated daemon principal. */
-  'machine.diagnostic': {
-    machineId: MachineId
-    code: string
-    title: string
-    body: string
-    description?: string
-    observedVersion?: string
-  }
   /** A host reported a fresh metrics sample. */
   'host.metrics': { sample: HostMetricsWire }
   /** An agent needs attention (the attention-notice seam notify consumes). */

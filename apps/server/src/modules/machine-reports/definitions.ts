@@ -25,7 +25,11 @@ export interface MachineReportPorts {
   /** The machine's own facts: its inventory and served harness descriptors (POD-8005). */
   readonly machines: Pick<
     MachinesService,
-    'applyInventoryReport' | 'inventoryChangeCommitted' | 'applyHarnessDescriptorsReport'
+    | 'applyInventoryReport'
+    | 'inventoryChangeCommitted'
+    | 'applyHarnessDescriptorsReport'
+    | 'applyHarnessVersionReport'
+    | 'applyDiagnosticReport'
   >
 }
 
@@ -204,6 +208,20 @@ export const machineHarnessDescriptorsReport = define({
     ctx.ports.machines.applyHarnessDescriptorsReport(ctx.machineId, body.descriptors),
 })
 
+/** The installed version, saved in the batch transaction (POD-8006). */
+export const machineHarnessVersionReport = define({
+  kind: K.machineHarnessVersion,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machines.applyHarnessVersionReport(ctx.machineId, body),
+})
+
+/** The warning's routing job commits with the report (POD-8006). */
+export const machineDiagnosticReport = define({
+  kind: K.machineDiagnostic,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machines.applyDiagnosticReport(ctx.machineId, body),
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -224,5 +242,7 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     machineInventoryReport,
     machineHarnessDescriptorsReport,
     sessionCwdReport,
+    machineHarnessVersionReport,
+    machineDiagnosticReport,
   ])
 }

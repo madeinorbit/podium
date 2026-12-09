@@ -698,10 +698,9 @@ it('converts remote typed output to one legacy payload without changing JSON sen
   })
 
   const diagnostic = {
-    type: 'machineDiagnostic',
-    code: 'still-json',
-    title: 'Still JSON',
-    body: 'The ordinary sender stays unchanged.',
+    type: 'spawnError',
+    sessionId: asSessionId('still-json'),
+    message: 'The ordinary sender stays unchanged.',
   } as const
   h.state.send(diagnostic)
   expect(h.sendApplicationFrame).toHaveBeenNthCalledWith(2, h.socket, diagnostic)
@@ -893,7 +892,7 @@ it('ignores every later frame while an invalid binary socket is closing', async 
     Buffer.from(JSON.stringify({ type: 'redraw', sessionId: asSessionId('late') })) as RawData,
     false,
   )
-  h.state.send({ type: 'machineDiagnostic', code: 'late', title: 'late', body: 'late' })
+  h.state.send({ type: 'spawnError', sessionId: asSessionId('late'), message: 'late' })
 
   expect(h.socket.closeCalls).toBe(1)
   expect(h.receiveBinaryInput).not.toHaveBeenCalled()
@@ -996,10 +995,9 @@ it('delivers local typed output by reference without changing JSON sends', async
   expect(deliver).not.toHaveBeenCalled()
 
   const diagnostic = {
-    type: 'machineDiagnostic',
-    code: 'local-json',
-    title: 'Local JSON',
-    body: 'The ordinary local sender stays unchanged.',
+    type: 'spawnError',
+    sessionId: asSessionId('local-json'),
+    message: 'The ordinary local sender stays unchanged.',
   } as const
   state.send(diagnostic)
   expect(deliver).toHaveBeenCalledWith(diagnostic)
@@ -1388,47 +1386,6 @@ it('keeps the daemon boot identity when the live source changes before reconnect
   }
 })
 
-it('retains a host diagnostic until the machine transport authenticates', async () => {
-  const socket = new FakeSocket()
-  const sendApplicationFrame = vi.fn(() => true)
-  const state = createDaemonConnection({
-    options: { serverUrl: 'ws://server', identityDir: temp() },
-    build: buildReport(process.env, undefined),
-    machineId: MACHINE_ID,
-    identity: { token: 'token' },
-    receiveApplicationFrame: vi.fn(),
-    sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
-    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
-    onConnected: vi.fn(),
-    onTerminal: vi.fn(),
-    openSocket: () => socket,
-  })
-
-  const started = state.start()
-  state.send({
-    type: 'machineDiagnostic',
-    code: 'codex-version-unsupported',
-    title: 'Codex hooks need review',
-    body: 'Codex 0.999 is not recognized; local files were left untouched.',
-    observedVersion: 'codex-cli 0.999.0',
-  })
-  expect(sendApplicationFrame).not.toHaveBeenCalled()
-
-  socket.emit('open')
-  socket.message(ok)
-  await started
-
-  expect(sendApplicationFrame).toHaveBeenCalledWith(
-    socket,
-    expect.objectContaining({
-      type: 'machineDiagnostic',
-      code: 'codex-version-unsupported',
-    }),
-  )
-  await state.close()
-})
-
 it('repeats an abandonment report until the server acknowledges its durable correction', async () => {
   const socket = new FakeSocket()
   const outbox = createQueueDrainOutbox(testReportStore(temp()))
@@ -1600,59 +1557,6 @@ describe('authenticated legacy owner handoff', () => {
       await conn.close()
     }
   })
-})
-
-it('retains the latest harness probe until the machine transport authenticates', async () => {
-  const socket = new FakeSocket()
-  const sendApplicationFrame = vi.fn((_socket: unknown, _message: DaemonMessage) => true)
-  const state = createDaemonConnection({
-    options: { serverUrl: 'ws://server', identityDir: temp() },
-    build: buildReport(process.env, undefined),
-    machineId: MACHINE_ID,
-    identity: { token: 'token' },
-    receiveApplicationFrame: vi.fn(),
-    sendApplicationFrame,
-    queueDrainOutbox: createQueueDrainOutbox(testReportStore(temp())),
-    runtimeEventOutbox: createRuntimeEventOutbox(testReportStore(temp())),
-    onConnected: vi.fn(),
-    onTerminal: vi.fn(),
-    openSocket: () => socket,
-  })
-
-  const started = state.start()
-  state.send({
-    type: 'machineHarnessVersion',
-    harness: 'codex',
-    version: '0.153.0',
-    probedAt: '2026-09-16T10:00:00.000Z',
-  })
-  state.send({
-    type: 'machineHarnessVersion',
-    harness: 'codex',
-    version: '0.154.0',
-    probedAt: '2026-09-16T11:00:00.000Z',
-  })
-  expect(sendApplicationFrame).not.toHaveBeenCalled()
-
-  socket.emit('open')
-  socket.message(ok)
-  await started
-
-  expect(sendApplicationFrame).toHaveBeenCalledWith(
-    socket,
-    expect.objectContaining({
-      type: 'machineHarnessVersion',
-      harness: 'codex',
-      version: '0.154.0',
-      probedAt: '2026-09-16T11:00:00.000Z',
-    }),
-  )
-  expect(
-    sendApplicationFrame.mock.calls.filter(
-      (call) => (call[1] as DaemonMessage)?.type === 'machineHarnessVersion',
-    ),
-  ).toHaveLength(1)
-  await state.close()
 })
 
 it('retries the entire inventory handshake after a lookup failure and delivers the per-id reply', async () => {

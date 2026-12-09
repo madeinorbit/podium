@@ -143,10 +143,6 @@ const DISPATCH: Dispatcher = {
 
   // ---- machines: the machine's own reported facts, scoped by principal. Its inventory is a
   // machine report (POD-8005). ----
-  machineHarnessVersion: (ports, principal, msg) =>
-    ports.machines.recordHarnessVersion(principal.machine, msg),
-  machineDiagnostic: (ports, principal, msg) =>
-    ports.machines.recordDiagnostic(principal.machine, msg),
   updateStatus: (ports, principal, msg) => ports.updates.onUpdateStatus(principal.machine, msg),
 
   // ---- hosts: a per-machine fact, so the machine rides the delivery path ----

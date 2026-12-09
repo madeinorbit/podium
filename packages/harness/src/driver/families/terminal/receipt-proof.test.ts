@@ -31,6 +31,7 @@ function world(
     },
   }
   const host: TerminalHostPorts = {
+    reportDiagnostic: () => {},
     send: (frame) => {
       frames.push(frame)
     },

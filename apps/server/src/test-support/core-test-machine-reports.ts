@@ -23,6 +23,8 @@ export type CoreMachineReportsOp =
   | { op: 'batch'; machineId: string; epoch: number; items: MachineReportItem[] }
   /** The machine's saved `test.item` rows, as this process reads them. */
   | { op: 'items'; machineId: string }
+  | { op: 'diagnostics'; machineId: string }
+  | { op: 'diagnosticRepo'; machineId: string }
 
 export function coreTestMachineReports(registry: SessionRegistry) {
   const store = registry.sessionStore
@@ -46,6 +48,23 @@ export function coreTestMachineReports(registry: SessionRegistry) {
   return async (op: CoreMachineReportsOp): Promise<unknown> => {
     const machineId = asMachineId(op.machineId)
     answer = undefined
+    if (op.op === 'diagnosticRepo') {
+      await store.repos.addRepo('/repo', machineId)
+      return true
+    }
+    if (op.op === 'diagnostics') {
+      const rows = (await store.issues.listIssueRows()).filter(
+        (row) => row.createdByActor === 'system:machine-diagnostic',
+      )
+      return await Promise.all(
+        rows.map(async (row) => ({
+          id: row.id,
+          title: row.title,
+          owner: row.ownerUserId,
+          mail: (await store.issues.listIssueMessages(row.id)).length,
+        })),
+      )
+    }
     if (op.op === 'items') return await testItems(store, machineId)
     if (op.op === 'state') {
       await service.onState(machineId, {

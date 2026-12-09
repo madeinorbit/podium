@@ -35,6 +35,7 @@
 import type { AgentKind, AgentRuntimeState, ResumeRef, SessionId } from '@podium/model'
 import type {
   DaemonMessage,
+  MachineDiagnosticReport,
   RuntimeHistoryPage,
   RuntimeHistoryRange,
 } from '@podium/protocol/daemon'
@@ -56,14 +57,14 @@ import type { InstalledTerminalInstrumentation } from './instrumentation.js'
  *
  * Narrowed from the whole daemon wire (POD-4414 review 1): grepping
  * terminal-driver.ts shows `host.send` carries only `runtimeEvent`,
- * `runtimeFineEvent` (the outbound-frame tap), and `machineDiagnostic` (the
- * instrumentation-degradation report). Nothing else may go out through this
+ * `runtimeFineEvent` (the outbound-frame tap). Nothing else may go out through this
  * port — spawn results, credentials and transfer frames are not this
  * driver's to send.
  */
 export type TerminalDriverReport = Extract<
   DaemonMessage,
-  { type: 'runtimeEvent' | 'runtimeFineEvent' | 'machineDiagnostic' }
+  MachineDiagnosticReport,
+  { type: 'runtimeEvent' | 'runtimeFineEvent' }
 >
 
 /**
@@ -168,6 +169,8 @@ export interface TerminalHostPorts {
    *  degradation diagnostic. Narrowed from the whole daemon wire — see
    *  `TerminalDriverReport` for the grep. */
   send(msg: TerminalDriverReport): void
+  /** Save a machine warning until the server confirms it. */
+  reportDiagnostic(diagnostic: MachineDiagnosticReport): void
   stageAttachment: AttachmentStager
   /** The observers' current folded state for a session. */
   trackedState(sessionId: SessionId): AgentRuntimeState | undefined

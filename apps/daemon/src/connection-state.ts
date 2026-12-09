@@ -410,18 +410,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
   const quiescedFrames: DaemonMessage[] = []
   let acceptedCaps = new Set<string>()
   const invalidSockets = new WeakSet<SocketLike>()
-  // Host diagnostics are durable attention, not telemetry. Keep the latest one
-  // per code/version until an authenticated machine transport exists. Ordinary
-  // runtime frames retain historical drop-while-offline behavior; queue-drain
-  // abandonment is the one durable, acknowledged exception below.
-  const pendingHarnessVersions = new Map<
-    string,
-    Extract<DaemonMessage, { type: 'machineHarnessVersion' }>
-  >()
-  const pendingDiagnostics = new Map<
-    string,
-    Extract<DaemonMessage, { type: 'machineDiagnostic' }>
-  >()
   let resolveStart!: () => void
   let rejectStart!: (error: Error) => void
   const ready = new Promise<void>((resolve, reject) => {
@@ -995,16 +983,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       endpointTargetUrl = undefined
       for (const frame of quiescedFrames.splice(0)) sendConnected(frame)
     }
-    for (const diagnostic of pendingDiagnostics.values()) {
-      if (localAttachment) localAttachment.deliver(diagnostic)
-      else deps.sendApplicationFrame(socket, diagnostic)
-    }
-    pendingDiagnostics.clear()
-    for (const report of pendingHarnessVersions.values()) {
-      if (localAttachment) localAttachment.deliver(report)
-      else deps.sendApplicationFrame(socket, report)
-    }
-    pendingHarnessVersions.clear()
     replayQueueDrainReports()
     replayRuntimeEvents()
     if (transcriptGaps.size > 0) {
@@ -1687,10 +1665,6 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
       }
       if (state !== 'connected') {
         if (msg.type === 'transcriptDelta') transcriptGaps.add(msg.sessionId)
-        if (msg.type === 'machineHarnessVersion') pendingHarnessVersions.set(msg.harness, msg)
-        if (msg.type === 'machineDiagnostic') {
-          pendingDiagnostics.set(msg.code + '\0' + (msg.observedVersion ?? ''), msg)
-        }
         return
       }
       // The in-process link delivers or says it did not; only a socket can swallow a frame.

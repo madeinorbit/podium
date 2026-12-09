@@ -37,8 +37,6 @@ import {
 import {
   AgentQuotaResultMessage,
   HostMetricsMessage,
-  MachineDiagnosticMessage,
-  MachineHarnessVersionMessage,
   MemoryBreakdownResultMessage,
   QuotaHistoryResultMessage,
   ReclaimDiskEstimateResultMessage,
@@ -170,8 +168,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   DirOpResultMessage,
   TranscriptMirrorResultMessage,
   HostMetricsMessage,
-  MachineDiagnosticMessage,
-  MachineHarnessVersionMessage,
   MemoryBreakdownResultMessage,
   ReclaimDiskEstimateResultMessage,
   TranscriptDeltaMessage,

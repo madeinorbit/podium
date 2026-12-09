@@ -334,7 +334,6 @@ describe('terminal instrumentation installation', () => {
     reportInstrumentationDegradation({}, 'codex', result, send)
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
-        type: 'machineDiagnostic',
         code: 'codex-hooks-untrusted',
         // The family description is harness-free; the adapter's remedy travels
         // in the body it quotes.

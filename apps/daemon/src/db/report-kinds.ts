@@ -41,6 +41,7 @@ import {
   gitRefTipKey,
   MACHINE_REPORT_KINDS,
   type MachineReportBody,
+  machineDiagnosticKey,
   SESSION_LAST_ACTIVE_MIN_GAP_MS,
 } from '@podium/protocol/daemon'
 import { connectionOf, type DaemonDatabase } from './connection'
@@ -74,6 +75,8 @@ export interface DaemonReportKinds {
   readonly machineInventory: ReportValue<MachineReportBody<'machineInventory'>>
   readonly machineHarnessDescriptors: ReportValue<MachineReportBody<'machineHarnessDescriptors'>>
   readonly sessionCwd: ReportValue<MachineReportBody<'sessionCwd'>>
+  readonly machineHarnessVersion: ReportValue<MachineReportBody<'machineHarnessVersion'>>
+  readonly machineDiagnostic: ReportValue<MachineReportBody<'machineDiagnostic'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -220,5 +223,11 @@ function declareDaemonReportKinds(
     }),
     // The folder a session works in (POD-8004): equal bodies store nothing.
     sessionCwd: store.value(kinds.sessionCwd, { key: (body) => body.sessionId }),
+    // Probe times are metadata: an unchanged version stores and sends nothing (POD-8006).
+    machineHarnessVersion: store.value(kinds.machineHarnessVersion, {
+      key: (body) => body.harness,
+      equals: (stored, next) => stored.harness === next.harness && stored.version === next.version,
+    }),
+    machineDiagnostic: store.value(kinds.machineDiagnostic, { key: machineDiagnosticKey }),
   }
 }

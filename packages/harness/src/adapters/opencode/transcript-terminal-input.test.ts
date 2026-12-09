@@ -203,6 +203,7 @@ async function receiptFor(
     },
   }
   const host: TerminalHostPorts = {
+    reportDiagnostic: () => {},
     foreignWrites: {
       count: () => foreign,
       orderTrustworthy: () => true,

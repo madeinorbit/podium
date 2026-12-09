@@ -96,11 +96,6 @@ export interface MachinesDaemonPort {
     machineId: MachineId,
     readiness: DaemonFrame<'hostMetrics'>['daemonReadiness'],
   ): void
-  recordHarnessVersion(
-    machineId: MachineId,
-    report: DaemonFrame<'machineHarnessVersion'>,
-  ): Promise<void>
-  recordDiagnostic(machineId: MachineId, diagnostic: DaemonFrame<'machineDiagnostic'>): void
 }
 
 /**

@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { driverContextFor, HOME_HARNESS_KINDS, type Inventory } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'
-import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
+import {
+  type DaemonMessage,
+  MACHINE_REPORT_KINDS,
+  type MachineHarnessVersionReport,
+} from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { reportHarnessProbe, withHarnessVersionReporting } from '../harness-version-reporting'
 import { MachineQueryRunner, machineQueryKinds } from '../machine-queries'
@@ -258,7 +262,9 @@ function makeCtx(): {
   ctx: DaemonContext
   sent: DaemonMessage[]
   recorded: RecordedInventoryReports
+  versions: MachineHarnessVersionReport[]
 } {
+  const versions: MachineHarnessVersionReport[] = []
   const sent: DaemonMessage[] = []
   const recorded = recordInventoryReports()
   const ctx = {
@@ -268,8 +274,11 @@ function makeCtx(): {
     agentRuntime: { inventory: () => buildInventory() },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
     inventoryValues: recorded.reports,
+    machineHarnessVersionReport: {
+      set: (body: MachineHarnessVersionReport) => versions.push(body),
+    },
   } as unknown as DaemonContext
-  return { ctx, sent, recorded }
+  return { ctx, sent, recorded, versions }
 }
 
 function makeRuntimeCtx(opencode2Executable?: string): {
@@ -319,7 +328,7 @@ describe('daemon inventory reporting (#222)', () => {
     expect(recorded.inventories).toEqual([withBaselineDrivers(INV, ctx.homeDir)])
     expect(recorded.probes()).toBe(1)
     // No inventory frame: the value report is the one path (POD-8005).
-    expect(sent.filter((m) => m.type !== 'machineHarnessVersion')).toEqual([])
+    expect(sent).toEqual([])
   })
 
   it('sets the served harness descriptors as their own value (POD-4475)', async () => {
@@ -582,7 +591,7 @@ describe('daemon model probe (POD-1466)', () => {
 })
 
 it('reports every installed harness version as quiet, timestamped machine data', async () => {
-  const { ctx, sent } = makeCtx()
+  const { ctx, sent, versions } = makeCtx()
   buildInventory.mockResolvedValueOnce({
     ...INV,
     agents: [
@@ -591,23 +600,19 @@ it('reports every installed harness version as quiet, timestamped machine data',
     ],
   })
   await reportInventory(ctx)
-  expect(sent.filter((message) => message.type === 'machineHarnessVersion')).toEqual([
+  expect(versions).toEqual([
     {
-      type: 'machineHarnessVersion',
       harness: 'codex',
       version: '0.154.0',
       probedAt: expect.any(String),
     },
     {
-      type: 'machineHarnessVersion',
       harness: 'claude-code',
       version: '2.1.50',
       probedAt: expect.any(String),
     },
   ])
-  expect(
-    sent.some((message) => message.type === 'machineDiagnostic' || message.type === 'spawnError'),
-  ).toBe(false)
+  expect(sent.some((message) => message.type === 'spawnError')).toBe(false)
 })
 
 describe('one login per home (credential management §10, acceptance 5)', () => {
@@ -729,7 +734,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
     sent.length = 0
     const before = issued()
     await expect(
-      withHarnessVersionReporting(ctx.send, () =>
+      withHarnessVersionReporting(ctx.machineHarnessVersionReport, () =>
         refreshInventory(ctx, request, new AbortController().signal),
       ),
     ).resolves.toEqual({ changed: false })

@@ -63,6 +63,7 @@ export function daemonRuntimeHost(
 ): TerminalHostPorts {
   return {
     send,
+    reportDiagnostic: (diagnostic) => ctx.machineDiagnosticReport?.set(diagnostic),
     stageAttachment,
     trackedState: (sessionId) => ctx.observers.trackedState(sessionId),
     readInput: (sessionId) => ctx.observers.readInput(sessionId),

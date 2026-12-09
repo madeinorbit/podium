@@ -1,16 +1,18 @@
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { MachineHarnessVersionReport } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
 import { reportHarnessProbe, withHarnessVersionReporting } from '../harness-version-reporting'
-import { createVersionProbeCache, grokAcpVersionProbe, resetGrokAcpVersionProbe } from './version-probe'
 import {
   codexAppServerVersionProbe,
+  createVersionProbeCache,
+  grokAcpVersionProbe,
   opencode2VersionProbe,
   opencodeVersionDiagnostic,
   opencodeVersionProbe,
   resetCodexAppServerVersionProbe,
+  resetGrokAcpVersionProbe,
   resetOpencode2VersionProbe,
   resetOpencodeVersionProbe,
 } from './version-probe'
@@ -122,31 +124,20 @@ it('retries an inconclusive but admitted harness after its TTL', async () => {
 })
 
 it('keeps asynchronous version observations scoped to their machine and never gates the caller', async () => {
-  const first: DaemonMessage[] = []
-  const second: DaemonMessage[] = []
+  const first: MachineHarnessVersionReport[] = []
+  const second: MachineHarnessVersionReport[] = []
   await Promise.all([
-    withHarnessVersionReporting(
-      (message) => {
-        first.push(message)
-      },
-      async () => {
-        await Promise.resolve()
-        reportHarnessProbe('codex', 'codex-cli 0.154.0')
-      },
-    ),
-    withHarnessVersionReporting(
-      (message) => {
-        second.push(message)
-      },
-      async () => {
-        await Promise.resolve()
-        reportHarnessProbe('/usr/bin/grok', '0.2.118')
-      },
-    ),
+    withHarnessVersionReporting({ set: (body) => first.push(body) }, async () => {
+      await Promise.resolve()
+      reportHarnessProbe('codex', 'codex-cli 0.154.0')
+    }),
+    withHarnessVersionReporting({ set: (body) => second.push(body) }, async () => {
+      await Promise.resolve()
+      reportHarnessProbe('/usr/bin/grok', '0.2.118')
+    }),
   ])
   expect(first).toEqual([
     {
-      type: 'machineHarnessVersion',
       harness: 'codex',
       version: '0.154.0',
       probedAt: expect.any(String),
@@ -154,7 +145,6 @@ it('keeps asynchronous version observations scoped to their machine and never ga
   ])
   expect(second).toEqual([
     {
-      type: 'machineHarnessVersion',
       harness: 'grok',
       version: '0.2.118',
       probedAt: expect.any(String),
@@ -162,8 +152,10 @@ it('keeps asynchronous version observations scoped to their machine and never ga
   ])
   expect(() =>
     withHarnessVersionReporting(
-      () => {
-        throw new Error('offline')
+      {
+        set: () => {
+          throw new Error('disk error')
+        },
       },
       () => reportHarnessProbe('codex', '0.154.0'),
     ),
@@ -286,18 +278,32 @@ describe('opencode version probe memoization and delegation', () => {
       calls += 1
       return calls === 1 ? { output: 'ETIMEDOUT', ok: false } : { output: '1.18.16', ok: true }
     }
-    expect((await opencodeVersionProbe(TEST_INSTALLATION, { env: {}, probe: probe })).drivable).toBe(true)
+    expect(
+      (await opencodeVersionProbe(TEST_INSTALLATION, { env: {}, probe: probe })).drivable,
+    ).toBe(true)
     // A spawn burst reuses the inconclusive result instead of repeating the
     // expensive process. Expiry behavior is pinned by the generic cache suite above.
-    expect((await opencodeVersionProbe(TEST_INSTALLATION, { env: {}, probe: probe })).drivable).toBe(true)
+    expect(
+      (await opencodeVersionProbe(TEST_INSTALLATION, { env: {}, probe: probe })).drivable,
+    ).toBe(true)
     expect(calls).toBe(1)
   })
 
   it('exposes only refusals through the old diagnostic surface', async () => {
     resetOpencodeVersionProbe()
-    await expect(opencodeVersionDiagnostic(TEST_INSTALLATION, { env: {}, probe: () => ({ output: '1.18.16', ok: true }) })).resolves.toBeNull()
+    await expect(
+      opencodeVersionDiagnostic(TEST_INSTALLATION, {
+        env: {},
+        probe: () => ({ output: '1.18.16', ok: true }),
+      }),
+    ).resolves.toBeNull()
     resetOpencodeVersionProbe()
-    await expect(opencodeVersionDiagnostic(TEST_INSTALLATION, { env: {}, probe: () => ({ output: 'ENOENT', ok: false }) })).resolves.toBeNull()
+    await expect(
+      opencodeVersionDiagnostic(TEST_INSTALLATION, {
+        env: {},
+        probe: () => ({ output: 'ENOENT', ok: false }),
+      }),
+    ).resolves.toBeNull()
   })
 })
 
@@ -340,7 +346,9 @@ describe('version verdicts are keyed per installation', () => {
     },
   ] as const
 
-  it.each(probes)('$name: install A’s verdict never answers for install B or a new generation', async (entry) => {
+  it.each(
+    probes,
+  )('$name: install A’s verdict never answers for install B or a new generation', async (entry) => {
     entry.reset()
     const answer = (output: string) => ({ env: {}, probe: () => ({ output, ok: true }) })
     const a = { executable: '/opt/a/bin/harness', version: '', generation: 0 }

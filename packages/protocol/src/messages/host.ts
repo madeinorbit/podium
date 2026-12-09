@@ -45,37 +45,30 @@ export const HostMetricsMessage = z.object({
   ...HostMetricsWire.shape,
 })
 
-/**
- * A host-local integration degraded in a way that needs a person's attention.
- *
- * Machine identity is deliberately absent: the gateway stamps the authenticated
- * machine principal on delivery (ADR 3 D7). A daemon cannot redirect a warning
- * to another machine or name a human in this payload.
- */
-/** Quiet version telemetry; machine identity comes only from the authenticated channel. */
-export const MachineHarnessVersionMessage = z.object({
-  type: z.literal('machineHarnessVersion'),
+/** Quiet version telemetry; machine identity comes from the authenticated report channel. */
+export const MachineHarnessVersionReport = z.object({
   harness: HarnessAgent,
   version: z.string().min(1),
   probedAt: z.string().datetime(),
 })
-export type MachineHarnessVersionMessage = z.infer<typeof MachineHarnessVersionMessage>
+export type MachineHarnessVersionReport = z.infer<typeof MachineHarnessVersionReport>
 
-export const MachineDiagnosticMessage = z.object({
-  type: z.literal('machineDiagnostic'),
+/** A host integration degraded; machine identity is supplied by the report channel (ADR 3 D7). */
+/** Leaves room for the machine id and job envelope within the 16 KiB job payload limit. */
+export const MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES = 12 * 1024
+export const MachineDiagnosticReport = z.object({
   code: z.string().min(1),
   title: z.string().min(1),
   body: z.string().min(1),
-  /**
-   * Plain-language "what happened to me" for the attention item the server
-   * raises. Optional only for compatibility with daemons that predate it;
-   * without it the server has to fall back to a sentence about an unrecognized
-   * integration version, which is a lie for every other kind of degradation.
-   */
+  /** Plain-language description of the degradation, when supplied by the integration. */
   description: z.string().min(1).optional(),
   observedVersion: z.string().optional(),
 })
-export type MachineDiagnosticMessage = z.infer<typeof MachineDiagnosticMessage>
+export type MachineDiagnosticReport = z.infer<typeof MachineDiagnosticReport>
+
+/** One retained diagnostic per code and observed version; diagnostics are never withdrawn. */
+export const machineDiagnosticKey = (body: MachineDiagnosticReport): string =>
+  body.code + '\0' + (body.observedVersion ?? '')
 
 // On-demand (chip click), not periodic — a full /proc walk is too heavy for the
 // 5s hostMetrics heartbeat. `roots` are the repo/worktree paths the client controls;
