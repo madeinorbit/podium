@@ -202,6 +202,9 @@ registry, scheduling and the runner.
   flagged `needsMachineLink` (it needs a daemon link held by this process) runs on lane
   `machine-link` in a process with the `machine` role, one at a time, against the loop budget; each
   flag has a line in `modules/jobs/machine-link-allowlist.ts` naming the task that removes it.
+- **Asking a machine.** The worker never hands a job to another process, but may reach a
+  machine through the link holder: a run's `ctx.machineQueries.ask` passes the question to the
+  process that holds the machine's link (`machine_links`, POD-8030) and only the answer comes back.
 - **Writing records.** A job's store comes with its workspace's ledger composition
   (`ledger-composition.ts`, POD-7755): the records, feed visibility, the Ledger and its write
   contexts, the hooks on the store's write funnels and the command-ended settlers, the one wiring

@@ -422,7 +422,7 @@ A hosted deployment runs a pool of processes per role over one Postgres.
 | Role | What the process runs |
 |---|---|
 | `api` | The HTTP app: tRPC commands and queries, `/sync/*` bootstrap and pages (and the sync worker thread behind them), files, setup and sign-in routes, `/mcp`, the web bundles, `/version`; the local control socket and the Podium Connect publisher. |
-| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, and the in-process daemon link an all-in-one daemon uses. |
+| `machine` | The client request socket (`/client`: terminals, presence, topics, drafts and views; it carries no saved data, POD-7769), the daemon links (`/daemon`, `/machine`) and their heartbeats, the machine-link job lane, the in-process daemon link an all-in-one daemon uses, and the pipe other processes pass machine queries over (`PODIUM_INTERNAL_*`, below). |
 | `sync` | The Sync process, alone: client apps' saved-data sockets (`/feed`) and the change-log followers behind them. It reads the database and never writes (its connection is read only), serves any workspace of its database, and answers `/feed`, `/health` and `/version` only. It cannot be listed with another role. |
 | `worker` | Background work: the janitor thread and its maintenance channel, the registry's sweeps (delivery, queued input, credential expiry, files), the effect runner and its sweep, shipping retries, the quota sampler and backfill, the parent-branch watch, the identity sweep and membership catch-up, the Telegram bridge, update-target resolution and refresh, the transcript lake conversion and the recovery-snapshot catalogue. |
 | `room` | Reserved for the live room (POD-7313). Not in this build: naming it fails the boot. |
@@ -462,6 +462,38 @@ listeners, sockets, timers or loops. Concretely:
 - With `api` but not `machine`, socket paths answer 404.
 - A `sync` process answers `/feed`, `/health` and `/version`, and every other path
   with 404.
+
+### `PODIUM_INTERNAL_*` — the pipe between server processes
+
+A machine query (a question to a machine, POD-8022) asked in a process that does not hold the
+machine's daemon link is passed to the process that does, and the answer is passed back
+(POD-8030). The table `machine_links` says which process holds which link and at what address;
+every process with the `machine` role listens on a private pipe for these calls, and every
+process (the background worker included) can call it. Nothing of a query is saved.
+
+**Self-hosted: nothing to configure.** With none of the variables below set, the pipe is a Unix
+socket in the state folder, `<state>/machine-links/pipe.sock` (folder 0700, socket 0600; a path
+too long for the platform moves it to an owner-only folder `podium-links-<uid>` under the system
+temp folder). On Windows it is a loopback port with a secret made at each start, which the
+server hands to its background worker child. The pipe counts as private, so every query kind
+crosses it.
+
+**A hosted deployment** sets these on its processes:
+
+| Variable | Set on | Meaning |
+|---|---|---|
+| `PODIUM_INTERNAL_SECRET` | every process | The shared secret every call carries and every listener requires, compared in constant time; at least 32 characters. A call without it, or with another, is answered 401. |
+| `PODIUM_INTERNAL_LISTEN` | `machine` processes | Where the internal listener binds, `<host>:<port>` (for example `0.0.0.0:18790`). A listener of its own, apart from the public one. |
+| `PODIUM_INTERNAL_URL` | `machine` processes | The address the other processes reach this one at, `http://` or `https://`, with no credentials (for example `http://10.0.3.7:18790`). Each process advertises its own. |
+| `PODIUM_INTERNAL_ENCRYPTED` | every process, optional | `1` or `true` when the deployment's internal network is encrypted (a mesh with mTLS, a private link). Default `0`. |
+
+A `machine` process with the secret but without a listen address and an advertised address, a
+short secret, or a malformed value fails the boot, naming the variable.
+
+The deployment must keep the internal port off the public listener and its load balancer: only
+other server processes reach it. A query kind that may carry a secret (a login file) crosses the
+pipe only when the address is `https://`, a loopback address, or `PODIUM_INTERNAL_ENCRYPTED` is
+set; otherwise it is refused with `unsafe-link` and nothing is sent.
 
 ### `PODIUM_MCP_URL` — where agents reach `/mcp`
 
