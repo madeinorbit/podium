@@ -1,3 +1,4 @@
+import { searchMachineFiles } from '@podium/client-core/file-search'
 import { AnswerRefresh, type AnswerSignal } from '@podium/client-graph/answer-refresh'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import { lazy } from '@podium/mobx-helpers'
@@ -15,7 +16,7 @@ export interface FileTreePorts {
     path?: string
     machineId?: MachineId
   }): Promise<{ ok: boolean; entries: DirectoryEntry[]; error?: string; path: string }>
-  trpc: Pick<Trpc, 'files'>
+  trpc: Pick<Trpc, 'machineQueries'>
 }
 
 /** Directory listings are one tree answer, not a cache of record models. */
@@ -99,7 +100,7 @@ export class FileTreeView {
     return this.search.load(
       async () =>
         (
-          await this.ports.trpc.files.search.query({
+          await searchMachineFiles(this.ports.trpc, {
             root: this.root,
             machineId: this.machineId,
             query,

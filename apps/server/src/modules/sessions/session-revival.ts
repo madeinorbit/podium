@@ -1,3 +1,4 @@
+import type { GitReader } from '../git/read'
 /**
  * BRINGING A SESSION BACK (POD-1396, from POD-1385's god-object audit).
  *
@@ -94,6 +95,7 @@ export interface SessionRevivalPorts {
   ): Promise<T>
   machines: MachinesService
   rpc: DaemonRpcService
+  readRepo: GitReader
   /** THE CHEAP FLEET READ [POD-3857]. Revival's only fleet question is the
    *  handoff occupancy guard below — a target machine's sessions, running or
    *  parked — so it reads that machine's sessions, not the reader-scoped
@@ -321,6 +323,7 @@ export class SessionRevival {
     if (this.handoffCoordinator) return this.handoffCoordinator
     const ports: HandoffPorts = {
       rpc: this.ports.rpc,
+      readRepo: this.ports.readRepo,
       getSession: (sessionId) => this.ports.sessions.get(sessionId),
       sessionsOnMachine: async (machineId) =>
         (await this.ports.readSessionFactsByMachine(machineId)).map((facts) => ({

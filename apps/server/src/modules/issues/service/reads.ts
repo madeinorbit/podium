@@ -1186,9 +1186,8 @@ export class IssueReportsModule {
       const checkout = JSON.stringify([r.machineId, r.repoPath])
       let log = logs.get(checkout)
       if (log === undefined) {
-        const res = await this.store
-          .resolveWorktreeMachine(r.machineId, r.repoPath)
-          .then((machineId) => this.store.deps.readRepo('log', r.repoPath, undefined, machineId))
+        const res = await this.store.deps
+          .readRepo('log', r.repoPath, undefined, r.machineId ?? undefined)
           .catch(() => ({ ok: false, output: '' }))
         log = res.ok ? res.output : ''
         logs.set(checkout, log)

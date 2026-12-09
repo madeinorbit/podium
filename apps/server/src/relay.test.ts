@@ -25,6 +25,7 @@ import {
   CAP_SESSION_ACCESS,
   CLIENT_WIRE_VERSION,
   DriverSelectedMessage,
+  MACHINE_QUERY_KINDS as GitQueryKinds,
   type ServerMessage,
 } from '@podium/protocol'
 import {
@@ -7420,15 +7421,33 @@ describe('listDir routing', () => {
     await attachHostDaemon(reg, (m) => daemon.push(m))
     const machineId = reg.sessionStore.hostMachine!.id
     await reg.sessionStore.repos.addRepo('/w', machineId)
-    void reg.modules.rpc.rootRepoOp('lsFiles', '/w/escape', undefined, machineId)
-    void reg.modules.rpc.repoOp('statusProbe', '/worktrees/elsewhere', undefined, machineId)
-    await expect.poll(() => daemon.filter((m) => m.type === 'repoOpRequest').length).toBe(2)
-    const ops = daemon.filter((m) => m.type === 'repoOpRequest')
+    void reg.modules.machineQueries
+      .ask(
+        GitQueryKinds.gitRead,
+        machineId,
+        { op: 'lsFiles', cwd: '/w/escape' },
+        { member: firstAdminMemberId() },
+      )
+      .catch(() => {})
+    void reg.modules.machineQueries
+      .ask(GitQueryKinds.gitRead, machineId, { op: 'statusProbe', cwd: '/worktrees/elsewhere' })
+      .catch(() => {})
+    await expect
+      .poll(() => daemon.filter((m) => m.type === 'machineQuery' && m.kind === 'git.read').length)
+      .toBe(2)
+    const ops = daemon
+      .filter((m) => m.type === 'machineQuery' && m.kind === 'git.read')
+      .map((m) => m.request as { op: string; cwd: string; repoRoot?: string })
     expect(ops.find((m) => m.op === 'lsFiles')).toMatchObject({ cwd: '/w/escape', repoRoot: '/w' })
     expect(ops.find((m) => m.op === 'statusProbe')).not.toHaveProperty('repoRoot')
-    expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/elsewhere', undefined, machineId)).toEqual(
-      { ok: false, output: 'root is not a known repository path' },
-    )
+    await expect(
+      reg.modules.machineQueries.ask(
+        GitQueryKinds.gitRead,
+        machineId,
+        { op: 'lsFiles', cwd: '/elsewhere' },
+        { member: firstAdminMemberId() },
+      ),
+    ).rejects.toMatchObject({ reason: 'forbidden' })
   })
 
   // An older daemon drops `repoRoot` unseen and would follow the link, so nothing
@@ -7451,13 +7470,14 @@ describe('listDir routing', () => {
       ok: false,
       error,
     })
-    expect(await rpc.rootRepoOp('logPanel', root, undefined, machineId)).toEqual({
-      ok: false,
-      output: error,
-    })
+    await expect(
+      reg.modules.machineQueries.ask(GitQueryKinds.gitRead, machineId, {
+        op: 'logPanel',
+        cwd: root,
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-too-old' })
     expect(daemon.filter((m) => 'repoRoot' in m)).toEqual([])
-    void rpc.repoOp('statusProbe', root, undefined, machineId)
-    await expect.poll(() => daemon.some((m) => m.type === 'repoOpRequest')).toBe(true)
+    expect(daemon.some((m) => m.type === 'machineQuery')).toBe(false)
   })
 
   it('never parks a root-addressed request for whichever daemon attaches next', async () => {
@@ -7469,10 +7489,12 @@ describe('listDir routing', () => {
       ok: false,
       error: "machine 'Host' is offline",
     })
-    expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/w', undefined, machineId)).toMatchObject({
-      ok: false,
-      output: "machine 'Host' is offline",
-    })
+    await expect(
+      reg.modules.machineQueries.ask(GitQueryKinds.gitRead, machineId, {
+        op: 'lsFiles',
+        cwd: '/w',
+      }),
+    ).rejects.toMatchObject({ reason: 'machine-offline' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m), { caps: [CAP_SESSION_ACCESS] })
     expect(daemon.filter((m) => 'repoRoot' in m)).toEqual([])

@@ -1,3 +1,4 @@
+import type { GitReader } from '../git/read'
 /**
  * Session lifecycle composition types (POD-1396).
  * Hoisted from lifecycle.ts so the service file can fall under the 600-line signal.
@@ -295,6 +296,7 @@ export interface SessionLifecycleDeps {
    */
   issueToken?: AttachAccessDeps['issueToken']
   rpc: DaemonRpcService
+  readRepo: GitReader
   /** Machine queries (POD-8022): a machine's home folder for a checkout it lacks. */
   machineQueries: Pick<MachineQueryService, 'ask'>
   /** Start-path notification; the propagation service decides whether login is needed. */

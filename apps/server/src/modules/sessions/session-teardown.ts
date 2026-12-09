@@ -1,3 +1,4 @@
+import type { GitReader } from '../git/read'
 /**
  * ENDING A SESSION (POD-1396, from POD-1385's god-object audit).
  *
@@ -87,6 +88,7 @@ export interface SessionTeardownPorts {
   bus: EventBus
   machines: Pick<MachinesService, 'defaultMachine'>
   rpc: DaemonRpcService
+  readRepo: GitReader
   now(): number
   /** Worktree occupancy, from memory [POD-3857]: the free guard asks which
    *  RUNNING sessions sit inside a path, and every running session is resident
@@ -379,7 +381,7 @@ export class SessionTeardown {
     // Unsaved-work guard: inspect the working copy when present. Branch commits
     // alone are not a refusal — the branch is always kept.
     if (worktreePath && !input.force) {
-      const st = await this.ports.rpc.repoOp('status', worktreePath, undefined, session.machineId)
+      const st = await this.ports.readRepo('status', worktreePath, undefined, session.machineId)
       if (st.ok) {
         const dirty = st.output.split('\n').filter((l) => l.trim() !== '' && !l.startsWith('## '))
         if (dirty.length > 0) {

@@ -1,5 +1,10 @@
 import type { MachineId } from '@podium/model'
-import type { FileReadAnswer, MACHINE_QUERY_KINDS, QueryAnswer } from '@podium/protocol'
+import type {
+  FileReadAnswer,
+  GitReadAnswer,
+  MACHINE_QUERY_KINDS,
+  QueryAnswer,
+} from '@podium/protocol'
 import type { PodiumClientApi } from '../api'
 import type { FileScope } from '../values'
 
@@ -12,19 +17,9 @@ export interface FilesCommands<TApi extends PodiumClientApi = PodiumClientApi> {
   }) => Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.fileList>>
   /** Git dock panel [POD-114] — read-only checkout inspection (raw git output;
    *  parsing lives in the web viewmodels). */
-  status: (args: {
-    machineId?: MachineId
-    root: string
-  }) => Promise<Awaited<ReturnType<TApi['git']['status']['query']>>>
-  log: (args: {
-    machineId?: MachineId
-    root: string
-  }) => Promise<Awaited<ReturnType<TApi['git']['log']['query']>>>
-  diff: (args: {
-    machineId?: MachineId
-    root: string
-    path: string
-  }) => Promise<Awaited<ReturnType<TApi['git']['diffFile']['query']>>>
+  status: (args: { machineId?: MachineId; root: string }) => Promise<GitReadAnswer>
+  log: (args: { machineId?: MachineId; root: string }) => Promise<GitReadAnswer>
+  diff: (args: { machineId?: MachineId; root: string; path: string }) => Promise<GitReadAnswer>
   write: (args: {
     scope: FileScope
     path: string
@@ -38,11 +33,11 @@ export interface FilesCommands<TApi extends PodiumClientApi = PodiumClientApi> {
     machineId?: MachineId
     root: string
     sha: string
-  }) => Promise<Awaited<ReturnType<TApi['git']['commitFiles']['query']>>>
+  }) => Promise<GitReadAnswer>
   commitDiffFile: (args: {
     machineId?: MachineId
     root: string
     sha: string
     path: string
-  }) => Promise<Awaited<ReturnType<TApi['git']['commitDiffFile']['query']>>>
+  }) => Promise<GitReadAnswer>
 }

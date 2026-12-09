@@ -349,7 +349,7 @@ describe('machine scope and the writer class', () => {
         // Cancel-install (POD-7283) answers the same authenticated request path.
         'harnessCancelInstallResult',
         // The whole git state of a checkout in one machine query (POD-7677).
-        'gitStateProbeResult',
+        'gitStateResult',
       ]),
     )
     // 62 includes the cancel-install reply added in 8583965993. It was already

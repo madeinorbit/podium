@@ -319,25 +319,6 @@ export interface PodiumClientApi extends MachineQueryApi {
       | { machineId?: MachineId; root: string; path: string; content: string; baseHash?: string }
     >
   }
-  /** Git dock panel [POD-114] — raw output of fixed read-only repo ops. */
-  git: {
-    status: ApiQuery<{ machineId?: MachineId; root: string }, { ok: boolean; output: string }>
-    log: ApiQuery<{ machineId?: MachineId; root: string }, { ok: boolean; output: string }>
-    diffFile: ApiQuery<
-      { machineId?: MachineId; root: string; path: string },
-      { ok: boolean; output: string }
-    >
-    /** Unfolding a commit row [POD-1289]: the files it touched, then one of
-     *  those files' diff INSIDE it — history, not the working tree. */
-    commitFiles: ApiQuery<
-      { machineId?: MachineId; root: string; sha: string },
-      { ok: boolean; output: string }
-    >
-    commitDiffFile: ApiQuery<
-      { machineId?: MachineId; root: string; sha: string; path: string },
-      { ok: boolean; output: string }
-    >
-  }
   /** Hour×model token buckets for the last 7 days, harvested from harness
    *  transcripts. All window/cost math is client-side — see `viewmodels/usage`. */
   usage: {

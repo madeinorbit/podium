@@ -46,7 +46,7 @@ import type { AssertMachineUse, HandoffInput, HandoffPorts } from './ports'
  *  is the guarantee that it cannot stop or move anything. */
 export type HandoffPreflightPorts = Pick<
   HandoffPorts,
-  'rpc' | 'ensureTargetRepo' | 'mutateSessionView' | 'broadcastSessions'
+  'readRepo' | 'ensureTargetRepo' | 'mutateSessionView' | 'broadcastSessions'
 >
 
 /** The repository row on the target, as `ensureTargetRepo` reports it — derived
@@ -109,7 +109,7 @@ export class HandoffPreflight {
       const sourceVerified = await Promise.all(
         candidates.map(
           async (ref) =>
-            await this.ports.rpc.repoOp(
+            await this.ports.readRepo(
               'revParseVerify',
               sourceRepo.path,
               { ref },
@@ -121,12 +121,7 @@ export class HandoffPreflight {
       const targetVerified = await Promise.all(
         sourceBaseShas.map(
           async (ref) =>
-            await this.ports.rpc.repoOp(
-              'revParseVerify',
-              targetRepo.path,
-              { ref },
-              input.machineId,
-            ),
+            await this.ports.readRepo('revParseVerify', targetRepo.path, { ref }, input.machineId),
         ),
       )
       baseShas = verifiedCommonBundleBases(sourceVerified, targetVerified)
@@ -150,7 +145,7 @@ export class HandoffPreflight {
         const targetCandidates = await Promise.all(
           candidates.map(
             async (ref) =>
-              await this.ports.rpc.repoOp(
+              await this.ports.readRepo(
                 'revParseVerify',
                 targetRepo.path,
                 { ref },
@@ -162,7 +157,7 @@ export class HandoffPreflight {
         const sourceVerifiedTargetBases = await Promise.all(
           targetBaseShas.map(
             async (ref) =>
-              await this.ports.rpc.repoOp(
+              await this.ports.readRepo(
                 'revParseVerify',
                 sourceRepo.path,
                 { ref },

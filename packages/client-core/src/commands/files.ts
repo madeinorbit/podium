@@ -1,4 +1,4 @@
-import type { FileReadAnswer } from '@podium/protocol'
+import type { FileReadAnswer, GitReadOp } from '@podium/protocol'
 import type { PodiumClientApi } from '../api'
 import {
   askMachine,
@@ -45,6 +45,37 @@ export function createFilesCommands<TApi extends PodiumClientApi>(
     }
   }
 
+  const gitRead = async (
+    op: GitReadOp,
+    input: {
+      machineId?: import('@podium/model').MachineId
+      root: string
+      path?: string
+      sha?: string
+    },
+  ) => {
+    const machine = target({
+      kind: 'worktree',
+      root: input.root,
+      ...(input.machineId === undefined ? {} : { machineId: input.machineId }),
+    })
+    const { MACHINE_QUERY_KINDS, GIT_READ_TOO_LARGE } = await import('@podium/protocol')
+    const args = {
+      ...(input.path === undefined ? {} : { path: input.path }),
+      ...(input.sha === undefined ? {} : { sha: input.sha }),
+    }
+    return await askFile(
+      machine,
+      () =>
+        askMachine(api, MACHINE_QUERY_KINDS.gitRead, machine, {
+          op,
+          cwd: input.root,
+          ...(Object.keys(args).length ? { args } : {}),
+        }),
+      GIT_READ_TOO_LARGE,
+    )
+  }
+
   const commands: FilesCommands<TApi> = {
     read: async (scope: FileScope, path: string): Promise<FileReadAnswer> => {
       if (scope.kind === 'artifact')
@@ -83,9 +114,9 @@ export function createFilesCommands<TApi extends PodiumClientApi>(
         'The folder listing is too large to show.',
       )
     },
-    status: ((args) => api.git.status.query(args)) as FilesCommands<TApi>['status'],
-    log: ((args) => api.git.log.query(args)) as FilesCommands<TApi>['log'],
-    diff: ((args) => api.git.diffFile.query(args)) as FilesCommands<TApi>['diff'],
+    status: (args) => gitRead('statusProbe', args),
+    log: (args) => gitRead('logPanel', args),
+    diff: (args) => gitRead('diffFile', args),
     write: ((args: { scope: FileScope; path: string; content: string; baseHash?: string }) => {
       if (args.scope.kind === 'artifact')
         return Promise.reject(new Error('artifact snapshots are read-only'))
@@ -104,9 +135,8 @@ export function createFilesCommands<TApi extends PodiumClientApi>(
             baseHash: args.baseHash,
           })
     }) as FilesCommands<TApi>['write'],
-    commitFiles: ((args) => api.git.commitFiles.query(args)) as FilesCommands<TApi>['commitFiles'],
-    commitDiffFile: ((args) =>
-      api.git.commitDiffFile.query(args)) as FilesCommands<TApi>['commitDiffFile'],
+    commitFiles: (args) => gitRead('commitFiles', args),
+    commitDiffFile: (args) => gitRead('commitDiffFile', args),
   }
   return {
     read: reportCommandFailure(commands.read, report),

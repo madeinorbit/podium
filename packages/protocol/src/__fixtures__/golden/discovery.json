@@ -134,6 +134,42 @@
       "encoded": "{\"type\":\"dirOpResult\",\"requestId\":\"requestId\",\"path\":\"path\",\"error\":\"error\"}"
     },
     {
+      "schema": "GitReadOp",
+      "variant": "minimal",
+      "wire": "status",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"status\""
+    },
+    {
+      "schema": "GitReadOp",
+      "variant": "full",
+      "wire": "status",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"status\""
+    },
+    {
+      "schema": "RepoChangeOp",
+      "variant": "minimal",
+      "wire": "clone",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"clone\""
+    },
+    {
+      "schema": "RepoChangeOp",
+      "variant": "full",
+      "wire": "clone",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"clone\""
+    },
+    {
       "schema": "RepoOp",
       "variant": "minimal",
       "wire": "clone",

@@ -11,25 +11,15 @@ function fixture() {
   const ask = vi.fn(async (input: { kind: string }) => ({
     ok: true,
     answer:
-      input.kind === 'file.read'
-        ? { ok: true, path: '/repo/a', content: 'read' }
-        : { ok: true, path: '/repo', entries: [] },
+      input.kind === 'git.read'
+        ? { ok: true, output: 'git' }
+        : input.kind === 'file.read'
+          ? { ok: true, path: '/repo/a', content: 'read' }
+          : { ok: true, path: '/repo', entries: [] },
   }))
-  const status = vi.fn(async () => 'status')
-  const log = vi.fn(async () => 'log')
-  const diff = vi.fn(async () => 'diff')
-  const commitFiles = vi.fn(async () => 'commit files')
-  const commitDiffFile = vi.fn(async () => 'commit diff')
   const api = {
     files: { read: { query: read }, write: { mutate: write } },
     machineQueries: { ask: { query: ask } },
-    git: {
-      status: { query: status },
-      log: { query: log },
-      diffFile: { query: diff },
-      commitFiles: { query: commitFiles },
-      commitDiffFile: { query: commitDiffFile },
-    },
   } as unknown as PodiumClientApi
   return {
     commands: createFilesCommands(
@@ -43,11 +33,6 @@ function fixture() {
     read,
     write,
     ask,
-    status,
-    log,
-    diff,
-    commitFiles,
-    commitDiffFile,
   }
 }
 
@@ -105,19 +90,20 @@ describe('file commands ask the scoped machine', () => {
     await f.commands.diff({ ...scope, path: 'a.txt' })
     await f.commands.commitFiles({ ...scope, sha: 'abc' })
     await f.commands.commitDiffFile({ ...scope, sha: 'abc', path: 'a.txt' })
-    expect(f.ask).toHaveBeenCalledExactlyOnceWith(
+    expect(f.ask.mock.calls.map((call) => call[0])).toEqual([
       { machineId: scope.machineId, kind: 'file.list', request: { root: scope.root, path: 'src' } },
-      undefined,
-    )
-    expect(f.status).toHaveBeenCalledExactlyOnceWith(scope)
-    expect(f.log).toHaveBeenCalledExactlyOnceWith(scope)
-    expect(f.diff).toHaveBeenCalledExactlyOnceWith({ ...scope, path: 'a.txt' })
-    expect(f.commitFiles).toHaveBeenCalledExactlyOnceWith({ ...scope, sha: 'abc' })
-    expect(f.commitDiffFile).toHaveBeenCalledExactlyOnceWith({
-      ...scope,
-      sha: 'abc',
-      path: 'a.txt',
-    })
+      ...[
+        { op: 'statusProbe' },
+        { op: 'logPanel' },
+        { op: 'diffFile', args: { path: 'a.txt' } },
+        { op: 'commitFiles', args: { sha: 'abc' } },
+        { op: 'commitDiffFile', args: { sha: 'abc', path: 'a.txt' } },
+      ].map((request) => ({
+        machineId: scope.machineId,
+        kind: 'git.read',
+        request: { ...request, cwd: scope.root },
+      })),
+    ])
   })
 
   it('shows machine-offline at once and permits an explicit retry', async () => {

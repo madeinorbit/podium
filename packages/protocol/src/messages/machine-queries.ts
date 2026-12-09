@@ -25,11 +25,11 @@
  */
 import { DirectoryListingWire, IssueGitState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
-import { DirListResultMessage, FileReadAnswer } from './files'
+import { GitReadOp } from './discovery'
+import { CAP_REPO_ROOT_CHECK, DirListResultMessage, FileReadAnswer } from './files'
+import { GitProbeTargetWire } from './git-watch'
 import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
-import { GitReadOp } from './discovery'
-import { GitProbeTargetWire } from './git-watch'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
 export const CAP_MACHINE_QUERIES_V1 = 'machine.queries.v1' as const
@@ -104,6 +104,7 @@ export interface MachineQueryKind<
   readonly askedBy: readonly MachineQueryAsker[]
   /** The request or the answer may hold a secret: never asked by a member, never logged. */
   readonly secret: boolean
+  readonly requiredCapabilities: readonly string[]
 }
 
 export type AnyMachineQueryKind = MachineQueryKind<string, z.ZodTypeAny, z.ZodTypeAny>
@@ -131,6 +132,7 @@ export function machineQueryKind<
   readonly timeoutMs: number
   readonly askedBy: readonly MachineQueryAsker[]
   readonly secret?: boolean
+  readonly requiredCapabilities?: readonly string[]
 }): MachineQueryKind<K, Req, Ans> {
   const { kind, timeoutMs, askedBy } = declaration
   const maxAnswerBytes = declaration.maxAnswerBytes ?? MACHINE_QUERY_DEFAULT_ANSWER_BYTES
@@ -163,6 +165,7 @@ export function machineQueryKind<
     timeoutMs,
     askedBy: [...askedBy],
     secret,
+    requiredCapabilities: declaration.requiredCapabilities ?? [],
   }
 }
 
@@ -212,6 +215,7 @@ export const MACHINE_QUERY_KINDS = {
   }),
   gitRead: machineQueryKind({
     kind: 'git.read',
+    requiredCapabilities: [CAP_REPO_ROOT_CHECK],
     request: GitReadRequest,
     answer: GitReadAnswer,
     maxAnswerBytes: GIT_READ_ANSWER_BYTES,
@@ -221,13 +225,18 @@ export const MACHINE_QUERY_KINDS = {
   gitState: machineQueryKind({
     kind: 'git.state',
     request: z.object({ target: GitProbeTargetWire, now: z.string() }),
-    answer: z.object({ ok: z.boolean(), state: IssueGitState.optional(), error: z.string().optional() }),
+    answer: z.object({
+      ok: z.boolean(),
+      state: IssueGitState.optional(),
+      error: z.string().optional(),
+    }),
     maxAnswerBytes: 1024 * 1024,
     timeoutMs: 60_000,
     askedBy: ['server'],
   }),
   fileSearch: machineQueryKind({
     kind: 'file.search',
+    requiredCapabilities: [CAP_REPO_ROOT_CHECK],
     request: z.object({
       ...GitRoot,
       query: z.string().max(256).default(''),

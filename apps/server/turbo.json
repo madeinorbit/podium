@@ -1,8 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "extends": [
-    "//"
-  ],
+  "extends": ["//"],
   "tasks": {
     "test": {
       "dependsOn": [
@@ -122,8 +120,6 @@
         "src/modules/credentials/chatgpt-plan/host-id.ts",
         "src/modules/credentials/chatgpt-plan/session-renewal.test.ts",
         "src/modules/credentials/chatgpt-plan/session-renewal.ts",
-        "src/modules/files/path-search.test.ts",
-        "src/modules/files/path-search.ts",
         "src/modules/interactions/materialize.test.ts",
         "src/modules/interactions/materialize.ts",
         "src/modules/interactions/synthesis.test.ts",
@@ -277,9 +273,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/contracts.json"
-      ]
+      "outputs": [".test-shard-reports/contracts.json"]
     },
     "test:store": {
       "dependsOn": [],
@@ -576,7 +570,6 @@
         "src/modules/files/job-storage.ts",
         "src/modules/files/machine-queries.ts",
         "src/modules/files/orphan-audit.ts",
-        "src/modules/files/registry.ts",
         "src/modules/files/root-machine.ts",
         "src/modules/files/write-effect.ts",
         "src/modules/fleet/authz.ts",
@@ -592,6 +585,8 @@
         "src/modules/fleet/update-effect.ts",
         "src/modules/front-door.ts",
         "src/modules/funnel.ts",
+        "src/modules/git/queries.ts",
+        "src/modules/git/read.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
@@ -1428,9 +1423,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/store.json"
-      ]
+      "outputs": [".test-shard-reports/store.json"]
     },
     "test:services": {
       "dependsOn": [],
@@ -1741,9 +1734,7 @@
         "src/modules/files/machine-queries.ts",
         "src/modules/files/orphan-audit.test.ts",
         "src/modules/files/orphan-audit.ts",
-        "src/modules/files/path-search.ts",
         "src/modules/files/queries.read.test.ts",
-        "src/modules/files/queries.search.test.ts",
         "src/modules/files/queries.ts",
         "src/modules/files/registry.ts",
         "src/modules/files/root-machine.ts",
@@ -1771,6 +1762,9 @@
         "src/modules/front-door.ts",
         "src/modules/funnel.test.ts",
         "src/modules/funnel.ts",
+        "src/modules/git/queries.test.ts",
+        "src/modules/git/queries.ts",
+        "src/modules/git/read.ts",
         "src/modules/hibernation/hibernation-settings.test.ts",
         "src/modules/hibernation/parking-facts.test.ts",
         "src/modules/hibernation/parking-facts.ts",
@@ -2858,9 +2852,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/services.json"
-      ]
+      "outputs": [".test-shard-reports/services.json"]
     },
     "test:boundary": {
       "dependsOn": [],
@@ -3254,7 +3246,6 @@
         "src/modules/files/job-storage.ts",
         "src/modules/files/machine-queries.ts",
         "src/modules/files/orphan-audit.ts",
-        "src/modules/files/path-search.ts",
         "src/modules/files/queries.ts",
         "src/modules/files/registry.ts",
         "src/modules/files/root-machine.ts",
@@ -3275,6 +3266,8 @@
         "src/modules/fleet/update-effect.ts",
         "src/modules/front-door.ts",
         "src/modules/funnel.ts",
+        "src/modules/git/queries.ts",
+        "src/modules/git/read.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
@@ -4246,9 +4239,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/boundary.json"
-      ]
+      "outputs": [".test-shard-reports/boundary.json"]
     },
     "test:normalized-wire": {
       "dependsOn": [],
@@ -4459,6 +4450,8 @@
         "src/modules/fleet/update-effect.ts",
         "src/modules/front-door.ts",
         "src/modules/funnel.ts",
+        "src/modules/git/queries.ts",
+        "src/modules/git/read.ts",
         "src/modules/hibernation/parking-facts.ts",
         "src/modules/hibernation/settings.ts",
         "src/modules/hosts/plain-family.ts",
@@ -5053,9 +5046,7 @@
         "vitest.config.ts",
         "vitest.shard.ts"
       ],
-      "outputs": [
-        ".test-shard-reports/normalized-wire.json"
-      ]
+      "outputs": [".test-shard-reports/normalized-wire.json"]
     }
   }
 }

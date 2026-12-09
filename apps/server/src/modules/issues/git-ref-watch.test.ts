@@ -142,7 +142,7 @@ async function harness(
     script?: Record<string, string>
     strict?: boolean
     path?: string
-    gitStateProbe?: IssueDeps['gitStateProbe']
+    gitState?: IssueDeps['gitState']
     refresh?: (id: string) => Promise<void>
   } = {},
 ) {
@@ -177,8 +177,8 @@ async function harness(
       }),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
     repoOp: repoOp as unknown as IssueDeps['repoOp'],
-    ...(opts.gitStateProbe ? { gitStateProbe: opts.gitStateProbe } : {}),
     ...plumbing,
+    ...(opts.gitState ? { gitState: opts.gitState } : {}),
     setSessionArchived: vi.fn(),
     now: () => '2026-07-20T00:00:00.000Z',
   }
@@ -579,14 +579,14 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
       dirtyFiles: 0,
       ahead: 1,
     }
-    const gitStateProbe = vi.fn(async () => answered)
-    const after = await harness({ strict: true, gitStateProbe })
+    const gitState = vi.fn(async () => answered)
+    const after = await harness({ strict: true, gitState })
     const b = await after.create('one')
     await after.plant(b)
     await after.svc.gitWorkflow.refreshGitState(b)
 
-    expect(gitStateProbe).toHaveBeenCalledTimes(1)
-    expect(gitStateProbe).toHaveBeenCalledWith(
+    expect(gitState).toHaveBeenCalledTimes(1)
+    expect(gitState).toHaveBeenCalledWith(
       expect.objectContaining({ cwd: `${REPO}/wt-1`, parentBranch: 'main', shared: false }),
       (await after.store.issues.getIssue(b))?.machineId ?? undefined,
       '2026-07-20T00:00:00.000Z',
@@ -597,7 +597,7 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
 
   it('keeps the last state when the machine cannot answer', async () => {
     let fail = false
-    const gitStateProbe = vi.fn(async (): Promise<IssueGitState> => {
+    const gitState = vi.fn(async (): Promise<IssueGitState> => {
       if (fail) throw new Error('the machine could not read the git state')
       return {
         updatedAt: '2026-07-20T00:00:00.000Z',
@@ -607,7 +607,7 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
         ahead: 3,
       }
     })
-    const h = await harness({ strict: true, gitStateProbe })
+    const h = await harness({ strict: true, gitState })
     const id = await h.create('one')
     await h.plant(id)
     await h.svc.gitWorkflow.refreshGitState(id)

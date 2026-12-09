@@ -267,15 +267,17 @@ function fakeDaemonAnswer(
       agents: quota.get(machineId) ?? [],
     }
   }
-  // A repo op on a folder a caller named (it carries `repoRoot`) answers with the
-  // machine, op and folder; ops on server records stay unanswered as before.
-  if (msg.type === 'repoOpRequest' && msg.repoRoot !== undefined) {
+  if (msg.type === 'machineQuery' && msg.kind === 'git.read') {
+    const request = msg.request as { op: string; cwd: string }
     return {
-      type: 'repoOpResult',
-      requestId: msg.requestId,
+      type: 'machineQueryAnswer',
+      id: msg.id,
       ok: true,
-      output: `${machineId} ${msg.op} ${msg.cwd}`,
+      answer: { ok: true, output: `${machineId} ${request.op} ${request.cwd}` },
     }
+  }
+  if (msg.type === 'machineQuery' && msg.kind === 'file.search') {
+    return { type: 'machineQueryAnswer', id: msg.id, ok: true, answer: { paths: ['fixture.txt'] } }
   }
   if (msg.type === 'transcriptRead') {
     return {

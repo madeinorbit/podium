@@ -1,5 +1,4 @@
 import './modules/git/queries'
-import { createGitReader, type GitReader } from './modules/git/read'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
@@ -177,6 +176,7 @@ import { registerServerMoveEffect } from './modules/fleet/server-move-effect'
 import { registerMachineUninstallEffect } from './modules/fleet/uninstall-effect'
 import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
 import { WriteFunnel } from './modules/funnel'
+import { createGitReader, type GitReader, resolveGitMachine } from './modules/git/read'
 import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
 import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modules/hosts/registry'
@@ -1912,7 +1912,7 @@ export class SessionRegistry {
       machineQueries.linkEnded(machineId, link)
       machineLinkRows.ended(machineId)
     })
-    const readRepo = createGitReader(machineQueries, (cwd) => machines.resolveMachine(undefined, cwd))
+    const readRepo = createGitReader(machineQueries, (cwd) => resolveGitMachine(this.store, cwd))
     const loginPropagation = new LoginPropagationService({
       store: this.store,
       machines,
@@ -2734,10 +2734,13 @@ export class SessionRegistry {
       repoOp: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
       // One machine query answers an issue's whole git state (POD-7677).
       gitState: async (target, machineId, now) => {
-        const answer = await machineQueries.ask(MACHINE_QUERY_KINDS.gitState,
-          machineId ?? await machines.resolveMachine(undefined, target.cwd),
-          { target: gitProbeTargetToWire(target), now })
-        if (!answer.ok || !answer.state) throw new Error(answer.error ?? 'The machine could not read the git state.')
+        const answer = await machineQueries.ask(
+          MACHINE_QUERY_KINDS.gitState,
+          machineId ?? (await resolveGitMachine(this.store, target.cwd)),
+          { target: gitProbeTargetToWire(target), now },
+        )
+        if (!answer.ok || !answer.state)
+          throw new Error(answer.error ?? 'The machine could not read the git state.')
         return answer.state
       },
       readRepo,
@@ -4850,8 +4853,7 @@ export class SessionRegistry {
             code: 'PRECONDITION_FAILED',
             message: `issue ${issue.id} has no branch`,
           })
-        const machineId =
-          issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
+        const machineId = issue.machineId ?? (await resolveGitMachine(this.store, issue.repoPath))
         const result = await readRepo(
           'revParseVerify',
           issue.repoPath,
@@ -4868,8 +4870,7 @@ export class SessionRegistry {
         return tip
       },
       resolveRefTip: async (issue, ref) => {
-        const machineId =
-          issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
+        const machineId = issue.machineId ?? (await resolveGitMachine(this.store, issue.repoPath))
         const result = await readRepo(
           'revParseVerify',
           issue.repoPath,
@@ -4886,8 +4887,7 @@ export class SessionRegistry {
         return tip
       },
       isAncestor: async (issue, ancestorSha, descendantSha) => {
-        const machineId =
-          issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
+        const machineId = issue.machineId ?? (await resolveGitMachine(this.store, issue.repoPath))
         const result = await readRepo(
           'isMergedInto',
           issue.repoPath,

@@ -2,7 +2,7 @@
  * THE GIT STATE PROBE, SHARED BY SERVER AND DAEMON (POD-7677).
  *
  * `probeGitState` moved from the server to `@podium/model` unchanged, and the daemon now runs it
- * to answer the `gitStateProbeRequest` machine query. Every probe fixture below runs twice: through
+ * to answer the `git.state` machine query. Every probe fixture below runs twice: through
  * the shared function, and through the daemon's answer to the query, with the request and the
  * result passed through JSON and their wire schemas as they travel. Both must give the same state.
  */
@@ -15,32 +15,26 @@ import {
   parsePorcelainStatus,
   probeGitState as sharedProbe,
 } from '@podium/model'
-import {
-  GitStateProbeRequestMessage,
-  GitStateProbeResultMessage,
-  gitProbeTargetToWire,
-} from '@podium/protocol/daemon'
+import { gitProbeTargetToWire, MACHINE_QUERY_KINDS } from '@podium/protocol/daemon'
 import { describe, expect, test } from 'vitest'
-import { answerGitStateProbe } from './probe'
+import { answerGitState } from './probe'
 
 type Probe = (io: GitProbeIo, target: GitProbeTarget, now: string) => Promise<IssueGitState>
 
 /** The daemon's run: the query as it travels, answered over the same scripted git. */
 const daemonProbe: Probe = async (io, target, now) => {
-  const request = GitStateProbeRequestMessage.parse(
+  const request = MACHINE_QUERY_KINDS.gitState.request.parse(
     JSON.parse(
       JSON.stringify({
-        type: 'gitStateProbeRequest',
-        requestId: 'req-1',
         target: gitProbeTargetToWire(target),
         now,
       }),
     ),
   )
-  const answer = GitStateProbeResultMessage.parse(
-    JSON.parse(JSON.stringify(await answerGitStateProbe(request, io))),
+  const answer = MACHINE_QUERY_KINDS.gitState.answer.parse(
+    JSON.parse(JSON.stringify(await answerGitState(request, io))),
   )
-  expect(answer).toMatchObject({ type: 'gitStateProbeResult', requestId: 'req-1', ok: true })
+  expect(answer).toMatchObject({ ok: true })
   if (!answer.state) throw new Error(answer.error ?? 'no state')
   return answer.state
 }

@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { GitReadOp, type RepoOp } from '@podium/protocol'
+import { QueryFailure } from './machine-queries/kinds'
 import { type RepoOpCommand, repoOpCommand } from './repo-op'
 
 const execFileAsync = promisify(execFile)
@@ -33,8 +34,7 @@ export async function execRepoOpCommand(
           maxBuffer: GitReadOp.safeParse(op).success ? 8 * 1024 * 1024 : 1024 * 1024,
           ...(op === 'clone' ? { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } } : {}),
         }
-      : { cwd, signal,
-          timeout: 120_000, maxBuffer: 1024 * 1024 }
+      : { cwd, signal, timeout: 120_000, maxBuffer: 1024 * 1024 }
   const { stdout, stderr } = await execFileAsync(cmd.bin, runArgs, opts)
   return { stdout: String(stdout), stderr: String(stderr) }
 }
@@ -55,6 +55,17 @@ export async function localRepoOp(
     const { stdout, stderr } = await execRepoOpCommand(op, cmd, cwd, signal)
     return { ok: true, output: `${stdout}${stderr ? `\n${stderr}` : ''}`.trim() }
   } catch (err) {
+    if (
+      typeof err === 'object' &&
+      err !== null &&
+      'code' in err &&
+      err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+    ) {
+      throw new QueryFailure(
+        'The git output is too large to show. Choose a smaller diff.',
+        'result-too-large',
+      )
+    }
     return { ok: false, output: err instanceof Error ? err.message : String(err) }
   }
 }

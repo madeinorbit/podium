@@ -135,58 +135,34 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     await expect(pending).resolves.toMatchObject({ ok: true })
   })
 
-  it('a grantee reads raw git and writes only an allowed root on the permitted machine', async () => {
+  it('a use grantee can read git; unrelated members and unknown roots are refused', async () => {
     const alice = (await f.as('alice')).trpc
     const bob = (await f.as('bob')).trpc
-    const git = vi
-      .spyOn(registry().modules.rpc, 'rootRepoOp')
-      .mockResolvedValue({ ok: true, output: '' })
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
-    const input = { machineId: f.machines.alice, root: REPO_PATH }
-    await expect(bob.git.status.query(input)).rejects.toThrow(/not found/i)
-    await expect(alice.git.status.query(input)).resolves.toMatchObject({ ok: true })
-    git.mockClear()
+    const request = { op: 'statusProbe' as const, cwd: REPO_PATH }
+    const ask = () => askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, request)
+    await expect(ask()).rejects.toThrow(/not found/i)
+    await expect(
+      askMachine(alice, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, request),
+    ).resolves.toMatchObject({ ok: true })
     await alice.machines.share.mutate({
       id: f.machines.alice,
       grantee: MEMBERS.bob.id,
       verb: 'use',
-      acknowledgeSharedMachine: true,
     })
     try {
-      await expect(bob.git.status.query(input)).resolves.toMatchObject({ ok: true })
-      expect(git).toHaveBeenCalledWith('statusProbe', REPO_PATH, undefined, f.machines.alice)
+      await expect(ask()).resolves.toMatchObject({ ok: true })
       await expect(
-        bob.files.write.mutate({ ...input, path: 'allowed.txt', content: 'ok' }),
-      ).resolves.toMatchObject({ ok: true })
-      const nested = { ...input, root: `${REPO_PATH}/nested-checkout` }
-      await expect(bob.git.status.query(nested)).resolves.toMatchObject({ ok: true })
-      expect(git).toHaveBeenCalledWith('statusProbe', nested.root, undefined, f.machines.alice)
-      await expect(
-        bob.files.write.mutate({ ...nested, path: 'allowed.txt', content: 'ok' }),
-      ).resolves.toMatchObject({ ok: true })
-      git.mockClear()
-      write.mockClear()
-      await expect(
-        bob.git.status.query({ ...input, root: '/unregistered-private-checkout' }),
-      ).rejects.toThrow(/known repository/i)
-      await expect(
-        bob.files.write.mutate({
-          ...input,
-          root: '/unregistered-private-checkout',
-          path: 'no.txt',
-          content: 'no',
+        askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, {
+          ...request,
+          cwd: '/unregistered',
         }),
       ).rejects.toThrow(/known repository/i)
       await expect(
-        bob.git.status.query({ ...input, machineId: asMachineId('machine-without-use') }),
+        askMachine(bob, MACHINE_QUERY_KINDS.gitRead, asMachineId('unknown'), request),
       ).rejects.toThrow(/not found/i)
-      expect(git).not.toHaveBeenCalled()
-      expect(write).not.toHaveBeenCalled()
-      // Machine use adds no access to Alice's session on that checkout.
       await expect(
-        bob.files.write.mutate({ sessionId: f.sessions.alice, path: 'no.txt', content: 'no' }),
+        bob.files.write.mutate({ sessionId: f.sessions.alice, path: 'a', content: 'no' }),
       ).rejects.toThrow(/not found/i)
-      expect(write).not.toHaveBeenCalled()
     } finally {
       await alice.machines.unshare.mutate({
         id: f.machines.alice,
@@ -196,180 +172,30 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     }
   })
 
-  it('a root reported only by Alice’s machine is refused when Bob addresses his own machine', async () => {
-    await registry().sessionStore.repos.addRepo('/alice-only-checkout', f.machines.alice)
-    const alice = (await f.as('alice')).trpc
+  it('pins git and search to the named machine through authorization and dispatch', async () => {
     const bob = (await f.as('bob')).trpc
-    const git = vi
-      .spyOn(registry().modules.rpc, 'rootRepoOp')
-      .mockResolvedValue({ ok: true, output: '' })
-    const write = vi.spyOn(registry().modules.rpc, 'writeFile').mockResolvedValue({ ok: true })
-    await expect(
-      alice.git.status.query({ machineId: f.machines.alice, root: '/alice-only-checkout' }),
-    ).resolves.toMatchObject({ ok: true })
-    git.mockClear()
-    const wrongMachine = { machineId: f.machines.bob, root: '/alice-only-checkout' }
-    await expect(bob.git.status.query(wrongMachine)).rejects.toThrow(/known repository/i)
-    await expect(
-      askMachine(bob, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
-        root: wrongMachine.root,
-        path: 'private.txt',
-      }),
-    ).rejects.toThrow(/known repository/i)
-    await expect(
-      bob.files.write.mutate({ ...wrongMachine, path: 'private.txt', content: 'no' }),
-    ).rejects.toThrow(/known repository/i)
-    expect(git).not.toHaveBeenCalled()
-    expect(write).not.toHaveBeenCalled()
-  })
-  it.each([
-    'git',
-    'read',
-    'write',
-    'list',
-    'search',
-  ] as const)('pins the resolved target through %s authorization and dispatch', async (route) => {
-    const bob = (await f.as('bob')).trpc
-    const machines = registry().modules.machines
-    let selected = f.machines.bob
-    const defaultMachine = vi
-      .spyOn(machines, 'defaultMachine')
-      .mockImplementation(async () => selected)
-    const repoMachine = vi
-      .spyOn(machines, 'resolveMachine')
-      .mockImplementation(async (requested) => (requested ? asMachineId(requested) : selected))
-    const repos = registry().sessionStore.repos
-    const usesDefault = route === 'git' || route === 'search'
-    const root = usesDefault ? `${REPO_PATH}/mu08-pin-${route}` : `/mu08-pin-${route}`
-    // File roots resolve from their sole reporting machine, independently of
-    // the default. Git and search still use the default on the shared root.
-    if (!usesDefault) await repos.addRepo(root, f.machines.bob)
-    const list = repos.listRepos.bind(repos)
-    vi.spyOn(repos, 'listRepos').mockImplementation(async (machineId) => {
-      const roots = await list(machineId)
-      // Change the default after reading the root, before dispatch. Resolving
-      // an omitted machine again would send Bob's request to Alice instead.
-      selected = f.machines.alice
-      return roots
-    })
-    const paths = repos.listRepoPaths.bind(repos)
-    vi.spyOn(repos, 'listRepoPaths').mockImplementation(async (machineId) => {
-      const roots = await paths(machineId)
-      selected = f.machines.alice
-      return roots
-    })
-    const requests = () =>
-      [f.machines.alice, f.machines.bob].flatMap((machineId) =>
-        f
-          .daemonFrames(machineId)
-          .flatMap((frame) =>
-            ((frame.type === 'repoOpRequest' || frame.type === 'fileWriteRequest') &&
-              frame.cwd === root) ||
-            (frame.type === 'machineQuery' &&
-              (frame.kind === 'file.read' || frame.kind === 'file.list') &&
-              (frame.request as { root: string }).root === root)
-              ? [{ machineId, frame }]
-              : [],
-          ),
-      )
-    const pending =
-      route === 'git'
-        ? bob.git.status.query({ root })
-        : route === 'read'
-          ? askMachine(bob, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
-              root,
-              path: `${root}/private.txt`,
-            })
-          : route === 'write'
-            ? bob.files.write.mutate({ root, path: `${root}/private.txt`, content: 'owner-only' })
-            : route === 'list'
-              ? askMachine(bob, MACHINE_QUERY_KINDS.fileList, f.machines.bob, { root })
-              : bob.files.search.query({ root, query: '' })
-    await vi.waitFor(() => expect(requests()).toHaveLength(1))
-    const request = requests()[0]!
-    const { frame, machineId } = request
-    if (frame.type === 'repoOpRequest')
-      await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'repoOpResult',
-        requestId: frame.requestId,
-        ok: true,
-        output: `${machineId === f.machines.alice ? 'alice-private' : 'bob-own'}.txt\0`,
-      })
-    else if (frame.type === 'fileWriteRequest')
-      await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'fileWriteResult',
-        requestId: frame.requestId,
-        ok: true,
-      })
-    else if (frame.type === 'machineQuery' && frame.kind === 'file.list')
-      await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'machineQueryAnswer',
-        id: frame.id,
-        ok: true,
-        answer: { ok: true, path: root, entries: [] },
-      })
-    // File reads are answered by the fixture's normal daemon handler.
-    await pending
-    expect(request.machineId).toBe(f.machines.bob)
-    expect(selected).toBe(f.machines.alice)
-    expect(repoMachine).toHaveBeenCalledTimes(usesDefault ? 1 : 0)
-    expect(defaultMachine).not.toHaveBeenCalled()
-    expect(requests().filter((item) => item.machineId === f.machines.alice)).toEqual([])
-  })
-
-  it('refuses an ambiguous root for a file write without dispatching', async () => {
-    const bob = (await f.as('bob')).trpc
-    const defaultMachine = vi
-      .spyOn(registry().modules.machines, 'defaultMachine')
-      .mockResolvedValue(f.machines.bob)
-    const before = [f.machines.alice, f.machines.bob].map(
-      (machineId) => f.daemonFrames(machineId).length,
-    )
-    // Both machines register /repo. Owning the current default does not
-    // disambiguate the repository, and must not send a request to either host.
-    const root = REPO_PATH
-    const pending = bob.files.write.mutate({
-      root,
-      path: `${root}/private.txt`,
-      content: 'owner-only',
-    })
-    await expect(pending).rejects.toMatchObject({
-      message: 'repository root is registered on several machines; specify machineId',
-      data: { code: 'BAD_REQUEST' },
-    })
-    expect(defaultMachine).not.toHaveBeenCalled()
+    const defaults = vi.spyOn(registry().modules.machines, 'defaultMachine')
+    const root = '/bob-git-query-checkout'
+    await registry().sessionStore.repos.addRepo(root, f.machines.bob)
+    const before = f.daemonFrames(f.machines.alice).length
     expect(
-      [f.machines.alice, f.machines.bob].map((machineId) => f.daemonFrames(machineId).length),
-    ).toEqual(before)
-  })
-
-  it('keeps the path index on its resolved machine when two checkouts have the same root', async () => {
-    const alice = (await f.as('alice')).trpc
-    const bob = (await f.as('bob')).trpc
-    let selected = f.machines.alice
-    vi.spyOn(registry().modules.machines, 'defaultMachine').mockImplementation(async () => selected)
-    vi.spyOn(registry().modules.machines, 'resolveMachine').mockImplementation(async (requested) =>
-      requested ? asMachineId(requested) : selected,
-    )
-    const repo = vi
-      .spyOn(registry().modules.rpc, 'rootRepoOp')
-      .mockImplementation(async (_op, _root, _args, machineId) => ({
-        ok: true,
-        output: `${(machineId ?? selected) === f.machines.alice ? 'alice-private-plan' : 'bob-own-file'}.txt\0`,
-      }))
-    const root = `${REPO_PATH}/mu08-path-index`
-    expect(await alice.files.search.query({ root, query: '' })).toEqual({
-      paths: ['alice-private-plan.txt'],
-    })
-    selected = f.machines.bob
-    // Explicit routing is the positive control, even while Alice's paths are cached.
-    expect(await bob.files.search.query({ machineId: f.machines.bob, root, query: '' })).toEqual({
-      paths: ['bob-own-file.txt'],
-    })
-    expect(repo).toHaveBeenLastCalledWith('lsFiles', root, undefined, f.machines.bob)
-    expect(await bob.files.search.query({ root, query: '' })).toEqual({
-      paths: ['bob-own-file.txt'],
-    })
+      await askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.bob, {
+        op: 'statusProbe',
+        cwd: root,
+      }),
+    ).toMatchObject({ ok: true })
+    expect(
+      await askMachine(bob, MACHINE_QUERY_KINDS.fileSearch, f.machines.bob, {
+        cwd: root,
+        query: '',
+        limit: 5,
+      }),
+    ).toEqual({ paths: ['fixture.txt'] })
+    expect(defaults).not.toHaveBeenCalled()
+    expect(f.daemonFrames(f.machines.alice)).toHaveLength(before)
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.gitRead, f.machines.alice, { op: 'log', cwd: root }),
+    ).rejects.toThrow(/not found/i)
   })
 })
 

@@ -1,3 +1,4 @@
+import { probeGitState } from '@podium/model'
 import type { MetadataChange } from '@podium/protocol'
 import { Ledger, type LedgerDeps, type StoredChangeRow } from '@podium/sync'
 import { ModelRecords, testLedgerWriter } from '@podium/sync/testing'
@@ -48,7 +49,7 @@ export function issueTestPlumbing(
      */
     store?: SessionStore
   } = {},
-): Pick<IssueDeps, 'funnel' | 'ledger'> & {
+): Pick<IssueDeps, 'funnel' | 'ledger' | 'readRepo' | 'gitState'> & {
   /** The real Ledger behind `ledger`, for a test that reads the log back. */
   readonly changeLog: Ledger
 } {
@@ -77,6 +78,17 @@ export function issueTestPlumbing(
   // The store's own write funnels commit on this Ledger, as relay.ts wires them.
   if (store !== undefined) installChangeLogHooks(store, testLedgerWriter(ledger))
   return {
+    async readRepo(this: IssueDeps, op, cwd, args, machineId) {
+      return await this.repoOp(op as never, cwd, args, machineId)
+    },
+    async gitState(this: IssueDeps, target, machineId, now) {
+      return await probeGitState(
+        { repoOp: (op, cwd, args) => this.readRepo(op as never, cwd, args, machineId) },
+        target,
+        now,
+      )
+    },
+
     funnel: {
       run: async (op) => {
         op.authorize?.()

@@ -9,12 +9,12 @@ import { execFileSync } from 'node:child_process'
 import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { MACHINE_QUERY_KINDS as K, type QueryRequest } from '@podium/protocol'
+import '../control/git-queries'
 import { describe, expect, it } from 'vitest'
-import type { DaemonContext } from './context'
-import { execHandlers } from './exec'
+import { machineQueryKinds } from '../machine-queries/kinds'
 
-type RepoOpRequest = Extract<ControlMessage, { type: 'repoOpRequest' }>
+type RepoOpRequest = QueryRequest<typeof K.gitRead>
 
 function git(cwd: string, ...args: string[]): void {
   execFileSync('git', ['-C', cwd, ...args], {
@@ -50,16 +50,12 @@ async function machine() {
   return { repoRoot, other, link: join(repoRoot, 'escape') }
 }
 
-async function run(msg: Omit<RepoOpRequest, 'type' | 'requestId'>) {
-  const sent: Array<{ ok: boolean; output: string }> = []
-  const ctx = { send: (m: { ok: boolean; output: string }) => sent.push(m) }
-  execHandlers.repoOpRequest(ctx as unknown as DaemonContext, {
-    type: 'repoOpRequest',
-    requestId: 'r',
-    ...msg,
-  })
-  await expect.poll(() => sent.length, { timeout: 10_000 }).toBe(1)
-  return sent[0] as { ok: boolean; output: string }
+async function run(msg: RepoOpRequest) {
+  const handler = machineQueryKinds.get(K.gitRead.kind)!.handler
+  return (await handler(K.gitRead.request.parse(msg), {
+    signal: new AbortController().signal,
+    homeDir: undefined,
+  })) as { ok: boolean; output: string }
 }
 
 describe.skipIf(process.platform === 'win32')('a repo op that names its repository', () => {

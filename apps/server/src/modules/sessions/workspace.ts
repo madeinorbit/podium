@@ -17,6 +17,7 @@ import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { resolveRole } from '@podium/runtime'
 import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
+import type { GitReader } from '../git/read'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
 import { MachineQueryRefused } from '../machine-queries/refusal'
 import type { MachineQueryService } from '../machine-queries/service'
@@ -35,6 +36,7 @@ type SessionLookup = (sessionId: SessionId) => Session | undefined
 export interface SessionWorkspacePorts {
   store: SessionStore
   rpc: DaemonRpcService
+  readRepo: GitReader
   /** Machine queries (POD-8022): the target machine's home folder. */
   machineQueries: Pick<MachineQueryService, 'ask'>
   machines: MachinesService
@@ -178,7 +180,7 @@ export class SessionWorkspace {
 
     // Resolve on the SOURCE first: the sha is what crosses, and what the target is
     // then verified against and started from.
-    const sourceRef = await rpc.repoOp(
+    const sourceRef = await this.ports.readRepo(
       'revParseVerify',
       sourceRepoPath,
       { ref: input.ref },
@@ -209,7 +211,7 @@ export class SessionWorkspace {
      * `main` created the branch 455 commits behind ludovico's main, no bundle, no
      * warning, exit status 0. So compare the COMMITS, not the names.
      */
-    const already = await rpc.repoOp(
+    const already = await this.ports.readRepo(
       'revParseVerify',
       input.targetRepoPath,
       { ref: input.ref },
@@ -227,13 +229,19 @@ export class SessionWorkspace {
     ]
     const sourceVerified = await Promise.all(
       candidates.map(
-        async (ref) => await rpc.repoOp('revParseVerify', sourceRepoPath, { ref }, sourceMachineId),
+        async (ref) =>
+          await this.ports.readRepo('revParseVerify', sourceRepoPath, { ref }, sourceMachineId),
       ),
     )
     const targetVerified = await Promise.all(
       verifiedBundleBases(sourceVerified).map(
         async (ref) =>
-          await rpc.repoOp('revParseVerify', input.targetRepoPath, { ref }, input.targetMachineId),
+          await this.ports.readRepo(
+            'revParseVerify',
+            input.targetRepoPath,
+            { ref },
+            input.targetMachineId,
+          ),
       ),
     )
     const bases = verifiedCommonBundleBases(sourceVerified, targetVerified)
@@ -251,7 +259,7 @@ export class SessionWorkspace {
      */
     const targetSha = already.ok ? (already.output.trim().split(/\s+/u)[0] ?? '') : ''
     if (/^[0-9a-f]{40}$/u.test(targetSha) && !bases.includes(targetSha)) {
-      const onSource = await rpc.repoOp(
+      const onSource = await this.ports.readRepo(
         'revParseVerify',
         sourceRepoPath,
         { ref: targetSha },
@@ -326,7 +334,7 @@ export class SessionWorkspace {
       })
     }
     // Verify the COMMIT, not the name: the objects are what travelled.
-    const landed = await rpc.repoOp(
+    const landed = await this.ports.readRepo(
       'revParseVerify',
       input.targetRepoPath,
       { ref: sha },
@@ -517,19 +525,14 @@ export class SessionWorkspace {
     const sourceVerified = await Promise.all(
       candidates.map(
         async (ref) =>
-          await this.ports.rpc.repoOp('revParseVerify', sourceRepo.path, { ref }, source.machineId),
+          await this.ports.readRepo('revParseVerify', sourceRepo.path, { ref }, source.machineId),
       ),
     )
     const sourceBaseShas = verifiedBundleBases(sourceVerified)
     const fetcherVerified = await Promise.all(
       sourceBaseShas.map(
         async (ref) =>
-          await this.ports.rpc.repoOp(
-            'revParseVerify',
-            fetcherRepo.path,
-            { ref },
-            caller.machineId,
-          ),
+          await this.ports.readRepo('revParseVerify', fetcherRepo.path, { ref }, caller.machineId),
       ),
     )
     const baseShas = verifiedCommonBundleBases(sourceVerified, fetcherVerified)

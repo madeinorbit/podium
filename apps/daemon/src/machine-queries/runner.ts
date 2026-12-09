@@ -93,7 +93,7 @@ export class MachineQueryRunner {
           const bytes = machineQueryAnswerBytes(answer)
           if (bytes > maxAnswerBytes) {
             log.warn('a machine query answer is too large', { kind, bytes, maxAnswerBytes })
-            this.refuse(id, 'result-too-large')
+            this.refuse(id, 'result-too-large', `The answer to '${kind}' is too large to show.`)
             return
           }
           this.deps.send({ type: 'machineQueryAnswer', id, ok: true, answer })

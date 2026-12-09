@@ -1,3 +1,4 @@
+import type { GitReader } from '../../git/read'
 /**
  * THE HANDOFF HANDLER'S PORTS — POD-642 (3.2e).
  *
@@ -85,12 +86,6 @@ export const HANDOFF_UNKNOWN_SESSION = 'unknown session'
 /** The five daemon legs, exactly as `DaemonRpcService` already exposes them. */
 export interface HandoffRpcPort {
   runtimeLifecycle: import('../../machines/rpc').DaemonRpcService['runtimeLifecycle']
-  repoOp(
-    op: 'revParseVerify',
-    repoPath: string,
-    args: { ref: string },
-    machineId: MachineId,
-  ): Promise<{ ok: boolean; output: string }>
   handoffExport(
     input: {
       sessionId: SessionId
@@ -213,6 +208,7 @@ export type AssertMachineUse = (machineId: MachineId) => void
 /** Everything the handoff choreography does to the world, as one surface. */
 export interface HandoffPorts {
   readonly rpc: HandoffRpcPort
+  readonly readRepo: GitReader
   /** The live row, or undefined. Absence maps to this command's pinned throw. */
   getSession(sessionId: SessionId): Session | undefined
   /** A machine's sessions, running or parked, for the target worktree-occupancy

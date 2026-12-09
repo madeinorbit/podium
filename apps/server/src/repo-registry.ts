@@ -1,6 +1,7 @@
 import type { GitDiscoveryDiagnosticWire, MachineId } from '@podium/model'
 import { isAbsoluteMachinePath, isMachinePathWithinRoot, machinePathsEqual } from '@podium/model'
 import { TRPCError } from '@trpc/server'
+import { resolveGitMachine } from './modules/git/read'
 import type { IssueWriter } from './modules/issues/service/types'
 import type { SessionRegistry } from './relay'
 import { normalizeRepoPath, type SessionStore } from './store'
@@ -206,7 +207,7 @@ export class RepoRegistry {
     branch: string | null,
     machineId?: MachineId,
   ): Promise<void> {
-    const mid = machineId ?? (await this.sessionReg.modules.machines.defaultMachine())
+    const mid = machineId ?? (await resolveGitMachine(this.store, path))
     const p = normalizeRepoPath(path)
     const name = branch?.trim() || null
     if (name !== null) {
