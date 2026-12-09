@@ -496,6 +496,7 @@ describe('one projection pass', () => {
     }
   })
 
+  // POD-8045: the pass reads the draft times from the table, one statement: 2 -> 3.
   describe('pinned statement counts at 5 and 200 sessions [POD-6149]', () => {
     type Fixture = Awaited<ReturnType<typeof fixture>>
     const pin = (
@@ -511,18 +512,18 @@ describe('one projection pass', () => {
       teardown: async (f) => await f.store.close(),
     })
 
-    it('list: issues and queue counts', async () => {
+    it('list: issues, queue counts and draft times', async () => {
       await expectConstantStatements(
         pin(
           'SessionView.list',
           (f) => f.view.list(principal, 'rpc'),
           (rows, size) => expect(rows).toHaveLength((size * 4) / 5),
         ),
-        2,
+        3,
       )
     })
 
-    it('byIds over every session: the same two reads', async () => {
+    it('byIds over every session: the same three reads', async () => {
       await expectConstantStatements(
         pin(
           'SessionView.byIds',
@@ -533,18 +534,18 @@ describe('one projection pass', () => {
             ),
           (rows, size) => expect(rows).toHaveLength((size * 4) / 5),
         ),
-        2,
+        3,
       )
     })
 
-    it('listForIssue: the same two reads', async () => {
+    it('listForIssue: the same three reads', async () => {
       await expectConstantStatements(
         pin(
           'SessionView.listForIssue',
           (f) => f.view.listForIssue(null, asIssueId('projection-issue'), principal),
           (rows, size) => expect(rows).toHaveLength(size / 5),
         ),
-        2,
+        3,
       )
     })
 
@@ -555,7 +556,7 @@ describe('one projection pass', () => {
           (f) => f.view.byId(f.rows[3]!.sessionId, principal),
           (row) => expect(row).toMatchObject({ refSeq: 1, refLetter: 'b', queuedMessageCount: 1 }),
         ),
-        2,
+        3,
       )
     })
   })

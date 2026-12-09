@@ -125,27 +125,29 @@ describe('issue/session deletion lifecycle', () => {
         issue.id,
       )
       const plan = await registry.modules.sessions.prepareIssueSessionRestore(issue.id)
+      expect(
+        (await registry.modules.sessions.listSessions(undefined, 'rpc')).some(
+          (s) => s.sessionId === sessionId,
+        ),
+      ).toBe(false)
+      // The apply reads nothing. (The session list reads the draft times itself
+      // since POD-8045, so the spies cover the apply alone.)
       const times = vi
         .spyOn(store.sessions, 'draftTimesOf')
         .mockRejectedValue(new Error('read during apply'))
       const docs = vi
         .spyOn(store.sessions, 'loadDraftDocs')
         .mockRejectedValue(new Error('read during apply'))
-      expect(
-        (await registry.modules.sessions.listSessions(undefined, 'rpc')).some(
-          (s) => s.sessionId === sessionId,
-        ),
-      ).toBe(false)
       expect(plan.apply([], 1)).toBeUndefined()
       expect(times).not.toHaveBeenCalled()
       expect(docs).not.toHaveBeenCalled()
+      times.mockRestore()
+      docs.mockRestore()
       expect(
         (await registry.modules.sessions.listSessions(undefined, 'rpc')).some(
           (s) => s.sessionId === sessionId,
         ),
       ).toBe(true)
-      times.mockRestore()
-      docs.mockRestore()
     } finally {
       registry.dispose()
     }
