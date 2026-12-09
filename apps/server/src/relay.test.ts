@@ -31,6 +31,7 @@ import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
   type ControlMessage,
+  type MachineReportBody,
 } from '@podium/protocol/daemon'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { createJobKinds } from './modules/jobs/kinds'
@@ -61,7 +62,11 @@ import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
 import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
 import { assignHostMachine, attachHostDaemon } from './test-support/host-daemon'
-import { reportToServer, TEST_DAEMON_DATABASE_ID } from './test-support/machine-reports'
+import {
+  reportAnyToServer,
+  reportToServer,
+  TEST_DAEMON_DATABASE_ID,
+} from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { openParkCommands } from './test-support/park-commands'
 import { relayFeed } from './test-support/relay-feed'
@@ -579,6 +584,8 @@ describe('SessionRegistry', () => {
     expect(mine[0]?.cwd).toBe('/proj')
   })
 
+  // ---- the folder a session works in: the daemon's `sessionCwd` report (POD-8004) ----
+
   it('restamps session cwd when the agent moves into a worktree (hook cwd change)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
@@ -587,10 +594,10 @@ describe('SessionRegistry', () => {
       cwd: '/repo',
     })
     await runStarted(reg, sessionId)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionCwd', {
       sessionId,
       cwd: '/repo/.worktrees/feat',
+      kind: 'worktree',
     })
     expect(
       (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
@@ -599,7 +606,7 @@ describe('SessionRegistry', () => {
     ).toBe('/repo/.worktrees/feat')
   })
 
-  it('ignores a sessionCwd that is empty or unchanged', async () => {
+  it('refuses an empty folder and writes nothing for an unchanged one', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})
     const { sessionId } = await reg.modules.sessions.createSession({
@@ -607,21 +614,16 @@ describe('SessionRegistry', () => {
       cwd: '/repo',
     })
     await runStarted(reg, sessionId)
+    const machineId = reg.sessionStore.hostMachine!.id
     const cwdOf = async () =>
       (await reg.modules.sessions.listSessions(undefined, 'rpc')).find(
         (s) => s.sessionId === sessionId,
       )?.cwd
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '',
-    })
+    expect(
+      await reportAnyToServer(reg, machineId, 'sessionCwd', { sessionId, cwd: '', kind: 'none' }),
+    ).toBe('invalid')
     expect(await cwdOf()).toBe('/repo')
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/repo',
-    })
+    await reportToServer(reg, machineId, 'sessionCwd', { sessionId, cwd: '/repo', kind: 'main' })
     expect(await cwdOf()).toBe('/repo')
   })
 
@@ -646,26 +648,78 @@ describe('SessionRegistry', () => {
       issueId: issue.id,
     })
     await runStarted(reg, sessionId)
-    const cwdMsg = (over: Record<string, unknown>) =>
-      reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'sessionCwd',
+    const cwdMsg = (over: Partial<MachineReportBody<'sessionCwd'>>) =>
+      reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionCwd', {
         sessionId,
         cwd: '/repo/.claude/worktrees/x',
         kind: 'worktree',
         branch: 'claude/x',
         repoRoot: '/repo',
         ...over,
-      } as never)
-    return { reg, issue, cwdMsg, read: async () => await reg.modules.issues.reports.get(issue.id) }
+      })
+    return {
+      reg,
+      issue,
+      sessionId,
+      cwdMsg,
+      read: async () => await reg.modules.issues.reports.get(issue.id),
+    }
   }
 
   it('adopts a worktree the harness made for itself, stamping branch and path together', async () => {
     const { reg, cwdMsg, read } = await adopting()
     await cwdMsg({})
-    await expect.poll(read).toMatchObject({
+    // In the report's own transaction: done when the report is saved.
+    expect(await read()).toMatchObject({
       worktreePath: '/repo/.claude/worktrees/x',
       branch: 'claude/x',
       machineId: reg.sessionStore.hostMachine!.id,
+    })
+  })
+
+  it('a report applied again adopts nothing more', async () => {
+    const { reg, cwdMsg, read } = await adopting()
+    await cwdMsg({})
+    const once = await read()
+    const update = vi.spyOn(reg.modules.issues.crud, 'update')
+    await cwdMsg({ declaredAt: '2026-12-09T10:00:00.000Z' })
+    expect(update).not.toHaveBeenCalled()
+    expect(await read()).toMatchObject({ worktreePath: once?.worktreePath, branch: 'claude/x' })
+  })
+
+  it('a declaration hands the folder to an issue attached after the folder was reported', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    await attachHostDaemon(reg, () => {}, { repos: ['/repo'] })
+    const { sessionId } = await reg.modules.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/repo',
+    })
+    await runStarted(reg, sessionId)
+    const machineId = reg.sessionStore.hostMachine!.id
+    const folder = {
+      sessionId,
+      cwd: '/repo/.worktrees/late',
+      kind: 'worktree' as const,
+      branch: 'late',
+      repoRoot: '/repo',
+    }
+    await reportToServer(reg, machineId, 'sessionCwd', folder)
+    const issue = await reg.modules.issues.crud.create(
+      reg.modules.issues.reports.store.serverWriter,
+      { repoPath: '/repo', title: 'Attached later', startNow: false },
+    )
+    const row = (await reg.sessionStore.sessions.getSession(sessionId))!
+    await seedRows(reg.sessionStore, () =>
+      reg.sessionStore.sessions.upsertSession(fixtureWriteScope(), { ...row, issueId: issue.id }),
+    )
+    reg.modules.sessions.residency.sweep()
+    await reportToServer(reg, machineId, 'sessionCwd', {
+      ...folder,
+      declaredAt: '2026-12-09T10:00:00.000Z',
+    })
+    expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({
+      worktreePath: '/repo/.worktrees/late',
+      branch: 'late',
     })
   })
 
@@ -673,13 +727,13 @@ describe('SessionRegistry', () => {
     // An issue owning main would swallow every unattached session.
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ cwd: '/repo', kind: 'main', branch: 'main' })
-    await expect.poll(read).toMatchObject({ worktreePath: null, branch: null })
+    expect(await read()).toMatchObject({ worktreePath: null, branch: null })
   })
 
   it('never adopts a directory outside git', async () => {
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ cwd: '/tmp/scratch', kind: 'none', branch: undefined, repoRoot: undefined })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('never steals a worktree another issue already owns', async () => {
@@ -699,13 +753,13 @@ describe('SessionRegistry', () => {
       { worktreePath: '/repo/.worktrees/sibling' },
     )
     await cwdMsg({ cwd: '/repo/.worktrees/sibling', branch: 'issue/sibling' })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('never adopts a worktree belonging to a different repo', async () => {
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ cwd: '/other/.worktrees/x', repoRoot: '/other' })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('leaves an issue that already has a worktree alone', async () => {
@@ -715,63 +769,27 @@ describe('SessionRegistry', () => {
       branch: 'mine',
     })
     await cwdMsg({})
-    await expect.poll(read).toMatchObject({ worktreePath: '/repo/.worktrees/mine', branch: 'mine' })
+    expect(await read()).toMatchObject({ worktreePath: '/repo/.worktrees/mine', branch: 'mine' })
   })
 
   it('takes the worktree but leaves the branch claim alone when HEAD is detached', async () => {
     const { cwdMsg, read } = await adopting()
     await cwdMsg({ branch: undefined })
-    await expect
-      .poll(read)
-      .toMatchObject({ worktreePath: '/repo/.claude/worktrees/x', branch: null })
+    expect(await read()).toMatchObject({ worktreePath: '/repo/.claude/worktrees/x', branch: null })
   })
 
-  it('a daemon too old to classify never adopts, declared or not', async () => {
-    // Only git can tell a worktree from main, so a daemon that cannot say `kind` is
-    // not trusted to stamp anything. It self-heals when its binary updates.
-    const drifted = await adopting()
-    await drifted.cwdMsg({ kind: undefined, branch: undefined, repoRoot: undefined })
-    expect(await drifted.read()).toMatchObject({ worktreePath: null })
-
-    const declared = await adopting()
-    await declared.cwdMsg({
-      kind: undefined,
-      branch: undefined,
-      repoRoot: undefined,
-      explicit: true,
-    })
-    expect(await declared.read()).toMatchObject({ worktreePath: null })
-  })
-
-  it('an old daemon cannot stamp live main by reporting it under a different path', async () => {
-    // THE hole that retired the old daemon's guard, reproduced. That guard identified
-    // main by string-comparing the REGISTERED repo path, but git reports a symlinked
-    // repo by its REAL path — so `repoPath !== cwd` answered "not main" and the issue
-    // swallowed live main, the failure exists to prevent. Verified with
-    // real git: `git -C /link/repo rev-parse --show-toplevel` prints /real/repo.
-    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg, () => {}, { repos: ['/link/repo'] })
-    const issue = await reg.modules.issues.crud.create(
-      reg.modules.issues.reports.store.serverWriter,
-      {
-        repoPath: '/link/repo', // registered through a symlink…
-        title: 'Symlinked',
-        startNow: false,
-      },
+  it('a refused adoption still saves the folder', async () => {
+    // The repository root itself, misreported as a linked worktree: the issue refuses it.
+    const { reg, sessionId, cwdMsg, read } = await adopting()
+    await cwdMsg({ cwd: '/repo', kind: 'worktree' })
+    expect(await read()).toMatchObject({ worktreePath: null })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.cwd).toBe('/repo')
+    await cwdMsg({ cwd: '/repo/.worktrees/next', kind: 'worktree', branch: 'next' })
+    expect(await read()).toMatchObject({ worktreePath: '/repo/.worktrees/next' })
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.cwd).toBe(
+      '/repo/.worktrees/next',
     )
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'claude-code',
-      cwd: '/link/repo',
-      issueId: issue.id,
-    })
-    await runStarted(reg, sessionId)
-    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/real/repo', // …but git resolves it to here, so a path compare says "not main"
-      explicit: true, // the old daemon's one stamping trigger
-    })
-    expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({ worktreePath: null })
+    expect(reg.machineReports.counters().kinds.sessionCwd?.parked ?? 0).toBe(0)
   })
 
   it('an explicit declaration is not a licence to stamp main', async () => {
@@ -781,9 +799,9 @@ describe('SessionRegistry', () => {
       kind: 'main',
       branch: 'main',
       repoRoot: '/real/repo',
-      explicit: true,
+      declaredAt: '2026-12-09T10:00:00.000Z',
     })
-    await expect.poll(read).toMatchObject({ worktreePath: null })
+    expect(await read()).toMatchObject({ worktreePath: null })
   })
 
   it('passes initialPrompt to the daemon spawn for argv-capable agents (claude/codex/grok)', async () => {

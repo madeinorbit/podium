@@ -31,6 +31,7 @@ import {
   reportInventoryToServer,
 } from './test-support/daemon-inventory'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { runEnded, runStarted, started } from './test-support/session-run'
 import { clientSessionViews } from './test-support/session-views'
@@ -266,8 +267,7 @@ describe('multi-daemon routing', () => {
       })
       await runStarted(reg, sessionId)
 
-      await reg.gateway.routeDaemonFrame('m2', {
-        type: 'sessionCwd',
+      await reportToServer(reg, 'm2', 'sessionCwd', {
         sessionId,
         cwd: reportedRoot + '/.worktrees/remote-adoption',
         kind: 'worktree',
@@ -275,13 +275,11 @@ describe('multi-daemon routing', () => {
         repoRoot: reportedRoot,
       })
 
-      await expect
-        .poll(() => reg.modules.issues.reports.get(issue.id))
-        .toMatchObject({
-          worktreePath: reportedRoot + '/.worktrees/remote-adoption',
-          branch: 'issue/remote-adoption',
-          machineId: 'm2',
-        })
+      expect(await reg.modules.issues.reports.get(issue.id)).toMatchObject({
+        worktreePath: reportedRoot + '/.worktrees/remote-adoption',
+        branch: 'issue/remote-adoption',
+        machineId: 'm2',
+      })
     } finally {
       await reg.dispose()
     }
@@ -864,7 +862,7 @@ describe('session handoff orchestration', () => {
     }
   })
 
-  it('ignores a stale source cwd frame after handoff', async () => {
+  it('refuses a stale source folder report after handoff', async () => {
     const { reg, sessionId } = await handoffRegistry()
     await reg.modules.issueSessionLifecycle.handoffSession(
       { sessionId, machineId: asMachineId('m2') },
@@ -872,19 +870,19 @@ describe('session handoff orchestration', () => {
     )
     await runStarted(reg, sessionId)
 
-    await reg.gateway.routeDaemonFrame('m1', {
-      type: 'sessionCwd',
-      sessionId,
-      cwd: '/source/repo/.worktrees/stale',
-      kind: 'worktree',
-      repoRoot: '/source/repo',
-    })
+    expect(
+      await reportToServer(reg, 'm1', 'sessionCwd', {
+        sessionId,
+        cwd: '/source/repo/.worktrees/stale',
+        kind: 'worktree',
+        repoRoot: '/source/repo',
+      }),
+    ).toBe('not-yours')
     expect(await clientSessionViews(reg)).toMatchObject([
       { sessionId, machineId: 'm2', cwd: '/target/repo/.worktrees/x' },
     ])
 
-    await reg.gateway.routeDaemonFrame('m2', {
-      type: 'sessionCwd',
+    await reportToServer(reg, 'm2', 'sessionCwd', {
       sessionId,
       cwd: '/target/repo/.worktrees/x/apps/web',
       kind: 'worktree',
@@ -957,10 +955,9 @@ describe('session handoff orchestration', () => {
 
   it('resolves the source repo from the issue worktree when rollback restored a stale cwd', async () => {
     const { reg, source, sessionId, issueId } = await handoffRegistry({ withIssue: true })
-    // The old daemon restamped only the session after rollback; kind=none does not
+    // The daemon restamped only the session after rollback; kind=none does not
     // adopt the stale location onto the issue, so its real worktree survives.
-    await reg.gateway.routeDaemonFrame('m1', {
-      type: 'sessionCwd',
+    await reportToServer(reg, 'm1', 'sessionCwd', {
       sessionId,
       cwd: '/old-machine/repo',
       kind: 'none',

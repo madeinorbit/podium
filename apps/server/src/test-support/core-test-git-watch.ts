@@ -1,5 +1,5 @@
 /** Test-only writes and observations for watch lists across real Core processes. */
-import { asMachineId, asUserId } from '@podium/model'
+import { asIssueId, asMachineId, asUserId } from '@podium/model'
 import type { SessionRegistry } from '../relay'
 import type { IssueRow } from '../store'
 
@@ -17,6 +17,8 @@ export type CoreGitWatchOp =
   | { op: 'defaultBase'; branch: string }
   | { op: 'repoBase'; machineId: string; branch: string | null }
   | { op: 'state'; machineId: string }
+  /** The issue row as this process's database holds it (POD-8004). */
+  | { op: 'issue'; issueId: string }
 
 export function coreTestGitWatch(registry: SessionRegistry) {
   const store = registry.sessionStore
@@ -29,6 +31,7 @@ export function coreTestGitWatch(registry: SessionRegistry) {
     await recheck(ids)
   }
   return async (op: CoreGitWatchOp): Promise<unknown> => {
+    if (op.op === 'issue') return (await store.issues.getIssue(asIssueId(op.issueId))) ?? null
     if (op.op === 'state') {
       return { passes, list: (await store.gitWatch.list(asMachineId(op.machineId))) ?? null }
     }

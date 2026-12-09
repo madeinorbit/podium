@@ -174,6 +174,8 @@ export type CoreSessionRowOp =
         ownerUserId?: string
         /** A parked agent's conversation (POD-7680). */
         resume?: { kind: string; value: string }
+        /** The issue the session works on (POD-8004). */
+        issueId?: string
       }
     }
   | { op: 'read'; sessionId: string }
@@ -209,6 +211,11 @@ export type CoreSessionOp =
   | { op: 'read'; sessionId: string }
   /** This process's machine report counters (POD-7725). */
   | { op: 'reportCounters' }
+  /**
+   * Freeze this process with SIGSTOP right after the next `sessionCwd` report's transaction
+   * commits, before anything that runs after the commit (POD-8004). Kill it to crash it there.
+   */
+  | { op: 'stopAfterCwdCommit' }
   /** An effect record as the Core's database holds it (POD-7675), or null. */
   | { op: 'effect'; effectId: string }
   /**

@@ -102,9 +102,10 @@ describe('POD-98 git-state service wiring', () => {
     ).id
     sessions.push(member(asSessionId('sess-bound'), id))
 
-    const { recordSessionGitActivity, refreshGitState, onSessionRemovedOrArchived } =
-      svc.gitWorkflow
-    await recordSessionGitActivity(asSessionId('sess-bound'), { commits: ['sha-bound'] })
+    const { refreshGitState, onSessionRemovedOrArchived } = svc.gitWorkflow
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-bound'), {
+      commits: ['sha-bound'],
+    })
     await refreshGitState(id, '/repo')
     expect((await svc.reports.get(id))?.gitState?.commits).toEqual(['sha-bound'])
 
@@ -131,7 +132,7 @@ describe('POD-98 git-state service wiring', () => {
 
     // Daemon-captured attribution: one touched file. Registration also fires
     // the repopulation probe in the background, so poll until one settles.
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-1'), {
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), {
       touched: ['/repo/apps/a.ts'],
     })
     await svc.gitWorkflow.refreshGitState(id, '/repo')
@@ -170,7 +171,7 @@ describe('POD-98 git-state service wiring', () => {
     ).id
     sessions.push(member(asSessionId('sess-1'), id))
 
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-1'), { commits: ['sha9'] })
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), { commits: ['sha9'] })
     // The commit-triggered probe is fire-and-forget — poll until it settles
     // (vi.waitFor is unavailable under the bun runner).
     let commits: string[] | undefined
@@ -199,7 +200,7 @@ describe('POD-98 git-state service wiring', () => {
 
     // Both SHAs crossed this session's shell-call bracket, but only the marker
     // proves which one belongs to this issue on the shared checkout.
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-1'), {
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), {
       commits: ['sha-owned', 'sha-foreign'],
     })
     await svc.gitWorkflow.refreshGitState(id, '/repo')
@@ -243,7 +244,7 @@ describe('POD-98 git-state service wiring', () => {
     sessions.push(member(asSessionId('sess-1'), id))
 
     // The daemon's empty baseline registration (SessionStart) is enough.
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-1'), {})
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), {})
     let state: unknown
     for (let i = 0; i < 50 && state === undefined; i++) {
       await new Promise((r) => setTimeout(r, 10))
@@ -445,16 +446,19 @@ describe('POD-98 git-state service wiring', () => {
       await new Promise((resolve) => setTimeout(resolve, 1))
     }
     expect(statusCalls).toBe(1)
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-1'), { commits: ['late-sha'] })
-    // Recording is fire-and-forget and finds the session's issue in the
-    // database (POD-6194): wait until it has asked the active refresh for a
-    // trailing probe, which is the case under test, before the probe settles.
+    const recorded = svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), {
+      commits: ['late-sha'],
+    })
+    // Recording finds the session's issue in the database (POD-6194): wait until
+    // it has asked the active refresh for a trailing probe, which is the case
+    // under test, before the probe settles.
     const refreshes = (
       svc.gitWorkflow as unknown as { gitRefreshes: Map<string, { rerun: boolean }> }
     ).gitRefreshes
     await vi.waitFor(() => expect(refreshes.get(id)?.rerun).toBe(true))
     releaseStatus()
     await initial
+    await recorded
 
     expect(statusCalls).toBe(2)
     expect(repoOp).toHaveBeenCalledTimes(8)
@@ -479,11 +483,11 @@ describe('POD-98 git-state service wiring', () => {
       })
     ).id
     sessions.push(member(asSessionId('sess-1'), id), member(asSessionId('sess-2'), id))
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-1'), {
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-1'), {
       commits: ['sha-1'],
       touched: ['/repo/apps/a.ts'],
     })
-    await svc.gitWorkflow.recordSessionGitActivity(asSessionId('sess-2'), {
+    await svc.gitWorkflow.projectSessionGitActivity(asSessionId('sess-2'), {
       commits: ['sha-2'],
       touched: ['/repo/apps/b.ts'],
     })

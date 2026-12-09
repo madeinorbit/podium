@@ -51,23 +51,6 @@ function workspaceGit(input: {
   }
 }
 
-function workspaceCwd(input: {
-  at: string
-  seq: number
-  turnEpoch: number
-  cwd: string
-}): RuntimeEvent {
-  return {
-    t: 'workspace',
-    ev: { ev: 'cwd-changed', cwd: input.cwd, kind: 'worktree' },
-    at: input.at,
-    provenance: 'live',
-    cursor: { segmentId: 'runtime-segment', components: { seq: input.seq } },
-    observerGeneration: 1,
-    turnEpoch: input.turnEpoch,
-  }
-}
-
 function openUrl(input: {
   at: string
   seq: number
@@ -117,7 +100,7 @@ async function bindContract(registry: SessionRegistry, store: SessionStore) {
 }
 
 describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
-  it('admits git-activity, cwd and open-url after turn completion without reopening the turn', async () => {
+  it('admits git-activity and open-url after turn completion without reopening the turn', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
@@ -153,19 +136,10 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
         }),
       )
       await send(
-        'c1',
-        workspaceCwd({
-          at: '2026-09-18T00:00:03.000Z',
-          seq: 4,
-          turnEpoch: 1,
-          cwd: '/repo/.worktrees/feat',
-        }),
-      )
-      await send(
         'o1',
-        openUrl({ at: '2026-09-18T00:00:04.000Z', seq: 5, turnEpoch: 1, requestId: 'req-1' }),
+        openUrl({ at: '2026-09-18T00:00:04.000Z', seq: 4, turnEpoch: 1, requestId: 'req-1' }),
       )
-      expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(5)
+      expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(4)
       // Turn stays closed; board saw the late git exactly once (plus turnEnd).
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.closedTurnEpoch).toBe(1)
       await registry.modules.sessions.runtimeGateway.replayBoardProjection()

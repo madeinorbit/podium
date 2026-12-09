@@ -94,7 +94,7 @@ describe('archive parks the session process [POD-108]', () => {
     expect((await meta(reg, sessionId))?.status).toBe('live')
 
     // POD-7843: the local feed only rechecks attribution this process actually holds.
-    await reg.modules.issues.gitWorkflow.recordSessionGitActivity(sessionId, {
+    await reg.modules.issues.gitWorkflow.projectSessionGitActivity(sessionId, {
       touched: ['README.md'],
     })
     const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')
@@ -251,7 +251,7 @@ describe('archive parks the session process [POD-108]', () => {
       cwd: '/r',
     })
     await runStarted(reg, sessionId)
-    await reg.modules.issues.gitWorkflow.recordSessionGitActivity(sessionId, {
+    await reg.modules.issues.gitWorkflow.projectSessionGitActivity(sessionId, {
       touched: ['README.md'],
     })
     const gitCleanup = vi.spyOn(reg.modules.issues.gitWorkflow, 'onSessionRemovedOrArchived')

@@ -460,6 +460,20 @@ process.on('message', (command: CoreTestCommand) => {
         return { sessionId }
       }
       if (command.op === 'reportCounters') return server.registry.machineReports.counters()
+      if (command.op === 'stopAfterCwdCommit') {
+        const reports = server.registry.modules.sessions.machineReports as {
+          cwd: typeof server.registry.modules.sessions.machineReports.cwd
+        }
+        const cwd = reports.cwd.bind(reports)
+        reports.cwd = async (machineId, body) => {
+          const after = await cwd(machineId, body)
+          afterCommit(() => {
+            process.kill(process.pid, 'SIGSTOP')
+          }, 'test-cwd-report-committed')
+          return after
+        }
+        return null
+      }
       if (command.op === 'eligibilityChecked') return [...eligibilityChecked]
       if (command.op === 'localRefreshTold') return [...localRefreshTold]
       if (command.op === 'toolToken') {
@@ -641,6 +655,7 @@ process.on('message', (command: CoreTestCommand) => {
       archived: false,
       workState: null,
       machineId: asMachineId(machineId),
+      ...(command.row.issueId ? { issueId: asIssueId(command.row.issueId) } : {}),
     })
     return null
   }

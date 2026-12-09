@@ -11,7 +11,6 @@ import { SessionBindingReceipts } from './session-binding'
 const machineId = asMachineId('projection-machine')
 const sessionId = asSessionId('projection-session')
 const cases: { name: string; frame: SessionProjectionDaemonFrame; fallback?: boolean }[] = [
-  { name: 'cwd', frame: { type: 'sessionCwd', sessionId, cwd: '/new' } },
   { name: 'transcript', frame: { type: 'transcriptDelta', sessionId, items: [] } },
   {
     name: 'prompt title',
@@ -81,12 +80,18 @@ function fixture(fallback = false, agentKind: 'claude-code' | 'codex' = 'claude-
     transcriptDelta: () => {
       published.push('transcript')
     },
-    adoptWorktree: () => {
+    adoptWorktree: async () => {
       published.push('adopt')
     },
-    recordSessionGitActivity: vi.fn(),
   }
-  return { projection: new SessionDaemonProjection(ports), pending, published, save, session }
+  return {
+    projection: new SessionDaemonProjection(ports),
+    ports,
+    pending,
+    published,
+    save,
+    session,
+  }
 }
 
 describe('daemon projection write completion', () => {
@@ -106,13 +111,11 @@ describe('daemon projection write completion', () => {
         f.pending.resolve()
         await handled
         expect(f.published).toEqual(
-          name === 'cwd'
-            ? ['sessions', 'adopt']
-            : name === 'transcript'
-              ? ['sessions', 'transcript']
-              : fallback
-                ? ['transcript']
-                : ['sessions'],
+          name === 'transcript'
+            ? ['sessions', 'transcript']
+            : fallback
+              ? ['transcript']
+              : ['sessions'],
         )
       } finally {
         f.pending.resolve()
@@ -130,6 +133,66 @@ describe('daemon projection write completion', () => {
       expect(f.published).toEqual(fallback ? ['transcript'] : [])
     })
   }
+})
+
+describe('the sessionCwd report (POD-8004)', () => {
+  const folder = { sessionId, cwd: '/new', kind: 'worktree' as const, repoRoot: '/repo' }
+
+  it('writes a moved folder, then adopts in the same apply; broadcasts only after the commit', async () => {
+    const f = fixture()
+    let settled = false
+    const applied = f.projection.reportCwd(machineId, folder).then((after) => {
+      settled = true
+      return after
+    })
+    await Promise.resolve()
+    expect(f.save).toHaveBeenCalledTimes(1)
+    expect(settled).toBe(false)
+    expect(f.published).toEqual([])
+    f.pending.resolve()
+    const after = await applied
+    expect(f.session.cwd).toBe('/new')
+    // Adopted inside the apply (the report's transaction); the broadcast waits for the commit.
+    expect(f.published).toEqual(['adopt'])
+    await after?.()
+    expect(f.published).toEqual(['adopt', 'sessions'])
+  })
+
+  it('an unchanged folder writes nothing, still adopts, and broadcasts nothing', async () => {
+    const f = fixture()
+    f.pending.resolve()
+    await f.projection.reportCwd(machineId, folder)
+    f.published.length = 0
+    f.save.mockClear()
+    const after = await f.projection.reportCwd(machineId, {
+      ...folder,
+      declaredAt: '2026-12-09T10:00:00.000Z',
+    })
+    expect(f.save).not.toHaveBeenCalled()
+    expect(after).toBeUndefined()
+    expect(f.published).toEqual(['adopt'])
+  })
+
+  it('ignores a report from another machine', async () => {
+    const f = fixture()
+    f.pending.resolve()
+    expect(await f.projection.reportCwd(asMachineId('another'), folder)).toBeUndefined()
+    expect(f.session.cwd).toBe('/old')
+    expect(f.published).toEqual([])
+  })
+
+  it('a failed adoption fails the apply, so the batch is retried or parked, never half-saved', async () => {
+    const f = fixture()
+    f.pending.resolve()
+    const failure = new Error('adoption failed')
+    const projection = new SessionDaemonProjection({
+      ...f.ports,
+      adoptWorktree: async () => {
+        throw failure
+      },
+    })
+    await expect(projection.reportCwd(machineId, folder)).rejects.toBe(failure)
+  })
 })
 
 describe('contract metadata projection', () => {
