@@ -27,6 +27,7 @@ import { reportInventoryOverSocket } from './test-support/machine-reports'
 import type { TestStoreEngine } from './test-support/pg-test-database'
 
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
+const githubStatus = { status: { state: 'ready', login: 'fixture-account' } }
 const SECRET = 'core-test-internal-secret-0123456789abcdef'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -78,6 +79,8 @@ function answering(socket: WebSocket) {
               ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
               : frame.kind === 'dir.browse'
                 ? listing
+                : frame.kind === 'github.status'
+                  ? githubStatus
                 : { text: request.text ?? '' },
     }
     socket.send(JSON.stringify(answer))
@@ -234,6 +237,16 @@ test.each([
         .machineQueries.ask.query({ machineId, kind: 'dir.browse', request: {} }),
     ).toEqual({ ok: true, answer: listing })
 
+    // A small query works in the link holder and through the api process's relay.
+    for (const index of [0, 1]) {
+      expect(
+        await serverAsk(cluster, index, { machineId, kind: 'github.status', request: {} }),
+      ).toMatchObject({ ok: true, answer: githubStatus })
+    }
+    expect(
+      await askMachine(cluster.client(0), MACHINE_QUERY_KINDS.githubStatus, machineId, {}),
+    ).toEqual(githubStatus)
+
     // (3) A machine with no row: machine-offline at once, one read, no call.
     const offline = await serverAsk(cluster, 0, {
       machineId: '00000000-0000-4000-8000-000000000999',
@@ -348,21 +361,38 @@ test.each([
       expect(machine.asked.at(-1)).toMatchObject({ kind })
       expect(machine.asked.at(-1)?.request).toEqual(prepared)
     }
-    // A link holder dies during a file read: the request ends, and a retry after the daemon
-    // reconnects works.
+    // A link holder dies during file and GitHub reads: both end, no query is replayed, and
+    // explicit retries work after the daemon reconnects.
     machine.pause()
     const beforeRestart = machine.asked.length
     const interrupted = askMachine(cluster.client(0), MACHINE_QUERY_KINDS.fileRead, machineId, {
       root: '/core-test',
       path: '/core-test/a.txt',
     }).catch((error: unknown) => error)
-    await until(() => machine.asked.length > beforeRestart, 'the daemon is asked')
+    const interruptedGitHub = askMachine(
+      cluster.client(0),
+      MACHINE_QUERY_KINDS.githubStatus,
+      machineId,
+      {},
+    ).catch((error: unknown) => error)
+    await until(() => {
+      const asked = machine.asked.slice(beforeRestart)
+      return (
+        asked.some((query) => query.kind === 'file.read') &&
+        asked.some((query) => query.kind === 'github.status')
+      )
+    }, 'both reads reached the daemon')
     await cluster.kill(1)
     const error = await interrupted
     expect(error).toBeInstanceOf(MachineQueryError)
     expect((error as MachineQueryError).reason).toBe('link-lost')
+    const githubError = await interruptedGitHub
+    expect(githubError).toBeInstanceOf(MachineQueryError)
+    expect((githubError as MachineQueryError).reason).toBe('link-lost')
     await cluster.start(1)
     machine = await linkTo(cluster, 1, daemon)
+    await delay(100)
+    expect(machine.asked).toHaveLength(0)
     expect(
       await eventually(
         () =>
@@ -374,6 +404,9 @@ test.each([
         (answer) => answer.ok,
       ),
     ).toMatchObject({ ok: true, answer: { content: 'hello' } })
+    expect(
+      await askMachine(cluster.client(0), MACHINE_QUERY_KINDS.githubStatus, machineId, {}),
+    ).toEqual(githubStatus)
 
     // (7) Detach deletes the row; every process says the machine is offline.
     machine.socket.terminate()

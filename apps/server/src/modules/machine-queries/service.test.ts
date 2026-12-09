@@ -884,11 +884,13 @@ describe('small query access', () => {
         sent.push(frame)
         return true
       },
-      daemonConnectedSomewhere: async () => false,
+      links: { of: async () => undefined, release: async () => {} },
       secretLinkUnsafe: async () => undefined,
-      mayUseMachine: async () => use,
       mayManageMachine: async () => manage,
-      machines: { capabilityRejection: async () => undefined, machineName: async () => 'laptop' },
+      access: {
+        mayUseMachine: async () => use,
+        machines: { capabilityRejection: async () => undefined, machineName: async () => 'laptop' },
+      },
       store: {
         repos: { listRepoPaths: async () => ['/registered'] },
         checkouts: {

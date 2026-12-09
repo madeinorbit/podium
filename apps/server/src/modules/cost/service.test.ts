@@ -57,10 +57,8 @@ function daemonHarness() {
       toMachine(id, message)
       return true
     },
-    daemonConnectedSomewhere: async () => false,
+    links: { of: async () => undefined, release: async () => {} },
     secretLinkUnsafe: async () => undefined,
-    machines: {} as never,
-    mayUseMachine: async () => false,
   })
   return { state, missing, toMachine, queries }
 }
