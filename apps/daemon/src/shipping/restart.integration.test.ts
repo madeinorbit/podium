@@ -43,7 +43,7 @@ const resetFixture = (...paths: string[]): void => {
 }
 
 const expectSucceeded = (
-  result: ReturnType<ShippingExecutionPlane['handle']>,
+  result: Awaited<ReturnType<ShippingExecutionPlane['handle']>>,
   boundary: string,
 ): void => {
   expect(result, `${boundary}: ${result.classification}: ${result.summary}`).toMatchObject({
@@ -54,7 +54,7 @@ const expectSucceeded = (
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 describe('shipping daemon restart recovery', () => {
-  it('recreates conflicted composition and refuses an unrelated existing repair ref', () => {
+  it('recreates conflicted composition and refuses an unrelated existing repair ref', async () => {
     resetFixture(repo, journal)
     execFileSync('git', ['init', '--initial-branch=main', repo])
     git('config', 'user.email', 'shipping@test.invalid')
@@ -99,7 +99,10 @@ describe('shipping daemon restart recovery', () => {
       },
     })
     const plane = new ShippingExecutionPlane(journal, asMachineId('machine-1'))
-    expect(plane.handle(request)).toMatchObject({ state: 'held', classification: 'merge-conflict' })
+    expect(await plane.handle(request)).toMatchObject({
+      state: 'held',
+      classification: 'merge-conflict',
+    })
     resetFixture(journal)
     const recoveredPlane = new ShippingExecutionPlane(journal, asMachineId('machine-1'))
     const contextDigest = 'c'.repeat(64)
@@ -112,7 +115,7 @@ describe('shipping daemon restart recovery', () => {
     const patch =
       'diff --git a/value.txt b/value.txt\n' +
       '--- a/value.txt\n+++ b/value.txt\n@@ -1 +1 @@\n-target\n+base\n'
-    const repaired = recoveredPlane.applyPatch({
+    const repaired = await recoveredPlane.applyPatch({
       authority: request,
       contextDigest,
       repairBaseSha: target,
@@ -135,7 +138,7 @@ describe('shipping daemon restart recovery', () => {
     )
     git('update-ref', repairRef, extraDescendant, repaired.candidateHeadSha!)
     expect(
-      recoveredPlane.applyPatch({
+      await recoveredPlane.applyPatch({
         authority: request,
         contextDigest,
         repairBaseSha: target,
@@ -147,7 +150,7 @@ describe('shipping daemon restart recovery', () => {
 
     git('update-ref', repairRef, source, extraDescendant)
     expect(
-      recoveredPlane.applyPatch({
+      await recoveredPlane.applyPatch({
         authority: request,
         contextDigest,
         repairBaseSha: target,
@@ -158,7 +161,7 @@ describe('shipping daemon restart recovery', () => {
     ).toMatchObject({ ok: false, summary: expect.stringMatching(/deterministic patch result/) })
   })
 
-  it('refuses coordinated shadow/base and partial-member/base movement', () => {
+  it('refuses coordinated shadow/base and partial-member/base movement', async () => {
     resetFixture(repo, journal)
     execFileSync('git', ['init', '--initial-branch=main', repo])
     git('config', 'user.email', 'shipping@test.invalid')
@@ -199,7 +202,7 @@ describe('shipping daemon restart recovery', () => {
     }
     const plane = new ShippingExecutionPlane(journal, asMachineId('machine-1'))
     expect(
-      plane.handle(
+      await plane.handle(
         signed({
           ...validationFacts,
           jobId: 'attempt-validation-base:prepare-merge-group',
@@ -212,7 +215,7 @@ describe('shipping daemon restart recovery', () => {
       jobId: 'attempt-validation-base:validate',
       operation: 'validate',
     })
-    const validationFailure = plane.handle(validationRequest)
+    const validationFailure = await plane.handle(validationRequest)
     expect(validationFailure).toMatchObject({
       state: 'held',
       classification: 'validation-failed',
@@ -235,7 +238,7 @@ describe('shipping daemon restart recovery', () => {
     git('update-ref', validationBaseRef, unapproved, approved)
     resetFixture(journal)
     expect(
-      new ShippingExecutionPlane(journal, asMachineId('machine-1')).applyPatch({
+      await new ShippingExecutionPlane(journal, asMachineId('machine-1')).applyPatch({
         authority: validationRequest,
         contextDigest: 'a'.repeat(64),
         repairBaseSha: approved,
@@ -366,7 +369,7 @@ describe('shipping daemon restart recovery', () => {
       },
     })
     const trainPlane = new ShippingExecutionPlane(journal, machineId)
-    const trainFailure = trainPlane.handle(trainRequest)
+    const trainFailure = await trainPlane.handle(trainRequest)
     expect(trainFailure).toMatchObject({
       state: 'held',
       classification: 'merge-conflict',
@@ -387,7 +390,7 @@ describe('shipping daemon restart recovery', () => {
     git('update-ref', trainBaseRef, unapprovedMember, memberOne)
     resetFixture(journal)
     expect(
-      new ShippingExecutionPlane(journal, machineId).applyPatch({
+      await new ShippingExecutionPlane(journal, machineId).applyPatch({
         authority: trainRequest,
         contextDigest: 'd'.repeat(64),
         repairBaseSha: memberOne,
@@ -404,7 +407,7 @@ describe('shipping daemon restart recovery', () => {
     ).toMatchObject({ ok: false, summary: expect.stringMatching(/exact immutable repair base/) })
   })
 
-  it('proves or holds without mutating refs and resumes from its journal', () => {
+  it('proves or holds without mutating refs and resumes from its journal', async () => {
     resetFixture(repo, journal)
     execFileSync('git', ['init', '--initial-branch=main', repo])
     git('config', 'user.email', 'shipping@test.invalid')
@@ -486,7 +489,7 @@ describe('shipping daemon restart recovery', () => {
         git('merge', '--ff-only', head)
       }
       plane = new ShippingExecutionPlane(journal, asMachineId('machine-1'))
-      const result = plane.handle(request)
+      const result = await plane.handle(request)
       expectSucceeded(result, `local ${operation} recovery`)
       if (operation !== 'preflight') {
         expect(result).toMatchObject({ testedIntegrationSha: head })
@@ -495,12 +498,12 @@ describe('shipping daemon restart recovery', () => {
       // Both status and duplicate start return byte-for-byte stable evidence.
       const afterTerminalRestart = new ShippingExecutionPlane(journal, asMachineId('machine-1'))
       expect(
-        afterTerminalRestart.handle(
+        await afterTerminalRestart.handle(
           signed({ ...request, requestId: `${request.requestId}-status`, action: 'status' }),
         ),
       ).toEqual(result)
       expect(
-        afterTerminalRestart.handle(
+        await afterTerminalRestart.handle(
           signed({ ...request, requestId: `${request.requestId}-replay` }),
         ),
       ).toEqual(result)
@@ -525,7 +528,7 @@ describe('shipping daemon restart recovery', () => {
     expect(git('rev-parse', 'issue/1')).toBe(head)
     const recovered = new ShippingExecutionPlane(journal, asMachineId('machine-1'))
     expect(
-      recovered.handle(
+      await recovered.handle(
         signed({
           ...common,
           requestId: 'request-new-generation',
@@ -538,11 +541,11 @@ describe('shipping daemon restart recovery', () => {
       ),
     ).toMatchObject({ state: 'succeeded', classification: 'observed', generation: 2 })
     expect(
-      recovered.handle(signed({ ...common, requestId: 'request-3', action: 'status' })),
+      await recovered.handle(signed({ ...common, requestId: 'request-3', action: 'status' })),
     ).toMatchObject({ state: 'held', classification: 'stale-generation' })
   })
 
-  it('publishes the exact tested commit through the non-force remote adapter', () => {
+  it('publishes the exact tested commit through the non-force remote adapter', async () => {
     const remoteRepo = join(root, 'remote-repo')
     const bare = join(root, 'destination.git')
     const runtime = join(root, 'remote-runtime')
@@ -598,7 +601,7 @@ describe('shipping daemon restart recovery', () => {
       'git:missing/main',
       'git:origin/../main',
     ].entries()) {
-      const hostile = plane.handle(
+      const hostile = await plane.handle(
         signed({
           ...common,
           requestId: `hostile-${index}`,
@@ -623,7 +626,7 @@ describe('shipping daemon restart recovery', () => {
       'commit-merge-group',
     ] as const) {
       expect(
-        plane.handle(signed({ ...common, jobId: `remote-attempt:${operation}`, operation })),
+        await plane.handle(signed({ ...common, jobId: `remote-attempt:${operation}`, operation })),
       ).toMatchObject({ state: 'succeeded' })
     }
     const publishRequest = signed({
@@ -658,9 +661,9 @@ describe('shipping daemon restart recovery', () => {
       artifactRefs: [],
       heartbeatedAt: '2026-08-13T10:00:00.000Z',
     })
-    expectSucceeded(plane.handle(publishRequest), 'remote publish replay')
+    expectSucceeded(await plane.handle(publishRequest), 'remote publish replay')
     expectSucceeded(
-      plane.handle(
+      await plane.handle(
         signed({
           ...common,
           requestId: 'remote-verify',
@@ -684,7 +687,7 @@ describe('shipping daemon restart recovery', () => {
     })
   })
 
-  it('creates a dedicated landing checkout only when the target is unowned', () => {
+  it('creates a dedicated landing checkout only when the target is unowned', async () => {
     const adoptionRepo = join(root, 'adoption-repo')
     const runtime = join(root, 'adoption-runtime')
     execFileSync('git', ['init', '--initial-branch=main', adoptionRepo])
@@ -699,7 +702,7 @@ describe('shipping daemon restart recovery', () => {
     adoptionGit('branch', 'issue/adoption')
     adoptionGit('switch', '--detach', base)
 
-    const result = new ShippingExecutionPlane(runtime, asMachineId('machine-1')).handle(
+    const result = await new ShippingExecutionPlane(runtime, asMachineId('machine-1')).handle(
       signed({
         type: 'shippingJobRequest',
         requestId: 'adoption-request',
@@ -735,7 +738,7 @@ describe('shipping daemon restart recovery', () => {
     expect(mainOwner).toContain(join(runtime, 'landing-checkouts'))
   })
 
-  it('does not reuse green proof across a different order or repository', () => {
+  it('does not reuse green proof across a different order or repository', async () => {
     const proofRepo = join(root, 'proof-binding-repo')
     const secondRepo = join(root, 'proof-binding-second-repo')
     const runtime = join(root, 'proof-binding-runtime')
@@ -784,11 +787,11 @@ describe('shipping daemon restart recovery', () => {
     }
     for (const operation of ['preflight', 'prepare-merge-group', 'validate'] as const) {
       expect(
-        plane.handle(signed({ ...common, jobId: `proof-attempt:${operation}`, operation })),
+        await plane.handle(signed({ ...common, jobId: `proof-attempt:${operation}`, operation })),
       ).toMatchObject({ state: 'succeeded' })
     }
     proofGit('update-ref', 'refs/podium/ship/other-order-proof-attempt-1-single/candidate', head)
-    const otherOrder = plane.handle(
+    const otherOrder = await plane.handle(
       signed({
         ...common,
         requestId: 'other-order-commit',
@@ -820,7 +823,7 @@ describe('shipping daemon restart recovery', () => {
     const validationProof = plane.journal.get(validationRequest.jobId)?.result
     if (!validationProof) throw new Error('expected first repository validation proof')
     secondPlane.journal.begin(validationRequest, validationProof)
-    const otherRepository = secondPlane.handle(
+    const otherRepository = await secondPlane.handle(
       signed({
         ...common,
         repoPath: secondRepo,

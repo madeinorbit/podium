@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asShipAttemptId, asShipOrderId } from '@podium/model'
 import {
-  shippingJobRequestFingerprint,
-  shippingEvidenceFingerprint,
   type ShippingJobRequestMessage,
   type ShippingJobResult,
+  shippingEvidenceFingerprint,
+  shippingJobRequestFingerprint,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ShippingExecutionPlane } from './executor'
@@ -117,32 +117,32 @@ const seededPlane = (
 }
 
 describe('shipping executor journal request identity', () => {
-  it('accepts reordered validation-profile properties for status', () => {
+  it('accepts reordered validation-profile properties for status', async () => {
     const { plane, request } = seededPlane('succeeded')
-    expect(plane.handle(reorderedControlRequest(request, 'status'))).toMatchObject({
+    expect(await plane.handle(reorderedControlRequest(request, 'status'))).toMatchObject({
       state: 'succeeded',
       classification: 'observed',
     })
   })
 
-  it('accepts reordered validation-profile properties for cancellation', () => {
+  it('accepts reordered validation-profile properties for cancellation', async () => {
     const { plane, request } = seededPlane('running')
-    expect(plane.handle(reorderedControlRequest(request, 'cancel'))).toMatchObject({
+    expect(await plane.handle(reorderedControlRequest(request, 'cancel'))).toMatchObject({
       state: 'cancelled',
       classification: 'cancelled',
     })
   })
 
-  it('accepts reordered validation-profile properties for acknowledgement', () => {
+  it('accepts reordered validation-profile properties for acknowledgement', async () => {
     const { plane, request } = seededPlane('succeeded')
-    expect(plane.handle(reorderedControlRequest(request, 'acknowledge'))).toMatchObject({
+    expect(await plane.handle(reorderedControlRequest(request, 'acknowledge'))).toMatchObject({
       state: 'succeeded',
       classification: 'observed',
     })
     expect(plane.journal.get(request.jobId)?.acknowledgedAt).toBeDefined()
   })
 
-  it('rejects a semantic request drift with its own valid digest', () => {
+  it('rejects a semantic request drift with its own valid digest', async () => {
     const { plane, request } = seededPlane('succeeded')
     const control = reorderedControlRequest(request, 'status')
     const { requestDigest: _requestDigest, ...unsigned } = control
@@ -154,18 +154,18 @@ describe('shipping executor journal request identity', () => {
       },
     })
 
-    expect(plane.handle(drifted)).toMatchObject({
+    expect(await plane.handle(drifted)).toMatchObject({
       state: 'held',
       classification: 'invalid-request',
       summary: 'shipping status input collision',
     })
   })
 
-  it('rejects a forged request digest', () => {
+  it('rejects a forged request digest', async () => {
     const { plane, request } = seededPlane('succeeded')
     const control = reorderedControlRequest(request, 'status')
 
-    expect(plane.handle({ ...control, requestDigest: 'f'.repeat(64) })).toMatchObject({
+    expect(await plane.handle({ ...control, requestDigest: 'f'.repeat(64) })).toMatchObject({
       state: 'held',
       classification: 'invalid-request',
       summary: 'shipping request digest mismatch',
@@ -179,7 +179,7 @@ describe('shipping evidence authority', () => {
       .update(shippingEvidenceFingerprint(request, asMachineId('machine-1'), 0))
       .digest('hex')}`
 
-  it('resolves an opaque log only for its exact effect authority', () => {
+  it('resolves an opaque log only for its exact effect authority', async () => {
     const { plane, request } = seededPlane('succeeded', true)
     const logPath = join(
       (plane as unknown as { logsDir: string }).logsDir,

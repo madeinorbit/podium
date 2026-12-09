@@ -164,11 +164,16 @@ export class ShippingJobJournal {
     return this.write({ request, result })
   }
 
-  update(jobId: string, generation: number, result: ShippingJobResultValue): ShippingJournalEntry {
+  /**
+   * End a running job with `result`. A job that already ended keeps its result: a `cancelled`
+   * written while a killed step was settling is never overwritten (POD-8119).
+   */
+  settle(jobId: string, generation: number, result: ShippingJobResultValue): ShippingJournalEntry {
     const existing = this.get(jobId)
     if (!existing || existing.request.generation !== generation) {
       throw new Error(`shipping job ${jobId} generation fence failed`)
     }
+    if (existing.result.state !== 'running') return existing
     assertResultBinding(existing.request, result)
     return this.write({
       request: existing.request,

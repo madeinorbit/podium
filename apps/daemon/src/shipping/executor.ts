@@ -1,7 +1,32 @@
-import { spawnSync } from 'node:child_process'
+/**
+ * THE SHIPPING EXECUTOR RUNS BESIDE THE DAEMON, NEVER IN FRONT OF IT (POD-8119).
+ *
+ * Every git step and the validation run as asynchronous child processes, each the leader of its
+ * own process group, so a validation of up to an hour never stops the daemon from handing over
+ * machine commands, sending reports or answering queries and file frames.
+ *
+ * - ONE RUN PER JOB. `executing` holds the jobs this process runs now. A start for a job in it
+ *   answers the journal's `running` result at once and starts nothing. A start for a job that is
+ *   `running` in the journal and NOT in it (the daemon died meanwhile) runs it again, as before.
+ *   POD-8077 declares `onRestart: 'repeat'` on it.
+ * - ONE JOB PER SHIPPING WORKSPACE AT A TIME: the jobs (and repair patches) of one repository path
+ *   wait in arrival order; jobs of different workspaces run side by side.
+ * - CANCEL. Only the validation child is killed (its whole process group, its exit awaited). The
+ *   job's continuation then writes nothing and starts no further step; `cancelled` is written
+ *   once, and the journal never lets a later result overwrite a settled job. During every other
+ *   operation a cancel waits for the step's own end and answers the stored result: killing a
+ *   `git push` or a ref update would leave a state the server reads as "nothing landed". A job
+ *   still waiting for its workspace is cancelled at once.
+ * - LIMITS. A child past its limit (the validation profile's, 30 s for git) has its process group
+ *   killed; a child that prints more than 256 KiB on one stream is ended and its step fails.
+ * - The repository lock of POD-8176 (`withRepoLock`, `../git/repo-lock.ts`) is not taken here:
+ *   this brief takes it once POD-8068 has landed, and a job result has no `repo-busy` outcome
+ *   yet. POD-8077, which makes these steps machine commands, wires it with that reason.
+ */
+import { type ChildProcess, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { type MachineId, shipRepairRef } from '@podium/model'
 import type {
   ShippingJobClassification,
@@ -24,13 +49,23 @@ type Result = ShippingJobResult
 
 const GIT_TIMEOUT_MS = 30_000
 const ZERO_SHA = '0000000000000000000000000000000000000000'
-const MAX_OUTPUT_BYTES = 256 * 1024
+/** The most one stream of a child may print; past it the child is ended and its step fails. */
+export const MAX_OUTPUT_BYTES = 256 * 1024
+/** How long a killed child's pipes may stay open after its exit (a grandchild that left the group). */
+const KILLED_PIPE_GRACE_MS = 2_000
 
 interface CommandResult {
   ok: boolean
   stdout: string
   stderr: string
   status: number | null
+  /** Why the executor ended the child itself, when it did. */
+  ended?: 'timed-out' | 'output-limit' | 'cancelled'
+}
+
+/** A running child the job's cancel can end: kills its process group, resolves at its exit. */
+interface RunningChild {
+  kill(): Promise<void>
 }
 
 interface Worktree {
@@ -63,53 +98,194 @@ export interface ShippingProviderProof {
 export interface ShippingProviderAdapter {
   readonly id: string
   matches(request: Request): boolean
-  publish(context: ShippingProviderContext): ShippingProviderProof
-  verify(context: ShippingProviderContext): ShippingProviderProof
+  publish(context: ShippingProviderContext): Promise<ShippingProviderProof>
+  verify(context: ShippingProviderContext): Promise<ShippingProviderProof>
 }
 
-function run(
-  file: string,
-  argv: string[],
-  options: { cwd?: string; timeoutMs?: number; input?: string } = {},
-): CommandResult {
-  const result = spawnSync(file, argv, {
-    cwd: options.cwd,
-    encoding: 'utf8',
-    input: options.input,
-    stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
-    timeout: options.timeoutMs ?? GIT_TIMEOUT_MS,
-    maxBuffer: MAX_OUTPUT_BYTES,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-  })
-  return {
-    ok: result.status === 0 && !result.error,
-    stdout: (result.stdout ?? '').trim(),
-    stderr: `${result.stderr ?? ''}${result.error ? `\n${result.error.message}` : ''}`.trim(),
-    status: result.status,
+/** End a child and every process of its group. On Windows there are no groups: the tree. */
+function killGroup(child: ChildProcess): void {
+  const pid = child.pid
+  if (pid === undefined) return
+  if (process.platform === 'win32') {
+    try {
+      spawn('taskkill', ['/pid', String(pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+    } catch {}
+    child.kill('SIGKILL')
+    return
+  }
+  try {
+    process.kill(-pid, 'SIGKILL')
+  } catch {
+    child.kill('SIGKILL')
   }
 }
 
-function gitResult(repoPath: string, argv: string[], timeoutMs = GIT_TIMEOUT_MS): CommandResult {
-  return run('git', ['-C', repoPath, ...argv], { timeoutMs })
+/**
+ * One child process, never blocking the daemon. The child leads its own process group, so a
+ * limit or a cancel ends it with everything it started. `onChild` is called synchronously with
+ * the running child, before this returns.
+ */
+function run(
+  file: string,
+  argv: string[],
+  options: {
+    cwd?: string
+    timeoutMs?: number
+    input?: string
+    onChild?: (child: RunningChild) => void
+  } = {},
+): Promise<CommandResult> {
+  return new Promise((resolveRun) => {
+    const timeoutMs = options.timeoutMs ?? GIT_TIMEOUT_MS
+    let child: ChildProcess
+    try {
+      child = spawn(file, argv, {
+        cwd: options.cwd,
+        stdio: [options.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'],
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      })
+    } catch (error) {
+      resolveRun({
+        ok: false,
+        stdout: '',
+        stderr: error instanceof Error ? error.message : String(error),
+        status: null,
+      })
+      return
+    }
+    const out: Buffer[] = []
+    const err: Buffer[] = []
+    let outBytes = 0
+    let errBytes = 0
+    let ended: CommandResult['ended']
+    let spawnError: Error | undefined
+    let status: number | null = null
+    let settled = false
+    let exitedResolve!: () => void
+    const exited = new Promise<void>((resolveExit) => {
+      exitedResolve = resolveExit
+    })
+    const finish = (): void => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      clearTimeout(graceTimer)
+      exitedResolve()
+      const stdout = Buffer.concat(out).toString('utf8').trim()
+      const note =
+        ended === 'timed-out'
+          ? `timed out after ${timeoutMs} ms`
+          : ended === 'output-limit'
+            ? `output exceeded ${MAX_OUTPUT_BYTES} bytes`
+            : ended === 'cancelled'
+              ? 'cancelled'
+              : spawnError?.message
+      const stderr = `${Buffer.concat(err).toString('utf8')}${note ? `\n${note}` : ''}`.trim()
+      resolveRun({
+        ok: status === 0 && !ended && !spawnError,
+        stdout,
+        stderr,
+        status,
+        ...(ended ? { ended } : {}),
+      })
+    }
+    let graceTimer: ReturnType<typeof setTimeout> | undefined
+    const end = (why: NonNullable<CommandResult['ended']>): void => {
+      if (settled) return
+      ended ??= why
+      killGroup(child)
+    }
+    const timer = setTimeout(() => end('timed-out'), timeoutMs)
+    const collect = (chunks: Buffer[], which: 'out' | 'err') => (chunk: Buffer) => {
+      if (ended) return
+      const size = (which === 'out' ? outBytes : errBytes) + chunk.length
+      if (which === 'out') outBytes = size
+      else errBytes = size
+      if (size > MAX_OUTPUT_BYTES) {
+        chunks.push(chunk.subarray(0, Math.max(0, chunk.length - (size - MAX_OUTPUT_BYTES))))
+        end('output-limit')
+        return
+      }
+      chunks.push(chunk)
+    }
+    child.stdout?.on('data', collect(out, 'out'))
+    child.stderr?.on('data', collect(err, 'err'))
+    child.on('error', (error) => {
+      spawnError ??= error
+      // A child that never started emits no `close`.
+      if (child.pid === undefined) finish()
+    })
+    child.on('exit', (code) => {
+      status = code
+      // After a kill, a grandchild that left the group may hold the pipes: do not wait for it.
+      if (ended) {
+        graceTimer = setTimeout(() => {
+          child.stdout?.destroy()
+          child.stderr?.destroy()
+          finish()
+        }, KILLED_PIPE_GRACE_MS)
+      }
+    })
+    child.on('close', (code) => {
+      status ??= code
+      finish()
+    })
+    if (options.input !== undefined && child.stdin) {
+      child.stdin.on('error', () => {})
+      child.stdin.end(options.input)
+    }
+    options.onChild?.({
+      kill: async () => {
+        end('cancelled')
+        await exited
+      },
+    })
+  })
 }
 
-function git(repoPath: string, argv: string[]): string {
-  const result = gitResult(repoPath, argv)
+async function gitResult(
+  repoPath: string,
+  argv: string[],
+  timeoutMs = GIT_TIMEOUT_MS,
+): Promise<CommandResult> {
+  return await run('git', ['-C', repoPath, ...argv], { timeoutMs })
+}
+
+async function git(repoPath: string, argv: string[]): Promise<string> {
+  const result = await gitResult(repoPath, argv)
   if (!result.ok) throw new Error(result.stderr || result.stdout || `git ${argv[0]} failed`)
   return result.stdout
 }
 
-function refTip(repoPath: string, ref: string): string | null {
-  const result = gitResult(repoPath, ['rev-parse', '--verify', ref])
+async function refTip(repoPath: string, ref: string): Promise<string | null> {
+  const result = await gitResult(repoPath, ['rev-parse', '--verify', ref])
   return result.ok && result.stdout ? result.stdout.split(/\s+/)[0]! : null
 }
 
-function isAncestor(repoPath: string, ancestor: string, descendant: string): boolean {
-  return gitResult(repoPath, ['merge-base', '--is-ancestor', ancestor, descendant]).ok
+async function isAncestor(
+  repoPath: string,
+  ancestor: string,
+  descendant: string,
+): Promise<boolean> {
+  return (await gitResult(repoPath, ['merge-base', '--is-ancestor', ancestor, descendant])).ok
 }
 
-function worktrees(repoPath: string): Worktree[] {
-  const output = git(repoPath, ['worktree', 'list', '--porcelain'])
+/** Whether `descendant` contains every one of `ancestors`; stops at the first that it does not. */
+async function containsAll(
+  repoPath: string,
+  ancestors: readonly string[],
+  descendant: string,
+): Promise<boolean> {
+  for (const ancestor of ancestors) {
+    if (!(await isAncestor(repoPath, ancestor, descendant))) return false
+  }
+  return true
+}
+
+async function worktrees(repoPath: string): Promise<Worktree[]> {
+  const output = await git(repoPath, ['worktree', 'list', '--porcelain'])
   return output
     .split(/\n\n+/)
     .map((block) => {
@@ -127,8 +303,8 @@ function worktrees(repoPath: string): Worktree[] {
     .filter((entry) => entry.path && entry.head)
 }
 
-function clean(path: string): boolean {
-  return git(path, ['status', '--porcelain=v1', '--untracked-files=all']) === ''
+async function clean(path: string): Promise<boolean> {
+  return (await git(path, ['status', '--porcelain=v1', '--untracked-files=all'])) === ''
 }
 
 function safePart(value: string): string {
@@ -141,12 +317,14 @@ function destinationBranch(destination: string): { remote: string; branch: strin
   return { remote: match[1]!, branch: match[2]! }
 }
 
-function validRemoteDestination(
+async function validRemoteDestination(
   repoPath: string,
   destination: { remote: string; branch: string },
-): boolean {
-  if (!gitResult(repoPath, ['check-ref-format', '--branch', destination.branch]).ok) return false
-  const remotes = gitResult(repoPath, ['remote'])
+): Promise<boolean> {
+  if (!(await gitResult(repoPath, ['check-ref-format', '--branch', destination.branch])).ok) {
+    return false
+  }
+  const remotes = await gitResult(repoPath, ['remote'])
   return remotes.ok && remotes.stdout.split('\n').includes(destination.remote)
 }
 
@@ -163,8 +341,8 @@ class LocalRefProvider implements ShippingProviderAdapter {
   matches(request: Request): boolean {
     return localDestinationMatches(request)
   }
-  publish(context: ShippingProviderContext): ShippingProviderProof {
-    const tip = refTip(context.repoPath, `refs/heads/${context.request.targetBranch}`)
+  async publish(context: ShippingProviderContext): Promise<ShippingProviderProof> {
+    const tip = await refTip(context.repoPath, `refs/heads/${context.request.targetBranch}`)
     if (tip !== context.landedRefSha) throw new Error('local target no longer names the landed ref')
     return {
       landedRefSha: context.landedRefSha,
@@ -172,8 +350,8 @@ class LocalRefProvider implements ShippingProviderAdapter {
       logs: ['local target needs no outward publication'],
     }
   }
-  verify(context: ShippingProviderContext): ShippingProviderProof {
-    return this.publish(context)
+  async verify(context: ShippingProviderContext): Promise<ShippingProviderProof> {
+    return await this.publish(context)
   }
 }
 
@@ -182,12 +360,12 @@ class GitRemoteProvider implements ShippingProviderAdapter {
   matches(request: Request): boolean {
     return destinationBranch(request.destination) !== null
   }
-  publish(context: ShippingProviderContext): ShippingProviderProof {
+  async publish(context: ShippingProviderContext): Promise<ShippingProviderProof> {
     const destination = destinationBranch(context.request.destination)
-    if (!destination || !validRemoteDestination(context.repoPath, destination)) {
+    if (!destination || !(await validRemoteDestination(context.repoPath, destination))) {
       throw new Error('invalid or unconfigured git remote destination')
     }
-    const pushed = gitResult(context.repoPath, [
+    const pushed = await gitResult(context.repoPath, [
       'push',
       '--porcelain',
       '--',
@@ -200,12 +378,12 @@ class GitRemoteProvider implements ShippingProviderAdapter {
       logs: [pushed.stdout || 'remote accepted exact landed ref'],
     }
   }
-  verify(context: ShippingProviderContext): ShippingProviderProof {
+  async verify(context: ShippingProviderContext): Promise<ShippingProviderProof> {
     const destination = destinationBranch(context.request.destination)
-    if (!destination || !validRemoteDestination(context.repoPath, destination)) {
+    if (!destination || !(await validRemoteDestination(context.repoPath, destination))) {
       throw new Error('invalid or unconfigured git remote destination')
     }
-    const observed = gitResult(context.repoPath, [
+    const observed = await gitResult(context.repoPath, [
       'ls-remote',
       '--refs',
       '--',
@@ -227,6 +405,46 @@ class GitRemoteProvider implements ShippingProviderAdapter {
   }
 }
 
+interface RepairPatchInput {
+  authority: Request
+  contextDigest: string
+  repairBaseSha: string
+  repairRef: string
+  patch: string
+  touchedPaths: string[]
+}
+
+interface RepairPatchResult {
+  ok: boolean
+  summary: string
+  candidateHeadSha?: string
+  artifactRefs: string[]
+}
+
+/** The answer of a validation the job's cancel ended: nothing more is written for it. */
+const CANCELLED = Symbol('cancelled')
+
+/** One job this process runs now (`ShippingExecutionPlane.executing`). */
+interface Execution {
+  /** Set by a cancel: the job starts no further step and writes nothing of its own. */
+  cancelled: boolean
+  /** Whether the job left its workspace's queue and runs its steps. */
+  started: boolean
+  /** The validation child while it runs. */
+  child?: RunningChild
+  /** Settles once the job's result is in the journal, with that stored result. */
+  done: Promise<Result>
+}
+
+/** The queue key of a shipping workspace: its repository path, resolved when it exists. */
+function workspaceKey(repoPath: string): string {
+  try {
+    return realpathSync(repoPath)
+  } catch {
+    return resolve(repoPath)
+  }
+}
+
 /** Exact, restart-safe single-order landing executor. Every irreversible
  * boundary is preceded by immutable journal input and followed by observation;
  * replay therefore finishes a partial effect or returns the same proof. */
@@ -236,6 +454,10 @@ export class ShippingExecutionPlane {
   private readonly integrationDir: string
   private readonly logsDir: string
   private readonly providers: readonly ShippingProviderAdapter[]
+  /** The jobs this process runs now, by job id: one run per job. */
+  private readonly executing = new Map<string, Execution>()
+  /** The last piece of work queued on each shipping workspace. */
+  private readonly workspaces = new Map<string, Promise<unknown>>()
 
   constructor(
     private readonly dir: string,
@@ -263,7 +485,11 @@ export class ShippingExecutionPlane {
     this.providers = providers
   }
 
-  handle(request: Request): Result {
+  /**
+   * Answer one shipping frame. A start settles when its job does (up to the validation limit):
+   * the caller must not wait for it before it reads its next frame.
+   */
+  async handle(request: Request): Promise<Result> {
     if (this.requestDigest(request) !== request.requestDigest) {
       return this.base(request, 'held', 'invalid-request', 'shipping request digest mismatch')
     }
@@ -284,14 +510,14 @@ export class ShippingExecutionPlane {
       return this.base(request, 'held', 'stale-generation', 'stale shipping generation refused')
     }
     if (request.action === 'status') return this.status(request)
-    if (request.action === 'cancel') return this.cancel(request)
+    if (request.action === 'cancel') return await this.cancel(request)
     if (request.action === 'acknowledge') return this.acknowledge(request)
 
     const existing = this.journal.get(request.jobId)
     if (existing && existing.request.generation > request.generation) {
       return this.base(request, 'held', 'stale-generation', 'stale shipping generation refused')
     }
-    let started
+    let started: ReturnType<ShippingJobJournal['begin']>
     try {
       started = this.journal.begin(
         request,
@@ -306,22 +532,70 @@ export class ShippingExecutionPlane {
       )
     }
     if (started.result.state !== 'running') return started.result
-
-    let terminal: Result
-    try {
-      terminal = this.execute(request)
-    } catch (error) {
-      terminal = this.base(
-        request,
-        'held',
-        'invalid-request',
-        error instanceof Error ? error.message : String(error),
-      )
-    }
-    return this.journal.update(request.jobId, request.generation, terminal).result
+    // ONE RUN PER JOB: the same start again while it runs here starts nothing.
+    if (this.executing.has(request.jobId)) return started.result
+    return await this.startExecution(request)
   }
 
-  private execute(request: Request): Result {
+  /** Run `work` once every earlier piece of work of the same workspace has settled. */
+  private inWorkspace<T>(repoPath: string, work: () => Promise<T>): Promise<T> {
+    const key = workspaceKey(repoPath)
+    const before = this.workspaces.get(key) ?? Promise.resolve()
+    const mine = before.then(work, work)
+    const tail = mine.then(
+      () => undefined,
+      () => undefined,
+    )
+    this.workspaces.set(key, tail)
+    void tail.then(() => {
+      if (this.workspaces.get(key) === tail) this.workspaces.delete(key)
+    })
+    return mine
+  }
+
+  private startExecution(request: Request): Promise<Result> {
+    const execution: Execution = {
+      cancelled: false,
+      started: false,
+      done: undefined as unknown as Promise<Result>,
+    }
+    this.executing.set(request.jobId, execution)
+    execution.done = this.inWorkspace(request.repoPath, async () => {
+      // Cancelled while it waited: the cancel wrote `cancelled` already.
+      if (execution.cancelled) return this.settleCancelled(request)
+      execution.started = true
+      let terminal: Result | typeof CANCELLED
+      try {
+        terminal = await this.execute(request, execution)
+      } catch (error) {
+        terminal = this.base(
+          request,
+          'held',
+          'invalid-request',
+          error instanceof Error ? error.message : String(error),
+        )
+      }
+      if (terminal === CANCELLED) return this.settleCancelled(request)
+      return this.journal.settle(request.jobId, request.generation, terminal).result
+    }).finally(() => {
+      if (this.executing.get(request.jobId) === execution) this.executing.delete(request.jobId)
+    })
+    return execution.done
+  }
+
+  /** Write `cancelled` on a running job, once; a job that already ended keeps its result. */
+  private settleCancelled(request: Request): Result {
+    return this.journal.settle(
+      request.jobId,
+      request.generation,
+      this.base(request, 'cancelled', 'cancelled', 'shipping job cancelled'),
+    ).result
+  }
+
+  private async execute(
+    request: Request,
+    execution?: Execution,
+  ): Promise<Result | typeof CANCELLED> {
     if (request.validationProfile.id !== request.validationProfile.id.trim()) {
       return this.base(request, 'held', 'invalid-request', 'validation profile id is not canonical')
     }
@@ -333,29 +607,29 @@ export class ShippingExecutionPlane {
         'source and target branches may not be option-like',
       )
     }
-    git(request.repoPath, ['check-ref-format', '--branch', request.sourceBranch])
-    git(request.repoPath, ['check-ref-format', '--branch', request.targetBranch])
+    await git(request.repoPath, ['check-ref-format', '--branch', request.sourceBranch])
+    await git(request.repoPath, ['check-ref-format', '--branch', request.targetBranch])
     for (const member of this.trainMembers(request)) {
       if (member.sourceBranch.startsWith('-')) {
         return this.base(request, 'held', 'invalid-request', 'train source branch is option-like')
       }
-      git(request.repoPath, ['check-ref-format', '--branch', member.sourceBranch])
+      await git(request.repoPath, ['check-ref-format', '--branch', member.sourceBranch])
     }
-    if (request.operation === 'preflight') return this.preflight(request)
-    if (request.operation === 'apply-repair') return this.applyRepair(request)
-    if (request.operation === 'prepare-merge-group') return this.prepare(request)
-    if (request.operation === 'validate') return this.validate(request)
-    if (request.operation === 'commit-merge-group') return this.commit(request)
-    if (request.operation === 'publish') return this.publish(request)
-    return this.verify(request)
+    if (request.operation === 'preflight') return await this.preflight(request)
+    if (request.operation === 'apply-repair') return await this.applyRepair(request)
+    if (request.operation === 'prepare-merge-group') return await this.prepare(request)
+    if (request.operation === 'validate') return await this.validate(request, execution)
+    if (request.operation === 'commit-merge-group') return await this.commit(request)
+    if (request.operation === 'publish') return await this.publish(request)
+    return await this.verify(request)
   }
 
-  private applyRepair(request: Request): Result {
-    const fenced = this.fence(request)
+  private async applyRepair(request: Request): Promise<Result> {
+    const fenced = await this.fence(request)
     if (fenced) return fenced
     const repair = request.repair
     if (!repair) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -366,30 +640,27 @@ export class ShippingExecutionPlane {
       repair.repairRef !==
       shipRepairRef(request.orderId, request.attemptId, request.generation, repair.contextDigest)
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
         'repair ref does not match exact order, attempt, generation, and context custody',
       )
     }
-    const validRef = gitResult(request.repoPath, ['check-ref-format', repair.repairRef])
+    const validRef = await gitResult(request.repoPath, ['check-ref-format', repair.repairRef])
     if (!validRef.ok)
-      return this.observed(request, 'held', 'invalid-request', 'repair ref is invalid')
-    const observed = refTip(request.repoPath, repair.repairRef)
+      return await this.observed(request, 'held', 'invalid-request', 'repair ref is invalid')
+    const observed = await refTip(request.repoPath, repair.repairRef)
     if (observed !== repair.candidateHeadSha) {
-      return this.observed(request, 'held', 'source-moved', 'repair candidate ref moved')
+      return await this.observed(request, 'held', 'source-moved', 'repair candidate ref moved')
     }
     const requiredHeads = this.trainMembers(request).map((member) => member.approvedHeadSha)
     if (requiredHeads.length === 0) requiredHeads.push(request.approvedHeadSha)
     if (
-      !isAncestor(request.repoPath, request.expectedTargetSha, repair.candidateHeadSha) ||
-      requiredHeads.some(
-        (approvedHeadSha) =>
-          !isAncestor(request.repoPath, approvedHeadSha, repair.candidateHeadSha),
-      )
+      !(await isAncestor(request.repoPath, request.expectedTargetSha, repair.candidateHeadSha)) ||
+      !(await containsAll(request.repoPath, requiredHeads, repair.candidateHeadSha))
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -397,14 +668,14 @@ export class ShippingExecutionPlane {
       )
     }
     const immutableRef = `${this.executionRefBase(request)}/repair-input`
-    const frozen = gitResult(request.repoPath, [
+    const frozen = await gitResult(request.repoPath, [
       'update-ref',
       immutableRef,
       repair.candidateHeadSha,
       ZERO_SHA,
     ])
-    if (!frozen.ok && refTip(request.repoPath, immutableRef) !== repair.candidateHeadSha) {
-      return this.observed(
+    if (!frozen.ok && (await refTip(request.repoPath, immutableRef)) !== repair.candidateHeadSha) {
+      return await this.observed(
         request,
         'held',
         'source-moved',
@@ -412,27 +683,28 @@ export class ShippingExecutionPlane {
       )
     }
     const members = this.trainMembers(request)
-    const trainProofs = members.length > 0 ? this.freezeRepairMemberProofs(request, members) : null
+    const trainProofs =
+      members.length > 0 ? await this.freezeRepairMemberProofs(request, members) : null
     if (trainProofs && !Array.isArray(trainProofs)) return trainProofs
     return {
-      ...this.observed(
+      ...(await this.observed(
         request,
         'succeeded',
         'proved',
         `repair round ${repair.round} candidate frozen`,
-      ),
+      )),
       testedIntegrationSha: repair.candidateHeadSha,
       ...(trainProofs ? { trainProofs } : {}),
       logs: [`repair ${repair.repairRef} ${repair.candidateHeadSha}`],
     }
   }
 
-  private freezeRepairMemberProofs(
+  private async freezeRepairMemberProofs(
     request: Request,
     members: ReturnType<ShippingExecutionPlane['trainMembers']>,
-  ): NonNullable<Result['trainProofs']> | Result {
+  ): Promise<NonNullable<Result['trainProofs']> | Result> {
     if (!request.repair || !request.train || !('manifest' in request.train)) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -459,7 +731,7 @@ export class ShippingExecutionPlane {
     const proofs: NonNullable<Result['trainProofs']> = []
     let repaired = false
     for (const [ordinal, member] of members.entries()) {
-      const approvedResult = refTip(
+      const approvedResult = await refTip(
         request.repoPath,
         this.memberResultRef(approvedRequest, ordinal),
       )
@@ -467,11 +739,15 @@ export class ShippingExecutionPlane {
       const resultCommitSha = mustUseRepair ? repairHead : approvedResult
       if (
         !resultCommitSha ||
-        !isAncestor(request.repoPath, member.approvedHeadSha, resultCommitSha) ||
+        !(await isAncestor(request.repoPath, member.approvedHeadSha, resultCommitSha)) ||
         (ordinal > 0 &&
-          !isAncestor(request.repoPath, proofs[ordinal - 1]!.resultCommitSha!, resultCommitSha))
+          !(await isAncestor(
+            request.repoPath,
+            proofs[ordinal - 1]!.resultCommitSha!,
+            resultCommitSha,
+          )))
       ) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'invalid-request',
@@ -480,14 +756,14 @@ export class ShippingExecutionPlane {
       }
       if (mustUseRepair) repaired = true
       const memberRef = this.memberResultRef(request, ordinal)
-      const frozen = gitResult(request.repoPath, [
+      const frozen = await gitResult(request.repoPath, [
         'update-ref',
         memberRef,
         resultCommitSha,
         ZERO_SHA,
       ])
-      if (!frozen.ok && refTip(request.repoPath, memberRef) !== resultCommitSha) {
-        return this.observed(
+      if (!frozen.ok && (await refTip(request.repoPath, memberRef)) !== resultCommitSha) {
+        return await this.observed(
           request,
           'held',
           'source-moved',
@@ -504,7 +780,7 @@ export class ShippingExecutionPlane {
       })
     }
     if (!repaired || proofs.at(-1)?.resultCommitSha !== repairHead) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -601,25 +877,26 @@ export class ShippingExecutionPlane {
     return `${this.executionRefBase(request)}/failed-${request.operation}-base`
   }
 
-  private freezeRepairBase(request: Request, base: string): string | null {
+  private async freezeRepairBase(request: Request, base: string): Promise<string | null> {
     const ref = this.repairBaseRef(request)
-    const frozen = gitResult(request.repoPath, ['update-ref', ref, base, ZERO_SHA])
-    return frozen.ok || refTip(request.repoPath, ref) === base
+    const frozen = await gitResult(request.repoPath, ['update-ref', ref, base, ZERO_SHA])
+    return frozen.ok || (await refTip(request.repoPath, ref)) === base
       ? null
       : frozen.stderr || 'failed repair base raced'
   }
 
-  private deterministicRepairBase(request: Request): string | null {
-    if (request.operation === 'validate') return refTip(request.repoPath, this.shadowRef(request))
+  private async deterministicRepairBase(request: Request): Promise<string | null> {
+    if (request.operation === 'validate')
+      return await refTip(request.repoPath, this.shadowRef(request))
     const members = this.trainMembers(request)
     if (members.length === 0) return request.expectedTargetSha
     let candidate = request.expectedTargetSha
     for (const [ordinal, member] of members.entries()) {
-      const recorded = refTip(request.repoPath, this.memberResultRef(request, ordinal))
+      const recorded = await refTip(request.repoPath, this.memberResultRef(request, ordinal))
       if (!recorded) break
       if (
-        !isAncestor(request.repoPath, candidate, recorded) ||
-        !isAncestor(request.repoPath, member.approvedHeadSha, recorded)
+        !(await isAncestor(request.repoPath, candidate, recorded)) ||
+        !(await isAncestor(request.repoPath, member.approvedHeadSha, recorded))
       ) {
         return null
       }
@@ -628,7 +905,7 @@ export class ShippingExecutionPlane {
     return candidate
   }
 
-  private validFrozenRepair(input: {
+  private async validFrozenRepair(input: {
     authority: Request
     base: string
     candidate: string
@@ -636,9 +913,9 @@ export class ShippingExecutionPlane {
     patch: string
     touchedPaths: string[]
     requireComposition?: boolean
-  }): boolean {
-    if (!isAncestor(input.authority.repoPath, input.base, input.candidate)) return false
-    const commits = gitResult(input.authority.repoPath, [
+  }): Promise<boolean> {
+    if (!(await isAncestor(input.authority.repoPath, input.base, input.candidate))) return false
+    const commits = await gitResult(input.authority.repoPath, [
       'rev-list',
       '--first-parent',
       '--reverse',
@@ -646,11 +923,16 @@ export class ShippingExecutionPlane {
     ])
     const patchCommit = commits.stdout.split('\n').filter(Boolean)[0]
     if (!commits.ok || !patchCommit) return false
-    const message = gitResult(input.authority.repoPath, ['log', '-1', '--format=%B', patchCommit])
+    const message = await gitResult(input.authority.repoPath, [
+      'log',
+      '-1',
+      '--format=%B',
+      patchCommit,
+    ])
     if (!message.ok || message.stdout !== `Podium repair ${input.contextDigest}`) return false
-    const parent = gitResult(input.authority.repoPath, ['rev-parse', `${patchCommit}^1`])
+    const parent = await gitResult(input.authority.repoPath, ['rev-parse', `${patchCommit}^1`])
     if (!parent.ok || parent.stdout !== input.base) return false
-    const touched = gitResult(input.authority.repoPath, [
+    const touched = await gitResult(input.authority.repoPath, [
       'diff',
       '--name-only',
       input.base,
@@ -663,15 +945,15 @@ export class ShippingExecutionPlane {
     ) {
       return false
     }
-    const suppliedPatchId = run('git', ['patch-id', '--stable'], { input: input.patch })
-    const frozenPatch = gitResult(input.authority.repoPath, [
+    const suppliedPatchId = await run('git', ['patch-id', '--stable'], { input: input.patch })
+    const frozenPatch = await gitResult(input.authority.repoPath, [
       'show',
       '--format=',
       '--binary',
       patchCommit,
     ])
     const frozenPatchId = frozenPatch.ok
-      ? run('git', ['patch-id', '--stable'], { input: frozenPatch.stdout })
+      ? await run('git', ['patch-id', '--stable'], { input: frozenPatch.stdout })
       : null
     if (
       !suppliedPatchId.ok ||
@@ -680,12 +962,14 @@ export class ShippingExecutionPlane {
     ) {
       return false
     }
-    if (!isAncestor(input.authority.repoPath, input.authority.expectedTargetSha, patchCommit)) {
+    if (
+      !(await isAncestor(input.authority.repoPath, input.authority.expectedTargetSha, patchCommit))
+    ) {
       return false
     }
     const requiredHeads = this.trainMembers(input.authority).map((member) => member.approvedHeadSha)
     if (requiredHeads.length === 0) requiredHeads.push(input.authority.approvedHeadSha)
-    const composition = gitResult(input.authority.repoPath, [
+    const composition = await gitResult(input.authority.repoPath, [
       'rev-list',
       '--first-parent',
       '--reverse',
@@ -695,23 +979,23 @@ export class ShippingExecutionPlane {
     const actual = composition.stdout.split('\n').filter(Boolean)
     let candidate = patchCommit
     for (const approvedHead of requiredHeads) {
-      if (isAncestor(input.authority.repoPath, approvedHead, candidate)) continue
+      if (await isAncestor(input.authority.repoPath, approvedHead, candidate)) continue
       const mergeCommit = actual.shift()
       if (!mergeCommit) return input.requireComposition === false && candidate === input.candidate
-      const parents = gitResult(input.authority.repoPath, [
+      const parents = await gitResult(input.authority.repoPath, [
         'show',
         '-s',
         '--format=%P',
         mergeCommit,
       ])
       if (!parents.ok || parents.stdout !== `${candidate} ${approvedHead}`) return false
-      const expectedTree = gitResult(input.authority.repoPath, [
+      const expectedTree = await gitResult(input.authority.repoPath, [
         'merge-tree',
         '--write-tree',
         candidate,
         approvedHead,
       ])
-      const actualTree = gitResult(input.authority.repoPath, [
+      const actualTree = await gitResult(input.authority.repoPath, [
         'show',
         '-s',
         '--format=%T',
@@ -729,17 +1013,17 @@ export class ShippingExecutionPlane {
     return actual.length === 0 && candidate === input.candidate
   }
 
-  private completeRepairComposition(
+  private async completeRepairComposition(
     authority: Request,
     repairPath: string,
     start: string,
-  ): string | null {
+  ): Promise<string | null> {
     let candidate = start
     const requiredHeads = this.trainMembers(authority).map((member) => member.approvedHeadSha)
     if (requiredHeads.length === 0) requiredHeads.push(authority.approvedHeadSha)
     for (const approvedHead of requiredHeads) {
-      if (isAncestor(authority.repoPath, approvedHead, candidate)) continue
-      const merged = gitResult(repairPath, [
+      if (await isAncestor(authority.repoPath, approvedHead, candidate)) continue
+      const merged = await gitResult(repairPath, [
         '-c',
         'user.name=Podium Shipwright',
         '-c',
@@ -750,22 +1034,20 @@ export class ShippingExecutionPlane {
         approvedHead,
       ])
       if (!merged.ok) {
-        gitResult(repairPath, ['merge', '--abort'])
+        await gitResult(repairPath, ['merge', '--abort'])
         return null
       }
-      candidate = refTip(repairPath, 'HEAD') ?? ''
+      candidate = (await refTip(repairPath, 'HEAD')) ?? ''
     }
     return candidate
   }
 
-  applyPatch(input: {
-    authority: Request
-    contextDigest: string
-    repairBaseSha: string
-    repairRef: string
-    patch: string
-    touchedPaths: string[]
-  }): { ok: boolean; summary: string; candidateHeadSha?: string; artifactRefs: string[] } {
+  /** Apply a repair patch, after the jobs queued on its workspace (it changes the same refs). */
+  applyPatch(input: RepairPatchInput): Promise<RepairPatchResult> {
+    return this.inWorkspace(input.authority.repoPath, () => this.applyPatchNow(input))
+  }
+
+  private async applyPatchNow(input: RepairPatchInput): Promise<RepairPatchResult> {
     const { authority } = input
     if (
       authority.requestDigest !== this.requestDigest(authority) ||
@@ -788,8 +1070,8 @@ export class ShippingExecutionPlane {
     ) {
       return { ok: false, summary: 'repair patch path authority failed', artifactRefs: [] }
     }
-    const base = refTip(authority.repoPath, this.repairBaseRef(authority))
-    const expectedBase = this.deterministicRepairBase(authority)
+    const base = await refTip(authority.repoPath, this.repairBaseRef(authority))
+    const expectedBase = await this.deterministicRepairBase(authority)
     if (!base || !expectedBase || base !== expectedBase || base !== input.repairBaseSha) {
       return {
         ok: false,
@@ -797,17 +1079,17 @@ export class ShippingExecutionPlane {
         artifactRefs: [],
       }
     }
-    const existingRepair = refTip(authority.repoPath, input.repairRef)
+    const existingRepair = await refTip(authority.repoPath, input.repairRef)
     if (existingRepair) {
       if (
-        !this.validFrozenRepair({
+        !(await this.validFrozenRepair({
           authority,
           base,
           candidate: existingRepair,
           contextDigest: input.contextDigest,
           patch: input.patch,
           touchedPaths: input.touchedPaths,
-        })
+        }))
       ) {
         return {
           ok: false,
@@ -826,14 +1108,14 @@ export class ShippingExecutionPlane {
       this.integrationDir,
       `repair-${createHash('sha256').update(input.repairRef).digest('hex')}`,
     )
-    const registered = worktrees(authority.repoPath).find(
+    const registered = (await worktrees(authority.repoPath)).find(
       (candidate) => candidate.path === repairPath,
     )
     if (!registered) {
       if (existsSync(repairPath)) {
         return { ok: false, summary: 'repair path exists outside git custody', artifactRefs: [] }
       }
-      const added = gitResult(authority.repoPath, [
+      const added = await gitResult(authority.repoPath, [
         'worktree',
         'add',
         '--detach',
@@ -842,13 +1124,13 @@ export class ShippingExecutionPlane {
         base,
       ])
       if (!added.ok) return { ok: false, summary: added.stderr, artifactRefs: [] }
-    } else if (registered.branch || !clean(repairPath)) {
+    } else if (registered.branch || !(await clean(repairPath))) {
       return { ok: false, summary: 'repair checkout custody changed', artifactRefs: [] }
-    } else if (refTip(repairPath, 'HEAD') !== base) {
-      const resumedHead = refTip(repairPath, 'HEAD')
+    } else if ((await refTip(repairPath, 'HEAD')) !== base) {
+      const resumedHead = await refTip(repairPath, 'HEAD')
       if (
         !resumedHead ||
-        !this.validFrozenRepair({
+        !(await this.validFrozenRepair({
           authority,
           base,
           candidate: resumedHead,
@@ -856,21 +1138,21 @@ export class ShippingExecutionPlane {
           patch: input.patch,
           touchedPaths: input.touchedPaths,
           requireComposition: false,
-        })
+        }))
       ) {
         return { ok: false, summary: 'repair checkout custody changed', artifactRefs: [] }
       }
-      const composed = this.completeRepairComposition(authority, repairPath, resumedHead)
+      const composed = await this.completeRepairComposition(authority, repairPath, resumedHead)
       if (
         !composed ||
-        !this.validFrozenRepair({
+        !(await this.validFrozenRepair({
           authority,
           base,
           candidate: composed,
           contextDigest: input.contextDigest,
           patch: input.patch,
           touchedPaths: input.touchedPaths,
-        })
+        }))
       ) {
         return {
           ok: false,
@@ -878,13 +1160,13 @@ export class ShippingExecutionPlane {
           artifactRefs: [],
         }
       }
-      const resumed = gitResult(authority.repoPath, [
+      const resumed = await gitResult(authority.repoPath, [
         'update-ref',
         input.repairRef,
         composed,
         ZERO_SHA,
       ])
-      if (!resumed.ok && refTip(authority.repoPath, input.repairRef) !== composed) {
+      if (!resumed.ok && (await refTip(authority.repoPath, input.repairRef)) !== composed) {
         return {
           ok: false,
           summary: resumed.stderr || 'repair ref recovery raced',
@@ -898,21 +1180,24 @@ export class ShippingExecutionPlane {
         artifactRefs: [],
       }
     }
-    const checked = run('git', ['apply', '--check', '--index', '-'], {
+    const checked = await run('git', ['apply', '--check', '--index', '-'], {
       cwd: repairPath,
       input: input.patch,
     })
     if (!checked.ok) return { ok: false, summary: checked.stderr, artifactRefs: [] }
-    const applied = run('git', ['apply', '--index', '-'], { cwd: repairPath, input: input.patch })
+    const applied = await run('git', ['apply', '--index', '-'], {
+      cwd: repairPath,
+      input: input.patch,
+    })
     if (!applied.ok) return { ok: false, summary: applied.stderr, artifactRefs: [] }
-    const touched = gitResult(repairPath, ['diff', '--cached', '--name-only'])
+    const touched = await gitResult(repairPath, ['diff', '--cached', '--name-only'])
     const actualPaths = touched.stdout.split('\n').filter(Boolean).sort()
     const declaredPaths = [...new Set(input.touchedPaths)].sort()
     if (JSON.stringify(actualPaths) !== JSON.stringify(declaredPaths)) {
-      gitResult(repairPath, ['reset', '--hard', base])
+      await gitResult(repairPath, ['reset', '--hard', base])
       return { ok: false, summary: 'repair patch touched undeclared paths', artifactRefs: [] }
     }
-    const committed = gitResult(repairPath, [
+    const committed = await gitResult(repairPath, [
       '-c',
       'user.name=Podium Shipwright',
       '-c',
@@ -922,21 +1207,25 @@ export class ShippingExecutionPlane {
       `Podium repair ${input.contextDigest}`,
     ])
     if (!committed.ok) return { ok: false, summary: committed.stderr, artifactRefs: [] }
-    const candidateHeadSha = refTip(repairPath, 'HEAD')
+    const candidateHeadSha = await refTip(repairPath, 'HEAD')
     if (!candidateHeadSha) {
       return { ok: false, summary: 'repair commit has no head', artifactRefs: [] }
     }
-    const composedHead = this.completeRepairComposition(authority, repairPath, candidateHeadSha)
+    const composedHead = await this.completeRepairComposition(
+      authority,
+      repairPath,
+      candidateHeadSha,
+    )
     if (
       !composedHead ||
-      !this.validFrozenRepair({
+      !(await this.validFrozenRepair({
         authority,
         base,
         candidate: composedHead,
         contextDigest: input.contextDigest,
         patch: input.patch,
         touchedPaths: input.touchedPaths,
-      })
+      }))
     ) {
       return {
         ok: false,
@@ -944,13 +1233,13 @@ export class ShippingExecutionPlane {
         artifactRefs: [],
       }
     }
-    const frozen = gitResult(authority.repoPath, [
+    const frozen = await gitResult(authority.repoPath, [
       'update-ref',
       input.repairRef,
       composedHead,
       ZERO_SHA,
     ])
-    if (!frozen.ok && refTip(authority.repoPath, input.repairRef) !== composedHead) {
+    if (!frozen.ok && (await refTip(authority.repoPath, input.repairRef)) !== composedHead) {
       return { ok: false, summary: frozen.stderr || 'repair ref raced', artifactRefs: [] }
     }
     return {
@@ -961,18 +1250,18 @@ export class ShippingExecutionPlane {
     }
   }
 
-  private sourceAndTarget(request: Request): {
+  private async sourceAndTarget(request: Request): Promise<{
     sourceSha: string | null
     targetSha: string | null
-  } {
+  }> {
     return {
-      sourceSha: refTip(request.repoPath, `refs/heads/${request.sourceBranch}`),
-      targetSha: refTip(request.repoPath, `refs/heads/${request.targetBranch}`),
+      sourceSha: await refTip(request.repoPath, `refs/heads/${request.sourceBranch}`),
+      targetSha: await refTip(request.repoPath, `refs/heads/${request.targetBranch}`),
     }
   }
 
-  private fence(request: Request): Result | null {
-    const { sourceSha, targetSha } = this.sourceAndTarget(request)
+  private async fence(request: Request): Promise<Result | null> {
+    const { sourceSha, targetSha } = await this.sourceAndTarget(request)
     const manifest = this.trainManifest(request)
     const trainMembers = this.trainMembers(request)
     if (manifest) {
@@ -983,7 +1272,7 @@ export class ShippingExecutionPlane {
         leader.attemptId !== request.attemptId ||
         leader.generation !== request.generation
       ) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'invalid-request',
@@ -993,12 +1282,12 @@ export class ShippingExecutionPlane {
         )
       }
       for (const member of trainMembers) {
-        const observed = refTip(request.repoPath, `refs/heads/${member.sourceBranch}`)
+        const observed = await refTip(request.repoPath, `refs/heads/${member.sourceBranch}`)
         if (
           observed !== member.approvedHeadSha ||
-          !isAncestor(request.repoPath, member.approvedBaseSha, observed ?? '')
+          !(await isAncestor(request.repoPath, member.approvedBaseSha, observed ?? ''))
         ) {
-          return this.observed(
+          return await this.observed(
             request,
             'held',
             'source-moved',
@@ -1011,9 +1300,9 @@ export class ShippingExecutionPlane {
     }
     if (
       sourceSha !== request.approvedHeadSha ||
-      !isAncestor(request.repoPath, request.approvedBaseSha, sourceSha ?? '')
+      !(await isAncestor(request.repoPath, request.approvedBaseSha, sourceSha ?? ''))
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'source-moved',
@@ -1023,7 +1312,7 @@ export class ShippingExecutionPlane {
       )
     }
     if (targetSha !== request.expectedTargetSha) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'target-moved',
@@ -1035,14 +1324,14 @@ export class ShippingExecutionPlane {
     return null
   }
 
-  private preflight(request: Request): Result {
-    const fenced = this.fence(request)
+  private async preflight(request: Request): Promise<Result> {
+    const fenced = await this.fence(request)
     if (fenced) return fenced
-    const sourceOwner = worktrees(request.repoPath).find(
+    const sourceOwner = (await worktrees(request.repoPath)).find(
       (entry) => entry.branch === `refs/heads/${request.sourceBranch}`,
     )
-    if (sourceOwner && !clean(sourceOwner.path)) {
-      return this.observed(
+    if (sourceOwner && !(await clean(sourceOwner.path))) {
+      return await this.observed(
         request,
         'held',
         'dirty-worktree',
@@ -1050,25 +1339,25 @@ export class ShippingExecutionPlane {
       )
     }
     const remote = destinationBranch(request.destination)
-    if (remote && !validRemoteDestination(request.repoPath, remote)) {
-      return this.observed(
+    if (remote && !(await validRemoteDestination(request.repoPath, remote))) {
+      return await this.observed(
         request,
         'held',
         'unsupported-destination-effect',
         'git destination must name a configured remote and canonical branch',
       )
     }
-    const landing = this.ensureLandingCheckout(request)
+    const landing = await this.ensureLandingCheckout(request)
     if ('classification' in landing) return landing
     if (!this.provider(request)) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'unsupported-destination-effect',
         `no provider adapter accepts ${request.destination}`,
       )
     }
-    return this.observed(
+    return await this.observed(
       request,
       'succeeded',
       'observed',
@@ -1076,31 +1365,31 @@ export class ShippingExecutionPlane {
     )
   }
 
-  private prepare(request: Request): Result {
-    const fenced = this.fence(request)
+  private async prepare(request: Request): Promise<Result> {
+    const fenced = await this.fence(request)
     if (fenced) return fenced
     const members = this.trainMembers(request)
-    if (members.length > 0) return this.prepareTrain(request, members)
+    if (members.length > 0) return await this.prepareTrain(request, members)
     const candidate = request.repair?.candidateHeadSha ?? request.approvedHeadSha
-    if (!isAncestor(request.repoPath, request.expectedTargetSha, candidate)) {
-      const freezeError = this.freezeRepairBase(request, request.expectedTargetSha)
+    if (!(await isAncestor(request.repoPath, request.expectedTargetSha, candidate))) {
+      const freezeError = await this.freezeRepairBase(request, request.expectedTargetSha)
       if (freezeError) {
-        return this.observed(request, 'held', 'invalid-request', freezeError)
+        return await this.observed(request, 'held', 'invalid-request', freezeError)
       }
       return {
-        ...this.observed(
+        ...(await this.observed(
           request,
           'held',
           'merge-conflict',
           'candidate is not a fast-forward of the frozen target',
-        ),
+        )),
         repairBaseSha: request.expectedTargetSha,
       }
     }
     if (request.repair) {
       const applied = this.proof(request, 'apply-repair')
       if (applied?.state !== 'succeeded' || applied.testedIntegrationSha !== candidate) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'invalid-request',
@@ -1109,9 +1398,9 @@ export class ShippingExecutionPlane {
       }
     }
     const shadow = this.shadowRef(request)
-    const existing = refTip(request.repoPath, shadow)
+    const existing = await refTip(request.repoPath, shadow)
     if (existing && existing !== candidate) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -1119,33 +1408,33 @@ export class ShippingExecutionPlane {
       )
     }
     if (!existing) {
-      const created = gitResult(request.repoPath, ['update-ref', shadow, candidate, ZERO_SHA])
+      const created = await gitResult(request.repoPath, ['update-ref', shadow, candidate, ZERO_SHA])
       if (!created.ok)
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'target-moved',
           created.stderr || 'shadow ref creation raced',
         )
     }
-    const integration = this.ensureIntegrationCheckout(request, candidate)
+    const integration = await this.ensureIntegrationCheckout(request, candidate)
     if ('classification' in integration) return integration
     return {
-      ...this.observed(
+      ...(await this.observed(
         request,
         'succeeded',
         'observed',
         `immutable merge group prepared at ${candidate}`,
-      ),
+      )),
       testedIntegrationSha: candidate,
       logs: [`shadow ${shadow} ${candidate}`, `integration checkout ${integration.path}`],
     }
   }
 
-  private prepareTrain(
+  private async prepareTrain(
     request: Request,
     members: ReturnType<ShippingExecutionPlane['trainMembers']>,
-  ): Result {
+  ): Promise<Result> {
     const shadow = this.shadowRef(request)
     if (request.repair) {
       const applied = this.proof(request, 'apply-repair')
@@ -1155,36 +1444,42 @@ export class ShippingExecutionPlane {
         applied.testedIntegrationSha !== request.repair.candidateHeadSha ||
         !repairedProofs
       ) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'invalid-request',
           'repair candidate lacks apply proof or exact approved member results',
         )
       }
-      const created = gitResult(request.repoPath, [
+      const created = await gitResult(request.repoPath, [
         'update-ref',
         shadow,
         request.repair.candidateHeadSha,
         ZERO_SHA,
       ])
-      if (!created.ok && refTip(request.repoPath, shadow) !== request.repair.candidateHeadSha) {
-        return this.observed(
+      if (
+        !created.ok &&
+        (await refTip(request.repoPath, shadow)) !== request.repair.candidateHeadSha
+      ) {
+        return await this.observed(
           request,
           'held',
           'source-moved',
           created.stderr || 'repair shadow raced',
         )
       }
-      const integration = this.ensureIntegrationCheckout(request, request.repair.candidateHeadSha)
+      const integration = await this.ensureIntegrationCheckout(
+        request,
+        request.repair.candidateHeadSha,
+      )
       if ('classification' in integration) return integration
       return {
-        ...this.observed(
+        ...(await this.observed(
           request,
           'succeeded',
           'proved',
           `repair train prepared at ${request.repair.candidateHeadSha}`,
-        ),
+        )),
         testedIntegrationSha: request.repair.candidateHeadSha,
         trainProofs: repairedProofs,
         logs: [
@@ -1193,15 +1488,18 @@ export class ShippingExecutionPlane {
         ],
       }
     }
-    const existingCandidate = refTip(request.repoPath, shadow)
+    const existingCandidate = await refTip(request.repoPath, shadow)
     if (existingCandidate) {
-      const integration = this.ensureIntegrationCheckout(request, existingCandidate)
+      const integration = await this.ensureIntegrationCheckout(request, existingCandidate)
       if ('classification' in integration) return integration
       const proofs: NonNullable<Result['trainProofs']> = []
       for (const [ordinal, member] of members.entries()) {
-        const resultCommitSha = refTip(request.repoPath, this.memberResultRef(request, ordinal))
+        const resultCommitSha = await refTip(
+          request.repoPath,
+          this.memberResultRef(request, ordinal),
+        )
         if (!resultCommitSha) {
-          return this.observed(
+          return await this.observed(
             request,
             'held',
             'invalid-request',
@@ -1218,12 +1516,12 @@ export class ShippingExecutionPlane {
         })
       }
       return {
-        ...this.observed(
+        ...(await this.observed(
           request,
           'succeeded',
           'proved',
           `immutable train prepared at ${existingCandidate}`,
-        ),
+        )),
         testedIntegrationSha: existingCandidate,
         trainProofs: proofs,
         logs: [`shadow ${shadow} ${existingCandidate}`, `integration checkout ${integration.path}`],
@@ -1231,17 +1529,17 @@ export class ShippingExecutionPlane {
     }
 
     const path = join(this.integrationDir, this.executionKey(request))
-    const registered = worktrees(request.repoPath).find((entry) => entry.path === path)
+    const registered = (await worktrees(request.repoPath)).find((entry) => entry.path === path)
     if (!registered) {
       if (existsSync(path)) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'dirty-worktree',
           `integration path exists outside git custody: ${path}`,
         )
       }
-      const added = gitResult(request.repoPath, [
+      const added = await gitResult(request.repoPath, [
         'worktree',
         'add',
         '--detach',
@@ -1250,15 +1548,15 @@ export class ShippingExecutionPlane {
         request.expectedTargetSha,
       ])
       if (!added.ok) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'invalid-request',
           added.stderr || added.stdout || 'could not create train checkout',
         )
       }
-    } else if (registered.branch || !clean(path)) {
-      return this.observed(
+    } else if (registered.branch || !(await clean(path))) {
+      return await this.observed(
         request,
         'held',
         'dirty-worktree',
@@ -1267,13 +1565,13 @@ export class ShippingExecutionPlane {
     }
 
     const proofs: NonNullable<Result['trainProofs']> = []
-    let candidate = refTip(path, 'HEAD') ?? request.expectedTargetSha
+    let candidate = (await refTip(path, 'HEAD')) ?? request.expectedTargetSha
     for (const [ordinal, member] of members.entries()) {
       const memberRef = this.memberResultRef(request, ordinal)
-      const recorded = refTip(request.repoPath, memberRef)
+      const recorded = await refTip(request.repoPath, memberRef)
       if (recorded) {
-        if (!isAncestor(request.repoPath, member.approvedHeadSha, recorded)) {
-          return this.observed(
+        if (!(await isAncestor(request.repoPath, member.approvedHeadSha, recorded))) {
+          return await this.observed(
             request,
             'held',
             'invalid-request',
@@ -1281,9 +1579,9 @@ export class ShippingExecutionPlane {
           )
         }
         if (candidate !== recorded) {
-          const checkout = gitResult(path, ['checkout', '--detach', recorded])
+          const checkout = await gitResult(path, ['checkout', '--detach', recorded])
           if (!checkout.ok)
-            return this.observed(
+            return await this.observed(
               request,
               'held',
               'invalid-request',
@@ -1292,8 +1590,8 @@ export class ShippingExecutionPlane {
           candidate = recorded
         }
       } else {
-        if (!isAncestor(request.repoPath, member.approvedHeadSha, candidate)) {
-          const merged = gitResult(path, [
+        if (!(await isAncestor(request.repoPath, member.approvedHeadSha, candidate))) {
+          const merged = await gitResult(path, [
             '-c',
             'user.name=Podium Shipping',
             '-c',
@@ -1304,31 +1602,31 @@ export class ShippingExecutionPlane {
             member.approvedHeadSha,
           ])
           if (!merged.ok) {
-            gitResult(path, ['merge', '--abort'])
-            const freezeError = this.freezeRepairBase(request, candidate)
+            await gitResult(path, ['merge', '--abort'])
+            const freezeError = await this.freezeRepairBase(request, candidate)
             if (freezeError) {
-              return this.observed(request, 'held', 'invalid-request', freezeError)
+              return await this.observed(request, 'held', 'invalid-request', freezeError)
             }
             return {
-              ...this.observed(
+              ...(await this.observed(
                 request,
                 'held',
                 'merge-conflict',
                 merged.stderr || merged.stdout || `train member ${member.orderId} conflicts`,
-              ),
+              )),
               repairBaseSha: candidate,
             }
           }
-          candidate = refTip(path, 'HEAD') ?? ''
+          candidate = (await refTip(path, 'HEAD')) ?? ''
         }
-        const recordedMember = gitResult(request.repoPath, [
+        const recordedMember = await gitResult(request.repoPath, [
           'update-ref',
           memberRef,
           candidate,
           ZERO_SHA,
         ])
-        if (!recordedMember.ok && refTip(request.repoPath, memberRef) !== candidate) {
-          return this.observed(
+        if (!recordedMember.ok && (await refTip(request.repoPath, memberRef)) !== candidate) {
+          return await this.observed(
             request,
             'held',
             'invalid-request',
@@ -1345,9 +1643,9 @@ export class ShippingExecutionPlane {
         resultCommitSha: candidate,
       })
     }
-    const created = gitResult(request.repoPath, ['update-ref', shadow, candidate, ZERO_SHA])
-    if (!created.ok && refTip(request.repoPath, shadow) !== candidate) {
-      return this.observed(
+    const created = await gitResult(request.repoPath, ['update-ref', shadow, candidate, ZERO_SHA])
+    if (!created.ok && (await refTip(request.repoPath, shadow)) !== candidate) {
+      return await this.observed(
         request,
         'held',
         'target-moved',
@@ -1355,26 +1653,49 @@ export class ShippingExecutionPlane {
       )
     }
     return {
-      ...this.observed(request, 'succeeded', 'proved', `immutable train prepared at ${candidate}`),
+      ...(await this.observed(
+        request,
+        'succeeded',
+        'proved',
+        `immutable train prepared at ${candidate}`,
+      )),
       testedIntegrationSha: candidate,
       trainProofs: proofs,
       logs: [`shadow ${shadow} ${candidate}`, `integration checkout ${path}`],
     }
   }
 
-  private validate(request: Request): Result {
-    const fenced = this.fence(request)
+  /**
+   * The one step a cancel kills. The cancel flag is read before the child starts and right
+   * after it exits: once set, nothing more is written (no log, no repair base, no result).
+   */
+  private async validate(
+    request: Request,
+    execution?: Execution,
+  ): Promise<Result | typeof CANCELLED> {
+    const fenced = await this.fence(request)
     if (fenced) return fenced
-    const candidate = refTip(request.repoPath, this.shadowRef(request))
+    const candidate = await refTip(request.repoPath, this.shadowRef(request))
     if (!candidate)
-      return this.observed(request, 'held', 'invalid-request', 'merge-group shadow ref is absent')
-    const integration = this.ensureIntegrationCheckout(request, candidate)
+      return await this.observed(
+        request,
+        'held',
+        'invalid-request',
+        'merge-group shadow ref is absent',
+      )
+    const integration = await this.ensureIntegrationCheckout(request, candidate)
     if ('classification' in integration) return integration
+    if (execution?.cancelled) return CANCELLED
     const [file, ...argv] = request.validationProfile.argv
-    const validation = run(file!, argv, {
+    const validation = await run(file!, argv, {
       cwd: integration.path,
       timeoutMs: request.validationProfile.timeoutMs,
+      onChild: (child) => {
+        if (execution) execution.child = child
+      },
     })
+    if (execution) execution.child = undefined
+    if (execution?.cancelled || validation.ended === 'cancelled') return CANCELLED
     const logPath = join(
       this.logsDir,
       `${createHash('sha256').update(request.jobId).digest('hex')}.log`,
@@ -1396,7 +1717,7 @@ export class ShippingExecutionPlane {
       request.train &&
       (!prepared || prepared.testedIntegrationSha !== candidate || !trainProofs)
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -1404,20 +1725,22 @@ export class ShippingExecutionPlane {
       )
     }
     if (!passed) {
-      const freezeError = this.freezeRepairBase(request, candidate)
+      const freezeError = await this.freezeRepairBase(request, candidate)
       if (freezeError) {
-        return this.observed(request, 'held', 'invalid-request', freezeError)
+        return await this.observed(request, 'held', 'invalid-request', freezeError)
       }
     }
     return {
-      ...this.observed(
+      ...(await this.observed(
         request,
         passed ? 'succeeded' : 'held',
         passed ? 'proved' : 'validation-failed',
         passed
           ? `validation profile ${request.validationProfile.id} passed for ${candidate}`
-          : `validation profile ${request.validationProfile.id} failed for ${candidate}`,
-      ),
+          : validation.ended === 'timed-out'
+            ? `validation profile ${request.validationProfile.id} timed out after ${request.validationProfile.timeoutMs} ms for ${candidate}`
+            : `validation profile ${request.validationProfile.id} failed for ${candidate}`,
+      )),
       testedIntegrationSha: candidate,
       ...(passed ? {} : { repairBaseSha: candidate }),
       validationProfileId: request.validationProfile.id,
@@ -1433,10 +1756,15 @@ export class ShippingExecutionPlane {
     }
   }
 
-  private commit(request: Request): Result {
-    const candidate = refTip(request.repoPath, this.shadowRef(request))
+  private async commit(request: Request): Promise<Result> {
+    const candidate = await refTip(request.repoPath, this.shadowRef(request))
     if (!candidate)
-      return this.observed(request, 'held', 'invalid-request', 'merge-group shadow ref is absent')
+      return await this.observed(
+        request,
+        'held',
+        'invalid-request',
+        'merge-group shadow ref is absent',
+      )
     const validation = this.proof(request, 'validate')
     if (
       validation?.state !== 'succeeded' ||
@@ -1444,16 +1772,16 @@ export class ShippingExecutionPlane {
       validation.validationProfileId !== request.validationProfile.id ||
       validation.validationResult !== 'passed'
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'validation-failed',
         'candidate has no matching green validation proof',
       )
     }
-    const { sourceSha, targetSha } = this.sourceAndTarget(request)
+    const { sourceSha, targetSha } = await this.sourceAndTarget(request)
     if (sourceSha !== request.approvedHeadSha && sourceSha !== candidate) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'source-moved',
@@ -1463,7 +1791,7 @@ export class ShippingExecutionPlane {
       )
     }
     if (targetSha !== request.expectedTargetSha && targetSha !== candidate) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'target-moved',
@@ -1472,7 +1800,7 @@ export class ShippingExecutionPlane {
         targetSha,
       )
     }
-    const landing = this.ensureLandingCheckout(request)
+    const landing = await this.ensureLandingCheckout(request)
     if ('classification' in landing) return landing
 
     // A composed candidate may rewrite the source prefix. Single-order fast-forward
@@ -1483,42 +1811,54 @@ export class ShippingExecutionPlane {
       sourceSha === request.approvedHeadSha &&
       candidate !== request.approvedHeadSha
     ) {
-      const moved = gitResult(request.repoPath, [
+      const moved = await gitResult(request.repoPath, [
         'update-ref',
         `refs/heads/${request.sourceBranch}`,
         candidate,
         request.approvedHeadSha,
       ])
       if (!moved.ok)
-        return this.observed(request, 'held', 'source-moved', moved.stderr || 'source CAS failed')
+        return await this.observed(
+          request,
+          'held',
+          'source-moved',
+          moved.stderr || 'source CAS failed',
+        )
     }
     if (targetSha === request.expectedTargetSha) {
-      if (refTip(landing.path, 'HEAD') !== request.expectedTargetSha || !clean(landing.path)) {
-        return this.observed(
+      if (
+        (await refTip(landing.path, 'HEAD')) !== request.expectedTargetSha ||
+        !(await clean(landing.path))
+      ) {
+        return await this.observed(
           request,
           'held',
           'wrong-target-checkout',
           'landing checkout is not at the expected target',
         )
       }
-      const detached = gitResult(landing.path, ['checkout', '--detach', request.expectedTargetSha])
+      const detached = await gitResult(landing.path, [
+        'checkout',
+        '--detach',
+        request.expectedTargetSha,
+      ])
       if (!detached.ok) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'wrong-target-checkout',
           detached.stderr || 'could not detach landing checkout',
         )
       }
-      const moved = gitResult(request.repoPath, [
+      const moved = await gitResult(request.repoPath, [
         'update-ref',
         `refs/heads/${request.targetBranch}`,
         candidate,
         request.expectedTargetSha,
       ])
       if (!moved.ok) {
-        gitResult(landing.path, ['checkout', request.targetBranch])
-        return this.observed(
+        await gitResult(landing.path, ['checkout', request.targetBranch])
+        return await this.observed(
           request,
           'held',
           'target-moved',
@@ -1526,14 +1866,16 @@ export class ShippingExecutionPlane {
         )
       }
     }
-    const landingEntry = worktrees(request.repoPath).find((entry) => entry.path === landing.path)
+    const landingEntry = (await worktrees(request.repoPath)).find(
+      (entry) => entry.path === landing.path,
+    )
     if (
-      refTip(landing.path, 'HEAD') !== candidate ||
+      (await refTip(landing.path, 'HEAD')) !== candidate ||
       landingEntry?.branch !== `refs/heads/${request.targetBranch}`
     ) {
-      const attached = gitResult(landing.path, ['checkout', request.targetBranch])
+      const attached = await gitResult(landing.path, ['checkout', request.targetBranch])
       if (!attached.ok) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'wrong-target-checkout',
@@ -1541,13 +1883,13 @@ export class ShippingExecutionPlane {
         )
       }
     }
-    const landed = refTip(request.repoPath, `refs/heads/${request.targetBranch}`)
+    const landed = await refTip(request.repoPath, `refs/heads/${request.targetBranch}`)
     if (
       landed !== candidate ||
-      refTip(landing.path, 'HEAD') !== candidate ||
-      !clean(landing.path)
+      (await refTip(landing.path, 'HEAD')) !== candidate ||
+      !(await clean(landing.path))
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'wrong-target-checkout',
@@ -1559,12 +1901,12 @@ export class ShippingExecutionPlane {
       landedRefSha: candidate,
     }))
     return {
-      ...this.observed(
+      ...(await this.observed(
         request,
         'succeeded',
         'proved',
         `target now names exact tested candidate ${candidate}`,
-      ),
+      )),
       testedIntegrationSha: candidate,
       landedRefSha: candidate,
       validationProfileId: request.validationProfile.id,
@@ -1573,25 +1915,25 @@ export class ShippingExecutionPlane {
     }
   }
 
-  private publish(request: Request): Result {
-    const context = this.providerContext(request, false)
+  private async publish(request: Request): Promise<Result> {
+    const context = await this.providerContext(request, false)
     if ('classification' in context) return context
     const adapter = this.provider(request)
     if (!adapter)
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'unsupported-destination-effect',
         `no provider adapter accepts ${request.destination}`,
       )
     try {
-      const proof = adapter.publish(context)
+      const proof = await adapter.publish(context)
       const trainProofs = context.trainProofs?.map((member) => ({
         ...member,
         providerLandedRefSha: proof.landedRefSha,
       }))
       return {
-        ...this.observed(request, 'succeeded', 'proved', `published through ${adapter.id}`),
+        ...(await this.observed(request, 'succeeded', 'proved', `published through ${adapter.id}`)),
         testedIntegrationSha: context.testedIntegrationSha,
         landedRefSha: proof.landedRefSha,
         ...(proof.destinationSha ? { observedDestinationSha: proof.destinationSha } : {}),
@@ -1601,7 +1943,7 @@ export class ShippingExecutionPlane {
         logs: proof.logs ?? [`provider ${adapter.id} accepted publication`],
       }
     } catch (error) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'publish-rejected',
@@ -1610,19 +1952,19 @@ export class ShippingExecutionPlane {
     }
   }
 
-  private verify(request: Request): Result {
-    const context = this.providerContext(request, true)
+  private async verify(request: Request): Promise<Result> {
+    const context = await this.providerContext(request, true)
     if ('classification' in context) return context
     const adapter = this.provider(request)
     if (!adapter)
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'unsupported-destination-effect',
         `no provider adapter accepts ${request.destination}`,
       )
     try {
-      const proof = adapter.verify(context)
+      const proof = await adapter.verify(context)
       if (!proof.destinationSha)
         throw new Error('provider returned no configured-destination proof')
       const trainProofs = context.trainProofs?.map((member) => ({
@@ -1630,12 +1972,12 @@ export class ShippingExecutionPlane {
         destinationSha: proof.destinationSha,
       }))
       return {
-        ...this.observed(
+        ...(await this.observed(
           request,
           'succeeded',
           'proved',
           `configured destination proved by ${adapter.id}`,
-        ),
+        )),
         testedIntegrationSha: context.testedIntegrationSha,
         landedRefSha: proof.landedRefSha,
         observedDestinationSha: proof.destinationSha,
@@ -1645,7 +1987,7 @@ export class ShippingExecutionPlane {
         logs: proof.logs ?? [`provider ${adapter.id} proved destination ${proof.destinationSha}`],
       }
     } catch (error) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'destination-mismatch',
@@ -1654,10 +1996,10 @@ export class ShippingExecutionPlane {
     }
   }
 
-  private providerContext(
+  private async providerContext(
     request: Request,
     requirePublished: boolean,
-  ): ShippingProviderContext | Result {
+  ): Promise<ShippingProviderContext | Result> {
     const validation = this.proof(request, 'validate')
     const committed = this.proof(request, 'commit-merge-group')
     const published = requirePublished ? this.proof(request, 'publish') : null
@@ -1671,7 +2013,7 @@ export class ShippingExecutionPlane {
       (requirePublished &&
         (published?.state !== 'succeeded' || published.landedRefSha !== committed.landedRefSha))
     ) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -1740,18 +2082,18 @@ export class ShippingExecutionPlane {
       : null
   }
 
-  private ensureLandingCheckout(request: Request): { path: string } | Result {
+  private async ensureLandingCheckout(request: Request): Promise<{ path: string } | Result> {
     const repoKey = createHash('sha256')
       .update(realpathSync(request.repoPath))
       .digest('hex')
       .slice(0, 16)
     const desired = join(this.checkoutsDir, repoKey, safePart(request.targetBranch))
-    const owner = worktrees(request.repoPath).find(
+    const owner = (await worktrees(request.repoPath)).find(
       (entry) => entry.branch === `refs/heads/${request.targetBranch}`,
     )
     if (owner) {
-      if (!clean(owner.path)) {
-        return this.observed(
+      if (!(await clean(owner.path))) {
+        return await this.observed(
           request,
           'held',
           'dirty-worktree',
@@ -1761,7 +2103,7 @@ export class ShippingExecutionPlane {
       // Safely adopt an already dedicated checkout, or use the repository's
       // existing clean target checkout as guarded compatibility mode.
       if (owner.path !== desired && realpathSync(owner.path) !== realpathSync(request.repoPath)) {
-        return this.observed(
+        return await this.observed(
           request,
           'held',
           'wrong-target-checkout',
@@ -1770,10 +2112,12 @@ export class ShippingExecutionPlane {
       }
       return { path: owner.path }
     }
-    const registeredDesired = worktrees(request.repoPath).find((entry) => entry.path === desired)
+    const registeredDesired = (await worktrees(request.repoPath)).find(
+      (entry) => entry.path === desired,
+    )
     if (registeredDesired) {
-      if (!clean(desired)) {
-        return this.observed(
+      if (!(await clean(desired))) {
+        return await this.observed(
           request,
           'held',
           'dirty-worktree',
@@ -1783,7 +2127,7 @@ export class ShippingExecutionPlane {
       return { path: desired }
     }
     const current = this.journal.get(request.jobId)
-    const repositoryRoot = worktrees(request.repoPath).find(
+    const repositoryRoot = (await worktrees(request.repoPath)).find(
       (entry) => realpathSync(entry.path) === realpathSync(request.repoPath),
     )
     if (
@@ -1792,7 +2136,7 @@ export class ShippingExecutionPlane {
       repositoryRoot &&
       !repositoryRoot.branch &&
       repositoryRoot.head === request.expectedTargetSha &&
-      clean(repositoryRoot.path)
+      (await clean(repositoryRoot.path))
     ) {
       // The executor may have died after detaching a clean compatibility
       // checkout but before/after the target CAS. The durable running record is
@@ -1800,7 +2144,7 @@ export class ShippingExecutionPlane {
       return { path: repositoryRoot.path }
     }
     if (existsSync(desired)) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'wrong-target-checkout',
@@ -1808,7 +2152,7 @@ export class ShippingExecutionPlane {
       )
     }
     mkdirSync(dirname(desired), { recursive: true, mode: 0o700 })
-    const added = gitResult(request.repoPath, [
+    const added = await gitResult(request.repoPath, [
       'worktree',
       'add',
       '--',
@@ -1816,7 +2160,7 @@ export class ShippingExecutionPlane {
       request.targetBranch,
     ])
     if (!added.ok) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'wrong-target-checkout',
@@ -1826,15 +2170,15 @@ export class ShippingExecutionPlane {
     return { path: desired }
   }
 
-  private ensureIntegrationCheckout(
+  private async ensureIntegrationCheckout(
     request: Request,
     candidate: string,
-  ): { path: string } | Result {
+  ): Promise<{ path: string } | Result> {
     const path = join(this.integrationDir, this.executionKey(request))
-    const existing = worktrees(request.repoPath).find((entry) => entry.path === path)
+    const existing = (await worktrees(request.repoPath)).find((entry) => entry.path === path)
     if (existing) {
-      if (existing.head !== candidate || existing.branch || !clean(path)) {
-        return this.observed(
+      if (existing.head !== candidate || existing.branch || !(await clean(path))) {
+        return await this.observed(
           request,
           'held',
           'dirty-worktree',
@@ -1844,14 +2188,14 @@ export class ShippingExecutionPlane {
       return { path }
     }
     if (existsSync(path)) {
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'dirty-worktree',
         `integration path exists outside git custody: ${path}`,
       )
     }
-    const added = gitResult(request.repoPath, [
+    const added = await gitResult(request.repoPath, [
       'worktree',
       'add',
       '--detach',
@@ -1860,7 +2204,7 @@ export class ShippingExecutionPlane {
       candidate,
     ])
     if (!added.ok)
-      return this.observed(
+      return await this.observed(
         request,
         'held',
         'invalid-request',
@@ -1927,7 +2271,13 @@ export class ShippingExecutionPlane {
     return entry.result
   }
 
-  private cancel(request: Request): Result {
+  /**
+   * A job running here: one waiting for its workspace is cancelled at once; a validation has its
+   * child's process group killed, and `cancelled` is written after the child's exit; any other
+   * operation runs to its own end and the cancel answers what it stored. A job not running here
+   * is answered from the journal, and a `running` entry left by a dead daemon becomes `cancelled`.
+   */
+  private async cancel(request: Request): Promise<Result> {
     let entry: ReturnType<ShippingJobJournal['get']>
     try {
       entry = this.journal.get(request.jobId)
@@ -1947,11 +2297,17 @@ export class ShippingExecutionPlane {
       return this.base(request, 'held', 'stale-generation', 'shipping cancel generation mismatch')
     }
     if (entry.result.state !== 'running') return entry.result
-    return this.journal.update(
-      request.jobId,
-      request.generation,
-      this.base(request, 'cancelled', 'cancelled', 'shipping job cancelled'),
-    ).result
+    const execution = this.executing.get(request.jobId)
+    if (!execution) return this.settleCancelled(request)
+    if (!execution.started) {
+      execution.cancelled = true
+      return this.settleCancelled(request)
+    }
+    if (request.operation === 'validate') {
+      execution.cancelled = true
+      await execution.child?.kill()
+    }
+    return await execution.done
   }
 
   private acknowledge(request: Request): Result {
@@ -2046,14 +2402,23 @@ export class ShippingExecutionPlane {
     }
   }
 
-  private observed(
+  private async observed(
     request: Request,
     state: Extract<Result['state'], 'succeeded' | 'held'>,
     classification: ShippingJobClassification,
     summary: string,
-    sourceSha = refTip(request.repoPath, `refs/heads/${request.sourceBranch}`),
-    targetSha = refTip(request.repoPath, `refs/heads/${request.targetBranch}`),
-  ): Result {
+    observedSource?: string | null,
+    observedTarget?: string | null,
+  ): Promise<Result> {
+    // Read now, in this order, unless the caller already observed them.
+    const sourceSha =
+      observedSource === undefined
+        ? await refTip(request.repoPath, `refs/heads/${request.sourceBranch}`)
+        : observedSource
+    const targetSha =
+      observedTarget === undefined
+        ? await refTip(request.repoPath, `refs/heads/${request.targetBranch}`)
+        : observedTarget
     return {
       ...this.base(request, state, classification, summary),
       ...(sourceSha ? { observedSourceSha: sourceSha } : {}),

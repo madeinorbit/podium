@@ -560,7 +560,7 @@ describe('durable shipwright model results', () => {
         .digest('hex'),
     }
     const plane = new ShippingExecutionPlane(runtime, machineId)
-    expect(plane.handle(request)).toMatchObject({
+    expect(await plane.handle(request)).toMatchObject({
       state: 'held',
       classification: 'merge-conflict',
     })
