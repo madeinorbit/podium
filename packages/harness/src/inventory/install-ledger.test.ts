@@ -720,11 +720,19 @@ describe('read-only home edit queries', () => {
 
   it('returns the same records without changing the existing database', () => {
     const ledger = InstallLedger.open({ harnessesDir })
-    const expected = ledger.homeEdits('codex')
+    const expected = ledger.recordHomeEdit({
+      harness: 'codex',
+      file: '/home/fixture/.codex/config.toml',
+      edit: { kind: 'toml-array-entry', path: ['hooks'], value: 'podium-hook' },
+      prior: { absent: true },
+      serves: 'session-state',
+      appliedAt: '2026-12-09T00:00:00.000Z',
+    })
     ledger.close()
     const path = join(harnessesDir, 'ledger.db')
     const before = readFileSync(path)
-    expect(readLedgerHomeEdits(harnessesDir, 'codex')).toEqual(expected)
+    expect(readLedgerHomeEdits(harnessesDir, 'codex')).toEqual([expected])
+    expect(readLedgerHomeEdits(harnessesDir, 'claude-code')).toEqual([])
     expect(readFileSync(path)).toEqual(before)
   })
 })
