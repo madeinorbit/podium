@@ -1,3 +1,4 @@
+import { MachineQueryRefused } from '../machine-queries/refusal'
 /**
  * GIT WATCHING ON THE DAEMON, THE SERVER'S HALF (POD-7677; ADR 15 D2, D6).
  *
@@ -598,7 +599,7 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
   it('keeps the last state when the machine cannot answer', async () => {
     let fail = false
     const gitState = vi.fn(async (): Promise<IssueGitState> => {
-      if (fail) throw new Error('the machine could not read the git state')
+      if (fail) throw new MachineQueryRefused('machine-offline')
       return {
         updatedAt: '2026-07-20T00:00:00.000Z',
         branch: 'issue/1',
@@ -614,7 +615,7 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
     expect(await h.gitState(id)).toMatchObject({ ahead: 3 })
 
     fail = true
-    await h.svc.gitWorkflow.refreshGitState(id)
+    await expect(h.svc.gitWorkflow.refreshGitState(id)).resolves.toBeUndefined()
     expect(await h.gitState(id)).toMatchObject({ ahead: 3 })
   })
 })

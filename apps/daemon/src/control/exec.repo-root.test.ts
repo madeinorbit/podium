@@ -6,12 +6,12 @@
  * resolved folder.
  */
 import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, realpath, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MACHINE_QUERY_KINDS as K, type QueryRequest } from '@podium/protocol'
 import '../control/git-queries'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { machineQueryKinds } from '../machine-queries/kinds'
 
 type RepoOpRequest = QueryRequest<typeof K.gitRead>
@@ -36,8 +36,12 @@ async function checkout(dir: string, file: string, text: string): Promise<void> 
   git(dir, 'commit', '-qm', `add ${file}`)
 }
 
+const cleanupRoots: string[] = []
+afterEach(async () => { for (const root of cleanupRoots.splice(0)) await rm(root, { recursive: true, force: true }) })
+
 async function machine() {
   const base = await mkdtemp(join(tmpdir(), 'podium-repo-op-root-'))
+  cleanupRoots.push(base)
   const repoRoot = join(base, 'repo')
   const other = join(base, 'other-checkout')
   await checkout(repoRoot, 'inside.txt', 'inside')
