@@ -470,7 +470,6 @@ describe('machine installs verbs', () => {
     'pause',
     'resume',
     'remove',
-    'changes',
   ] as const)('%s works with and without JSON', async (action) => {
     const mutate = vi.fn(async () => ({ ok: true, outcome: 'confirmed' }))
     const client = { ...fakeClient([studio]), harnessInstalls: { action: { mutate } } }
@@ -483,4 +482,29 @@ describe('machine installs verbs', () => {
     expect(result).toMatchObject({ ok: true, data: { results: [{ harness: 'codex', ok: true }] } })
     expect(mutate).toHaveBeenCalledWith({ action, machineId: studio.id, harness: 'codex' })
   })
+})
+
+it.each(['changes', 'home-info'])('%s reads through askMachine', async (action) => {
+  const query = vi.fn(async () => ({
+    ok: true as const,
+    answer: { ok: true, outcome: 'confirmed' },
+  }))
+  const mutate = vi.fn()
+  const client = {
+    ...fakeClient([ludovico]),
+    machineQueries: { ask: { query } },
+    harnessInstalls: { action: { mutate } },
+  }
+  expect(await runMachineCli(['installs', action, 'ludovico', 'codex'], client)).toContain(
+    'codex: confirmed',
+  )
+  expect(query).toHaveBeenCalledWith(
+    {
+      machineId: ludovico.id,
+      kind: action === 'changes' ? 'harness.changes' : 'harness.home-info',
+      request: { harness: 'codex' },
+    },
+    undefined,
+  )
+  expect(mutate).not.toHaveBeenCalled()
 })

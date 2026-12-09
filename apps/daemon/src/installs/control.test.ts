@@ -10,9 +10,7 @@ const pairs = [
   ['resume', 'Resume'],
   ['take-settings', 'TakeSettings'],
   ['remove-changes', 'RemoveChanges'],
-  ['changes', 'Changes'],
   ['remove', 'Remove'],
-  ['home-info', 'HomeInfo'],
   ['remove-home', 'HomeRemove'],
 ] as const
 it.each(pairs)('%s calls the local service and sends its result', async (action, name) => {

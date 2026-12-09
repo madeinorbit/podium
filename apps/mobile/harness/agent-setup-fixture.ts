@@ -13,8 +13,8 @@ import {
 } from '@podium/model'
 import {
   CAP_HARNESS_INSTALL_CANCEL,
+  type HarnessAction,
   type HarnessActionResult,
-  type HarnessInstallAction,
 } from '@podium/protocol'
 import { observable, observableRef, runInAction } from 'mobx'
 
@@ -110,12 +110,24 @@ export function setupFixture(
   const machine = new SetupMachine(options.agents)
   const actions: {
     harness: BuiltinHarnessKind
-    action: HarnessInstallAction
+    action: HarnessAction
     resolve: (value: HarnessActionResult) => void
   }[] = []
   const logins: { resolve: (value: { sessionId: SessionId }) => void }[] = []
   const saves: Partial<Record<BuiltinHarnessKind, string>>[] = []
   const client: AgentSetupOptions['client'] = {
+    machineQueries: {
+      ask: {
+        query: (input) =>
+          new Promise((resolve) =>
+            actions.push({
+              action: input.kind === 'harness.home-info' ? 'home-info' : 'changes',
+              harness: (input.request as { harness: BuiltinHarnessKind }).harness,
+              resolve: (answer) => resolve({ ok: true, answer }),
+            }),
+          ),
+      },
+    },
     harnessInstalls: {
       action: {
         mutate: (input) => new Promise((resolve) => actions.push({ ...input, resolve })),

@@ -115,6 +115,14 @@ function setup(
   const view = new AgentSetupView({
     machine: machine as unknown as MachineModel,
     client: {
+      machineQueries: {
+        ask: {
+          query: async () => ({
+            ok: true as const,
+            answer: { ok: true, homeExists: false, conversations: [], changes: [] },
+          }),
+        },
+      },
       harnessInstalls: { action: { mutate } },
       credentials: { login: { mutate: login } },
     },

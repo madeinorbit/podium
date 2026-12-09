@@ -22,7 +22,7 @@ import type {
 } from '@podium/client-graph/agent-setup-view'
 import { observer } from '@podium/client-graph/react'
 import type { BuiltinHarnessKind, MachineId } from '@podium/model'
-import type { HarnessInstallAction } from '@podium/protocol'
+import type { HarnessAction } from '@podium/protocol'
 import {
   ArrowRight,
   Check,
@@ -887,13 +887,13 @@ const DetailPage = observer(function DetailPage({
   const chip = STATUS_CHIP[item.status]
   const maker = MAKER[item.kind]
   const sections = new Map(detail.sections.map((section) => [section.key, section.actions]))
-  const has = (key: string, action: HarnessInstallAction) =>
+  const has = (key: string, action: HarnessAction) =>
     (sections.get(key as never) ?? []).includes(action)
   const step = item.status === 'installing' ? installStep(item) : undefined
   const updates = sections.get('updates') ?? []
   const own = sections.get('own') ?? []
   const installActions = sections.get('install') ?? []
-  const press = (action: HarnessInstallAction) => detail.press(action)
+  const press = (action: HarnessAction) => detail.press(action)
   const signedIn = item.signIn.state === 'signed-in' || item.signIn.state === 'saved-credential'
   return (
     <>
@@ -1218,7 +1218,7 @@ const DetailFooter = observer(function DetailFooter({
   installActions,
 }: {
   detail: AgentSetupDetail
-  installActions: readonly HarnessInstallAction[]
+  installActions: readonly HarnessAction[]
 }) {
   if (detail.confirmingRemove)
     return (

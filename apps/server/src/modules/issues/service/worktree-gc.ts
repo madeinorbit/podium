@@ -76,7 +76,14 @@ export class IssueWorktreeGcModule {
   /** Reclaimable paths, oldest close first, shared by the panel and manual apply. */
   async listReclaimableWorktrees(nowMs: number = Date.now(), machineId?: MachineId) {
     const { afterDays } = (await this.store.d.getSettings()).worktreeGc
-    const live = this.store.d.runningSessionFacts()
+    // The inventory is served by any API process; occupied worktrees come from stored rows.
+    const live = (
+      await this.store.d.store.sessions.sessionsWithStatuses(['live', 'starting'])
+    ).flatMap((row) =>
+      row.machineId
+        ? [{ sessionId: row.id, status: row.status, cwd: row.cwd, machineId: row.machineId }]
+        : [],
+    )
     const repoRows = await this.store.d.store.repos.listRepos(machineId)
     const discovered = new Map<
       string,

@@ -8865,6 +8865,31 @@ describe('worktree GC sweep for closed work (POD-564)', () => {
     })
     const busy = await closedIssueWithCheckout(h, { title: 'Occupied', path: '/r/.worktrees/busy' })
     sessions.push(sess('/r/.worktrees/busy'))
+    await h.store.sessions.upsertSession(fixtureWriteScope(), {
+      id: asSessionId('persisted-busy'),
+      ownerUserId: firstAdminMemberId(),
+      agentKind: 'claude-code',
+      cwd: '/r/.worktrees/busy',
+      title: 'Occupied checkout',
+      name: null,
+      archived: false,
+      workState: null,
+      originKind: 'spawn',
+      conversationId: null,
+      resumeKind: null,
+      resumeValue: null,
+      status: 'live',
+      exitCode: null,
+      durableLabel: 'podium-persisted-busy',
+      createdAt: CLOSED_AT,
+      lastActiveAt: CLOSED_AT,
+      lastOutputAt: null,
+      lastInputAt: null,
+      lastResumedAt: null,
+      spawnedBy: null,
+      machineId: h.store.hostMachine!.id,
+      headless: false,
+    })
 
     const reclaimable = await h.svc.gitWorkflow.listReclaimableWorktrees(DUE)
 

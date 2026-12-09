@@ -3,6 +3,8 @@ import { asIssueId, asMachineId } from '@podium/model'
 import { type LiveServerMessage, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../bus'
+import type { IssueStore } from '../issues/service/core'
+import { IssueWorktreeGcModule } from '../issues/service/worktree-gc'
 import { HOST_COMMANDS_TRPC, type HostState } from './registry'
 import { type HostsDeps, HostsService } from './service'
 
@@ -260,4 +262,51 @@ describe('daemon loop minutes', () => {
     await h.service.onHostMetrics(asMachineId('box-1'), sample(10))
     expect(h.service.loopMinutes()).toEqual({})
   })
+})
+
+it('reclaim inventory protects a database session without consulting resident sessions', async () => {
+  const machineId = asMachineId('inventory-machine')
+  const issueId = asIssueId('closed-task')
+  const sessionsWithStatuses = vi.fn(async () => [
+    { id: 'active-session', status: 'live', cwd: '/repo/tree', machineId },
+  ])
+  const runningSessionFacts = vi.fn(() => {
+    throw new Error('an API process holds no sessions')
+  })
+  const stored = {
+    sessions: { sessionsWithStatuses },
+    repos: { listRepos: async () => [] },
+    issues: {
+      listIssueRowsWhere: async () => [
+        {
+          id: issueId,
+          title: 'Closed task',
+          machineId,
+          repoPath: '/repo',
+          worktreePath: '/repo/tree',
+          closedAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    },
+  }
+  const core = {
+    d: {
+      store: stored,
+      runningSessionFacts,
+      getSettings: async () => ({ worktreeGc: { afterDays: 0 } }),
+    },
+    deps: { store: stored },
+    isClosed: () => true,
+    resolveWorktreeMachine: async () => machineId,
+  } as unknown as IssueStore
+  const gc = new IssueWorktreeGcModule(core, vi.fn())
+  expect(
+    (await gc.listReclaimableWorktrees(Date.parse('2026-12-09'), machineId)).candidates,
+  ).toEqual([])
+  expect(sessionsWithStatuses).toHaveBeenCalledExactlyOnceWith(['live', 'starting'])
+  expect(runningSessionFacts).not.toHaveBeenCalled()
+  sessionsWithStatuses.mockResolvedValueOnce([])
+  expect(
+    (await gc.listReclaimableWorktrees(Date.parse('2026-12-09'), machineId)).candidates,
+  ).toMatchObject([{ issueId }])
 })

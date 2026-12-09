@@ -124,6 +124,14 @@ const machine = new FixtureMachine() as unknown as MachineModel
 const view = new AgentSetupView({
   machine,
   client: {
+    machineQueries: {
+      ask: {
+        query: async () => ({
+          ok: true as const,
+          answer: { ok: true, homeExists: false, conversations: [], changes: [] },
+        }),
+      },
+    },
     harnessInstalls: {
       action: { mutate: async () => ({ ok: true, outcome: 'confirmed' }) as never },
     },

@@ -1,10 +1,21 @@
 import {
+  askMachine,
+  isMachineQueryError,
+  type MachineQueryApi,
+  machineQueryReasonText,
+} from '@podium/client-core/machine-queries'
+import {
   gateHarnessVersion,
   HARNESS_VERSION_POLICIES,
   type HarnessVersionPolicy,
   harnessInstallBlock,
 } from '@podium/harness/browser'
-import { type HarnessActionResult, HarnessInstallAction, InstallHarness } from '@podium/protocol'
+import {
+  HarnessAction,
+  type HarnessActionResult,
+  InstallHarness,
+  MACHINE_QUERY_KINDS,
+} from '@podium/protocol'
 /**
  * `podium machine` — answer "what can I run on?" from an agent session.
  *
@@ -50,6 +61,7 @@ type Mutation = { mutate(input?: unknown): Promise<unknown> }
  * `repos.listDetailed` would disclose paths on machines the caller cannot see.
  */
 export interface MachineClient extends SyncSubmitTransport {
+  machineQueries?: MachineQueryApi['machineQueries']
   harnessInstalls?: { action: { mutate(input: unknown): Promise<HarnessActionResult> } }
   machines: {
     list?: Proc
@@ -111,7 +123,7 @@ function argumentError(argv: string[]): string | undefined {
   if (command === 'installs') {
     const args = rest.filter((arg) => arg !== '--json')
     const [verb, machine, harness] = args
-    if (verb !== 'list' && !HarnessInstallAction.safeParse(verb).success)
+    if (verb !== 'list' && !HarnessAction.safeParse(verb).success)
       return 'usage: podium machine installs <list|install|check|back|pause|resume|remove|changes|take-settings|remove-changes> <machine> [harness] [--json]'
     if (
       !machine ||
@@ -323,19 +335,39 @@ export async function runMachineCli(
             data: { machineId: machine.id, agents },
           })
         : `${machine.name} (${machine.id})\n${agents.map((agent) => installDescription(agent, machine.inventory)).join('\n') || 'No harness inventory reported.'}`
-    if (!client.harnessInstalls)
-      throw new MachineCliError('This server cannot manage harness installs. Update Podium.')
-    const action = HarnessInstallAction.parse(verb)
+    const action = HarnessAction.parse(verb)
     const kinds = harness
       ? [InstallHarness.parse(harness)]
       : agents.map((agent) => InstallHarness.parse(agent.kind))
     const results = []
     for (const kind of kinds) {
-      const result = await client.harnessInstalls.action.mutate({
-        machineId: machine.id,
-        harness: kind,
-        action,
-      })
+      let result: HarnessActionResult
+      if (action === 'changes' || action === 'home-info') {
+        if (!client.machineQueries)
+          throw new MachineCliError('This server cannot answer machine queries. Update Podium.')
+        try {
+          result = await askMachine(
+            { machineQueries: client.machineQueries },
+            action === 'changes'
+              ? MACHINE_QUERY_KINDS.harnessChanges
+              : MACHINE_QUERY_KINDS.harnessHomeInfo,
+            machine.id,
+            { harness: kind },
+          )
+        } catch (error) {
+          if (isMachineQueryError(error))
+            throw new MachineCliError(machineQueryReasonText(error, machine.name) ?? error.message)
+          throw error
+        }
+      } else {
+        if (!client.harnessInstalls)
+          throw new MachineCliError('This server cannot manage harness installs. Update Podium.')
+        result = await client.harnessInstalls.action.mutate({
+          machineId: machine.id,
+          harness: kind,
+          action,
+        })
+      }
       results.push({ harness: kind, ...result })
     }
     const ok = results.every((result) => result.ok)
