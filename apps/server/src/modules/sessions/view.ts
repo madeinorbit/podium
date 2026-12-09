@@ -27,6 +27,9 @@ import type {
 /** Immutable inputs for one projection. No live service is reachable by wireSession. */
 export interface ProjectionPass {
   queuedMessageCounts: ReadonlyMap<SessionId, number>
+  /** Each session's draft time, the listed time of its draft row (POD-8045):
+   *  read from the table, never from a session object; absent = no draft. */
+  draftTimes?: ReadonlyMap<SessionId, string>
   /** Each Concertmaster's open asks: when the oldest was opened (POD-7536) and
    *  how many (POD-7705); absent = none open. */
   concertmasterAsks?: ReadonlyMap<SessionId, OpenAsks>
@@ -289,7 +292,7 @@ export class SessionView {
 /** What a projection pass reads: issues, the repo registry and the message queue. */
 export type SessionProjectionStore = Pick<
   SessionStore,
-  'issues' | 'repos' | 'sync' | 'concertmaster'
+  'issues' | 'repos' | 'sync' | 'concertmaster' | 'sessions'
 >
 
 /**
@@ -324,6 +327,7 @@ export async function sessionProjectionPass(
     for (const path of paths) refRepoIds.set(path, repoIdForPath(path) ?? undefined)
   }
   const queuedMessageCounts = await store.sync.queuedMessageCounts(ids)
+  const draftTimes = await store.sessions.draftTimesOf(ids)
   // Only a marked session has asks worth reading (POD-7536).
   const marked = sessions.filter((s) => s.concertmaster).map((s) => s.sessionId)
   const concertmasterAsks = marked.length
@@ -340,6 +344,7 @@ export async function sessionProjectionPass(
     issues,
     refRepoIds,
     queuedMessageCounts,
+    draftTimes,
     concertmasterAsks,
     sessions: owners,
   }
@@ -377,6 +382,7 @@ function wireProjected(
   pass: ProjectionPass,
 ): SessionMeta {
   const queuedMessageCount = pass.queuedMessageCounts.get(session.sessionId) ?? 0
+  const draftUpdatedAt = pass.draftTimes?.get(session.sessionId)
   // An open ask of a Concertmaster: the session waits for its person (POD-7536).
   const asks = d.concertmaster ? pass.concertmasterAsks?.get(session.sessionId) : undefined
   const harnessCapabilities = harnessCapabilitiesFor(session.agentKind)
@@ -392,6 +398,7 @@ function wireProjected(
   return {
     ...meta,
     ...(queuedMessageCount > 0 ? { queuedMessageCount } : {}),
+    ...(draftUpdatedAt !== undefined ? { draftUpdatedAt } : {}),
     ...(asks ? { concertmasterAskedAt: asks.since, concertmasterAskCount: asks.count } : {}),
     ...(harnessCapabilities
       ? {

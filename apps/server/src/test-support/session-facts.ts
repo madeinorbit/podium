@@ -67,7 +67,6 @@ export function metaAsFacts(
     ...(meta.contextUsagePercent !== undefined
       ? { contextUsagePercent: meta.contextUsagePercent }
       : {}),
-    ...(meta.draftUpdatedAt !== undefined ? { draftUpdatedAt: meta.draftUpdatedAt } : {}),
     refIssueId: meta.refIssueId ?? null,
     refLetter: meta.refLetter ?? null,
     refDraft: meta.refDraft ?? null,

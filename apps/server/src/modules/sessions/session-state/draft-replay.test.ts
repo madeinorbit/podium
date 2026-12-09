@@ -49,7 +49,6 @@ describe('draft replay ordering', () => {
       clients: () => [],
       sessionOwner,
       persistSession: vi.fn(),
-      writeSession: vi.fn(),
       mutateSession: vi.fn(),
       broadcastSessions: vi.fn(),
       broadcastToClients: send,
@@ -145,7 +144,6 @@ describe('draft replay authorization (POD-7036)', () => {
         return { owner: known?.ownerUserId ?? admin }
       },
       persistSession: vi.fn(),
-      writeSession: vi.fn(),
       mutateSession: vi.fn(),
       broadcastSessions: vi.fn(),
       broadcastToClients: vi.fn(),
@@ -210,7 +208,6 @@ function draftWorld() {
     clients: () => [],
     sessionOwner,
     persistSession: vi.fn(),
-    writeSession: vi.fn(),
     mutateSession: vi.fn(),
     broadcastSessions: vi.fn(),
     broadcastToClients,

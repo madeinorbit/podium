@@ -349,50 +349,22 @@ describe('async session port boundaries', () => {
     expect(f.session.status).toBe('hibernated')
   })
 
-  it('a draft revision is published only after its DRAFT-tag commit', async () => {
-    const f = fixture()
-    const state = new SessionStateService({
-      store: {
-        workspaceId: SELF_HOSTED_WORKSPACE_ID,
-        sessions: { setDraftDoc: async () => {}, draftDocOf: async () => undefined },
-      },
-      getSession: () => f.session,
-      // The draft's audience is its session's readers (POD-7561).
-      sessionOwner: async () => ({ owner: firstAdminMemberId() }),
-      writeSession: async (
-        _writer: Parameters<SessionStatePorts['writeSession']>[0],
-        _id: Parameters<SessionStatePorts['writeSession']>[1],
-        mutate: Parameters<SessionStatePorts['writeSession']>[2],
-      ) => {
-        await f.repository.write(f.session, mutate)
-      },
-      broadcastToClients: () => {
-        f.events.push('published')
-      },
-      broadcastSessions() {},
-    } as unknown as SessionStatePorts)
-    const pending = state.setDraft({ sessionId: f.session.sessionId, text: 'draft' })
-    try {
-      await f.entered.promise
-      f.commit.resolve()
-      await pending
-      expect(f.events).toEqual(['commit', 'published'])
-    } finally {
-      f.commit.resolve()
-      await pending
-      state.removeSession(f.session.sessionId)
-    }
-  })
-
-  it('a draft clear cannot overtake an older pending DRAFT-tag commit', async () => {
-    const f = fixture()
+  // The DRAFT flip has no session commit of its own since POD-8045: the draft
+  // row's write decides it. What still suspends an edit is the read of its
+  // session's owner; a clear queued behind an older edit held there must not
+  // overtake it.
+  it('a draft clear cannot overtake an older edit held on its owner read', async () => {
     const persisted: string[] = []
+    const held = deferred()
+    const entered = deferred()
+    let ownerReads = 0
     const state = new SessionStateService({
       store: {
         workspaceId: SELF_HOSTED_WORKSPACE_ID,
         sessions: {
           setDraftDoc: async (_id: string, doc: { text: string }) => {
             persisted.push(doc.text)
+            return { listedAt: undefined, changed: false }
           },
           draftDocOf: async () => undefined,
         },
@@ -405,30 +377,30 @@ describe('async session port boundaries', () => {
           changes: [],
         }),
       },
-      getSession: () => f.session,
+      getSession: () => undefined,
       // The draft's audience is its session's readers (POD-7561).
-      sessionOwner: async () => ({ owner: firstAdminMemberId() }),
-      writeSession: async (
-        _writer: Parameters<SessionStatePorts['writeSession']>[0],
-        _id: Parameters<SessionStatePorts['writeSession']>[1],
-        mutate: Parameters<SessionStatePorts['writeSession']>[2],
-      ) => {
-        await f.repository.write(f.session, mutate)
+      sessionOwner: async () => {
+        ownerReads += 1
+        if (ownerReads === 1) {
+          entered.resolve()
+          await held.promise
+        }
+        return { owner: firstAdminMemberId() }
       },
       broadcastToClients() {},
       broadcastSessions() {},
     } as unknown as SessionStatePorts)
+    const sessionId = asSessionId('draft-ordering')
     try {
-      const older = state.setDraft({ sessionId: f.session.sessionId, text: 'older' })
-      await f.entered.promise
-      const clear = state.setDraft({ sessionId: f.session.sessionId, text: '' })
-      f.commit.resolve()
+      const older = state.setDraft({ sessionId, text: 'older' })
+      await entered.promise
+      const clear = state.setDraft({ sessionId, text: '' })
+      held.resolve()
       await Promise.all([older, clear])
-      expect(await state.draftText(f.session.sessionId)).toBe('')
-      expect(f.session.draftUpdatedAt).toBeUndefined()
+      expect(await state.draftText(sessionId)).toBe('')
       expect(persisted.at(-1)).toBe('')
     } finally {
-      state.removeSession(f.session.sessionId)
+      state.removeSession(sessionId)
     }
   })
 })

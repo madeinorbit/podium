@@ -3,6 +3,10 @@ import { Ledger } from '@podium/sync'
 import { fixtureWriteScope, testLedgerWriter } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Session } from '../modules/sessions/session'
+import {
+  type SessionStatePorts,
+  SessionStateService,
+} from '../modules/sessions/session-state/service'
 import { RUNTIME_EVENT_LOG_KIND } from '../store/events'
 import { installCaptureOracle } from '../test-support/capture-oracle'
 import { installChangeLogHooks } from '../test-support/change-log-hooks'
@@ -367,7 +371,7 @@ describe('the draft row changes the session record only when its listed time mov
         await f.writer.commit({
           write: async () => await f.store.sessions.setDraftDoc(id, draftAt(text, ms, rev)),
         })
-      ).result
+      ).result.listedAt
     const cursor = await f.ledger.cursor()
     const listed: (string | undefined)[] = []
     // 200 saved edits, 1.2 s apart: the last lands at 3 min 58.8 s.
@@ -385,7 +389,10 @@ describe('the draft row changes the session record only when its listed time mov
     expect((await f.store.sessions.draftDocOf(id))?.updatedAt).toBe(iso(T0 + 199 * 1_200))
 
     const beforeClear = await f.ledger.cursor()
-    expect(await write('', T0 + 241_000, 201)).toBeUndefined()
+    const clear = await f.writer.commit({
+      write: async () => await f.store.sessions.setDraftDoc(id, draftAt('', T0 + 241_000, 201)),
+    })
+    expect(clear.result).toEqual({ listedAt: undefined, changed: true })
     const cleared = await f.changes(beforeClear)
     expect(cleared).toHaveLength(1)
     expect(recordDraftTime(cleared[0])).toBeUndefined()
@@ -402,11 +409,11 @@ describe('the draft row changes the session record only when its listed time mov
             await f.store.sessions.setDraftDoc(id, draftAt(`text ${rev}`, ms, rev)),
         })
       ).result
-    expect(await write(T0, 1)).toBe(iso(T0))
+    expect(await write(T0, 1)).toEqual({ listedAt: iso(T0), changed: true })
     const cursor = await f.ledger.cursor()
-    expect(await write(T0 + 299_000, 2)).toBe(iso(T0))
+    expect(await write(T0 + 299_000, 2)).toEqual({ listedAt: iso(T0), changed: false })
     expect(await f.changes(cursor)).toEqual([])
-    expect(await write(T0 + 300_000, 3)).toBe(iso(T0 + 300_000))
+    expect(await write(T0 + 300_000, 3)).toEqual({ listedAt: iso(T0 + 300_000), changed: true })
     const moved = await f.changes(cursor)
     expect(moved).toHaveLength(1)
     expect(recordDraftTime(moved[0])).toBe(iso(T0 + 300_000))
@@ -422,7 +429,7 @@ describe('the draft row changes the session record only when its listed time mov
         write: async () =>
           await f.store.sessions.setDraftDoc(id, draftAt(`t${i}`, T0 + i * 1_000, i + 1)),
       })
-      listed.add(result)
+      listed.add(result.listedAt)
     }
     expect(listed.size).toBeGreaterThanOrEqual(4)
   })
@@ -448,7 +455,56 @@ describe('the draft row changes the session record only when its listed time mov
           ).result,
       ),
     )
-    expect([a, b]).toEqual([iso(T0 + 60_000), iso(T0 + 60_000)])
+    const kept = { listedAt: iso(T0 + 60_000), changed: false }
+    expect([a, b]).toEqual([kept, kept])
     expect(await f.changes(cursor)).toEqual([])
+  })
+
+  // The DRAFT flip of a session is decided by the draft row's write, never by a
+  // session object (POD-8045): an edit taken by a process that holds no session
+  // objects (the api role) still lists the draft and tells the session list.
+  it('flips DRAFT from the row write in a process with no resident session', async () => {
+    const f = await fixture()
+    const id = f.session.sessionId
+    let broadcasts = 0
+    const state = new SessionStateService({
+      store: f.store,
+      liveWriter: f.writer,
+      getSession: () => undefined,
+      sessionOwner: async () => ({ owner: await firstAdminMemberId(f.store) }),
+      broadcastToClients() {},
+      broadcastSessions() {
+        broadcasts += 1
+      },
+    } as unknown as SessionStatePorts)
+    try {
+      const cursor = await f.ledger.cursor()
+      await state.setDraft({ sessionId: id, text: 'hello' })
+      await vi.waitFor(() => expect(broadcasts).toBe(1), { timeout: 5_000 })
+      const appeared = await f.changes(cursor)
+      expect(appeared).toHaveLength(1)
+      const listedAt = recordDraftTime(appeared[0])
+      expect(listedAt).toBeDefined()
+      expect(await f.store.sessions.draftTimesOf([id])).toEqual(new Map([[id, listedAt]]))
+
+      // A further edit inside the window is no flip: no broadcast, no change.
+      const afterAppear = await f.ledger.cursor()
+      await state.setDraft({ sessionId: id, text: 'hello there' })
+      await vi.waitFor(
+        async () => expect((await f.store.sessions.draftDocOf(id))?.text).toBe('hello there'),
+        { timeout: 5_000 },
+      )
+      expect(broadcasts).toBe(1)
+      expect(await f.changes(afterAppear)).toEqual([])
+
+      // The clear is the other flip.
+      await state.setDraft({ sessionId: id, text: '' })
+      expect(broadcasts).toBe(2)
+      const cleared = await f.changes(afterAppear)
+      expect(cleared).toHaveLength(1)
+      expect(recordDraftTime(cleared[0])).toBeUndefined()
+    } finally {
+      state.removeSession(id)
+    }
   })
 })

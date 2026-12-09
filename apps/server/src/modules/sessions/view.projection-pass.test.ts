@@ -407,10 +407,11 @@ describe('one projection pass', () => {
         await f.store.close()
       }
     }
-    // Repo registry is warm from fixture creation. Two physical reads: issues
-    // and queue counts; no grant read (sessions are private, POD-6283) and no
+    // Repo registry is warm from fixture creation. Three physical reads: issues,
+    // queue counts and draft times (POD-8045: the draft time is the table's, not
+    // a session field); no grant read (sessions are private, POD-6283) and no
     // personal overlays. Calibration accounts for POD-3852 double recording.
-    expect(counts[0]).toBe(2)
+    expect(counts[0]).toBe(3)
     expect(counts).toEqual([counts[0], counts[0], counts[0]])
   })
 

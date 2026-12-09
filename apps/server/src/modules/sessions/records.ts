@@ -477,9 +477,8 @@ export class SessionRecords {
     if (records.length === 0) return records
     const ids = records.map((record) => record.sessionId)
     const store = this.ports.store
-    const [offers, draftTimes, bound, transcripts, conversations] = await Promise.all([
+    const [offers, bound, transcripts, conversations] = await Promise.all([
       store.sessions.offersOf(ids),
-      store.sessions.draftTimesOf(ids),
       // Whether the observer lease names a provider session (POD-7757).
       store.observationCheckpoints.boundOf(ids),
       store.events.runtimeTranscriptAvailableOf(ids),
@@ -487,8 +486,10 @@ export class SessionRecords {
     ])
     for (const record of records) {
       // The order of the boot load (`SessionRepository.loadFromStore`): the row
-      // and its runtime transcript, then the install (offer, conversation id,
-      // draft time), then the observer lease.
+      // and its runtime transcript, then the install (offer, conversation id),
+      // then the observer lease. The draft time is the projection's
+      // (`sessionProjectionPass`), read from the table for resident and stored
+      // sessions alike (POD-8045).
       if (transcripts.has(record.sessionId)) {
         record.transcriptAvailable = true
         markConversationBound(record)
@@ -502,8 +503,6 @@ export class SessionRecords {
       record.conversationPodiumId = resume
         ? conversations.get(record.machineId)?.get(resume)
         : undefined
-      const draftUpdatedAt = draftTimes.get(record.sessionId)
-      if (draftUpdatedAt !== undefined) record.draftUpdatedAt = draftUpdatedAt
       // An observer bound to a provider session is a conversation, even if no
       // `sessionResumeRef` ever reached us (POD-7757: the lease's identity).
       if (bound.has(record.sessionId)) markConversationBound(record)

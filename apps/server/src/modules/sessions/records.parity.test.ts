@@ -296,7 +296,8 @@ describe('durable session records: the database answers as the session does', ()
     expect(parked.length).toBeGreaterThan(0)
     expect([...records.values()].some((s) => s.offer)).toBe(true)
     expect([...records.values()].some((s) => s.transcriptAvailable)).toBe(true)
-    expect([...records.values()].some((s) => s.draftUpdatedAt)).toBe(true)
+    // The draft time is no record field (POD-8045): the projection reads the table.
+    expect((await store.sessions.draftTimesOf(ids)).size).toBeGreaterThan(0)
     expect([...records.values()].some((s) => s.conversationPodiumId)).toBe(true)
   }, 60_000)
 
@@ -404,11 +405,11 @@ describe('durable session records: the database answers as the session does', ()
     expect(records2.get(hibernated)?.status).toBe('hibernated')
   })
 
-  // ONE DRAFT TIME (POD-8045). The record's `draftUpdatedAt` is the draft's
-  // LISTED time, moved by the draft row's write statement; the resident session
-  // takes what that statement stored. So the session, the record read from the
-  // table and the facts agree while the person types, and after a reboot.
-  it('carries one coarse draft time in the session, the table record and the facts', async () => {
+  // ONE DRAFT TIME (POD-8045). No session object holds a draft time: the
+  // projection reads the draft row's LISTED time from the table, for a resident
+  // session and a stored one alike, so the wired session is the table value while
+  // the person types, and after a reboot.
+  it('wires the draft time from the table, while typing and after a reboot', async () => {
     const T0 = Date.parse('2026-11-11T09:00:00.000Z')
     vi.useFakeTimers({ now: T0 })
     try {
@@ -429,45 +430,38 @@ describe('durable session records: the database answers as the session does', ()
         agentKind: 'claude-code',
         geometry: { cols: 100, rows: 30 },
       } as never)
-      const times = async () => {
-        const resident = sessions.sessions.get(id)
-        return {
-          resident: resident?.draftUpdatedAt,
-          facts: resident ? subjectFacts(resident).draftUpdatedAt : undefined,
-          table: (await sessions.records.read([id])).get(id)?.draftUpdatedAt,
-        }
-      }
-      const listedAt = (ms: number) => {
-        const at = new Date(ms).toISOString()
-        return { resident: at, facts: at, table: at }
+      expect(sessions.sessions.has(id)).toBe(true)
+      const times = async (s: SessionRegistry['modules']['sessions'], st: SessionStore) => ({
+        wired: (await s.sessionById(id))?.draftUpdatedAt,
+        table: (await st.sessions.draftTimesOf([id])).get(id),
+      })
+      const at = (ms: number) => {
+        const iso = new Date(ms).toISOString()
+        return { wired: iso, table: iso }
       }
       // 50 edits over 4 minutes, each past the 750 ms write window.
       for (let i = 0; i < 50; i += 1) {
         await sessions.state.setDraft({ sessionId: id, text: `typing ${i}` })
         await vi.advanceTimersByTimeAsync(4_800)
       }
-      expect(await times()).toEqual(listedAt(T0))
-      // Past five minutes the next edit moves it, in all three.
+      expect(await times(sessions, store)).toEqual(at(T0))
+      // Past five minutes the next edit moves it.
       vi.setSystemTime(T0 + 300_000)
       await sessions.state.setDraft({ sessionId: id, text: 'typing on' })
       await vi.advanceTimersByTimeAsync(1_000)
-      expect(await times()).toEqual(listedAt(T0 + 300_000))
+      expect(await times(sessions, store)).toEqual(at(T0 + 300_000))
 
       await reg.dispose()
       await store.close()
       const store2 = await openTestStore(file)
       const reg2 = await boot(store2)
-      const record = (await reg2.modules.sessions.records.read([id])).get(id)
-      expect(record?.draftUpdatedAt).toBe(new Date(T0 + 300_000).toISOString())
-      expect(subjectFacts(record!).draftUpdatedAt).toBe(record?.draftUpdatedAt)
-      expect(await sessionView(reg2, id, (s) => s.draftUpdatedAt)).toBe(record?.draftUpdatedAt)
-
-      // Sending or clearing the draft takes the time away everywhere.
+      expect(await times(reg2.modules.sessions, store2)).toEqual(at(T0 + 300_000))
+      // Sending or clearing the draft takes the time away.
       await reg2.modules.sessions.state.setDraft({ sessionId: id, text: '' })
-      expect(
-        (await reg2.modules.sessions.records.read([id])).get(id)?.draftUpdatedAt,
-      ).toBeUndefined()
-      expect(await sessionView(reg2, id, (s) => s.draftUpdatedAt)).toBeUndefined()
+      expect(await times(reg2.modules.sessions, store2)).toEqual({
+        wired: undefined,
+        table: undefined,
+      })
     } finally {
       vi.useRealTimers()
     }

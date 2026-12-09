@@ -115,7 +115,6 @@ export interface SessionFacts {
   requestedModel?: string
   requestedEffort?: string
   contextUsagePercent?: number
-  draftUpdatedAt?: string
   refIssueId: IssueId | null
   refLetter: string | null
   refDraft: number | null
@@ -196,7 +195,6 @@ function factsOf(
     ...(session.requestedModel ? { requestedModel: session.requestedModel } : {}),
     ...(session.requestedEffort ? { requestedEffort: session.requestedEffort } : {}),
     ...(contextUsagePercent !== undefined ? { contextUsagePercent } : {}),
-    ...(session.draftUpdatedAt !== undefined ? { draftUpdatedAt: session.draftUpdatedAt } : {}),
     refIssueId: session.refIssueId,
     refLetter: session.refLetter,
     refDraft: session.refDraft,

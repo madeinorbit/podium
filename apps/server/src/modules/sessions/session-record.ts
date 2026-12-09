@@ -193,7 +193,6 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     credentialId: init.credentialId,
     handoffTargetMachineId: init.handoffTargetMachineId,
     conversationPodiumId: undefined,
-    draftUpdatedAt: undefined,
     offer: undefined,
     transcriptAvailable: false,
   }
@@ -419,7 +418,6 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     // "nobody told me" would hide the control on both.
     ...(configureFields ? { configureFields: [...configureFields] } : {}),
     ...(attachKinds ? { attachKinds: [...attachKinds] } : {}),
-    ...(d.draftUpdatedAt !== undefined ? { draftUpdatedAt: d.draftUpdatedAt } : {}),
     ...(d.offer !== undefined ? { offer: d.offer } : {}),
     ...(d.handoffTargetMachineId ? { handoffTargetMachineId: d.handoffTargetMachineId } : {}),
     ...(driverId ? { driverId } : {}),

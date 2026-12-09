@@ -122,8 +122,6 @@ export interface SessionFixture {
   spawnedBy?: string
   agentKind?: string
   lastActiveAt?: string
-  /** Composer-draft presence [POD-865]. Holds nothing since POD-4775. */
-  draftUpdatedAt?: string
   queuedMessageCount?: number
   machineId?: MachineId
   busy?: boolean
@@ -157,7 +155,6 @@ export function session(f: SessionFixture): SessionMeta {
     ...(f.resumable !== undefined ? { resumable: f.resumable } : {}),
     ...(f.issueId ? { issueId: f.issueId } : {}),
     ...(f.spawnedBy ? { spawnedBy: f.spawnedBy } : {}),
-    ...(f.draftUpdatedAt ? { draftUpdatedAt: f.draftUpdatedAt } : {}),
     ...(f.queuedMessageCount !== undefined ? { queuedMessageCount: f.queuedMessageCount } : {}),
     ...(f.machineId ? { machineId: f.machineId } : {}),
   }

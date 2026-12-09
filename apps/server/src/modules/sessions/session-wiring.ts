@@ -379,10 +379,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       const session = bag.sessions.get(sessionId)
       if (session) return bag.repository.persist(writer, session, additionalWrite)
     },
-    writeSession: async (writer, sessionId, mutate) => {
-      const session = bag.sessions.get(sessionId)
-      if (session) await bag.repository.write(writer, session, mutate)
-    },
     mutateSession: (writer, sessionId, mutate) => {
       return bag.mutateSessionMeta(writer, sessionId, (draft: SessionDurableState) => mutate(draft))
     },

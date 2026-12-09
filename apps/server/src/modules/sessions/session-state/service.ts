@@ -75,7 +75,7 @@ export interface SessionStatePrincipal {
 /** The only live-session fields this module may touch; derived from the canonical Session. */
 export type SessionStateRecord = Pick<
   Session,
-  'sessionId' | 'machineId' | 'lastActiveAt' | 'draftUpdatedAt' | 'archived' | 'workState'
+  'sessionId' | 'machineId' | 'lastActiveAt' | 'archived' | 'workState'
 > & { hasBoundDriver?: boolean }
 
 /**
@@ -85,7 +85,7 @@ export type SessionStateRecord = Pick<
  */
 export type SessionStateDraft = Pick<
   SessionDurableState,
-  'draftUpdatedAt' | 'archived' | 'workState' | 'concertmaster'
+  'archived' | 'workState' | 'concertmaster'
 >
 
 /**
@@ -157,19 +157,11 @@ export interface SessionStatePorts {
   ) => Promise<void>
   /** Persist one session and an optional satellite-row write atomically. The
    *  session's own durable fields are UNCHANGED by this write — one that changes
-   *  them goes through {@link writeSession} or {@link mutateSession}. */
+   *  them goes through {@link mutateSession}. */
   readonly persistSession: (
     writer: SessionWriter,
     sessionId: SessionId,
     additionalWrite?: (scope: WriteScope) => void | Promise<void>,
-  ) => Promise<void>
-  /** {@link persistSession} with a durable-field write applied to the draft the
-   *  commit persists [POD-3330]. Persist-only, like the method it sits beside:
-   *  no funnel span and no broadcast of its own. */
-  readonly writeSession: (
-    writer: SessionWriter,
-    sessionId: SessionId,
-    mutate: (draft: SessionStateDraft) => void,
   ) => Promise<void>
   /** Shared session-field mutation through the host's canonical metadata seam
    *  — the funnel span and the broadcast that makes it visible. */
@@ -218,9 +210,6 @@ export class SessionStateService {
    */
   private readonly draftDocs = new Map<SessionId, DraftDoc>()
   private readonly draftEdits = new Map<SessionId, { tail: Promise<void>; cancelled: boolean }>()
-  /** Draft times read for sessions about to be installed, consumed by
-   *  {@link installSession} (POD-6160: one batched read, not every draft). */
-  private readonly stagedDraftTimes = new Map<SessionId, string>()
   private readonly draftDocWriteTimers = new Map<SessionId, ReturnType<typeof setTimeout>>()
 
   private readonly lastPriority = new Map<SessionId, string>()
@@ -268,37 +257,15 @@ export class SessionStateService {
     for (const queue of this.draftEdits.values()) queue.cancelled = true
     this.draftEdits.clear()
     this.draftDocs.clear()
-    this.stagedDraftTimes.clear()
   }
 
-  /** Read the draft times of sessions about to be installed, in one read; each
-   *  {@link installSession} then seeds its session's DRAFT stamp. */
-  async stageDraftTimes(sessionIds: readonly SessionId[]): Promise<void> {
-    for (const [sessionId, updatedAt] of await this.ports.store.sessions.draftTimesOf(sessionIds)) {
-      this.stagedDraftTimes.set(sessionId, updatedAt)
-    }
-  }
-
-  /** Read restored drafts before commit; install only those sessions after
-   *  commit. A cached document of a restored session is dropped, so its next
-   *  use reads the restored row. */
+  /** A restored session's cached draft document is dropped after commit, so its
+   *  next use reads the restored row. The draft time is no session state: the
+   *  projection reads it from the table (POD-8045). */
   async prepareStoredDrafts(sessionIds: readonly SessionId[]): Promise<() => void> {
-    const times = await this.ports.store.sessions.draftTimesOf(sessionIds)
     return () => {
-      for (const sessionId of sessionIds) {
-        this.draftDocs.delete(sessionId)
-        const updatedAt = times.get(sessionId)
-        if (updatedAt !== undefined) this.stagedDraftTimes.set(sessionId, updatedAt)
-      }
+      for (const sessionId of sessionIds) this.draftDocs.delete(sessionId)
     }
-  }
-
-  /** Attach off-row draft metadata to a newly installed runtime session. */
-  installSession(sessionId: SessionId): void {
-    const session = this.ports.getSession(sessionId)
-    const updatedAt = this.stagedDraftTimes.get(sessionId)
-    this.stagedDraftTimes.delete(sessionId)
-    if (session && updatedAt !== undefined) session.draftUpdatedAt = updatedAt
   }
 
   /** A session's draft document: the one this process holds, else its row. */
@@ -338,7 +305,6 @@ export class SessionStateService {
    */
   evictSession(sessionId: SessionId): void {
     this.draftDocs.delete(sessionId)
-    this.stagedDraftTimes.delete(sessionId)
   }
 
   removeSession(sessionId: SessionId): void {
@@ -346,7 +312,6 @@ export class SessionStateService {
     if (queue) queue.cancelled = true
     this.draftEdits.delete(sessionId)
     this.draftDocs.delete(sessionId)
-    this.stagedDraftTimes.delete(sessionId)
     this.lastPriority.delete(sessionId)
     this.lastHeldAt.delete(sessionId)
     this.lastUnwatchedAt.delete(sessionId)
@@ -975,23 +940,10 @@ export class SessionStateService {
     }
     const doc = result.doc
     this.draftDocs.set(sessionId, doc)
-    const session = this.ports.getSession(sessionId)
-    const draftNonemptyChanged = session && (session.draftUpdatedAt !== undefined) !== !!doc.text
-    // THE TAG IS WRITTEN THROUGH THE WRITE THAT PERSISTS IT [POD-3330] when the
-    // DRAFT/no-DRAFT bit flips, because that is the case with a commit in the
-    // span. Every other edit leaves the stamp alone: it is the draft's LISTED
-    // time (POD-8045), which only the draft row's write statement moves, at most
-    // once per `DRAFT_LISTED_AT_MIN_GAP_MS` ({@link writeDraftDoc}).
-    if (draftNonemptyChanged) {
-      const listedAt = doc.text ? doc.editedAt : undefined
-      try {
-        await this.ports.writeSession(this.ports.liveWriter, sessionId, (draft) => {
-          draft.draftUpdatedAt = listedAt
-        })
-      } catch (error) {
-        log.warn('failed to persist the DRAFT tag', { err: error, sessionId })
-      }
-    }
+    // THE DRAFT FLIP IS DECIDED BY THE DRAFT ROW'S WRITE (POD-8045), never by a
+    // session object, so it holds in a process that keeps none: the session
+    // record's `draftUpdatedAt` is the row's listed time, and the write says
+    // whether it changed ({@link writeDraftDoc}).
     if (this.draftDocs.get(sessionId) !== doc) return
     // TO EVERY CLIENT, THE SENDER INCLUDED (POD-2045).
     //
@@ -1020,7 +972,6 @@ export class SessionStateService {
       })
     }
     await this.persistDraftDoc(sessionId, doc)
-    if (draftNonemptyChanged) this.ports.broadcastSessions()
   }
 
   private draftWire(doc: DraftDoc): LiveServerMessage {
@@ -1072,14 +1023,13 @@ export class SessionStateService {
 
   /**
    * Write the document's row. The statement also decides the draft's LISTED
-   * time (POD-8045), the coarse `draftUpdatedAt` of the session record, from the
-   * stored one, and returns it: the resident session takes that value, so a
-   * record built from the session and one built from the table carry the same
-   * time. A session whose draft was cleared meanwhile keeps none.
+   * time (POD-8045), the `draftUpdatedAt` of the session record, from the stored
+   * one, and answers whether it changed: the draft appeared, its time moved, or
+   * it was cleared. Only then is the session list told.
    */
   private async writeDraftDoc(doc: DraftDoc): Promise<void> {
     try {
-      const { result: listedAt } = await this.ports.liveWriter.commit({
+      const { result } = await this.ports.liveWriter.commit({
         write: async () =>
           await this.ports.store.sessions.setDraftDoc(doc.sessionId, {
             text: doc.text,
@@ -1089,10 +1039,7 @@ export class SessionStateService {
             history: doc.history,
           }),
       })
-      const session = this.ports.getSession(doc.sessionId)
-      if (listedAt !== undefined && session?.draftUpdatedAt !== undefined) {
-        session.draftUpdatedAt = listedAt
-      }
+      if (result?.changed) this.ports.broadcastSessions()
     } catch (error) {
       log.warn('failed to persist the versioned draft', { err: error, sessionId: doc.sessionId })
     }

@@ -1000,7 +1000,6 @@ export class SessionRepository {
       },
       apply: () => {
         this.registerSession(session)
-        this.state.installSession(session.sessionId)
         this.commitDurableBaseline(session.sessionId, session.captureDurableState())
       },
     }
@@ -1049,7 +1048,6 @@ export class SessionRepository {
     const ids = rows.map((r) => r.id)
     const offers = await this.store.sessions.offersOf(ids)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
-    await this.state.stageDraftTimes(ids)
     const transcripts = await this.store.events.runtimeTranscriptAvailableOf(ids)
     for (const r of rows) {
       const hasTranscript = transcripts.has(r.id)
@@ -1166,9 +1164,6 @@ export class SessionRepository {
     const offers = await this.store.sessions.offersOf(ids)
     let rowReadMs = 0
     let installMs = 0
-    // The DRAFT stamps of the sessions installed below, in one read (POD-6160:
-    // draft documents themselves load when used, never at boot).
-    await this.state.stageDraftTimes(ids)
     for (const r of storedRows) {
       let rowStarted = performance.now()
       const session = await this.sessionFromStoredRow(r, 'boot')

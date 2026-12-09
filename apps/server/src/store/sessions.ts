@@ -1182,7 +1182,8 @@ const deleteDraftOf = prepared((db, t) =>
           t.sessionDrafts,
           eq(t.sessionDrafts.sessionId, param(t.sessionDrafts.sessionId, 'id')),
         ),
-      ),
+      )
+      .returning({ sessionId: t.sessionDrafts.sessionId }),
   ).prepare(),
 )
 
@@ -2881,9 +2882,9 @@ export class SessionsRepository {
   }
 
   /** The LISTED times of these sessions' drafts (POD-8045): the coarse
-   *  `draftUpdatedAt` a session record carries, moved by {@link setDraftDoc}. It
-   *  seeds `Session.draftUpdatedAt` and is what a record built from the table
-   *  reads (POD-6160: a known set of sessions, never every draft). */
+   *  `draftUpdatedAt` a session record carries, moved by {@link setDraftDoc}: what
+   *  the session projection reads (`sessionProjectionPass`) for a known set of
+   *  sessions (POD-6160: never every draft). */
   async draftTimesOf(sessionIds: readonly SessionId[]): Promise<Map<SessionId, string>> {
     const out = new Map<SessionId, string>()
     for (const chunk of chunked(sessionIds)) {
@@ -2929,17 +2930,16 @@ export class SessionsRepository {
   }
 
   /** Upsert (non-empty) or delete (empty text) a versioned draft doc. Empty text
-   *  removes the row, so a cleared draft never lingers. Returns the draft's listed
-   *  time as stored (the coarse `draftUpdatedAt`, see {@link upsertDraftDoc}), or
-   *  undefined when the draft was cleared. */
-  async setDraftDoc(sessionId: SessionId, doc: StoredDraftDoc): Promise<string | undefined> {
+   *  removes the row, so a cleared draft never lingers. Answers what the write did
+   *  to the session record's draft time ({@link DraftRowWrite}). */
+  async setDraftDoc(sessionId: SessionId, doc: StoredDraftDoc): Promise<DraftRowWrite> {
     // `.trim()` returns a plain `string` — a normalizing method STRIPS the brand.
     // Re-applied because trimming an id yields the same id, not a different one.
     const id = asSessionId(sessionId.trim())
-    if (!id) return undefined
+    if (!id) return { listedAt: undefined, changed: false }
     if (!doc.text) {
-      await deleteDraftOf(this.db).run({ id })
-      return undefined
+      const deleted = await deleteDraftOf(this.db).all({ id })
+      return { listedAt: undefined, changed: deleted.length > 0 }
     }
     const values = {
       sessionId: id,
@@ -2951,7 +2951,10 @@ export class SessionsRepository {
       listedBefore: new Date(Date.parse(doc.updatedAt) - DRAFT_LISTED_AT_MIN_GAP_MS).toISOString(),
     }
     const [row] = await upsertDraftDoc(this.db).all(values)
-    return row?.listedAt ?? undefined
+    const listedAt = row?.listedAt ?? undefined
+    // The statement lists the draft at this edit's time when the row is new or
+    // the stored time was old enough; otherwise it kept the stored one.
+    return { listedAt, changed: listedAt === doc.updatedAt }
   }
 }
 
@@ -3214,6 +3217,19 @@ function mapSession(r: SessionSelect): SessionRow {
     deletionSource: (r.deletionSource as SessionDeletionSource | null) ?? null,
     deletedByIssueId: r.deletedByIssueId ?? null,
   }
+}
+
+/**
+ * What one draft row write did to the session record's draft time (POD-8045).
+ * `listedAt` is the listed time now stored (absent once the draft is cleared).
+ * `changed` is whether the record's `draftUpdatedAt` changed: the draft appeared,
+ * its listed time moved, or it was cleared. It is what the DRAFT flip of a session
+ * is decided by, from the database alone. (A rewrite of the same document at the
+ * same edit time also answers `changed`; the record itself is then unchanged.)
+ */
+export interface DraftRowWrite {
+  readonly listedAt: string | undefined
+  readonly changed: boolean
 }
 
 /** A persisted versioned draft, as stored in `session_drafts`. */

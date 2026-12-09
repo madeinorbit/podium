@@ -257,7 +257,6 @@ export interface SessionDurableState {
   credentialId: CredentialId | undefined
   handoffTargetMachineId: MachineId | undefined
   conversationPodiumId: ConversationId | undefined
-  draftUpdatedAt: string | undefined
   offer: SessionOffer | undefined
   transcriptAvailable: boolean
 }
@@ -666,11 +665,6 @@ export class Session {
    *  registry when the linkage is learned (resume ref observed/rolled, boot
    *  lookup); transient here — the conversation_segments table is the truth. */
   conversationPodiumId: ConversationId | undefined = undefined
-  /** Last-edit time of a non-empty unsent composer draft (undefined = no draft).
-   *  Lives in its own `session_drafts` table (not toRow()); the registry seeds it
-   *  at load and on every setSessionDraft. Surfaced so the client can show DRAFT
-   *  and lift the session in NEEDS YOUR ATTENTION by when its prompt was edited. */
-  draftUpdatedAt: string | undefined = undefined
   /**
    * HAS A BOUND DRIVER (POD-1761 W4, renamed POD-4440): true when this
    * session's daemon built a driver handle for it, reported on bind.
@@ -1174,7 +1168,6 @@ export class Session {
       credentialId: this.credentialId,
       handoffTargetMachineId: this.handoffTargetMachineId,
       conversationPodiumId: this.conversationPodiumId,
-      draftUpdatedAt: this.draftUpdatedAt,
       offer: this.offer ? structuredClone(this.offer) : undefined,
       transcriptAvailable: this.transcriptAvailable,
     }
@@ -1260,7 +1253,6 @@ export class Session {
       this.handoffTargetMachineId = state.handoffTargetMachineId
     }
     this.conversationPodiumId = state.conversationPodiumId
-    this.draftUpdatedAt = state.draftUpdatedAt
     this.offer = state.offer ? structuredClone(state.offer) : undefined
     this.transcriptAvailable = state.transcriptAvailable
     this.terminal.setTranscriptAvailable(state.transcriptAvailable)
