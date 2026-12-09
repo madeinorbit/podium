@@ -68,6 +68,10 @@ export const LOCAL_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: "Makes the Sync child's owner-only socket beside the database it serves.",
   },
   {
+    path: 'modules/machine-queries/pipe.ts',
+    reason: "Makes the link holder's owner-only machine query socket in the state directory.",
+  },
+  {
     path: 'store/executor/lane-intent-audit.ts',
     reason: 'Writes the opt-in statement-intent test-lane report.',
   },
