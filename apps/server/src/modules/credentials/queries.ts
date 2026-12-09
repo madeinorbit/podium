@@ -51,12 +51,14 @@ export const CREDENTIAL_QUERIES = {
         } as const),
   ),
   /** Where the caller's ChatGPT sign-in attempt stands (§11): waiting, signed in, or failed. */
-  chatgptSignInStatus: query(z.object({ attemptId: z.string().min(1).max(100) }), (state, input) =>
-    state.chatgpt
-      ? state.chatgpt.status(input.attemptId, state.callerUserId)
-      : ({
-          state: 'failed',
-          reason: 'Sign in with ChatGPT is not available on this server.',
-        } as const),
+  chatgptSignInStatus: query(
+    z.object({ attemptId: z.string().min(1).max(100) }),
+    async (state, input) =>
+      state.chatgpt
+        ? await state.chatgpt.status(input.attemptId, state.callerUserId)
+        : ({
+            state: 'failed',
+            reason: 'Sign in with ChatGPT is not available on this server.',
+          } as const),
   ),
 }

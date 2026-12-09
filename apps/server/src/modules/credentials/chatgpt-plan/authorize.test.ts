@@ -1,26 +1,36 @@
 /**
  * SIGNING IN WITH A CHATGPT PLAN (credential management §11; epic Task 14,
- * acceptance 1, 2, 3, 5 and 10).
+ * acceptance 1, 2, 3, 5 and 10; attempts as rows, POD-7999).
  *
- * A real store and vault; OpenAI is the fake in `fake-openai.ts`. Every token
- * is obviously fake, and each search for one first proves it can find it.
+ * A real store and vault, on both engines; OpenAI is the fake in
+ * `fake-openai.ts`. Every token is obviously fake, and each search for one
+ * first proves it can find it. Two `ChatgptSignIn`s over one store stand for
+ * two server processes; `chatgpt-sign-in.core-process.bun.test.ts` runs real
+ * ones.
  */
 
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asUserId, firstAdminMemberId, primeFirstAdminMember } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../../store'
+import { CHATGPT_ATTEMPT_OUTCOME_KEPT_MS } from '../../../store/chatgpt-sign-in-attempts'
 import { memberFacts } from '../../../store/fixtures/test-support'
 import { credentialStorageRows } from '../../../test-support/credential-storage-rows'
 import { openTestStore } from '../../../test-support/open-test-store'
-import { withSecret } from '../vault'
+import { countStatements } from '../../../test-support/statement-count'
+import { workspaceRows } from '../../../test-support/store-sql'
+import { VaultLockedError, withSecret } from '../vault'
+import { CHATGPT_ATTEMPT_EXPIRY } from './attempt-expiry-refs'
 import {
+  attemptBinding,
+  CHATGPT_CLAIM_STALE_MS,
   CHATGPT_PLAN_TYPE,
   CHATGPT_SIGN_IN_TTL_MS,
   type ChatgptCallback,
   ChatgptSignIn,
+  INTERRUPTED_REASON,
   PLAN_NOT_ENABLED_REASON,
   parseCallbackAddress,
   SignInRefused,
@@ -64,23 +74,30 @@ describe('ChatGPT sign-in', () => {
     let now = T0
     const openai = fakeOpenAi({ now: () => now })
     const renewed: string[] = []
-    const signIn = new ChatgptSignIn({
-      store,
-      hostId: async () => HOST_ID,
-      fetch: openai.fetch,
-      now: () => now,
-      afterRenew: async (record) => {
-        renewed.push(record.id)
-      },
-    })
+    const opened = store
+    /** A sign-in module over the same store: another server process, or this one restarted. */
+    const another = () =>
+      new ChatgptSignIn({
+        store: opened,
+        hostId: async () => HOST_ID,
+        fetch: openai.fetch,
+        now: () => now,
+        afterRenew: async (record) => {
+          renewed.push(record.id)
+        },
+      })
+    const signIn = another()
     return {
       store,
       openai,
       signIn,
+      another,
       renewed,
       advance: (ms: number) => {
         now += ms
       },
+      now: () => now,
+      rows: async () => await workspaceRows(opened, 'chatgpt_sign_in_attempts', opened.workspaceId),
     }
   }
 
@@ -180,7 +197,7 @@ describe('ChatGPT sign-in', () => {
         }),
       ).rejects.toBeInstanceOf(SignInRefused)
       expect(openai.state.tokenForms).toHaveLength(0)
-      expect(signIn.status(a.attemptId, OWNER)).toEqual({ state: 'waiting' })
+      expect(await signIn.status(a.attemptId, OWNER)).toEqual({ state: 'waiting' })
       const done = await signIn.complete({
         attemptId: a.attemptId,
         callback: deliver(a.state),
@@ -200,13 +217,23 @@ describe('ChatGPT sign-in', () => {
     })
 
     it('cannot complete an attempt twice, even at the same moment', async () => {
-      const { signIn, openai, store } = await setup()
+      const { signIn, openai, store, another } = await setup()
       const a = await begin(signIn, openai)
+      // Two processes over one store, at the same moment.
       const both = await Promise.allSettled([
         signIn.complete({ attemptId: a.attemptId, callback: deliver(a.state), actorUserId: OWNER }),
-        signIn.complete({ attemptId: a.attemptId, callback: deliver(a.state), actorUserId: OWNER }),
+        another().complete({
+          attemptId: a.attemptId,
+          callback: deliver(a.state),
+          actorUserId: OWNER,
+        }),
       ])
       expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+      const lost = both.find((r) => r.status === 'rejected')
+      expect(lost?.status === 'rejected' && lost.reason).toBeInstanceOf(SignInRefused)
+      expect(lost?.status === 'rejected' && (lost.reason as Error).message).toBe(
+        'This sign-in was completed already.',
+      )
       await expect(
         signIn.complete({ attemptId: a.attemptId, callback: deliver(a.state), actorUserId: OWNER }),
       ).rejects.toThrow(/completed already/)
@@ -374,6 +401,281 @@ describe('ChatGPT sign-in', () => {
       const set = await withSecret(store, first.credentialId, async (s) => parseTokenSet(s))
       expect(set).toMatchObject({ seq: 2, clientId: 'oaiapp_FAKEsecondRegistration0000000000' })
       expect(renewed).toEqual([first.credentialId])
+    })
+  })
+
+  describe('the attempt is a row (POD-7999)', () => {
+    /** Every spelling a secret could take in a row: text as is, bytes as text, hex and base64. */
+    const spellings = (rows: Record<string, unknown>[]): string =>
+      rows
+        .flatMap((row) =>
+          Object.values(row).flatMap((value) => {
+            if (value instanceof Uint8Array) {
+              const bytes = Buffer.from(value)
+              return [
+                bytes.toString('utf8'),
+                bytes.toString('hex'),
+                bytes.toString('base64'),
+                bytes.toString('base64url'),
+              ]
+            }
+            return [String(value)]
+          }),
+        )
+        .join('\n')
+
+    it('started in one process, completed by another, with the status read in that other', async () => {
+      const { signIn, openai, another, store } = await setup()
+      const a = await begin(signIn, openai)
+      const b = another()
+      expect(await b.status(a.attemptId, OWNER)).toEqual({ state: 'waiting' })
+      const done = await b.complete({
+        attemptId: a.attemptId,
+        callback: callback(a.state),
+        actorUserId: OWNER,
+      })
+      expect(done).toMatchObject({ state: 'signed-in', updated: false })
+      expect(await b.status(a.attemptId, OWNER)).toEqual(done)
+      expect(await signIn.status(a.attemptId, OWNER)).toEqual(done)
+      expect(await store.credentials.listVisibleTo(OWNER)).toHaveLength(1)
+    })
+
+    it('another member reads the same failed answer as for an unknown attempt', async () => {
+      const { signIn, openai, another } = await setup()
+      const a = await begin(signIn, openai)
+      const unknown = await another().status('chatgpt_not-an-attempt', OWNER)
+      expect(unknown).toEqual({
+        state: 'failed',
+        reason: 'This sign-in is not known any more. Start again.',
+      })
+      expect(await another().status(a.attemptId, OTHER)).toEqual(unknown)
+    })
+
+    it('a restart between start and complete: the paste after it completes the attempt', async () => {
+      const { signIn, openai, another } = await setup()
+      const a = await begin(signIn, openai)
+      // Nothing of the attempt is in the module: a new one over the same database completes it.
+      const restarted = another()
+      expect(
+        await restarted.complete({
+          attemptId: a.attemptId,
+          callback: callback(a.state),
+          actorUserId: OWNER,
+        }),
+      ).toMatchObject({ state: 'signed-in' })
+      expect(openai.state.tokenForms).toHaveLength(1)
+    })
+
+    it('stores no clear-text secret; the sealed value opens only with its own attempt id', async () => {
+      const { signIn, openai, store, rows } = await setup()
+      const a = await begin(signIn, openai)
+      const other = await begin(signIn, openai)
+      const nonce = a.url.searchParams.get('nonce') ?? ''
+      const saved = (await store.chatgptSignInAttempts.get(a.attemptId))?.sealed
+      if (!saved) throw new Error('the attempt has no sealed secrets')
+      const opened = JSON.parse(
+        store.vault.open(attemptBinding(a.attemptId), saved).toString('utf8'),
+      ) as { nonce: string; verifier: string }
+      expect(opened.nonce).toBe(nonce)
+      const planted = [a.state, nonce, opened.verifier]
+      // Canary: the search finds a secret in any of the spellings it reads.
+      expect(spellings([{ c: Buffer.from(opened.verifier) }])).toContain(opened.verifier)
+      expect(spellings([{ c: a.state }])).toContain(a.state)
+      const text = spellings(await rows())
+      for (const secret of planted) expect(text).not.toContain(secret)
+      // Bound to the attempt id: another attempt's binding does not open it.
+      expect(() => store.vault.open(attemptBinding(other.attemptId), saved)).toThrow()
+    })
+
+    it('a done attempt has no sealed columns, and its outcome stays readable for ten minutes', async () => {
+      const { signIn, openai, rows, advance, another } = await setup()
+      const a = await begin(signIn, openai)
+      const done = await signIn.complete({
+        attemptId: a.attemptId,
+        callback: callback(a.state),
+        actorUserId: OWNER,
+      })
+      const [row] = await rows()
+      expect(row).toMatchObject({
+        phase: 'done',
+        sealed_ciphertext: null,
+        sealed_nonce: null,
+        sealed_key_id: null,
+      })
+      advance(CHATGPT_ATTEMPT_OUTCOME_KEPT_MS - 1)
+      expect(await another().status(a.attemptId, OWNER)).toEqual(done)
+      advance(1)
+      expect(await another().status(a.attemptId, OWNER)).toMatchObject({
+        state: 'failed',
+        reason: 'This sign-in is not known any more. Start again.',
+      })
+    })
+
+    it('an expired attempt reads as failed in status before any expiry job ran', async () => {
+      const { signIn, openai, rows, advance } = await setup()
+      const a = await begin(signIn, openai)
+      advance(CHATGPT_SIGN_IN_TTL_MS)
+      expect(await rows()).toHaveLength(1)
+      expect(await signIn.status(a.attemptId, OWNER)).toEqual({
+        state: 'failed',
+        reason: 'This sign-in started more than ten minutes ago. Start again.',
+      })
+      await expect(
+        signIn.complete({
+          attemptId: a.attemptId,
+          callback: callback(a.state),
+          actorUserId: OWNER,
+        }),
+      ).rejects.toThrow('This sign-in started more than ten minutes ago. Start again.')
+    })
+
+    it('an attempt left completing by a process that died reads as waiting for two minutes, then as interrupted', async () => {
+      const { signIn, openai, another, advance, rows } = await setup()
+      const a = await begin(signIn, openai)
+      // The claiming process never hears back from OpenAI: it stands for one that died.
+      let release: () => void = () => {}
+      openai.state.beforeTokenAnswer = () =>
+        new Promise<void>((resolve) => {
+          release = resolve
+        })
+      const dying = signIn.complete({
+        attemptId: a.attemptId,
+        callback: callback(a.state),
+        actorUserId: OWNER,
+      })
+      await vi.waitFor(() => expect(openai.state.tokenForms).toHaveLength(1))
+      expect((await rows())[0]).toMatchObject({ phase: 'completing' })
+      const b = another()
+      expect(await b.status(a.attemptId, OWNER)).toEqual({ state: 'waiting' })
+      advance(CHATGPT_CLAIM_STALE_MS - 1)
+      expect(await b.status(a.attemptId, OWNER)).toEqual({ state: 'waiting' })
+      advance(1)
+      expect(await b.status(a.attemptId, OWNER)).toEqual({
+        state: 'failed',
+        reason: INTERRUPTED_REASON,
+      })
+      expect(INTERRUPTED_REASON).toMatch(/interrupted/)
+      expect(INTERRUPTED_REASON).toMatch(/credentials/)
+      expect(INTERRUPTED_REASON).toMatch(/start again/)
+      // Nor can it be completed again.
+      await expect(
+        b.complete({ attemptId: a.attemptId, callback: callback(a.state), actorUserId: OWNER }),
+      ).rejects.toThrow('This sign-in was completed already.')
+      release()
+      await dying
+    })
+
+    it('every refusal leaves the row unchanged, with the texts in use', async () => {
+      const { signIn, openai, rows, advance } = await setup()
+      const a = await begin(signIn, openai)
+      const before = await rows()
+      const refused = async (call: Promise<unknown>): Promise<string> => {
+        try {
+          await call
+        } catch (error) {
+          if (!(error instanceof SignInRefused)) throw error
+          expect(await rows()).toEqual(before)
+          return error.message
+        }
+        throw new Error('expected a refusal')
+      }
+      const attempt = (more: Partial<Parameters<ChatgptSignIn['complete']>[0]> = {}) =>
+        signIn.complete({
+          attemptId: a.attemptId,
+          callback: callback(a.state),
+          actorUserId: OWNER,
+          ...more,
+        })
+      expect(await refused(attempt({ attemptId: 'chatgpt_not-an-attempt' }))).toBe(
+        'This sign-in is not known any more. Start again.',
+      )
+      expect(await refused(attempt({ actorUserId: OTHER }))).toBe(
+        'This sign-in is not known any more. Start again.',
+      )
+      expect(await refused(attempt({ callback: callback('FAKE-not-the-state') }))).toBe(
+        'That address belongs to another sign-in. Paste the address from the sign-in you just finished.',
+      )
+      expect(await refused(attempt({ callback: { code: 'FAKE-code-0001' } }))).toBe(
+        'That address belongs to another sign-in. Paste the address from the sign-in you just finished.',
+      )
+      advance(CHATGPT_SIGN_IN_TTL_MS)
+      expect(await refused(attempt())).toBe(
+        'This sign-in started more than ten minutes ago. Start again.',
+      )
+      expect(openai.state.tokenForms).toHaveLength(0)
+    })
+
+    it('a done attempt refuses another complete as completed already, and changes nothing', async () => {
+      const { signIn, openai, rows } = await setup()
+      const a = await begin(signIn, openai)
+      await signIn.complete({
+        attemptId: a.attemptId,
+        callback: callback(a.state),
+        actorUserId: OWNER,
+      })
+      const before = await rows()
+      await expect(
+        signIn.complete({
+          attemptId: a.attemptId,
+          callback: callback(a.state),
+          actorUserId: OWNER,
+        }),
+      ).rejects.toThrow('This sign-in was completed already.')
+      expect(await rows()).toEqual(before)
+    })
+
+    it('a discarded attempt is gone; a vault that cannot seal refuses at start and saves nothing', async () => {
+      const { signIn, openai, rows, store } = await setup()
+      const a = await begin(signIn, openai)
+      await signIn.discard(a.attemptId)
+      expect(await rows()).toEqual([])
+      vi.spyOn(store.vault, 'seal').mockRejectedValueOnce(new VaultLockedError('locked (fake)'))
+      await expect(signIn.start({ ownerUserId: OWNER, port: 1455 })).rejects.toBeInstanceOf(
+        VaultLockedError,
+      )
+      expect(await rows()).toEqual([])
+    })
+
+    it('statement counts: start, status, a refused complete, the claim and the finish', async () => {
+      const { signIn, openai, store } = await setup()
+      // The first seal creates the vault's data key; pin a start after it.
+      await begin(signIn, openai)
+      const start = await countStatements(store, () =>
+        signIn.start({ ownerUserId: OWNER, port: 1455 }),
+      )
+      expect(start.statements).toBe(2)
+      const startQueries = [...start.byQuery.keys()]
+      expect(
+        startQueries.filter((q) => /insert into "?chatgpt_sign_in_attempts/i.test(q)),
+      ).toHaveLength(1)
+      expect(startQueries.filter((q) => /insert into "?jobs/i.test(q))).toHaveLength(1)
+      expect(
+        await store.database.jobs.get(store.workspaceId, CHATGPT_ATTEMPT_EXPIRY.kind, ''),
+      ).toMatchObject({ dueAt: T0 + CHATGPT_SIGN_IN_TTL_MS + CHATGPT_ATTEMPT_OUTCOME_KEPT_MS })
+      const { attemptId, authorizeUrl } = start.result
+      const state = new URL(authorizeUrl).searchParams.get('state') ?? ''
+
+      const status = await countStatements(store, () => signIn.status(attemptId, OWNER))
+      expect(status.result).toEqual({ state: 'waiting' })
+      expect(status.statements).toBe(1)
+
+      const refused = await countStatements(store, () =>
+        signIn
+          .complete({ attemptId, callback: callback('FAKE-not-the-state'), actorUserId: OWNER })
+          .catch((error: unknown) => error),
+      )
+      expect(refused.result).toBeInstanceOf(SignInRefused)
+      expect(refused.statements).toBe(1)
+
+      const attempts = store.chatgptSignInAttempts
+      const claim = await countStatements(store, () => attempts.claim(attemptId, T0))
+      expect(claim.result).toMatchObject({ phase: 'completing' })
+      expect(claim.statements).toBe(1)
+      expect([...claim.byQuery.keys()][0]).toMatch(/^update "?chatgpt_sign_in_attempts/i)
+      const finish = await countStatements(store, () => attempts.finish(attemptId, '{}', T0))
+      expect(finish.result).toBe(true)
+      expect(finish.statements).toBe(1)
+      expect(state).not.toBe('')
     })
   })
 })

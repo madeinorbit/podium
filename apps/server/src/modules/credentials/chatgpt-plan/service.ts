@@ -107,7 +107,7 @@ export class ChatgptPlanService {
         }
         return { ...started, via: 'machine' }
       }
-      this.signIn.discard(started.attemptId)
+      await this.signIn.discard(started.attemptId)
       lastError = answer.error ?? 'It could not listen.'
     }
     throw new LoopbackUnavailable(`${lastError} Paste the address instead.`)
@@ -130,8 +130,8 @@ export class ChatgptPlanService {
     return outcome
   }
 
-  status(attemptId: string, ownerUserId: UserId): ChatgptSignInStatus {
-    return this.signIn.status(attemptId, ownerUserId)
+  async status(attemptId: string, ownerUserId: UserId): Promise<ChatgptSignInStatus> {
+    return await this.signIn.status(attemptId, ownerUserId)
   }
 
   private relayed(attemptId: string, ownerUserId: UserId, callback: ChatgptCallback): void {
