@@ -52,7 +52,10 @@ export function createQueryKinds(parent?: QueryKinds): QueryKinds {
       if (kinds.has(spec.kind) || parent?.get(spec.kind)) {
         throw new Error(`machine query kind '${spec.kind}' is registered twice`)
       }
-      kinds.set(spec.kind, { spec, handler: handler as QueryHandler<AnyMachineQueryKind> })
+      kinds.set(spec.kind, {
+        spec,
+        handler: handler as unknown as QueryHandler<AnyMachineQueryKind>,
+      })
     },
     get: (kind) => kinds.get(kind) ?? parent?.get(kind),
   }
