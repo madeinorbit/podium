@@ -187,7 +187,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.onMachine(f.store.hostMachine!.id, 'pin'),
         (size) => size,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -198,7 +199,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.childrenOf([PARENT], 'pin'),
         () => 2,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -223,7 +225,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.withResume({ kind: 'claude', value: 'conv-1' }, 'pin'),
         () => 1,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -234,7 +237,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.referencingIssues([ISSUE], 'pin'),
         () => 1,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -245,7 +249,8 @@ describe('durable session records: constant statements', () => {
         async (f) => (await f.records.page('', 100)).subjects,
         (size) => Math.min(size, 100),
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -256,7 +261,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.withIdPrefix('rec-', 'pin'),
         (size) => size - 1,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 })
