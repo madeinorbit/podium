@@ -17,7 +17,6 @@ import { attachHostDaemon } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
-import { testStoreEngine } from '../../test-support/pg-test-database'
 import { countStatements } from '../../test-support/statement-count'
 
 const registries: SessionRegistry[] = []
@@ -94,8 +93,7 @@ describe('auto-archive sweep statement count (POD-7036)', () => {
     })
   }
 
-  // POD-8175: the older statement pin yields 17 vs 18 on Postgres.
-  it.skipIf(testStoreEngine() === 'pg')(
+  it(
     'reads the sessions of every candidate together, whatever their number',
     async () => {
       const counts: number[] = []

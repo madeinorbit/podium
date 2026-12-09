@@ -27,7 +27,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
-import { testStoreEngine } from '../../test-support/pg-test-database'
 import { runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
@@ -881,8 +880,7 @@ describe('oracle: the wake fence (POD-1472)', () => {
     expect(typeof spawnFrames(o.daemon, sessionId)[0]?.observationGeneration).toBe('number')
   })
 
-  // POD-8175: the older repeated-wake fixture times out in its Postgres test and cleanup.
-  it.skipIf(testStoreEngine() === 'pg')(
+  it(
     `${MUST_NOT_CHANGE}: a session woken TWICE never reuses a generation — each wake's frame carries a strictly newer fence`,
     async () => {
       // A stale generation is what makes the observer trust output from the
