@@ -41,6 +41,7 @@ import {
   CAP_HARNESS_INSTALLS,
   CAP_MACHINE_PROCESSES_V1,
   CAP_MACHINE_UNINSTALL,
+  CAP_OAUTH_LOOPBACK,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   CAP_TERMINAL_INPUT_BINARY_V1,
@@ -150,6 +151,8 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // Credential management §8: this server sends a session's credential in
       // `access`, only to a daemon that accepted this.
       CAP_SESSION_ACCESS,
+      // Credential management §11: a machine can relay the browser's ChatGPT return.
+      CAP_OAUTH_LOOPBACK,
       // Credential management §10: this server asks for homes and for a
       // propagated login's removal only from a daemon that accepted this.
       CAP_HARNESS_HOMES,

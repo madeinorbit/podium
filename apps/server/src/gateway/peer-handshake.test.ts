@@ -26,7 +26,7 @@ import {
   encodeBinaryEnvelope,
   machineUseAllowed,
 } from '@podium/protocol'
-import { CAP_DELIVERY_ACCEPTED } from '@podium/protocol/daemon'
+import { CAP_DELIVERY_ACCEPTED, CAP_OAUTH_LOOPBACK } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { mintPairingToken, openEnrollmentLedger } from '../enrollment-ledger'
@@ -244,13 +244,13 @@ describe('the daemon socket speaks the permanent envelope', () => {
         machines: reg.modules.machines,
         connectionId: 'caps-negotiated',
       }),
-      hello([CAP_TERMINAL_OUTPUT_BINARY_V1, 'future.daemon.cap']),
+      hello([CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK, 'future.daemon.cap']),
     )
     expect(negotiated).toMatchObject({
       kind: 'established',
-      offeredCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, 'future.daemon.cap'],
-      acceptedCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1],
-      reply: { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1] },
+      offeredCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK, 'future.daemon.cap'],
+      acceptedCaps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK],
+      reply: { caps: [CAP_TERMINAL_OUTPUT_BINARY_V1, CAP_OAUTH_LOOPBACK] },
     })
 
     const unoffered = await receiveDaemonFrame(
