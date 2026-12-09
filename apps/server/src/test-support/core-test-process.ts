@@ -846,10 +846,7 @@ process.on('message', (command: CoreTestCommand) => {
       await scenario.seed(server.registry, { machineId: asMachineId(command.machineId) })
       return null
     }
-    if (command.op === 'trigger') {
-      await scenario.trigger(server.registry)
-      return null
-    }
+    if (command.op === 'trigger') return (await scenario.trigger(server.registry)) ?? null
     return await scenario.count(server.registry)
   }
   void run().then(

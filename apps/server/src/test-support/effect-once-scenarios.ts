@@ -14,6 +14,7 @@ import type { MessageRow } from '../store/types'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
 import { SPAWN_BUDGET_SCENARIOS } from './message-spawn-scenarios'
 import { MESSAGE_WAKE_COOLDOWN_SCENARIOS } from './message-wake-cooldown'
+import { MUTATION_RECEIPT_SCENARIOS } from './mutation-receipt-scenarios'
 import { QUEUED_WAKE_SCENARIOS } from './queued-wake'
 import { seedMessage } from './seed-message'
 
@@ -21,8 +22,8 @@ import { seedMessage } from './seed-message'
 export interface EffectOnceScenario {
   /** Write the rows the trigger needs. Runs in one process, before any trigger. */
   seed(registry: SessionRegistry, input: { machineId: MachineId }): Promise<void>
-  /** What can do the effect. Runs in every process at once. */
-  trigger(registry: SessionRegistry): Promise<void>
+  /** What can do the effect. Runs in every process at once; its answer goes back to the test. */
+  trigger(registry: SessionRegistry): Promise<unknown>
   /** How many times the effect happened, read from the saved rows. */
   count(registry: SessionRegistry): Promise<number>
 }
@@ -171,4 +172,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   },
   // Spawn claims and the shared daily counter (POD-7915).
   ...SPAWN_BUDGET_SCENARIOS,
+  // A client app's write sent twice under one mutation id (POD-8100).
+  ...MUTATION_RECEIPT_SCENARIOS,
 }
