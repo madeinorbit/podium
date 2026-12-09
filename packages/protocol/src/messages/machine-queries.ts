@@ -23,8 +23,9 @@
  * Both sides use these only once the other accepted {@link CAP_MACHINE_QUERIES_V1}. There is no
  * second path: a link without it is refused with `machine-too-old`.
  */
-import { DirectoryListingWire } from '@podium/model'
+import { DirectoryListingWire, SessionIdField } from '@podium/model'
 import { z } from 'zod'
+import { DirListResultMessage, FileReadAnswer } from './files'
 import { jsonByteLength } from './json-bytes'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
@@ -173,6 +174,41 @@ export function machineQueryKind<
  *   cannot be opened is a `failed` with the daemon's sentence.
  */
 export const MACHINE_QUERY_KINDS = {
+  fileList: machineQueryKind({
+    kind: 'file.list',
+    request: z.object({
+      root: z.string().max(4096),
+      path: z.string().max(4096).optional(),
+      repoRoot: z.string().max(4096).optional(),
+    }),
+    answer: DirListResultMessage.omit({ type: true, requestId: true }),
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 10_000,
+    askedBy: ['member', 'server'],
+  }),
+  fileRead: machineQueryKind({
+    kind: 'file.read',
+    request: z.union([
+      z.object({
+        sessionId: SessionIdField,
+        path: z.string().max(4096),
+        cwd: z.string().max(4096).optional(),
+        knownPath: z.boolean().optional(),
+        repoRoot: z.string().max(4096).optional(),
+      }),
+      z.object({
+        root: z.string().max(4096),
+        path: z.string().max(4096),
+        cwd: z.string().max(4096).optional(),
+        knownPath: z.boolean().optional(),
+        repoRoot: z.string().max(4096).optional(),
+      }),
+    ]),
+    answer: FileReadAnswer,
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 10_000,
+    askedBy: ['member', 'server'],
+  }),
   dirBrowse: machineQueryKind({
     kind: 'dir.browse',
     request: z.object({
@@ -204,6 +240,7 @@ export const TEST_ECHO_QUERY = machineQueryKind({
     wait: z.number().int().nonnegative().max(60_000).optional(),
     fail: z.string().max(MACHINE_QUERY_MESSAGE_MAX).optional(),
     bytes: z.number().int().nonnegative().max(MACHINE_QUERY_MAX_ANSWER_BYTES).optional(),
+    serverText: z.string().optional(),
   }),
   answer: z.object({ text: z.string(), padding: z.string().optional() }),
   maxAnswerBytes: 1024,

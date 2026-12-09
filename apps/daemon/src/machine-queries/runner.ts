@@ -28,7 +28,7 @@ import {
   machineQueryMessage,
 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
-import type { QueryKinds, QueryRunContext } from './kinds'
+import { QueryFailure, type QueryKinds, type QueryRunContext } from './kinds'
 
 const log = createLogger('daemon:machine-queries')
 
@@ -102,7 +102,11 @@ export class MachineQueryRunner {
           if (!this.end(id, abort)) return
           const text = err instanceof Error ? err.message : String(err)
           log.info('a machine query failed', { kind, durationMs: Date.now() - started })
-          this.refuse(id, 'failed', text || `'${kind}' failed.`)
+          this.refuse(
+            id,
+            err instanceof QueryFailure ? err.reason : 'failed',
+            text || `'${kind}' failed.`,
+          )
         },
       )
   }

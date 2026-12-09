@@ -15,22 +15,6 @@ import { z } from 'zod'
 export const CAP_REPO_ROOT_CHECK = 'files.repoRoot.v1'
 
 // ---- Daemon <-> server: file/directory ops on a session's host ----
-export const FileReadRequestMessage = z.object({
-  type: z.literal('fileReadRequest'),
-  requestId: z.string(),
-  cwd: z.string(),
-  path: z.string(),
-  /** Server-asserted: this path is in the session transcript-known set, so the
-   *  daemon may read it even if it resolves outside the cwd. Read-only. */
-  knownPath: z.boolean(),
-  /** Root-addressed requests only: the registered repository the server matched
-   *  the root to. The daemon refuses unless the root's realpath is that
-   *  repository's realpath or inside it (a symlinked root escapes the text match).
-   *  Absent on session requests, which are sandboxed to the session's cwd. */
-  repoRoot: z.string().optional(),
-})
-export type FileReadRequestMessage = z.infer<typeof FileReadRequestMessage>
-
 export const FileAssetRequestMessage = z.object({
   type: z.literal('fileAssetRequest'),
   requestId: z.string(),
@@ -38,7 +22,7 @@ export const FileAssetRequestMessage = z.object({
   path: z.string(),
   /** Server-asserted transcript-known path; allows reading outside cwd. Read-only. */
   knownPath: z.boolean(),
-  /** As on {@link FileReadRequestMessage}. */
+  /** Registered repository matched by the server; the daemon verifies its real path. */
   repoRoot: z.string().optional(),
   /** Ranged read: byte offset to start from. With `length`,
    *  bypasses the single-shot size cap so the server can pull large artifacts
@@ -56,7 +40,7 @@ export const FileWriteRequestMessage = z.object({
   path: z.string(),
   content: z.string(),
   baseHash: z.string().optional(),
-  /** As on {@link FileReadRequestMessage}. */
+  /** Registered repository matched by the server; the daemon verifies its real path. */
   repoRoot: z.string().optional(),
 })
 export type FileWriteRequestMessage = z.infer<typeof FileWriteRequestMessage>
@@ -98,9 +82,7 @@ export const ImageUploadResultMessage = z.object({
   error: z.string().optional(),
 })
 
-export const FileReadResultMessage = z.object({
-  type: z.literal('fileReadResult'),
-  requestId: z.string(),
+export const FileReadAnswer = z.object({
   ok: z.boolean(),
   path: z.string(),
   content: z.string().optional(),
@@ -110,7 +92,11 @@ export const FileReadResultMessage = z.object({
   binary: z.boolean().optional(),
   error: z.string().optional(),
 })
-export type FileReadResultMessage = z.infer<typeof FileReadResultMessage>
+export type FileReadAnswer = z.infer<typeof FileReadAnswer>
+
+/** Text reads keep the file viewer's existing 2 MiB limit, within the 4 MiB query cap. */
+export const FILE_READ_MAX_BYTES = 2 * 1024 * 1024
+export const FILE_READ_TOO_LARGE = 'File is too large to show (max 2 MiB).'
 
 export const FileAssetResultMessage = z.object({
   type: z.literal('fileAssetResult'),

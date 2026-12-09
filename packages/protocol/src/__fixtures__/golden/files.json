@@ -159,56 +159,21 @@
       "encoded": "{\"type\":\"fileAssetResult\",\"requestId\":\"requestId\",\"ok\":true,\"path\":\"path\",\"dataBase64\":\"dataBase64\",\"contentType\":\"contentType\",\"tooLarge\":true,\"size\":1,\"error\":\"error\"}"
     },
     {
-      "schema": "FileReadRequestMessage",
+      "schema": "FileReadAnswer",
       "variant": "minimal",
       "wire": {
-        "type": "fileReadRequest",
-        "requestId": "requestId",
-        "cwd": "cwd",
-        "path": "path",
-        "knownPath": true
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"fileReadRequest\",\"requestId\":\"requestId\",\"cwd\":\"cwd\",\"path\":\"path\",\"knownPath\":true}"
-    },
-    {
-      "schema": "FileReadRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "fileReadRequest",
-        "requestId": "requestId",
-        "cwd": "cwd",
-        "path": "path",
-        "knownPath": true,
-        "repoRoot": "repoRoot"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"fileReadRequest\",\"requestId\":\"requestId\",\"cwd\":\"cwd\",\"path\":\"path\",\"knownPath\":true,\"repoRoot\":\"repoRoot\"}"
-    },
-    {
-      "schema": "FileReadResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "fileReadResult",
-        "requestId": "requestId",
         "ok": true,
         "path": "path"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"fileReadResult\",\"requestId\":\"requestId\",\"ok\":true,\"path\":\"path\"}"
+      "encoded": "{\"ok\":true,\"path\":\"path\"}"
     },
     {
-      "schema": "FileReadResultMessage",
+      "schema": "FileReadAnswer",
       "variant": "full",
       "wire": {
-        "type": "fileReadResult",
-        "requestId": "requestId",
         "ok": true,
         "path": "path",
         "content": "content",
@@ -220,7 +185,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"fileReadResult\",\"requestId\":\"requestId\",\"ok\":true,\"path\":\"path\",\"content\":\"content\",\"baseHash\":\"baseHash\",\"tooLarge\":true,\"binary\":true,\"error\":\"error\"}"
+      "encoded": "{\"ok\":true,\"path\":\"path\",\"content\":\"content\",\"baseHash\":\"baseHash\",\"tooLarge\":true,\"binary\":true,\"error\":\"error\"}"
     },
     {
       "schema": "FileWriteRequestMessage",

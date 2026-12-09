@@ -1,4 +1,5 @@
 import { useDeviceState } from '@podium/client-core/react'
+import { FileReadError } from './FileReadError'
 // apps/web/src/MarkdownFilePanel.tsx
 
 import type { EditorView } from '@codemirror/view'
@@ -237,7 +238,7 @@ export function MarkdownFilePanel({
       </div>
 
       {doc.status === 'error' ? (
-        <div className="p-4 text-sm text-muted-foreground">{doc.message}</div>
+        <FileReadError doc={doc} />
       ) : doc.status === 'loading' ? (
         <div className="p-4 text-sm text-muted-foreground/60">Loading…</div>
       ) : (

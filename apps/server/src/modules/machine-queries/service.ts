@@ -51,6 +51,7 @@ const log = createLogger('server:machine-queries')
 
 /** The reasons a daemon may answer with; any other is read as `invalid`. */
 const DAEMON_REASONS: ReadonlySet<MachineQueryReason> = new Set<MachineQueryReason>([
+  'forbidden',
   'busy',
   'timeout',
   'cancelled',
@@ -85,6 +86,7 @@ export interface MachineQueryServiceDeps {
   readonly machines: MayAskInput['machines']
   /** May this member use this machine now? Handed to `mayAsk`. */
   readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
+  readonly store: MayAskInput['store']
   readonly now?: () => number
 }
 
@@ -236,6 +238,12 @@ export class MachineQueryService {
     if (!spec.askedBy.includes(asker)) {
       throw new MachineQueryRefused('forbidden', `'${spec.kind}' may not be asked by a ${asker}.`)
     }
+    // Discard before parsing: even a malformed caller value in a server-owned field is ignored.
+    if (definition.serverFields?.length && typeof request === 'object' && request !== null) {
+      const clean = { ...request } as Record<string, unknown>
+      for (const field of definition.serverFields) delete clean[field]
+      request = clean
+    }
     const parsed = spec.request.safeParse(request)
     if (!parsed.success) {
       throw new MachineQueryRefused('invalid', `The request does not fit '${spec.kind}'.`)
@@ -247,7 +255,21 @@ export class MachineQueryService {
         request: parsed.data,
         machines: this.deps.machines,
         mayUseMachine: this.deps.mayUseMachine,
+        store: this.deps.store,
       })
+    }
+    const prepared = definition.forMachine
+      ? await definition.forMachine(parsed.data, {
+          member: options.member,
+          machineId,
+          machines: this.deps.machines,
+          mayUseMachine: this.deps.mayUseMachine,
+          store: this.deps.store,
+        })
+      : parsed.data
+    const outgoing = spec.request.safeParse(prepared)
+    if (!outgoing.success) {
+      throw new MachineQueryRefused('invalid', `The server request does not fit '${spec.kind}'.`)
     }
     if (options.signal?.aborted) throw new MachineQueryRefused('cancelled')
     const link = await this.route(machineId)
@@ -263,7 +285,15 @@ export class MachineQueryService {
     }
     if (options.signal?.aborted) throw new MachineQueryRefused('cancelled')
     const timeoutMs = Math.min(options.timeoutMs ?? spec.timeoutMs, spec.timeoutMs)
-    return await this.send(spec, machineId, link, parsed.data, timeoutMs, options.signal, startedAt)
+    return await this.send(
+      spec,
+      machineId,
+      link,
+      outgoing.data,
+      timeoutMs,
+      options.signal,
+      startedAt,
+    )
   }
 
   /**

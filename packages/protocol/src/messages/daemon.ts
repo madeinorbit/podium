@@ -16,7 +16,6 @@ import {
 import {
   DirListResultMessage,
   FileAssetResultMessage,
-  FileReadResultMessage,
   FileWriteResultMessage,
   ImageUploadResultMessage,
 } from './files'
@@ -179,7 +178,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ReclaimDiskEstimateResultMessage,
   TranscriptDeltaMessage,
   TranscriptReadResultMessage,
-  FileReadResultMessage,
   FileAssetResultMessage,
   FileWriteResultMessage,
   DirListResultMessage,

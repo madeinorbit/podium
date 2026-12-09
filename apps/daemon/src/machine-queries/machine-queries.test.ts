@@ -4,7 +4,11 @@
  * frames in and reads the answers that go out.
  */
 import { randomUUID } from 'node:crypto'
+import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
+  FILE_READ_MAX_BYTES,
   MACHINE_QUERY_IN_FLIGHT_ON_DAEMON,
   MACHINE_QUERY_KINDS,
   type MachineQueryAnswerMessage,
@@ -12,6 +16,7 @@ import {
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import '../control/discovery'
+import '../control/files'
 import { createQueryKinds, machineQueryKinds, QueryFailure } from './kinds'
 import { MachineQueryRunner } from './runner'
 
@@ -66,6 +71,88 @@ afterEach(() => {
 })
 
 describe('the machine query runner', () => {
+  it('file.read and file.list preserve the sandbox and refuse oversized text', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'file-query-'))
+    const sent: MachineQueryAnswerMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (frame) => {
+        if (frame.type === 'machineQueryAnswer') sent.push(frame)
+      },
+      context: () => ({ homeDir: undefined }),
+    })
+    const root = join(dir, 'repo')
+    const outside = join(dir, 'outside.txt')
+    const query = async (kind: string, request: unknown) => {
+      const id = randomUUID()
+      runner.onQuery({ type: 'machineQuery', id, kind, request, timeoutMs: 10_000 })
+      await vi.waitFor(() => expect(sent.some((frame) => frame.id === id)).toBe(true))
+      expect(runner.inFlight).toBe(0)
+      return sent.find((frame) => frame.id === id)!
+    }
+    try {
+      await mkdir(root)
+      await writeFile(join(root, 'a.txt'), 'hello')
+      await writeFile(outside, 'outside')
+      await symlink(outside, join(root, 'escape'))
+      const read = { root, cwd: root, path: join(root, 'a.txt'), knownPath: false, repoRoot: root }
+      expect(await query('file.read', read)).toMatchObject({
+        ok: true,
+        answer: { ok: true, content: 'hello' },
+      })
+      expect(await query('file.list', { root, repoRoot: root })).toMatchObject({
+        ok: true,
+        answer: { ok: true, entries: expect.arrayContaining([{ name: 'a.txt', isDir: false }]) },
+      })
+      for (const path of [outside, join(root, 'escape')]) {
+        // A repository read never gains the session's transcript exception.
+        expect(await query('file.read', { ...read, path, knownPath: true })).toMatchObject({
+          ok: false,
+          reason: 'forbidden',
+        })
+      }
+      expect(
+        await query('file.read', {
+          sessionId: 'session',
+          cwd: root,
+          path: outside,
+          knownPath: false,
+        }),
+      ).toMatchObject({ ok: false, reason: 'forbidden' })
+      expect(
+        await query('file.read', {
+          sessionId: 'session',
+          cwd: root,
+          path: outside,
+          knownPath: true,
+        }),
+      ).toMatchObject({ ok: true, answer: { content: 'outside' } })
+      expect(await query('file.read', { root, path: outside })).toMatchObject({
+        ok: false,
+        reason: 'forbidden',
+      })
+      expect(await query('file.list', { root, path: dir, repoRoot: root })).toMatchObject({
+        ok: false,
+        reason: 'forbidden',
+      })
+      await writeFile(join(root, 'large.txt'), Buffer.alloc(FILE_READ_MAX_BYTES + 1, 'a'))
+      const large = await query('file.read', { ...read, path: join(root, 'large.txt') })
+      expect(large).toMatchObject({
+        ok: false,
+        reason: 'result-too-large',
+        message: expect.stringContaining('too large to show'),
+      })
+      expect(large).not.toHaveProperty('answer')
+      // JSON expansion can exceed the kind cap even below the disk byte limit.
+      await writeFile(join(root, 'escaped.txt'), '\\'.repeat(FILE_READ_MAX_BYTES))
+      const expanded = await query('file.read', { ...read, path: join(root, 'escaped.txt') })
+      expect(expanded).toMatchObject({ ok: false, reason: 'result-too-large' })
+      expect(expanded).not.toHaveProperty('answer')
+    } finally {
+      runner.linkDown()
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
   it('answers with the handler result', async () => {
     const { runner, ask, answerTo } = harness()
     const id = ask({ text: 'hello' })

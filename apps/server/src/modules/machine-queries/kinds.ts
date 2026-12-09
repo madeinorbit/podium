@@ -15,6 +15,7 @@
 import type { MachineId, UserId } from '@podium/model'
 import type { AnyMachineQueryKind } from '@podium/protocol'
 import type { z } from 'zod'
+import type { SessionStore } from '../../store'
 import type { MachinesService } from '../machines/service'
 
 /** What a kind's `mayAsk` gets. */
@@ -28,12 +29,25 @@ export interface MayAskInput<Q extends AnyMachineQueryKind = AnyMachineQueryKind
   readonly machines: Pick<MachinesService, 'capabilityRejection' | 'machineName'>
   /** May this member use this machine now (`use`, with today's role and grants)? */
   readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
+  /** Stored facts only: a kind never acquires a resident session to answer a request. */
+  readonly store: SessionStore
+}
+
+export type ForMachineContext = Omit<MayAskInput, 'request' | 'member'> & {
+  readonly member: UserId | undefined
 }
 
 export interface ServerQueryKind<Q extends AnyMachineQueryKind = AnyMachineQueryKind> {
   readonly kind: Q
   /** Required when the kind lists `'member'`. Throws a refusal for a person, or returns. */
   readonly mayAsk?: (input: MayAskInput<Q>) => Promise<void> | void
+  /** Discard these fields from the caller's request before parsing or checking access. */
+  readonly serverFields?: readonly (keyof z.output<Q['request']> & string)[]
+  /** Fill server-owned fields from stored facts before dispatch, for every asker. */
+  readonly forMachine?: (
+    request: z.output<Q['request']>,
+    context: ForMachineContext,
+  ) => z.input<Q['request']> | Promise<z.input<Q['request']>>
 }
 
 export interface MachineQueryKinds {

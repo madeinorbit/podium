@@ -16,10 +16,7 @@
  * store reads them; inputs match exactly what it sends.
  */
 
-import type {
-  DraftIssueArtifactInput,
-  IssueUpdatePatch,
-} from '@podium/commands'
+import type { DraftIssueArtifactInput, IssueUpdatePatch } from '@podium/commands'
 import type {
   AgentKind,
   ArtifactId,
@@ -46,6 +43,7 @@ import type {
   SyncSubmitReply,
 } from '@podium/protocol'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
+import type { MachineQueryApi } from './machine-queries'
 
 export interface ApiQuery<I, O> {
   query(input: I): Promise<O>
@@ -104,7 +102,7 @@ type WithMutationId<T> = T & { mutationId?: MutationId }
  * the note; the fix is the three-parameter form, whose third parameter is the
  * caller-facing input type this mirror must match.
  */
-export interface PodiumClientApi {
+export interface PodiumClientApi extends MachineQueryApi {
   sync: {
     /**
      * The sync write entry point (ADR 12 D2): every queued command goes here, and
@@ -309,9 +307,9 @@ export interface PodiumClientApi {
     clear: ApiMutation<WithMutationId<{ keys: string[] }>, LayoutSnapshot>
   }
   /**
-   * `read` and `write` mirror the server's inputs as UNIONS, not as one flat
+   * `write` mirrors the server's inputs as a UNION, not as one flat
    * object with everything optional, because that is what the router declares
-   * (`FILE_QUERIES.read`, `filesWriteInput`) — and it is the shape `FileScope`
+   * (`filesWriteInput`) — and it is the shape `FileScope`
    * already branches on. A flat optional object only ever passed by accident:
    * `query`/`mutate` are METHODS, so their parameters check bivariantly, and the
    * flat form satisfied that check in the router→mirror direction only while the
@@ -324,18 +322,11 @@ export interface PodiumClientApi {
    * server binds `MachineIdField` — the router→mirror direction still holds.
    */
   files: {
-    read: ApiQuery<
-      | { sessionId: SessionId; path: string }
-      // Artifact-snapshot reads (#441).
-      | { issueId: IssueId; artifactId: ArtifactId; path: string }
-      | { machineId?: MachineId; root: string; path: string },
-      unknown
-    >
+    read: ApiQuery<{ issueId: IssueId; artifactId: ArtifactId; path: string }, unknown>
     write: ApiMutation<
       | { sessionId: SessionId; path: string; content: string; baseHash?: string }
       | { machineId?: MachineId; root: string; path: string; content: string; baseHash?: string }
     >
-    list: ApiQuery<{ machineId?: MachineId; root: string; path?: string }, unknown>
   }
   /** Git dock panel [POD-114] — raw output of fixed read-only repo ops. */
   git: {
@@ -371,5 +362,4 @@ export interface PodiumClientApi {
      *  which is the live reading and keeps no record of itself. */
     history: ApiQuery<{ days?: number } | void, QuotaWindowHistoryWire[]>
   }
-  
 }

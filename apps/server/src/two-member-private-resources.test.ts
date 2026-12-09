@@ -1,3 +1,4 @@
+import { askMachine } from '@podium/client-core/machine-queries'
 import {
   actorAgent,
   asAgentIdentityId,
@@ -6,6 +7,7 @@ import {
   type SessionId,
   subscriptionRowIdOf,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { writesIntoGitDir } from './modules/machines/rpc'
@@ -37,7 +39,11 @@ const askedPaths = (machine: 'alice' | 'bob') =>
   f
     .daemonFrames(f.machines[machine])
     .flatMap((frame) =>
-      frame.type === 'fileAssetRequest' || frame.type === 'fileReadRequest' ? [frame.path] : [],
+      frame.type === 'fileAssetRequest'
+        ? [frame.path]
+        : frame.type === 'machineQuery' && frame.kind === 'file.read'
+          ? [(frame.request as { path: string }).path]
+          : [],
     )
 
 /** A task grant from Alice to Bob, the way sharing a task wrote one. It must open
@@ -104,23 +110,32 @@ describe('MU-08: session and worktree file bytes are the owner’s', () => {
   })
 
   it('control: Bob reads his own session’s file over tRPC', async () => {
-    const read = await (await trpc('bob')).files.read.query({
+    const read = await askMachine(await trpc('bob'), MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
       sessionId: f.sessions.bob,
       path: 'trpc-own.txt',
     })
-    expect(read).toMatchObject({ ok: true, content: 'fixture text of trpc-own.txt' })
+    expect(read).toMatchObject({
+      ok: true,
+      content: expect.stringMatching(/fixture text of .*trpc-own.txt$/),
+    })
   })
 
   it('admin Alice cannot read, list or search Bob’s session or machine files over tRPC', async () => {
     const alice = await trpc('alice')
     await expect(
-      alice.files.read.query({ sessionId: f.sessions.bob, path: 'trpc-probe.txt' }),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+        sessionId: f.sessions.bob,
+        path: 'trpc-probe.txt',
+      }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
     await expect(
-      alice.files.read.query({ root: REPO_PATH, machineId: f.machines.bob, path: 'trpc-root.txt' }),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+        root: REPO_PATH,
+        path: 'trpc-root.txt',
+      }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
     await expect(
-      alice.files.list.query({ root: REPO_PATH, machineId: f.machines.bob } as never),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileList, f.machines.bob, { root: REPO_PATH }),
     ).rejects.toThrow(/NOT_FOUND|not found/i)
     expect(askedPaths('bob')).not.toContain('trpc-probe.txt')
   })
@@ -156,7 +171,10 @@ describe('MU-08: transcripts are the owner’s, and a task grant opens none', ()
         (await trpc('bob')).sessions.read.query({ sessionId: f.sessions.alice }),
       ).rejects.toThrow(/NOT_FOUND/)
       await expect(
-        (await trpc('bob')).files.read.query({ sessionId: f.sessions.alice, path: 'grant.txt' }),
+        askMachine(await trpc('bob'), MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+          sessionId: f.sessions.alice,
+          path: 'grant.txt',
+        }),
       ).rejects.toThrow(/NOT_FOUND|not found/i)
     })
   })

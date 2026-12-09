@@ -1,4 +1,11 @@
+import type { FileReadAnswer } from '@podium/protocol'
 import type { PodiumClientApi } from '../api'
+import {
+  askMachine,
+  isMachineQueryError,
+  MachineQueryError,
+  machineQueryReasonText,
+} from '../machine-queries'
 import type { FileScope } from '../values'
 import type { CommandDeps } from './context'
 import { reportCommandFailure } from './failures'
@@ -9,19 +16,73 @@ export function createFilesCommands<TApi extends PodiumClientApi>(
   report: (error: unknown) => void,
 ): FilesCommands<TApi> {
   const api = rt.api
+  const target = (scope: FileScope) => {
+    const machine =
+      scope.kind === 'worktree'
+        ? (scope.machineId ?? rt.fileMachine?.(scope))
+        : rt.fileMachine?.(scope)
+    if (machine === undefined)
+      throw new MachineQueryError(
+        'forbidden',
+        'The machine for this file is unavailable. Open its session or checkout and try again.',
+      )
+    return machine
+  }
+  const askFile = async <T>(
+    machine: ReturnType<typeof target>,
+    ask: () => Promise<T>,
+    tooLarge: string,
+  ): Promise<T> => {
+    try {
+      return await ask()
+    } catch (error) {
+      if (!isMachineQueryError(error)) throw error
+      throw new MachineQueryError(
+        error.reason,
+        machineQueryReasonText(error, rt.machineName?.(machine) ?? machine, { tooLarge }) ??
+          error.message,
+      )
+    }
+  }
 
   const commands: FilesCommands<TApi> = {
-    read: ((scope: FileScope, path: string) =>
-      scope.kind === 'session'
-        ? api.files.read.query({ sessionId: scope.sessionId, path })
-        : scope.kind === 'artifact'
-          ? api.files.read.query({ issueId: scope.issueId, artifactId: scope.artifactId, path })
-          : api.files.read.query({
-              machineId: scope.machineId,
-              root: scope.root,
-              path,
-            })) as FilesCommands<TApi>['read'],
-    list: ((args) => api.files.list.query(args)) as FilesCommands<TApi>['list'],
+    read: async (scope: FileScope, path: string): Promise<FileReadAnswer> => {
+      if (scope.kind === 'artifact')
+        return (await api.files.read.query({
+          issueId: scope.issueId,
+          artifactId: scope.artifactId,
+          path,
+        })) as FileReadAnswer
+      const machine = target(scope)
+      // File schemas belong to this request, not the always-loaded client root.
+      const { MACHINE_QUERY_KINDS, FILE_READ_TOO_LARGE } = await import('@podium/protocol')
+      return await askFile(
+        machine,
+        () =>
+          askMachine(
+            api,
+            MACHINE_QUERY_KINDS.fileRead,
+            machine,
+            scope.kind === 'session'
+              ? { sessionId: scope.sessionId, path }
+              : { root: scope.root, path },
+          ),
+        FILE_READ_TOO_LARGE,
+      )
+    },
+    list: async (args) => {
+      const machine = target({ kind: 'worktree', ...args })
+      const { MACHINE_QUERY_KINDS } = await import('@podium/protocol')
+      return await askFile(
+        machine,
+        () =>
+          askMachine(api, MACHINE_QUERY_KINDS.fileList, machine, {
+            root: args.root,
+            ...(args.path !== undefined ? { path: args.path } : {}),
+          }),
+        'The folder listing is too large to show.',
+      )
+    },
     status: ((args) => api.git.status.query(args)) as FilesCommands<TApi>['status'],
     log: ((args) => api.git.log.query(args)) as FilesCommands<TApi>['log'],
     diff: ((args) => api.git.diffFile.query(args)) as FilesCommands<TApi>['diff'],

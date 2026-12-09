@@ -7379,10 +7379,9 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w/nested', machineId)
     const root = '/w/nested/escape'
     void reg.modules.rpc.listDir({ machineId, root })
-    void reg.modules.rpc.readFile({ machineId, root, path: `${root}/a` })
     void reg.modules.rpc.readAsset({ machineId, root, path: 'a.png' })
     void reg.modules.rpc.writeFile({ machineId, root, path: `${root}/a`, content: 'x' })
-    const types = ['dirListRequest', 'fileReadRequest', 'fileAssetRequest', 'fileWriteRequest']
+    const types = ['dirListRequest', 'fileAssetRequest', 'fileWriteRequest']
     await expect.poll(() => types.every((type) => daemon.some((m) => m.type === type))).toBe(true)
     for (const type of types) {
       const frame = daemon.find((m) => m.type === type) as { repoRoot?: string } | undefined
@@ -7399,10 +7398,6 @@ describe('listDir routing', () => {
     const root = '/elsewhere'
     const refusal = 'root is not a known repository path'
     expect(await reg.modules.rpc.listDir({ machineId, root })).toMatchObject({
-      ok: false,
-      error: refusal,
-    })
-    expect(await reg.modules.rpc.readFile({ machineId, root, path: `${root}/a` })).toMatchObject({
       ok: false,
       error: refusal,
     })
@@ -7448,10 +7443,6 @@ describe('listDir routing', () => {
     const error = REPO_ROOT_UNCHECKED
     const rpc = reg.modules.rpc
     expect(await rpc.listDir({ machineId, root })).toMatchObject({ ok: false, error })
-    expect(await rpc.readFile({ machineId, root, path: '/w/a' })).toMatchObject({
-      ok: false,
-      error,
-    })
     expect(await rpc.readAsset({ machineId, root, path: 'a.png' })).toMatchObject({
       ok: false,
       error,

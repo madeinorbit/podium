@@ -114,7 +114,6 @@ export const DAEMON_FRAME_PORTS = {
   codexCompleteResult: ['rpc'],
   imageUploadResult: ['rpc'],
   transcriptReadResult: ['rpc'],
-  fileReadResult: ['rpc'],
   fileWriteResult: ['rpc'],
   fileAssetResult: ['rpc'],
   dirListResult: ['rpc'],

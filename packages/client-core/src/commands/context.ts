@@ -1,4 +1,11 @@
-import type { IssueId, MutationId, PersonalPreferences, SessionId, UserId } from '@podium/model'
+import type {
+  IssueId,
+  MachineId,
+  MutationId,
+  PersonalPreferences,
+  SessionId,
+  UserId,
+} from '@podium/model'
 import type { PodiumClientApi } from '../api'
 import type { NoticeSink } from '../notices'
 import type { EngineOutbox, OutboxKinds } from '../runtime-root/outbox/wiring'
@@ -10,11 +17,15 @@ import type {
   TaskSpawnOutcome,
 } from '../spawn-agent'
 import type { Router } from '../ui-state'
+import type { FileScope } from '../values'
 
 export interface CommandDeps<TApi extends PodiumClientApi> {
   readonly ui: import('../ui/ui-store').UiStore
   readonly autoContinueDialog: import('../ui/view-models').AutoContinueDialogModel
   readonly api: TApi
+  /** Resolve an unpinned file scope from the caller's held records, never from this host. */
+  fileMachine?(scope: FileScope): MachineId | undefined
+  machineName?(machineId: MachineId): string | undefined
   readonly outbox: EngineOutbox
   /**
    * The session's spec revision as the replica holds it (POD-6399): what an

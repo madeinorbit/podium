@@ -917,6 +917,22 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     return createCommands({
       autoContinueDialog: this.autoContinueDialog,
       api: this.api,
+      fileMachine: (scope) => {
+        if (scope.kind === 'session')
+          return this.replica.row?.('sessions', scope.sessionId)?.machineId
+        if (scope.kind !== 'worktree') return undefined
+        const machines = new Set(
+          this.repositories()
+            .filter((repo) => isMachinePathWithinRoot(repo.path, scope.root))
+            .map((repo) => repo.machineId),
+        )
+        if (machines.size > 1)
+          throw new Error(
+            'This checkout is registered on several machines. Choose a machine and try again.',
+          )
+        return machines.values().next().value
+      },
+      machineName: (machineId) => this.replica.row?.('machines', machineId)?.name,
       outbox: this.services.outbox.queue,
       userId: this.principal.userId,
       router: this.router,

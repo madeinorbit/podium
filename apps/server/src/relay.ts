@@ -207,6 +207,7 @@ import { IssueAuthorityArbitration } from './modules/issues/authority-arbitratio
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/fleet/dir-browse'
+import './modules/files/machine-queries'
 import './modules/hibernation/settings'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
@@ -1862,6 +1863,7 @@ export class SessionRegistry {
     const machineQueryLink = (machineId: MachineId): boolean =>
       machines.hasDaemon(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
     const machineQueries = new MachineQueryService({
+      store: this.store,
       link: (machineId) => machines.daemonLink(machineId),
       linkSupports: machineQueryLink,
       send: (machineId, message) => {

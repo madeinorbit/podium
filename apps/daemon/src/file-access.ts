@@ -12,13 +12,13 @@ import {
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type {
   FileAssetResultMessage,
-  FileReadResultMessage,
+  FileReadAnswer,
   FileWriteResultMessage,
 } from '@podium/protocol'
 
-const MAX_FILE_BYTES = 2 * 1024 * 1024
+import { FILE_READ_MAX_BYTES } from '@podium/protocol'
 
-type ReadResult = Omit<FileReadResultMessage, 'type' | 'requestId'>
+type ReadResult = FileReadAnswer
 type WriteResult = Omit<FileWriteResultMessage, 'type' | 'requestId'>
 
 /** True when `child` is `parent` or nested under it (no `..` escape). Both args
@@ -165,6 +165,7 @@ export async function readFileSandboxed(opts: {
   knownPath: boolean
   /** The registered repository the server matched `cwd` to; see {@link sandboxRoot}. */
   repoRoot?: string
+  signal?: AbortSignal
 }): Promise<ReadResult> {
   const { cwd, path, repoRoot } = opts
   // The transcript-known exception belongs to a session; a repository root has none.
@@ -183,8 +184,18 @@ export async function readFileSandboxed(opts: {
   if (!opened.ok) return { ok: false, path, error: opened.error }
   const { fh } = opened
   try {
-    if (opened.size > MAX_FILE_BYTES) return { ok: false, path, tooLarge: true }
-    const buf = await fh.readFile()
+    if (opened.size > FILE_READ_MAX_BYTES) return { ok: false, path, tooLarge: true }
+    // Bound the read itself too: a file may grow after fstat. No oversized content is sent.
+    const bytes = Buffer.alloc(FILE_READ_MAX_BYTES + 1)
+    let length = 0
+    while (length < bytes.length) {
+      opts.signal?.throwIfAborted()
+      const read = await fh.read(bytes, length, bytes.length - length, length)
+      if (read.bytesRead === 0) break
+      length += read.bytesRead
+    }
+    if (length > FILE_READ_MAX_BYTES) return { ok: false, path, tooLarge: true }
+    const buf = bytes.subarray(0, length)
     if (isBinary(buf)) return { ok: false, path, binary: true }
     return { ok: true, path, content: buf.toString('utf8'), baseHash: opened.sig }
   } catch {

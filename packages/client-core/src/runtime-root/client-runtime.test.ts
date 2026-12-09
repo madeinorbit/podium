@@ -897,6 +897,39 @@ describe('artifact file tabs (#441)', () => {
     engine.stop()
   })
 
+  it('file reads use the stored session machine and the sole checkout machine', async () => {
+    const api = makeApi()
+    const ask = vi.fn(async () => ({
+      ok: true,
+      answer: { ok: true, path: '/repo/a', content: 'read' },
+    }))
+    api.machineQueries = { ask: { query: ask } }
+    const { engine } = makeEngine({ api, networkEnabled: false })
+    engine.replica.applySnapshot('sessions', [
+      { ...session('s-file', '/repo'), machineId: 'm-session' },
+    ] as never)
+    await engine.commands.files.read(
+      { kind: 'session', sessionId: asSessionId('s-file') },
+      '/repo/a',
+    )
+    await engine.commands.files.read({ kind: 'worktree', root: KNOWN_REPO.path }, 'a')
+    expect(ask.mock.calls).toEqual([
+      [
+        {
+          machineId: 'm-session',
+          kind: 'file.read',
+          request: { sessionId: 's-file', path: '/repo/a' },
+        },
+        undefined,
+      ],
+      [
+        { machineId: 'm-known', kind: 'file.read', request: { root: KNOWN_REPO.path, path: 'a' } },
+        undefined,
+      ],
+    ])
+    engine.dispose()
+  })
+
   it('readFileScoped routes artifact scope to the artifact input; writes are rejected', async () => {
     const api = makeApi()
     const reads: unknown[] = []
@@ -908,7 +941,6 @@ describe('artifact file tabs (#441)', () => {
         }),
       },
       write: { mutate: vi.fn(async () => ({ ok: true })) },
-      list: { query: vi.fn(async () => ({})) },
     }
     const { engine } = makeEngine({ api })
     engine.start()

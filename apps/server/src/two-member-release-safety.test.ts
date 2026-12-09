@@ -1,3 +1,4 @@
+import { askMachine } from '@podium/client-core/machine-queries'
 /** Release witnesses added after the owning tasks: actual caller/root resolution
  * for MU-08, disabled module callers, and MU-30 on a machine shared both ways. */
 import {
@@ -9,6 +10,7 @@ import {
   type UsageBucketWire,
   type UsageSourceWire,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
@@ -208,9 +210,12 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     git.mockClear()
     const wrongMachine = { machineId: f.machines.bob, root: '/alice-only-checkout' }
     await expect(bob.git.status.query(wrongMachine)).rejects.toThrow(/known repository/i)
-    await expect(bob.files.read.query({ ...wrongMachine, path: 'private.txt' })).rejects.toThrow(
-      /known repository/i,
-    )
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+        root: wrongMachine.root,
+        path: 'private.txt',
+      }),
+    ).rejects.toThrow(/known repository/i)
     await expect(
       bob.files.write.mutate({ ...wrongMachine, path: 'private.txt', content: 'no' }),
     ).rejects.toThrow(/known repository/i)
@@ -247,16 +252,22 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
       selected = f.machines.alice
       return roots
     })
+    const paths = repos.listRepoPaths.bind(repos)
+    vi.spyOn(repos, 'listRepoPaths').mockImplementation(async (machineId) => {
+      const roots = await paths(machineId)
+      selected = f.machines.alice
+      return roots
+    })
     const requests = () =>
       [f.machines.alice, f.machines.bob].flatMap((machineId) =>
         f
           .daemonFrames(machineId)
           .flatMap((frame) =>
-            ((frame.type === 'repoOpRequest' ||
-              frame.type === 'fileReadRequest' ||
-              frame.type === 'fileWriteRequest') &&
+            ((frame.type === 'repoOpRequest' || frame.type === 'fileWriteRequest') &&
               frame.cwd === root) ||
-            (frame.type === 'dirListRequest' && frame.root === root)
+            (frame.type === 'machineQuery' &&
+              (frame.kind === 'file.read' || frame.kind === 'file.list') &&
+              (frame.request as { root: string }).root === root)
               ? [{ machineId, frame }]
               : [],
           ),
@@ -265,11 +276,14 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
       route === 'git'
         ? bob.git.status.query({ root })
         : route === 'read'
-          ? bob.files.read.query({ root, path: `${root}/private.txt` })
+          ? askMachine(bob, MACHINE_QUERY_KINDS.fileRead, f.machines.bob, {
+              root,
+              path: `${root}/private.txt`,
+            })
           : route === 'write'
             ? bob.files.write.mutate({ root, path: `${root}/private.txt`, content: 'owner-only' })
             : route === 'list'
-              ? bob.files.list.query({ root })
+              ? askMachine(bob, MACHINE_QUERY_KINDS.fileList, f.machines.bob, { root })
               : bob.files.search.query({ root, query: '' })
     await vi.waitFor(() => expect(requests()).toHaveLength(1))
     const request = requests()[0]!
@@ -287,13 +301,12 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
         requestId: frame.requestId,
         ok: true,
       })
-    else if (frame.type === 'dirListRequest')
+    else if (frame.type === 'machineQuery' && frame.kind === 'file.list')
       await registry().gateway.routeDaemonFrame(machineId, {
-        type: 'dirListResult',
-        requestId: frame.requestId,
+        type: 'machineQueryAnswer',
+        id: frame.id,
         ok: true,
-        path: frame.path,
-        entries: [],
+        answer: { ok: true, path: root, entries: [] },
       })
     // File reads are answered by the fixture's normal daemon handler.
     await pending
@@ -304,11 +317,7 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     expect(requests().filter((item) => item.machineId === f.machines.alice)).toEqual([])
   })
 
-  it.each([
-    'read',
-    'write',
-    'list',
-  ] as const)('refuses an ambiguous root through %s without dispatching', async (route) => {
+  it('refuses an ambiguous root for a file write without dispatching', async () => {
     const bob = (await f.as('bob')).trpc
     const defaultMachine = vi
       .spyOn(registry().modules.machines, 'defaultMachine')
@@ -319,12 +328,11 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
     // Both machines register /repo. Owning the current default does not
     // disambiguate the repository, and must not send a request to either host.
     const root = REPO_PATH
-    const pending =
-      route === 'read'
-        ? bob.files.read.query({ root, path: `${root}/private.txt` })
-        : route === 'write'
-          ? bob.files.write.mutate({ root, path: `${root}/private.txt`, content: 'owner-only' })
-          : bob.files.list.query({ root })
+    const pending = bob.files.write.mutate({
+      root,
+      path: `${root}/private.txt`,
+      content: 'owner-only',
+    })
     await expect(pending).rejects.toMatchObject({
       message: 'repository root is registered on several machines; specify machineId',
       data: { code: 'BAD_REQUEST' },

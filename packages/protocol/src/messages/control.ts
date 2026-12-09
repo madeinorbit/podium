@@ -10,7 +10,6 @@ import { DirOpRequestMessage, RepoOpRequestMessage, ScanReposRequestMessage } fr
 import {
   DirListRequestMessage,
   FileAssetRequestMessage,
-  FileReadRequestMessage,
   FileWriteRequestMessage,
   ImageUploadRequestMessage,
 } from './files'
@@ -169,7 +168,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   MemoryBreakdownRequestMessage,
   ReclaimDiskEstimateRequestMessage,
   TranscriptReadRequestMessage,
-  FileReadRequestMessage,
   FileAssetRequestMessage,
   FileWriteRequestMessage,
   DirListRequestMessage,

@@ -292,8 +292,13 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
     expect(later.some((m) => m.type === 'machineQuery')).toBe(false)
   })
 
-  it('a successful ask runs no write statement on the server', async () => {
+  it.each([
+    'dir.browse',
+    'file.read',
+    'file.list',
+  ] as const)('a successful %s asks without writing a server statement', async (kind) => {
     const { call, registry, laptop, laptopMessages } = await fleet()
+    await registry.sessionStore.repos.addRepo('/work', laptop)
     // The attach in `fleet()` records availability after it returns; let that land first.
     await settleAttach(registry)
     const writes: string[] = []
@@ -304,13 +309,24 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
       writes.push(observation.sql)
     })
     try {
-      const asked = call.machineQueries.ask({ machineId: laptop, kind: 'dir.browse', request: {} })
+      const request =
+        kind === 'file.read'
+          ? { root: '/work', path: '/work/a' }
+          : kind === 'file.list'
+            ? { root: '/work' }
+            : {}
+      const asked = call.machineQueries.ask({ machineId: laptop, kind, request })
       await expect.poll(() => laptopMessages.some((m) => m.type === 'machineQuery')).toBe(true)
       await registry.gateway.routeDaemonFrame(laptop, {
         type: 'machineQueryAnswer',
         id: sentQuery(laptopMessages).id,
         ok: true,
-        answer: { path: '/work', homePath: '/work', parentPath: '/', entries: [] },
+        answer:
+          kind === 'file.read'
+            ? { ok: true, path: '/work/a', content: 'hello' }
+            : kind === 'file.list'
+              ? { ok: true, path: '/work', entries: [] }
+              : { path: '/work', homePath: '/work', parentPath: '/', entries: [] },
       })
       await expect(asked).resolves.toMatchObject({ ok: true })
     } finally {

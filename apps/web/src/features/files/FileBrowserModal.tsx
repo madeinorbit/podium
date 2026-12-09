@@ -82,11 +82,16 @@ export const FileBrowserModal = observer(function FileBrowserModal({
           </Button>
         </div>
         {error && (
-          <div className="border-b border-border px-3.5 py-2 text-xs text-destructive">{error}</div>
+          <div className="border-b border-border px-3.5 py-2 text-xs text-destructive">
+            {error}
+            <Button variant="outline" size="sm" className="ml-3" onClick={() => void load(path)}>
+              Try again
+            </Button>
+          </div>
         )}
         <div className="min-h-[180px] flex-1 overflow-y-auto p-1.5" aria-busy={loading}>
           {loading && <div className="p-3 text-xs text-muted-foreground/70">Loading…</div>}
-          {!loading && entries.length === 0 && (
+          {!loading && !error && entries.length === 0 && (
             <div className="p-3 text-xs text-muted-foreground/70">Empty.</div>
           )}
           {!loading &&

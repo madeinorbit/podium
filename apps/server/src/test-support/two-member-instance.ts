@@ -246,13 +246,13 @@ function fakeDaemonAnswer(
       size: bytes.length,
     }
   }
-  if (msg.type === 'fileReadRequest') {
+  if (msg.type === 'machineQuery' && msg.kind === 'file.read') {
+    const request = msg.request as { path: string }
     return {
-      type: 'fileReadResult',
-      requestId: msg.requestId,
+      type: 'machineQueryAnswer',
+      id: msg.id,
       ok: true,
-      path: msg.path,
-      content: `fixture text of ${msg.path}`,
+      answer: { ok: true, path: request.path, content: `fixture text of ${request.path}` },
     }
   }
   // Usage and plan quota answer with the machine's name as its hostname.

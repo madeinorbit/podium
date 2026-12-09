@@ -1,39 +1,32 @@
 import { TranscriptItem } from '@podium/model'
 import { describe, expect, it } from 'vitest'
+import { ControlMessage, DaemonMessage } from './daemon'
 import {
   DirListRequestMessage,
   DirListResultMessage,
-  FileReadRequestMessage,
-  FileReadResultMessage,
   FileWriteRequestMessage,
   FileWriteResultMessage,
 } from './messages'
-import { ControlMessage, DaemonMessage } from './daemon'
+import { MACHINE_QUERY_KINDS } from './messages/machine-queries'
 
 describe('file RPC messages', () => {
-  it('parses a fileReadRequest with the knownPath flag', () => {
-    const msg = {
-      type: 'fileReadRequest',
-      requestId: 'fr1',
-      cwd: '/repo',
-      path: '/repo/a.ts',
-      knownPath: false,
-    }
-    expect(FileReadRequestMessage.parse(msg)).toEqual(msg)
-    expect(ControlMessage.parse(msg)).toEqual(msg)
-  })
-
-  it('parses a fileReadResult carrying content + baseHash', () => {
-    const msg = {
-      type: 'fileReadResult',
-      requestId: 'fr1',
-      ok: true,
-      path: '/repo/a.ts',
-      content: 'hi',
-      baseHash: '123:2',
-    }
-    expect(FileReadResultMessage.parse(msg)).toMatchObject({ ok: true, content: 'hi' })
-    expect(DaemonMessage.parse(msg)).toMatchObject({ type: 'fileReadResult' })
+  it('declares file.read with server-supplied sandbox fields', () => {
+    expect(
+      MACHINE_QUERY_KINDS.fileRead.request.parse({
+        sessionId: 's1',
+        path: '/repo/a.ts',
+        cwd: '/repo',
+        knownPath: false,
+      }),
+    ).toMatchObject({ cwd: '/repo', knownPath: false })
+    expect(
+      MACHINE_QUERY_KINDS.fileRead.answer.parse({
+        ok: true,
+        path: '/repo/a.ts',
+        content: 'hi',
+        baseHash: '123:2',
+      }),
+    ).toMatchObject({ content: 'hi' })
   })
 
   it('parses a fileWriteRequest and a conflict result', () => {

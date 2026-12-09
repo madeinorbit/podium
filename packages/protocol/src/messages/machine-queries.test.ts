@@ -66,6 +66,20 @@ describe('declaring a machine query kind', () => {
     expect(request.safeParse({ path: 'p'.repeat(4096) }).success).toBe(true)
     expect(request.safeParse({ path: 'p'.repeat(4097) }).success).toBe(false)
   })
+
+  it('declares file viewer kinds with ten-second limits and a four-MiB read answer', () => {
+    expect(MACHINE_QUERY_KINDS.fileRead).toMatchObject({
+      kind: 'file.read',
+      timeoutMs: 10_000,
+      maxAnswerBytes: 4 * 1024 * 1024,
+      askedBy: ['member', 'server'],
+    })
+    expect(MACHINE_QUERY_KINDS.fileList).toMatchObject({
+      kind: 'file.list',
+      timeoutMs: 10_000,
+      askedBy: ['member', 'server'],
+    })
+  })
 })
 
 describe('the frames', () => {

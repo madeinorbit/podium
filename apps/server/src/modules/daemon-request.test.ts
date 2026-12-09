@@ -700,11 +700,13 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
     await expect(
       rpc.dirOp('createFolder', machineId, { parentPath: '/repo', name: 'new' }),
     ).resolves.toEqual({ error: "machine 'Laptop' is offline" })
-    await expect(rpc.readFile({ machineId, root: '/repo', path: '/repo/a.txt' })).resolves.toEqual({
-      ok: false,
-      path: '/repo/a.txt',
-      error: "machine 'Laptop' is offline",
-    })
+    await expect(rpc.readAsset({ machineId, root: '/repo', path: '/repo/a.txt' })).resolves.toEqual(
+      {
+        ok: false,
+        path: '/repo/a.txt',
+        error: "machine 'Laptop' is offline",
+      },
+    )
     expect(toMachine).not.toHaveBeenCalled()
     expect(vi.getTimerCount()).toBe(0)
   })

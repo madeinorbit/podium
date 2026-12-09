@@ -116,7 +116,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   memoryBreakdownRequest: 'refuse',
   reclaimDiskEstimateRequest: 'refuse',
   transcriptRead: 'refuse',
-  fileReadRequest: 'refuse',
   fileAssetRequest: 'refuse',
   fileWriteRequest: 'refuse',
   dirListRequest: 'refuse',

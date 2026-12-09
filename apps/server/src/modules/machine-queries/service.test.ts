@@ -13,7 +13,8 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import '../fleet/dir-browse'
-import { createMachineQueryKinds, machineQueryKinds } from './kinds'
+import '../files/machine-queries'
+import { createMachineQueryKinds, machineQueryKinds, type ServerQueryKind } from './kinds'
 import { MachineQueryRefused } from './refusal'
 import { MachineQueryService } from './service'
 
@@ -29,15 +30,22 @@ const SECRET_QUERY = machineQueryKind({
   secret: true,
 })
 
-function harness(options: { mayAsk?: () => void; connectedSomewhere?: boolean } = {}) {
+function harness(
+  options: {
+    mayAsk?: () => void
+    connectedSomewhere?: boolean
+    prepare?: Partial<ServerQueryKind<typeof TEST_ECHO_QUERY>>
+  } = {},
+) {
   const kinds = createMachineQueryKinds()
-  kinds.define({ kind: TEST_ECHO_QUERY, mayAsk: options.mayAsk ?? (() => {}) })
+  kinds.define({ kind: TEST_ECHO_QUERY, mayAsk: options.mayAsk ?? (() => {}), ...options.prepare })
   kinds.define({ kind: SECRET_QUERY })
   const links = new Map<MachineId, object>([[LAPTOP, { name: 'first link' }]])
   const supports = new Set<MachineId>([LAPTOP])
   const sent: { machineId: MachineId; message: ControlMessage }[] = []
   const unsafe = { reason: undefined as string | undefined }
   const service = new MachineQueryService({
+    store: {} as never,
     kinds,
     link: (machineId) => links.get(machineId),
     linkSupports: (machineId) => supports.has(machineId),
@@ -72,6 +80,45 @@ function harness(options: { mayAsk?: () => void; connectedSomewhere?: boolean } 
 }
 
 describe('asking a machine', () => {
+  it('discards server fields before access and preparation, and sends the server value', async () => {
+    const seen: unknown[] = []
+    const { service, queries, lastQueryId } = harness({
+      prepare: {
+        serverFields: ['serverText'],
+        mayAsk: ({ request }) => {
+          seen.push(request.serverText)
+        },
+        forMachine: (request) => {
+          seen.push(request.serverText)
+          return { ...request, serverText: 'server value' }
+        },
+      },
+    })
+    const request = { text: 'hello', serverText: { forged: true } }
+    const asked = service.ask(TEST_ECHO_QUERY, LAPTOP, request as never, { member: MEMBER })
+    await vi.waitFor(() => expect(queries()).toHaveLength(1))
+    expect(seen).toEqual([undefined, undefined])
+    const message = queries()[0]!.message
+    expect(message).toMatchObject({ request: { text: 'hello', serverText: 'server value' } })
+    expect(request.serverText).toEqual({ forged: true })
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: lastQueryId(),
+      ok: true,
+      answer: { text: (message as { request: { serverText: string } }).request.serverText },
+    })
+    await expect(asked).resolves.toEqual({ text: 'server value' })
+  })
+
+  it('prepares server asks too, and rejects an invalid prepared request without sending', async () => {
+    const { service, sent, refusal } = harness({
+      prepare: { forMachine: () => ({ text: 7 }) as never },
+    })
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'hello' }))).reason).toBe(
+      'invalid',
+    )
+    expect(sent).toEqual([])
+  })
   it('sends one frame and answers with the parsed answer', async () => {
     const { service, queries, lastQueryId } = harness()
     const asked = service.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'hello' })
@@ -303,7 +350,11 @@ describe('nothing outlives a query', () => {
         secretLinkUnsafe: vi.fn(),
         mayUseMachine: vi.fn(),
       }
-      const service = new MachineQueryService({ ...deps, machines: {} as never })
+      const service = new MachineQueryService({
+        ...deps,
+        machines: {} as never,
+        store: {} as never,
+      })
       // One query answered first, so the idle state is the one after real use.
       const { service: used, lastQueryId } = harness()
       const asked = used.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'hi' })
@@ -356,6 +407,7 @@ describe('dir.browse access', () => {
     const capabilityRejection = vi.fn(async () => rejection)
     const link = {}
     const service = new MachineQueryService({
+      store: {} as never,
       link: () => link,
       linkSupports: () => true,
       send: (_machineId, message) => {

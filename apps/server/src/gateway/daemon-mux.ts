@@ -195,7 +195,6 @@ const DISPATCH: Dispatcher = {
   codexCompleteResult: toRpc,
   imageUploadResult: toRpc,
   transcriptReadResult: toRpc,
-  fileReadResult: toRpc,
   fileWriteResult: toRpc,
   fileAssetResult: toRpc,
   dirListResult: toRpc,

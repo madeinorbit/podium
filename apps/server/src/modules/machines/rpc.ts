@@ -42,7 +42,6 @@ import type {
   DirListResultMessage,
   DirOp,
   FileAssetResultMessage,
-  FileReadResultMessage,
   FileWriteResultMessage,
   GitHubCliResultMessage,
   HandoffBindingExportInstruction,
@@ -316,7 +315,6 @@ const GIT_STATE_PROBE = daemonRequestKind<Payload<GitStateProbeResultMessage>>('
 const GIT_STATE_PROBE_TIMEOUT_MS = 60_000
 const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
 const IMAGE_UPLOAD = daemonRequestKind<{ path: string; error?: string }>('iu')
-const FILE_READ = daemonRequestKind<Payload<FileReadResultMessage>>('fr')
 const FILE_ASSET = daemonRequestKind<Payload<FileAssetResultMessage>>('fa')
 const FILE_WRITE = daemonRequestKind<Payload<FileWriteResultMessage>>('fw')
 const DIR_LIST = daemonRequestKind<Payload<DirListResultMessage>>('dl')
@@ -469,8 +467,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
       ...(msg.tail === undefined ? {} : { tail: msg.tail }),
       hasMore: msg.hasMore,
     }),
-  fileReadResult: (broker, machineId, msg) =>
-    void broker.settle(FILE_READ, msg.requestId, machineId, payloadOf(msg)),
   fileAssetResult: (broker, machineId, msg) =>
     void broker.settle(FILE_ASSET, msg.requestId, machineId, payloadOf(msg)),
   fileWriteResult: (broker, machineId, msg) =>
@@ -2362,55 +2358,6 @@ export class DaemonRpcService {
     )
   }
 
-  async readFile(
-    input:
-      | { sessionId: SessionId; path: string }
-      | { machineId?: MachineId; root: string; path: string },
-  ): Promise<Omit<FileReadResultMessage, 'type' | 'requestId'>> {
-    if ('sessionId' in input) {
-      const session = await this.deps.getSession(input.sessionId)
-      if (!session)
-        return await Promise.resolve({ ok: false, path: input.path, error: 'no session' })
-      const knownPath = knownPathsFor(session.transcriptItems()).has(input.path)
-      return await this.request(
-        FILE_READ,
-        FILE_RPC_TIMEOUT_MS,
-        () => ({ ok: false, path: input.path, error: 'timeout' }),
-        (requestId) => ({
-          type: 'fileReadRequest',
-          requestId,
-          cwd: session.cwd,
-          path: input.path,
-          knownPath,
-        }),
-        session.machineId,
-        async (cause) => ({
-          ok: false,
-          path: input.path,
-          error: await this.offlineText(session.machineId, cause),
-        }),
-      )
-    }
-    return await this.rootRequest(
-      {
-        kind: FILE_READ,
-        timeoutMs: FILE_RPC_TIMEOUT_MS,
-        onTimeout: () => ({ ok: false, path: input.path, error: 'timeout' }),
-        refuse: (error) => ({ ok: false, path: input.path, error }),
-        root: input.root,
-        machineId: await this.fileMachine(input.machineId),
-      },
-      (requestId, repoRoot) => ({
-        type: 'fileReadRequest',
-        requestId,
-        cwd: input.root,
-        path: input.path,
-        knownPath: false,
-        repoRoot,
-      }),
-    )
-  }
-
   async readAsset(
     input:
       | { sessionId: SessionId; path: string; offset?: number; length?: number }
@@ -2450,7 +2397,7 @@ export class DaemonRpcService {
       )
     }
     // Worktree-scoped variant (issue panel artifacts, worktree md images): same
-    // daemon sandbox as fileReadRequest — cwd = the worktree root. Artifact paths
+    // daemon sandbox as file.read — cwd = the worktree root. Artifact paths
     // may be worktree-relative; the daemon realpaths them, so absolutize here.
     const absPath = resolveMachinePath(input.root, input.path)
     return await this.rootRequest(

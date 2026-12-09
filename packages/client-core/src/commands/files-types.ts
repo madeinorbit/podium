@@ -1,17 +1,15 @@
 import type { MachineId } from '@podium/model'
+import type { FileReadAnswer, MACHINE_QUERY_KINDS, QueryAnswer } from '@podium/protocol'
 import type { PodiumClientApi } from '../api'
 import type { FileScope } from '../values'
 
 export interface FilesCommands<TApi extends PodiumClientApi = PodiumClientApi> {
-  read: (
-    scope: FileScope,
-    path: string,
-  ) => Promise<Awaited<ReturnType<TApi['files']['read']['query']>>>
+  read: (scope: FileScope, path: string) => Promise<FileReadAnswer>
   list: (args: {
     machineId?: MachineId
     root: string
     path?: string
-  }) => Promise<Awaited<ReturnType<TApi['files']['list']['query']>>>
+  }) => Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.fileList>>
   /** Git dock panel [POD-114] — read-only checkout inspection (raw git output;
    *  parsing lives in the web viewmodels). */
   status: (args: {

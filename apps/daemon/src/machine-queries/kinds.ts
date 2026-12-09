@@ -23,7 +23,10 @@ export interface QueryRunContext {
 
 /** An outcome of the question a person should read: answered `failed` with this message. */
 export class QueryFailure extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly reason: 'failed' | 'forbidden' | 'result-too-large' = 'failed',
+  ) {
     super(message)
     this.name = 'QueryFailure'
   }

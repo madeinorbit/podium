@@ -7,7 +7,8 @@
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
+import { askMachine, MachineQueryError } from '@podium/client-core/machine-queries'
+import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
@@ -25,8 +26,9 @@ import {
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
 
 /** The test's daemon: it answers every `dir.browse` with `listing`. */
-function answering(socket: WebSocket): { asked: () => number } {
+function answering(socket: WebSocket) {
   let asked = 0
+  let paused = false
   socket.on('message', (raw, isBinary) => {
     if (isBinary) return
     let frame: ControlMessage
@@ -35,17 +37,39 @@ function answering(socket: WebSocket): { asked: () => number } {
     } catch {
       return
     }
+    if (frame.type === 'scanReposRequest') {
+      socket.send(
+        JSON.stringify({
+          type: 'scanReposResult',
+          requestId: frame.requestId,
+          repositories: [],
+          diagnostics: [],
+        }),
+      )
+      return
+    }
     if (frame.type !== 'machineQuery') return
     asked++
+    if (paused) return
     const answer: DaemonMessage = {
       type: 'machineQueryAnswer',
       id: frame.id,
       ok: true,
-      answer: listing,
+      answer:
+        frame.kind === 'file.read'
+          ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
+          : frame.kind === 'file.list'
+            ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
+            : listing,
     }
     socket.send(JSON.stringify(answer))
   })
-  return { asked: () => asked }
+  return {
+    asked: () => asked,
+    pause: () => {
+      paused = true
+    },
+  }
 }
 
 /**
@@ -98,8 +122,70 @@ test.each([
     expect(refused).toMatchObject({ ok: false, reason: 'not-linked-here' })
     expect(machine.asked()).toBe(1)
 
+    await cluster
+      .client(holder)
+      .repos.add.mutate({ machineId: daemon.machineId, path: '/core-test' })
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId: 'file-query-session', machineId: daemon.machineId, status: 'hibernated' },
+    })
+    for (const [kind, request] of [
+      ['file.read', { root: '/core-test', path: '/core-test/a.txt', cwd: '/', knownPath: true }],
+      ['file.list', { root: '/core-test', repoRoot: '/' }],
+      [
+        'file.read',
+        { sessionId: 'file-query-session', path: '/core-test/a.txt', cwd: '/', knownPath: true },
+      ],
+    ] as const) {
+      const fileAsk = (index: number) =>
+        cluster
+          .client(index)
+          .machineQueries.ask.query({ machineId: daemon.machineId, kind, request })
+      expect(await eventually(() => fileAsk(holder), 'ok')).toMatchObject({ ok: true })
+      const sentBefore = machine.asked()
+      const started = performance.now()
+      expect(await fileAsk(0)).toMatchObject({ ok: false, reason: 'not-linked-here' })
+      expect(performance.now() - started).toBeLessThan(1000)
+      expect(machine.asked()).toBe(sentBefore)
+    }
+    // A real server dies during a file read: the web request ends and retry after reconnect works.
+    machine.pause()
+    const beforeRestart = machine.asked()
+    const interrupted = askMachine(
+      cluster.client(holder),
+      MACHINE_QUERY_KINDS.fileRead,
+      daemon.machineId,
+      { root: '/core-test', path: '/core-test/a.txt' },
+    ).catch((error: unknown) => error)
+    const sentBy = Date.now() + 5000
+    while (machine.asked() === beforeRestart && Date.now() < sentBy) await delay(20)
+    expect(machine.asked()).toBeGreaterThan(beforeRestart)
+    await cluster.kill(holder)
+    const error = await interrupted
+    expect(error).toBeInstanceOf(MachineQueryError)
+    expect(['not-connected', 'link-lost']).toContain((error as MachineQueryError).reason)
+    await cluster.start(holder)
+    const reconnected = await cluster.connectDaemon(holder, daemon, [
+      CAP_MACHINE_QUERIES_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
+    answering(reconnected)
+    await reports.attach(socketReportLink(reconnected))
+    await reports.send(inventoryValueItems(fixtureInventory()))
+    expect(
+      await eventually(
+        () =>
+          cluster.client(holder).machineQueries.ask.query({
+            machineId: daemon.machineId,
+            kind: 'file.read',
+            request: { root: '/core-test', path: '/core-test/a.txt' },
+          }),
+        'ok',
+      ),
+    ).toMatchObject({ ok: true, answer: { content: 'hello' } })
+
     // The daemon goes away: every process says the machine is offline.
-    socket.terminate()
+    reconnected.terminate()
     for (const index of [0, holder]) {
       expect(await eventually(() => ask(index), 'machine-offline')).toMatchObject({
         ok: false,

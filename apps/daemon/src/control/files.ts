@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { createLogger } from '@podium/logger'
+import { FILE_READ_TOO_LARGE, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import {
@@ -10,10 +11,45 @@ import {
   readFileSandboxed,
   writeFileSandboxed,
 } from '../file-access'
+import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import { uploadFilePath } from '../upload'
 import type { ControlHandlers, DaemonContext } from './context'
 
 const log = createLogger('daemon:files')
+
+function fileRefusal(error: string | undefined): void {
+  if (
+    error === 'outside workspace' ||
+    error === 'outside repository' ||
+    error === 'repository root required'
+  ) {
+    throw new QueryFailure(error, 'forbidden')
+  }
+}
+
+registerQueryKind(MACHINE_QUERY_KINDS.fileRead, async (request, { signal }) => {
+  if (request.cwd === undefined || request.knownPath === undefined) {
+    throw new QueryFailure('The server did not supply the file sandbox.', 'forbidden')
+  }
+  if ('root' in request && request.repoRoot === undefined) {
+    throw new QueryFailure('repository root required', 'forbidden')
+  }
+  const result = await readFileSandboxed({
+    ...request,
+    cwd: request.cwd,
+    knownPath: request.knownPath,
+    signal,
+  })
+  if (result.tooLarge) throw new QueryFailure(FILE_READ_TOO_LARGE, 'result-too-large')
+  fileRefusal(result.error)
+  return result
+})
+
+registerQueryKind(MACHINE_QUERY_KINDS.fileList, async (request) => {
+  const result = await listDirSandboxed(request)
+  fileRefusal(result.error)
+  return result
+})
 
 async function handleImageUpload(
   ctx: DaemonContext,
@@ -55,32 +91,10 @@ async function handleImageUpload(
  *  hanging until its 10s timeout (audit P0-1) — reply with an error result. */
 export const fileHandlers: Pick<
   ControlHandlers,
-  | 'fileReadRequest'
-  | 'fileAssetRequest'
-  | 'fileWriteRequest'
-  | 'dirListRequest'
-  | 'imageUploadRequest'
+  'fileAssetRequest' | 'fileWriteRequest' | 'dirListRequest' | 'imageUploadRequest'
 > = {
   imageUploadRequest: (ctx, msg) => {
     void handleImageUpload(ctx, msg)
-  },
-  fileReadRequest: (ctx, msg) => {
-    void readFileSandboxed({
-      cwd: msg.cwd,
-      path: msg.path,
-      knownPath: msg.knownPath,
-      ...(msg.repoRoot !== undefined ? { repoRoot: msg.repoRoot } : {}),
-    })
-      .then((r) => ctx.send({ type: 'fileReadResult', requestId: msg.requestId, ...r }))
-      .catch((err) =>
-        ctx.send({
-          type: 'fileReadResult',
-          requestId: msg.requestId,
-          ok: false,
-          path: msg.path,
-          error: String(err),
-        }),
-      )
   },
   fileAssetRequest: (ctx, msg) => {
     void readAssetSandboxed({

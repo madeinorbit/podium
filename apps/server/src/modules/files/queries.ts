@@ -1,24 +1,17 @@
 /**
- * THE FILE QUERIES — `read`, `list` and `search`.
+ * Stored artifact text and file search. Machine file reads/listings use machine queries.
  *
  * A table rather than read contracts: a `visibility` class describes what a
- * command WRITES and a read writes nothing. All three run the SAME gates the
- * write does (`assertReadableRoot`, `assertOwnsSessionFiles`), shared from
- * `registry.ts` so the four procedures cannot drift into four notions of "an
- * allowed root" or of whose files these are.
+ * command WRITES and a read writes nothing. Search keeps the root allowlist shared with writes;
+ * immutable artifact bytes are read from this workspace's artifact storage.
  */
 
 import type { TransportTag } from '@podium/commands'
-import { ArtifactIdField, IssueIdField, MachineIdField, SessionIdField } from '@podium/model'
-import type { FileReadResultMessage } from '@podium/protocol'
+import { ArtifactIdField, IssueIdField, MachineIdField } from '@podium/model'
+import type { FileReadAnswer } from '@podium/protocol'
 import { z } from 'zod'
 import { PathIndex, rankPaths } from './path-search'
-import {
-  assertAllowedRoot,
-  assertOwnsSessionFiles,
-  assertReadableRoot,
-  type FileState,
-} from './registry'
+import { assertAllowedRoot, type FileState } from './registry'
 
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
@@ -39,52 +32,29 @@ const query = <In extends z.ZodTypeAny, Out>(
 
 export const FILE_QUERIES = {
   read: query(
-    z.union([
-      z.object({ sessionId: SessionIdField, path: z.string() }),
-      z.object({ issueId: IssueIdField, artifactId: ArtifactIdField, path: z.string() }),
-      z.object({ machineId: MachineIdField.optional(), root: z.string(), path: z.string() }),
-    ]),
-    async (state, input): Promise<Omit<FileReadResultMessage, 'type' | 'requestId'>> => {
+    z.object({ issueId: IssueIdField, artifactId: ArtifactIdField, path: z.string() }),
+    async (state, input): Promise<FileReadAnswer> => {
       // Artifact snapshots (#441) serve from this workspace's
       // artifact store, the one `/files/artifact` streams from (POD-6963 design
       // 2.7) — no daemon round-trip, no root allowlist (there is no root), and
       // no baseHash: snapshots are immutable and writes against them are
       // rejected. The editor needs the text whole, so the stream is read out.
-      if ('artifactId' in input) {
-        const r = await state.artifacts.readStream(input.issueId, input.artifactId, input.path)
-        return r
-          ? {
-              ok: true,
-              path: input.path,
-              // Buffer decoding keeps a leading BOM, as the editor always got it.
-              content: Buffer.from(await new Response(r.body).arrayBuffer()).toString('utf8'),
-            }
-          : { ok: false, path: input.path, error: 'artifact file not found' }
-      }
-      if ('root' in input) {
-        const machineId = await assertReadableRoot(state, input.root, input.machineId)
-        return await state.rpc.readFile({ ...input, machineId })
-      }
-      await assertOwnsSessionFiles(state, input.sessionId)
-      return await state.rpc.readFile(input)
-    },
-  ),
-  list: query(
-    z.object({
-      machineId: MachineIdField.optional(),
-      root: z.string(),
-      path: z.string().optional(),
-    }),
-    async (state, input) => {
-      const machineId = await assertReadableRoot(state, input.root, input.machineId)
-      return await state.rpc.listDir({ ...input, machineId })
+      const r = await state.artifacts.readStream(input.issueId, input.artifactId, input.path)
+      return r
+        ? {
+            ok: true,
+            path: input.path,
+            // Buffer decoding keeps a leading BOM, as the editor always got it.
+            content: Buffer.from(await new Response(r.body).arrayBuffer()).toString('utf8'),
+          }
+        : { ok: false, path: input.path, error: 'artifact file not found' }
     },
   ),
   /**
    * VISIBLE PATHS UNDER `root`, RANKED FOR `query` (POD-412) — what file
    * quick-open and the chat composer's `@` menu complete against.
    *
-   * Same root allowlist as `read` and `list`, and the same daemon seam: the
+   * Same root allowlist as the machine file queries, and the same daemon seam: the
    * checkout may be on another machine, so the index is read by a fixed repo op
    * (`lsFiles`) rather than by touching a filesystem this process may not have.
    * The ranking runs HERE, and only `limit` rows go on the wire — see
