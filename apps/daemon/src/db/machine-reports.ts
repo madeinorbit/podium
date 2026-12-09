@@ -460,7 +460,7 @@ export function openMachineReportStore(
           return true
         })
       }
-      return {
+      const handle: ReportValue<unknown, unknown> = {
         kind: spec.kind,
         valueKey: (body) => valueKey(body),
         values: () => {
@@ -488,7 +488,7 @@ export function openMachineReportStore(
           reports.transaction(() => {
             let body: unknown = given
             if (generic) {
-              const key = options.key(given)
+              const key = options.key(given as never)
               const row = selectValue.get(spec.kind, key) as { body: string } | undefined
               const stored = row ? (JSON.parse(row.body) as unknown) : undefined
               if (row && merge) body = merge(stored, given)
@@ -505,7 +505,8 @@ export function openMachineReportStore(
             afterStore(reportKey, replaced)
             return seq
           }),
-      } as ReportValue<never, never> as never
+      }
+      return handle as never
     },
     declared: () => kinds,
     position: () => ({
