@@ -78,7 +78,7 @@ export const machineCommandStartedReport = define({
       // Its result in the same transaction moves the record once, from pending to its end.
       endsInBatch: ctx.later.some(
         (item) =>
-          item.kind === K.machineCommandResult &&
+          item.kind === K.machineCommandResult.kind &&
           (item.body as { readonly id?: unknown }).id === body.id,
       ),
     }),
