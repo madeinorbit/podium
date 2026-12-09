@@ -1,5 +1,8 @@
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { driverContextFor, type Inventory } from '@podium/model'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryMarkers, SessionAccessStore } from './access'
 
@@ -39,17 +42,27 @@ import {
   HARNESS_KINDS,
   OPENCODE_VERSION_POLICY,
 } from '@podium/harness'
+import { machineReportsOf } from '../db'
+import { releaseTestReportStores, testReportStore } from '../fixtures/report-store'
+import { HomeRegistry } from '../homes/registry'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
   opencode2VersionProbe,
   opencodeVersionProbe,
 } from '../runtime/version-probe'
-
+import {
+  type RecordedInventoryReports,
+  recordInventoryReports,
+} from '../test-support/inventory-reports'
 import type { DaemonContext } from './context'
 import {
+  DEFAULT_INVENTORY_REFRESH_INTERVAL_MS,
   driverCapabilityInventory,
+  INVENTORY_SETTLE_INTERVAL_MS,
+  INVENTORY_SETTLE_WINDOW_MS,
   inventoryHandlers,
+  machineRefreshCommand,
   reportInventory,
   runtimeDriverInventory,
   startInventoryRefresh,
@@ -227,26 +240,34 @@ describe('machine context inventory', () => {
 let seq = 0
 /** A ctx that only wires what reportInventory touches, with a fresh homeDir per
  *  test so the module-global cache never bleeds across cases. */
-function makeCtx(): { ctx: DaemonContext; sent: DaemonMessage[] } {
+function makeCtx(): {
+  ctx: DaemonContext
+  sent: DaemonMessage[]
+  recorded: RecordedInventoryReports
+} {
   const sent: DaemonMessage[] = []
+  const recorded = recordInventoryReports()
   const ctx = {
     send: (m: DaemonMessage) => sent.push(m),
     machineId: 'm-test',
     homeDir: `/fake/home/${seq++}`,
     agentRuntime: { inventory: () => buildInventory() },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
+    inventoryReports: recorded.reports,
   } as unknown as DaemonContext
-  return { ctx, sent }
+  return { ctx, sent, recorded }
 }
 
 function makeRuntimeCtx(opencode2Executable?: string): {
   ctx: DaemonContext
   sent: DaemonMessage[]
+  recorded: RecordedInventoryReports
   current: ReturnType<typeof vi.fn>
   refresh: ReturnType<typeof vi.fn>
   reprobe: ReturnType<typeof vi.fn>
 } {
   const sent: DaemonMessage[] = []
+  const recorded = recordInventoryReports()
   const snapshot = {
     inventory: withBaselineDrivers(INV),
     commandEnvironment: {
@@ -269,61 +290,51 @@ function makeRuntimeCtx(opencode2Executable?: string): {
       isCurrent: (candidate: unknown) => candidate === snapshot,
     },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
+    inventoryReports: recorded.reports,
   } as unknown as DaemonContext
-  return { ctx, sent, current, refresh, reprobe }
+  return { ctx, sent, recorded, current, refresh, reprobe }
 }
 
 describe('daemon inventory reporting (#222)', () => {
   beforeEach(() => buildInventory.mockReset().mockResolvedValue(INV))
   afterEach(() => vi.restoreAllMocks())
 
-  it('sends an inventoryReport frame carrying the built inventory', async () => {
-    const { ctx, sent } = makeCtx()
+  it('sets the machineInventory value to the built inventory', async () => {
+    const { ctx, sent, recorded } = makeCtx()
     await reportInventory(ctx)
-    expect(sent).toEqual([
-      {
-        type: 'inventoryReport',
-        machineId: 'm-test',
-        inventory: withBaselineDrivers(INV, ctx.homeDir),
-        descriptors: expect.any(Array),
-      },
-    ])
+    expect(recorded.inventories).toEqual([withBaselineDrivers(INV, ctx.homeDir)])
+    expect(recorded.probes()).toBe(1)
+    // No inventory frame: the value report is the one path (POD-8005).
+    expect(sent.filter((m) => m.type !== 'machineHarnessVersion')).toEqual([])
   })
 
-  it('serves harness descriptors inside inventoryReport (POD-4475)', async () => {
-    const { ctx, sent } = makeCtx()
+  it('sets the served harness descriptors as their own value (POD-4475)', async () => {
+    const { ctx, recorded } = makeCtx()
     await reportInventory(ctx)
-    const report = sent.find((m) => m.type === 'inventoryReport')
-    expect(report?.descriptors?.find((d) => d.kind === 'claude-code')).toMatchObject({
+    const descriptors = recorded.descriptors[0]
+    expect(descriptors?.find((d) => d.kind === 'claude-code')).toMatchObject({
       label: 'Claude Code',
       shortLabel: 'Claude',
       available: { installed: true, loggedIn: true },
     })
     // A harness the inventory probe never saw is still described (from the
     // registry), with availability honestly false.
-    expect(report?.descriptors?.find((d) => d.kind === 'codex')).toMatchObject({
+    expect(descriptors?.find((d) => d.kind === 'codex')).toMatchObject({
       label: 'Codex',
       available: { installed: false, loggedIn: false },
     })
   })
 
   it('re-probes the production runtime on reconnect instead of replaying its snapshot', async () => {
-    const { ctx, sent, current, reprobe } = makeRuntimeCtx()
+    const { ctx, recorded, current, reprobe } = makeRuntimeCtx()
     await reportInventory(ctx)
     expect(reprobe).toHaveBeenCalledTimes(1)
     expect(current).not.toHaveBeenCalled()
-    expect(sent).toEqual([
-      {
-        type: 'inventoryReport',
-        machineId: 'm-runtime',
-        inventory: withBaselineDrivers(INV, ctx.homeDir),
-        descriptors: expect.any(Array),
-      },
-    ])
+    expect(recorded.inventories).toEqual([withBaselineDrivers(INV, '/home/u')])
   })
 
   it('advertises OpenCode 2 only after probing the generation-resolved executable', async () => {
-    const { ctx, sent } = makeRuntimeCtx('/agent-home/bin/opencode2')
+    const { ctx, recorded } = makeRuntimeCtx('/agent-home/bin/opencode2')
 
     await reportInventory(ctx)
 
@@ -332,21 +343,19 @@ describe('daemon inventory reporting (#222)', () => {
       expect.objectContaining({ executable: '/agent-home/bin/opencode2' }),
       expect.any(Object),
     )
-    expect(sent[0]).toMatchObject({
-      inventory: {
-        runtimeDrivers: expect.arrayContaining([
-          expect.objectContaining({
-            harness: 'opencode',
-            id: 'opencode2-server',
-            family: 'server',
-          }),
-        ]),
-      },
+    expect(recorded.inventories[0]).toMatchObject({
+      runtimeDrivers: expect.arrayContaining([
+        expect.objectContaining({
+          harness: 'opencode',
+          id: 'opencode2-server',
+          family: 'server',
+        }),
+      ]),
     })
   })
 
   it('projects headless availability from the completed inventory without driver probes', async () => {
-    const { ctx, sent } = makeCtx()
+    const { ctx, recorded } = makeCtx()
     buildInventory.mockResolvedValueOnce(HEADLESS_INV)
 
     await reportInventory(ctx)
@@ -357,72 +366,80 @@ describe('daemon inventory reporting (#222)', () => {
     expect(codexAppServerVersionProbe).not.toHaveBeenCalled()
     expect(grokAcpVersionProbe).not.toHaveBeenCalled()
     expect(opencodeVersionProbe).not.toHaveBeenCalled()
-    expect(sent.filter((message) => message.type === 'inventoryReport')).toEqual([
+    expect(recorded.inventories).toEqual([
       {
-        type: 'inventoryReport',
-        machineId: 'm-test',
-        inventory: {
-          ...HEADLESS_INV,
-          homePath: ctx.homeDir,
-          runtimeDrivers: [
-            ...terminalRuntimeDriverInventory(),
-            { harness: 'claude-code', id: 'claude-sdk', family: 'server' },
-            { harness: 'codex', id: 'codex-app-server', family: 'server' },
-            { harness: 'grok', id: 'grok-acp', family: 'server' },
-            { harness: 'opencode', id: 'opencode-server', family: 'server' },
-          ],
-          driverCapabilities: driverCapabilityInventory(runtimeDriverInventory(HEADLESS_INV)),
-        },
-        descriptors: expect.any(Array),
+        ...HEADLESS_INV,
+        homePath: ctx.homeDir,
+        runtimeDrivers: [
+          ...terminalRuntimeDriverInventory(),
+          { harness: 'claude-code', id: 'claude-sdk', family: 'server' },
+          { harness: 'codex', id: 'codex-app-server', family: 'server' },
+          { harness: 'grok', id: 'grok-acp', family: 'server' },
+          { harness: 'opencode', id: 'opencode-server', family: 'server' },
+        ],
+        driverCapabilities: driverCapabilityInventory(runtimeDriverInventory(HEADLESS_INV)),
       },
     ])
   })
 
-  it('routes inventoryRequest through the single-flight re-probe', async () => {
-    const { ctx, refresh, reprobe } = makeRuntimeCtx()
-    inventoryHandlers.inventoryRequest(ctx, { type: 'inventoryRequest' })
-    await vi.waitFor(() => expect(reprobe).toHaveBeenCalledTimes(1))
-    expect(refresh).not.toHaveBeenCalled()
+  it('a machine.refresh command forces a new wave and succeeds; its news is the values', async () => {
+    const { ctx, recorded, refresh, reprobe } = makeRuntimeCtx()
+    const command = machineRefreshCommand(ctx)
+    expect(command.onRestart).toBe('repeat')
+    expect(command.schema.safeParse({ what: [] }).success).toBe(false)
+    const body = { what: ['inventory' as const] }
+    const context = {
+      commandId: 'c1',
+      partition: 'machine',
+      signal: new AbortController().signal,
+      repeated: false,
+    }
+    await expect(command.run(body, context)).resolves.toEqual({ state: 'succeeded' })
+    // Twice is harmless: another wave, the same value.
+    await expect(command.run(body, { ...context, repeated: true })).resolves.toEqual({
+      state: 'succeeded',
+    })
+    expect(refresh).toHaveBeenCalledTimes(2)
+    expect(reprobe).not.toHaveBeenCalled()
+    expect(recorded.inventories).toHaveLength(2)
+    expect(recorded.inventories[1]).toEqual(recorded.inventories[0])
   })
 
-  it('caches: a second report (reconnect) re-sends without rebuilding', async () => {
-    const { ctx, sent } = makeCtx()
+  it('caches: a second probe (reconnect) sets again without rebuilding', async () => {
+    const { ctx, recorded } = makeCtx()
     await reportInventory(ctx)
     await reportInventory(ctx)
     expect(buildInventory).toHaveBeenCalledTimes(1)
-    expect(sent).toHaveLength(2)
+    expect(recorded.inventories).toHaveLength(2)
   })
 
   it('does not cache a timeout, so a quieter reconnect can succeed', async () => {
-    const { ctx, sent } = makeCtx()
+    const { ctx, recorded } = makeCtx()
     buildInventory.mockResolvedValueOnce(TIMED_OUT_INV).mockResolvedValueOnce(INV)
 
     await reportInventory(ctx)
     await reportInventory(ctx)
 
     expect(buildInventory).toHaveBeenCalledTimes(2)
-    expect(sent).toEqual([
-      {
-        type: 'inventoryReport',
-        machineId: 'm-test',
-        inventory: withBaselineDrivers(TIMED_OUT_INV, ctx.homeDir),
-        descriptors: expect.any(Array),
-      },
-      {
-        type: 'inventoryReport',
-        machineId: 'm-test',
-        inventory: withBaselineDrivers(INV, ctx.homeDir),
-        descriptors: expect.any(Array),
-      },
+    expect(recorded.inventories).toEqual([
+      withBaselineDrivers(TIMED_OUT_INV, ctx.homeDir),
+      withBaselineDrivers(INV, ctx.homeDir),
     ])
   })
 
-  it('inventoryRequest forces a rebuild', async () => {
+  it('a machine.refresh command forces a rebuild of the cached fallback inventory', async () => {
     const { ctx } = makeCtx()
     await reportInventory(ctx) // seed the cache
-    inventoryHandlers.inventoryRequest(ctx, { type: 'inventoryRequest' })
-    await Promise.resolve() // let the void promise settle
-    await vi.waitFor(() => expect(buildInventory).toHaveBeenCalledTimes(2))
+    await machineRefreshCommand(ctx).run(
+      { what: ['inventory'] },
+      {
+        commandId: 'c1',
+        partition: 'machine',
+        signal: new AbortController().signal,
+        repeated: false,
+      },
+    )
+    expect(buildInventory).toHaveBeenCalledTimes(2)
   })
 
   it('an explicit reprobe refreshes the cached fallback inventory', async () => {
@@ -435,18 +452,11 @@ describe('daemon inventory reporting (#222)', () => {
   it('periodically rebuilds inventory and stops cleanly', async () => {
     vi.useFakeTimers()
     try {
-      const { ctx, sent } = makeCtx()
-      const stop = startInventoryRefresh(ctx, 100)
+      const { ctx, recorded } = makeCtx()
+      const stop = startInventoryRefresh(ctx, 100, { intervalMs: 100, windowMs: 0 })
       await vi.advanceTimersByTimeAsync(100)
       expect(buildInventory).toHaveBeenCalledTimes(1)
-      expect(sent).toEqual([
-        {
-          type: 'inventoryReport',
-          machineId: 'm-test',
-          inventory: withBaselineDrivers(INV, ctx.homeDir),
-          descriptors: expect.any(Array),
-        },
-      ])
+      expect(recorded.inventories).toEqual([withBaselineDrivers(INV, ctx.homeDir)])
       stop()
       await vi.advanceTimersByTimeAsync(200)
       expect(buildInventory).toHaveBeenCalledTimes(1)
@@ -455,8 +465,26 @@ describe('daemon inventory reporting (#222)', () => {
     }
   })
 
+  it('looks every 10 s for the first 3 minutes after the start, then every minute', async () => {
+    vi.useFakeTimers()
+    try {
+      const { ctx } = makeCtx()
+      const stop = startInventoryRefresh(ctx)
+      await vi.advanceTimersByTimeAsync(INVENTORY_SETTLE_WINDOW_MS)
+      expect(buildInventory).toHaveBeenCalledTimes(
+        INVENTORY_SETTLE_WINDOW_MS / INVENTORY_SETTLE_INTERVAL_MS,
+      )
+      buildInventory.mockClear()
+      await vi.advanceTimersByTimeAsync(DEFAULT_INVENTORY_REFRESH_INTERVAL_MS * 3)
+      expect(buildInventory).toHaveBeenCalledTimes(3)
+      stop()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('does not publish a pre-credential probe after its forced rebuild', async () => {
-    const { ctx, sent } = makeCtx()
+    const { ctx, recorded } = makeCtx()
     let resolveStale!: (inventory: Inventory) => void
     let resolveFresh!: (inventory: Inventory) => void
     buildInventory
@@ -479,18 +507,11 @@ describe('daemon inventory reporting (#222)', () => {
     resolveFresh(INV)
     await Promise.all([stale, fresh])
 
-    expect(sent).toEqual([
-      {
-        type: 'inventoryReport',
-        machineId: 'm-test',
-        inventory: withBaselineDrivers(INV, ctx.homeDir),
-        descriptors: expect.any(Array),
-      },
-    ])
+    expect(recorded.inventories).toEqual([withBaselineDrivers(INV, ctx.homeDir)])
   })
 
   it('coalesces forced rebuilds behind an in-flight probe wave', async () => {
-    const { ctx, sent } = makeCtx()
+    const { ctx, recorded } = makeCtx()
     let resolveStale!: (inventory: Inventory) => void
     let resolveFresh!: (inventory: Inventory) => void
     buildInventory
@@ -516,24 +537,18 @@ describe('daemon inventory reporting (#222)', () => {
     await Promise.all([initial, firstForced, secondForced])
 
     expect(buildInventory).toHaveBeenCalledTimes(2)
-    expect(sent).toEqual([
-      {
-        type: 'inventoryReport',
-        machineId: 'm-test',
-        inventory: withBaselineDrivers(INV, ctx.homeDir),
-        descriptors: expect.any(Array),
-      },
-    ])
+    expect(recorded.inventories).toEqual([withBaselineDrivers(INV, ctx.homeDir)])
   })
 
   it('a failed build is never cached, never throws, and the next call retries', async () => {
-    const { ctx, sent } = makeCtx()
+    const { ctx, recorded } = makeCtx()
     buildInventory.mockRejectedValueOnce(new Error('probe blew up'))
     await expect(reportInventory(ctx)).resolves.toBeUndefined() // swallowed
-    expect(sent).toHaveLength(0)
+    expect(recorded.inventories).toHaveLength(0)
+    expect(recorded.probes()).toBe(0)
     await reportInventory(ctx) // retries because the failure wasn't cached
     expect(buildInventory).toHaveBeenCalledTimes(2)
-    expect(sent).toHaveLength(1)
+    expect(recorded.inventories).toHaveLength(1)
   })
 })
 
@@ -612,10 +627,6 @@ describe('one login per home (credential management §10, acceptance 5)', () => 
     'legacy',
     'runtime',
   ] as const)('%s reports default first, then each home alongside managed install facts', async (source) => {
-    const { mkdtempSync, rmSync } = await import('node:fs')
-    const { tmpdir } = await import('node:os')
-    const { join } = await import('node:path')
-    const { HomeRegistry } = await import('../homes/registry')
     const root = mkdtempSync(join(tmpdir(), 'podium-inventory-homes-'))
     try {
       const homes = new HomeRegistry({ root: join(root, 'homes') })
@@ -623,7 +634,7 @@ describe('one login per home (credential management §10, acceptance 5)', () => 
         'cred_cccccccc-0000-4000-8000-0000000000c5',
         'claude-code',
       )
-      const { ctx, sent } = source === 'runtime' ? makeRuntimeCtx() : makeCtx()
+      const { ctx, recorded } = source === 'runtime' ? makeRuntimeCtx() : makeCtx()
       Object.assign(ctx, { homes, homeDir: join(root, 'person') })
       if (source === 'runtime')
         Object.assign(ctx, {
@@ -638,13 +649,96 @@ describe('one login per home (credential management §10, acceptance 5)', () => 
           },
         })
       await reportInventory(ctx)
-      const report = sent.find((frame) => frame.type === 'inventoryReport')
-      const claude = report?.type === 'inventoryReport' ? report.inventory.agents[0] : undefined
+      const claude = recorded.inventories[0]?.agents[0]
       expect(claude?.logins?.map((login) => login.homeId)).toEqual(['default', home.homeId])
       expect(claude?.logins?.[0]?.state).toBe('in')
       if (source === 'runtime') expect(claude?.install?.managed?.paused).toBe(true)
     } finally {
       rmSync(root, { recursive: true, force: true })
     }
+  })
+})
+
+describe('the inventory as two value reports (POD-8005)', () => {
+  const dirs: string[] = []
+  beforeEach(() => buildInventory.mockReset())
+  afterEach(() => {
+    releaseTestReportStores()
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  /** Every harness installed and signed in, with five Podium homes each: a large machine. */
+  async function largeMachine(): Promise<{ ctx: DaemonContext; waiting: () => number }> {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-inventory-reports-'))
+    dirs.push(dir)
+    const homes = new HomeRegistry({ root: join(dir, 'homes') })
+    for (let n = 0; n < 5; n++) {
+      for (const kind of HARNESS_KINDS) {
+        await homes.ensure(`cred_cccccccc-0000-4000-8000-00000000000${n}`, kind)
+      }
+    }
+    buildInventory.mockResolvedValue({
+      ...INV,
+      agents: HARNESS_KINDS.map((kind) => ({
+        kind,
+        installed: true,
+        version: '1.2.3',
+        path: `/usr/local/bin/${kind}`,
+        login: { state: 'in' as const, account: 'person@example.com' },
+      })),
+      tools: [{ name: 'gh', installed: true, version: 'gh version 2.40.0', path: '/usr/bin/gh' }],
+    })
+    const { store, kinds } = machineReportsOf(testReportStore(join(dir, 'db')))
+    const { ctx } = makeCtx()
+    Object.assign(ctx, {
+      homes,
+      homeDir: join(dir, 'person'),
+      inventoryReports: {
+        inventory: kinds.machineInventory,
+        descriptors: kinds.machineHarnessDescriptors,
+      },
+    })
+    return { ctx, waiting: () => store.waiting().count }
+  }
+
+  it('two probes of one machine give equal values: the second stores and sends nothing', async () => {
+    const { ctx, waiting } = await largeMachine()
+    await reportInventory(ctx, { rebuild: true })
+    expect(waiting()).toBe(2)
+    await reportInventory(ctx, { rebuild: true })
+    await reportInventory(ctx, { reprobe: true })
+    expect(buildInventory).toHaveBeenCalledTimes(3)
+    expect(waiting()).toBe(2)
+  })
+
+  it('a changed login is a changed value, and only the inventory changes', async () => {
+    const { ctx, waiting } = await largeMachine()
+    await reportInventory(ctx, { rebuild: true })
+    const before = waiting()
+    const changed = await buildInventory()
+    buildInventory.mockResolvedValue({
+      ...changed,
+      agents: changed.agents.map((agent) =>
+        agent.kind === 'codex' ? { ...agent, login: { state: 'out' as const } } : agent,
+      ),
+    })
+    await reportInventory(ctx, { rebuild: true })
+    // The newest value per key waits: still one inventory and one descriptor list.
+    expect(waiting()).toBe(before)
+  })
+
+  it('stays well inside the declared largest bodies', async () => {
+    const { ctx } = await largeMachine()
+    const recorded = recordInventoryReports()
+    Object.assign(ctx, { inventoryReports: recorded.reports })
+    await reportInventory(ctx, { rebuild: true })
+    const inventoryBytes = Buffer.byteLength(JSON.stringify(recorded.inventories[0]))
+    const descriptorBytes = Buffer.byteLength(
+      JSON.stringify({ descriptors: recorded.descriptors[0] }),
+    )
+    expect(inventoryBytes).toBeLessThan(MACHINE_REPORT_KINDS.machineInventory.maxBytes / 4)
+    expect(descriptorBytes).toBeLessThan(
+      MACHINE_REPORT_KINDS.machineHarnessDescriptors.maxBytes / 4,
+    )
   })
 })

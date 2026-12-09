@@ -44,6 +44,10 @@ import { scanHostUsageSources, scanQuotaHistory } from '@podium/harness/inventor
 import { execHandlers } from './control/exec.js'
 import { inventoryHandlers, reportInventory, runtimeDriverInventory } from './control/inventory.js'
 import { stubDurable, testSessions } from './session/testing.js'
+import {
+  type RecordedInventoryReports,
+  recordInventoryReports,
+} from './test-support/inventory-reports'
 
 describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
   describe('resolveManagementCredentialHome prefers the provisioned account home', () => {
@@ -389,27 +393,27 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
     })
 
     it('logged-out harness still reports its login state', async () => {
-      const sent: DaemonMessage[] = []
+      const recorded = recordInventoryReports()
       const loggedOut: Inventory = {
         ...base,
         agents: [{ kind: 'claude-code', installed: true, login: { state: 'out' } }],
       }
       const ctx = {
-        send: (m: DaemonMessage) => sent.push(m),
+        send: () => {},
         machineId: 'm-logged-out',
         homeDir: `/fake/mgmt-logged-out-${Date.now()}`,
         agentRuntime: { inventory: async () => loggedOut },
+        inventoryReports: recorded.reports,
       } as unknown as Parameters<typeof reportInventory>[0]
       await reportInventory(ctx)
-      const report = sent.find((m) => m.type === 'inventoryReport')
-      expect(report).toMatchObject({
-        inventory: { agents: [{ kind: 'claude-code', installed: true, login: { state: 'out' } }] },
+      expect(recorded.inventories[0]).toMatchObject({
+        agents: [{ kind: 'claude-code', installed: true, login: { state: 'out' } }],
       })
     })
 
     it('per-home reports do not share one observation', async () => {
-      const sentA: DaemonMessage[] = []
-      const sentB: DaemonMessage[] = []
+      const sentA = recordInventoryReports()
+      const sentB = recordInventoryReports()
       let builds = 0
       const invA: Inventory = {
         ...base,
@@ -419,9 +423,10 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         ...base,
         agents: [{ kind: 'codex', installed: true, version: 'v-b', login: { state: 'in' } }],
       }
-      const mk = (home: string, inv: Inventory, sent: DaemonMessage[]) =>
+      const mk = (home: string, inv: Inventory, recorded: RecordedInventoryReports) =>
         ({
-          send: (m: DaemonMessage) => sent.push(m),
+          send: () => {},
+          inventoryReports: recorded.reports,
           machineId: 'm-shared',
           homeDir: home,
           agentRuntime: {
@@ -434,12 +439,8 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       await reportInventory(mk('/home/acct-a', invA, sentA))
       await reportInventory(mk('/home/acct-b', invB, sentB))
       expect(builds).toBe(2)
-      expect(sentA.find((m) => m.type === 'inventoryReport')).toMatchObject({
-        inventory: { agents: [{ version: 'v-a' }] },
-      })
-      expect(sentB.find((m) => m.type === 'inventoryReport')).toMatchObject({
-        inventory: { agents: [{ version: 'v-b' }] },
-      })
+      expect(sentA.inventories[0]).toMatchObject({ agents: [{ version: 'v-a' }] })
+      expect(sentB.inventories[0]).toMatchObject({ agents: [{ version: 'v-b' }] })
     })
   })
 

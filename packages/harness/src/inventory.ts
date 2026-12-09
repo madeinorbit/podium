@@ -4,7 +4,7 @@
  * What is installed on THIS machine, at which version, under which executable:
  * the probe-exec port plus the inventory builders the daemon runs with real
  * `child_process` effects. Host-only by construction — clients never probe a
- * machine, they read the served `inventoryReport` — so this entry stays OUT of
+ * machine, they read the `machineInventory` report the server saved — so this entry stays OUT of
  * the open surface: only the machine host (`apps/daemon`) and the build tier
  * may import it, per the package's consumer restriction. Later phases grow
  * this directory with login, credentials, usage and install (spec §4.5); the

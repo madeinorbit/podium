@@ -28,6 +28,8 @@
  * without an effort keeps the stored effort. `session-facts.ts` sets and removes them.
  * `sessionAuth` (POD-8003) keeps the harness's sign-in reading in the generic table, one per
  * session, with no smallest gap; an unchanged reading stores nothing.
+ * `machineInventory` and `machineHarnessDescriptors` (POD-8005) keep one value each in the
+ * generic table, under a constant key: each probe sets them, and an equal value stores nothing.
  */
 import type { ObservedAgentState } from '@podium/harness'
 import type { AgentRuntimeState } from '@podium/model'
@@ -46,6 +48,9 @@ import {
 } from './machine-reports'
 import type { ReportStore } from './reports'
 
+/** The key of a value kind with one value per machine. */
+const MACHINE_VALUE_KEY = 'machine'
+
 /** The declared kinds, each the function its store calls. */
 export interface DaemonReportKinds {
   readonly sessionAgentState: ReportValue<MachineReportBody<'sessionAgentState'>>
@@ -62,6 +67,8 @@ export interface DaemonReportKinds {
   readonly sessionMode: ReportValue<MachineReportBody<'sessionMode'>>
   readonly sessionColor: ReportValue<MachineReportBody<'sessionColor'>>
   readonly sessionAuth: ReportValue<MachineReportBody<'sessionAuth'>>
+  readonly machineInventory: ReportValue<MachineReportBody<'machineInventory'>>
+  readonly machineHarnessDescriptors: ReportValue<MachineReportBody<'machineHarnessDescriptors'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -201,5 +208,10 @@ function declareDaemonReportKinds(
     sessionMode: store.value(kinds.sessionMode, { key: (body) => body.sessionId }),
     sessionColor: store.value(kinds.sessionColor, { key: (body) => body.sessionId }),
     sessionAuth: store.value(kinds.sessionAuth, { key: (body) => body.sessionId }),
+    // The machine's inventory and its served descriptors (POD-8005): one value each.
+    machineInventory: store.value(kinds.machineInventory, { key: () => MACHINE_VALUE_KEY }),
+    machineHarnessDescriptors: store.value(kinds.machineHarnessDescriptors, {
+      key: () => MACHINE_VALUE_KEY,
+    }),
   }
 }

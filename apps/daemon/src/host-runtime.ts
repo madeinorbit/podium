@@ -138,7 +138,12 @@ import { deliveryCaps } from './build-report'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
 import { readMemoryBreakdown } from './control/discovery'
-import { reportInventory, startInventoryRefresh } from './control/inventory'
+import {
+  type InventoryReports,
+  machineRefreshCommand,
+  reportInventory,
+  startInventoryRefresh,
+} from './control/inventory'
 import {
   forwardPicture,
   onSessionSize,
@@ -449,6 +454,11 @@ export async function createDaemonHostRuntime(args: {
   machineReports?: MachineReportSender
   /** The observer checkpoints in the daemon database (POD-7682). */
   observationCheckpoints?: ObservationCheckpointStore
+  /**
+   * The `machineInventory` and `machineHarnessDescriptors` report kinds (POD-8005). Absent
+   * (tests): a probe reports nothing.
+   */
+  inventoryReports?: Omit<InventoryReports, 'probed'>
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
@@ -547,13 +557,13 @@ export async function createDaemonHostRuntime(args: {
    * The ports are read PER FRAME rather than captured, because the runtime and
    * the context are both built below this line.
    */
+  /** The first inventory probe after this start set its values (POD-8005). */
   let inventoryReported = () => {}
   /** A session process of this daemon ended: arm the binding reaper (POD-7673). */
   let agentExited = () => {}
   const frameSink = createFrameSink({
     upstream: (frame) => {
       sendUpstream(frame)
-      if (frame.type === 'inventoryReport') inventoryReported()
     },
     runtime: () => agentRuntime,
     context: () => context,
@@ -1500,6 +1510,9 @@ export async function createDaemonHostRuntime(args: {
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
     ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
+    ...(args.inventoryReports
+      ? { inventoryReports: { ...args.inventoryReports, probed: () => inventoryReported() } }
+      : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
       opts.restartAfterTransfer ??
@@ -2301,6 +2314,8 @@ export async function createDaemonHostRuntime(args: {
     }),
   )
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
+  // "Check again now" (POD-8005): a forced probe whose news arrives as reports.
+  args.machineCommandKinds?.register('machine.refresh', machineRefreshCommand(ctx))
 
   let pendingAuthReprobe: Promise<void> | undefined
   requestAuthRefresh = (_sessionId) => {
@@ -2314,7 +2329,6 @@ export async function createDaemonHostRuntime(args: {
   const metricsBackground = opts.metrics?.background ?? true
   const metricsIntervalMs = opts.metrics?.intervalMs ?? DEFAULT_HOST_METRICS_INTERVAL_MS
   let uploadsGcTimer: ReturnType<typeof setInterval> | undefined
-  let stopInventoryRefresh: (() => void) | undefined
   let kickedOff = false
   let disposed = false
   const hostDiskSample = createHostDiskSampler()
@@ -2368,6 +2382,9 @@ export async function createDaemonHostRuntime(args: {
 
   const readiness = createRecoveryReadiness(() => pushHostMetrics())
   inventoryReported = () => readiness.inventoryReported()
+  // THE MACHINE WATCHES ITS OWN INVENTORY from its start, link or no link (POD-8005): a look that
+  // finds nothing new costs the server nothing.
+  const stopInventoryRefresh = startInventoryRefresh(ctx)
   let recoveryRetry: ReturnType<typeof setTimeout> | undefined
   const retryRecovery = (epoch: number): void => {
     if (epoch !== recoveryGeneration || disposed) return
@@ -2530,7 +2547,6 @@ export async function createDaemonHostRuntime(args: {
         UPLOADS_GC_INTERVAL_MS,
       )
       uploadsGcTimer.unref?.()
-      stopInventoryRefresh = startInventoryRefresh(ctx)
       void sweepHandoffStage({ ...(homeDir ? { homeDir } : {}) }).catch(() => undefined)
       // Leftover `.abduco-<pid>` bind probes (a create an older Podium killed)
       // inflate every abduco socket readdir the adoption path does. Sweep
@@ -2586,7 +2602,7 @@ export async function createDaemonHostRuntime(args: {
     dropLoopAccounting?.()
     dropLoopAccounting = undefined
     loopMinuteSink?.close()
-    stopInventoryRefresh?.()
+    stopInventoryRefresh()
     harnessUpdater?.stop()
     workerClient.stop()
     outputScheduler.stop()

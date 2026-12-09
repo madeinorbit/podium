@@ -19,9 +19,14 @@ import {
 } from '@podium/harness'
 import { compactSupported } from '@podium/harness/driver'
 import { createLogger } from '@podium/logger'
-import { asMachineId, type DriverCapabilitiesWire, HarnessId, type Inventory } from '@podium/model'
-import type { BuiltinHarnessKind } from '@podium/protocol'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import { type DriverCapabilitiesWire, HarnessId, type Inventory } from '@podium/model'
+import type {
+  BuiltinHarnessKind,
+  HarnessDescriptorWire,
+  MachineHarnessDescriptorsReport,
+} from '@podium/protocol'
+import { type ControlMessage, MachineRefreshCommandBody } from '@podium/protocol/daemon'
+import type { ReportValue } from '../db/machine-reports'
 import {
   type HarnessManagementContext,
   managementAccountFor,
@@ -35,6 +40,7 @@ import { sendHarnessVersion } from '../harness-version-reporting'
 import { withHomeLogins } from '../homes/logins'
 import { homeModelProbe } from '../homes/probes'
 import { isPodiumHome } from '../homes/registry'
+import type { CommandKindDefinition } from '../machine-commands/kinds'
 import { opencode2VersionProbe } from '../runtime/version-probe'
 import { machineHomeFacts } from '../session-harness-context'
 import type { ControlHandlers, DaemonContext } from './context'
@@ -42,18 +48,21 @@ import type { ControlHandlers, DaemonContext } from './context'
 const log = createLogger('daemon:inventory')
 
 /**
- * Machine inventory reporting (#222): build os/arch + per-harness
- * install/version/login and push it to the server. Fired unsolicited right
- * after the handshake authenticates (every (re)connect) and on an
- * inventoryRequest frame and periodically while connected. Never throws and
- * never rides the handshake path: a hung CLI probe cannot stall reconnect.
+ * Machine inventory reporting (#222; as machine reports since POD-8005): build
+ * os/arch + per-harness install/version/login and SET it as the two value
+ * reports `machineInventory` and `machineHarnessDescriptors`. An equal value
+ * stores and sends nothing, so a probe that finds nothing new costs the server
+ * nothing; the report mechanism sends a changed value once the link is up and
+ * keeps it on the machine until the server saved it. The machine probes on its
+ * own timer, link or no link (`startInventoryRefresh`), on every connect, after
+ * installs, home and login changes, and on a `machine.refresh` command. Never
+ * throws and never rides the handshake path: a hung CLI probe cannot stall
+ * reconnect.
  *
  * The build spawns up to five real CLIs for `--version`, so a definitive result
- * is cached inside one completed wave. Reconnects and explicit/periodic requests
+ * is cached inside one completed wave. Reconnects and explicit/periodic probes
  * re-probe it, while concurrent re-probes join the live wave so it can publish.
- * An inconclusive timeout is sent but NOT cached: the next reconnect/report
- * probes again, while explicit and periodic refreshes also re-probe so live
- * changes converge without a daemon restart.
+ * An inconclusive timeout is set but NOT cached: the next probe tries again.
  *
  * The cache is keyed by `(machineId, homeDir)` and holds `MachineHarnessInventory`
  * — a value that names the machine it describes. Not an instance-global "current
@@ -67,7 +76,41 @@ const inventoryCache = new Map<string, Promise<MachineHarnessInventory>>()
 const inventoryInFlight = new Map<string, Promise<MachineHarnessInventory>>()
 const inventoryRebuildQueued = new Map<string, Promise<void>>()
 
+/** How often the machine looks at its own inventory once it settled. */
 export const DEFAULT_INVENTORY_REFRESH_INTERVAL_MS = 60_000
+/**
+ * How often it looks in the first {@link INVENTORY_SETTLE_WINDOW_MS} after the daemon starts: an
+ * installer pairs first and installs the agents after, so each install shows within seconds.
+ */
+export const INVENTORY_SETTLE_INTERVAL_MS = 10_000
+export const INVENTORY_SETTLE_WINDOW_MS = 3 * 60_000
+
+/**
+ * WHERE A PROBE'S RESULT GOES (POD-8005): the two value reports, and the daemon's readiness.
+ * Absent (tests that only look at probing): nothing is reported.
+ */
+export interface InventoryReports {
+  readonly inventory: Pick<ReportValue<Inventory>, 'set'>
+  readonly descriptors: Pick<ReportValue<MachineHarnessDescriptorsReport>, 'set'>
+  /**
+   * A probe set its values, changed or not. The daemon's readiness waits for the first one after
+   * a start, not for anything to be sent.
+   */
+  probed?(): void
+}
+
+/** Set both values; an equal one stores nothing and is not sent. */
+function setInventoryValues(
+  ctx: Pick<HarnessManagementContext, 'inventoryReports'>,
+  inventory: Inventory,
+  descriptors: HarnessDescriptorWire[],
+): void {
+  const reports = ctx.inventoryReports
+  if (!reports) return
+  reports.inventory.set(inventory)
+  reports.descriptors.set({ descriptors })
+  reports.probed?.()
+}
 
 export function terminalRuntimeDriverInventory(): NonNullable<Inventory['runtimeDrivers']> {
   // Every manifest declares its terminal driver (required, never Declared),
@@ -263,10 +306,9 @@ export async function reportInventory(
       if (!ctx.harnessRuntime.isCurrent(snapshot)) return
       const inventory = ctx.harnessInstalls?.inventory(snapshot.inventory) ?? snapshot.inventory
       const runtimeDrivers = runtimeDriverInventory(snapshot.inventory, drivableAlternatives)
-      ctx.send({
-        type: 'inventoryReport',
-        machineId: asMachineId(ctx.machineId),
-        inventory: {
+      setInventoryValues(
+        ctx,
+        {
           // One login per home, `default` first (credential management §10).
           ...(ctx.homes
             ? withHomeLogins(
@@ -289,8 +331,8 @@ export async function reportInventory(
         },
         // Served descriptors (POD-4475): adapter DATA plus this machine's
         // availability, so clients render harnesses they never shipped.
-        descriptors: buildServedDescriptors(snapshot.inventory),
-      })
+        buildServedDescriptors(snapshot.inventory),
+      )
       reportHarnessInventory(ctx.send, snapshot.inventory)
     } catch (err) {
       log.warn('inventory report failed', { err })
@@ -336,7 +378,7 @@ export async function reportInventory(
       inventoryCache.set(key, pending)
       inventoryInFlight.set(key, pending)
     }
-    const { machineId, inventory } = await pending
+    const { inventory } = await pending
     // A forced rebuild queued while this probe was running means its facts are
     // already superseded (notably, they may predate a credential install).
     // Publish only the coalesced follow-up result.
@@ -353,16 +395,10 @@ export async function reportInventory(
       inventory.agents.some((agent) => agent.installed === null) ||
       inventory.tools.some((tool) => tool.installed === null)
     if (unprobeable) inventoryCache.delete(key)
-    // machineId comes off the probed value, not from ctx a second time: the fact
-    // and the machine it is about travel together by construction.
-    // The brand is asserted, not validated: this id is the daemon's OWN, read
-    // from its state file at boot and carried through `DaemonContext.machineId`
-    // and the inventory build, neither of which is a wire boundary.
     const runtimeDrivers = runtimeDriverInventory(inventory)
-    ctx.send({
-      type: 'inventoryReport',
-      machineId: asMachineId(machineId),
-      inventory: {
+    setInventoryValues(
+      ctx,
+      {
         ...(ctx.homes
           ? withHomeLogins(inventory, ctx.homes.list(), {
               home: resolveManagementCredentialHome(ctx) ?? homedir(),
@@ -374,8 +410,8 @@ export async function reportInventory(
         driverCapabilities: driverCapabilityInventory(runtimeDrivers),
       },
       // Served descriptors (POD-4475): see the harnessRuntime path above.
-      descriptors: buildServedDescriptors(inventory),
-    })
+      buildServedDescriptors(inventory),
+    )
     reportHarnessInventory(ctx.send, inventory)
   } catch (err) {
     // Evict only OUR failed build — a concurrent rebuild may have already stored
@@ -387,14 +423,58 @@ export async function reportInventory(
   }
 }
 
-/** Refresh changing agent capabilities while the authenticated daemon remains live. */
+/**
+ * THE MACHINE WATCHES ITS OWN INVENTORY, link or no link (POD-8005): every
+ * {@link INVENTORY_SETTLE_INTERVAL_MS} for the first {@link INVENTORY_SETTLE_WINDOW_MS} after
+ * the daemon starts, then every `intervalMs`. Each look that finds nothing new stores and sends
+ * nothing.
+ */
 export function startInventoryRefresh(
-  ctx: DaemonContext,
+  ctx: HarnessManagementContext,
   intervalMs = DEFAULT_INVENTORY_REFRESH_INTERVAL_MS,
+  settle: { readonly intervalMs: number; readonly windowMs: number } = {
+    intervalMs: INVENTORY_SETTLE_INTERVAL_MS,
+    windowMs: INVENTORY_SETTLE_WINDOW_MS,
+  },
 ): () => void {
-  const timer = setInterval(() => void reportInventory(ctx, { reprobe: true }), intervalMs)
-  timer.unref?.()
-  return () => clearInterval(timer)
+  const startedAt = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  const schedule = (): void => {
+    if (stopped) return
+    const settling = Date.now() - startedAt < settle.windowMs
+    timer = setTimeout(
+      () => {
+        void reportInventory(ctx, { reprobe: true }).finally(schedule)
+      },
+      settling ? settle.intervalMs : intervalMs,
+    )
+    timer.unref?.()
+  }
+  schedule()
+  return () => {
+    stopped = true
+    if (timer) clearTimeout(timer)
+  }
+}
+
+/**
+ * THE `machine.refresh` MACHINE COMMAND, THE DAEMON'S HALF (POD-8005): a person's "check again
+ * now". A forced probe; the command ends `succeeded`, and what the probe found arrives as
+ * reports, only when it changed. Running it twice is harmless, so a command found running at a
+ * start runs again.
+ */
+export function machineRefreshCommand(
+  ctx: HarnessManagementContext,
+): CommandKindDefinition<MachineRefreshCommandBody> {
+  return {
+    schema: MachineRefreshCommandBody,
+    onRestart: 'repeat',
+    run: async (body) => {
+      if (body.what.includes('inventory')) await reportInventory(ctx, { rebuild: true })
+      return { state: 'succeeded' }
+    },
+  }
 }
 
 /**
@@ -493,14 +573,7 @@ async function runModelProbe(
   })
 }
 
-export const inventoryHandlers: Pick<ControlHandlers, 'inventoryRequest' | 'modelProbeRequest'> = {
-  inventoryRequest: (ctx) => {
-    // A server/CLI request asks for fresh install/login facts. Reusing the
-    // captured command environment is sufficient: resolve() checks the
-    // filesystem anew, including manifest fallback locations. More importantly,
-    // reprobe is single-flight while refresh would supersede an in-flight wave.
-    void reportInventory(ctx, { reprobe: true })
-  },
+export const inventoryHandlers: Pick<ControlHandlers, 'modelProbeRequest'> = {
   modelProbeRequest: (ctx, msg) => {
     void runModelProbe(ctx, msg)
   },

@@ -1,6 +1,12 @@
 import type { DaemonReadiness } from '@podium/model'
 
-/** Observational only: a quarantined binding never gates confirmed bindings. */
+/**
+ * Observational only: a quarantined binding never gates confirmed bindings.
+ *
+ * `inventory pending` lasts until the first inventory probe after the daemon's start has set its
+ * values (POD-8005), link or no link: the reports carry them to the server, so a new link does
+ * not make the daemon wait for another probe.
+ */
 export function createRecoveryReadiness(changed: () => void) {
   let generation = 0
   let inventory = false
@@ -33,11 +39,14 @@ export function createRecoveryReadiness(changed: () => void) {
     snapshot: () => current,
     begin(quarantined: number) {
       generation++
-      inventory = false
       recovered = false
       retrying = false
       count = quarantined
-      current = { state: 'attached', reason: 'inventory pending', quarantinedBindings: count }
+      current = {
+        state: 'attached',
+        reason: inventory ? 'recovering bindings' : 'inventory pending',
+        quarantinedBindings: count,
+      }
       changed()
       publish()
       return generation

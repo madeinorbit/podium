@@ -1,4 +1,4 @@
-import { asMachineId, asSessionId } from '@podium/model'
+import { asSessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { memoryMarkers, SessionAccessStore } from './control/access'
@@ -133,9 +133,9 @@ describe('daemon frame guards', () => {
     })
     expect(
       guard.send({ readyState: 1, send } as never, {
-        type: 'inventoryReport',
-        machineId: asMachineId('machine-1'),
-        inventory: { os: 'linux', arch: 'x64', agents: [], tools: [] },
+        type: 'modelProbeResult',
+        requestId: 'r1',
+        byAgent: {},
       }),
     ).toBe(false)
     expect(warn).toHaveBeenCalledWith(
@@ -150,9 +150,9 @@ describe('daemon frame guards', () => {
 
     expect(
       guard.send({ readyState: 0, send } as never, {
-        type: 'inventoryReport',
-        machineId: asMachineId('machine-1'),
-        inventory: { os: 'linux', arch: 'x64', agents: [], tools: [] },
+        type: 'modelProbeResult',
+        requestId: 'r1',
+        byAgent: {},
       }),
     ).toBe(false)
     expect(send).not.toHaveBeenCalled()

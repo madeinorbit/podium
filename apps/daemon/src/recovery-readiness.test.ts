@@ -69,4 +69,21 @@ describe('daemon recovery readiness', () => {
     readiness.failed(old)
     expect(readiness.snapshot().state).toBe('ready')
   })
+
+  it('a new link after the first probe of this start does not wait for another (POD-8005)', () => {
+    const readiness = createRecoveryReadiness(() => {})
+    const first = readiness.begin(0)
+    readiness.inventoryReported()
+    readiness.recovered(first, 0)
+    expect(readiness.snapshot().state).toBe('ready')
+    // The link drops and comes back: the values are saved on the machine and sent by the reports.
+    const second = readiness.begin(0)
+    expect(readiness.snapshot()).toEqual({
+      state: 'recovering',
+      reason: 'recovering bindings',
+      quarantinedBindings: 0,
+    })
+    readiness.recovered(second, 0)
+    expect(readiness.snapshot().state).toBe('ready')
+  })
 })

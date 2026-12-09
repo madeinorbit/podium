@@ -1,8 +1,9 @@
 /**
  * Served harness descriptors (POD-4475, spec §4.2/§4.7) — HOST side.
  *
- * The daemon builds one descriptor per registry harness and serves it inside
- * `inventoryReport`; the server forwards it and clients render from it. The
+ * The daemon builds one descriptor per registry harness and reports the list as
+ * the `machineHarnessDescriptors` machine report (POD-8005); the server saves it
+ * and serves it to clients, which render from it. The
  * presentation and static catalog come from each manifest's own
  * `descriptor`/`catalog` sections (spec §4.1/§4.5, POD-4538: required Adapter
  * sections stated in `adapters/<harness>/{descriptor,catalog}.ts` and held on
@@ -31,8 +32,8 @@
 
 import type { Inventory } from '@podium/model'
 import type { HarnessDescriptorWire } from '@podium/protocol'
-import { AGENT_MANIFESTS, sectionStatusesOf } from './registry.js'
 import type { AgentManifest } from './manifest.js'
+import { AGENT_MANIFESTS, sectionStatusesOf } from './registry.js'
 
 /** Wire schema version this builder emits. */
 export const HARNESS_DESCRIPTOR_SCHEMA_VERSION = 1

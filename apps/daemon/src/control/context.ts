@@ -79,6 +79,12 @@ export interface DaemonContext {
   /** Update checks, pause and go back for Podium-installed harnesses (managed installs §5.5). */
   harnessUpdater?: HarnessUpdater
   harnessInstalls?: import('../installs/service').HarnessInstalls
+  /**
+   * Where each inventory probe sets its result: the `machineInventory` and
+   * `machineHarnessDescriptors` reports (POD-8005). Absent in hand-built contexts: a probe then
+   * reports nothing.
+   */
+  inventoryReports?: import('./inventory').InventoryReports
   /** Where per-session hook settings files are written. */
   settingsDir: string
   /** Discovery homeDir override (tests / isolated HOME); undefined = real home. */

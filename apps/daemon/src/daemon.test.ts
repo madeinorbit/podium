@@ -30,7 +30,7 @@ import {
   testEngineTerms,
   testHarnessContext,
 } from '@podium/harness/driver/testing'
-import type { ConversationDiagnosticWire, ConversationSummaryWire } from '@podium/model'
+import type { ConversationDiagnosticWire, ConversationSummaryWire, Inventory } from '@podium/model'
 import {
   asAgentIdentityId,
   asMachineId,
@@ -1620,18 +1620,19 @@ describe('default server-driver spawn integration', () => {
           shellCommand({ cmd: process.execPath, args: [FIXTURE], cwd: opts.cwd }),
       })
       await connected
-      serverSocket?.send(encode({ type: 'inventoryRequest' }))
-      await vi.waitFor(
-        () => expect(sent.some((message) => message.type === 'inventoryReport')).toBe(true),
-        { timeout: 5_000 },
+      // The probe at connect sets the inventory, which arrives as a machine report (POD-8005).
+      const inventoryOf = (): Inventory | undefined => {
+        for (const message of sent) {
+          if (message.type !== 'machineReports') continue
+          const item = message.items.find((candidate) => candidate.kind === 'machineInventory')
+          if (item) return item.body as Inventory
+        }
+        return undefined
+      }
+      await vi.waitFor(() => expect(inventoryOf()).toBeDefined(), { timeout: 5_000 })
+      expect(inventoryOf()?.agents.find((agent) => agent.kind === 'codex')?.login.state).toBe(
+        'unknown',
       )
-      const inventoryReport = sent.find(
-        (message): message is Extract<DaemonMessage, { type: 'inventoryReport' }> =>
-          message.type === 'inventoryReport',
-      )
-      expect(
-        inventoryReport?.inventory.agents.find((agent) => agent.kind === 'codex')?.login.state,
-      ).toBe('unknown')
       // Boot inventory legitimately version-probes installed CLIs. Admission
       // must add no SECOND Codex probe once that same home's grace fact has
       // already selected the interactive path.

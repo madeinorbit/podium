@@ -68,10 +68,10 @@ async function fetchDescriptors(
  * mobile pickers, marks and labels.
  *
  * Unlike the model catalog this is NOT stale-while-revalidate: descriptors
- * are pushed facts (every inventoryReport carries them), so the hook fetches
- * once per machine and keeps the last answer — a newer report arrives with
- * the next mount, and long-lived screens can call `refreshHarnessDescriptors`
- * after an explicit inventory request. `machineId` undefined means "no
+ * are the machine's own report (`machineHarnessDescriptors`, saved by the
+ * server), so the hook fetches once per machine and keeps the last answer — a
+ * newer report arrives with the next mount, and long-lived screens can call
+ * `refreshHarnessDescriptors` after a "check again now". `machineId` undefined means "no
  * machine": unavailable immediately, no request.
  */
 export function useHarnessDescriptors<TApi extends PodiumClientApi = PodiumClientApi>(
