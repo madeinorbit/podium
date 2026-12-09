@@ -305,18 +305,18 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: renew the lock held by this process’s build run.',
   },
   {
-    file: 'server.ts',
-    name: 'startServer:signInCarryOverSweep',
+    file: 'installation.ts',
+    name: 'startInstallation:signInCarryOverSweep',
     reason: 'stays: LEGACY(remove-after: 2027-06) sign-in carry-over expiry.',
   },
   {
-    file: 'server.ts',
-    name: 'startServer:poll',
+    file: 'installation.ts',
+    name: 'startLiveInstallation:poll',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {
-    file: 'server.ts',
-    name: 'startServer.startDeferredSourceMovePoll:poll',
+    file: 'installation.ts',
+    name: 'startLiveInstallation.startDeferredSourceMovePoll:poll',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {

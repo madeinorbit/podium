@@ -84,6 +84,19 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Composes nullable installation identity, install features and maintenance.',
   },
   {
+    path: 'installation.ts',
+    reason:
+      'Starts the installation: enrollment, update keys, server moves and the control socket.',
+  },
+  {
+    path: 'live/live-composition.ts',
+    reason: "Hands the installation machine to the workspace's repository registry.",
+  },
+  {
+    path: 'workspace-composition.ts',
+    reason: "Hands the installation machine to the workspace's same-machine sign-in rule.",
+  },
+  {
     path: 'relay.ts',
     reason: 'Injects installation identity into machine, update and server-move services.',
   },

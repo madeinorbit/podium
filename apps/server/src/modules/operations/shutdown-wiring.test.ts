@@ -18,6 +18,11 @@ import { describe, expect, it } from 'vitest'
  */
 
 const serverSource = () => readFileSync(join(import.meta.dirname, '../../server.ts'), 'utf8')
+/** Where the workspace's shutdown steps and the installation's boot adoption live (POD-8101). */
+const liveCompositionSource = () =>
+  readFileSync(join(import.meta.dirname, '../../live/live-composition.ts'), 'utf8')
+const installationSource = () =>
+  readFileSync(join(import.meta.dirname, '../../installation.ts'), 'utf8')
 
 /**
  * The OTHER close path. `failListen` closes the store on a listen failure — a
@@ -37,7 +42,7 @@ const failListenBody = (): string => {
 
 describe('operation timers in the shutdown path', () => {
   it('are stopped, by name, in the persist list', () => {
-    expect(serverSource()).toContain('operations.stopTimers')
+    expect(liveCompositionSource()).toContain('operations.stopTimers')
   })
 
   // Store close now owns the persistence callback, rather than appearing as a
@@ -75,8 +80,10 @@ describe('boot adoption runs before the server binds (POD-2147)', () => {
     // spelling of the guard, and would fail on a reformat that changed nothing.
     // What a unit test structurally cannot see is the ORDER, so that is what
     // this file keeps.
+    // The adoption is the installation's live half (POD-8101), which the start awaits.
+    expect(installationSource()).toContain('.adoptOnBoot(')
     const source = serverSource()
-    const adopt = source.indexOf('.adoptOnBoot(')
+    const adopt = source.indexOf('await startLiveInstallation(')
     const listen = source.indexOf('serveNative({')
     expect(adopt).toBeGreaterThan(-1)
     expect(listen).toBeGreaterThan(-1)

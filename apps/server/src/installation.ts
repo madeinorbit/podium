@@ -1,0 +1,1382 @@
+/**
+ * THE INSTALLATION'S TWO HALVES (POD-8101; design "Many workspaces per machine process",
+ * POD-8084, section 6.4).
+ *
+ * What a server start does for the installation rather than for one workspace: setup
+ * enrollment, the update signing key and the coordinator's own update, the server move, the
+ * tunnel and Connect, the children, telemetry, the in-process daemon link. Two functions,
+ * because a later task runs the `machine` role of a self-hosted server as a child process:
+ *
+ * - {@link startInstallation} takes the data composition and reads rows only. It runs before
+ *   the first live composition: the registry takes the facts it reads (`process.installation`).
+ * - {@link startLiveInstallation} takes the live composition: what needs the registry's
+ *   modules, the bus or the daemon links.
+ *
+ * A part is in the first only if it reads no field of the live composition but `data`.
+ */
+import { randomUUID } from 'node:crypto'
+import { join } from 'node:path'
+import { createLogger } from '@podium/logger'
+import { asMachineId, asUserId } from '@podium/model'
+import {
+  CAP_TERMINAL_INPUT_BINARY_V1,
+  CAP_TERMINAL_OUTPUT_BINARY_V1,
+  type DaemonPtyInputBatch,
+  type LocalDaemonLink,
+  PeerHelloReply,
+  type UpdateTarget,
+} from '@podium/protocol'
+import type { ControlMessage } from '@podium/protocol/daemon'
+import {
+  deleteLegacyInstancePasswordFile,
+  hashPassword,
+  readLegacyInstancePasswordHash,
+} from '@podium/runtime/auth-store'
+import {
+  type ChildCommand,
+  ChildSupervisor,
+  type SupervisedChildStatus,
+} from '@podium/runtime/child-supervisor'
+import {
+  loadConfig,
+  resolveAppUrl,
+  resolveConnectBaseUrl,
+  resolveDevArtifactOrigin,
+  resolvePublicUrl,
+  resolveUpdateFeedPolling,
+} from '@podium/runtime/config'
+import { installationPublicKeyWire } from '@podium/runtime/installation-identity'
+import { stateDir } from '@podium/runtime/local-machine'
+import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
+import {
+  clearParentOutcome,
+  readParentOutcome,
+  requestParentEnrollment,
+} from '@podium/runtime/parent-control'
+import { applyPublicUrl } from '@podium/runtime/setup'
+import { listenUserSocket, serverControlSocketPath } from '@podium/runtime/user-socket'
+import { bootStage } from './boot-timing'
+import { serverBuildSourceDigest } from './build-version'
+import { controlSocketHandler } from './control-socket'
+import { getFeatureStates } from './features'
+import { adoptStagedFirstAdminPassword, applyEnvFirstAdminPassword } from './first-admin-password'
+import { IN_PROCESS_DAEMON_LINK } from './gateway/daemon-link-kind'
+import {
+  createDaemonAcceptor,
+  prepareDaemonFrame,
+  recordHelloBuild,
+} from './gateway/peer-handshake'
+import { RELAY_SECRET_HEADER } from './gateway/relay-facts'
+import { createSyncPipe, type SyncPipe } from './gateway/sync-pipe'
+import { hostSignIns } from './host-sign-ins'
+import { isAllowedHttpOrigin } from './http-cors'
+import { MemberHasNoAccount } from './identity/member-credentials'
+import type { LiveComposition } from './live/live-composition'
+import type { memberLinks } from './member-links'
+import {
+  convertArtifactKeys,
+  convertPendingUploadRecords,
+} from './migrations/artifact-key-conversion'
+import { connectClient } from './modules/connect/client'
+import { ConnectPublisher } from './modules/connect/publisher'
+import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
+import { DEPLOYMENT, perf } from './modules/perf/registry'
+import { serverMoveAuthorization } from './modules/server-transfer/authorization'
+import {
+  legacyTransferInProgress,
+  reconcileSafeServerTransferBoot,
+} from './modules/server-transfer/journal'
+import { serverMoveFaultHook } from './modules/server-transfer/operation'
+import {
+  readNewestTargetPromotionMetadata,
+  readPromotedTargetMetadata,
+} from './modules/server-transfer/target-status'
+import { DEVELOPMENT_SOURCE_ROOT, fleetHeadlessPlatforms } from './modules/updates/dev-bundle'
+import {
+  isRemoteUpdateConsumer,
+  wireDevBundlePublisher,
+} from './modules/updates/dev-publisher-wiring'
+import { resolveDevelopmentRuntime } from './modules/updates/development-runtime'
+import {
+  createInstalledCoordinatorRestart,
+  createInstalledCoordinatorUpdate,
+} from './modules/updates/installed-restart'
+import { startLocalUpdateParticipant } from './modules/updates/local-participant'
+import type { UpdateReality } from './modules/updates/operation'
+import type { ChannelFeed } from './modules/updates/release-target'
+import { readOrCreateDevArtifactToken } from './modules/updates/signing-key'
+import { createSourceRedeployRequest } from './modules/updates/source-redeploy'
+import {
+  refreshTargetsOnBoot,
+  startTargetRefresh,
+  timerSchedule,
+} from './modules/updates/target-refresh'
+import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
+import type { InstallationFacts, ServerProcess } from './server-process-context'
+import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
+import type { PersistStep } from './shutdown'
+import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
+import {
+  SYNC_CHILD_STOP_BOUND_MS,
+  type SyncChildAddress,
+  syncChildAddress,
+  withSyncChildEffectKinds,
+} from './sync-child'
+import { wireTelemetry } from './telemetry'
+import { TunnelHealthStore } from './tunnel-health'
+import { updateParticipantSkip, updateParticipantSkipNote } from './update-participant-skip'
+import { reportParkedUpstreamMutations } from './upstream-retirement'
+import { servedWebIdentity, servedWebSourceDigest } from './web-bundle-stamp'
+import { desktopWebDir, phoneWebDir } from './web-dirs'
+import type { DataComposition } from './workspace-composition'
+
+// The server's own namespace: these lines were the composition root's before they moved here.
+const log = createLogger('server:http')
+
+/** How often expired invitations and one-time codes are deleted. */
+const IDENTITY_SWEEP_INTERVAL_MS = 60 * 60 * 1000
+
+/** The Sync child's component in `/version` (POD-7767). */
+export interface SyncChildComponent extends SupervisedChildStatus {
+  /** The child accepted its socket and answers: `/feed` is relayed to it. */
+  readonly ready: boolean
+  /** The client sockets relayed to it now. */
+  readonly sockets: number
+}
+
+/** What {@link startInstallation} read and built: the rows-only half of the installation. */
+export interface Installation extends InstallationFacts {
+  /** Pre-upgrade device sign-ins (POD-6751): a server that built its own identity core only. */
+  readonly signInCarryOver: SignInCarryOver | undefined
+  /** Keeps Connect's record of where this server is reachable current (PDM-51). */
+  readonly connect: ConnectPublisher
+  /** What the tunnel utility last reported, for this server's public URL. */
+  readTunnelHealth(): ReturnType<TunnelHealthStore['read']>
+  readonly tunnelHealth: TunnelHealthStore
+  /** The Sync child and the background worker child of this process (POD-7767, POD-7291). */
+  readonly children: InstallationChildren
+  /** Start what serves once the listener is bound: the Connect publisher. */
+  startServing(): void
+  /** The rows-only half's shutdown steps. */
+  readonly persist: readonly PersistStep[]
+}
+
+/**
+ * THE CHILDREN OF THIS PROCESS: the Sync child it relays `/feed` to (POD-7767) and the
+ * background worker child that runs lane `worker` (POD-7291). Built at start, started where the
+ * server's start says (after the listener binds), closed with the background jobs.
+ */
+export class InstallationChildren {
+  /** The Sync child's pipe, when this process relays `/feed` to one. */
+  readonly syncPipe: SyncPipe | undefined
+  private syncChild: ChildSupervisor | undefined
+  private syncChildCommand: ChildCommand | undefined
+  private syncChildReadyPort: number | undefined
+  private syncChildClosing = false
+  private backgroundWorkerChild: ChildSupervisor | undefined
+  private startBackgroundChild: (() => void) | undefined
+  private backgroundFilesPaused = false
+  private jobsStarting: Promise<void> | undefined
+  private jobsClosing = false
+
+  constructor(
+    private readonly process: ServerProcess,
+    /** Where the Sync child runs: `off`, the production command, or a test's command. */
+    readonly syncChildPlacement: 'child' | 'off' | { readonly command: () => ChildCommand },
+    private readonly servedEffectKinds: () => readonly string[],
+  ) {
+    this.syncPipe =
+      syncChildPlacement === 'off' || process.rehearsal || process.recoveryOnly
+        ? undefined
+        : createSyncPipe({
+            target: () => this.syncChildTarget(),
+            // The facts this process's trust boundary works out, as `/client`'s sign-in reads them.
+            factsOf: (request) =>
+              process.memberOfRequest.read().factsOf(process.observedRequest(request)),
+          })
+  }
+
+  /** The child's address while it is ready; undefined while it starts, backs off or stalls. */
+  syncChildTarget(): SyncChildAddress | undefined {
+    if (this.syncChild?.status().state !== 'running' || this.syncChildCommand === undefined)
+      return undefined
+    return syncChildAddress(
+      this.process.databaseLocation,
+      this.syncChildCommand,
+      this.syncChildReadyPort,
+    )
+  }
+
+  syncChildComponent(): SyncChildComponent | undefined {
+    if (this.syncChild === undefined) return undefined
+    return {
+      ...this.syncChild.status(),
+      ready: this.syncChildTarget() !== undefined,
+      sockets: this.syncPipe?.status().sockets ?? 0,
+    }
+  }
+
+  /** The Sync child, as the server's handle gives it to tests; undefined when none runs. */
+  syncChildHandle():
+    | {
+        status(): SyncChildComponent
+        address(): SyncChildAddress | undefined
+        fetch(path: string): Promise<Response>
+      }
+    | undefined {
+    if (this.syncChild === undefined) return undefined
+    return {
+      status: () => this.syncChildComponent() as SyncChildComponent,
+      address: () => this.syncChildTarget(),
+      fetch: async (path: string) => {
+        const target = this.syncChildTarget()
+        if (target === undefined) throw new Error('the Sync child is not ready')
+        return 'unix' in target
+          ? await fetch(`http://localhost${path}`, { unix: target.unix } as RequestInit)
+          : await fetch(`http://127.0.0.1:${target.port}${path}`, {
+              headers: { [RELAY_SECRET_HEADER]: target.secret },
+            })
+      },
+    }
+  }
+
+  /**
+   * THE SYNC CHILD (POD-7767): one Sync process of its own, started once the database is booted
+   * and the listener is bound. It reads the database the boot migrated, on a private socket.
+   */
+  startSyncChild(productionCommand: () => ChildCommand): void {
+    if (!this.syncPipe || this.syncChildClosing) return
+    const placement = this.syncChildPlacement
+    const command =
+      placement === 'child'
+        ? productionCommand
+        : (placement as { command: () => ChildCommand }).command
+    this.syncChild = new ChildSupervisor({
+      name: 'sync',
+      // Read at every start: a restart gets a new secret (Windows) and the served kinds now.
+      command: () => {
+        this.syncChildReadyPort = undefined
+        this.syncChildCommand = withSyncChildEffectKinds(command(), this.servedEffectKinds())
+        return this.syncChildCommand
+      },
+      stopGraceMs: SYNC_CHILD_STOP_BOUND_MS + 3_000,
+      onReady: (ready) => {
+        this.syncChildReadyPort = ready.port
+      },
+    })
+    this.process.started.add('sync.child')
+  }
+
+  /** The background jobs' start, which a pause of the background file work waits for. */
+  jobsStartingWith(starting: Promise<void>): void {
+    this.jobsStarting = starting
+  }
+
+  /** The background worker child's status, while one runs. */
+  backgroundWorker(): SupervisedChildStatus | undefined {
+    return this.backgroundWorkerChild?.status()
+  }
+
+  /** Start the background worker child with `command` (POD-7291), unless a pause holds it. */
+  startBackgroundWorker(options: {
+    command: () => ChildCommand
+    stopGraceMs: number
+    stallMs?: number
+  }): void {
+    this.startBackgroundChild = () => {
+      if (this.backgroundFilesPaused || this.jobsClosing) return
+      this.backgroundWorkerChild = new ChildSupervisor({
+        name: 'background worker',
+        command: options.command,
+        stopGraceMs: options.stopGraceMs,
+        ...(options.stallMs !== undefined ? { stallMs: options.stallMs } : {}),
+      })
+    }
+    this.startBackgroundChild()
+    this.process.started.add('worker.backgroundWorker')
+  }
+
+  /**
+   * Pause and resume the background work that writes user files (a server move): this
+   * process's background worker child. A workspace's registry takes it.
+   */
+  readonly backgroundFileWork = {
+    pause: async (): Promise<void> => {
+      this.backgroundFilesPaused = true
+      await this.jobsStarting
+      await this.backgroundWorkerChild?.close()
+    },
+    resume: (): void => {
+      this.backgroundFilesPaused = false
+      if (!this.jobsClosing) this.startBackgroundChild?.()
+    },
+  }
+
+  /** No child starts from now on: the shutdown has begun. */
+  stopStarting(): void {
+    this.jobsClosing = true
+    this.syncChildClosing = true
+  }
+
+  /** Stop both children; with the background job runners, before the store drains. */
+  async close(): Promise<void> {
+    this.stopStarting()
+    await Promise.all([this.backgroundWorkerChild?.close(), this.syncChild?.close()])
+  }
+}
+
+/**
+ * THE INSTALLATION'S ROWS-ONLY HALF. Reads and writes rows of the data composition's workspace
+ * and files of the state directory; builds no registry and reads none. Installs the facts the
+ * registry takes in `process.installation`.
+ */
+export async function startInstallation(
+  process: ServerProcess,
+  api: DataComposition,
+): Promise<Installation> {
+  const { hostMachine, recoveryOnly, rehearsal, runs, started } = process
+  const { store, credentials, identity } = api
+  const env = globalThis.process.env
+  // Artifacts stored before the blob store under names that are not key segments move to
+  // their encoded keys, once, before anything serves them (POD-7054).
+  if (!recoveryOnly && process.fileStorage.backend === 'local') {
+    await convertArtifactKeys({ stateDir: stateDir(), log, fence: process.fence })
+    // Composer uploads kept their records in meta.json files; those become rows (POD-7055).
+    await convertPendingUploadRecords({
+      stateDir: stateDir(),
+      records: store.pendingUploads,
+      log,
+      fence: process.fence,
+    })
+  }
+  // The installation identity follows server authority across transfers.
+  const installationIdentity = await store.secrets.installationIdentity()
+  const installationPublicKey = installationPublicKeyWire(installationIdentity)
+  // In the store's server_secrets, read through its lifecycle port (POD-6994).
+  const updateSigningKey = await process.database.updateSigningKey({
+    allowCreate: !recoveryOnly && (await store.machines.listMachines()).length === 0,
+  })
+  const activeServerMove = (await store.operations.active()).find(
+    (row) => row.kind === 'server-move',
+  )?.operation
+  reconcileSafeServerTransferBoot(stateDir(), activeServerMove)
+  // BUILD IDENTITY and PUBLISHER CAPABILITY are different facts. A development
+  // server normally runs from the installed bundle (therefore uses installed
+  // swap/rollback/handover) while PODIUM_DEV_SOURCE_ROOT gives it the checkout
+  // from which it may mint the next bundle. Production services omit the opt-in.
+  const development = resolveDevelopmentRuntime({
+    // Must remain this literal read: build-bun replaces it with the packaged version.
+    packagedVersion: globalThis.process.env.PODIUM_APP_VERSION,
+    sourceRunRoot: DEVELOPMENT_SOURCE_ROOT,
+  })
+  const devArtifactToken = readOrCreateDevArtifactToken()
+  /**
+   * The version the parent installed for THIS operation, which is the version
+   * the handover's health gate must see the successor serving. Written by the
+   * update ask, read by the restart ask — the producer finding 15 said the
+   * parameter did not have.
+   */
+  let pendingCoordinatorVersion: string | undefined
+  /**
+   * BY CONSTRUCTION, NOT BY PROBE (PDM-26). `canRestartServer` is derived from
+   * `requestCoordinatorRestart` being present (operation.ts), and under
+   * `fleet-only` the deployment replaces this binary itself — so the honest way
+   * to say "there is no server step here" is to not have one, rather than to
+   * rely on a container happening to have no parent supervisor.
+   */
+  const requestCoordinatorRestart =
+    !hostMachine || process.fleetOnly
+      ? undefined
+      : development.runningFromSource
+        ? createSourceRedeployRequest({ instanceId: process.instanceId })
+        : createInstalledCoordinatorRestart({
+            instanceId: process.instanceId,
+            port: () => process.port(),
+            pendingVersion: () => pendingCoordinatorVersion,
+          })
+  const prepareCoordinatorUpdate =
+    !hostMachine || process.fleetOnly || development.runningFromSource
+      ? undefined
+      : createInstalledCoordinatorUpdate({
+          pinnedPubkey: updateSigningKey.publicKey,
+          onInstalled: (version) => {
+            pendingCoordinatorVersion = version
+          },
+        })
+  /**
+   * LATE-BOUND, because the two halves are constructed in this order and cannot
+   * be reordered: the updates service (inside the registry) owns the resolver,
+   * and the dev feed's address, fence, trust root and credential all come from
+   * the publisher wiring (`startLiveInstallation`), which needs the registry to
+   * exist first.
+   *
+   * A function rather than a value, so a Settings write to Public URL — or a
+   * remote machine joining the fleet — is followed without a restart, the same
+   * discipline every other read on this path uses.
+   */
+  let devChannelFeed: (() => ChannelFeed | undefined) | undefined
+  // LEGACY(remove-after: 2027-06): bootstrap and sweep pre-upgrade device sign-ins.
+  // The sign-in carry-over (POD-6751) is built below; the same hourly timer sweeps its
+  // leftovers.
+  let signInCarryOver: SignInCarryOver | undefined
+  let stopIdentitySweep = (): void => {}
+  if (!recoveryOnly && !rehearsal && runs.worker) {
+    started.add('worker.signInCarryOverSweep')
+    const signInCarryOverSweep = setInterval(() => {
+      void signInCarryOver
+        ?.sweep()
+        .catch((err) => log.warn('sign-in carry-over sweep failed; the next hour retries', { err }))
+    }, IDENTITY_SWEEP_INTERVAL_MS)
+    signInCarryOverSweep.unref?.()
+    stopIdentitySweep = () => clearInterval(signInCarryOverSweep)
+  }
+  const setupStarted = performance.now()
+  if (!recoveryOnly) {
+    const supervisorSetup = hostMachine ? loadSupervisorState(stateDir()) : undefined
+    const setupRequest = supervisorSetup?.setupEnrollment
+    if (hostMachine && setupRequest && !supervisorSetup?.enrolledPublicKey) {
+      const stagedHash = readLegacyInstancePasswordHash()
+      const passwordHash =
+        stagedHash ?? (env.PODIUM_PASSWORD ? await hashPassword(env.PODIUM_PASSWORD) : undefined)
+      const receipt =
+        (await completePreauthorizedSetup(
+          store,
+          credentials,
+          installationIdentity.installationId,
+          setupRequest,
+          passwordHash,
+        )) ??
+        // A host upgraded from 0.1.0 staged this request to re-key its legacy row (POD-5931).
+        (await adoptLegacyHostMachine(store, installationIdentity.installationId, setupRequest))
+      if (receipt) {
+        // Credential activation and enrollment committed together. Files and parent RPC happen afterwards.
+        // The actor has a password now: the staged one, or an earlier one that wins.
+        // Either way the staged file has nothing left to give.
+        if (stagedHash && receipt.actor && (await credentials.hasPassword(receipt.actor)))
+          deleteLegacyInstancePasswordFile()
+        try {
+          if (!rehearsal)
+            await requestParentEnrollment({
+              action: 'confirm',
+              agentExecution: receipt.agentExecution,
+              setupRequestId: receipt.requestId,
+              publicKey: receipt.publicKey,
+              installationId: receipt.installationId,
+            })
+        } catch (error) {
+          log.warn('setup enrollment committed; parent confirmation will retry', { err: error })
+        }
+      }
+    } else if (!setupRequest) {
+      // Existing installations may still have a staged login password. This never creates a machine.
+      const adopted = await adoptStagedFirstAdminPassword({ users: store.users, credentials })
+      if (adopted.outcome === 'adopted' && adopted.userId)
+        await grantHostMachineIfUnowned(store, hostMachine, adopted.userId)
+      const applied = await applyEnvFirstAdminPassword({ users: store.users, credentials })
+      if (applied.applied && applied.userId)
+        await grantHostMachineIfUnowned(store, hostMachine, applied.userId)
+    }
+  }
+  bootStage('setup enrollment', setupStarted)
+  // RETIRED at POD-309: the node⇄hub dialer (`UpstreamSync`) and the issue write
+  // forwarder (`UpstreamForwarder`) were constructed here when config.json carried an
+  // `upstream` block. Federation is deferred, not cancelled (, ADR 5 D1);
+  // what survives it is the SEAM — authority/feed identity, outbox attribution,
+  // the reserved node-peer caps, and kernel ports with no transport baked in —
+  // none of which is wired from this composition root.
+  //
+  // Anything an operator had QUEUED in `upstream_outbox` when this build lands is
+  // parked, not discarded: `reportParkedUpstreamMutations` is the operator-visible
+  // half of that (ADR 5 D8: "silent discard of poison/pending work is forbidden").
+  if (!recoveryOnly) await reportParkedUpstreamMutations(store.sync, store.events)
+  // Telemetry. The server is the sole emitter (D10). The install id is minted here, once,
+  // when a tier is on by default (never on a query-only recovery boot); a failure must never
+  // stop the server booting. The reporter itself is the live half's: it reads the bus.
+  if (!recoveryOnly) await store.settings.ensureTelemetryIdentity().catch(() => false)
+  // Keeps Connect's record of where this server is reachable current. Started
+  // once the listener is up; reads PODIUM_CONNECT and the public URL per tick,
+  // so both land without a restart. The base URL is a boot fact.
+  const tunnelHealth = new TunnelHealthStore()
+  const readTunnelHealth = () => tunnelHealth.read(process.claimedPublicUrl())
+  const connect = new ConnectPublisher({
+    client: connectClient({
+      baseUrl: resolveConnectBaseUrl(process.config, env),
+      identity: () => installationIdentity,
+    }),
+    identity: () => installationIdentity,
+    publicUrl: () => process.claimedPublicUrl(),
+    enabled: () => store.settings.resolve('connectEnabled').value,
+    log: createLogger('server:connect'),
+    baseUrl: resolveConnectBaseUrl(process.config, env),
+  })
+  // SIGN-INS FROM BEFORE SHARED SIGN-IN (POD-6751): only on a server that
+  // built its own identity core, and not on a store that cannot be written.
+  // The period is fixed here, after the migrations and the local identity
+  // upgrade and before the server listens.
+  if (identity.local && !recoveryOnly) {
+    signInCarryOver = createSignInCarryOver({
+      store: store.signInCarryOver,
+      identity: identity.workspace,
+      memberOfRequest: process.memberOfRequest.read(),
+      originAllowed: (origin, request) =>
+        isAllowedHttpOrigin(origin, new URL(request.url).host, process.allowedOrigins),
+      audit: (command, actor, detail) => store.users.audit(command, actor, detail),
+    })
+    await signInCarryOver.start()
+  }
+  const isTestRun = env.VITEST !== undefined || env.NODE_ENV === 'test'
+  // An explicit role list never starts one (hosted runs a `sync` pool), not even for a test.
+  const syncChildPlacement = process.rolesNamed
+    ? 'off'
+    : (process.options.syncChild ?? (isTestRun ? 'off' : 'child'))
+  // The effect kinds this server serves (POD-6770): its executor registry's, on which the
+  // live composition's effect families register (the registry holds the same instance).
+  const children = new InstallationChildren(process, syncChildPlacement, () =>
+    api.effectExecutors.kinds(),
+  )
+  const installation: Installation = {
+    identity: installationIdentity,
+    publicKey: installationPublicKey,
+    updateSigningKey,
+    development,
+    devArtifactToken,
+    requestCoordinatorRestart,
+    prepareCoordinatorUpdate,
+    devChannelFeed: () => devChannelFeed?.(),
+    useDevChannelFeed: (feed) => {
+      devChannelFeed = feed
+    },
+    backgroundFileWork: children.backgroundFileWork,
+    signInCarryOver,
+    connect,
+    tunnelHealth,
+    readTunnelHealth,
+    children,
+    startServing: () => {
+      // Connect advertises where this server's HTTP app is reached: the api's.
+      if (!recoveryOnly && !rehearsal && runs.api) {
+        connect.start()
+        started.add('api.connectPublisher')
+      }
+    },
+    persist: [
+      // A sweep that outlives the server would delete against a closed store.
+      ['identity.stopSweep', stopIdentitySweep],
+      ['connect.stop', () => connect.stop()],
+    ],
+  }
+  process.installation.install(installation)
+  return installation
+}
+
+/** What {@link startLiveInstallation} built: the half that needs the registry. */
+export interface LiveInstallation {
+  /** Only so telemetry.preview can show the REAL report. */
+  readonly telemetry: ReturnType<typeof wireTelemetry>
+  readonly devPublisher: Awaited<ReturnType<typeof wireDevBundlePublisher>>
+  /** The in-process daemon link [POD-196], handed to an all-in-one start. */
+  readonly localDaemonLink: LocalDaemonLink
+  /** `/version`'s providers that read the registry. */
+  readonly version: {
+    visibilityGrade(): string
+    updateTarget(): UpdateTarget | undefined | Promise<UpdateTarget | undefined>
+    daemonConnected(): boolean
+  }
+  /** Start the deferred source-move poll, once the listener is bound. */
+  startServing(): void
+  /** Stop the server-move polls (the listen failure's close path). */
+  stopPolls(): void
+  /**
+   * Resolve the update targets, run the reconciler's boot sweep and arm the delayed refresh:
+   * the worker's. Resolves when health may be exposed.
+   */
+  resolveTargetsOnBoot(): Promise<void>
+  /** Open the local programs' control socket (POD-4640), once the server serves. */
+  openControlSocket(deps: {
+    port: number
+    memberInvites: ReturnType<typeof memberLinks>
+  }): Promise<void>
+  /** The live half's shutdown steps. */
+  readonly persist: readonly PersistStep[]
+}
+
+/**
+ * Telemetry. The server is the sole emitter (D10). Usage is on unless turned off, crash is off
+ * unless turned on (POD-5922). Wiring is unconditional and consent is read fresh per
+ * record/flush (D4/D9), so a tier that is off collects NOTHING, and a change takes effect
+ * without a restart.
+ */
+async function wireInstallationTelemetry(
+  registry: LiveComposition['registry'],
+  store: LiveComposition['data']['store'],
+): Promise<ReturnType<typeof wireTelemetry>> {
+  let telemetryMachineCount = (await registry.modules.machines.listMachines()).length
+  const refreshTelemetryMachineCount = (): void => {
+    void registry.modules.machines
+      .listMachines()
+      .then((rows) => {
+        telemetryMachineCount = rows.length
+      })
+      .catch(() => {})
+  }
+  registry.modules.bus.on('machine.metadataChanged', refreshTelemetryMachineCount)
+  return wireTelemetry({
+    bus: registry.modules.bus,
+    machineCount: () => telemetryMachineCount,
+    // Labs flags let reports from Podium's own development and test installs
+    // (Podium development on) be told apart from everyone else's.
+    labs: () =>
+      getFeatureStates(store.settings.committedSettings())
+        .flags.filter((flag) => flag.enabled)
+        .map((flag) => flag.id),
+    loadConfig: () => store.settings.telemetryConfig(),
+  })
+}
+
+/**
+ * THE INSTALLATION'S LIVE HALF: telemetry on the bus, the dev bundle publisher and the update
+ * participant on the updates service, the operations adopted from the previous process, the
+ * server move's deferred adoption, the in-process daemon link and the control socket.
+ */
+export async function startLiveInstallation(
+  process: ServerProcess,
+  machine: LiveComposition,
+): Promise<LiveInstallation> {
+  const { capabilities, hostMachine, recoveryOnly, rehearsal, runs, serverPlacement, started } =
+    process
+  const { registry } = machine
+  const { store, identity, credentials } = machine.data
+  const installation = process.installation.read() as Installation
+  const env = globalThis.process.env
+  const appVersion = process.appVersion
+  const development = installation.development
+  const { prepareCoordinatorUpdate, requestCoordinatorRestart } = installation
+  const telemetry = await wireInstallationTelemetry(registry, store)
+  const developmentSourceRoot = development.publisherSourceRoot
+  const devPublisher = await wireDevBundlePublisher({
+    sourceRoot: rehearsal || !capabilities.devUpdateFeed ? undefined : developmentSourceRoot,
+    instanceId: process.instanceId,
+    artifactOrigin:
+      !rehearsal && capabilities.devUpdateFeed && developmentSourceRoot
+        ? resolveDevArtifactOrigin(process.config)
+        : undefined,
+    localArtifactOrigin: () => `http://127.0.0.1:${process.port()}`,
+    hasRemoteUpdateConsumers: async () =>
+      (await store.machines.listMachines()).some(
+        (row) => !row.revokedAt && isRemoteUpdateConsumer(row, hostMachine?.id),
+      ),
+    // FLEET-SCOPED darwin production: this host mints a Mac
+    // bundle when a Mac has enrolled, and not otherwise. Read at build time, from the
+    // inventories the daemons themselves reported.
+    fleetPlatforms: async () =>
+      fleetHeadlessPlatforms((await store.machines.listMachines()).filter((row) => !row.revokedAt)),
+    // A proposal answers what THIS running server would change by building HEAD.
+    // Fleet skew belongs to rollout; it must never move the build's changelog baseline.
+    proposalRunningVersion: appVersion,
+    ...(serverBuildSourceDigest() ? { proposalRunningSha: serverBuildSourceDigest() } : {}),
+    artifactToken: installation.devArtifactToken,
+    setTarget: async (target) => await registry.modules.updates.setTargetFromProducer(target),
+    setTargetUnavailable: async (reason) =>
+      await registry.modules.updates.setTargetUnavailable('dev', reason),
+    // The publish handoff (spec §6 step 4). Publisher and updater share this
+    // process on a source host, so "go and pull what I just wrote" is a call.
+    refreshDevTarget: async () => await registry.modules.updates.refreshTarget('dev'),
+    signingKey: installation.updateSigningKey.privateKey,
+    locks: registry.modules.locks,
+  })
+  // COMPOSITION-OWNED, because only this root knows both halves: the resolver
+  // lives in the updates service and the dev feed's address, fence, trust root
+  // and credential all come from the publisher wiring. Installed servers with
+  // no publisher return nothing here and simply have no dev feed to pull.
+  installation.useDevChannelFeed(devPublisher.channelFeed)
+
+  /** One real host participant when an installed parent can apply its grants. */
+  const localUpdateParticipant =
+    hostMachine &&
+    env.PODIUM_MACHINE_UPDATE_OWNER !== 'supervisor' &&
+    !recoveryOnly &&
+    !rehearsal &&
+    env.PODIUM_E2E_DISABLE_LOCAL_UPDATE_PARTICIPANT !== '1' &&
+    !development.runningFromSource &&
+    prepareCoordinatorUpdate &&
+    requestCoordinatorRestart
+      ? startLocalUpdateParticipant({
+          machineId: hostMachine.id,
+          appVersion,
+          runtimeDir: join(stateDir(), 'runtime'),
+          pinnedPubkey: installation.updateSigningKey.publicKey,
+          machines: registry.modules.machines,
+          /**
+           * THE SAME SEAM THE DAEMON PATH USES (POD-2741).
+           *
+           * `onUpdateStatus` in relay.ts calls the service and then the fleet
+           * bridge, because the same frame is the running operation's progress
+           * event. Handing this participant the bare service left the second
+           * half undone for the one machine that reports without a socket: the
+           * coordinator refused a target in 264 ms, the service recorded
+           * `rejected`, and the operation's place sat at `granted` for the full
+           * 150 s a caller was willing to wait — because nothing told it to
+           * look. It settled only when some unrelated daemon reconnect happened
+           * to fire the bridge, which is why the gate row flipped run to run.
+           */
+          updates: {
+            onStatus: async (machineId, status) => {
+              await registry.modules.updates.onStatus(machineId, status)
+              const fleetChanged: Promise<void> | undefined =
+                registry.modules.updateFleetBridge?.onFleetChanged()
+              await fleetChanged
+            },
+          },
+          connected: (machineId) => registry.modules.bus.emit('machine.connected', { machineId }),
+        })
+      : undefined
+  /**
+   * SAY WHEN THIS MACHINE IS ABOUT TO VANISH FROM ITS OWN FLEET (POD-2721).
+   *
+   * Declining the participant is not only "no updates here". The participant is
+   * also what reports this machine's build and what makes it count as `online`,
+   * so a coordinator that skips it keeps whatever version it last managed to
+   * report and shows `online: false` for the rest of its uptime — which is
+   * exactly how the incident looked from the fleet table, and which took a
+   * process listing and a pidfile to explain.
+   *
+   * A packaged coordinator declining is the surprising case and the one worth a
+   * warning; a source checkout, and the two deployments that have DECLARED they
+   * own this binary (`updateScope: 'fleet-only'`, or a supervising daemon that
+   * applies our grants), are documented shapes and stay quiet. Which reason gets
+   * named is `updateParticipantSkip`, tested there.
+   */
+  if (hostMachine && localUpdateParticipant === undefined) {
+    const { why, level } = updateParticipantSkip({
+      fleetOnly: process.fleetOnly,
+      supervisorOwnsUpdates: env.PODIUM_MACHINE_UPDATE_OWNER === 'supervisor',
+      runningFromSource: development.runningFromSource,
+      recoveryOnly,
+      participantDisabledForRun: env.PODIUM_E2E_DISABLE_LOCAL_UPDATE_PARTICIPANT === '1',
+    })
+    log[level](updateParticipantSkipNote(why))
+  }
+
+  const adoptionStarted = performance.now()
+  const bootTargetPromotion = readNewestTargetPromotionMetadata(stateDir())
+  /**
+   * ADOPT WHATEVER THE PREVIOUS PROCESS WAS DOING (POD-2097/POD-2098, spec §3.4).
+   *
+   * The process that runs an update is the process an update replaces, so a
+   * successor booting with an operation still open is the NORMAL path, not the
+   * exceptional one. Each live operation is handed to its kind to be re-derived
+   * from OBSERVABLE FACTS — never from what the dead process believed:
+   *
+   *  - `appVersion` is this binary's own identity. It is the whole answer to
+   *    "did the server reach the target?", and getting it wrong in the other
+   *    direction is today's silent bug: a rollback re-offers the same update
+   *    instead of saying the swap failed.
+   *  - `servedWebDigest` is the WEBSITE's — both dists, via the same reader the
+   *    request path uses (POD-1980), so a phone export left behind is not read
+   *    as a finished web step.
+   *  - `machineDirectory` is the daemons' handshakes, which is the fact that
+   *    outlives the coordinator; in-memory convergence state does not.
+   *
+   * IT RUNS HERE, not with the other module bootstrapping, because the update
+   * kind's runners need the publisher, the redeploy request and the served
+   * stamps — none of which exist before this line — and it must still precede
+   * `serveNative` (server.ts), so no client can observe a stale operation this
+   * boot was going to correct.
+   */
+  const updateOperationBoot = async () =>
+    updateOperationContext({
+      updates: registry.modules.updates,
+      operations: registry.modules.operations,
+      // The host's own channel, resolved per boot (POD-2189) — see
+      // `UpdatesService.operationChannel`. This root is the ADOPTION path, so a
+      // literal here also decided which channel a resumed operation was read
+      // back against.
+      channel: await registry.modules.updates.operationChannel(serverPlacement),
+      appVersion: () => appVersion,
+      sourceDigest: serverBuildSourceDigest,
+      serverInstallKind: development.runningFromSource ? 'source' : 'installed',
+      serverPlacement,
+      ...(process.desktopSupervised ? { desktopSupervised: true } : {}),
+      preflightDatabaseBackup: async () => registry.sessionStore.preflightUpdateBackup(),
+      seedDatabaseBackup: async (target) => {
+        await registry.sessionStore.seedUpdateBackup(target)
+      },
+      discardDatabaseBackupSeed: () => registry.sessionStore.discardUpdateBackupSeed(),
+      latestDatabaseSnapshot: () => registry.sessionStore.latestDatabaseSnapshot(),
+      ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
+      legacyTransferActive: () => legacyTransferInProgress(stateDir()),
+      ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
+      ...(devPublisher.requestWebRebuild
+        ? { requestWebRebuild: devPublisher.requestWebRebuild }
+        : {}),
+      servedWebDigest: () => servedWebSourceDigest(desktopWebDir()),
+      servedMobileWeb: () => servedWebIdentity(phoneWebDir()),
+    })
+  //
+  // AND IT CANNOT STOP THIS BOOT (POD-2147). Every fact the reality lookup
+  // gathers below can throw — a machine row with a shape this binary does not
+  // expect, a version string it cannot parse, a store read that fails — and
+  // this is awaited before `serveNative`. `adoptOnBoot` contains all of it and
+  // resolves regardless, abandoning the operations it cannot resume, so the
+  // bare await here is safe by the engine's own contract rather than by a catch
+  // at this call site. The server that cannot boot is the one that has to apply
+  // the update that fixes it.
+  // Preserve the parent supervisor's rollback/refusal context for update adoption.
+  const parentReport = readParentOutcome()?.why
+  const durableUsers = registry.sessionStore.users
+  const serverMoveCrash = serverMoveFaultHook()
+  if (!recoveryOnly)
+    await registry.modules.operations.engine.adoptOnBoot(
+      async (row) => {
+        if (row.kind === 'server-move') {
+          const details = row.operation?.details
+          const targetMachineId =
+            details && typeof details === 'object' && typeof details.targetMachineId === 'string'
+              ? details.targetMachineId
+              : undefined
+          return {
+            promoted: bootTargetPromotion?.state === 'promoted' ? bootTargetPromotion : null,
+            promoting: bootTargetPromotion?.state === 'promoting' ? bootTargetPromotion : null,
+            journal: registry.modules.serverTransfer.status(),
+            machineId: hostMachine?.id,
+            targetOnline:
+              targetMachineId !== undefined &&
+              registry.modules.machines.hasDaemon(asMachineId(targetMachineId)),
+            now: Date.now(),
+          }
+        }
+        return {
+          appVersion,
+          servedWebDigest: websiteDigestReader(
+            () => servedWebSourceDigest(desktopWebDir()),
+            () => servedWebIdentity(phoneWebDir()),
+          )?.(),
+          machineDirectory: await registry.modules.updates.fleet(),
+          ...(parentReport ? { parentReport } : {}),
+          now: Date.now(),
+        } satisfies UpdateReality
+      },
+
+      (row) => {
+        if (row.kind !== 'server-move') return updateOperationBoot()
+        const details = row.operation?.details
+        if (!details || typeof details !== 'object') return undefined
+        const targetMachineId = details.targetMachineId
+        const publicUrl = details.publicUrl
+        const bindHost = details.bindHost
+        const port = details.port
+        const transferId = details.transferId
+        const authorizedBy = details.authorizedBy
+        if (
+          typeof targetMachineId !== 'string' ||
+          typeof publicUrl !== 'string' ||
+          (bindHost !== '127.0.0.1' && bindHost !== '0.0.0.0') ||
+          typeof port !== 'number' ||
+          typeof transferId !== 'string' ||
+          typeof authorizedBy !== 'string'
+        )
+          return undefined
+        return {
+          service: registry.modules.serverTransfer,
+          engine: registry.modules.operations.engine,
+          input: {
+            targetMachineId: asMachineId(targetMachineId),
+            publicUrl,
+            bindHost,
+            port,
+            confirmation: 'TRANSFER SERVER' as const,
+          },
+          authorization: serverMoveAuthorization({
+            workspaceId: store.workspaceId,
+            authorizedBy,
+            targetMachineId,
+            machines: registry.modules.machines,
+            roleOf: (userId) => durableUsers.roleOf(userId),
+          }),
+          authorizedBy,
+          transferId,
+          sourceMachineId: registry.modules.serverTransfer.sourceMachineId(),
+          publicUrl,
+          bindHost,
+          port,
+          ...(serverMoveCrash ? { crash: serverMoveCrash } : {}),
+        }
+      },
+      { resume: !rehearsal },
+    )
+  if (!recoveryOnly && parentReport) clearParentOutcome()
+  // THE UPDATE EFFECT'S PORTS (POD-6358). An update request is an effect record
+  // the Operations engine runs; a record from any client runs with the same
+  // process ports a request carries on its tRPC context. Bound after
+  // adoption, so a record that waited through a restart starts on the server
+  // that will serve it; until now it stays pending.
+  if (!recoveryOnly)
+    registry.modules.updateEffects?.bindPorts({
+      updates: registry.modules.updates,
+      operations: registry.modules.operations,
+      store: registry.sessionStore,
+      serverPlacement,
+      serverInstallKind: development.runningFromSource ? 'source' : 'installed',
+      ...(process.desktopSupervised ? { desktopSupervised: true } : {}),
+      ...(prepareCoordinatorUpdate ? { prepareCoordinatorUpdate } : {}),
+      ...(requestCoordinatorRestart ? { requestCoordinatorRestart } : {}),
+      ...(devPublisher.requestWebRebuild
+        ? { requestWebRebuild: devPublisher.requestWebRebuild }
+        : {}),
+      servedWebDigest: () => servedWebSourceDigest(desktopWebDir()),
+      servedMobileWeb: () => servedWebIdentity(phoneWebDir()),
+    })
+
+  bootStage('machines updates adoption', adoptionStarted)
+  const deferredSourceJournal = registry.modules.serverTransfer.status()
+  const deferredSourceMove =
+    deferredSourceJournal &&
+    ['preparing', 'staged', 'validated', 'fence-pending'].includes(deferredSourceJournal.state) &&
+    deferredSourceJournal.record.sourceMachineId === hostMachine?.id &&
+    registry.modules.operations.engine.isAdoptionDeferred(deferredSourceJournal.record.operationId)
+      ? {
+          operationId: deferredSourceJournal.record.operationId,
+          transferId: deferredSourceJournal.record.transferId,
+          targetMachineId: deferredSourceJournal.record.targetMachineId,
+        }
+      : undefined
+
+  const deferredPromotion =
+    bootTargetPromotion?.state === 'promoting' &&
+    registry.modules.operations.engine.isAdoptionDeferred(bootTargetPromotion.operationId)
+      ? bootTargetPromotion
+      : undefined
+  process.dataPlane.deferred = deferredPromotion !== undefined
+  let stopDeferredPromotionPoll = (): void => {}
+  if (deferredPromotion) {
+    let settling = false
+    const settle = async (): Promise<void> => {
+      if (settling || !process.dataPlane.deferred) return
+      const promoted = readPromotedTargetMetadata(stateDir(), deferredPromotion.transferId)
+      if (!promoted || promoted.operationId !== deferredPromotion.operationId) return
+      settling = true
+      try {
+        const operation = await registry.modules.operations.engine.resumeDeferredAdoption(
+          deferredPromotion.operationId,
+          {
+            promoted,
+            machineId: hostMachine?.id,
+            journal: registry.modules.serverTransfer.status(),
+            now: Date.now(),
+          },
+        )
+        if (!registry.modules.operations.engine.isAdoptionDeferred(deferredPromotion.operationId)) {
+          stopDeferredPromotionPoll()
+          // Only exact promoted proof opens traffic. A final mismatched verdict
+          // remains health-only and is durably visible as handoff-orphaned.
+          if (operation?.state === 'done') process.dataPlane.deferred = false
+        }
+      } catch (error) {
+        log.warn('deferred server move adoption retry failed', {
+          operationId: deferredPromotion.operationId,
+          err: error,
+        })
+      } finally {
+        settling = false
+      }
+    }
+    const poll = setInterval(() => {
+      void settle()
+    }, 50)
+    poll.unref?.()
+    stopDeferredPromotionPoll = () => clearInterval(poll)
+    // Read immediately, then keep retrying while deferred. This closes both the
+    // write-before-poll window and a transient reconciliation failure.
+    void settle()
+  }
+
+  let startDeferredSourceMovePoll = (): void => {}
+  let stopDeferredSourceMovePoll = (): void => {}
+  if (deferredSourceMove) {
+    let poll: ReturnType<typeof setInterval> | undefined
+    let settling = false
+    let stopped = false
+    const settle = async (): Promise<void> => {
+      if (settling || stopped) return
+      if (!registry.modules.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId)) {
+        stopDeferredSourceMovePoll()
+        return
+      }
+      const targetOnline = registry.modules.machines.hasDaemon(deferredSourceMove.targetMachineId)
+      if (!targetOnline) return
+      settling = true
+      try {
+        await registry.modules.operations.engine.resumeDeferredAdoption(
+          deferredSourceMove.operationId,
+          {
+            journal: registry.modules.serverTransfer.status(),
+            machineId: hostMachine?.id,
+            targetOnline,
+            now: Date.now(),
+          },
+        )
+        if (!registry.modules.operations.engine.isAdoptionDeferred(deferredSourceMove.operationId))
+          stopDeferredSourceMovePoll()
+      } catch (error) {
+        log.warn('deferred source server move adoption retry failed', {
+          operationId: deferredSourceMove.operationId,
+          transferId: deferredSourceMove.transferId,
+          err: error,
+        })
+      } finally {
+        settling = false
+      }
+    }
+    startDeferredSourceMovePoll = () => {
+      if (poll || stopped) return
+      poll = setInterval(() => {
+        void settle()
+      }, 50)
+      poll.unref?.()
+      void settle()
+    }
+    stopDeferredSourceMovePoll = () => {
+      stopped = true
+      if (poll) clearInterval(poll)
+      poll = undefined
+    }
+  }
+
+  // Reconcile the recovery-snapshot catalogue with what is actually on disk and,
+  // if anything is unproved, queue ONE background verifier (POD-3068). Not
+  // awaited and not on the readiness path: proving a snapshot reads a whole
+  // database, and boot may not wait for that any more than a request may.
+  // This is also where a 0.1.0 install's existing `<db>.backup-v*` files and the
+  // boot migration's own snapshots first enter the catalogue.
+  //
+  // LEGACY(remove-after: 2027-05): moves keys stored before the vault into it; removing it ends direct upgrades from versions before 2026-11 and drops the accounts table
+  // First the old plaintext keys leave the retained snapshots (POD-7252), on a
+  // worker thread and off the readiness path: a scrubbed snapshot changes size,
+  // so it is catalogued and proved after the scrub, not before it. With nothing
+  // to scrub this settles at once. It never rejects.
+  if (runs.worker) {
+    started.add('worker.snapshotCatalogue')
+    void registry.sessionStore
+      .scrubLegacySnapshots()
+      .then(() => registry.sessionStore.discoverDatabaseSnapshots())
+      .catch((error: unknown) =>
+        log.error('reconciling the recovery-snapshot catalogue failed', { err: error }),
+      )
+  }
+
+  // In-process daemon link [POD-196]: the local-machine equivalent of
+  // wireDaemonSocket, minus serialization. It still drives the SAME
+  // acceptor and daemonSecret strategy. Composition-root reachability is
+  // not proof of machine identity and grants no ambient `use` (M4).
+  // queueMicrotask keeps delivery async so neither side re-enters the
+  // other's call stack (the ordering the WS transport implied).
+  const localDaemonLink: LocalDaemonLink = {
+    attachPortableState: (control) => registry.attachLocalDaemonPortableState(control),
+    attach: async ({ hello, deliver, deliverInput, signChallenge }) => {
+      const credentialCurrent = registry.modules.machines.credentialFence()
+      let credentialLive = true
+      const acceptor = createDaemonAcceptor({
+        machines: registry.modules.machines,
+        connectionId: `local-daemon-${randomUUID()}`,
+        verifyOnly: registry.recoveryOnly,
+      })
+      let { outcome } = await prepareDaemonFrame(acceptor, JSON.stringify(hello))
+      if (outcome.kind === 'challenge' && signChallenge) {
+        const signed = await signChallenge(outcome.reply)
+        ;({ outcome } = await prepareDaemonFrame(acceptor, JSON.stringify(signed)))
+      }
+      if (outcome.kind !== 'established' || !credentialCurrent(outcome.principal.machine)) {
+        const reply =
+          outcome.kind === 'rejected'
+            ? PeerHelloReply.parse(outcome.reply)
+            : { type: 'peerHelloRejected' as const, reason: 'unexpected-frame' as const }
+        return { established: false as const, reply }
+      }
+      const { principal } = outcome
+      const unregisterCredential = registry.modules.machines.registerCredentialConnection(
+        principal.machine,
+        () => {
+          credentialLive = false
+        },
+      )
+      perf.record(
+        'phase',
+        outcome.acceptedCaps.includes(CAP_TERMINAL_OUTPUT_BINARY_V1)
+          ? 'terminal.output.daemon.capability.binary'
+          : 'terminal.output.daemon.capability.base64',
+        0,
+        DEPLOYMENT,
+      )
+      perf.record(
+        'phase',
+        outcome.acceptedCaps.includes(CAP_TERMINAL_INPUT_BINARY_V1)
+          ? 'terminal.input.daemon.capability.binary'
+          : 'terminal.input.daemon.capability.base64',
+        0,
+        DEPLOYMENT,
+      )
+      if (!registry.recoveryOnly) {
+        await recordHelloBuild(registry.modules.machines, outcome.machineId, {
+          build: outcome.build,
+          caps: outcome.offeredCaps,
+          at: new Date().toISOString(),
+        })
+      }
+      if (!credentialLive) {
+        unregisterCredential()
+        return {
+          established: false as const,
+          reply: { type: 'peerHelloRejected' as const, reason: 'unexpected-frame' as const },
+        }
+      }
+      const send = (msg: ControlMessage): void =>
+        queueMicrotask(() => {
+          if (credentialLive) deliver(msg)
+        })
+      const transport = {
+        send,
+        sendInput: (input: DaemonPtyInputBatch): void => {
+          if (deliverInput && outcome.acceptedCaps.includes(CAP_TERMINAL_INPUT_BINARY_V1)) {
+            perf.record(
+              'phase',
+              'terminal.input.daemon.direct',
+              0,
+              DEPLOYMENT,
+              input.bytes.byteLength,
+            )
+            queueMicrotask(() => {
+              if (credentialLive) deliverInput(input)
+            })
+            return
+          }
+          perf.record(
+            'phase',
+            'terminal.input.daemon.base64',
+            0,
+            DEPLOYMENT,
+            input.bytes.byteLength,
+          )
+          send({
+            type: 'input',
+            sessionId: input.sessionId,
+            inputOrigin: input.inputOrigin,
+            data: Buffer.from(input.bytes).toString('base64'),
+            ...(input.attribution ? { attribution: input.attribution } : {}),
+          })
+        },
+      }
+      // AWAITED: attach records the machine's daemon COMPONENT, and the
+      // capability guards read that row. Dropped, the hello returns before the
+      // component is written, so the very next call decides the machine "runs no
+      // Podium daemon" -- and the write then lands after the store's scheduler
+      // has begun draining, surfacing as an unhandled SchedulerClosedError.
+      // This link never leaves the computer: it is `local` for credentials.
+      const linkOwner = {}
+      registry.daemonLinks.connected(principal.machine, IN_PROCESS_DAEMON_LINK, linkOwner)
+      if (registry.recoveryOnly) {
+        await registry.modules.machines.attach(principal.machine, send)
+        await registry.modules.machines.flushQueued(principal.machine)
+      } else {
+        await registry.gateway.attachDaemon(principal, transport, outcome.acceptedCaps)
+      }
+      return {
+        established: true as const,
+        reply: PeerHelloReply.parse(outcome.reply),
+        machineId: principal.machine,
+        // This link routes the WHOLE daemon union through one seam: the gateway's
+        // routing table.
+        deliver: (msg) => {
+          if (
+            registry.recoveryOnly &&
+            msg.type !== 'serverTransferResult' &&
+            msg.type !== 'serverEndpointResult'
+          )
+            return
+          queueMicrotask(() => {
+            if (credentialLive) registry.gateway.routeDaemonFrame(principal, msg)
+          })
+        },
+        deliverOutput: (batch) => {
+          perf.record(
+            'phase',
+            'terminal.output.daemon.direct',
+            0,
+            DEPLOYMENT,
+            batch.bytes.byteLength,
+          )
+          queueMicrotask(() => {
+            if (credentialLive) registry.gateway.routeDaemonOutput(principal, batch)
+          })
+        },
+        close: () => {
+          credentialLive = false
+          unregisterCredential()
+          registry.daemonLinks.disconnected(principal.machine, linkOwner)
+          if (registry.recoveryOnly) registry.modules.machines.detach(principal.machine, send)
+          else registry.gateway.detachDaemon(principal, transport)
+        },
+      }
+    },
+  }
+
+  const feedPollingEnabled = resolveUpdateFeedPolling(process.config, env)
+  let targetRefresh: { stop(): void } = { stop: () => {} }
+  let controlSocket: { close(): Promise<void> | void } | undefined
+  return {
+    telemetry,
+    devPublisher,
+    localDaemonLink,
+    version: {
+      // Straight through to the Authority, which delegates to the policy object it
+      // was constructed with. No copy on the path (POD-376).
+      visibilityGrade: () => registry.modules.funnel.visibilityGrade(),
+      // A source checkout's HEAD is a RELEASE PROPOSAL, not an update target.
+      // Only a manifest already published into the feed may become the normal
+      // update offer returned here.
+      updateTarget: async () => registry.modules.updates.advertisedTarget(serverPlacement),
+      /**
+       * THIS HOST's daemon, not "any daemon anywhere". The parent's handover
+       * health gate (disposition 24) asks whether the LOCAL daemon reached the new
+       * server; `onlineMachineIds().length > 0` answered yes on a multi-machine
+       * host with the local daemon dead, which would let a handover complete onto
+       * a stack that is missing a child (review finding 7).
+       */
+      daemonConnected: () =>
+        hostMachine === null ||
+        registry.modules.machines.onlineMachineIds().includes(hostMachine.id),
+    },
+    startServing: () => {
+      if (!rehearsal) startDeferredSourceMovePoll()
+    },
+    stopPolls: () => {
+      stopDeferredPromotionPoll()
+      stopDeferredSourceMovePoll()
+    },
+    resolveTargetsOnBoot: async () => {
+      // Resolving update targets, the reconciler's boot sweep and the delayed
+      // refresh are background work: the worker's.
+      const initialResults = await (recoveryOnly || !runs.worker
+        ? Promise.resolve(undefined)
+        : refreshTargetsOnBoot({
+            refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
+            enabled: feedPollingEnabled,
+          }))
+      // Recovery-only transfer boots must remain read-only. Normal boots recover
+      // a lost settle sweep after operation adoption and target hydration.
+      if (!recoveryOnly && runs.worker) await registry.modules.updatesReconciler?.onBoot()
+      // Only after the immediate resolve succeeds or records its per-channel
+      // refusal do we expose health and arm the delayed retry. The delay remains
+      // exactly the scheduler's 2–7 minute jitter; it is recovery, not boot.
+      targetRefresh =
+        recoveryOnly || rehearsal || !runs.worker
+          ? { stop: () => {} }
+          : startTargetRefresh({
+              refresh: (channel) => registry.modules.updates.refreshTargetForPolling(channel),
+              enabled: feedPollingEnabled,
+              initialResults: initialResults ?? {},
+              operationActive: (channel) => registry.modules.updates.operationActive(channel),
+              schedule: timerSchedule,
+            })
+      if (!recoveryOnly && !rehearsal && runs.worker) started.add('worker.updateTargetRefresh')
+    },
+    openControlSocket: async ({ port, memberInvites }) => {
+      // Local programs (the quick-tunnel utility first) reach this server on a
+      // user-only unix socket; a new public URL written there reaches Connect at
+      // once instead of on the publisher's 5-minute tick (POD-4640). A socket that
+      // cannot be bound costs only that; the server serves regardless.
+      // The local programs' control plane answers on behalf of the HTTP app.
+      const { connect } = installation
+      controlSocket =
+        recoveryOnly || rehearsal || !capabilities.controlSocket || !runs.api
+          ? undefined
+          : await listenUserSocket(
+              serverControlSocketPath({ instanceId: process.instanceId }),
+              controlSocketHandler({
+                ...(capabilities.hostSignIn &&
+                identity.workspace.core.capabilities().adminEndDeviceSignIn
+                  ? {
+                      hostSignIns: hostSignIns(
+                        identity.workspace,
+                        (deviceSignInId) => machine.revokeDeviceSignIn(deviceSignInId),
+                        installation.signInCarryOver,
+                      ),
+                    }
+                  : {}),
+                tunnelHealth: (report) => installation.tunnelHealth.report(report),
+                diagnostics: () => ({
+                  connect: connect.diagnostics(),
+                  tunnelHealth: installation.readTunnelHealth(),
+                }),
+                publishConnect: () => connect.republish(),
+                setPublicUrl: (url, opts) => {
+                  const result = applyPublicUrl(url, opts)
+                  if (result.ok && result.changed) connect.publicUrlChanged()
+                  return result
+                },
+                // `podium setup` sets the first admin's password on the running server
+                // (POD-3274): auth.json is only read by a first boot.
+                loginPassword: {
+                  isSet: async () => {
+                    const admin = await store.users.earliestAdmin()
+                    return admin ? await credentials.hasPassword(asUserId(admin.id)) : false
+                  },
+                  set: async (password) => {
+                    const admin = await store.users.earliestAdmin()
+                    if (!admin) return { ok: false, error: 'this instance has no admin account' }
+                    const userId = asUserId(admin.id)
+                    try {
+                      await credentials.setPassword(userId, password)
+                    } catch (error) {
+                      if (!(error instanceof MemberHasNoAccount)) throw error
+                      return { ok: false, error: error.message }
+                    }
+                    await grantHostMachineIfUnowned(store, hostMachine, userId)
+                    return { ok: true }
+                  },
+                },
+                // `podium auth recovery-link`: the host-local way back in (POD-6298).
+                memberRecovery: async (email) => {
+                  try {
+                    const invite = await memberInvites.createHostRecovery(email)
+                    const url = new URL(
+                      resolveAppUrl(loadConfig(), env) ||
+                        resolvePublicUrl(loadConfig(), env) ||
+                        `http://127.0.0.1:${port}`,
+                    )
+                    url.hash = `invite=${invite.token}`
+                    return { ok: true, url: url.href, expiresAt: invite.expiresAt }
+                  } catch (error) {
+                    return {
+                      ok: false,
+                      error: error instanceof Error ? error.message : 'recovery link refused',
+                    }
+                  }
+                },
+              }),
+              'server control socket',
+            ).catch((error: unknown) => {
+              log.warn('control socket unavailable; local programs cannot reach this server', {
+                err: error,
+              })
+              return undefined
+            })
+      if (controlSocket) started.add('api.controlSocket')
+    },
+    persist: [
+      ['serverMove.stopDeferredPromotionPoll', () => stopDeferredPromotionPoll()],
+      ['serverMove.stopDeferredSourceMovePoll', () => stopDeferredSourceMovePoll()],
+      // An armed refresh timer that outlives the server would resolve a
+      // target against a service whose store is already closed.
+      ['updates.stopTargetRefresh', () => targetRefresh.stop()],
+      // A publish that outlives the server would advertise a URL that
+      // is about to stop answering; the next boot republishes anyway.
+      ['controlSocket.close', async () => await controlSocket?.close()],
+      ['updates.localParticipant.close', () => localUpdateParticipant?.close()],
+      // Stop the flush timer + unsubscribe. Deliberately NOT awaiting a
+      // final network flush: shutdown is a user-visible latency path
+      // (POD-611 made it deterministic and fast), and a report is worth
+      // less than a fast stop. The queue is durable — it goes next boot.
+      ['telemetry.stop', () => telemetry.stop()],
+    ],
+  }
+}
