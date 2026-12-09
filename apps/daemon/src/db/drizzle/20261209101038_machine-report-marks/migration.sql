@@ -1,0 +1,1 @@
+ALTER TABLE `reports` ADD `mark` text;

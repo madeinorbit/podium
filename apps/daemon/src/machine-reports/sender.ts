@@ -20,6 +20,11 @@
  *   covers its numbers without a hole the server would read as saved. One timer wakes the sender
  *   when the first such value is due.
  * - A body over its kind's largest size is not sent: it is deleted and counted `too-large`.
+ * - MARKS (POD-8012): a report marked `removed` goes with `removed: true` beside its body; a
+ *   `restated` mark goes with `restated: true` and no body. A mark is held back while a value of
+ *   its kind waits out a smallest gap below it, so it never overtakes one.
+ * - After the handshake's answer, the owed re-reports of paged kinds start
+ *   (`MachineReportStore.restatePaged`); their pages are stored, and so sent, as they come.
  *
  * Nothing goes out unless the server accepted `machine.reports.v1` (`linked`). There is no second
  * path: without it the reports wait.
@@ -131,6 +136,8 @@ export class MachineReportSender {
     // One line per connect: what was sent, saved and refused per kind, and what waits.
     log.info('machine report counters', this.stats())
     this.pump()
+    // Logs its own failures; a failed run stays owed for the next handshake.
+    void this.deps.store.restatePaged()
   }
 
   /** The server saved a batch. */
@@ -184,6 +191,7 @@ export class MachineReportSender {
 
   close(): void {
     this.closed = true
+    this.deps.store.stopRestating()
     this.unsubscribe()
     this.linkDown()
   }
@@ -231,11 +239,22 @@ export class MachineReportSender {
     const now = this.now()
     const items: MachineReportItem[] = []
     const meta = new Map<number, { kind: string; valueKey?: string }>()
-    const deferred: { seq: number; dueAt: number }[] = []
+    const deferred: { seq: number; kind: string; dueAt: number }[] = []
     let bytes = 0
     for (const row of rows) {
       const kind = declared.get(row.type)
       if (!kind) continue
+      if (row.mark === 'restated') {
+        // Behind every value of its kind before it: one that waits out its gap holds it back.
+        const held = deferred.find((wait) => wait.kind === row.type)
+        if (held) {
+          deferred.push({ seq: row.seq, kind: row.type, dueAt: held.dueAt })
+          continue
+        }
+        items.push({ seq: row.seq, kind: row.type, restated: true })
+        meta.set(row.seq, { kind: row.type })
+        continue
+      }
       const size = utf8.encode(row.body).byteLength
       if (size > kind.spec.maxBytes) {
         this.dropLocally(row, 'too-large')
@@ -251,12 +270,17 @@ export class MachineReportSender {
       if (kind.minGapMs > 0 && row.valueKey !== undefined) {
         const last = this.lastSent.get(row.valueKey)
         if (last !== undefined && now - last < kind.minGapMs) {
-          deferred.push({ seq: row.seq, dueAt: last + kind.minGapMs })
+          deferred.push({ seq: row.seq, kind: row.type, dueAt: last + kind.minGapMs })
           continue
         }
       }
       if (items.length > 0 && bytes + size > MACHINE_REPORT_BATCH_MAX_BYTES) break
-      items.push({ seq: row.seq, kind: row.type, body })
+      items.push({
+        seq: row.seq,
+        kind: row.type,
+        body,
+        ...(row.mark === 'removed' ? { removed: true as const } : {}),
+      })
       meta.set(row.seq, {
         kind: row.type,
         ...(row.valueKey !== undefined ? { valueKey: row.valueKey } : {}),

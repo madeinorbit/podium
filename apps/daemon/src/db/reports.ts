@@ -41,7 +41,12 @@ export interface StoredReport {
   readonly body: string
   /** Set for a value: only the newest report with this key waits. */
   readonly valueKey?: string
+  /** A machine report's mark (POD-8012); see `reports.mark` in schema.ts. */
+  readonly mark?: ReportMark
 }
+
+/** A machine report's mark: a removed key, or every current value of the kind stated again. */
+export type ReportMark = 'removed' | 'restated'
 
 /**
  * A waiting report with its number (POD-7725): a machine report's `seq` is its number on this
@@ -130,6 +135,10 @@ export interface ReportStore {
   waiting(types: readonly string[]): { count: number; oldestAt: number | undefined }
   /** Whether a value report with this key waits. */
   waitsUnder(valueKey: string): boolean
+  /** The numbered report that waits under `valueKey`, if one does (POD-8012). */
+  waitingUnder(valueKey: string): NumberedReport | undefined
+  /** Remove the report that waits under `valueKey`; joins the caller's transaction. */
+  removeWaitingUnder(valueKey: string): NumberedReport | undefined
   /** Call `listener` after each commit that stored a report, with its type. Returns the unsubscribe. */
   onStored(listener: (type: string) => void): () => void
   readDeliveryRecord(sessionId: string, rowId: string): DeliveryRecordRow | undefined
@@ -165,15 +174,17 @@ interface RecordRow {
 interface NumberedRow extends ReportRow {
   seq: number
   enqueued_at: number
+  mark: string | null
 }
 
 const toNumbered = (row: NumberedRow): NumberedReport => ({
   ...toReport(row),
   seq: row.seq,
   enqueuedAt: row.enqueued_at,
+  ...(row.mark === 'removed' || row.mark === 'restated' ? { mark: row.mark } : {}),
 })
 
-const NUMBERED_COLUMNS = 'seq, delivery_id, type, body, value_key, enqueued_at'
+const NUMBERED_COLUMNS = 'seq, delivery_id, type, body, value_key, enqueued_at, mark'
 
 const toReport = (row: ReportRow): StoredReport => ({
   deliveryId: row.delivery_id,
@@ -213,8 +224,8 @@ export function openReportStore(
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
   const insertReport = statement(
-    'INSERT INTO reports (delivery_id, type, value_key, body, enqueued_at) VALUES (?, ?, ?, ?, ?) ' +
-      'ON CONFLICT (delivery_id) DO NOTHING',
+    'INSERT INTO reports (delivery_id, type, value_key, body, enqueued_at, mark) ' +
+      'VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (delivery_id) DO NOTHING',
   )
   const selectById = statement(
     'SELECT delivery_id, type, body, value_key FROM reports WHERE delivery_id = ?',
@@ -247,10 +258,16 @@ export function openReportStore(
   const selectBySeq = statement(`SELECT ${NUMBERED_COLUMNS} FROM reports WHERE seq = ?`)
   const deleteBySeq = statement(`DELETE FROM reports WHERE seq = ? RETURNING ${NUMBERED_COLUMNS}`)
   const reinsert = statement(
-    'INSERT INTO reports (delivery_id, type, value_key, body, enqueued_at) VALUES (?, ?, ?, ?, ?)',
+    'INSERT INTO reports (delivery_id, type, value_key, body, enqueued_at, mark) ' +
+      'VALUES (?, ?, ?, ?, ?, ?)',
   )
   const selectIssued = statement("SELECT seq FROM sqlite_sequence WHERE name = 'reports'")
-  const selectWaitsUnder = statement('SELECT 1 AS one FROM reports WHERE value_key = ?')
+  const selectWaitingUnder = statement(
+    `SELECT ${NUMBERED_COLUMNS} FROM reports WHERE value_key = ?`,
+  )
+  const deleteWaitingUnder = statement(
+    `DELETE FROM reports WHERE value_key = ? RETURNING ${NUMBERED_COLUMNS}`,
+  )
   /** Statements over a list of types, prepared once per list length. */
   const byTypes = new Map<string, SqlStatement>()
   const typeStatement = (shape: string, count: number, text: (list: string) => string) => {
@@ -335,6 +352,7 @@ export function openReportStore(
       report.valueKey ?? null,
       report.body,
       now(),
+      report.mark ?? null,
     )
     if (result.changes === 0) {
       const existing = selectById.get(report.deliveryId) as ReportRow | undefined
@@ -464,6 +482,7 @@ export function openReportStore(
             row.value_key,
             row.body,
             row.enqueued_at,
+            row.mark,
           )
           return Number(result.lastInsertRowid)
         }),
@@ -484,7 +503,21 @@ export function openReportStore(
       return { count: Number(row.n), oldestAt: row.oldest === null ? undefined : row.oldest }
     },
     waitsUnder(valueKey) {
-      return selectWaitsUnder.get(valueKey) !== undefined
+      return selectWaitingUnder.get(valueKey) !== undefined
+    },
+    waitingUnder(valueKey) {
+      const row = selectWaitingUnder.get(valueKey) as NumberedRow | undefined
+      return row ? toNumbered(row) : undefined
+    },
+    removeWaitingUnder(valueKey) {
+      return guarded('acknowledge', () =>
+        db.transaction(() => {
+          const row = deleteWaitingUnder.get(valueKey) as NumberedRow | undefined
+          if (!row) return undefined
+          moveCount(row.type, -1)
+          return toNumbered(row)
+        }),
+      )
     },
     onStored(listener) {
       storedListeners.add(listener)

@@ -40,6 +40,7 @@ export {
   type ReportEventOptions,
   type ReportValue,
   type ReportValueOptions,
+  type ReportValueSource,
   reportValueKey,
 } from './machine-reports'
 export {
@@ -81,6 +82,7 @@ export {
   isDiskFull,
   type NumberedReport,
   openReportStore,
+  type ReportMark,
   type ReportStore,
   type StoredReport,
 } from './reports'

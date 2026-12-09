@@ -18,16 +18,42 @@
  * A kind is declared once per database: an EVENT kind gives a function that stores one report,
  * inside the caller's transaction when there is one; a VALUE kind gives a function that sets the
  * current value of its key. Only the newest value of a key waits; a replaced one goes to the end.
+ *
+ * VALUE KINDS, FURTHER (POD-8012):
+ * - REMOVAL. A kind whose spec declares `removal` tells the server when a key no longer exists:
+ *   `remove(key, removalBody)` forgets the value and stores a numbered report marked `removed`,
+ *   which takes the place of a report of the key that still waits. Once the server confirmed it,
+ *   nothing about the key is left on the daemon.
+ * - RESTATED. When every current value of a kind WITH REMOVAL was reported again (a new epoch, or
+ *   a kind the server newly knows), one more report of the kind is stored, marked `restated`,
+ *   with no body. A kind without removal never drops a key on the server, so it gets no mark and
+ *   its reports stay as they were.
+ *   At most one waits per kind, and it stays behind every value report of the kind that was
+ *   before it: a report that replaces one before the mark moves the mark to the end.
+ * - A PAGED SOURCE. A kind whose values live in another store (`source.pages()`) is reported
+ *   again after the handshake, off the transaction of the answer and without one synchronous read
+ *   of the whole set: one page at a time, each stored in one transaction, then the mark. The
+ *   re-report is owed in `daemon_meta` until the transaction that stores the mark, so a daemon
+ *   that stops in the middle runs it again from the first page after its next handshake.
  */
-import type { MachineReportKindSpec, MachineReportSpecBody } from '@podium/protocol/daemon'
+import { createLogger } from '@podium/logger'
+import type {
+  MachineReportKindSpec,
+  MachineReportSpecBody,
+  MachineReportSpecRemoval,
+} from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
 import { readDaemonMeta, writeDaemonMeta } from './meta'
 import type { NumberedReport, ReportStore } from './reports'
 
+const log = createLogger('daemon:machine-reports')
+
 const EPOCH_KEY = 'machine_reports_epoch'
 const CONFIRMED_KEY = 'machine_reports_confirmed'
 const UNACCEPTED_KEY = 'machine_reports_unaccepted_kinds'
+/** The paged kinds whose re-report is owed: begun and not yet ended by its mark. */
+const OWED_KEY = 'machine_reports_restate_owed'
 
 /** What an event kind declares beyond its shared spec. */
 export interface ReportEventOptions<Body> {
@@ -51,11 +77,26 @@ export interface ReportValueOptions<Body> {
   readonly merge?: (stored: Body, next: Body) => Body
   /**
    * Where the kind keeps its current values, as bodies to report again in a new epoch. Omitted:
-   * the generic `report_values` table, which `set` writes. `reported` runs in the transaction
-   * that stores one of them again (POD-8033: the agent state keeps what it last reported).
+   * the generic `report_values` table, which `set` writes. `list()` is read synchronously in the
+   * transaction of the handshake's answer; `pages()` (a store another thread owns, a large set)
+   * is read after it, one page at a time, while the daemon goes on. `reported` runs in the
+   * transaction that stores one of them again (POD-8033: the agent state keeps what it last
+   * reported).
    */
-  readonly source?: { list(): Iterable<Body>; reported?(body: Body): void }
+  readonly source?: ReportValueSource<Body>
 }
+
+/** Where a value kind with a table of its own keeps its current values. */
+export type ReportValueSource<Body> = (
+  | { list(): Iterable<Body>; pages?: never }
+  | { pages(): AsyncIterable<readonly Body[]>; list?: never }
+) & {
+  /** Runs in the transaction that stores one of its values again. */
+  reported?(body: Body): void
+}
+
+/** A removal kind's argument: the value given, or nothing for a kind without removal. */
+type RemovalArgument<Removal, Given> = [Removal] extends [never] ? [] : [Given]
 
 /** An event kind: store one report. */
 export interface ReportEvent<Body> {
@@ -65,7 +106,7 @@ export interface ReportEvent<Body> {
 }
 
 /** A value kind: set the current value of a key. */
-export interface ReportValue<Body> {
+export interface ReportValue<Body, Removal = never> {
   readonly kind: string
   /**
    * Set the current value. With the generic table, an unchanged value stores nothing and returns
@@ -74,19 +115,29 @@ export interface ReportValue<Body> {
    */
   set(body: Body): number | undefined
   /**
-   * Generic table only: forget the current value of every key not in `keys`, so a key that comes
-   * back is reported again by its next `set`, even with the value it had. A report that already
-   * waits is still sent. Returns how many values were forgotten.
+   * Generic table only: remove every key not in `keys`, as {@link remove} does; a kind with
+   * removal names each removed key with `removalOf`. Returns how many values were removed.
    */
-  retain(keys: ReadonlySet<string>): number
-  /** Every current value, as bodies (POD-7679: a keeper seeds itself from them at start). */
+  retain(
+    keys: ReadonlySet<string>,
+    ...removalOf: RemovalArgument<Removal, (key: string) => Removal>
+  ): number
+  /**
+   * Every current value, as bodies (POD-7679: a keeper seeds itself from them at start). Not
+   * for a paged source, whose values are not read in one piece.
+   */
   values(): Body[]
   /**
-   * Generic table only: forget the current value of `key`, so a new epoch does not report it
-   * again (POD-7679: a session that is gone). A report of it that already waits is still sent.
-   * Returns whether a value was forgotten.
+   * The key no longer exists. A kind WITHOUT removal: generic table only, forget its current
+   * value, so a new epoch does not report it again (POD-7679: a session that is gone); a report of
+   * it that already waits is still sent, and the server is not told. A kind WITH removal (POD-8012):
+   * also store a report marked `removed` with `removal` as its body, in place of a report of the
+   * key that still waits. Nothing is stored for a key with neither a value nor a waiting report
+   * (generic table), or whose removal already waits. A kind with a table of its own holds no
+   * value here and decides itself, so its removal is stored unless one already waits. Joins the
+   * caller's transaction. Returns whether anything was forgotten or stored.
    */
-  remove(key: string): boolean
+  remove(key: string, ...removal: RemovalArgument<Removal, Removal>): boolean
   /** The `reports.value_key` a body of this kind waits under. */
   valueKey(body: Body): string
 }
@@ -97,10 +148,12 @@ export interface DeclaredReportKind {
   readonly form: 'event' | 'value'
   readonly minGapMs: number
   readonly onSaved?: (body: unknown) => void
-  /** Value kinds: every current value, as bodies. */
+  /** Value kinds read in one piece: every current value, as bodies. */
   readonly current?: () => Iterable<unknown>
   /** Value kinds with a source of their own: runs when a current value is stored again. */
   readonly reReported?: (body: unknown) => void
+  /** Value kinds with a paged source: every current value, one page at a time. */
+  readonly pages?: () => AsyncIterable<readonly unknown[]>
   readonly valueKey?: (body: unknown) => string
 }
 
@@ -123,7 +176,7 @@ export interface MachineReportStore {
   value<Spec extends MachineReportKindSpec>(
     spec: Spec,
     options: ReportValueOptions<MachineReportSpecBody<Spec>>,
-  ): ReportValue<MachineReportSpecBody<Spec>>
+  ): ReportValue<MachineReportSpecBody<Spec>, MachineReportSpecRemoval<Spec>>
   /** Every declared kind, by name. */
   declared(): ReadonlyMap<string, DeclaredReportKind>
   position(): MachineReportPosition
@@ -143,6 +196,14 @@ export interface MachineReportStore {
     serverKinds: readonly string[],
   ): { newEpoch: boolean; removed: NumberedReport[]; reReported: number }
   /**
+   * Run the owed re-reports of the paged kinds the server knows (POD-8012), each unless it already
+   * runs. Call after {@link resume}. Resolves when every run in progress ended; a run that fails
+   * stays owed and runs again after the next handshake.
+   */
+  restatePaged(): Promise<void>
+  /** Stop the paged re-reports in progress at their next page (the daemon stops). */
+  stopRestating(): void
+  /**
    * The server saved a batch: delete every waiting report through `through` (saved or refused),
    * running each event kind's `onSaved`, and raise `confirmed`, in one transaction. `unknown`
    * names value kinds the server refused as unknown; their values are reported again once the
@@ -157,6 +218,16 @@ export interface MachineReportStore {
 
 /** The `reports.value_key` of one key of a value kind. */
 export const reportValueKey = (kind: string, key: string): string => `${kind}:${key}`
+
+/** The `reports.value_key` of a kind's restated mark: at most one waits per kind. */
+const restatedKey = (kind: string): string => `${kind}#restated`
+
+/** A paged re-report in progress. */
+interface PagedRun {
+  /** The value keys of the kind set or removed while it runs: a page read earlier is older. */
+  readonly touched: Set<string>
+  done: Promise<void>
+}
 
 const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
 
@@ -203,6 +274,90 @@ export function openMachineReportStore(
   const writeUnaccepted = (names: ReadonlySet<string>): void =>
     writeDaemonMeta(db, UNACCEPTED_KEY, JSON.stringify([...names].sort()), now())
 
+  const owed = (): Set<string> => {
+    const text = readDaemonMeta(db, OWED_KEY)
+    if (!text) return new Set()
+    try {
+      return new Set(JSON.parse(text) as string[])
+    } catch {
+      return new Set()
+    }
+  }
+  const writeOwed = (names: ReadonlySet<string>): void =>
+    writeDaemonMeta(db, OWED_KEY, JSON.stringify([...names].sort()), now())
+
+  /** Store the restated mark of a kind with removal at the end. Inside a transaction. */
+  const storeMark = (kind: DeclaredReportKind): void => {
+    if (kind.spec.removal === undefined) return
+    reports.insertNumbered({
+      type: kind.spec.kind,
+      valueKey: restatedKey(kind.spec.kind),
+      body: '',
+      mark: 'restated',
+    })
+  }
+
+  /**
+   * A report of `kind` replaced the one numbered `replaced`: when that was before the kind's
+   * waiting mark, the mark moves to the end, so it never goes before a value it stands behind.
+   */
+  const keepMarkLast = (kind: string, replaced: number | undefined): void => {
+    if (replaced === undefined) return
+    const mark = reports.waitingUnder(restatedKey(kind))
+    if (mark && mark.seq > replaced) reports.renumber(mark.seq)
+  }
+
+  /** The kinds the server named in its last answer; a paged re-report runs only for these. */
+  let known = new Set<string>()
+  /** The paged re-reports in progress, by kind. A run that is no longer here stops. */
+  const runs = new Map<string, PagedRun>()
+  let stopped = false
+
+  /** One paged re-report: every page in its own transaction, then the mark, which ends the debt. */
+  const restate = async (kind: DeclaredReportKind, run: PagedRun): Promise<void> => {
+    const name = kind.spec.kind
+    const current = (): boolean => !stopped && runs.get(name) === run
+    const valueKey = kind.valueKey
+    if (!kind.pages || !valueKey) return
+    let pages = 0
+    let stored = 0
+    try {
+      for await (const page of kind.pages()) {
+        if (!current()) return
+        stored += reports.transaction(() => {
+          let n = 0
+          for (const body of page) {
+            const key = valueKey(body)
+            // A value set or removed since the run began is newer than the page; one that waits
+            // is newer or the same.
+            if (run.touched.has(key) || reports.waitsUnder(key)) continue
+            reports.insertNumbered({ type: name, valueKey: key, body: JSON.stringify(body) })
+            kind.reReported?.(body)
+            n += 1
+          }
+          return n
+        })
+        pages += 1
+      }
+      if (!current()) return
+      reports.transaction(() => {
+        storeMark(kind)
+        const due = owed()
+        due.delete(name)
+        writeOwed(due)
+      })
+      log.info('a paged kind was reported again', { kind: name, pages, stored })
+    } catch (err) {
+      log.error('a paged re-report failed; it runs again after the next handshake', {
+        kind: name,
+        pages,
+        err,
+      })
+    } finally {
+      if (runs.get(name) === run) runs.delete(name)
+    }
+  }
+
   /** Store each current value of `kind` that does not already wait. Inside a transaction. */
   const reReport = (kind: DeclaredReportKind): number => {
     if (!kind.current || !kind.valueKey) return 0
@@ -219,6 +374,7 @@ export function openMachineReportStore(
 
   const runOnSaved = (removed: readonly NumberedReport[]): void => {
     for (const report of removed) {
+      if (report.mark !== undefined) continue
       const onSaved = kinds.get(report.type)?.onSaved
       if (!onSaved) continue
       let body: unknown
@@ -248,40 +404,81 @@ export function openMachineReportStore(
     value(spec, options) {
       const valueKey = (body: unknown): string =>
         reportValueKey(spec.kind, options.key(body as never))
-      const generic = options.source === undefined
+      const source = options.source as ReportValueSource<unknown> | undefined
+      const generic = source === undefined
+      const removes = spec.removal !== undefined
       const equals = (options.equals ?? sameJson) as (a: unknown, b: unknown) => boolean
       const merge = options.merge as ((stored: unknown, next: unknown) => unknown) | undefined
+      const pages = source?.pages
+        ? () => (source.pages as () => AsyncIterable<unknown[]>)()
+        : undefined
       const current = generic
         ? () =>
             (listValues.all(spec.kind) as { body: string }[]).map(
               (row) => JSON.parse(row.body) as unknown,
             )
-        : () => options.source?.list() ?? []
+        : source?.list
+          ? () => (source.list as () => Iterable<unknown>)()
+          : undefined
       declare({
         spec,
         form: 'value',
         minGapMs: options.minGapMs ?? 0,
-        current,
+        ...(current ? { current } : {}),
+        ...(pages ? { pages } : {}),
         ...(options.source?.reported
           ? { reReported: options.source.reported as (body: unknown) => void }
           : {}),
         valueKey,
       })
+      /** A report of `key` was stored: keep the mark last, and tell a paged run in progress. */
+      const afterStore = (key: string, replaced: number | undefined): void => {
+        keepMarkLast(spec.kind, replaced)
+        runs.get(spec.kind)?.touched.add(key)
+      }
+      const remove = (key: string, removal: unknown): boolean => {
+        if (!removes) {
+          if (!generic) return false
+          return reports.transaction(() => deleteValue.run(spec.kind, key).changes > 0)
+        }
+        return reports.transaction(() => {
+          const reportKey = reportValueKey(spec.kind, key)
+          const waiting = reports.waitingUnder(reportKey)
+          if (waiting?.mark === 'removed') {
+            if (generic) deleteValue.run(spec.kind, key)
+            return false
+          }
+          const held = generic ? deleteValue.run(spec.kind, key).changes > 0 : true
+          if (!held && !waiting) return false
+          reports.insertNumbered({
+            type: spec.kind,
+            valueKey: reportKey,
+            body: JSON.stringify(removal),
+            mark: 'removed',
+          })
+          afterStore(reportKey, waiting?.seq)
+          return true
+        })
+      }
       return {
         kind: spec.kind,
         valueKey: (body) => valueKey(body),
-        values: () => [...current()] as never[],
-        remove: (key) => {
-          if (!generic) return false
-          return reports.transaction(() => deleteValue.run(spec.kind, key).changes > 0)
+        values: () => {
+          if (!current) {
+            throw new Error(`the report kind '${spec.kind}' has a paged source: read its pages`)
+          }
+          return [...current()] as never[]
         },
-        retain: (keys) => {
+        remove: (key, ...removal) => remove(key, removal[0]),
+        retain: (keys, ...removalOf) => {
           if (!generic) return 0
+          const nameOf = removalOf[0] as ((key: string) => unknown) | undefined
           return reports.transaction(() => {
             let forgotten = 0
             for (const { key } of listValueKeys.all(spec.kind) as { key: string }[]) {
               if (keys.has(key)) continue
-              deleteValue.run(spec.kind, key)
+              if (removes) remove(key, nameOf?.(key))
+              else deleteValue.run(spec.kind, key)
               forgotten += 1
             }
             return forgotten
@@ -298,13 +495,17 @@ export function openMachineReportStore(
               if (row && equals(stored, body)) return undefined
               upsertValue.run(spec.kind, key, JSON.stringify(body), now())
             }
-            return reports.insertNumbered({
+            const reportKey = valueKey(body)
+            const replaced = reports.waitingUnder(reportKey)?.seq
+            const seq = reports.insertNumbered({
               type: spec.kind,
-              valueKey: valueKey(body),
+              valueKey: reportKey,
               body: JSON.stringify(body),
             })
+            afterStore(reportKey, replaced)
+            return seq
           }),
-      }
+      } as ReportValue<never, never> as never
     },
     declared: () => kinds,
     position: () => ({
@@ -315,7 +516,8 @@ export function openMachineReportStore(
     pending: (limit) => reports.numbered(kindNames, 0, limit),
     waiting: () => reports.waiting(kindNames),
     resume(epoch, through, serverKinds) {
-      return reports.transaction(() => {
+      const restart: string[] = []
+      const outcome = reports.transaction(() => {
         const held = readNumber(EPOCH_KEY)
         let removed: NumberedReport[] = []
         let reReported = 0
@@ -330,16 +532,47 @@ export function openMachineReportStore(
         const known = new Set(serverKinds)
         const refused = unaccepted()
         const nowKnown = [...refused].filter((name) => known.has(name))
+        const due = owed()
         for (const kind of kinds.values()) {
-          if (kind.form !== 'value' || !known.has(kind.spec.kind)) continue
-          if (newEpoch || nowKnown.includes(kind.spec.kind)) reReported += reReport(kind)
+          const name = kind.spec.kind
+          if (kind.form !== 'value' || !known.has(name)) continue
+          if (!newEpoch && !nowKnown.includes(name)) continue
+          // A mark of an earlier re-report would go before the values of this one.
+          reports.removeWaitingUnder(restatedKey(name))
+          if (kind.pages) {
+            due.add(name)
+            restart.push(name)
+            continue
+          }
+          reReported += reReport(kind)
+          storeMark(kind)
         }
+        if (restart.length > 0) writeOwed(due)
         if (nowKnown.length > 0) {
           for (const name of nowKnown) refused.delete(name)
           writeUnaccepted(refused)
         }
         return { newEpoch, removed, reReported }
       })
+      known = new Set(serverKinds)
+      // A run of an earlier epoch stops at its next page; restatePaged starts it over.
+      for (const name of restart) runs.delete(name)
+      return outcome
+    },
+    restatePaged() {
+      if (stopped) return Promise.resolve()
+      for (const name of owed()) {
+        const kind = kinds.get(name)
+        if (!kind?.pages || !known.has(name) || runs.has(name)) continue
+        const run: PagedRun = { touched: new Set(), done: Promise.resolve() }
+        runs.set(name, run)
+        run.done = restate(kind, run)
+      }
+      return Promise.all([...runs.values()].map((run) => run.done)).then(() => undefined)
+    },
+    stopRestating() {
+      stopped = true
+      runs.clear()
     },
     saved(epoch, through, unknown) {
       return reports.transaction(() => {

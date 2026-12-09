@@ -91,6 +91,12 @@ export const reports = sqliteTable(
     body: text('body').notNull(),
     /** Milliseconds since the epoch when the report was stored. */
     enqueuedAt: integer('enqueued_at').notNull(),
+    /**
+     * A machine report's mark (POD-8012): `removed` (the body names a key that no longer exists)
+     * or `restated` (every current value of the kind was reported again; the body is empty).
+     * `NULL` for every other report.
+     */
+    mark: text('mark'),
   },
   (table) => [
     uniqueIndex('reports_delivery_id').on(table.deliveryId),

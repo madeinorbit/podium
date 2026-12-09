@@ -1,7 +1,7 @@
 /**
  * A FAKE SERVER'S HALF OF MACHINE REPORTS, FOR DAEMON TESTS (POD-7725). It answers the daemon's
  * handshake and saves every batch, and hands the test each saved report as one flat frame
- * (`{ type: kind, seq, ...body }`), so a test reads a report the way it read the report's own
+ * (`{ type: kind, seq, ...body }`, with `removed: true` or `restated: true` for a mark), so a test reads a report the way it read the report's own
  * frame before the reports shared one mechanism.
  *
  * Its state stands for the server's database: keep one across reconnects to see the daemon
@@ -80,7 +80,13 @@ export function answerMachineReports(
   const saved: ReportFrame[] = []
   for (const item of msg.items) {
     if (item.seq <= state.through) continue
-    saved.push({ type: item.kind, seq: item.seq, ...(item.body as object) } as ReportFrame)
+    saved.push({
+      type: item.kind,
+      seq: item.seq,
+      ...(item.body as object),
+      ...(item.removed ? { removed: true } : {}),
+      ...(item.restated ? { restated: true } : {}),
+    } as ReportFrame)
     state.through = item.seq
   }
   send({ type: 'machineReportsSaved', epoch: state.epoch, through: state.through, refused: [] })

@@ -24,6 +24,7 @@ import {
   type ReportEvent,
   type ReportStore,
   type ReportValue,
+  reportValueKey,
 } from '../db'
 import {
   type FakeReportServerState,
@@ -510,5 +511,367 @@ describe('the daemon kinds', () => {
       oldestWaitingMs: undefined,
       kinds: { testProbe: { sent: 1, saved: 1, refused: {} } },
     })
+  })
+})
+
+// ---- removals, the restated mark and paged sources (POD-8012) ---------------------------------
+
+interface Item {
+  key: string
+  v: number
+}
+interface Gone {
+  key: string
+}
+type ItemKind = ReportValue<Item, Gone>
+
+/** A value kind with removal. The daemon checks no shape, so any schema stands in. */
+const removalKind = (kind: string) =>
+  ({
+    ...testKind(kind, 'value'),
+    removal: MACHINE_REPORT_KINDS.machineCommandStarted.body,
+  }) as unknown as MachineReportKindSpec
+
+const ITEM_KINDS = [...TEST_KINDS, 'testItem']
+
+/** Declare the removal kind `testItem` on a harness's store, in the generic table. */
+const itemsOf = (h: Harness): ItemKind =>
+  h.store.value(removalKind('testItem'), {
+    key: (body) => (body as unknown as Item).key,
+  }) as unknown as ItemKind
+
+/**
+ * What a server that applies `testItem` by number ends with, from the frames its fake saved:
+ * a value is stamped with the epoch of its batch, a removal deletes its key, and the restated
+ * mark drops every key not written in its epoch. `model` carries the server's rows across
+ * daemons.
+ */
+function foldItems(
+  frames: readonly ReceivedFrame[],
+  model = new Map<string, Item & { epoch: number }>(),
+) {
+  let epoch = 0
+  for (const frame of frames) {
+    const f = frame as unknown as Record<string, unknown>
+    if (f['type'] === 'machineReports') epoch = Number(f['epoch'])
+    if (f['type'] !== 'testItem' || typeof f['seq'] !== 'number') continue
+    if (f['restated']) {
+      for (const [key, row] of model) if (row.epoch !== epoch) model.delete(key)
+    } else if (f['removed']) {
+      model.delete(String(f['key']))
+    } else {
+      model.set(String(f['key']), { key: String(f['key']), v: Number(f['v']), epoch })
+    }
+  }
+  return model
+}
+const plain = (model: ReadonlyMap<string, Item & { epoch: number }>) =>
+  [...model.values()].map(({ key, v }) => ({ key, v })).sort((a, b) => a.key.localeCompare(b.key))
+const savedItems = (h: Harness) =>
+  h.sent.filter(
+    (f) => (f as { type: string; seq?: number }).type === 'testItem' && 'seq' in f,
+  ) as unknown as Array<Record<string, unknown>>
+const settle = async (h: Harness): Promise<void> => {
+  for (let i = 0; i < 40; i++) {
+    await flush(h)
+    if (h.store.waiting().count === 0) return
+  }
+}
+
+describe('removals (POD-8012)', () => {
+  it('set then remove while nothing is sent leaves one waiting report, the removal; once confirmed nothing of the key is left; an unknown key stores nothing (1)', async () => {
+    const server = fakeReportServerState(ITEM_KINDS)
+    const h = harness({ server })
+    const items = itemsOf(h)
+    h.linked = false
+    items.set({ key: 'a', v: 1 })
+    expect(items.remove('a', { key: 'a' })).toBe(true)
+    const waiting = h.store.pending(10)
+    expect(waiting.map((r) => [r.type, r.mark, JSON.parse(r.body)])).toEqual([
+      ['testItem', 'removed', { key: 'a' }],
+    ])
+    expect(items.values()).toEqual([])
+    // Nothing to remove: no value and no waiting report, or the removal already waits.
+    expect(items.remove('zzz', { key: 'zzz' })).toBe(false)
+    expect(items.remove('a', { key: 'a' })).toBe(false)
+    expect(h.store.pending(10)).toHaveLength(1)
+    h.linked = true
+    h.sender.linkUp()
+    await settle(h)
+    expect(savedItems(h).filter((f) => f['removed'])).toEqual([
+      { type: 'testItem', seq: waiting[0]!.seq, key: 'a', removed: true },
+    ])
+    expect(h.store.waiting().count).toBe(0)
+    expect(h.reports.waitsUnder(reportValueKey('testItem', 'a'))).toBe(false)
+    expect(items.values()).toEqual([])
+  })
+
+  it('set, remove, set ends with the value on the server; remove, set, remove ends without it (link down throughout, one reconnect) (2)', async () => {
+    const server = fakeReportServerState(ITEM_KINDS)
+    const h = harness({ server })
+    const items = itemsOf(h)
+    h.sender.linkUp()
+    items.set({ key: 'y', v: 0 })
+    await settle(h)
+    expect(plain(foldItems(h.sent))).toEqual([{ key: 'y', v: 0 }])
+    h.sender.linkDown()
+    h.linked = false
+    items.set({ key: 'x', v: 1 })
+    items.remove('x', { key: 'x' })
+    items.set({ key: 'x', v: 2 })
+    items.remove('y', { key: 'y' })
+    items.set({ key: 'y', v: 3 })
+    items.remove('y', { key: 'y' })
+    // The newest report of each key is all that waits.
+    expect(h.store.pending(10).map((r) => [JSON.parse(r.body), r.mark])).toEqual([
+      [{ key: 'x', v: 2 }, undefined],
+      [{ key: 'y' }, 'removed'],
+    ])
+    h.linked = true
+    h.sender.linkUp()
+    await settle(h)
+    expect(plain(foldItems(h.sent))).toEqual([{ key: 'x', v: 2 }])
+    expect(items.values()).toEqual([{ key: 'x', v: 2 }])
+  })
+
+  it('waiting removals survive the machine going offline and a daemon restart, and arrive once (3)', async () => {
+    const server = fakeReportServerState(ITEM_KINDS)
+    const h = harness({ server })
+    const items = itemsOf(h)
+    h.sender.linkUp()
+    items.set({ key: 'a', v: 1 })
+    items.set({ key: 'b', v: 1 })
+    await settle(h)
+    h.sender.linkDown()
+    h.linked = false
+    items.remove('a', { key: 'a' })
+    h.sender.close()
+    closeTestReportStore(h.reports)
+    // The restart: the same database, the same server.
+    const again = harness({ dir: h.dir, server })
+    const itemsAgain = itemsOf(again)
+    expect(again.store.pending(10).map((r) => r.mark)).toEqual(['removed'])
+    again.sender.linkUp()
+    await settle(again)
+    const removals = [...savedItems(h), ...savedItems(again)].filter((f) => f['removed'])
+    expect(removals).toEqual([expect.objectContaining({ key: 'a', removed: true })])
+    expect(plain(foldItems(again.sent, foldItems(h.sent)))).toEqual([{ key: 'b', v: 1 }])
+    expect(itemsAgain.values()).toEqual([{ key: 'b', v: 1 }])
+  })
+
+  it('retain removes every other key with a removal', () => {
+    const h = harness()
+    const items = itemsOf(h)
+    items.set({ key: 'a', v: 1 })
+    items.set({ key: 'b', v: 1 })
+    items.set({ key: 'c', v: 1 })
+    expect(items.retain(new Set(['b']), (key) => ({ key }))).toBe(2)
+    expect(h.store.pending(10).map((r) => [JSON.parse(r.body), r.mark])).toEqual([
+      [{ key: 'b', v: 1 }, undefined],
+      [{ key: 'a' }, 'removed'],
+      [{ key: 'c' }, 'removed'],
+    ])
+  })
+})
+
+describe('the restated mark (POD-8012)', () => {
+  /**
+   * The server holds a, b and c from the first daemon history; then the history starts over for
+   * `cause` while the daemon holds a (changed) and d. The server must end with a and d.
+   */
+  const causes = [
+    'first handshake',
+    'new daemon database',
+    'daemon restored from a backup',
+    'server restored from a backup',
+  ] as const
+  for (const cause of causes) {
+    it(`after a new epoch (${cause}): every current value again, then the mark; the server ends with exactly the daemon's set (5)`, async () => {
+      const server = fakeReportServerState(ITEM_KINDS)
+      let model = new Map<string, Item & { epoch: number }>()
+      let dir: string | undefined
+      if (cause !== 'first handshake') {
+        const first = harness({ server })
+        const items = itemsOf(first)
+        first.sender.linkUp()
+        items.set({ key: 'a', v: 1 })
+        items.set({ key: 'b', v: 1 })
+        items.set({ key: 'c', v: 1 })
+        await settle(first)
+        model = foldItems(first.sent)
+        expect(plain(model)).toHaveLength(3)
+        first.sender.close()
+        if (cause !== 'new daemon database') {
+          dir = first.dir
+          // The daemon's database comes to hold only a of the three (a backup from before b and
+          // c, or b and c removed since and the server's record of it lost with its restore).
+          items.retain(new Set(['a']), (key) => ({ key }))
+        }
+        closeTestReportStore(first.reports)
+      } else {
+        // The server holds rows of a history it no longer knows of (a database restored over).
+        model.set('b', { key: 'b', v: 1, epoch: 0 })
+      }
+      if (cause === 'daemon restored from a backup') {
+        // The daemon gave out fewer numbers than the server saved through: its disk went back.
+        server.through = 1_000_000
+      }
+      if (cause === 'server restored from a backup') {
+        // The server's "saved through" went back below what it confirmed to the daemon.
+        server.through = 0
+      }
+      const h = harness({ ...(dir ? { dir } : {}), server })
+      const items = itemsOf(h)
+      // No removal of b or c reaches the server: only the re-report and its mark can drop them.
+      for (const row of h.store.pending(100)) if (row.mark === 'removed') h.store.drop(row.seq)
+      items.set({ key: 'a', v: 9 })
+      items.set({ key: 'd', v: 1 })
+      const epochBefore = server.epoch
+      h.sender.linkUp()
+      await settle(h)
+      expect(server.epoch).toBeGreaterThan(epochBefore)
+      const reported = savedItems(h)
+      // The mark comes after every value of the re-report.
+      expect(reported.at(-1)).toMatchObject({ type: 'testItem', restated: true })
+      expect(reported.filter((f) => f['restated'])).toHaveLength(1)
+      expect(plain(foldItems(h.sent, model))).toEqual([
+        { key: 'a', v: 9 },
+        { key: 'd', v: 1 },
+      ])
+      expect(plain(foldItems(h.sent, model))).toEqual(
+        items.values().sort((x, y) => x.key.localeCompare(y.key)),
+      )
+    })
+  }
+
+  it('stays behind a value it was before when that value is replaced, and one of an earlier epoch is dropped', () => {
+    const h = harness()
+    const items = itemsOf(h)
+    items.set({ key: 'a', v: 1 })
+    h.store.resume(1, 0, ITEM_KINDS)
+    const order = () => h.store.pending(10).map((r) => r.mark ?? JSON.parse(r.body).v)
+    expect(order()).toEqual([1, 'restated'])
+    items.set({ key: 'a', v: 2 })
+    expect(order()).toEqual([2, 'restated'])
+    // A new epoch: the waiting value is not stored twice, and one mark waits, after it.
+    h.store.resume(2, 0, ITEM_KINDS)
+    expect(order()).toEqual([2, 'restated'])
+  })
+
+  it('is not stored for a value kind without removal', () => {
+    const h = harness()
+    h.setting.set({ key: 'a', v: 1 })
+    h.store.resume(1, 0, TEST_KINDS)
+    h.store.resume(2, 0, TEST_KINDS)
+    expect(h.store.pending(10).map((r) => r.mark)).toEqual([undefined])
+  })
+})
+
+describe('a paged source (POD-8012)', () => {
+  const TOTAL = 10_000
+  const PAGE = 500
+  const PAGED_KINDS = [...TEST_KINDS, 'testPaged']
+  const keyOf = (i: number) => `k${String(i).padStart(5, '0')}`
+
+  /** A store of its own the kind reads in pages, as the discovery worker's database. */
+  function pagedSource(opts: { stallAt?: number; onPage?: (page: number) => void } = {}) {
+    const values = new Map<string, Item>()
+    for (let i = 0; i < TOTAL; i++) values.set(keyOf(i), { key: keyOf(i), v: 1 })
+    const requested: number[] = []
+    return {
+      values,
+      requested,
+      source: {
+        async *pages(): AsyncIterable<readonly Item[]> {
+          const all = [...values.values()]
+          for (let page = 0; page * PAGE < all.length; page++) {
+            requested.push(page)
+            opts.onPage?.(page)
+            // Another thread answers: the daemon's loop runs meanwhile.
+            await new Promise<void>((resolve) => setImmediate(resolve))
+            if (page === opts.stallAt) await new Promise<never>(() => {})
+            yield all.slice(page * PAGE, (page + 1) * PAGE)
+          }
+        },
+      },
+    }
+  }
+  const pagedOf = (h: Harness, source: ReturnType<typeof pagedSource>['source']) =>
+    h.store.value(removalKind('testPaged'), {
+      key: (body) => (body as unknown as Item).key,
+      source: source as never,
+    }) as unknown as ItemKind
+  const waitingOfKind = (h: Harness) =>
+    h.store.pending(TOTAL * 2).filter((r) => r.type === 'testPaged')
+
+  it('reports 10 000 values in pages of 500, one page at a time, keeps a set made meanwhile, and ends with the mark (6)', async () => {
+    const h = harness()
+    const storedAtRequest: number[] = []
+    let paged: ItemKind | undefined
+    const src = pagedSource({
+      onPage: (page) => {
+        // Each page is asked for only once the one before it is stored.
+        storedAtRequest.push(waitingOfKind(h).length)
+        if (page === 5) {
+          paged?.set({ key: keyOf(9_000), v: 999 })
+          paged?.set({ key: 'new', v: 1 })
+        }
+      },
+    })
+    const kind = pagedOf(h, src.source)
+    paged = kind
+    expect(() => kind.values()).toThrow(/paged source/)
+    h.sender.linkUp()
+    resume(h, 1, 0, PAGED_KINDS)
+    // The answer is handled without reading the set: nothing of it is stored yet.
+    expect(waitingOfKind(h)).toHaveLength(0)
+    await h.store.restatePaged()
+    expect(src.requested).toEqual(Array.from({ length: TOTAL / PAGE }, (_, i) => i))
+    // From page 6 on, the two values set during page 5 are stored too; the page holding the
+    // newer k09000 (page 18) skips it.
+    expect(storedAtRequest).toEqual(
+      Array.from({ length: TOTAL / PAGE }, (_, i) => i * PAGE + (i > 18 ? 1 : i > 5 ? 2 : 0)),
+    )
+    const rows = waitingOfKind(h)
+    expect(rows.at(-1)?.mark).toBe('restated')
+    const bodies = rows.filter((r) => !r.mark).map((r) => JSON.parse(r.body) as Item)
+    expect(bodies).toHaveLength(TOTAL + 1)
+    expect(bodies.find((b) => b.key === keyOf(9_000))).toEqual({ key: keyOf(9_000), v: 999 })
+    expect(bodies.find((b) => b.key === 'new')).toEqual({ key: 'new', v: 1 })
+    // Nothing is owed any more: a reconnect in the same epoch reports nothing again.
+    h.sender.linkDown()
+    h.sender.linkUp()
+    resume(h, 1, 0, PAGED_KINDS)
+    await h.store.restatePaged()
+    expect(waitingOfKind(h)).toHaveLength(rows.length)
+  })
+
+  it('runs the re-report again from the first page after a daemon stopped after page 3, and ends with the mark (6)', async () => {
+    const h = harness()
+    const stalled = pagedSource({ stallAt: 3 })
+    pagedOf(h, stalled.source)
+    h.sender.linkUp()
+    resume(h, 1, 0, PAGED_KINDS)
+    void h.store.restatePaged()
+    for (let i = 0; i < 50 && waitingOfKind(h).length < 3 * PAGE; i++) {
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    expect(waitingOfKind(h)).toHaveLength(3 * PAGE)
+    expect(stalled.requested).toEqual([0, 1, 2, 3])
+    // The daemon stops in the middle of page 4.
+    h.sender.close()
+    closeTestReportStore(h.reports)
+    const again = harness({ dir: h.dir })
+    const whole = pagedSource()
+    pagedOf(again, whole.source)
+    again.sender.linkUp()
+    // The same epoch: only the debt makes it run again.
+    resume(again, 1, 0, PAGED_KINDS)
+    await again.store.restatePaged()
+    expect(whole.requested[0]).toBe(0)
+    expect(whole.requested).toHaveLength(TOTAL / PAGE)
+    const rows = waitingOfKind(again)
+    expect(rows.at(-1)?.mark).toBe('restated')
+    expect(new Set(rows.filter((r) => !r.mark).map((r) => r.valueKey)).size).toBe(TOTAL)
   })
 })
