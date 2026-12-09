@@ -1,6 +1,7 @@
 import { coreTestRecurringTimer } from './core-test-recurring-timers'
 /** Bun child of the Core test cluster. The listener and server workers use production wiring. */
 import './core-test-telegram-api'
+import './core-test-openai-api'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { setTimeout } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'

@@ -10,7 +10,8 @@
  * returns its observations for the test to assert further.
  *
  * Machine pairing codes are the first subject (`machine-pairing.core-process.bun.test.ts`);
- * ChatGPT sign-in attempts and their listener callbacks reuse these (POD-7999, POD-8000).
+ * ChatGPT sign-in attempts are the second (`chatgpt-sign-in.core-process.bun.test.ts`, POD-7999);
+ * their listener callbacks reuse these too (POD-8000).
  */
 
 /** What a scenario needs of the cluster. */
