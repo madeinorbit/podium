@@ -1,0 +1,71 @@
+/**
+ * THE KINDS OF MACHINE QUERY THIS DAEMON ANSWERS (POD-8022; design POD-8009 section 4).
+ *
+ * A feature registers its kind once, at module load, with the function that answers it:
+ *
+ *     registerQueryKind(K.dirBrowse, (request, ctx) => listDirectories(request.path, …))
+ *
+ * The request arrives parsed with the kind's shared shape; the runner (`runner.ts`) applies the
+ * time limit, measures the answer and sends it. A HANDLER MUST NOT CHANGE THE MACHINE: a query
+ * may run twice, or after its asker has gone. Anything that changes the machine is a machine
+ * command (`../machine-commands/`). Throw {@link QueryFailure} for an outcome a person should
+ * read ("No such folder"); any other throw is answered `failed` with its message too.
+ */
+import type { AnyMachineQueryKind, QueryAnswer } from '@podium/protocol'
+import type { z } from 'zod'
+
+/** What a handler gets besides the request. */
+export interface QueryRunContext {
+  /** Raised when the time limit runs out, the server cancels, or the link ends. */
+  readonly signal: AbortSignal
+  /** The discovery home override (tests, an isolated HOME); undefined means the real home. */
+  readonly homeDir: string | undefined
+}
+
+/** An outcome of the question a person should read: answered `failed` with this message. */
+export class QueryFailure extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'QueryFailure'
+  }
+}
+
+export type QueryHandler<Q extends AnyMachineQueryKind> = (
+  request: z.output<Q['request']>,
+  context: QueryRunContext,
+) => QueryAnswer<Q> | Promise<QueryAnswer<Q>>
+
+export interface RegisteredQueryKind {
+  readonly spec: AnyMachineQueryKind
+  readonly handler: QueryHandler<AnyMachineQueryKind>
+}
+
+export interface QueryKinds {
+  register<Q extends AnyMachineQueryKind>(kind: Q, handler: QueryHandler<Q>): void
+  get(kind: string): RegisteredQueryKind | undefined
+}
+
+/** A set of kinds; with `parent`, a kind not registered here is looked up there. */
+export function createQueryKinds(parent?: QueryKinds): QueryKinds {
+  const kinds = new Map<string, RegisteredQueryKind>()
+  return {
+    register(spec, handler) {
+      if (kinds.has(spec.kind) || parent?.get(spec.kind)) {
+        throw new Error(`machine query kind '${spec.kind}' is registered twice`)
+      }
+      kinds.set(spec.kind, { spec, handler: handler as QueryHandler<AnyMachineQueryKind> })
+    },
+    get: (kind) => kinds.get(kind) ?? parent?.get(kind),
+  }
+}
+
+/** The daemon's own kinds. */
+export const machineQueryKinds: QueryKinds = createQueryKinds()
+
+/** Register a kind with the daemon. One call per kind, at module load. */
+export function registerQueryKind<Q extends AnyMachineQueryKind>(
+  kind: Q,
+  handler: QueryHandler<Q>,
+): void {
+  machineQueryKinds.register(kind, handler)
+}

@@ -15,6 +15,7 @@ import type { DaemonHarnessRuntime } from '../harness-runtime.js'
 import type { HeldSessions } from '../held-sessions'
 import type { HarnessUpdater } from '../installs/updater'
 import type { MachineCommandRunner } from '../machine-commands/runner'
+import type { MachineQueryRunner } from '../machine-queries/runner'
 import type { MachineReportSender } from '../machine-reports/sender'
 import type { OutputScheduler } from '../output-scheduler'
 import type { PortableStateFence } from '../portable-state-fence'
@@ -206,6 +207,8 @@ export interface DaemonContext {
   shipping: ShippingExecutionPlane
   /** Machine commands (POD-7688): stored, run once and reported from the daemon database. */
   machineCommands?: MachineCommandRunner
+  /** Machine queries (POD-8022): answered from memory only, never stored. */
+  machineQueries: MachineQueryRunner
   /** The one owner of each session's agent state (POD-7682), over the daemon database. */
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725): takes the server's answers. */

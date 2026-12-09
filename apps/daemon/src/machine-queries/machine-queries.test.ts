@@ -1,0 +1,203 @@
+/**
+ * Machine queries on the daemon (POD-8022): the runner with the test kind `test.echo`, and the
+ * daemon's registry against the declared kinds. The server is played by the test: it hands
+ * frames in and reads the answers that go out.
+ */
+import { randomUUID } from 'node:crypto'
+import {
+  MACHINE_QUERY_IN_FLIGHT_ON_DAEMON,
+  MACHINE_QUERY_KINDS,
+  type MachineQueryAnswerMessage,
+  TEST_ECHO_QUERY,
+} from '@podium/protocol'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import '../control/discovery'
+import { createQueryKinds, machineQueryKinds, QueryFailure } from './kinds'
+import { MachineQueryRunner } from './runner'
+
+function harness() {
+  const kinds = createQueryKinds()
+  const signals: AbortSignal[] = []
+  kinds.register(TEST_ECHO_QUERY, async (request, ctx) => {
+    signals.push(ctx.signal)
+    if (request.wait !== undefined) {
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, request.wait)
+        ctx.signal.addEventListener('abort', () => {
+          clearTimeout(timer)
+          resolve()
+        })
+      })
+    }
+    if (request.fail !== undefined) throw new QueryFailure(request.fail)
+    return {
+      text: request.text,
+      ...(request.bytes === undefined ? {} : { padding: 'x'.repeat(request.bytes) }),
+    }
+  })
+  const sent: MachineQueryAnswerMessage[] = []
+  const runner = new MachineQueryRunner({
+    kinds,
+    send: (message) => {
+      if (message.type === 'machineQueryAnswer') sent.push(message)
+    },
+    context: () => ({ homeDir: undefined }),
+  })
+  const ask = (request: unknown, options: { kind?: string; timeoutMs?: number } = {}) => {
+    const id = randomUUID()
+    runner.onQuery({
+      type: 'machineQuery',
+      id,
+      kind: options.kind ?? TEST_ECHO_QUERY.kind,
+      request,
+      timeoutMs: options.timeoutMs ?? 5_000,
+    })
+    return id
+  }
+  const answerTo = async (id: string) => {
+    await vi.waitFor(() => expect(sent.some((m) => m.id === id)).toBe(true))
+    return sent.find((m) => m.id === id)
+  }
+  return { runner, sent, signals, ask, answerTo }
+}
+
+afterEach(() => {
+  vi.useRealTimers()
+})
+
+describe('the machine query runner', () => {
+  it('answers with the handler result', async () => {
+    const { runner, ask, answerTo } = harness()
+    const id = ask({ text: 'hello' })
+    expect(await answerTo(id)).toEqual({
+      type: 'machineQueryAnswer',
+      id,
+      ok: true,
+      answer: { text: 'hello' },
+    })
+    expect(runner.inFlight).toBe(0)
+  })
+
+  it('refuses a kind it does not register', async () => {
+    const { ask, answerTo } = harness()
+    const id = ask({}, { kind: 'no.such' })
+    expect(await answerTo(id)).toMatchObject({ ok: false, reason: 'unknown-kind' })
+  })
+
+  it('refuses a request that does not fit the shared shape', async () => {
+    const { ask, answerTo, signals } = harness()
+    const id = ask({ text: 42 })
+    expect(await answerTo(id)).toMatchObject({ ok: false, reason: 'invalid' })
+    expect(signals).toHaveLength(0)
+  })
+
+  it("answers a QueryFailure as failed, with the handler's message", async () => {
+    const { ask, answerTo } = harness()
+    const id = ask({ text: 'x', fail: 'No such folder' })
+    expect(await answerTo(id)).toMatchObject({
+      ok: false,
+      reason: 'failed',
+      message: 'No such folder',
+    })
+  })
+
+  it('measures the answer against the kind bound', async () => {
+    const { ask, answerTo } = harness()
+    const id = ask({ text: 'x', bytes: 2_000 })
+    const answer = await answerTo(id)
+    expect(answer).toMatchObject({ ok: false, reason: 'result-too-large' })
+    expect(answer && 'answer' in answer ? answer.answer : undefined).toBeUndefined()
+  })
+
+  it("answers timeout at the frame's limit and raises the handler's signal", async () => {
+    const { ask, answerTo, signals } = harness()
+    const id = ask({ text: 'x', wait: 60_000 }, { timeoutMs: 20 })
+    expect(await answerTo(id)).toMatchObject({ ok: false, reason: 'timeout' })
+    expect(signals[0]?.aborted).toBe(true)
+  })
+
+  it('a cancel stops the handler and answers nothing', async () => {
+    const { runner, ask, sent, signals } = harness()
+    const id = ask({ text: 'x', wait: 60_000 })
+    await vi.waitFor(() => expect(signals).toHaveLength(1))
+    runner.onCancel({ type: 'machineQueryCancel', id })
+    expect(signals[0]?.aborted).toBe(true)
+    expect(runner.inFlight).toBe(0)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(sent).toHaveLength(0)
+  })
+
+  it('the end of the link stops every query and answers none', async () => {
+    const { runner, ask, sent, signals } = harness()
+    ask({ text: 'a', wait: 60_000 })
+    ask({ text: 'b', wait: 60_000 })
+    await vi.waitFor(() => expect(signals).toHaveLength(2))
+    runner.linkDown()
+    expect(signals.every((signal) => signal.aborted)).toBe(true)
+    expect(runner.inFlight).toBe(0)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(sent).toHaveLength(0)
+  })
+
+  it(`answers busy over ${MACHINE_QUERY_IN_FLIGHT_ON_DAEMON} running queries`, async () => {
+    const { runner, ask, answerTo } = harness()
+    for (let i = 0; i < MACHINE_QUERY_IN_FLIGHT_ON_DAEMON; i++) ask({ text: 'x', wait: 60_000 })
+    expect(runner.inFlight).toBe(MACHINE_QUERY_IN_FLIGHT_ON_DAEMON)
+    const id = ask({ text: 'one too many' })
+    expect(await answerTo(id)).toMatchObject({ ok: false, reason: 'busy' })
+    runner.linkDown()
+  })
+
+  it('answers a repeated id once', async () => {
+    const { runner, sent } = harness()
+    const id = randomUUID()
+    const frame = {
+      type: 'machineQuery' as const,
+      id,
+      kind: TEST_ECHO_QUERY.kind,
+      request: { text: 'x', wait: 5 },
+      timeoutMs: 5_000,
+    }
+    runner.onQuery(frame)
+    runner.onQuery(frame)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(sent).toHaveLength(1)
+  })
+})
+
+describe("the daemon's kinds", () => {
+  it('registers every declared kind', () => {
+    for (const kind of Object.values(MACHINE_QUERY_KINDS)) {
+      expect(machineQueryKinds.get(kind.kind)?.spec, kind.kind).toBe(kind)
+    }
+  })
+
+  it('refuses a kind registered twice', () => {
+    const kinds = createQueryKinds()
+    kinds.register(TEST_ECHO_QUERY, () => ({ text: '' }))
+    expect(() => kinds.register(TEST_ECHO_QUERY, () => ({ text: '' }))).toThrow(/twice/)
+  })
+
+  it('dir.browse answers a folder that is not there as failed, with the reason', async () => {
+    const sent: MachineQueryAnswerMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (message) => {
+        if (message.type === 'machineQueryAnswer') sent.push(message)
+      },
+      context: () => ({ homeDir: undefined }),
+    })
+    const id = randomUUID()
+    runner.onQuery({
+      type: 'machineQuery',
+      id,
+      kind: MACHINE_QUERY_KINDS.dirBrowse.kind,
+      request: { path: `/no/such/folder/${id}` },
+      timeoutMs: 5_000,
+    })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({ id, ok: false, reason: 'failed' })
+    expect(sent[0]?.ok === false && (sent[0].message ?? '').length > 0).toBe(true)
+  })
+})

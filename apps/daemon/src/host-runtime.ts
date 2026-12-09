@@ -190,6 +190,7 @@ import { registerLogLevelSetting } from './log-level-setting'
 import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-attribution'
 import type { CommandKinds } from './machine-commands/kinds'
 import type { MachineCommandRunner } from './machine-commands/runner'
+import { MachineQueryRunner, machineQueryKinds } from './machine-queries'
 import type { MachineReportSender } from './machine-reports'
 import {
   composeMailContext,
@@ -1490,6 +1491,12 @@ export async function createDaemonHostRuntime(args: {
     portableStateFence,
     shipping,
     ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
+    // Machine queries (POD-8022): answered from memory, ended with the link.
+    machineQueries: new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send,
+      context: () => ({ homeDir: ctx.homeDir }),
+    }),
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
     ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
@@ -2491,6 +2498,8 @@ export async function createDaemonHostRuntime(args: {
    */
   const linkLost = (): void => {
     topicWatches.reset()
+    // The server ended every query of this link already (POD-8022).
+    ctx.machineQueries.linkDown()
     desktops.disconnectStreams()
   }
 

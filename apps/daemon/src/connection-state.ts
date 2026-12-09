@@ -1263,6 +1263,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // machine command reports) travels as a machine report; none goes out before the
         // server accepts this.
         CAP_MACHINE_REPORTS_V1,
+        // POD-8022: this daemon answers machine queries; the server sends them only once it
+        // accepted this, and refuses a query to a link without it as `machine-too-old`.
+        CAP_MACHINE_QUERIES_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {

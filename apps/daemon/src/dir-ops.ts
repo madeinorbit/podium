@@ -258,7 +258,7 @@ async function initRepository(
 
 /**
  * Run one op and describe the outcome. Never rejects: a refusal is a RESULT the
- * picker renders, the same contract `browseDirs` already has.
+ * picker renders, the same contract the `dir.browse` query already has.
  *
  * `path` and `error` can both come back — `createRepo` may create the folder
  * and then fail to make it a repository (no git on the machine), and the user

@@ -1,6 +1,7 @@
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
+  CAP_MACHINE_QUERIES_V1,
   type PeerBuild,
   SERVER_MOVE_CAPABILITY,
   SERVER_MOVE_VAULT_KEY_CAPABILITY,
@@ -104,6 +105,7 @@ export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'
         SERVER_MOVE_CAPABILITY,
         SERVER_MOVE_VAULT_KEY_CAPABILITY,
         CAP_MACHINE_COMMANDS_V1,
+        CAP_MACHINE_QUERIES_V1,
       ]
     : [
         'update.delivery.feed',
@@ -114,6 +116,8 @@ export function deliveryCaps(build: Pick<PeerBuild, 'installKind' | 'supervised'
         // POD-7688: this daemon runs machine commands; features read it from the stored build
         // report through `machineSupportsCommands`, also while the machine is offline.
         CAP_MACHINE_COMMANDS_V1,
+        // POD-8022: this daemon answers machine queries.
+        CAP_MACHINE_QUERIES_V1,
       ]
 }
 

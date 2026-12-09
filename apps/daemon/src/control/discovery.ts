@@ -14,9 +14,11 @@ import type {
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { runDirOp } from '../dir-ops'
 import { sampleHostDisk, sampleHostMemory } from '../host-metrics'
+import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import type { MemoryAttribution } from '../memory-breakdown'
 import type { ControlHandlers, DaemonContext } from './context'
 
@@ -162,7 +164,7 @@ export async function mapLimit<T, R>(
  *
  * Directories only (the picker adds repos, and files are never repo roots), hidden
  * ones filtered unless asked for, sorted by name. Throws on an unusable path; the
- * handler turns that into the result's `error` field.
+ * `dir.browse` handler below answers that as `failed` with the message.
  */
 export async function listDirectories(
   path: string | undefined,
@@ -225,27 +227,21 @@ export async function listDirectories(
   }
 }
 
-async function browseDirs(
-  ctx: DaemonContext,
-  requestId: string,
-  opts: { path?: string; includeHidden?: boolean },
-): Promise<void> {
+/**
+ * FOLDER BROWSING IS A MACHINE QUERY (`dir.browse`, POD-8022). A bad path is a normal outcome of
+ * browsing, not a daemon fault: it is answered `failed` with the sentence `listDirectories` wrote,
+ * so the picker shows it.
+ */
+registerQueryKind(MACHINE_QUERY_KINDS.dirBrowse, async (request, ctx) => {
   try {
-    const listing = await listDirectories(opts.path, {
-      ...(opts.includeHidden === undefined ? {} : { includeHidden: opts.includeHidden }),
+    return await listDirectories(request.path, {
+      ...(request.includeHidden === undefined ? {} : { includeHidden: request.includeHidden }),
       ...(ctx.homeDir === undefined ? {} : { homeDir: ctx.homeDir }),
     })
-    ctx.send({ type: 'browseDirsResult', requestId, listing })
   } catch (err) {
-    // A bad path is a normal outcome of browsing, not a daemon fault: report it
-    // so the picker shows the reason instead of hanging until the RPC times out.
-    ctx.send({
-      type: 'browseDirsResult',
-      requestId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+    throw new QueryFailure(err instanceof Error ? err.message : String(err))
   }
-}
+})
 
 /** One create/rename on this machine's disk (POD-1295) — the picker's write
  *  path. Like a browse, a refusal is a RESULT: the reason is what the user
@@ -344,7 +340,6 @@ export const discoveryHandlers: Pick<
   ControlHandlers,
   | 'scanRequest'
   | 'scanReposRequest'
-  | 'browseDirsRequest'
   | 'dirOpRequest'
   | 'memoryBreakdownRequest'
   | 'reclaimDiskEstimateRequest'
@@ -356,12 +351,6 @@ export const discoveryHandlers: Pick<
     void scanRepos(ctx, msg.requestId, msg.roots, {
       ...(msg.includeHome === undefined ? {} : { includeHome: msg.includeHome }),
       ...(msg.maxDepth === undefined ? {} : { maxDepth: msg.maxDepth }),
-    })
-  },
-  browseDirsRequest: (ctx, msg: Extract<ControlMessage, { type: 'browseDirsRequest' }>) => {
-    void browseDirs(ctx, msg.requestId, {
-      ...(msg.path === undefined ? {} : { path: msg.path }),
-      ...(msg.includeHidden === undefined ? {} : { includeHidden: msg.includeHidden }),
     })
   },
   dirOpRequest: (ctx, msg: Extract<ControlMessage, { type: 'dirOpRequest' }>) => {

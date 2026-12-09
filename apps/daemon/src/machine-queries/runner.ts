@@ -1,0 +1,145 @@
+/**
+ * THE MACHINE QUERY RUNNER (POD-8022; design POD-8009 section 4).
+ *
+ * One `machineQuery` frame in, one `machineQueryAnswer` out:
+ *
+ * - over {@link MACHINE_QUERY_IN_FLIGHT_ON_DAEMON} queries running: `busy`;
+ * - a kind this daemon does not register: `unknown-kind`;
+ * - a request that does not fit the kind's shared shape: `invalid`;
+ * - otherwise the handler runs under the frame's time limit. Its answer is measured
+ *   (`result-too-large` over the kind's bound); a {@link QueryFailure} or any other throw is
+ *   `failed` with its message; the limit running out raises the handler's signal and answers
+ *   `timeout`.
+ *
+ * A cancel from the server raises the signal and answers nothing. The end of the link raises
+ * every signal and answers nothing: the server ended those queries `link-lost` already.
+ *
+ * In memory only: the running queries (id to abort handle and timer), emptied by the answer, a
+ * cancel and the end of the link. Nothing is written to the daemon's database and nothing
+ * survives a restart; a query whose answer is lost is asked again by its caller.
+ */
+import { createLogger } from '@podium/logger'
+import {
+  MACHINE_QUERY_IN_FLIGHT_ON_DAEMON,
+  type MachineQueryCancelMessage,
+  type MachineQueryMessage,
+  type MachineQueryReason,
+  machineQueryAnswerBytes,
+  machineQueryMessage,
+} from '@podium/protocol'
+import type { DaemonMessage } from '@podium/protocol/daemon'
+import type { QueryKinds, QueryRunContext } from './kinds'
+
+const log = createLogger('daemon:machine-queries')
+
+export interface MachineQueryRunnerDeps {
+  readonly kinds: QueryKinds
+  /** Send a frame to the server; dropped when the link is down. */
+  readonly send: (message: DaemonMessage) => void
+  /** The parts of the daemon a handler may read. */
+  readonly context: () => Omit<QueryRunContext, 'signal'>
+}
+
+interface Running {
+  readonly abort: AbortController
+  readonly timer: ReturnType<typeof setTimeout>
+}
+
+export class MachineQueryRunner {
+  private readonly running = new Map<string, Running>()
+
+  constructor(private readonly deps: MachineQueryRunnerDeps) {}
+
+  /** How many queries run now. For tests. */
+  get inFlight(): number {
+    return this.running.size
+  }
+
+  onQuery(message: MachineQueryMessage): void {
+    const { id, kind } = message
+    // A repeated id is the same query: the first one answers.
+    if (this.running.has(id)) return
+    if (this.running.size >= MACHINE_QUERY_IN_FLIGHT_ON_DAEMON) {
+      this.refuse(id, 'busy')
+      return
+    }
+    const registered = this.deps.kinds.get(kind)
+    if (!registered) {
+      this.refuse(id, 'unknown-kind', `This machine does not answer '${kind}'.`)
+      return
+    }
+    const request = registered.spec.request.safeParse(message.request)
+    if (!request.success) {
+      this.refuse(id, 'invalid', `The request does not fit '${kind}'.`)
+      return
+    }
+    const abort = new AbortController()
+    const timer = setTimeout(() => {
+      if (!this.end(id, abort)) return
+      abort.abort()
+      this.refuse(id, 'timeout')
+    }, message.timeoutMs)
+    timer.unref?.()
+    this.running.set(id, { abort, timer })
+    const started = Date.now()
+    const { maxAnswerBytes } = registered.spec
+    void Promise.resolve()
+      .then(() =>
+        registered.handler(request.data, { ...this.deps.context(), signal: abort.signal }),
+      )
+      .then(
+        (answer) => {
+          if (!this.end(id, abort)) return
+          const bytes = machineQueryAnswerBytes(answer)
+          if (bytes > maxAnswerBytes) {
+            log.warn('a machine query answer is too large', { kind, bytes, maxAnswerBytes })
+            this.refuse(id, 'result-too-large')
+            return
+          }
+          this.deps.send({ type: 'machineQueryAnswer', id, ok: true, answer })
+        },
+        (err: unknown) => {
+          if (!this.end(id, abort)) return
+          const text = err instanceof Error ? err.message : String(err)
+          log.info('a machine query failed', { kind, durationMs: Date.now() - started })
+          this.refuse(id, 'failed', text || `'${kind}' failed.`)
+        },
+      )
+  }
+
+  /** The asker went away: stop the handler, answer nothing. */
+  onCancel(message: MachineQueryCancelMessage): void {
+    const running = this.running.get(message.id)
+    if (!running || !this.end(message.id, running.abort)) return
+    running.abort.abort()
+  }
+
+  /** The link ended: the server ended every query on it already. Stop them all. */
+  linkDown(): void {
+    const all = [...this.running.values()]
+    this.running.clear()
+    for (const running of all) {
+      clearTimeout(running.timer)
+      running.abort.abort()
+    }
+  }
+
+  /** Forget the query if it is still this run; false when something else ended it first. */
+  private end(id: string, abort: AbortController): boolean {
+    const running = this.running.get(id)
+    if (running?.abort !== abort) return false
+    clearTimeout(running.timer)
+    this.running.delete(id)
+    return true
+  }
+
+  private refuse(id: string, reason: MachineQueryReason, message?: string): void {
+    this.deps.send({
+      type: 'machineQueryAnswer',
+      id,
+      ok: false,
+      reason,
+      ...(message === undefined ? {} : { message: machineQueryMessage(message) }),
+    })
+  }
+}

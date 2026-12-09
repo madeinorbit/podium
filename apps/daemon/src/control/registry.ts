@@ -11,6 +11,7 @@ import { heldSessionHandlers } from '../held-sessions/control'
 import { conversationHandlers } from '../homes/conversation'
 import { installHandlers } from '../installs/control'
 import { machineCommandHandlers } from '../machine-commands/control'
+import { machineQueryHandlers } from '../machine-queries/control'
 import { machineReportHandlers } from '../machine-reports/control'
 import { contextReadHandlers } from '../runtime/context-reads'
 import { runtimeHandlers } from '../runtime/handlers'
@@ -177,6 +178,7 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...shippingHandlers,
   ...uninstallHandlers,
   ...machineCommandHandlers,
+  ...machineQueryHandlers,
   ...machineReportHandlers,
   ...heldSessionHandlers,
   ...gitWatchHandlers,
