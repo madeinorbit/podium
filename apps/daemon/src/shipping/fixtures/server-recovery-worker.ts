@@ -79,14 +79,16 @@ const daemon = spawn(
   ['--conditions=@podium/source', daemonWorker, daemonJournal, machineId],
   { stdio: ['pipe', 'pipe', 'inherit'] },
 )
-// `as never`: the fixture supplies only the two members this test reaches. The block body is
+// `as never`: the fixture supplies only the three members this test reaches. The block body is
 // load-bearing: `stdin.write` returns a boolean, and the request broker reads any truthy
-// return from `toMachine` as a promise.
+// return from `toMachine` as a promise. The worker daemon is always linked: the broker answers
+// a request to a machine with no link at once.
 const rpc = new DaemonRpcService({
   toMachine: (_target: MachineId, message: ControlMessage): void => {
     daemon.stdin.write(`${JSON.stringify(message)}\n`)
   },
   defaultMachine: () => machineId,
+  hasDaemon: () => true,
 } as never)
 const replies = createInterface({ input: daemon.stdout, crlfDelay: Number.POSITIVE_INFINITY })
 replies.on('line', (line) => {
