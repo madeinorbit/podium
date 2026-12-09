@@ -2330,8 +2330,6 @@ export async function startServer(
     edgeWorkspaceBinding(capabilities.mode, workspaceEdge.served),
   )
 
-  const mcpToken = randomUUID()
-
   // Session callers authenticate with their stored tool token. No tools are mounted yet.
   registerMcpRoute(
     app,
@@ -2344,7 +2342,6 @@ export async function startServer(
         })
       },
     },
-    mcpToken,
     {
       resolveSession: async (token) => await registry.modules.sessionToolTokens.sessionOf(token),
     },

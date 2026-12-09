@@ -53,6 +53,39 @@ describe('session tool tokens at rest', () => {
     return store
   }
 
+  /** One server's `/mcp` route resolves callers through its own token service. */
+  function serve(store: SessionStore, seen: McpCaller[]) {
+    const app = new Hono()
+    const tokens = tokensOf(store)
+    registerMcpRoute(
+      app,
+      {
+        mcpToolSpecs: () => [],
+        callMcpTool: async (name, _args, caller) => {
+          seen.push(caller)
+          return `${name} for ${caller.sessionId}`
+        },
+      },
+      { resolveSession: (token) => tokens.sessionOf(token) },
+    )
+    return async (sessionToken: string) => {
+      const res = await app.request('/mcp', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-podium-mcp-session': sessionToken,
+        },
+        body: JSON.stringify({
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 't' },
+        }),
+      })
+      return res.status
+    }
+  }
+
   it('stores the salt and the hash only, one row per session, made once', async () => {
     const store = await openStore()
     const tokens = tokensOf(store)
@@ -84,51 +117,31 @@ describe('session tool tokens at rest', () => {
     expect(await tokensOf(after).tokenFor(S1)).toBe(token)
   })
 
+  it('the same saved token calls tools through two routes over one store', async () => {
+    const store = await openStore()
+    const token = await tokensOf(store).tokenFor(S1)
+    const seen: McpCaller[] = []
+    const first = serve(store, seen)
+    const second = serve(store, seen)
+    expect(await first(token)).toBe(200)
+    expect(await second(token)).toBe(200)
+    expect(await first('forged')).toBe(401)
+    expect(await second('forged')).toBe(401)
+    expect(seen).toEqual([{ sessionId: S1 }, { sessionId: S1 }])
+  })
+
   it('an agent started before a restart calls a tool after it as the same session', async () => {
     const seen: McpCaller[] = []
-    /** The server's `/mcp` route over one store's tokens, as the composition wires it. */
-    const serve = (store: SessionStore) => {
-      const app = new Hono()
-      registerMcpRoute(
-        app,
-        {
-          mcpToolSpecs: () => [],
-          callMcpTool: async (name, _args, caller) => {
-            seen.push(caller)
-            return `${name} for ${caller.sessionId}`
-          },
-        },
-        'server-token',
-        { resolveSession: async (token) => await tokensOf(store).sessionOf(token) },
-      )
-      return async (sessionToken: string) => {
-        const res = await app.request('/mcp', {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-podium-mcp-token': 'server-token',
-            'x-podium-mcp-session': sessionToken,
-          },
-          body: JSON.stringify({
-            jsonrpc: '2.0',
-            id: 1,
-            method: 'tools/call',
-            params: { name: 't' },
-          }),
-        })
-        return res.status
-      }
-    }
     const before = await openStore()
     // The token the agent's mount carries, made at its start.
     const token = await tokensOf(before).tokenFor(S1)
-    expect(await serve(before)(token)).toBe(200)
+    expect(await serve(before, seen)(token)).toBe(200)
     await before.close()
     open.splice(open.indexOf(before), 1)
 
     const after = await openStore()
-    expect(await serve(after)(token)).toBe(200)
-    expect(await serve(after)('forged')).toBe(401)
+    expect(await serve(after, seen)(token)).toBe(200)
+    expect(await serve(after, seen)('forged')).toBe(401)
     expect(seen).toEqual([{ sessionId: S1 }, { sessionId: S1 }])
   })
 

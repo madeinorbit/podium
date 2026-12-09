@@ -518,7 +518,6 @@ describe('hosted edge, two workspaces in one database', () => {
   describe('credential routes of the bound workspace', () => {
     const SECRET = Buffer.alloc(32, 7)
     const CLAIM_HASH = createHash('sha256').update(SECRET).digest('hex')
-    const MCP_TOKEN = { ws_a: 'mcp-token-of-a', ws_b: 'mcp-token-of-b' } as const
     const SESSION_TOKEN = { ws_a: 'mcp-session-of-a', ws_b: 'mcp-session-of-b' } as const
 
     function workspaceApp(store: SessionStore, identity: WorkspaceIdentity): Hono {
@@ -552,7 +551,6 @@ describe('hosted edge, two workspaces in one database', () => {
       registerMcpRoute(
         sub,
         { mcpToolSpecs: async () => [], callMcpTool: async () => 'called' },
-        MCP_TOKEN[store.workspaceId as keyof typeof MCP_TOKEN],
         {
           resolveSession: async (token) =>
             token === SESSION_TOKEN[store.workspaceId as keyof typeof SESSION_TOKEN]
@@ -690,18 +688,18 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(phones).toEqual([])
     })
 
-    it("refuses A's MCP token at B's /mcp", async () => {
-      const call = (naming: string, token: string, sessionToken: string) =>
+    it("refuses A's session tool token at B's /mcp", async () => {
+      const call = (naming: string, sessionToken: string) =>
         post(
           '/mcp',
           naming,
           { jsonrpc: '2.0', id: 1, method: 'tools/list' },
-          { authorization: `Bearer ${token}`, 'x-podium-mcp-session': sessionToken },
+          { 'x-podium-mcp-session': sessionToken },
         )
-      expect((await call('beta', MCP_TOKEN.ws_a, SESSION_TOKEN.ws_a)).status).toBe(401)
-      expect((await call('acme', MCP_TOKEN.ws_a, SESSION_TOKEN.ws_a)).status).toBe(200)
-      expect((await call('beta', MCP_TOKEN.ws_b, SESSION_TOKEN.ws_b)).status).toBe(200)
-      expect((await call('beta', MCP_TOKEN.ws_b, SESSION_TOKEN.ws_a)).status).toBe(401)
+      expect((await call('beta', SESSION_TOKEN.ws_a)).status).toBe(401)
+      expect((await call('acme', SESSION_TOKEN.ws_a)).status).toBe(200)
+      expect((await call('beta', SESSION_TOKEN.ws_b)).status).toBe(200)
+      expect((await call('acme', SESSION_TOKEN.ws_b)).status).toBe(401)
     })
   })
 })

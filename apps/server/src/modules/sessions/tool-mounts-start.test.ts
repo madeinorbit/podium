@@ -24,7 +24,6 @@ import type { SessionToolMountContext } from './tool-mounts'
 afterEach(() => disposeOracles())
 
 const RESUME = { kind: 'claude-session', value: 'native-1' } as const
-const SERVER_TOKEN = 'server-wide-token'
 
 /** A test provider mounting a fake MCP server, sending the session tool token. */
 function registerTestProvider(o: Oracle) {
@@ -34,7 +33,6 @@ function registerTestProvider(o: Oracle) {
     return {
       url: 'http://127.0.0.1:4100/mcp',
       headers: {
-        'x-podium-mcp-token': SERVER_TOKEN,
         'x-podium-mcp-session': await context.sessionToolToken(),
       },
     }
@@ -104,7 +102,7 @@ describe('tool mounts at a session start', () => {
       {
         name: 'test-tools',
         url: 'http://127.0.0.1:4100/mcp',
-        headers: { 'x-podium-mcp-token': SERVER_TOKEN, 'x-podium-mcp-session': expect.any(String) },
+        headers: { 'x-podium-mcp-session': expect.any(String) },
       },
     ])
     const token = run.material.toolMounts?.[0]?.headers['x-podium-mcp-session'] ?? ''
@@ -140,7 +138,6 @@ describe('tool mounts at a session start', () => {
           return name
         },
       },
-      SERVER_TOKEN,
       { resolveSession: (token) => o.reg.modules.sessionToolTokens.sessionOf(token) },
     )
     // The agent calls the mount's URL with the mount's headers, nothing else.
@@ -183,7 +180,7 @@ describe('tool mounts at a session start', () => {
       {
         name: 'test-tools',
         url: 'http://127.0.0.1:4100/mcp',
-        headers: { 'x-podium-mcp-token': SERVER_TOKEN, 'x-podium-mcp-session': firstToken },
+        headers: { 'x-podium-mcp-session': firstToken },
       },
     ])
     await expectNoMountIn(o, command, firstToken)
