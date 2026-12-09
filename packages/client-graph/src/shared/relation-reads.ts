@@ -241,6 +241,9 @@ export const IN_MEMORY_RELATIONS: Readonly<Record<string, string>> = {
     'Group windowed: read only for what runs now (effects.ready). Whether the window counts as present is POD-7583.',
   'session.effects':
     'Group windowed: read only for what runs now (effects.ready). Whether the window counts as present is POD-7583.',
+  // POD-8015: the machine's command records, read the same way as an issue's.
+  'machine.effects':
+    'Group windowed: read only for what runs now (effects.ready). Whether the window counts as present is POD-7583.',
 }
 
 /**
