@@ -51,9 +51,10 @@ export interface ReportValueOptions<Body> {
   readonly merge?: (stored: Body, next: Body) => Body
   /**
    * Where the kind keeps its current values, as bodies to report again in a new epoch. Omitted:
-   * the generic `report_values` table, which `set` writes.
+   * the generic `report_values` table, which `set` writes. `reported` runs in the transaction
+   * that stores one of them again (POD-8033: the agent state keeps what it last reported).
    */
-  readonly source?: { list(): Iterable<Body> }
+  readonly source?: { list(): Iterable<Body>; reported?(body: Body): void }
 }
 
 /** An event kind: store one report. */
@@ -98,6 +99,8 @@ export interface DeclaredReportKind {
   readonly onSaved?: (body: unknown) => void
   /** Value kinds: every current value, as bodies. */
   readonly current?: () => Iterable<unknown>
+  /** Value kinds with a source of their own: runs when a current value is stored again. */
+  readonly reReported?: (body: unknown) => void
   readonly valueKey?: (body: unknown) => string
 }
 
@@ -208,6 +211,7 @@ export function openMachineReportStore(
       const valueKey = kind.valueKey(body)
       if (reports.waitsUnder(valueKey)) continue
       reports.insertNumbered({ type: kind.spec.kind, valueKey, body: JSON.stringify(body) })
+      kind.reReported?.(body)
       stored += 1
     }
     return stored
@@ -258,6 +262,9 @@ export function openMachineReportStore(
         form: 'value',
         minGapMs: options.minGapMs ?? 0,
         current,
+        ...(options.source?.reported
+          ? { reReported: options.source.reported as (body: unknown) => void }
+          : {}),
         valueKey,
       })
       return {

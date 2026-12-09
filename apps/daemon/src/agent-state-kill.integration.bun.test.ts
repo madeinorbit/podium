@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentRuntimeState } from '@podium/model'
-import { openAgentStateStore, SESSION_AGENT_STATE } from './db'
+import { isWorthReporting, openAgentStateStore, SESSION_AGENT_STATE } from './db'
 import {
   closeTestReportStore,
   releaseTestReportStores,
@@ -13,11 +13,13 @@ import {
 } from './fixtures/report-store'
 
 /**
- * AN AGENT STATE AND ITS REPORT ACROSS SIGKILL (POD-7682). A state change and its
- * `sessionAgentState` report are one transaction: a child folds state changes into the daemon's
- * agent state owner without pause and is killed at a random moment, again and again on the same
- * database. After every kill the stored state and the one waiting report agree, and the working
- * time total is at least every total the owner had stored and never goes back.
+ * AN AGENT STATE AND ITS REPORT ACROSS SIGKILL (POD-7682, POD-8033). A state change, the row's
+ * reported state and its `sessionAgentState` report are one transaction: a child folds state
+ * changes and re-observations of the same phase into the daemon's agent state owner without pause
+ * and is killed at a random moment, again and again on the same database. After every kill the
+ * one waiting report is the reported state, the stored state differs from it at most in a newer
+ * observation inside the refresh gap, and the working time total is at least every total the
+ * owner had stored and never goes back.
  */
 const roots: string[] = []
 const children = new Set<ChildProcess>()
@@ -100,7 +102,8 @@ describe('an agent state and its report survive a kill together', () => {
       const promised = storedTotals(dir, run)
 
       const reports = testReportStore(dir)
-      const state = openAgentStateStore(reports.db, reports).read('kill-session')
+      const store = openAgentStateStore(reports.db, reports)
+      const state = store.read('kill-session')
       const waiting = reports
         .listOf([SESSION_AGENT_STATE])
         .map((report) => JSON.parse(report.body) as { sessionId: string; state: AgentRuntimeState })
@@ -108,9 +111,13 @@ describe('an agent state and its report survive a kill together', () => {
         // Killed before its first change committed: neither is there.
         expect(waiting).toEqual([])
       } else {
-        // One value waits, and it is the stored state.
+        // One value waits, and it is the reported state. The stored state is that state or the
+        // same state observed again inside the refresh gap: nothing of a write is half there.
         expect(waiting).toHaveLength(1)
-        expect(waiting[0]!.state).toEqual(state)
+        expect(waiting[0]!.state).toEqual(store.reported('kill-session'))
+        expect(isWorthReporting(waiting[0]!.state, state)).toBe(false)
+        const { stateObservedAt: _o, stateSource: _s, stateConfidence: _c, ...rest } = state
+        expect(waiting[0]!.state).toMatchObject(rest)
         const total = state.workingMsTotal ?? 0
         // Every total the owner stored is kept. A line is written after its commit returned;
         // one cut short by the kill reads as a smaller number, which the check still covers.

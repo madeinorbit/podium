@@ -47,9 +47,12 @@ describe('production terminal answer identity', () => {
         read: (sessionId) => states.read(sessionId),
         write: (sessionId, state, replayed) => {
           const body = states.write(sessionId, state, replayed)
-          ingress = ingress.then(async () => {
-            await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
-          })
+          // A state that only observed the same thing again is stored, not reported (POD-8033).
+          if (body) {
+            ingress = ingress.then(async () => {
+              await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
+            })
+          }
           return body
         },
       },

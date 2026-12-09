@@ -2,9 +2,10 @@
  * Child for agent-state-kill.integration.bun.test.ts (POD-7682); the parent SIGKILLs it.
  *
  * `<dir> <run>`: folds state changes of one session into the daemon's agent state owner on the
- * database in `<dir>`, without pause, turn after turn. After each stored change it appends the
- * stored working time total to `<dir>/progress-<run>.log`, so every line is a total the owner
- * stored and promised to keep.
+ * database in `<dir>`, without pause, turn after turn. Inside each turn the same working phase is
+ * observed again and again, a minute apart (POD-8033): those states are stored and reported only
+ * once per refresh gap. After each stored change it appends the stored working time total to
+ * `<dir>/progress-<run>.log`, so every line is a total the owner stored and promised to keep.
  */
 import { appendFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -38,17 +39,39 @@ const change = (kind: string, ms: number): RuntimeEvent =>
     cursor: { segmentId: `run-${run}`, components: { seq: ++seq } },
   }) as unknown as RuntimeEvent
 
+/** The stored state observed again at `ms`: only the observation changes. */
+const observedAgain = (ms: number, poll: boolean): RuntimeEvent => {
+  const state = owner.current(sessionId)
+  return {
+    ...change('state_snapshot', ms),
+    change: {
+      kind: 'state_snapshot',
+      state: {
+        ...state,
+        stateSource: poll ? 'poll' : 'hook',
+        stateConfidence: poll ? 0.7 : 1,
+        stateObservedAt: new Date(start + ms).toISOString(),
+      },
+    },
+  } as unknown as RuntimeEvent
+}
+
+const TURN_MS = 10 * 60_000
+const fold = (event: RuntimeEvent): void => {
+  const stored = owner.observe(sessionId, event)
+  if (stored) appendFileSync(progress, `${stored.workingMsTotal ?? 0}\n`)
+}
+
 let said = false
 for (let turn = 0; ; turn += 1) {
-  for (const kind of ['prompt_submitted', 'turn_completed']) {
-    const stored = owner.observe(
-      sessionId,
-      change(kind, turn * 10 + (kind === 'prompt_submitted' ? 0 : 7)),
-    )
-    if (stored) appendFileSync(progress, `${stored.workingMsTotal ?? 0}\n`)
-    if (!said) {
-      said = true
-      process.stdout.write('folding\n')
-    }
+  const begin = turn * TURN_MS
+  fold(change('prompt_submitted', begin))
+  // Seven minutes of the same phase, observed once a minute: one refresh among them.
+  for (let minute = 1; minute <= 7; minute += 1)
+    fold(observedAgain(begin + minute * 60_000, minute % 2 === 0))
+  fold(change('turn_completed', begin + 8 * 60_000))
+  if (!said) {
+    said = true
+    process.stdout.write('folding\n')
   }
 }

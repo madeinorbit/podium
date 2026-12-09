@@ -5,6 +5,8 @@
  */
 export {
   type AgentStateStore,
+  type DaemonAgentStateStore,
+  isWorthReporting,
   openAgentStateStore,
   SESSION_AGENT_STATE,
 } from './agent-state'

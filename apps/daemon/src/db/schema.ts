@@ -207,15 +207,22 @@ export const machineCommandMarks = sqliteTable('machine_command_marks', {
  * THE AGENT STATE THE DAEMON OWNS (POD-7682; ADR 15 D2, D3): one row per session, the whole
  * current `AgentRuntimeState` as JSON, including the working time total and the turn marker.
  *
- * Only the agent-state module writes it, and it writes the row and queues the
- * `sessionAgentState` report in one transaction, so a kill at any moment loses neither or both.
+ * Only the agent-state module writes it. Every changed state is written; a state worth telling
+ * the server also queues its `sessionAgentState` report and becomes `reported_state`, in the same
+ * transaction, so a kill at any moment loses all of one write or none of it (POD-8033).
  * After a daemon restart reducing continues from this row; a row is kept after its session ends,
  * so a resume on this machine carries the working time total over.
  */
 export const sessionAgentState = sqliteTable('session_agent_state', {
   sessionId: text('session_id').primaryKey(),
-  /** The whole state as JSON text. */
+  /** The whole state as JSON text: the last observation, which the reducer folds from. */
   state: text('state').notNull(),
+  /**
+   * The whole state last reported to the server, as JSON text (POD-8033). The next state is
+   * compared with it to decide whether it is worth reporting. NULL on a row written before it
+   * existed: the next state is reported.
+   */
+  reportedState: text('reported_state'),
   /** Milliseconds since the epoch of the last write of this row. */
   updatedAt: integer('updated_at').notNull(),
 })

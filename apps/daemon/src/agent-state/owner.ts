@@ -5,8 +5,10 @@
  * `t: 'state'`): the driver-run agents directly, and the agents in a terminal through the
  * terminal driver, which folds what the observers (hooks, transcript, screen) hand it. Those
  * events end here. They are folded with the shared reducer into one `AgentRuntimeState` per
- * session, which is stored in the daemon database together with the `sessionAgentState` report
- * that carries the whole value to the server, in one transaction. State change events
+ * session, which is stored in the daemon database. A state worth telling the server is stored
+ * together with the `sessionAgentState` report that carries the whole value, in one transaction;
+ * a state that only observed the same thing again is stored and reported once per
+ * `AGENT_STATE_OBSERVATION_REFRESH_MS` (POD-8033, `db/agent-state.ts`). State change events
  * themselves never leave the machine.
  *
  * - ORDER. A state event of an older observer generation, or one whose cursor is not after the
@@ -15,7 +17,12 @@
  *   a closed turn is not reopened by a late state, a state does not jump past a turn that never
  *   opened, and a state of an older turn is dropped. A new observer generation starts the turn
  *   bookkeeping from its own first event.
- * - VALUE. A state equal to the stored one stores and reports nothing.
+ * - VALUE. A state equal to the stored one stores and reports nothing. Every other state is
+ *   stored, and the next event folds from it, so the reducer's confidence rule sees the exact last
+ *   observation; whether it is also reported the store decides against the state last reported.
+ * - LISTENERS hear every stored state, reported or not: they are on this machine (a stop waiting
+ *   for its turn to end, POD-7675; hibernation), and a turn's end is always a reported change, so
+ *   none waits for a report.
  * - CONTINUITY. After a daemon restart the fold continues from the stored state. When a
  *   session's process is replaced (a spawn of a session this daemon already holds state for),
  *   the working time total and the turn marker carry over, and the rest follows the reducer's
@@ -53,7 +60,10 @@ interface SessionOrder {
 }
 
 export interface AgentStateOwnerDeps {
-  /** Stores the state with its machine report; the machine report sender sends it. */
+  /**
+   * Stores the state, with its machine report when it is worth telling the server; the machine
+   * report sender sends it.
+   */
   readonly store: AgentStateStore
   /** The stored state changed. */
   readonly onChanged?: (sessionId: SessionId, state: AgentRuntimeState) => void
@@ -138,7 +148,8 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     } catch (error) {
       // Not stored (the disk is full; the report store logs the cause): the stored state stays
       // the last one written, and the next change folds from it. Nothing is reported that is
-      // not stored.
+      // not stored. A stored state that is not reported is still a change here: it is what the
+      // next event folds from, and the listeners hear it.
       log.error('agent state not stored', { sessionId, err: error })
       return undefined
     }

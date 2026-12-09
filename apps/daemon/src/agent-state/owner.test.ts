@@ -19,9 +19,19 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
-import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asSessionId,
+  isAgentConfirmedComputing,
+  type SessionId,
+} from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import type { DaemonMessage, MachineReportBody, RuntimeEvent } from '@podium/protocol/daemon'
+import {
+  AGENT_STATE_OBSERVATION_REFRESH_MS,
+  type DaemonMessage,
+  type MachineReportBody,
+  type RuntimeEvent,
+} from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { openAgentStateStore, type ReportStore, SESSION_AGENT_STATE } from '../db'
 import {
@@ -55,6 +65,9 @@ function daemonAt(dir: string, nowSeconds = 0) {
   const reports: ReportStore = testReportStore(dir)
   const outbox = createRuntimeEventOutbox(reports)
   const sent: Array<DaemonMessage | StateReport> = []
+  /** Every report the store set, linked or not, and how many rows it wrote (POD-8033). */
+  const set: MachineReportBody<'sessionAgentState'>[] = []
+  let rowWrites = 0
   let linked = false
   // What a linked daemon's report sender would send of each stored state (POD-7725): the
   // sender itself is tested in machine-reports/sender.test.ts.
@@ -64,7 +77,9 @@ function daemonAt(dir: string, nowSeconds = 0) {
       read: (sessionId) => store.read(sessionId),
       write: (sessionId, state, replayed) => {
         const body = store.write(sessionId, state, replayed)
-        if (linked) sent.push({ type: 'sessionAgentState', ...body })
+        rowWrites += 1
+        if (body) set.push(body)
+        if (linked && body) sent.push({ type: 'sessionAgentState', ...body })
         return body
       },
     },
@@ -85,6 +100,8 @@ function daemonAt(dir: string, nowSeconds = 0) {
     owner,
     sink,
     sent,
+    set,
+    rowWrites: () => rowWrites,
     link(up: boolean) {
       linked = up
     },
@@ -781,6 +798,301 @@ describe('replayed history reaches the server as replayed (POD-7682)', () => {
       turnStartedAt: at(0),
     })
     expect(d.waiting(sessionId)).toEqual([expect.objectContaining({ replayed: true })])
+    d.close()
+  })
+})
+
+/**
+ * A POLL THAT SEES THE SAME THING AGAIN IS STORED, NOT REPORTED (POD-8033). A state that differs
+ * from the one last reported only in `stateObservedAt`, `stateSource` and `stateConfidence` is
+ * written to the row (the reducer folds from it) and reported once per
+ * `AGENT_STATE_OBSERVATION_REFRESH_MS`. Every other change is reported at once. Time is the
+ * events' own: the store decides from the observation times, never from a clock.
+ */
+describe('only a state worth telling the server is reported (POD-8033)', () => {
+  const atMs = (ms: number) => new Date(T0 + ms).toISOString()
+  /** The terminal driver's reading of a working agent: same phase, a new observation. */
+  const working = (
+    ms: number,
+    source: 'hook' | 'poll' | 'classifier',
+    confidence: number,
+    generation = 1,
+  ) =>
+    stateChange(
+      {
+        kind: 'state_snapshot',
+        state: {
+          phase: 'working',
+          since: at(0),
+          turnStartedAt: at(0),
+          nativeSubagentCount: 0,
+          stateSource: source,
+          stateConfidence: confidence,
+          stateObservedAt: atMs(ms),
+        },
+      },
+      1,
+      atMs(ms),
+      generation,
+    )
+  /** A re-observation of event `i` of a stream: sources and confidences alternate. */
+  const again = (i: number, ms: number) =>
+    i % 2 === 0 ? working(ms, 'poll', 0.7) : working(ms, 'hook', 1)
+  /** A channel event with its provenance, as an observer stamps it. */
+  const channel = (
+    change: Record<string, unknown>,
+    ms: number,
+    source: 'hook' | 'poll' | 'classifier',
+    confidence: number,
+  ) => stateChange({ ...change, source, confidence, observedAt: atMs(ms) }, 1, atMs(ms))
+
+  it('stores 100 re-observations over 4 minutes and reports none of them after the first', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, working(0, 'poll', 0.7)))
+    expect(d.set).toHaveLength(1)
+    const issued = d.reports.issued()
+    const writes = d.rowWrites()
+    for (let i = 1; i <= 100; i += 1) d.sink(frame(id, again(i, i * 2_400)))
+    // Every changed state is a row write; no report row was made for any of them.
+    expect(d.rowWrites() - writes).toBeLessThanOrEqual(100)
+    expect(d.rowWrites() - writes).toBeGreaterThan(0)
+    expect(d.set).toHaveLength(1)
+    expect(d.reports.issued()).toBe(issued)
+    expect(d.waiting(id)).toHaveLength(1)
+    // The row holds the newest observation; the waiting report still the first.
+    expect(d.owner.current(id)?.stateObservedAt).toBe(atMs(240_000))
+    expect(d.waiting(id)[0]!.state.stateObservedAt).toBe(atMs(0))
+    d.close()
+  })
+
+  it('reports one refresh per gap with the newest observation, and a silent agent stays confirmed working', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, working(0, 'poll', 0.7)))
+    const stepMs = 2_400
+    const endMs = 30 * 60 * 1_000
+    /** What the server holds at each moment: the reports, by the observation time they carry. */
+    const told: Array<{ at: number; state: AgentRuntimeState }> = [
+      { at: 0, state: d.set[0]!.state },
+    ]
+    for (let i = 1; i * stepMs <= endMs; i += 1) {
+      const ms = i * stepMs
+      const before = d.set.length
+      d.sink(frame(id, again(i, ms)))
+      if (d.set.length > before) {
+        expect(d.set).toHaveLength(before + 1)
+        const state = d.set.at(-1)!.state
+        // The refresh carries the observation that made it, the newest.
+        expect(state.stateObservedAt).toBe(atMs(ms))
+        expect(ms - told.at(-1)!.at).toBeGreaterThanOrEqual(AGENT_STATE_OBSERVATION_REFRESH_MS)
+        // The first observation at or past the gap, not a later one.
+        expect(ms - told.at(-1)!.at).toBeLessThan(AGENT_STATE_OBSERVATION_REFRESH_MS + stepMs)
+        told.push({ at: ms, state })
+      }
+    }
+    // 0, then one per refresh gap through 30 minutes.
+    expect(told.map((t) => t.at)).toEqual([
+      0, 300_000, 600_000, 900_000, 1_200_000, 1_500_000, 1_800_000,
+    ])
+    // No runtime event moves `lastActiveAt` and `since` stands at the turn's start: only the
+    // reported observation keeps the session confirmed working, every second of the 30 minutes.
+    for (let ms = 0; ms <= endMs; ms += 1_000) {
+      const state = told.filter((t) => t.at <= ms).at(-1)!.state
+      expect(
+        isAgentConfirmedComputing({ status: 'live', agentState: state }, T0 + ms),
+        `confirmed at ${ms} ms`,
+      ).toBe(true)
+    }
+    d.close()
+  })
+
+  it('reports a real change at once, also one millisecond after a stored observation, with the observation of that moment', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, channel({ kind: 'prompt_submitted' }, 0, 'classifier', 0.3)))
+    expect(d.set).toHaveLength(1)
+
+    const changes: Array<[string, Record<string, unknown>]> = [
+      ['a need', { kind: 'needs_user', need: 'permission', summary: 'Run it?' }],
+      ['idle', { kind: 'turn_completed', verdict: { kind: 'done' } }],
+      ['a subagent', { kind: 'task_delta', delta: 1, agentId: 'a1' }],
+    ]
+    let ms = 10_000
+    for (const [what, change] of changes) {
+      // A higher-confidence observation of the same thing: stored, not reported.
+      const before = d.set.length
+      const sameAgain = d.owner.current(id)!
+      d.sink(
+        frame(
+          id,
+          stateChange(
+            {
+              kind: 'state_snapshot',
+              state: {
+                ...sameAgain,
+                stateSource: 'hook',
+                stateConfidence: 1,
+                stateObservedAt: atMs(ms),
+              },
+            },
+            1,
+            atMs(ms),
+          ),
+        ),
+      )
+      expect(d.owner.current(id)?.stateObservedAt, what).toBe(atMs(ms))
+      expect(d.set, what).toHaveLength(before)
+      // The real change, one millisecond later.
+      d.sink(frame(id, channel(change, ms + 1, 'hook', 1)))
+      expect(d.set, what).toHaveLength(before + 1)
+      const row = d.owner.current(id)!
+      const waiting = d.waiting(id)
+      // The row and its report, from one transaction.
+      expect(waiting, what).toHaveLength(1)
+      expect(waiting[0]!.state, what).toEqual(row)
+      expect(waiting[0]!.state, what).toMatchObject({
+        stateSource: 'hook',
+        stateConfidence: 1,
+        stateObservedAt: atMs(ms + 1),
+      })
+      ms += 10_000
+    }
+    expect(d.owner.current(id)).toMatchObject({ phase: 'idle', nativeSubagentCount: 1 })
+    d.close()
+  })
+
+  it('keeps the 5 second rule on the stored observation, not the reported one', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    d.sink(frame(id, turnStarted(1, at(0))))
+    // Reported: working, read off the transcript classifier.
+    d.sink(frame(id, channel({ kind: 'prompt_submitted' }, 0, 'classifier', 0.3)))
+    // A hook proves activity ten seconds later: only the observation changes; stored, not reported.
+    d.sink(frame(id, channel({ kind: 'activity' }, 10_000, 'hook', 1)))
+    expect(d.owner.current(id)).toMatchObject({
+      stateSource: 'hook',
+      stateObservedAt: atMs(10_000),
+    })
+    expect(d.set).toHaveLength(1)
+    expect(d.waiting(id)[0]!.state).toMatchObject({ stateSource: 'classifier' })
+    // A poll two seconds after the hook says the turn ended. Lower confidence than the stored
+    // hook within STATE_CHANNEL_STALENESS_MS: dropped. Folded from the reported classifier state
+    // it would have been taken.
+    d.sink(frame(id, channel({ kind: 'turn_completed' }, 12_000, 'poll', 0.7)))
+    expect(d.owner.current(id)?.phase).toBe('working')
+    expect(d.set).toHaveLength(1)
+    d.close()
+  })
+
+  it('after a restart folds from the stored row and decides from the saved reported state', () => {
+    const dir = tempDir()
+    const id = asSessionId(randomUUID())
+    const first = daemonAt(dir)
+    first.sink(frame(id, turnStarted(1, at(0))))
+    first.sink(frame(id, channel({ kind: 'prompt_submitted' }, 0, 'classifier', 0.3)))
+    first.sink(frame(id, channel({ kind: 'activity' }, 10_000, 'hook', 1)))
+    expect(first.set).toHaveLength(1)
+    first.close()
+
+    const second = daemonAt(dir, 20)
+    second.owner.onReattach(id, undefined)
+    const issued = second.reports.issued()
+    // The fold continues from the stored hook observation: a poll within 5 seconds of it is
+    // dropped.
+    second.sink(
+      frame(
+        id,
+        stateChange(
+          { kind: 'turn_completed', source: 'poll', confidence: 0.7, observedAt: atMs(12_000) },
+          1,
+          atMs(12_000),
+          2,
+        ),
+      ),
+    )
+    expect(second.owner.current(id)?.phase).toBe('working')
+    // The same phase observed again inside the gap: stored, and no report after the restart.
+    second.sink(frame(id, working(20_000, 'poll', 0.7, 2)))
+    second.sink(frame(id, working(30_000, 'hook', 1, 2)))
+    expect(second.owner.current(id)?.stateObservedAt).toBe(atMs(30_000))
+    expect(second.set).toEqual([])
+    expect(second.reports.issued()).toBe(issued)
+    // Past the gap from the saved reported state (0 s), the next observation is reported.
+    second.sink(frame(id, working(300_000, 'hook', 1, 2)))
+    expect(second.set).toHaveLength(1)
+    expect(second.set[0]!.state.stateObservedAt).toBe(atMs(300_000))
+    second.close()
+  })
+
+  it('a synthetic 10 minute working session: every stored state was a report before, five are now', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, channel({ kind: 'prompt_submitted' }, 0, 'hook', 1)))
+    /** The screen and hooks see the same phase again, every 6.7 s (the live median). */
+    const observe = (ms: number, i: number) => {
+      const current = d.owner.current(id)!
+      d.sink(
+        frame(
+          id,
+          stateChange(
+            {
+              kind: 'state_snapshot',
+              state: {
+                ...current,
+                stateSource: i % 2 === 0 ? 'poll' : 'hook',
+                stateConfidence: i % 2 === 0 ? 0.7 : 1,
+                stateObservedAt: atMs(ms),
+              },
+            },
+            1,
+            atMs(ms),
+          ),
+        ),
+      )
+    }
+    const real: Array<[number, Record<string, unknown>]> = [
+      [60_000, { kind: 'task_delta', delta: 1, agentId: 'helper' }],
+      [90_000, { kind: 'task_delta', delta: -1, agentId: 'helper' }],
+    ]
+    let i = 0
+    for (let ms = 6_700; ms < 600_000; ms += 6_700) {
+      while (real.length > 0 && real[0]![0] < ms) {
+        const [when, change] = real.shift()!
+        d.sink(frame(id, channel(change, when, 'hook', 1)))
+      }
+      i += 1
+      observe(ms, i)
+    }
+    d.sink(frame(id, channel({ kind: 'turn_completed' }, 600_000, 'hook', 1)))
+    // Before POD-8033 every stored state set a report: the start, 89 observations, 3 changes.
+    expect(d.rowWrites()).toBe(93)
+    // Now: the start, the two subagent changes, one refresh 300 s after the last change (the
+    // observation at 395.3 s), and the turn's end.
+    expect(d.set.map((body) => body.state.stateObservedAt)).toEqual([
+      atMs(0),
+      atMs(60_000),
+      atMs(90_000),
+      atMs(395_300),
+      atMs(600_000),
+    ])
+    d.close()
+  })
+
+  it('tells listeners of every stored state, reported or not', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    const heard: string[] = []
+    d.owner.onChange((_, state) => heard.push(state.stateObservedAt ?? ''))
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, working(0, 'poll', 0.7)))
+    d.sink(frame(id, working(2_000, 'hook', 1)))
+    expect(d.set).toHaveLength(1)
+    expect(heard).toEqual([atMs(0), atMs(2_000)])
     d.close()
   })
 })

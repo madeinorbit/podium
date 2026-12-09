@@ -5,7 +5,8 @@
  * checks that none is missing. The value kinds name where their current values are, so a new
  * epoch reports each of them again:
  * - `sessionAgentState`: the `session_agent_state` rows, reported again as `replayed` (the
- *   server stores the value and starts no reactions for it);
+ *   server stores the value and starts no reactions for it); a row reported again keeps its
+ *   state as the state last reported (POD-8033);
  * - `sessionObserverIdentity` (POD-7757): the lease of each `observation_checkpoints` row (its
  *   provider, provider session id, binding version and generation); the checkpoint itself is
  *   never reported.
@@ -86,6 +87,9 @@ function declareDaemonReportKinds(
 ): DaemonReportKinds {
   const { sql } = connectionOf(db)
   const agentStates = sql.prepare('SELECT session_id, state FROM session_agent_state')
+  const agentStateReported = sql.prepare(
+    'UPDATE session_agent_state SET reported_state = state WHERE session_id = ?',
+  )
   const leases = sql.prepare(
     'SELECT session_id, provider, provider_session_id, binding_version, observer_generation ' +
       'FROM observation_checkpoints',
@@ -112,6 +116,9 @@ function declareDaemonReportKinds(
               replayed: true,
             } as MachineReportBody<'sessionAgentState'>
           }
+        },
+        reported(body) {
+          agentStateReported.run(body.sessionId)
         },
       },
     }),
