@@ -24,6 +24,7 @@ import { layoutFamilyProcedures } from './modules/layout/trpc'
 import { lockRegistry } from './modules/lock/registry'
 import { lockRouterFromCommands } from './modules/lock/trpc'
 import { logsFamilyProcedures } from './modules/logs/trpc'
+import { MACHINE_QUERY_QUERIES } from './modules/machine-queries/queries'
 import { harnessInstallProcedures } from './modules/machines/install-trpc'
 import {
   AUTOMATION_QUERIES,
@@ -283,6 +284,9 @@ export const appRouter = t.router({
 
   conversations: t.router(conversationFamilyProcedures()),
   search: t.router(queryProcedures('search', SEARCH_QUERIES)),
+  // Asking a machine (POD-8022): one query for every machine query kind a member may ask. A
+  // refusal is an answer with its reason, so a client app can say why in words.
+  machineQueries: t.router(queryProcedures('machineQueries', MACHINE_QUERY_QUERIES)),
   settings: t.router({
     /**
      * WHICH SETTINGS COMMANDS THIS CALLER MAY ATTEMPT (POD-421).

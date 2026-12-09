@@ -349,11 +349,14 @@ describe('machine scope and the writer class', () => {
     // 62 includes the cancel-install reply added in 8583965993. It was already
     // routed through toRpc; the count missed it when that branch was merged.
     // 63 with the git state probe's answer (POD-7677); 64 with `desktopResult`
-    // (POD-7526); 65 with `desktopHomeResult` (POD-7732).
+    // (POD-7526); 65 with `desktopHomeResult` (POD-7732). 64 once folder browsing became the
+    // `dir.browse` machine query (POD-8022): its answer travels as `machineQueryAnswer`, to its
+    // own port, not the correlator.
     expect(rpcFrames).toEqual(
       expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult', 'desktopHomeResult']),
     )
-    expect(rpcFrames.length).toBe(65)
+    expect(rpcFrames.length).toBe(64)
+    expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
       const { ports, calls } = fakePorts()
@@ -382,7 +385,7 @@ describe('machine scope and the writer class', () => {
       'scanResult',
       'scanReposResult',
       'conversationsChanged',
-      'browseDirsResult',
+      'machineQueryAnswer',
       'githubCliResult',
       'repoOpResult',
     ]

@@ -26,7 +26,7 @@
  */
 
 import { firstAdminMemberId, type MachineId, type SessionId, type UserId } from '@podium/model'
-import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -85,6 +85,7 @@ export async function attachHostDaemon(
     CAP_MACHINE_SESSIONS_HELD_V1,
     CAP_MACHINE_REPORTS_V1,
     CAP_MACHINE_COMMANDS_V1,
+    CAP_MACHINE_QUERIES_V1,
   ]
   const runs = caps.includes(CAP_MACHINE_COMMANDS_V1) && opts.runSessionRuns !== false
   const running = runs ? withSessionRuns(registry, machineId, transport) : transport

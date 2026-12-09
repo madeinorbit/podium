@@ -1,0 +1,72 @@
+/**
+ * THE KINDS OF MACHINE QUERY THE SERVER ASKS (POD-8022; design POD-8009 section 4).
+ *
+ * A feature declares its kind once, at module load:
+ *
+ *     defineQueryKind({ kind: K.dirBrowse, mayAsk: ({ machineId, machines }) => … })
+ *
+ * `mayAsk` is the access check for a person. It is required when the kind lists `'member'` in
+ * `askedBy` (the definition throws without it), runs only when a member asks, and throws a
+ * {@link MachineQueryRefused} (or any branded refusal, read as `forbidden`) or returns. Whether
+ * the machine is linked, capable and not too busy is the mechanism's (`service.ts`), not the
+ * kind's: a kind author writes none of it. The daemon side registers the same kind with the code
+ * that answers it (`apps/daemon/src/machine-queries/`).
+ */
+import type { MachineId, UserId } from '@podium/model'
+import type { AnyMachineQueryKind } from '@podium/protocol'
+import type { z } from 'zod'
+import type { MachinesService } from '../machines/service'
+
+/** What a kind's `mayAsk` gets. */
+export interface MayAskInput<Q extends AnyMachineQueryKind = AnyMachineQueryKind> {
+  /** The signed-in member who asks. */
+  readonly member: UserId
+  readonly machineId: MachineId
+  /** The request, parsed with the kind's shape. */
+  readonly request: z.output<Q['request']>
+  /** The machines of this workspace, for capability checks. */
+  readonly machines: Pick<MachinesService, 'capabilityRejection' | 'machineName'>
+  /** May this member use this machine now (`use`, with today's role and grants)? */
+  readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
+}
+
+export interface ServerQueryKind<Q extends AnyMachineQueryKind = AnyMachineQueryKind> {
+  readonly kind: Q
+  /** Required when the kind lists `'member'`. Throws a refusal for a person, or returns. */
+  readonly mayAsk?: (input: MayAskInput<Q>) => Promise<void> | void
+}
+
+export interface MachineQueryKinds {
+  define<Q extends AnyMachineQueryKind>(definition: ServerQueryKind<Q>): void
+  get(kind: string): ServerQueryKind | undefined
+  /** Every defined kind name, sorted. */
+  names(): string[]
+}
+
+export function createMachineQueryKinds(): MachineQueryKinds {
+  const kinds = new Map<string, ServerQueryKind>()
+  return {
+    define(definition) {
+      const name = definition.kind.kind
+      if (kinds.has(name)) throw new Error(`machine query kind '${name}' is defined twice`)
+      if (definition.kind.askedBy.includes('member') && definition.mayAsk === undefined) {
+        throw new Error(
+          `machine query kind '${name}' may be asked by a member, so it must define mayAsk`,
+        )
+      }
+      kinds.set(name, definition as ServerQueryKind)
+    },
+    get: (kind) => kinds.get(kind),
+    names: () => [...kinds.keys()].sort(),
+  }
+}
+
+/** The server's own kinds. */
+export const machineQueryKinds: MachineQueryKinds = createMachineQueryKinds()
+
+/** Declare a kind with the server. One call per kind, at module load. */
+export function defineQueryKind<Q extends AnyMachineQueryKind>(
+  definition: ServerQueryKind<Q>,
+): void {
+  machineQueryKinds.define(definition)
+}

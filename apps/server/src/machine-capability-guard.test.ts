@@ -19,6 +19,7 @@
  * failure this work replaces.
  */
 import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
+import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
@@ -55,13 +56,13 @@ async function fleet() {
   const laptopSocket = (message: ControlMessage): void => {
     laptopMessages.push(message)
   }
-  await registry.gateway.attachDaemon(laptop, laptopSocket)
+  await registry.gateway.attachDaemon(laptop, laptopSocket, [CAP_MACHINE_QUERIES_V1])
   vi.spyOn(registry.modules.rpc, 'scanRepos').mockResolvedValue({
     repositories: [],
     diagnostics: [],
   })
   const repos = new RepoRegistry(registry, store)
-  
+
   return {
     registry,
     repos,
@@ -150,44 +151,50 @@ describe('repo actions refuse a machine that runs no daemon', () => {
     expectNoDaemonRefusal(new Error(result.failed[0]?.message ?? ''), 'source')
   })
 
-  it('repos.browse refuses the coordinator instead of timing out on a daemon that is not there', async () => {
+  it('dir.browse refuses the coordinator instead of timing out on a daemon that is not there', async () => {
     const { call, coordinator, registry } = await fleet()
-    const browseDirs = vi.spyOn(registry.modules.rpc, 'browseDirs')
-    try {
-      await call.repos.browse({ machineId: coordinator })
-      expect.unreachable('repos.browse walked a machine with no daemon')
-    } catch (error) {
-      expectNoDaemonRefusal(error, 'source')
-      expect(error).toMatchObject({ code: 'PRECONDITION_FAILED' })
-    }
-    expect(browseDirs).not.toHaveBeenCalled()
+    const send = vi.spyOn(registry.modules.machines, 'toMachine')
+    const result = await call.machineQueries.ask({
+      machineId: coordinator,
+      kind: 'dir.browse',
+      request: {},
+    })
+    expect(result).toMatchObject({ ok: false, reason: 'forbidden' })
+    expectNoDaemonRefusal(new Error(result.ok ? '' : result.message), 'source')
+    expect(send).not.toHaveBeenCalled()
   })
 })
 
-describe('repos.browse requires a named machine', () => {
+/** The one frame a machine query sends, found among what the laptop received. */
+function sentQuery(messages: readonly ControlMessage[]) {
+  const frame = messages.find((message) => message.type === 'machineQuery')
+  if (frame?.type !== 'machineQuery') throw new Error('the named machine was not asked')
+  return frame
+}
+
+describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
   it.each([
     undefined,
     {},
-    { path: '/work/projects' },
-  ])('rejects input without machineId before any machine lookup or RPC: %j', async (input) => {
+    { kind: 'dir.browse', request: { path: '/work/projects' } },
+  ])('rejects input without machineId before any machine lookup or send: %j', async (input) => {
     const { call, registry } = await fleet()
-    const requireCapability = vi.spyOn(registry.modules.machines, 'requireCapability')
-    const browseDirs = vi.spyOn(registry.modules.rpc, 'browseDirs')
-
+    const capabilityRejection = vi.spyOn(registry.modules.machines, 'capabilityRejection')
+    const send = vi.spyOn(registry.modules.machines, 'toMachine')
     // A cached client or a raw request can omit fields the current types require.
-    await expect(call.repos.browse(input as never)).rejects.toMatchObject({
+    await expect(call.machineQueries.ask(input as never)).rejects.toMatchObject({
       code: 'BAD_REQUEST',
       cause: { name: 'ZodError' },
     })
-    expect(requireCapability).not.toHaveBeenCalled()
-    expect(browseDirs).not.toHaveBeenCalled()
+    expect(capabilityRejection).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
   })
 
   it.each([
     {},
     { path: '/work/projects', includeHidden: true },
     { path: '~', includeHidden: false },
-  ])('gets the listing from the named machine daemon with the requested options: %j', async (options) => {
+  ])('gets the listing from the named machine with the requested options: %j', async (request) => {
     const { call, registry, laptop, laptopMessages } = await fleet()
     const listing = {
       path: '/work/projects',
@@ -196,38 +203,80 @@ describe('repos.browse requires a named machine', () => {
       entries: [{ name: 'project', path: '/work/projects/project', isRepo: true }],
       isRepo: false,
     }
-    const browse = call.repos.browse({ machineId: laptop, ...options })
-    await expect
-      .poll(() => laptopMessages.some((message) => message.type === 'browseDirsRequest'))
-      .toBe(true)
-    const request = laptopMessages.find((message) => message.type === 'browseDirsRequest')
-    expect(request).toEqual({
-      type: 'browseDirsRequest',
-      requestId: expect.any(String),
-      ...options,
+    const asked = call.machineQueries.ask({ machineId: laptop, kind: 'dir.browse', request })
+    await expect.poll(() => laptopMessages.some((m) => m.type === 'machineQuery')).toBe(true)
+    const frame = sentQuery(laptopMessages)
+    expect(frame).toEqual({
+      type: 'machineQuery',
+      id: expect.any(String),
+      kind: 'dir.browse',
+      request,
+      timeoutMs: 20_000,
     })
-    if (!request) throw new Error('the named machine did not receive the browse request')
-
     await registry.gateway.routeDaemonFrame(laptop, {
-      type: 'browseDirsResult',
-      requestId: request.requestId,
-      listing,
+      type: 'machineQueryAnswer',
+      id: frame.id,
+      ok: true,
+      answer: listing,
     })
-    await expect(browse).resolves.toEqual(listing)
+    await expect(asked).resolves.toEqual({ ok: true, answer: listing })
+    expect(registry.modules.machineQueries.inFlight).toBe(0)
   })
 
-  it.each([
-    'could not open directory',
-    undefined,
-  ])('keeps the daemon failure as BAD_REQUEST: %j', async (error) => {
-    const { call, registry, laptop } = await fleet()
-    const browseDirs = vi.spyOn(registry.modules.rpc, 'browseDirs').mockResolvedValue({ error })
-
-    await expect(call.repos.browse({ machineId: laptop })).rejects.toMatchObject({
-      code: 'BAD_REQUEST',
-      message: error ?? 'directory browse failed',
+  it('answers the daemon failure with its own sentence', async () => {
+    const { call, registry, laptop, laptopMessages } = await fleet()
+    const asked = call.machineQueries.ask({ machineId: laptop, kind: 'dir.browse', request: {} })
+    await expect.poll(() => laptopMessages.some((m) => m.type === 'machineQuery')).toBe(true)
+    await registry.gateway.routeDaemonFrame(laptop, {
+      type: 'machineQueryAnswer',
+      id: sentQuery(laptopMessages).id,
+      ok: false,
+      reason: 'failed',
+      message: 'could not open directory',
     })
-    expect(browseDirs).toHaveBeenCalledExactlyOnceWith(undefined, {}, laptop)
+    await expect(asked).resolves.toEqual({
+      ok: false,
+      reason: 'failed',
+      message: 'could not open directory',
+    })
+  })
+
+  it('refuses at once, never queued, when the machine has no link', async () => {
+    const { call, laptop, laptopMessages, dropLaptopDaemon } = await fleet()
+    dropLaptopDaemon()
+    const result = await call.machineQueries.ask({
+      machineId: laptop,
+      kind: 'dir.browse',
+      request: {},
+    })
+    expect(result).toMatchObject({ ok: false, reason: 'machine-offline' })
+    expect(laptopMessages.some((m) => m.type === 'machineQuery')).toBe(false)
+  })
+
+  it('refuses a link that did not accept machine queries as too old', async () => {
+    const { call, registry, laptop } = await fleet()
+    await registry.gateway.attachDaemon(laptop, () => {}, [])
+    const result = await call.machineQueries.ask({
+      machineId: laptop,
+      kind: 'dir.browse',
+      request: {},
+    })
+    expect(result).toMatchObject({ ok: false, reason: 'machine-too-old' })
+  })
+
+  it('ends the query link-lost when its link closes', async () => {
+    const { call, laptop, laptopMessages, dropLaptopDaemon } = await fleet()
+    const asked = call.machineQueries.ask({ machineId: laptop, kind: 'dir.browse', request: {} })
+    await expect.poll(() => laptopMessages.some((m) => m.type === 'machineQuery')).toBe(true)
+    dropLaptopDaemon()
+    await expect(asked).resolves.toMatchObject({ ok: false, reason: 'link-lost' })
+  })
+
+  it('refuses a kind the server does not define', async () => {
+    const { call, laptop } = await fleet()
+    await expect(
+      call.machineQueries.ask({ machineId: laptop, kind: 'no.such', request: {} }),
+    ).resolves.toMatchObject({ ok: false, reason: 'unknown-kind' })
   })
 })
 

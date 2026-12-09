@@ -40,6 +40,7 @@ import {
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
   CAP_MACHINE_PROCESSES_V1,
+  CAP_MACHINE_QUERIES_V1,
   CAP_MACHINE_UNINSTALL,
   CAP_OAUTH_LOOPBACK,
   CAP_REPO_ROOT_CHECK,
@@ -211,6 +212,9 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7725: this server answers a daemon's report handshake and saves its report batches;
       // a daemon sends its reports only to a server that accepted this.
       CAP_MACHINE_REPORTS_V1,
+      // POD-8022: this server asks a daemon that accepted this machine queries, on the two
+      // generic frames, and reads their answers.
+      CAP_MACHINE_QUERIES_V1,
     ],
     transport: {
       endpoint: '/daemon',

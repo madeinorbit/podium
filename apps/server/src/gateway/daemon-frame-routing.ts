@@ -37,6 +37,7 @@ export const DAEMON_PORT_IDS = [
   'machineSettings',
   'machineCommands',
   'machineReports',
+  'machineQueries',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -109,7 +110,6 @@ export const DAEMON_FRAME_PORTS = {
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   scanReposResult: ['rpc'],
   transcriptPathsResult: ['rpc'],
-  browseDirsResult: ['rpc'],
   dirOpResult: ['rpc'],
   githubCliResult: ['rpc'],
   repoOpResult: ['rpc'],
@@ -204,6 +204,8 @@ export const DAEMON_FRAME_PORTS = {
   // ---- machine reports (POD-7725): every report a machine makes, and its handshake ----
   machineReportsState: ['machineReports'],
   machineReports: ['machineReports'],
+  // ---- machine queries (POD-8022): the one answer of every kind, by the transport's machine ----
+  machineQueryAnswer: ['machineQueries'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -278,7 +280,6 @@ export const MACHINE_SCOPE_CARRIER = {
   conversationsChanged: 'principal',
   scanReposResult: 'request-correlated',
   transcriptPathsResult: 'request-correlated',
-  browseDirsResult: 'request-correlated',
   dirOpResult: 'request-correlated',
   desktopResult: 'request-correlated',
   desktopHomeResult: 'request-correlated',
@@ -300,6 +301,8 @@ export const MACHINE_SCOPE_CARRIER = {
   // its machine, and a session report is checked against it.
   machineReportsState: 'principal',
   machineReports: 'principal',
+  // Settles only the query sent to the ANSWERING machine on the link it went out on (POD-1175).
+  machineQueryAnswer: 'request-correlated',
 } as const satisfies Partial<Record<DaemonMessage['type'], 'principal' | 'request-correlated'>>
 
 export type MachineAdjacentFrameType = keyof typeof MACHINE_SCOPE_CARRIER

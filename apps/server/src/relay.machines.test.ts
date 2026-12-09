@@ -11,7 +11,7 @@ import {
   firstAdminMemberId,
   type UserId,
 } from '@podium/model'
-import type { ServerMessage } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
@@ -343,44 +343,49 @@ describe('multi-daemon routing', () => {
     expect(m2).not.toContainEqual(expect.objectContaining({ type: 'sessionResumeRefAck' }))
   })
 
-  it('refuses an RPC reply from a machine the request was never sent to (POD-1175)', async () => {
-    // THE TEST THAT COULD NOT BE WRITTEN BEFORE POD-318. The pending maps were
-    // keyed by requestId ALONE, so this listing — m2's disk, answered under m1's
-    // correlation id — settled the browse the operator asked m1 for. The whole
-    // path is exercised: real gateway, real mux principal, real correlator.
+  it('refuses a machine query answer from a machine the query was never sent to (POD-1175)', async () => {
+    // An answer settles only the query sent to the machine that answers. Here m2 quotes the id
+    // of the folder listing asked of m1: the listing of m2's disk must neither reach the caller
+    // nor end the query. The whole path is exercised: real gateway, real mux principal, the
+    // machine query service.
     const { reg, m1, m2 } = await regWithTwoDaemons()
     const logs = captureLogs()
 
-    const browse = reg.modules.rpc.browseDirs('/home/one', {}, asMachineId('m1'))
-    await expect.poll(() => m1.some((msg) => msg.type === 'browseDirsRequest')).toBe(true)
-    const request = m1.find((msg) => msg.type === 'browseDirsRequest')
-    expect(request, 'the browse must have been sent to m1').toBeDefined()
-    expect(m2.filter((msg) => msg.type === 'browseDirsRequest')).toHaveLength(0)
-    const requestId = (request as { requestId: string }).requestId
+    const browse = reg.modules.machineQueries.ask(
+      MACHINE_QUERY_KINDS.dirBrowse,
+      asMachineId('m1'),
+      {
+        path: '/home/one',
+      },
+    )
+    await expect.poll(() => m1.some((msg) => msg.type === 'machineQuery')).toBe(true)
+    const request = m1.find((msg) => msg.type === 'machineQuery')
+    expect(request, 'the query must have been sent to m1').toBeDefined()
+    expect(m2.filter((msg) => msg.type === 'machineQuery')).toHaveLength(0)
+    const id = (request as { id: string }).id
 
-    // m2 answers a request it was never sent, quoting m1's id.
+    // m2 answers a query it was never sent, quoting m1's id.
     await reg.gateway.routeDaemonFrame('m2', {
-      type: 'browseDirsResult',
-      requestId,
-      listing: {
+      type: 'machineQueryAnswer',
+      id,
+      ok: true,
+      answer: {
         path: '/home/two',
         homePath: '/home/two',
         parentPath: null,
         entries: [{ name: 'secrets', path: '/home/two/secrets' }],
       },
     })
-    // The two machine ids are FIELDS now, so this pins which was which rather
-    // than their adjacency in a sentence.
-    expect(logs.at('error')).toContainEqual(
-      expect.objectContaining({ answeredBy: 'm2', sentTo: 'm1' }),
+    expect(logs.at('warn')).toContainEqual(
+      expect.objectContaining({ answeredBy: 'm2', machineId: 'm1' }),
     )
 
-    // …and the caller is still waiting: m1's own answer is what settles it, so
-    // the drop neither leaked m2's listing nor consumed the request.
+    // …and the caller is still waiting: m1's own answer is what settles it.
     await reg.gateway.routeDaemonFrame('m1', {
-      type: 'browseDirsResult',
-      requestId,
-      listing: {
+      type: 'machineQueryAnswer',
+      id,
+      ok: true,
+      answer: {
         path: '/home/one',
         homePath: '/home/one',
         parentPath: null,
@@ -388,12 +393,10 @@ describe('multi-daemon routing', () => {
       },
     })
     await expect(browse).resolves.toEqual({
-      listing: {
-        path: '/home/one',
-        homePath: '/home/one',
-        parentPath: null,
-        entries: [{ name: 'src', path: '/home/one/src' }],
-      },
+      path: '/home/one',
+      homePath: '/home/one',
+      parentPath: null,
+      entries: [{ name: 'src', path: '/home/one/src' }],
     })
     logs.restore()
   })
@@ -698,11 +701,12 @@ async function handoffRegistry(
   })
   await attachDaemonWithInventory(reg, 'm2', (msg) => {
     target.push(msg)
-    if (msg.type === 'browseDirsRequest')
+    if (msg.type === 'machineQuery' && msg.kind === 'dir.browse')
       reg.gateway.routeDaemonFrame('m2', {
-        type: 'browseDirsResult',
-        requestId: msg.requestId,
-        listing: {
+        type: 'machineQueryAnswer',
+        id: msg.id,
+        ok: true,
+        answer: {
           path: '/home/target',
           homePath: '/home/target',
           parentPath: '/home',
@@ -904,7 +908,9 @@ describe('session handoff orchestration', () => {
       originUrl: 'git@github.com:example/repo.git',
     })
     expect(targetRepo?.path).toMatch(/^\/home\/target\/podium-repos\/repo-/u)
-    expect(target).toContainEqual(expect.objectContaining({ type: 'browseDirsRequest' }))
+    expect(target).toContainEqual(
+      expect.objectContaining({ type: 'machineQuery', kind: 'dir.browse' }),
+    )
     expect(target).toContainEqual(
       expect.objectContaining({
         type: 'repoOpRequest',
@@ -1113,7 +1119,7 @@ describe('session handoff as an effect record (POD-6422)', () => {
 
   const callerFor = async (reg: SessionRegistry) => {
     const repos = new RepoRegistry(reg, reg.sessionStore)
-    
+
     return appRouter.createCaller({
       registry: reg,
       repos,

@@ -27,7 +27,7 @@
  */
 
 import { asMachineId, HarnessAgent, type Inventory, type MachineId } from '@podium/model'
-import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
+import { CAP_MACHINE_QUERIES_V1, CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import { CAP_MACHINE_COMMANDS_V1 } from '@podium/protocol/daemon'
 import { type DaemonLink, IN_PROCESS_DAEMON_LINK } from '../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../gateway/daemon-ports'
@@ -70,8 +70,14 @@ export async function attachDaemonWithInventory(
 ): Promise<void> {
   // A daemon of this build takes a session's credential (`CAP_SESSION_ACCESS`), checks a root
   // against its repository (`CAP_REPO_ROOT_CHECK`) and runs machine commands: a session's
-  // start is one (POD-7758), and this daemon runs it as `host-daemon`'s does.
-  const caps = opts.caps ?? [CAP_SESSION_ACCESS, CAP_REPO_ROOT_CHECK, CAP_MACHINE_COMMANDS_V1]
+  // start is one (POD-7758), and this daemon runs it as `host-daemon`'s does. It answers
+  // machine queries (POD-8022) too.
+  const caps = opts.caps ?? [
+    CAP_SESSION_ACCESS,
+    CAP_REPO_ROOT_CHECK,
+    CAP_MACHINE_COMMANDS_V1,
+    CAP_MACHINE_QUERIES_V1,
+  ]
   const commands = caps.includes(CAP_MACHINE_COMMANDS_V1)
   const running = commands ? withSessionRuns(registry, machineId, transport) : transport
   const peer =

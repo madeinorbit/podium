@@ -49,10 +49,12 @@ import {
   CAP_DESKTOP_STREAM_V1,
   CAP_DESKTOP_V1,
   CAP_MACHINE_PROCESSES_V1,
+  CAP_MACHINE_QUERIES_V1,
   CAP_TOPICS_V1,
   type DesktopTopicPublish,
   formatIssueRef,
   type HostMemoryBreakdown,
+  MACHINE_QUERY_KINDS,
   parseCheckoutTopicId,
   platformTargetFor,
   SERVER_MOVE_CAPABILITY,
@@ -196,6 +198,7 @@ import { IssueArtifactStore } from './modules/issues/artifact-store'
 import { IssueAuthorityArbitration } from './modules/issues/authority-arbitration'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
+import './modules/fleet/dir-browse'
 import './modules/hibernation/settings'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
@@ -227,6 +230,7 @@ import {
   MachineCommandService,
 } from './modules/machine-commands'
 import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
+import { MachineQueryRefused, MachineQueryService } from './modules/machine-queries'
 import {
   type MachineReportPorts,
   MachineReportService,
@@ -605,6 +609,8 @@ export interface RegistryModules {
    */
   updateFleetBridge?: { onFleetChanged(): Promise<void> }
   rpc: DaemonRpcService
+  /** Asking a machine (POD-8022): the one door, `ask`, for server code and the tRPC query. */
+  machineQueries: MachineQueryService
   costs: CostService
   /** Credential verification, attention, expiry, renewal and removal (§7, §8; Task 13). */
   credentialHealth: CredentialHealth
@@ -1812,6 +1818,46 @@ export class SessionRegistry {
       },
     })
     rpcLate.rpc = rpc
+    // The member, with today's role and grants, holds `use` of the machine (ADR 3 D8). Machine
+    // commands recheck it at the hand-over; a machine query kind may check it in `mayAsk`.
+    const mayUseMachine = async (member: UserId, machineId: MachineId): Promise<boolean> => {
+      const user = await this.store.users.get(member)
+      if (!user || user.disabledAt) return false
+      const ownership = await ownershipSnapshotFromMachines(machines)
+      return (
+        checkMachineUse(
+          userCommandPrincipal(this.store.workspaceId, member, user.role),
+          machineId,
+          ownership,
+        ) === undefined
+      )
+    }
+    // MACHINE QUERIES (POD-8022): asked over this process's own link of a daemon that accepted
+    // machine.queries.v1 and never queued; nothing of a query is saved. Composed beside the RPC
+    // service because the session workspace asks one too.
+    const machineQueryLink = (machineId: MachineId): boolean =>
+      machines.hasDaemon(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
+    const machineQueries = new MachineQueryService({
+      link: (machineId) => machines.daemonLink(machineId),
+      linkSupports: machineQueryLink,
+      send: (machineId, message) => {
+        if (!machineQueryLink(machineId)) return false
+        try {
+          void machines.toMachine(machineId, message).catch(() => undefined)
+          return true
+        } catch {
+          return false
+        }
+      },
+      // Another process may hold the link: its availability write says a daemon is connected.
+      daemonConnectedSomewhere: async (machineId) =>
+        (await this.store.machines.getMachine(machineId))?.availability?.daemon,
+      // A secret kind crosses only a link a login file may cross, judged now.
+      secretLinkUnsafe: async (machineId) => await machines.loginLinkUnsafe(machineId),
+      machines,
+      mayUseMachine,
+    })
+    machines.onLinkEnded((machineId, link) => machineQueries.linkEnded(machineId, link))
     // ONE machines read, then a pure per-machine answer (POD-3257). The
     // single-machine dep below is this one applied to one id, so the eligibility
     // rules cannot drift between the fleet path and the point lookup — and a
@@ -2304,6 +2350,7 @@ export class SessionRegistry {
       },
       machines,
       rpc,
+      machineQueries,
       onSpawnTargetLogin: async ({ machineId, agentKind, ownerUserId }) =>
         await loginPropagation.trigger({
           targetMachineId: machineId,
@@ -5468,6 +5515,7 @@ export class SessionRegistry {
       updatesReconciler: reconciler,
       updateFleetBridge,
       rpc,
+      machineQueries,
       costs: new CostService(this.store, rpc),
       credentialHealth,
       credentialSwitch,
@@ -5645,11 +5693,18 @@ export class SessionRegistry {
           async () => await this.store.repos.removeRepo(path, machineId),
         ),
       // Liveness probed on the MACHINE (POD-1498), never inferred from scan coverage:
-      // browseDirs answers from that daemon's own filesystem, and a directory that is
-      // gone comes back without a listing. Any failure to answer is treated as "cannot
-      // tell" by the caller, which then declines to heal.
-      pathExists: async (path, machineId) =>
-        Boolean((await this.modules.rpc.browseDirs(path, {}, machineId)).listing),
+      // the `dir.browse` query answers from that daemon's own filesystem, and a
+      // directory that is gone is a `failed` answer. Any other refusal is a failure to
+      // answer, thrown, which the caller treats as "cannot tell" and declines to heal.
+      pathExists: async (path, machineId) => {
+        try {
+          await this.modules.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
+          return true
+        } catch (error) {
+          if (error instanceof MachineQueryRefused && error.reason === 'failed') return false
+          throw error
+        }
+      },
       scanRepos: async (roots, opts, machineId) =>
         await this.modules.rpc.scanRepos(roots, opts, machineId),
       machineNames: async (ids) => await this.modules.machines.machineNames(ids),
@@ -5991,18 +6046,7 @@ export class SessionRegistry {
       },
       // The member, with today's role and grants, must still hold `use` (ADR 3 D8 at the
       // hand-over, ADR 15 "permission at hand-over").
-      mayUseMachine: async (member, machineId) => {
-        const user = await this.store.users.get(member)
-        if (!user || user.disabledAt) return false
-        const ownership = await ownershipSnapshotFromMachines(machines)
-        return (
-          checkMachineUse(
-            userCommandPrincipal(this.store.workspaceId, member, user.role),
-            machineId,
-            ownership,
-          ) === undefined
-        )
-      },
+      mayUseMachine,
     })
     machineCommandLifecycle.install(this.machineCommands)
     // MACHINE REPORTS (POD-7725; ADR 15 D4, D6): everything a machine reports, saved through
@@ -6082,6 +6126,9 @@ export class SessionRegistry {
               log.warn('a start material request failed', { machineId, err })
             })
           },
+        },
+        machineQueries: {
+          onAnswer: (machineId, msg) => this.modules.machineQueries.onAnswer(machineId, msg),
         },
         machineReports: {
           // Returned, so a routed frame settles once it is handled (production does not wait).
@@ -6164,6 +6211,7 @@ export class SessionRegistry {
     // Effect runs write their outcome to the store this shutdown closes.
     await this.effectsRunner.stop()
     await this.machineCommands.close()
+    this.modules.machineQueries.close()
     await this.machineNudges.close()
     this.quotaSampler.dispose()
     this.accountQuota.dispose()

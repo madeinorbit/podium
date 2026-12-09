@@ -59,8 +59,10 @@ import type {
 } from '@podium/protocol'
 import {
   CAP_CREDENTIAL_IDENTITY_GUARD,
+  CAP_MACHINE_QUERIES_V1,
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
+  MACHINE_QUERY_CONTROL_TYPES,
   SERVER_MOVE_CAPABILITY,
   supervisorGenerationOf,
   UPDATE_SPACE_CAPABILITY,
@@ -625,6 +627,13 @@ export class MachinesService {
   // messages route to the daemon that actually runs it.
   private readonly daemons = new Map<string, DaemonControlPeer>()
   /**
+   * WHO HEARS THAT A DAEMON LINK OF THIS PROCESS ENDED (POD-8022): its socket closed, or a newer
+   * socket of the same machine replaced it. Machine queries end every query sent on that link.
+   */
+  private readonly linkEndedListeners = new Set<
+    (machineId: MachineId, link: DaemonControlPeer) => void
+  >()
+  /**
    * THE SESSIONS-HELD REQUEST OPEN ON EACH MACHINE'S CONNECTION (POD-7684): its id, the
    * connection it went out on, and the sessions a start or a reattach was sent to after it (the
    * daemon could not have listed those). State of the connection, not of the list: it ends with
@@ -737,7 +746,9 @@ export class MachinesService {
 
   retireIncarnation(id: MachineId): void {
     this.pendingByMachine.delete(id)
+    const ended = this.daemons.get(id)
     if (this.daemons.delete(id)) this.deps.linkClosed?.(id)
+    if (ended !== undefined) this.linkEnded(id, ended)
     this.daemonReadiness.delete(id)
     this.daemonCaps.delete(id)
     this.supervisors.delete(id)
@@ -850,7 +861,9 @@ export class MachinesService {
     // replaces (an awaited no-op fence let a synchronous agentRelayResult go to
     // the previous transport).
     if (this.pendingByMachine.has(machineId)) await this.fenceQueued(machineId)
+    const replaced = this.daemons.get(machineId)
     this.daemons.set(machineId, transport)
+    if (replaced !== undefined && replaced !== transport) this.linkEnded(machineId, replaced)
     // WHAT THIS SOCKET CAN DO, for as long as this socket lasts (POD-3239). Kept
     // beside `daemons` and cleared with it: the question "does the daemon
     // holding this session report applied geometry?" is a question about a live
@@ -1176,8 +1189,10 @@ export class MachinesService {
 
   detach(machineId: MachineId, transport?: DaemonControlPeer): boolean {
     if (transport !== undefined && this.daemons.get(machineId) !== transport) return false
+    const ended = this.daemons.get(machineId)
     this.daemons.delete(machineId)
     this.deps.linkClosed?.(machineId)
+    if (ended !== undefined) this.linkEnded(machineId, ended)
     this.heldRequests.delete(machineId)
     this.daemonReadiness.delete(machineId)
     void this.recordAvailability(machineId).catch(() => {})
@@ -1217,6 +1232,30 @@ export class MachinesService {
   /** True when machineId has a live daemon socket right now. */
   hasDaemon(machineId: MachineId): boolean {
     return this.daemons.has(machineId)
+  }
+
+  /**
+   * The machine's live daemon link in this process, or `undefined`: compared by identity only,
+   * to tell one link from the next (POD-8022).
+   */
+  daemonLink(machineId: MachineId): DaemonControlPeer | undefined {
+    return this.daemons.get(machineId)
+  }
+
+  /** Hear when a daemon link of this process ends (POD-8022). Returns the unsubscribe. */
+  onLinkEnded(listener: (machineId: MachineId, link: DaemonControlPeer) => void): () => void {
+    this.linkEndedListeners.add(listener)
+    return () => this.linkEndedListeners.delete(listener)
+  }
+
+  private linkEnded(machineId: MachineId, link: DaemonControlPeer): void {
+    for (const listener of this.linkEndedListeners) {
+      try {
+        listener(machineId, link)
+      } catch (err) {
+        log.warn('a link-ended listener failed', { machineId, err })
+      }
+    }
   }
 
   /**
@@ -1399,6 +1438,14 @@ export class MachinesService {
       !this.daemonSupports(machineId, CAP_MACHINE_COMMANDS_V1)
     )
       throw new RefusedSendError(`no machine-command link to ${machineId}`)
+    // SO DOES A MACHINE QUERY FRAME (POD-8022): a link that did not take machine queries is
+    // refused at once; with no link, OFFLINE_FRAME_RULES refuses the query and drops its cancel.
+    if (
+      MACHINE_QUERY_CONTROL_TYPES.has(msg.type) &&
+      linked &&
+      !this.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
+    )
+      throw new RefusedSendError(`no machine-query link to ${machineId}`)
     // SO DOES A MACHINE REPORT ANSWER (POD-7725): it answers the handshake or batch of a live
     // link, and the daemon asks again after its next connect.
     if (

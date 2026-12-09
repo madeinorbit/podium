@@ -272,7 +272,8 @@ it.each([
   const rows = [source]
   const repoOp = vi.fn(async () => ({ ok: true, output: '' }))
   const workspace = new SessionWorkspace({
-    rpc: { browseDirs: async () => ({ listing: { homePath: home } }), repoOp },
+    rpc: { repoOp },
+    machineQueries: { ask: async () => ({ homePath: home }) },
     store: {
       repos: {
         listRepos: async (machineId?: MachineId) =>
@@ -312,10 +313,8 @@ it('registers a handoff clone through the repo write funnel, so its record is pu
     return result
   })
   const workspace = new SessionWorkspace({
-    rpc: {
-      browseDirs: async () => ({ listing: { homePath: '/home/me' } }),
-      repoOp: async () => ({ ok: true, output: '' }),
-    },
+    rpc: { repoOp: async () => ({ ok: true, output: '' }) },
+    machineQueries: { ask: async () => ({ homePath: '/home/me' }) },
     store: {
       repos: {
         listRepos: async (machineId?: MachineId) =>

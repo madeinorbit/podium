@@ -236,6 +236,14 @@ export interface MachineReportsDaemonPort {
   onBatch(machineId: MachineId, msg: DaemonFrame<'machineReports'>): void | Promise<void>
 }
 
+/**
+ * Machine queries (POD-8022): the one answer of every kind, by the transport's machine. The
+ * service settles it only for a query sent to that machine on its current link.
+ */
+export interface MachineQueriesDaemonPort {
+  onAnswer(machineId: MachineId, msg: DaemonFrame<'machineQueryAnswer'>): void
+}
+
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
@@ -251,4 +259,5 @@ export interface DaemonFeaturePorts {
   machineSettings: MachineSettingsDaemonPort
   machineCommands: MachineCommandsDaemonPort
   machineReports: MachineReportsDaemonPort
+  machineQueries: MachineQueriesDaemonPort
 }

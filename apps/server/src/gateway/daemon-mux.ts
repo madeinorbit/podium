@@ -199,7 +199,6 @@ const DISPATCH: Dispatcher = {
   // against the machine the request was sent to (POD-1175).
   scanReposResult: toRpc,
   transcriptPathsResult: toRpc,
-  browseDirsResult: toRpc,
   dirOpResult: toRpc,
   githubCliResult: toRpc,
   repoOpResult: toRpc,
@@ -299,6 +298,10 @@ const DISPATCH: Dispatcher = {
   machineReportsState: (ports, principal, msg) =>
     ports.machineReports.onState(principal.machine, msg),
   machineReports: (ports, principal, msg) => ports.machineReports.onBatch(principal.machine, msg),
+
+  // ---- machine queries (POD-8022): matched to the query sent to the AUTHENTICATED machine ----
+  machineQueryAnswer: (ports, principal, msg) =>
+    ports.machineQueries.onAnswer(principal.machine, msg),
 }
 
 /** Bus emits the mux owns (machine reachability is a gateway fact, not a session one). */

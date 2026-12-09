@@ -360,6 +360,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     store,
     readSession: (sessionId) => bag.residency.ensure(sessionId, 'workspace'),
     rpc: bag.rpc,
+    machineQueries: bag.deps.machineQueries,
     machines,
     issueAccess: bag.deps.issueAccess,
     getSession: (sessionId) => bag.sessions.get(sessionId),

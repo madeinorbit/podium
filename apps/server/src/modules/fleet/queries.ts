@@ -9,9 +9,8 @@
  * be a behaviour change wearing a refactor's clothes.
  */
 
-import { HOST_REPOS, MachineIdField } from '@podium/model'
+import { MachineIdField } from '@podium/model'
 import { GitHubCliResultMessage } from '@podium/protocol'
-import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import type { FamilyState } from '../derived-family'
 import { defineQuery } from '../query-table'
@@ -28,38 +27,6 @@ export const REPO_QUERIES = {
   inferFromPath: q(z.object({ path: z.string() }), async (s, input) => ({
     repoPath: (await s.repos.inferFromPath(input.path)) ?? null,
   })),
-  /**
-   * Browse a machine's directories for the repo picker (POD-814).
-   * The caller names the machine; only that machine's daemon can list its disk.
-   */
-  browse: q(
-    z.object({
-      path: z.string().optional(),
-      includeHidden: z.boolean().optional(),
-      machineId: MachineIdField,
-    }),
-    async (s, input) => {
-      // POD-2700: browsing a machine's disk is `host-repos` work, so refuse a
-      // machine that has no daemon to browse WITH — otherwise the picker's
-      // first action against the server-only coordinator spends 35 seconds in
-      // a queue and comes back "directory browse failed", which names neither
-      // the machine nor the reason.
-      // Its refusals are typed with their words (POD-7617); a fault stays a fault.
-      await s.modules.machines.requireCapability(input.machineId, HOST_REPOS, 'browse directories')
-
-      const res = await s.modules.rpc.browseDirs(
-        input.path,
-        { ...(input.includeHidden === undefined ? {} : { includeHidden: input.includeHidden }) },
-        input.machineId,
-      )
-      if (!res.listing)
-        throw new TRPCError({
-          code: 'BAD_REQUEST',
-          message: res.error ?? 'directory browse failed',
-        })
-      return res.listing
-    },
-  ),
   /** Live CLI/auth readiness. The response contains identity labels, never credentials. */
   githubStatus: q(
     z.object({ machineId: MachineIdField }),

@@ -13,10 +13,13 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { resolveRole } from '@podium/runtime'
 import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
+import { MachineQueryRefused } from '../machine-queries/refusal'
+import type { MachineQueryService } from '../machine-queries/service'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
 import {
@@ -32,6 +35,8 @@ type SessionLookup = (sessionId: SessionId) => Session | undefined
 export interface SessionWorkspacePorts {
   store: SessionStore
   rpc: DaemonRpcService
+  /** Machine queries (POD-8022): the target machine's home folder. */
+  machineQueries: Pick<MachineQueryService, 'ask'>
   machines: MachinesService
   issueAccess: DurableIssueAccessIndex
   getSession: SessionLookup
@@ -408,24 +413,19 @@ export class SessionWorkspace {
         message: 'target machine lacks this repository and the source has no clone URL',
       })
     }
-    const home = await this.ports.rpc.browseDirs(undefined, {}, targetMachineId)
-    if (!home.listing) {
-      throw new TRPCError({
-        code: 'PRECONDITION_FAILED',
-        message: home.error ?? 'target machine did not report its home directory',
+    const home = await this.ports.machineQueries
+      .ask(MACHINE_QUERY_KINDS.dirBrowse, targetMachineId, {})
+      .catch((error: unknown) => {
+        if (!(error instanceof MachineQueryRefused)) throw error
+        throw new TRPCError({ code: 'PRECONDITION_FAILED', message: error.message })
       })
-    }
     const repoName =
       repoNameFromOrigin(sourceRepo.originUrl)?.replace(/[^a-zA-Z0-9._-]+/gu, '-') || 'repository'
     const suffix = sourceRepo.repoId.replace(/[^a-zA-Z0-9]+/gu, '').slice(-8) || 'checkout'
-    const targetPath = joinMachinePath(
-      home.listing.homePath,
-      'podium-repos',
-      `${repoName}-${suffix}`,
-    )
+    const targetPath = joinMachinePath(home.homePath, 'podium-repos', `${repoName}-${suffix}`)
     const cloned = await this.ports.rpc.repoOp(
       'clone',
-      home.listing.homePath,
+      home.homePath,
       { originUrl: sourceRepo.originUrl, path: targetPath },
       targetMachineId,
     )

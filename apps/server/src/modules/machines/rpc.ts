@@ -5,7 +5,6 @@ import type {
   BuiltinHarnessKind,
   ConversationDiagnosticWire,
   ConversationDiscoveryWire,
-  DirectoryListingWire,
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
   HANDOFF_HARNESS_KINDS,
@@ -140,10 +139,10 @@ const SCAN_TIMEOUT_MS = 10_000
 const FILE_RPC_TIMEOUT_MS = 10_000
 /** The refusal for a root under no registered repository (the allowlist's words). */
 const UNKNOWN_ROOT = 'root is not a known repository path'
-// A browse is one readdir, but it may hit a cold/spun-down disk on a remote
-// machine — generous enough to ride that out, short enough that the picker's
-// spinner doesn't outlive the user's patience.
-const BROWSE_TIMEOUT_MS = 20_000
+// A rename or a plain folder create is one mkdir/rename, but it may hit a
+// cold/spun-down disk on a remote machine — generous enough to ride that out,
+// short enough that the picker's spinner doesn't outlive the user's patience.
+const DIR_OP_TIMEOUT_MS = 20_000
 // `createRepo` is four git invocations after the mkdir, and the first one on a
 // cold machine pays for git's own start-up. Still well short of the clone budget.
 const DIR_OP_INIT_TIMEOUT_MS = 60_000
@@ -175,12 +174,6 @@ export interface ScanReposResult {
  * Authorization belongs at this boundary; the daemon and @podium/harness/store run
  * as system-side readers and never receive or interpret this value. */
 export type TranscriptReader = MemoryReader
-
-/** One machine's directory listing, or why it couldn't be read (POD-814). */
-export interface BrowseDirsResult {
-  listing?: DirectoryListingWire
-  error?: string
-}
 
 /** Where the folder ended up, and/or why the op fell short (POD-1295). Both
  *  fields can be set: `createRepo` may create the folder and still fail to make
@@ -307,7 +300,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
 const SCAN = daemonRequestKind<ScanResult>('r')
 const SCAN_REPOS = daemonRequestKind<ScanReposResult>('rr')
 const TRANSCRIPT_PATHS = daemonRequestKind<{ missingPaths: string[] }>('tp')
-const BROWSE_DIRS = daemonRequestKind<BrowseDirsResult>('bd')
 const DIR_OP = daemonRequestKind<DirOpResult>('dp')
 const GITHUB_CLI = daemonRequestKind<Payload<GitHubCliResultMessage>>('gh')
 const REPO_OP = daemonRequestKind<OpResult>('ro')
@@ -453,11 +445,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(SCAN_REPOS, msg.requestId, machineId, {
       repositories: msg.repositories,
       diagnostics: msg.diagnostics,
-    }),
-  browseDirsResult: (broker, machineId, msg) =>
-    void broker.settle(BROWSE_DIRS, msg.requestId, machineId, {
-      ...(msg.listing === undefined ? {} : { listing: msg.listing }),
-      ...(msg.error === undefined ? {} : { error: msg.error }),
     }),
   dirOpResult: (broker, machineId, msg) =>
     void broker.settle(DIR_OP, msg.requestId, machineId, {
@@ -849,33 +836,10 @@ export class DaemonRpcService {
     )
   }
 
-  /** One directory's sub-directories on `machineId`'s disk (POD-814)
-   *  — the repo picker's browser. `path` omitted browses that machine's $HOME.
-   *  A daemon-reported failure comes back in `error`, not as a rejection. */
-  async browseDirs(
-    path?: string,
-    opts: { includeHidden?: boolean } = {},
-    machineId?: MachineId,
-  ): Promise<BrowseDirsResult> {
-    return await this.request(
-      BROWSE_DIRS,
-      BROWSE_TIMEOUT_MS,
-      () => ({ error: 'directory browse timed out' }),
-      (requestId) => ({
-        type: 'browseDirsRequest',
-        requestId,
-        ...(path === undefined ? {} : { path }),
-        ...(opts.includeHidden === undefined ? {} : { includeHidden: opts.includeHidden }),
-      }),
-      machineId,
-    )
-  }
-
   /** Create / rename ONE folder on `machineId`'s disk (POD-1295) — the write
-   *  counterpart to {@link browseDirs}. `name` is a single segment and the
+   *  counterpart to the `dir.browse` machine query. `name` is a single segment and the
    *  daemon does the joining; nothing here ever sends it a composed path.
-   *  A refusal comes back in `error`, not as a rejection, exactly as a browse
-   *  failure does. `createRepo` also runs `git init` and seeds a commit, which
+   *  A refusal comes back in `error`, not as a rejection. `createRepo` also runs `git init` and seeds a commit, which
    *  is why it gets the longer budget. */
   async dirOp(
     op: DirOp,
@@ -884,7 +848,7 @@ export class DaemonRpcService {
   ): Promise<DirOpResult> {
     return await this.request(
       DIR_OP,
-      op === 'createRepo' ? DIR_OP_INIT_TIMEOUT_MS : BROWSE_TIMEOUT_MS,
+      op === 'createRepo' ? DIR_OP_INIT_TIMEOUT_MS : DIR_OP_TIMEOUT_MS,
       () => ({ error: 'directory operation timed out' }),
       (requestId) => ({
         type: 'dirOpRequest',

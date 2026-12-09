@@ -35,6 +35,7 @@ import {
   type MachineId,
   machinePathsEqual,
 } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { z } from 'zod'
 import type { CommandPrincipal } from '../../command-principal'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
@@ -42,6 +43,7 @@ import type { RegistryModules } from '../../relay'
 import { normalizeRepoPath } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { EffectOutcome } from '../effects/registry'
+import { MachineQueryRefused } from '../machine-queries/refusal'
 import { NO_TARGET } from '../sync-write/registry'
 import { MACHINE_EFFECT_DEADLINE_MS } from './discovery-effects'
 
@@ -138,14 +140,17 @@ export function registerFolderEffects(deps: FolderEffectDeps): void {
     }
   }
 
-  /** Whether the folder is there, asked of its machine; `undefined` when it cannot tell. */
+  /**
+   * Whether the folder is there, asked of its machine; `undefined` when it cannot tell. Only the
+   * machine saying it cannot open the folder (`failed`) is "not there": offline, a timeout or a
+   * dropped link cannot tell.
+   */
   const exists = async (path: string, machineId: MachineId): Promise<boolean | undefined> => {
     try {
-      const answer = await rpc().browseDirs(path, {}, machineId)
-      if (answer.listing !== undefined) return true
-      return answer.error !== undefined && /timed out/.test(answer.error) ? undefined : false
-    } catch {
-      return undefined
+      await deps.modules().machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, { path })
+      return true
+    } catch (error) {
+      return error instanceof MachineQueryRefused && error.reason === 'failed' ? false : undefined
     }
   }
 
