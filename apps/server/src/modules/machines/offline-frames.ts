@@ -60,8 +60,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   // Every held topic key is demanded again when the machine attaches; the daemon
   // drops its watches when a link goes.
   topicWatch: 'drop',
-  // The daemon reports its inventory on every connect.
-  inventoryRequest: 'drop',
   // The next bind resets the forwarded size and sends the viewer's size again.
   resize: 'drop',
   // A lost picture ask is reopened by the link's detach and the next bind.

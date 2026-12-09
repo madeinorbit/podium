@@ -8,10 +8,19 @@
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
-import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
+import {
+  CAP_MACHINE_REPORTS_V1,
+  type ControlMessage,
+  type DaemonMessage,
+} from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import {
+  daemonReportHistory,
+  inventoryValueItems,
+  socketReportLink,
+} from './test-support/machine-reports'
 
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
 
@@ -64,15 +73,15 @@ test.each([
     expect(cluster.size).toBeGreaterThan(1)
     const daemon = await cluster.enrollDaemon(0)
     const holder = cluster.size - 1
-    const socket = await cluster.connectDaemon(holder, daemon, [CAP_MACHINE_QUERIES_V1])
+    const socket = await cluster.connectDaemon(holder, daemon, [
+      CAP_MACHINE_QUERIES_V1,
+      CAP_MACHINE_REPORTS_V1,
+    ])
     const machine = answering(socket)
-    socket.send(
-      JSON.stringify({
-        type: 'inventoryReport',
-        machineId: daemon.machineId,
-        inventory: fixtureInventory(),
-      }),
-    )
+    // The machine's inventory arrives as its report (POD-8005).
+    const reports = daemonReportHistory(`database-${daemon.machineId}`)
+    await reports.attach(socketReportLink(socket))
+    await reports.send(inventoryValueItems(fixtureInventory()))
     const ask = (index: number) =>
       cluster.client(index).machineQueries.ask.query({
         machineId: daemon.machineId,

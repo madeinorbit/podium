@@ -101,7 +101,6 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
       const repeated: ControlMessage[] = [
         { type: 'runtimeEventAck', deliveryId: 'event-1', outcome: 'committed' },
         { type: 'topicWatch', key: 'machine.metrics:offline-machine' as never, on: true },
-        { type: 'inventoryRequest' },
         { type: 'resize', sessionId: SESSION, cols: 80, rows: 24 },
         { type: 'input', sessionId: SESSION, data: 'bHM=' },
       ]
