@@ -4106,7 +4106,7 @@ export class SessionRegistry {
       events: this.store.events,
       // Tier-3 recap watermarks persist per (reader, target).
       watermarks: this.store.readWatermarks,
-      repoOp: async (op, cwd, machineId) => await readRepo(op, cwd, undefined, machineId),
+      readRepo: async (op, cwd, machineId) => await readRepo(op, cwd, undefined, machineId),
       readTranscript: async (input) =>
         await rpc.readTranscript(input, {
           kind: 'system',

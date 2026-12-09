@@ -88,7 +88,7 @@ export interface SessionReadToolkitDeps {
   /** Persisted per-(reader, target) recap watermarks (tier 3). */
   watermarks: Pick<ReadWatermarksRepository, 'getRecapWatermark' | 'setRecapWatermark'>
   /** Allowlisted daemon git op ('log' → oneline -20, 'status' → porcelain -b). */
-  repoOp(
+  readRepo(
     op: 'log' | 'status',
     cwd: string,
     machineId?: MachineId,
@@ -368,11 +368,11 @@ export class SessionReadToolkit {
     // Full wire is intentional: status surfaces the derived panel todo projection.
     const issue = issueId ? await issues.reports.get(issueId) : null
     const [log, status] = await Promise.all([
-      this.deps.repoOp('log', target.cwd, target.machineId).catch(() => ({
+      this.deps.readRepo('log', target.cwd, target.machineId).catch(() => ({
         ok: false,
         output: '',
       })),
-      this.deps.repoOp('status', target.cwd, target.machineId).catch(() => ({
+      this.deps.readRepo('status', target.cwd, target.machineId).catch(() => ({
         ok: false,
         output: '',
       })),

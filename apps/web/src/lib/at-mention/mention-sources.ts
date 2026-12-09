@@ -7,8 +7,8 @@ import type { AtOption } from './at-mention'
  *
  * Each function turns one already-held collection into ranked `AtOption` rows.
  * Nothing here fetches: issues are in the replica the client already holds, and
- * files come from `useFileMentions`, which asks the server to rank them because
- * the file list must not cross the wire (see `modules/files/path-search.ts`).
+ * files come from `useFileMentions`, which asks the machine to rank them because
+ * the file list must not cross the wire (see `apps/daemon/src/path-search.ts`).
  */
 
 /** `POD-412` — the ref the transcript already renders as a chip and an agent can

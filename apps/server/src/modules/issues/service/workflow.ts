@@ -2393,7 +2393,7 @@ export class IssueGitWorkflowModule {
   ): Promise<IssueRefusal | null> {
     if (!row.parentBranch) return null
     try {
-      const at = machineId ?? (await this.store.resolveWorktreeMachine(undefined, row.repoPath))
+      const at = machineId ?? row.machineId ?? undefined
       const defaults = await this.store.baseBranchDefaults(row.repoPath, row.machineId)
       const refusal = await missingParentBranchRefusal(
         (op, cwd, args) => this.store.d.readRepo(op, cwd, args, at),

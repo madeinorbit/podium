@@ -508,7 +508,7 @@ export class IssueAttentionModule {
       'isMergedInto',
       origin.repoPath,
       { branch: origin.branch, parentBranch: origin.parentBranch },
-      await this.store.resolveWorktreeMachine(origin.machineId, origin.repoPath),
+      origin.machineId ?? undefined,
     )
     return !merged.ok
   }

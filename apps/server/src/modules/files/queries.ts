@@ -2,8 +2,7 @@
  * Stored artifact text. Machine file reads/listings use machine queries.
  *
  * A table rather than read contracts: a `visibility` class describes what a
- * command WRITES and a read writes nothing. Search keeps the root allowlist shared with writes;
- * immutable artifact bytes are read from this workspace's artifact storage.
+ * command WRITES and a read writes nothing. Immutable artifact bytes are read from this workspace's artifact storage.
  */
 
 import type { TransportTag } from '@podium/commands'

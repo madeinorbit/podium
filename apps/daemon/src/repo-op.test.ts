@@ -115,7 +115,7 @@ describe('repoOpCommand', () => {
     expect(repoOpCommand('commitDiffFile', { sha: 'abc1234' })).toEqual({ error: 'missing args' })
   })
   it('lists tracked and untracked non-ignored paths NUL-separated for file search', () => {
-    // The server's `files.search` parses this output by splitting on NUL and
+    // The daemon's `file.search` parses this output by splitting on NUL and
     // runs the identical argv in its own seam test — the two must not drift.
     expect(repoOpCommand('lsFiles')).toEqual({
       bin: 'git',

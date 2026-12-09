@@ -2,12 +2,18 @@
 // transcript text), issue-ref target resolution, the read line cap, and the
 // per-read event log.
 
-import { asRepoId, asSessionId, type SessionMeta, type SessionMetaInput, type TranscriptItem } from '@podium/model'
+import {
+  asRepoId,
+  asSessionId,
+  type SessionMeta,
+  type SessionMetaInput,
+  type TranscriptItem,
+} from '@podium/model'
 import { describe, expect, it } from 'vitest'
+import { sessionReadPorts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
 import type { MessageDeliveryService } from '../messages/service'
 import { READ_LINE_CAP, SessionReadToolkit } from './read-toolkit'
-import { sessionReadPorts } from '../../test-support/session-facts'
 import { readSessionRefs } from './refs'
 
 function session(
@@ -40,24 +46,41 @@ const ISSUE = {
   panel: { todos: [{ text: 'a', done: false }], artifacts: [], deferred: [] },
 }
 
-function harness(opts?: { sessions?: SessionMeta[]; items?: TranscriptItem[]; hasMore?: boolean; pageCursors?: boolean; sourceReset?: boolean; hidden?: Set<string>; closedReason?: string; offline?: ReadonlySet<string> }) {
+function harness(opts?: {
+  sessions?: SessionMeta[]
+  items?: TranscriptItem[]
+  hasMore?: boolean
+  pageCursors?: boolean
+  sourceReset?: boolean
+  hidden?: Set<string>
+  closedReason?: string
+  offline?: ReadonlySet<string>
+}) {
   const events: { kind: string; subject: string; payload: unknown }[] = []
   const repoOps: string[] = []
   const watermarks = new Map<string, string>()
   const reads: { anchor?: string; direction: string }[] = []
   const all = (): SessionMeta[] => opts?.sessions ?? [session({ issueId: ISSUE.id })]
-  const boundIssue = { ...ISSUE, ...(opts?.closedReason ? { stage: 'done', closedReason: opts.closedReason } : {}) }
+  const boundIssue = {
+    ...ISSUE,
+    ...(opts?.closedReason ? { stage: 'done', closedReason: opts.closedReason } : {}),
+  }
   const sourceRepo = asRepoId('repo:birth')
   const refSource = {
     issues: {
-      getIssues: async (ids: readonly string[]) => new Map(ids.filter(id => id === 'iss_birth')
-        .map(id => [id, { id, seq: 529, repoId: sourceRepo }])),
+      getIssues: async (ids: readonly string[]) =>
+        new Map(
+          ids
+            .filter((id) => id === 'iss_birth')
+            .map((id) => [id, { id, seq: 529, repoId: sourceRepo }]),
+        ),
     },
     repos: { prefixForRepoId: async () => 'POD' },
   } as unknown as Parameters<typeof readSessionRefs>[0]
   const toolkit = new SessionReadToolkit({
     ...sessionReadPorts(() => all()),
-    sessionById: async (sessionId) => all().find((s) => s.sessionId === sessionId && !opts?.hidden?.has(s.sessionId)),
+    sessionById: async (sessionId) =>
+      all().find((s) => s.sessionId === sessionId && !opts?.hidden?.has(s.sessionId)),
     sessionsById: async (sessionIds) => {
       const wanted = new Set(sessionIds)
       return all().filter((s) => wanted.has(s.sessionId) && !opts?.hidden?.has(s.sessionId))
@@ -65,34 +88,35 @@ function harness(opts?: { sessions?: SessionMeta[]; items?: TranscriptItem[]; ha
     sessionRefs: async (sessions) => await readSessionRefs(refSource, sessions),
     machineName: async () => 'buildbox',
     machineOnline: (machineId) => !opts?.offline?.has(machineId),
-    issues: ({
+    issues: {
       reports: {
         resolveRef: (ref: string) => {
-            if (ref === '#228' || ref === '228' || ref === ISSUE.id) return ISSUE.id
-            throw new Error(`unknown ref ${ref}`)
-          },
+          if (ref === '#228' || ref === '228' || ref === ISSUE.id) return ISSUE.id
+          throw new Error(`unknown ref ${ref}`)
+        },
         getMeta: (id: string) => (id === ISSUE.id ? boundIssue : undefined),
         get: (id: string) => (id === ISSUE.id ? boundIssue : undefined),
         issueForCwd: () => null,
       },
-    }) as unknown as IssueService,
-    messages: ({
-        deliveredUnacked: () => [{ id: 'm1' }, { id: 'm2' }],
-      }) as unknown as MessageDeliveryService,
+    } as unknown as IssueService,
+    messages: {
+      deliveredUnacked: () => [{ id: 'm1' }, { id: 'm2' }],
+    } as unknown as MessageDeliveryService,
     events: {
       appendEvent: async (e) => {
         events.push({ kind: e.kind, subject: e.subject, payload: e.payload })
         return 1
       },
     },
-    repoOp: async (op) => {
+    readRepo: async (op) => {
       repoOps.push(op)
       return op === 'log'
         ? { ok: true, output: 'c1 one\nc2 two\nc3\nc4\nc5\nc6\nc7' }
         : { ok: true, output: '## branch\n M a.ts\n?? b.ts' }
     },
     watermarks: {
-      getRecapWatermark: async (reader, sessionId) => watermarks.get(`${reader}|${sessionId}`) ?? null,
+      getRecapWatermark: async (reader, sessionId) =>
+        watermarks.get(`${reader}|${sessionId}`) ?? null,
       setRecapWatermark: async (reader, sessionId, watermark) => {
         watermarks.set(`${reader}|${sessionId}`, watermark)
       },
@@ -114,9 +138,12 @@ function harness(opts?: { sessions?: SessionMeta[]; items?: TranscriptItem[]; ha
       }
       const page = all.slice(-input.limit)
       return {
-        items: page, hasMore: opts?.hasMore ?? false,
+        items: page,
+        hasMore: opts?.hasMore ?? false,
         ...(opts?.sourceReset ? { reset: true } : {}),
-        ...(opts?.pageCursors ? { head: 'history:' + page[0]?.cursor, tail: 'history:' + page.at(-1)?.cursor } : {}),
+        ...(opts?.pageCursors
+          ? { head: 'history:' + page[0]?.cursor, tail: 'history:' + page.at(-1)?.cursor }
+          : {}),
       }
     },
     now: () => 't0',
@@ -138,13 +165,17 @@ describe('session status (tier 1)', () => {
     const online = harness({ sessions })
     expect((await online.toolkit.status('s1', 'operator')).status).toBe('live')
   })
-  it.each(['done', 'cancelled', 'duplicate', 'superseded', 'wontfix'])(
-    'preserves the bound task closing reason %s', async closedReason => {
-      const { toolkit } = harness({ closedReason })
-      const status = await toolkit.status('s1', 'operator')
-      expect(status.issue).toMatchObject({ stage: 'done', closedReason })
-    },
-  )
+  it.each([
+    'done',
+    'cancelled',
+    'duplicate',
+    'superseded',
+    'wontfix',
+  ])('preserves the bound task closing reason %s', async (closedReason) => {
+    const { toolkit } = harness({ closedReason })
+    const status = await toolkit.status('s1', 'operator')
+    expect(status.issue).toMatchObject({ stage: 'done', closedReason })
+  })
   it('returns phase, issue stage/todos, ≤5 commits, files, unacked count — no transcript', async () => {
     const { toolkit, events } = harness({
       sessions: [
@@ -270,13 +301,21 @@ describe('session status (tier 1)', () => {
   })
 
   it('subagent status and typed refs share source labels with the legacy field absent or stale', async () => {
-    const child = session({ sessionId: 'child', spawnedBy: 'session:s1', refIssueId: 'iss_birth', refLetter: 'A' })
+    const child = session({
+      sessionId: 'child',
+      spawnedBy: 'session:s1',
+      refIssueId: 'iss_birth',
+      refLetter: 'A',
+    })
     for (const displayRef of [undefined, 'OLD-529-A']) {
       const { toolkit } = harness({ sessions: [session({}), session({ ...child, displayRef })] })
       expect((await toolkit.status('s1', 'operator')).subagents).toEqual([
         expect.objectContaining({ sessionId: 'child', displayRef: 'POD-529-A' }),
       ])
-      expect(await toolkit.resolveIdentifier('  POD-529-A  ')).toEqual({ kind: 'session', sessionId: 'child' })
+      expect(await toolkit.resolveIdentifier('  POD-529-A  ')).toEqual({
+        kind: 'session',
+        sessionId: 'child',
+      })
       expect(await toolkit.resolveIdentifier('OLD-529-A')).toEqual({ kind: 'absent' })
     }
   })
@@ -285,14 +324,27 @@ describe('session status (tier 1)', () => {
     const { toolkit } = harness({
       sessions: [
         session({}),
-        session({ sessionId: 'hidden', spawnedBy: 'session:s1', refIssueId: 'iss_birth', refLetter: 'A' }),
-        session({ sessionId: 'grandchild', spawnedBy: 'session:hidden', refIssueId: 'iss_birth', refLetter: 'B' }),
+        session({
+          sessionId: 'hidden',
+          spawnedBy: 'session:s1',
+          refIssueId: 'iss_birth',
+          refLetter: 'A',
+        }),
+        session({
+          sessionId: 'grandchild',
+          spawnedBy: 'session:hidden',
+          refIssueId: 'iss_birth',
+          refLetter: 'B',
+        }),
       ],
       hidden: new Set(['hidden']),
     })
     expect((await toolkit.status('s1', 'operator')).subagents).toEqual([])
     expect(await toolkit.resolveIdentifier('POD-529-A')).toEqual({ kind: 'absent' })
-    expect(await toolkit.resolveIdentifier('POD-529-B')).toEqual({ kind: 'session', sessionId: 'grandchild' })
+    expect(await toolkit.resolveIdentifier('POD-529-B')).toEqual({
+      kind: 'session',
+      sessionId: 'grandchild',
+    })
   })
 
   it('resolves an 8-char id prefix like the full uuid (POD-4536)', async () => {
@@ -411,7 +463,9 @@ describe('session read (tier 2)', () => {
 
   it('rejects an unknown session', async () => {
     const { toolkit } = harness()
-    await expect(toolkit.read({ sessionId: asSessionId('nope') }, asSessionId('op'))).rejects.toThrow(/unknown session/)
+    await expect(
+      toolkit.read({ sessionId: asSessionId('nope') }, asSessionId('op')),
+    ).rejects.toThrow(/unknown session/)
   })
 
   it('accepts a permanent session birth ref and reads the canonical session id', async () => {
@@ -490,7 +544,9 @@ describe('session recap (tier 3)', () => {
 
   it('rejects an unknown session', async () => {
     const { toolkit } = harness()
-    await expect(toolkit.recap({ sessionId: asSessionId('nope') }, asSessionId('op'))).rejects.toThrow(/unknown session/)
+    await expect(
+      toolkit.recap({ sessionId: asSessionId('nope') }, asSessionId('op')),
+    ).rejects.toThrow(/unknown session/)
   })
 
   it('accepts a permanent session birth ref and keys watermarks by canonical session id', async () => {
@@ -574,11 +630,12 @@ describe('the runtime-requested model (tier 1)', () => {
   })
 })
 
-
 describe('read toolkit opaque history boundaries', () => {
   it('returns the provider page cursor and persists its recap tail', async () => {
     const { toolkit, watermarks } = harness({ pageCursors: true })
-    expect((await toolkit.read({ sessionId: asSessionId('s1') }, 'operator')).cursor).toBe('history:c1')
+    expect((await toolkit.read({ sessionId: asSessionId('s1') }, 'operator')).cursor).toBe(
+      'history:c1',
+    )
     const recap = await toolkit.recap({ sessionId: asSessionId('s1') }, 'operator')
     expect(recap.watermark).toBe('history:c2')
     expect([...watermarks.values()]).toContain('history:c2')
@@ -586,7 +643,9 @@ describe('read toolkit opaque history boundaries', () => {
 
   it('finds the retained window cursor after dropping rows at the line cap', async () => {
     const items = Array.from({ length: 10 }, (_, n) => ({
-      id: 'i' + n, cursor: 'c' + n, role: 'assistant' as const,
+      id: 'i' + n,
+      cursor: 'c' + n,
+      role: 'assistant' as const,
       text: Array.from({ length: 40 }, () => 'line').join('\n'),
     }))
     const { toolkit } = harness({ items, pageCursors: true })
@@ -596,10 +655,12 @@ describe('read toolkit opaque history boundaries', () => {
   })
 })
 
-
 it('restarts recap watermarks when history switches to the archive source', async () => {
   const { toolkit, watermarks } = harness({ pageCursors: true, sourceReset: true })
-  const recap = await toolkit.recap({ sessionId: asSessionId('s1'), since: 'runtime-history:old' }, 'operator')
+  const recap = await toolkit.recap(
+    { sessionId: asSessionId('s1'), since: 'runtime-history:old' },
+    'operator',
+  )
   expect(recap).toMatchObject({ delta: false, watermark: 'history:c2', newItems: 2 })
   expect([...watermarks.values()]).toContain('history:c2')
 })

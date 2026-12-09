@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { z } from 'zod'
+import { GitReadOp, RepoChangeOp, RepoOp, RepoOpRequestMessage } from './discovery'
 import {
   MACHINE_QUERY_CONTROL_TYPES,
   MACHINE_QUERY_DEFAULT_ANSWER_BYTES,
@@ -142,4 +143,19 @@ describe('the frames', () => {
     expect([...MACHINE_QUERY_CONTROL_TYPES].sort()).toEqual(['machineQuery', 'machineQueryCancel'])
     expect(DAEMON_PLANE_CLASS.machineQueryAnswer).toBeDefined()
   })
+})
+
+it('partitions every repository operation, and refuses reads on the changing-operation frame', () => {
+  const reads = new Set<string>(GitReadOp.options)
+  const changes = new Set<string>(RepoChangeOp.options)
+  expect([...reads].filter((op) => changes.has(op))).toEqual([])
+  expect([...reads, ...changes].sort()).toEqual([...RepoOp.options].sort())
+  for (const op of RepoOp.options) {
+    const request = { op, cwd: '/repo' }
+    expect(MACHINE_QUERY_KINDS.gitRead.request.safeParse(request).success).toBe(reads.has(op))
+    expect(
+      RepoOpRequestMessage.safeParse({ type: 'repoOpRequest', requestId: 'change', ...request })
+        .success,
+    ).toBe(changes.has(op))
+  }
 })

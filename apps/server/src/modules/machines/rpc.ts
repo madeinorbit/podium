@@ -6,7 +6,6 @@ import type {
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
   HANDOFF_HARNESS_KINDS,
-  IssueGitState,
   IssueId,
   MachineId,
   MachineQuotaWire,

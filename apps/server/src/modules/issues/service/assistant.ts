@@ -2,6 +2,7 @@ import { createLogger } from '@podium/logger'
 import type { IssueProjection, SessionId } from '@podium/model'
 import { firstAdminMemberId, isMachinePathWithinRoot } from '@podium/model'
 import { buildAssistantMessages, parseAssistantJson } from '../../../issueAssistant'
+import { resolveGitMachine } from '../../git/read'
 import { complete } from '../../inference/complete'
 import type { IssueStore } from './core'
 
@@ -84,9 +85,9 @@ export class IssueAssistantDigestModule {
     // probes and the LLM completion — and is re-cut after them (POD-3375).
     let row = await this.store.draftOrThrow(id)
     if (!row.worktreePath) return await this.store.projection(row)
-    const machineId = await this.store
-      .resolveWorktreeMachine(row.machineId, row.worktreePath)
-      .catch(() => undefined)
+    const machineId =
+      row.machineId ??
+      (await resolveGitMachine(this.store.d.store, row.worktreePath).catch(() => undefined))
     if (machineId === undefined) return await this.store.projection(row)
     // WHOSE ROLE, WHOSE KEY (POD-469). The digest has no requesting user, so it
     // acts for the member whose settings name the background role, the first
