@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
+import { RUNTIME_EVENT_LOG_KIND } from './events'
 
 function turnEvent(input: {
   at: string
@@ -203,6 +204,51 @@ describe('late workspace/browser admission (POD-4308 C16/C17)', () => {
       )
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.turnEpoch).toBe(2)
       expect((await store.events.runtimeEventCheckpoint(sessionId))?.closedTurnEpoch).toBe(1)
+      await registry.modules.sessions.runtimeGateway.replayBoardProjection()
+      expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
+    } finally {
+      await registry.dispose()
+      await store.close()
+    }
+  })
+
+  it('projects past stored rows whose event no longer parses (POD-8004)', async () => {
+    const store = await openTestStore(':memory:')
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      const sessionId = await bindContract(registry, store)
+      const board: string[] = []
+      registry.bus.on('issue.runtimeDerived', (e) => board.push(e.kind))
+      // Saved before the server updated: arms POD-8004 and POD-8002 deleted.
+      const stale = {
+        at: '2026-09-18T00:00:00.000Z',
+        provenance: 'live',
+        cursor: { segmentId: 'runtime-segment', components: { seq: 1 } },
+        observerGeneration: 1,
+        turnEpoch: 1,
+      }
+      for (const payload of [
+        { ...stale, t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/project/.worktrees/x' } },
+        { ...stale, t: 'metadata', change: { kind: 'title', source: 'osc', title: 'Old' } },
+      ]) {
+        await store.events.appendEvent({
+          ts: stale.at,
+          kind: RUNTIME_EVENT_LOG_KIND,
+          subject: sessionId,
+          payload,
+        })
+      }
+      await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        deliveryId: 'g1',
+        sessionId,
+        event: workspaceGit({
+          at: '2026-09-18T00:00:01.000Z',
+          seq: 2,
+          turnEpoch: 1,
+          commits: ['sha-after'],
+        }),
+      })
       await registry.modules.sessions.runtimeGateway.replayBoardProjection()
       expect(board.filter((k) => k === 'gitActivity')).toHaveLength(1)
     } finally {
