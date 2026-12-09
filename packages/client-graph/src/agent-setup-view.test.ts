@@ -6,7 +6,7 @@ import {
   type Inventory,
   type SessionId,
 } from '@podium/model'
-import type { HarnessAction, HarnessActionResult } from '@podium/protocol'
+import { type HarnessAction, type HarnessActionResult, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { observable, observableRef, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -164,11 +164,12 @@ function setup(
   const client = {
     machineQueries: {
       ask: {
-        query: vi.fn((input: { kind: string; request: { harness: BuiltinHarnessKind } }) => {
+        query: vi.fn((input: { kind: string; request: unknown }) => {
+          const { harness } = MACHINE_QUERY_KINDS.harnessHomeInfo.request.parse(input.request)
           const reply = deferred<HarnessActionResult>()
           actions.push({
             action: input.kind === 'harness.home-info' ? 'home-info' : 'changes',
-            harness: input.request.harness,
+            harness,
             reply,
           })
           return reply.promise.then((answer) => ({ ok: true as const, answer }))

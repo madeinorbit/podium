@@ -1,19 +1,4 @@
-/**
- * THE JOIN — the one host-metrics contract (L1) paired with the L3 code that
- * implements it, per ADR 3 D1.
- *
- * Like `files`, this family selects more than one thing and names exactly what:
- * the hosts service that asks the daemon, the daemon RPC that enumerates repos
- * and worktrees, and the repo registry the roots are derived from.
- *
- * THE ROOTS ARE DERIVED SERVER-SIDE AND THAT IS A SECURITY PROPERTY, not an
- * implementation detail — it is why the contract can say the command cannot be
- * pointed at an arbitrary path. The caller supplies at most a `machineId`; the
- * roots are that machine's registered repos plus their worktrees. Worktrees often
- * live OUTSIDE the repo path as siblings, so the repo path alone would miss their
- * dev servers, and scoping to the clicked machine's repos keeps foreign paths out
- * of its /proc walk. All of that is moved verbatim from the router procedure.
- */
+/** Server-derived reclaim inventory paired with its existing plain-command contract. */
 
 import {
   type AnyCommandContract,
@@ -76,7 +61,7 @@ export const isHostCommand = (name: string): name is HostCommandName =>
 /** ADR 3 D3, default-closed. */
 export function isHostCommandExposedOn(name: string, transport: TransportTag): boolean {
   if (!isHostCommand(name)) return false
-  return HOST_COMMANDS_TRPC[name].contract.exposure.includes(transport)
+  return HOST_COMMANDS_TRPC[name].contract.exposure.some((allowed) => allowed === transport)
 }
 
 export const hostCommandsOn = (transport: TransportTag): HostCommandName[] =>

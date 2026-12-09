@@ -12,7 +12,7 @@ import {
   type MachineSupervisorConnection,
   saveSupervisorState,
 } from '@podium/runtime/machine-supervisor'
-import { afterAll, beforeAll, expect, it } from 'vitest'
+import { afterAll, beforeAll, expect, it, vi } from 'vitest'
 import { loadIdentity } from '../../apps/daemon/src/identity'
 import {
   startTwoMemberInstance,
@@ -105,9 +105,10 @@ esac
     },
   })
   machineId = loadIdentity({ dir: state }).machineId
-  await expect
-    .poll(() => instance.handle.registry.modules.machines.hasDaemon(machineId), { timeout: 25_000 })
-    .toBe(true)
+  await vi.waitFor(
+    () => expect(instance.handle.registry.modules.machines.hasDaemon(machineId)).toBe(true),
+    { timeout: 25_000 },
+  )
   await instance.handle.registry.sessionStore.repos.addRepo(root, machineId)
 }, 90_000)
 

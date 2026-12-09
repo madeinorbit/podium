@@ -71,7 +71,7 @@ export const machineDiagnosticKey = (body: MachineDiagnosticReport): string =>
   body.code + '\0' + (body.observedVersion ?? '')
 
 // On-demand (chip click), not periodic — a full /proc walk is too heavy for the
-// 5s hostMetrics heartbeat. `roots` are the repo/worktree paths the client controls;
+// 5s hostMetrics heartbeat. `roots` are the machine’s registered repo/worktree paths selected by the server;
 // the daemon attributes non-agent processes to them by working directory.
 
 // Who owns the used memory. Agents are attributed by process tree (the session's
@@ -85,9 +85,8 @@ export const HostMemoryBreakdown = z.object({
   // memory + otherBytes still carry the headline numbers.
   supported: z.boolean(),
   memory: HostMemoryWire,
-  /** Capacity of the volume the daemon's home sits on. Optional: a daemon
-   *  predating the field, or one whose statfs refused, ships the breakdown
-   *  without it and the panel simply has no disk meter to draw. */
+  /** Capacity of the volume the daemon's home sits on. Omitted when statfs
+   *  refuses, leaving the panel without a disk meter. */
   disk: HostDiskWire.optional(),
   agents: z.array(AgentMemoryWire),
   projects: z.array(ProjectMemoryWire),
