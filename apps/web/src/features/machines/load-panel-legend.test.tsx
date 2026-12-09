@@ -145,7 +145,6 @@ vi.mock('@/app/store', () => {
   const client = (): unknown => {
     trpc ??= {
       hosts: {
-        memoryBreakdown: { mutate: memoryBreakdown },
         reclaimInventory: { mutate: reclaimInventory },
       },
     }

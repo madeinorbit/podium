@@ -255,20 +255,23 @@ describe('personal harness home records', () => {
     await seed(b)
     await applyHomeEdits([a], ports, { harness: 'codex', record })
     await applyHomeEdits([b], ports, { harness: 'claude-code', record })
+    const harnessesDir = join(dir, 'harnesses')
     const open = InstallLedger.open
     const spy = vi
       .spyOn(InstallLedger, 'open')
       .mockImplementation(() => open({ harnessesDir: join(dir, 'harnesses') }))
     try {
-      expect(listHomeEditRecords('codex')).toHaveLength(1)
-      expect(listHomeEditRecords()).toHaveLength(2)
+      expect(listHomeEditRecords('codex', harnessesDir)).toHaveLength(1)
+      expect(listHomeEditRecords(undefined, harnessesDir)).toHaveLength(2)
       expect((await removeHomeEditRecords('codex')).map((out) => out.record.harness)).toEqual([
         'codex',
       ])
       await expect(readFile(a.file)).rejects.toMatchObject({ code: 'ENOENT' })
-      expect(listHomeEditRecords().map((row) => row.harness)).toEqual(['claude-code'])
+      expect(listHomeEditRecords(undefined, harnessesDir).map((row) => row.harness)).toEqual([
+        'claude-code',
+      ])
       expect((await undoAllHomeEditRecords()).map((out) => out.status)).toEqual(['restored'])
-      expect(listHomeEditRecords()).toEqual([])
+      expect(listHomeEditRecords(undefined, harnessesDir)).toEqual([])
     } finally {
       spy.mockRestore()
     }

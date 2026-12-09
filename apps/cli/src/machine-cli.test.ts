@@ -495,7 +495,7 @@ it.each(['changes', 'home-info'])('%s reads through askMachine', async (action) 
     machineQueries: { ask: { query } },
     harnessInstalls: { action: { mutate } },
   }
-  expect(await runMachineCli(['installs', action, 'ludovico', 'codex'], client)).toContain(
+  expect(await runMachineCli(['installs', action, ludovico.id, 'codex'], client)).toContain(
     'codex: confirmed',
   )
   expect(query).toHaveBeenCalledWith(

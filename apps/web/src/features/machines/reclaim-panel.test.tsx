@@ -112,7 +112,6 @@ vi.mock('@/app/store', () => {
     setSettingsTab: vi.fn(),
     trpc: {
       hosts: {
-        memoryBreakdown: { mutate: memoryBreakdown },
         reclaimInventory: { mutate: reclaimInventory },
       },
       settings: { get: { query: settingsGet } },

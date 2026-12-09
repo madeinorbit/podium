@@ -62,24 +62,22 @@ const inventory = (): ReclaimInventory => ({
   estimate: { status: 'unknown', recoverableBytes: null, measuredAt: null },
 })
 const reclaimInventory = vi.fn(async (_input?: { machineId?: string }) => inventory())
+const memoryBreakdown = vi.fn(async () => ({
+  ...metric,
+  supported: true,
+  agents: [],
+  projects: [],
+  otherBytes: 12e9,
+}))
 const trpc = {
   hosts: {
     reclaimInventory: { mutate: reclaimInventory },
-    memoryBreakdown: {
-      mutate: vi.fn(async () => ({
-        ...metric,
-        supported: true,
-        agents: [],
-        projects: [],
-        otherBytes: 12e9,
-      })),
-    },
   },
   setup: { info: { query: vi.fn(async () => ({ appVersion: '0.5.0' })) } },
   issues: { stop: { mutate: vi.fn() } },
 }
 let processTopic = processesTopicFixture(async () => ({
-  breakdown: await trpc.hosts.memoryBreakdown.mutate(),
+  breakdown: await memoryBreakdown(),
   reclaim: await reclaimInventory(),
 }))
 const noAccessRows = { rows: () => [], subscribeAddressedBatch: () => () => {} }
@@ -214,7 +212,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   resetPolledQueryCache()
   processTopic = processesTopicFixture(async () => ({
-    breakdown: await trpc.hosts.memoryBreakdown.mutate(),
+    breakdown: await memoryBreakdown(),
     reclaim: await trpc.hosts.reclaimInventory.mutate({ machineId: MACHINE }),
   }))
   window.matchMedia = vi.fn().mockReturnValue({

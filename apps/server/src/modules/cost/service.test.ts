@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import { costCohort, taskCostView } from '@podium/client-core/values'
 import type { IssueId, MachineId, SessionId, UsageSourceWire } from '@podium/model'
 import { asMachineId, asUserId } from '@podium/model'
-import { MACHINE_QUERY_KINDS, MACHINE_QUERY_REASONS } from '@podium/protocol'
+import { MACHINE_QUERY_REASONS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -441,7 +441,15 @@ describe('states', () => {
     if (mode === 'old') daemon.state.capable = false
     if (mode === 'timeout') daemon.state.reply = false
     expect((await service.task(task.id)).state).toBe('pending')
-    expect(daemon.toMachine).toHaveBeenCalledTimes(mode === 'timeout' ? 1 : 0)
+    expect(
+      daemon.toMachine.mock.calls.filter(([, message]) => message.type === 'machineQuery'),
+    ).toHaveLength(mode === 'timeout' ? 1 : 0)
+    if (mode === 'timeout') {
+      expect(daemon.toMachine).toHaveBeenLastCalledWith(machineId, {
+        type: 'machineQueryCancel',
+        id: expect.any(String),
+      })
+    }
   })
 
   it.each(MACHINE_QUERY_REASONS)('credits paths on any query refusal: %s', async (reason) => {
@@ -514,13 +522,16 @@ describe('states', () => {
   it.each([
     'offline',
     'old',
-  ])('credits a cached missing path when the daemon becomes %s', async (mode) => {
+  ])('expires a cached missing path before crediting an %s refusal', async (mode) => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now())
     const task = await issue()
     const ses = await session({ issueId: task.id })
     await transcript(ses.resumeValue as string, { onDisk: false })
     expect((await service.task(task.id)).state).toBe('not-recorded')
     if (mode === 'offline') daemon.state.online = false
     else daemon.state.capable = false
+    expect((await service.task(task.id)).state).toBe('not-recorded')
+    clock.mockReturnValue(Date.now() + 15_001)
     expect((await service.task(task.id)).state).toBe('pending')
     expect(daemon.toMachine).toHaveBeenCalledTimes(1)
   })
