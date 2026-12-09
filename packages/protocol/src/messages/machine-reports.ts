@@ -44,6 +44,13 @@ import {
   SessionObserverIdentityReport,
   SessionProviderReboundReport,
 } from './session-agent-state'
+import {
+  SESSION_FACT_REPORT_MAX_BYTES,
+  SESSION_MODEL_REPORT_MAX_BYTES,
+  SessionColorReport,
+  SessionModelReport,
+  SessionModeReport,
+} from './session-facts'
 import { SESSION_TITLE_REPORT_MAX_BYTES, SessionTitleReport } from './session-title'
 
 /** Both sides speak machine reports: handshake capability. */
@@ -236,6 +243,30 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionLastActiveReport,
     maxBytes: SESSION_LAST_ACTIVE_REPORT_MAX_BYTES,
+  }),
+  /**
+   * The model producing the session's turns, with its effort (POD-8002). A sighting without an
+   * effort keeps the stored one.
+   */
+  sessionModel: machineReportKind({
+    kind: 'sessionModel',
+    form: 'value',
+    body: SessionModelReport,
+    maxBytes: SESSION_MODEL_REPORT_MAX_BYTES,
+  }),
+  /** The permission mode the harness says the session is in (POD-8002). */
+  sessionMode: machineReportKind({
+    kind: 'sessionMode',
+    form: 'value',
+    body: SessionModeReport,
+    maxBytes: SESSION_FACT_REPORT_MAX_BYTES,
+  }),
+  /** The agent's accent colour (POD-8002). */
+  sessionColor: machineReportKind({
+    kind: 'sessionColor',
+    form: 'value',
+    body: SessionColorReport,
+    maxBytes: SESSION_FACT_REPORT_MAX_BYTES,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

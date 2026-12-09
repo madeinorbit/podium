@@ -7908,9 +7908,9 @@
                 "turnEpoch": 1,
                 "t": "metadata",
                 "change": {
-                  "kind": "title",
-                  "source": "osc",
-                  "title": "result.snapshot.metadata[0].change.title"
+                  "kind": "context",
+                  "source": "transcript",
+                  "percent": 1
                 }
               }
             ],
@@ -8006,7 +8006,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"snapshot\":{\"binding\":{\"sessionId\":\"result.snapshot.binding.sessionId\",\"driver\":\"result.snapshot.binding.driver\",\"family\":\"server\",\"harness\":\"result.snapshot.binding.harness\",\"workdir\":\"result.snapshot.binding.workdir\",\"resume\":{\"kind\":\"result.snapshot.binding.resume.kind\",\"value\":\"result.snapshot.binding.resume.value\"},\"principal\":\"result.snapshot.binding.principal\",\"process\":{\"key\":\"result.snapshot.binding.process.key\",\"scopeUnit\":\"result.snapshot.binding.process.scopeUnit\",\"pid\":1},\"bindingVersion\":1},\"state\":{\"result.snapshot.state.key\":{\"unknownFixture\":\"result.snapshot.state.result.snapshot.state.key\"}},\"cursor\":{\"segmentId\":\"result.snapshot.cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.cursor.pathHint\",\"device\":\"result.snapshot.cursor.device\",\"inode\":\"result.snapshot.cursor.inode\",\"integrity\":\"result.snapshot.cursor.integrity\",\"components\":{\"result.snapshot.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"interactions\":[{\"id\":\"result.snapshot.interactions[0].id\",\"sessionId\":\"result.snapshot.interactions[0].sessionId\",\"kind\":\"permission\",\"payload\":{\"v\":1,\"toolName\":\"result.snapshot.interactions[0].payload.toolName\",\"inputSummary\":\"result.snapshot.interactions[0].payload.inputSummary\",\"canAlwaysAllow\":true,\"suggestions\":[{\"unknownFixture\":\"result.snapshot.interactions[0].payload.suggestions[0]\"}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"protocol\",\"answerable\":\"structured\",\"policyVerdict\":\"auto-allowed\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"result.snapshot.title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"result.snapshot.metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.metadata[0].cursor.pathHint\",\"device\":\"result.snapshot.metadata[0].cursor.device\",\"inode\":\"result.snapshot.metadata[0].cursor.inode\",\"integrity\":\"result.snapshot.metadata[0].cursor.integrity\",\"components\":{\"result.snapshot.metadata[0].cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"title\",\"source\":\"osc\",\"title\":\"result.snapshot.metadata[0].change.title\"}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"result.snapshot.context.cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.context.cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.context.cursor.pathHint\",\"device\":\"result.snapshot.context.cursor.device\",\"inode\":\"result.snapshot.context.cursor.inode\",\"integrity\":\"result.snapshot.context.cursor.integrity\",\"components\":{\"result.snapshot.context.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"result.snapshot.context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"result.snapshot.context.context.sample.turnRevision\",\"nativeSessionId\":\"result.snapshot.context.context.sample.nativeSessionId\",\"nativeSampleId\":\"result.snapshot.context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"result.snapshot.context.context.model.modelId\",\"providerId\":\"result.snapshot.context.context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"result.snapshot.context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"}},\"at\":\"2026-01-02T03:04:05.000Z\"}}}"
+      "encoded": "{\"type\":\"runtimeSnapshotResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"result\":{\"snapshot\":{\"binding\":{\"sessionId\":\"result.snapshot.binding.sessionId\",\"driver\":\"result.snapshot.binding.driver\",\"family\":\"server\",\"harness\":\"result.snapshot.binding.harness\",\"workdir\":\"result.snapshot.binding.workdir\",\"resume\":{\"kind\":\"result.snapshot.binding.resume.kind\",\"value\":\"result.snapshot.binding.resume.value\"},\"principal\":\"result.snapshot.binding.principal\",\"process\":{\"key\":\"result.snapshot.binding.process.key\",\"scopeUnit\":\"result.snapshot.binding.process.scopeUnit\",\"pid\":1},\"bindingVersion\":1},\"state\":{\"result.snapshot.state.key\":{\"unknownFixture\":\"result.snapshot.state.result.snapshot.state.key\"}},\"cursor\":{\"segmentId\":\"result.snapshot.cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.cursor.pathHint\",\"device\":\"result.snapshot.cursor.device\",\"inode\":\"result.snapshot.cursor.inode\",\"integrity\":\"result.snapshot.cursor.integrity\",\"components\":{\"result.snapshot.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"interactions\":[{\"id\":\"result.snapshot.interactions[0].id\",\"sessionId\":\"result.snapshot.interactions[0].sessionId\",\"kind\":\"permission\",\"payload\":{\"v\":1,\"toolName\":\"result.snapshot.interactions[0].payload.toolName\",\"inputSummary\":\"result.snapshot.interactions[0].payload.inputSummary\",\"canAlwaysAllow\":true,\"suggestions\":[{\"unknownFixture\":\"result.snapshot.interactions[0].payload.suggestions[0]\"}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"protocol\",\"answerable\":\"structured\",\"policyVerdict\":\"auto-allowed\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"result.snapshot.title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"result.snapshot.metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.metadata[0].cursor.pathHint\",\"device\":\"result.snapshot.metadata[0].cursor.device\",\"inode\":\"result.snapshot.metadata[0].cursor.inode\",\"integrity\":\"result.snapshot.metadata[0].cursor.integrity\",\"components\":{\"result.snapshot.metadata[0].cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"result.snapshot.context.cursor.segmentId\",\"predecessorSegmentId\":\"result.snapshot.context.cursor.predecessorSegmentId\",\"pathHint\":\"result.snapshot.context.cursor.pathHint\",\"device\":\"result.snapshot.context.cursor.device\",\"inode\":\"result.snapshot.context.cursor.inode\",\"integrity\":\"result.snapshot.context.cursor.integrity\",\"components\":{\"result.snapshot.context.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"result.snapshot.context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"result.snapshot.context.context.sample.turnRevision\",\"nativeSessionId\":\"result.snapshot.context.context.sample.nativeSessionId\",\"nativeSampleId\":\"result.snapshot.context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"result.snapshot.context.context.model.modelId\",\"providerId\":\"result.snapshot.context.context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"result.snapshot.context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"result.snapshot.context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"}},\"at\":\"2026-01-02T03:04:05.000Z\"}}}"
     },
     {
       "schema": "RuntimeSnapshotResultMessage",
@@ -8362,67 +8362,309 @@
       "schema": "SessionMetadataChange",
       "variant": "minimal",
       "wire": {
-        "kind": "title",
-        "source": "osc",
-        "title": "title"
+        "kind": "context",
+        "source": "transcript",
+        "percent": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"title\",\"source\":\"osc\",\"title\":\"title\"}"
+      "encoded": "{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}"
     },
     {
       "schema": "SessionMetadataChange",
       "variant": "full/arm0",
       "wire": {
-        "kind": "title",
-        "source": "osc",
-        "title": "title"
+        "kind": "context",
+        "source": "transcript",
+        "percent": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"title\",\"source\":\"osc\",\"title\":\"title\"}"
+      "encoded": "{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}"
     },
     {
       "schema": "SessionMetadataChange",
       "variant": "full/arm1",
       "wire": {
-        "kind": "model",
-        "source": "native",
-        "model": "model",
-        "effort": "effort"
+        "kind": "context-observation",
+        "context": {
+          "sample": {
+            "observerGeneration": 2,
+            "turnEpoch": 2,
+            "bindingVersion": 2,
+            "contextRevision": 2,
+            "id": "context.sample.id",
+            "at": "2026-01-02T03:04:05.000Z",
+            "turnRevision": "context.sample.turnRevision",
+            "nativeSessionId": "context.sample.nativeSessionId",
+            "nativeSampleId": "context.sample.nativeSampleId"
+          },
+          "model": {
+            "modelId": "context.model.modelId",
+            "providerId": "context.model.providerId"
+          },
+          "occupancy": {
+            "basis": "last-request",
+            "usedTokens": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "context.occupancy.usedTokens.source"
+            },
+            "remainingTokens": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "context.occupancy.remainingTokens.source"
+            },
+            "percent": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "context.occupancy.percent.source"
+            }
+          },
+          "effectiveCapacity": {
+            "value": 2,
+            "accuracy": "estimated",
+            "source": "context.effectiveCapacity.source",
+            "basis": "configured"
+          },
+          "modelCapacity": {
+            "value": 2,
+            "accuracy": "estimated",
+            "source": "context.modelCapacity.source",
+            "basis": "configured"
+          },
+          "compaction": {
+            "source": "context.compaction.source",
+            "enabled": false,
+            "thresholdTokens": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "context.compaction.thresholdTokens.source"
+            },
+            "thresholdPercent": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "context.compaction.thresholdPercent.source"
+            },
+            "reserveTokens": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "context.compaction.reserveTokens.source"
+            }
+          },
+          "version": 1,
+          "status": "stale",
+          "reason": {
+            "code": "context.reason.code",
+            "message": "context.reason.message"
+          }
+        },
+        "source": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "live",
+          "cursor": {
+            "segmentId": "source.cursor.segmentId",
+            "predecessorSegmentId": "source.cursor.predecessorSegmentId",
+            "pathHint": "source.cursor.pathHint",
+            "device": "source.cursor.device",
+            "inode": "source.cursor.inode",
+            "integrity": "source.cursor.integrity",
+            "components": {
+              "source.cursor.components.key": 2
+            }
+          },
+          "observerGeneration": 2,
+          "turnEpoch": 2
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"model\",\"source\":\"native\",\"model\":\"model\",\"effort\":\"effort\"}"
+      "encoded": "{\"kind\":\"context-observation\",\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.sample.turnRevision\",\"nativeSessionId\":\"context.sample.nativeSessionId\",\"nativeSampleId\":\"context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"source.cursor.segmentId\",\"predecessorSegmentId\":\"source.cursor.predecessorSegmentId\",\"pathHint\":\"source.cursor.pathHint\",\"device\":\"source.cursor.device\",\"inode\":\"source.cursor.inode\",\"integrity\":\"source.cursor.integrity\",\"components\":{\"source.cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2}}"
     },
     {
       "schema": "SessionMetadataChange",
       "variant": "full/arm2",
       "wire": {
-        "kind": "color",
-        "source": "transcript",
-        "color": "color"
+        "kind": "context-observation",
+        "context": {
+          "model": {
+            "modelId": "context.model.modelId",
+            "providerId": "context.model.providerId"
+          },
+          "effectiveCapacity": {
+            "value": 3,
+            "accuracy": "estimated",
+            "source": "context.effectiveCapacity.source",
+            "basis": "model-metadata"
+          },
+          "modelCapacity": {
+            "value": 3,
+            "accuracy": "estimated",
+            "source": "context.modelCapacity.source",
+            "basis": "model-metadata"
+          },
+          "compaction": {
+            "source": "context.compaction.source",
+            "enabled": true,
+            "thresholdTokens": {
+              "value": 3,
+              "accuracy": "estimated",
+              "source": "context.compaction.thresholdTokens.source"
+            },
+            "thresholdPercent": {
+              "value": 3,
+              "accuracy": "estimated",
+              "source": "context.compaction.thresholdPercent.source"
+            },
+            "reserveTokens": {
+              "value": 3,
+              "accuracy": "estimated",
+              "source": "context.compaction.reserveTokens.source"
+            }
+          },
+          "version": 1,
+          "status": "pending",
+          "revision": {
+            "observerGeneration": 3,
+            "turnEpoch": 3,
+            "bindingVersion": 3,
+            "contextRevision": 3
+          },
+          "reason": {
+            "code": "context.reason.code",
+            "message": "context.reason.message"
+          },
+          "invalidation": {
+            "cause": "reset",
+            "previousSample": {
+              "observerGeneration": 3,
+              "turnEpoch": 3,
+              "bindingVersion": 3,
+              "contextRevision": 3,
+              "id": "context.invalidation.previousSample.id",
+              "at": "2026-01-02T03:04:05.000Z",
+              "turnRevision": "context.invalidation.previousSample.turnRevision",
+              "nativeSessionId": "context.invalidation.previousSample.nativeSessionId",
+              "nativeSampleId": "context.invalidation.previousSample.nativeSampleId"
+            }
+          }
+        },
+        "source": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "replay",
+          "cursor": {
+            "segmentId": "source.cursor.segmentId",
+            "predecessorSegmentId": "source.cursor.predecessorSegmentId",
+            "pathHint": "source.cursor.pathHint",
+            "device": "source.cursor.device",
+            "inode": "source.cursor.inode",
+            "integrity": "source.cursor.integrity",
+            "components": {
+              "source.cursor.components.key": 3
+            }
+          },
+          "observerGeneration": 3,
+          "turnEpoch": 3
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"color\",\"source\":\"transcript\",\"color\":\"color\"}"
+      "encoded": "{\"kind\":\"context-observation\",\"context\":{\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.invalidation.previousSample.nativeSampleId\"}}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"source.cursor.segmentId\",\"predecessorSegmentId\":\"source.cursor.predecessorSegmentId\",\"pathHint\":\"source.cursor.pathHint\",\"device\":\"source.cursor.device\",\"inode\":\"source.cursor.inode\",\"integrity\":\"source.cursor.integrity\",\"components\":{\"source.cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3}}"
     },
     {
       "schema": "SessionMetadataChange",
       "variant": "full/arm3",
       "wire": {
-        "kind": "context",
-        "source": "transcript",
-        "percent": 4
+        "kind": "context-observation",
+        "context": {
+          "model": {
+            "modelId": "context.model.modelId",
+            "providerId": "context.model.providerId"
+          },
+          "effectiveCapacity": {
+            "value": 4,
+            "accuracy": "estimated",
+            "source": "context.effectiveCapacity.source",
+            "basis": "fallback"
+          },
+          "modelCapacity": {
+            "value": 4,
+            "accuracy": "estimated",
+            "source": "context.modelCapacity.source",
+            "basis": "fallback"
+          },
+          "compaction": {
+            "source": "context.compaction.source",
+            "enabled": false,
+            "thresholdTokens": {
+              "value": 4,
+              "accuracy": "estimated",
+              "source": "context.compaction.thresholdTokens.source"
+            },
+            "thresholdPercent": {
+              "value": 4,
+              "accuracy": "estimated",
+              "source": "context.compaction.thresholdPercent.source"
+            },
+            "reserveTokens": {
+              "value": 4,
+              "accuracy": "estimated",
+              "source": "context.compaction.reserveTokens.source"
+            }
+          },
+          "version": 1,
+          "status": "unavailable",
+          "revision": {
+            "observerGeneration": 4,
+            "turnEpoch": 4,
+            "bindingVersion": 4,
+            "contextRevision": 4
+          },
+          "reason": {
+            "code": "context.reason.code",
+            "message": "context.reason.message"
+          },
+          "invalidation": {
+            "cause": "rewind",
+            "previousSample": {
+              "observerGeneration": 4,
+              "turnEpoch": 4,
+              "bindingVersion": 4,
+              "contextRevision": 4,
+              "id": "context.invalidation.previousSample.id",
+              "at": "2026-01-02T03:04:05.000Z",
+              "turnRevision": "context.invalidation.previousSample.turnRevision",
+              "nativeSessionId": "context.invalidation.previousSample.nativeSessionId",
+              "nativeSampleId": "context.invalidation.previousSample.nativeSampleId"
+            }
+          }
+        },
+        "source": {
+          "at": "2026-01-02T03:04:05.000Z",
+          "provenance": "replay",
+          "cursor": {
+            "segmentId": "source.cursor.segmentId",
+            "predecessorSegmentId": "source.cursor.predecessorSegmentId",
+            "pathHint": "source.cursor.pathHint",
+            "device": "source.cursor.device",
+            "inode": "source.cursor.inode",
+            "integrity": "source.cursor.integrity",
+            "components": {
+              "source.cursor.components.key": 4
+            }
+          },
+          "observerGeneration": 4,
+          "turnEpoch": 4
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":4}"
+      "encoded": "{\"kind\":\"context-observation\",\"context\":{\"model\":{\"modelId\":\"context.model.modelId\",\"providerId\":\"context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"context.reason.code\",\"message\":\"context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.invalidation.previousSample.nativeSampleId\"}}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"source.cursor.segmentId\",\"predecessorSegmentId\":\"source.cursor.predecessorSegmentId\",\"pathHint\":\"source.cursor.pathHint\",\"device\":\"source.cursor.device\",\"inode\":\"source.cursor.inode\",\"integrity\":\"source.cursor.integrity\",\"components\":{\"source.cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4}}"
     },
     {
       "schema": "SessionMetadataChange",
@@ -8474,15 +8716,15 @@
         "turnEpoch": 1,
         "t": "metadata",
         "change": {
-          "kind": "title",
-          "source": "osc",
-          "title": "change.title"
+          "kind": "context",
+          "source": "transcript",
+          "percent": 1
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"components\":{}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"title\",\"source\":\"osc\",\"title\":\"change.title\"}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"components\":{}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}}"
     },
     {
       "schema": "SessionMetadataObservation",
@@ -8505,15 +8747,15 @@
         "turnEpoch": 1,
         "t": "metadata",
         "change": {
-          "kind": "title",
-          "source": "osc",
-          "title": "change.title"
+          "kind": "context",
+          "source": "transcript",
+          "percent": 1
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"title\",\"source\":\"osc\",\"title\":\"change.title\"}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}}"
     },
     {
       "schema": "SessionMetadataObservation",
@@ -8536,16 +8778,102 @@
         "turnEpoch": 2,
         "t": "metadata",
         "change": {
-          "kind": "model",
-          "source": "native",
-          "model": "change.model",
-          "effort": "change.effort"
+          "kind": "context-observation",
+          "context": {
+            "sample": {
+              "observerGeneration": 2,
+              "turnEpoch": 2,
+              "bindingVersion": 2,
+              "contextRevision": 2,
+              "id": "change.context.sample.id",
+              "at": "2026-01-02T03:04:05.000Z",
+              "turnRevision": "change.context.sample.turnRevision",
+              "nativeSessionId": "change.context.sample.nativeSessionId",
+              "nativeSampleId": "change.context.sample.nativeSampleId"
+            },
+            "model": {
+              "modelId": "change.context.model.modelId",
+              "providerId": "change.context.model.providerId"
+            },
+            "occupancy": {
+              "basis": "last-request",
+              "usedTokens": {
+                "value": 2,
+                "accuracy": "estimated",
+                "source": "change.context.occupancy.usedTokens.source"
+              },
+              "remainingTokens": {
+                "value": 2,
+                "accuracy": "estimated",
+                "source": "change.context.occupancy.remainingTokens.source"
+              },
+              "percent": {
+                "value": 2,
+                "accuracy": "estimated",
+                "source": "change.context.occupancy.percent.source"
+              }
+            },
+            "effectiveCapacity": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "change.context.effectiveCapacity.source",
+              "basis": "configured"
+            },
+            "modelCapacity": {
+              "value": 2,
+              "accuracy": "estimated",
+              "source": "change.context.modelCapacity.source",
+              "basis": "configured"
+            },
+            "compaction": {
+              "source": "change.context.compaction.source",
+              "enabled": false,
+              "thresholdTokens": {
+                "value": 2,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.thresholdTokens.source"
+              },
+              "thresholdPercent": {
+                "value": 2,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.thresholdPercent.source"
+              },
+              "reserveTokens": {
+                "value": 2,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.reserveTokens.source"
+              }
+            },
+            "version": 1,
+            "status": "stale",
+            "reason": {
+              "code": "change.context.reason.code",
+              "message": "change.context.reason.message"
+            }
+          },
+          "source": {
+            "at": "2026-01-02T03:04:05.000Z",
+            "provenance": "live",
+            "cursor": {
+              "segmentId": "change.source.cursor.segmentId",
+              "predecessorSegmentId": "change.source.cursor.predecessorSegmentId",
+              "pathHint": "change.source.cursor.pathHint",
+              "device": "change.source.cursor.device",
+              "inode": "change.source.cursor.inode",
+              "integrity": "change.source.cursor.integrity",
+              "components": {
+                "change.source.cursor.components.key": 2
+              }
+            },
+            "observerGeneration": 2,
+            "turnEpoch": 2
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"t\":\"metadata\",\"change\":{\"kind\":\"model\",\"source\":\"native\",\"model\":\"change.model\",\"effort\":\"change.effort\"}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"t\":\"metadata\",\"change\":{\"kind\":\"context-observation\",\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"change.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"change.context.sample.turnRevision\",\"nativeSessionId\":\"change.context.sample.nativeSessionId\",\"nativeSampleId\":\"change.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"change.context.model.modelId\",\"providerId\":\"change.context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"change.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"change.context.reason.code\",\"message\":\"change.context.reason.message\"}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"change.source.cursor.segmentId\",\"predecessorSegmentId\":\"change.source.cursor.predecessorSegmentId\",\"pathHint\":\"change.source.cursor.pathHint\",\"device\":\"change.source.cursor.device\",\"inode\":\"change.source.cursor.inode\",\"integrity\":\"change.source.cursor.integrity\",\"components\":{\"change.source.cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2}}}"
     },
     {
       "schema": "SessionMetadataObservation",
@@ -8568,15 +8896,93 @@
         "turnEpoch": 3,
         "t": "metadata",
         "change": {
-          "kind": "color",
-          "source": "transcript",
-          "color": "change.color"
+          "kind": "context-observation",
+          "context": {
+            "model": {
+              "modelId": "change.context.model.modelId",
+              "providerId": "change.context.model.providerId"
+            },
+            "effectiveCapacity": {
+              "value": 3,
+              "accuracy": "estimated",
+              "source": "change.context.effectiveCapacity.source",
+              "basis": "model-metadata"
+            },
+            "modelCapacity": {
+              "value": 3,
+              "accuracy": "estimated",
+              "source": "change.context.modelCapacity.source",
+              "basis": "model-metadata"
+            },
+            "compaction": {
+              "source": "change.context.compaction.source",
+              "enabled": true,
+              "thresholdTokens": {
+                "value": 3,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.thresholdTokens.source"
+              },
+              "thresholdPercent": {
+                "value": 3,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.thresholdPercent.source"
+              },
+              "reserveTokens": {
+                "value": 3,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.reserveTokens.source"
+              }
+            },
+            "version": 1,
+            "status": "pending",
+            "revision": {
+              "observerGeneration": 3,
+              "turnEpoch": 3,
+              "bindingVersion": 3,
+              "contextRevision": 3
+            },
+            "reason": {
+              "code": "change.context.reason.code",
+              "message": "change.context.reason.message"
+            },
+            "invalidation": {
+              "cause": "reset",
+              "previousSample": {
+                "observerGeneration": 3,
+                "turnEpoch": 3,
+                "bindingVersion": 3,
+                "contextRevision": 3,
+                "id": "change.context.invalidation.previousSample.id",
+                "at": "2026-01-02T03:04:05.000Z",
+                "turnRevision": "change.context.invalidation.previousSample.turnRevision",
+                "nativeSessionId": "change.context.invalidation.previousSample.nativeSessionId",
+                "nativeSampleId": "change.context.invalidation.previousSample.nativeSampleId"
+              }
+            }
+          },
+          "source": {
+            "at": "2026-01-02T03:04:05.000Z",
+            "provenance": "replay",
+            "cursor": {
+              "segmentId": "change.source.cursor.segmentId",
+              "predecessorSegmentId": "change.source.cursor.predecessorSegmentId",
+              "pathHint": "change.source.cursor.pathHint",
+              "device": "change.source.cursor.device",
+              "inode": "change.source.cursor.inode",
+              "integrity": "change.source.cursor.integrity",
+              "components": {
+                "change.source.cursor.components.key": 3
+              }
+            },
+            "observerGeneration": 3,
+            "turnEpoch": 3
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"t\":\"metadata\",\"change\":{\"kind\":\"color\",\"source\":\"transcript\",\"color\":\"change.color\"}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"t\":\"metadata\",\"change\":{\"kind\":\"context-observation\",\"context\":{\"model\":{\"modelId\":\"change.context.model.modelId\",\"providerId\":\"change.context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"change.context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"change.context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"change.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"change.context.reason.code\",\"message\":\"change.context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"change.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"change.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"change.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"change.context.invalidation.previousSample.nativeSampleId\"}}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"change.source.cursor.segmentId\",\"predecessorSegmentId\":\"change.source.cursor.predecessorSegmentId\",\"pathHint\":\"change.source.cursor.pathHint\",\"device\":\"change.source.cursor.device\",\"inode\":\"change.source.cursor.inode\",\"integrity\":\"change.source.cursor.integrity\",\"components\":{\"change.source.cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3}}}"
     },
     {
       "schema": "SessionMetadataObservation",
@@ -8599,15 +9005,93 @@
         "turnEpoch": 4,
         "t": "metadata",
         "change": {
-          "kind": "context",
-          "source": "transcript",
-          "percent": 4
+          "kind": "context-observation",
+          "context": {
+            "model": {
+              "modelId": "change.context.model.modelId",
+              "providerId": "change.context.model.providerId"
+            },
+            "effectiveCapacity": {
+              "value": 4,
+              "accuracy": "estimated",
+              "source": "change.context.effectiveCapacity.source",
+              "basis": "fallback"
+            },
+            "modelCapacity": {
+              "value": 4,
+              "accuracy": "estimated",
+              "source": "change.context.modelCapacity.source",
+              "basis": "fallback"
+            },
+            "compaction": {
+              "source": "change.context.compaction.source",
+              "enabled": false,
+              "thresholdTokens": {
+                "value": 4,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.thresholdTokens.source"
+              },
+              "thresholdPercent": {
+                "value": 4,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.thresholdPercent.source"
+              },
+              "reserveTokens": {
+                "value": 4,
+                "accuracy": "estimated",
+                "source": "change.context.compaction.reserveTokens.source"
+              }
+            },
+            "version": 1,
+            "status": "unavailable",
+            "revision": {
+              "observerGeneration": 4,
+              "turnEpoch": 4,
+              "bindingVersion": 4,
+              "contextRevision": 4
+            },
+            "reason": {
+              "code": "change.context.reason.code",
+              "message": "change.context.reason.message"
+            },
+            "invalidation": {
+              "cause": "rewind",
+              "previousSample": {
+                "observerGeneration": 4,
+                "turnEpoch": 4,
+                "bindingVersion": 4,
+                "contextRevision": 4,
+                "id": "change.context.invalidation.previousSample.id",
+                "at": "2026-01-02T03:04:05.000Z",
+                "turnRevision": "change.context.invalidation.previousSample.turnRevision",
+                "nativeSessionId": "change.context.invalidation.previousSample.nativeSessionId",
+                "nativeSampleId": "change.context.invalidation.previousSample.nativeSampleId"
+              }
+            }
+          },
+          "source": {
+            "at": "2026-01-02T03:04:05.000Z",
+            "provenance": "replay",
+            "cursor": {
+              "segmentId": "change.source.cursor.segmentId",
+              "predecessorSegmentId": "change.source.cursor.predecessorSegmentId",
+              "pathHint": "change.source.cursor.pathHint",
+              "device": "change.source.cursor.device",
+              "inode": "change.source.cursor.inode",
+              "integrity": "change.source.cursor.integrity",
+              "components": {
+                "change.source.cursor.components.key": 4
+              }
+            },
+            "observerGeneration": 4,
+            "turnEpoch": 4
+          }
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":4}}"
+      "encoded": "{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"t\":\"metadata\",\"change\":{\"kind\":\"context-observation\",\"context\":{\"model\":{\"modelId\":\"change.context.model.modelId\",\"providerId\":\"change.context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"change.context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"change.context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"change.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"change.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"change.context.reason.code\",\"message\":\"change.context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"change.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"change.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"change.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"change.context.invalidation.previousSample.nativeSampleId\"}}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"change.source.cursor.segmentId\",\"predecessorSegmentId\":\"change.source.cursor.predecessorSegmentId\",\"pathHint\":\"change.source.cursor.pathHint\",\"device\":\"change.source.cursor.device\",\"inode\":\"change.source.cursor.inode\",\"integrity\":\"change.source.cursor.integrity\",\"components\":{\"change.source.cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4}}}"
     },
     {
       "schema": "SessionMetadataObservation",
@@ -8777,9 +9261,9 @@
             "turnEpoch": 1,
             "t": "metadata",
             "change": {
-              "kind": "title",
-              "source": "osc",
-              "title": "metadata[0].change.title"
+              "kind": "context",
+              "source": "transcript",
+              "percent": 1
             }
           }
         ],
@@ -8873,7 +9357,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"server\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":1},\"bindingVersion\":1},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"permission\",\"payload\":{\"v\":1,\"toolName\":\"interactions[0].payload.toolName\",\"inputSummary\":\"interactions[0].payload.inputSummary\",\"canAlwaysAllow\":true,\"suggestions\":[{\"unknownFixture\":\"interactions[0].payload.suggestions[0]\"}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"protocol\",\"answerable\":\"structured\",\"policyVerdict\":\"auto-allowed\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"title\",\"source\":\"osc\",\"title\":\"metadata[0].change.title\"}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.sample.turnRevision\",\"nativeSessionId\":\"context.context.sample.nativeSessionId\",\"nativeSampleId\":\"context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"server\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":1},\"bindingVersion\":1},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"permission\",\"payload\":{\"v\":1,\"toolName\":\"interactions[0].payload.toolName\",\"inputSummary\":\"interactions[0].payload.inputSummary\",\"canAlwaysAllow\":true,\"suggestions\":[{\"unknownFixture\":\"interactions[0].payload.suggestions[0]\"}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"protocol\",\"answerable\":\"structured\",\"policyVerdict\":\"auto-allowed\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":1}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"bootstrap\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":1}},\"observerGeneration\":1,\"turnEpoch\":1,\"context\":{\"sample\":{\"observerGeneration\":1,\"turnEpoch\":1,\"bindingVersion\":1,\"contextRevision\":1,\"id\":\"context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.sample.turnRevision\",\"nativeSessionId\":\"context.context.sample.nativeSessionId\",\"nativeSampleId\":\"context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"occupancy\":{\"basis\":\"current-context\",\"usedTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"native\"},\"modelCapacity\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"native\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":1,\"accuracy\":\"reported\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"available\"}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionSnapshot",
@@ -8966,10 +9450,96 @@
             "turnEpoch": 2,
             "t": "metadata",
             "change": {
-              "kind": "model",
-              "source": "native",
-              "model": "metadata[0].change.model",
-              "effort": "metadata[0].change.effort"
+              "kind": "context-observation",
+              "context": {
+                "sample": {
+                  "observerGeneration": 2,
+                  "turnEpoch": 2,
+                  "bindingVersion": 2,
+                  "contextRevision": 2,
+                  "id": "metadata[0].change.context.sample.id",
+                  "at": "2026-01-02T03:04:05.000Z",
+                  "turnRevision": "metadata[0].change.context.sample.turnRevision",
+                  "nativeSessionId": "metadata[0].change.context.sample.nativeSessionId",
+                  "nativeSampleId": "metadata[0].change.context.sample.nativeSampleId"
+                },
+                "model": {
+                  "modelId": "metadata[0].change.context.model.modelId",
+                  "providerId": "metadata[0].change.context.model.providerId"
+                },
+                "occupancy": {
+                  "basis": "last-request",
+                  "usedTokens": {
+                    "value": 2,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.occupancy.usedTokens.source"
+                  },
+                  "remainingTokens": {
+                    "value": 2,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.occupancy.remainingTokens.source"
+                  },
+                  "percent": {
+                    "value": 2,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.occupancy.percent.source"
+                  }
+                },
+                "effectiveCapacity": {
+                  "value": 2,
+                  "accuracy": "estimated",
+                  "source": "metadata[0].change.context.effectiveCapacity.source",
+                  "basis": "configured"
+                },
+                "modelCapacity": {
+                  "value": 2,
+                  "accuracy": "estimated",
+                  "source": "metadata[0].change.context.modelCapacity.source",
+                  "basis": "configured"
+                },
+                "compaction": {
+                  "source": "metadata[0].change.context.compaction.source",
+                  "enabled": false,
+                  "thresholdTokens": {
+                    "value": 2,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.thresholdTokens.source"
+                  },
+                  "thresholdPercent": {
+                    "value": 2,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.thresholdPercent.source"
+                  },
+                  "reserveTokens": {
+                    "value": 2,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.reserveTokens.source"
+                  }
+                },
+                "version": 1,
+                "status": "stale",
+                "reason": {
+                  "code": "metadata[0].change.context.reason.code",
+                  "message": "metadata[0].change.context.reason.message"
+                }
+              },
+              "source": {
+                "at": "2026-01-02T03:04:05.000Z",
+                "provenance": "live",
+                "cursor": {
+                  "segmentId": "metadata[0].change.source.cursor.segmentId",
+                  "predecessorSegmentId": "metadata[0].change.source.cursor.predecessorSegmentId",
+                  "pathHint": "metadata[0].change.source.cursor.pathHint",
+                  "device": "metadata[0].change.source.cursor.device",
+                  "inode": "metadata[0].change.source.cursor.inode",
+                  "integrity": "metadata[0].change.source.cursor.integrity",
+                  "components": {
+                    "metadata[0].change.source.cursor.components.key": 2
+                  }
+                },
+                "observerGeneration": 2,
+                "turnEpoch": 2
+              }
             }
           }
         ],
@@ -9067,7 +9637,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"terminal\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":2},\"bindingVersion\":2},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"question\",\"payload\":{\"v\":1,\"questions\":[{\"question\":\"interactions[0].payload.questions[0].question\",\"header\":\"interactions[0].payload.questions[0].header\",\"multiSelect\":false,\"otherIndex\":2,\"previewLayout\":false,\"options\":[{\"label\":\"interactions[0].payload.questions[0].options[0].label\",\"description\":\"interactions[0].payload.questions[0].options[0].description\",\"preview\":\"interactions[0].payload.questions[0].options[0].preview\"}]}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"sdk-callback\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"auto-denied\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"t\":\"metadata\",\"change\":{\"kind\":\"model\",\"source\":\"native\",\"model\":\"metadata[0].change.model\",\"effort\":\"metadata[0].change.effort\"}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.sample.turnRevision\",\"nativeSessionId\":\"context.context.sample.nativeSessionId\",\"nativeSampleId\":\"context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"context.context.reason.code\",\"message\":\"context.context.reason.message\"}}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"terminal\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":2},\"bindingVersion\":2},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"question\",\"payload\":{\"v\":1,\"questions\":[{\"question\":\"interactions[0].payload.questions[0].question\",\"header\":\"interactions[0].payload.questions[0].header\",\"multiSelect\":false,\"otherIndex\":2,\"previewLayout\":false,\"options\":[{\"label\":\"interactions[0].payload.questions[0].options[0].label\",\"description\":\"interactions[0].payload.questions[0].options[0].description\",\"preview\":\"interactions[0].payload.questions[0].options[0].preview\"}]}]},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"sdk-callback\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"auto-denied\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"t\":\"metadata\",\"change\":{\"kind\":\"context-observation\",\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"metadata[0].change.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"metadata[0].change.context.sample.turnRevision\",\"nativeSessionId\":\"metadata[0].change.context.sample.nativeSessionId\",\"nativeSampleId\":\"metadata[0].change.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"metadata[0].change.context.model.modelId\",\"providerId\":\"metadata[0].change.context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"metadata[0].change.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"metadata[0].change.context.reason.code\",\"message\":\"metadata[0].change.context.reason.message\"}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"metadata[0].change.source.cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].change.source.cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].change.source.cursor.pathHint\",\"device\":\"metadata[0].change.source.cursor.device\",\"inode\":\"metadata[0].change.source.cursor.inode\",\"integrity\":\"metadata[0].change.source.cursor.integrity\",\"components\":{\"metadata[0].change.source.cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2}}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"live\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":2}},\"observerGeneration\":2,\"turnEpoch\":2,\"context\":{\"sample\":{\"observerGeneration\":2,\"turnEpoch\":2,\"bindingVersion\":2,\"contextRevision\":2,\"id\":\"context.context.sample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.sample.turnRevision\",\"nativeSessionId\":\"context.context.sample.nativeSessionId\",\"nativeSampleId\":\"context.context.sample.nativeSampleId\"},\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"occupancy\":{\"basis\":\"last-request\",\"usedTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.occupancy.usedTokens.source\"},\"remainingTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.occupancy.remainingTokens.source\"},\"percent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.occupancy.percent.source\"}},\"effectiveCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"configured\"},\"modelCapacity\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"configured\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":2,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"stale\",\"reason\":{\"code\":\"context.context.reason.code\",\"message\":\"context.context.reason.message\"}}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionSnapshot",
@@ -9146,9 +9716,87 @@
             "turnEpoch": 3,
             "t": "metadata",
             "change": {
-              "kind": "color",
-              "source": "transcript",
-              "color": "metadata[0].change.color"
+              "kind": "context-observation",
+              "context": {
+                "model": {
+                  "modelId": "metadata[0].change.context.model.modelId",
+                  "providerId": "metadata[0].change.context.model.providerId"
+                },
+                "effectiveCapacity": {
+                  "value": 3,
+                  "accuracy": "estimated",
+                  "source": "metadata[0].change.context.effectiveCapacity.source",
+                  "basis": "model-metadata"
+                },
+                "modelCapacity": {
+                  "value": 3,
+                  "accuracy": "estimated",
+                  "source": "metadata[0].change.context.modelCapacity.source",
+                  "basis": "model-metadata"
+                },
+                "compaction": {
+                  "source": "metadata[0].change.context.compaction.source",
+                  "enabled": true,
+                  "thresholdTokens": {
+                    "value": 3,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.thresholdTokens.source"
+                  },
+                  "thresholdPercent": {
+                    "value": 3,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.thresholdPercent.source"
+                  },
+                  "reserveTokens": {
+                    "value": 3,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.reserveTokens.source"
+                  }
+                },
+                "version": 1,
+                "status": "pending",
+                "revision": {
+                  "observerGeneration": 3,
+                  "turnEpoch": 3,
+                  "bindingVersion": 3,
+                  "contextRevision": 3
+                },
+                "reason": {
+                  "code": "metadata[0].change.context.reason.code",
+                  "message": "metadata[0].change.context.reason.message"
+                },
+                "invalidation": {
+                  "cause": "reset",
+                  "previousSample": {
+                    "observerGeneration": 3,
+                    "turnEpoch": 3,
+                    "bindingVersion": 3,
+                    "contextRevision": 3,
+                    "id": "metadata[0].change.context.invalidation.previousSample.id",
+                    "at": "2026-01-02T03:04:05.000Z",
+                    "turnRevision": "metadata[0].change.context.invalidation.previousSample.turnRevision",
+                    "nativeSessionId": "metadata[0].change.context.invalidation.previousSample.nativeSessionId",
+                    "nativeSampleId": "metadata[0].change.context.invalidation.previousSample.nativeSampleId"
+                  }
+                }
+              },
+              "source": {
+                "at": "2026-01-02T03:04:05.000Z",
+                "provenance": "replay",
+                "cursor": {
+                  "segmentId": "metadata[0].change.source.cursor.segmentId",
+                  "predecessorSegmentId": "metadata[0].change.source.cursor.predecessorSegmentId",
+                  "pathHint": "metadata[0].change.source.cursor.pathHint",
+                  "device": "metadata[0].change.source.cursor.device",
+                  "inode": "metadata[0].change.source.cursor.inode",
+                  "integrity": "metadata[0].change.source.cursor.integrity",
+                  "components": {
+                    "metadata[0].change.source.cursor.components.key": 3
+                  }
+                },
+                "observerGeneration": 3,
+                "turnEpoch": 3
+              }
             }
           }
         ],
@@ -9237,7 +9885,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"server\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":3},\"bindingVersion\":3},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"plan-approval\",\"payload\":{\"v\":1,\"plan\":\"interactions[0].payload.plan\",\"autoAcceptOffered\":true},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"hook\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"escalated\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"t\":\"metadata\",\"change\":{\"kind\":\"color\",\"source\":\"transcript\",\"color\":\"metadata[0].change.color\"}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"context\":{\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"context.context.reason.code\",\"message\":\"context.context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"context.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.context.invalidation.previousSample.nativeSampleId\"}}}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"server\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":3},\"bindingVersion\":3},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"plan-approval\",\"payload\":{\"v\":1,\"plan\":\"interactions[0].payload.plan\",\"autoAcceptOffered\":true},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"hook\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"escalated\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"t\":\"metadata\",\"change\":{\"kind\":\"context-observation\",\"context\":{\"model\":{\"modelId\":\"metadata[0].change.context.model.modelId\",\"providerId\":\"metadata[0].change.context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"metadata[0].change.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"metadata[0].change.context.reason.code\",\"message\":\"metadata[0].change.context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"metadata[0].change.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"metadata[0].change.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"metadata[0].change.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"metadata[0].change.context.invalidation.previousSample.nativeSampleId\"}}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"metadata[0].change.source.cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].change.source.cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].change.source.cursor.pathHint\",\"device\":\"metadata[0].change.source.cursor.device\",\"inode\":\"metadata[0].change.source.cursor.inode\",\"integrity\":\"metadata[0].change.source.cursor.integrity\",\"components\":{\"metadata[0].change.source.cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3}}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":3}},\"observerGeneration\":3,\"turnEpoch\":3,\"context\":{\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"effectiveCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"model-metadata\"},\"modelCapacity\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"model-metadata\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":true,\"thresholdTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":3,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"pending\",\"revision\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3},\"reason\":{\"code\":\"context.context.reason.code\",\"message\":\"context.context.reason.message\"},\"invalidation\":{\"cause\":\"reset\",\"previousSample\":{\"observerGeneration\":3,\"turnEpoch\":3,\"bindingVersion\":3,\"contextRevision\":3,\"id\":\"context.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.context.invalidation.previousSample.nativeSampleId\"}}}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionSnapshot",
@@ -9321,9 +9969,87 @@
             "turnEpoch": 4,
             "t": "metadata",
             "change": {
-              "kind": "context",
-              "source": "transcript",
-              "percent": 4
+              "kind": "context-observation",
+              "context": {
+                "model": {
+                  "modelId": "metadata[0].change.context.model.modelId",
+                  "providerId": "metadata[0].change.context.model.providerId"
+                },
+                "effectiveCapacity": {
+                  "value": 4,
+                  "accuracy": "estimated",
+                  "source": "metadata[0].change.context.effectiveCapacity.source",
+                  "basis": "fallback"
+                },
+                "modelCapacity": {
+                  "value": 4,
+                  "accuracy": "estimated",
+                  "source": "metadata[0].change.context.modelCapacity.source",
+                  "basis": "fallback"
+                },
+                "compaction": {
+                  "source": "metadata[0].change.context.compaction.source",
+                  "enabled": false,
+                  "thresholdTokens": {
+                    "value": 4,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.thresholdTokens.source"
+                  },
+                  "thresholdPercent": {
+                    "value": 4,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.thresholdPercent.source"
+                  },
+                  "reserveTokens": {
+                    "value": 4,
+                    "accuracy": "estimated",
+                    "source": "metadata[0].change.context.compaction.reserveTokens.source"
+                  }
+                },
+                "version": 1,
+                "status": "unavailable",
+                "revision": {
+                  "observerGeneration": 4,
+                  "turnEpoch": 4,
+                  "bindingVersion": 4,
+                  "contextRevision": 4
+                },
+                "reason": {
+                  "code": "metadata[0].change.context.reason.code",
+                  "message": "metadata[0].change.context.reason.message"
+                },
+                "invalidation": {
+                  "cause": "rewind",
+                  "previousSample": {
+                    "observerGeneration": 4,
+                    "turnEpoch": 4,
+                    "bindingVersion": 4,
+                    "contextRevision": 4,
+                    "id": "metadata[0].change.context.invalidation.previousSample.id",
+                    "at": "2026-01-02T03:04:05.000Z",
+                    "turnRevision": "metadata[0].change.context.invalidation.previousSample.turnRevision",
+                    "nativeSessionId": "metadata[0].change.context.invalidation.previousSample.nativeSessionId",
+                    "nativeSampleId": "metadata[0].change.context.invalidation.previousSample.nativeSampleId"
+                  }
+                }
+              },
+              "source": {
+                "at": "2026-01-02T03:04:05.000Z",
+                "provenance": "replay",
+                "cursor": {
+                  "segmentId": "metadata[0].change.source.cursor.segmentId",
+                  "predecessorSegmentId": "metadata[0].change.source.cursor.predecessorSegmentId",
+                  "pathHint": "metadata[0].change.source.cursor.pathHint",
+                  "device": "metadata[0].change.source.cursor.device",
+                  "inode": "metadata[0].change.source.cursor.inode",
+                  "integrity": "metadata[0].change.source.cursor.integrity",
+                  "components": {
+                    "metadata[0].change.source.cursor.components.key": 4
+                  }
+                },
+                "observerGeneration": 4,
+                "turnEpoch": 4
+              }
             }
           }
         ],
@@ -9412,7 +10138,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"terminal\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":4},\"bindingVersion\":4},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"elicitation\",\"payload\":{\"v\":1,\"message\":\"interactions[0].payload.message\",\"requestedSchema\":{\"interactions[0].payload.requestedSchema.key\":{\"unknownFixture\":\"interactions[0].payload.requestedSchema.interactions[0].payload.requestedSchema.key\"}},\"serverName\":\"interactions[0].payload.serverName\"},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"screen-classifier\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"escalated\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"t\":\"metadata\",\"change\":{\"kind\":\"context\",\"source\":\"transcript\",\"percent\":4}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"context\":{\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"context.context.reason.code\",\"message\":\"context.context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"context.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.context.invalidation.previousSample.nativeSampleId\"}}}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
+      "encoded": "{\"binding\":{\"sessionId\":\"binding.sessionId\",\"driver\":\"binding.driver\",\"family\":\"terminal\",\"harness\":\"binding.harness\",\"workdir\":\"binding.workdir\",\"resume\":{\"kind\":\"binding.resume.kind\",\"value\":\"binding.resume.value\"},\"principal\":\"binding.principal\",\"process\":{\"key\":\"binding.process.key\",\"scopeUnit\":\"binding.process.scopeUnit\",\"pid\":4},\"bindingVersion\":4},\"state\":{\"state.key\":{\"unknownFixture\":\"state.state.key\"}},\"cursor\":{\"segmentId\":\"cursor.segmentId\",\"predecessorSegmentId\":\"cursor.predecessorSegmentId\",\"pathHint\":\"cursor.pathHint\",\"device\":\"cursor.device\",\"inode\":\"cursor.inode\",\"integrity\":\"cursor.integrity\",\"components\":{\"cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"interactions\":[{\"id\":\"interactions[0].id\",\"sessionId\":\"interactions[0].sessionId\",\"kind\":\"elicitation\",\"payload\":{\"v\":1,\"message\":\"interactions[0].payload.message\",\"requestedSchema\":{\"interactions[0].payload.requestedSchema.key\":{\"unknownFixture\":\"interactions[0].payload.requestedSchema.interactions[0].payload.requestedSchema.key\"}},\"serverName\":\"interactions[0].payload.serverName\"},\"askedAt\":\"2026-01-02T03:04:05.000Z\",\"source\":\"screen-classifier\",\"answerable\":\"keystroke-emulated\",\"policyVerdict\":\"escalated\",\"expiresAt\":\"2026-01-02T03:04:05.000Z\"}],\"title\":\"title\",\"metadata\":[{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"metadata[0].cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].cursor.pathHint\",\"device\":\"metadata[0].cursor.device\",\"inode\":\"metadata[0].cursor.inode\",\"integrity\":\"metadata[0].cursor.integrity\",\"components\":{\"metadata[0].cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"t\":\"metadata\",\"change\":{\"kind\":\"context-observation\",\"context\":{\"model\":{\"modelId\":\"metadata[0].change.context.model.modelId\",\"providerId\":\"metadata[0].change.context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"metadata[0].change.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"metadata[0].change.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"metadata[0].change.context.reason.code\",\"message\":\"metadata[0].change.context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"metadata[0].change.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"metadata[0].change.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"metadata[0].change.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"metadata[0].change.context.invalidation.previousSample.nativeSampleId\"}}},\"source\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"metadata[0].change.source.cursor.segmentId\",\"predecessorSegmentId\":\"metadata[0].change.source.cursor.predecessorSegmentId\",\"pathHint\":\"metadata[0].change.source.cursor.pathHint\",\"device\":\"metadata[0].change.source.cursor.device\",\"inode\":\"metadata[0].change.source.cursor.inode\",\"integrity\":\"metadata[0].change.source.cursor.integrity\",\"components\":{\"metadata[0].change.source.cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4}}}],\"context\":{\"at\":\"2026-01-02T03:04:05.000Z\",\"provenance\":\"replay\",\"cursor\":{\"segmentId\":\"context.cursor.segmentId\",\"predecessorSegmentId\":\"context.cursor.predecessorSegmentId\",\"pathHint\":\"context.cursor.pathHint\",\"device\":\"context.cursor.device\",\"inode\":\"context.cursor.inode\",\"integrity\":\"context.cursor.integrity\",\"components\":{\"context.cursor.components.key\":4}},\"observerGeneration\":4,\"turnEpoch\":4,\"context\":{\"model\":{\"modelId\":\"context.context.model.modelId\",\"providerId\":\"context.context.model.providerId\"},\"effectiveCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.effectiveCapacity.source\",\"basis\":\"fallback\"},\"modelCapacity\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.modelCapacity.source\",\"basis\":\"fallback\"},\"compaction\":{\"source\":\"context.context.compaction.source\",\"enabled\":false,\"thresholdTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdTokens.source\"},\"thresholdPercent\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.thresholdPercent.source\"},\"reserveTokens\":{\"value\":4,\"accuracy\":\"estimated\",\"source\":\"context.context.compaction.reserveTokens.source\"}},\"version\":1,\"status\":\"unavailable\",\"revision\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4},\"reason\":{\"code\":\"context.context.reason.code\",\"message\":\"context.context.reason.message\"},\"invalidation\":{\"cause\":\"rewind\",\"previousSample\":{\"observerGeneration\":4,\"turnEpoch\":4,\"bindingVersion\":4,\"contextRevision\":4,\"id\":\"context.context.invalidation.previousSample.id\",\"at\":\"2026-01-02T03:04:05.000Z\",\"turnRevision\":\"context.context.invalidation.previousSample.turnRevision\",\"nativeSessionId\":\"context.context.invalidation.previousSample.nativeSessionId\",\"nativeSampleId\":\"context.context.invalidation.previousSample.nativeSampleId\"}}}},\"at\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
       "schema": "SessionSnapshot",

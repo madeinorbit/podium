@@ -962,41 +962,6 @@ export const SessionKillResultMessage = z.object({
   /** Present when `killed` is false: what is still holding the label. */
   reason: z.string().optional(),
 })
-// Daemon → server: the agent's `/color` accent, parsed from the transcript tail.
-export const AgentColorMessage = z.object({
-  type: z.literal('agentColor'),
-  /** Native record time when available; absent means the source supplied none. */
-  at: z.string().datetime().optional(),
-  sessionId: SessionIdField,
-  color: z.string(),
-})
-// Daemon → server: the model observed producing assistant turns (`message.model`
-// in the transcript). Resolves a spawn-time `auto` to the concrete id and tracks
-// mid-session `/model` switches; rides the same transcript tail as agentColor.
-export const AgentModelMessage = z.object({
-  type: z.literal('agentModel'),
-  /** Native record time when available; absent means the source supplied none. */
-  at: z.string().datetime().optional(),
-  source: z.enum(['transcript', 'native']).optional(),
-  sessionId: SessionIdField,
-  model: z.string(),
-  /** The observed reasoning-effort tier (assistant records' top-level `effort`),
-   *  when the transcript reports one. Optional for wire-compat with older daemons. */
-  effort: z.string().optional(),
-})
-// Daemon → server: the permission mode the HARNESS reports it is in (POD-6858
-// Task 11, harness-session-posture.md §4.9), read from its own records, e.g.
-// Claude Code's `permission-mode` transcript record. The session's mode chip
-// shows it over the mode Podium asked for at launch. An older server drops
-// the frame unparsed and keeps showing the requested mode.
-export const AgentModeMessage = z.object({
-  type: z.literal('agentMode'),
-  /** Native record time when available; absent means the source supplied none. */
-  at: z.string().datetime().optional(),
-  source: z.enum(['transcript', 'native']).optional(),
-  sessionId: SessionIdField,
-  mode: z.string().min(1),
-})
 // Daemon → server: exact context-window usage observed in the harness's native
 // transcript. Harnesses without a reliable numerator + window do not emit it.
 export const AgentContextMessage = z.object({

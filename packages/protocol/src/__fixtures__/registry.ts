@@ -72,6 +72,7 @@ import * as sessionAccess from '../messages/session-access'
 import * as sessionActivity from '../messages/session-activity'
 import * as sessionAgentState from '../messages/session-agent-state'
 import * as sessionAuth from '../messages/session-auth'
+import * as sessionFacts from '../messages/session-facts'
 import * as sessionRun from '../messages/session-run'
 import * as sessionTitle from '../messages/session-title'
 import * as shipping from '../messages/shipping'
@@ -144,6 +145,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   // The terminal activity the daemon keeps (POD-7679): a machine report body.
   ['session-activity', sessionActivity],
   ['session-title', sessionTitle],
+  // A session's model, mode and colour (POD-8002): machine report bodies.
+  ['session-facts', sessionFacts],
   ['search', search],
   ['server', server],
   ['server-transfer', serverTransfer],

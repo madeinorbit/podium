@@ -511,16 +511,11 @@ export const GitActivity = z.object({
  * below — the same directional constraint that put these schemas here in the
  * first place. the driver contract re-narrows it to `AgentStateEvent` at its
  * own boundary, where the import is legal.
+ *
+ * The title, model and colour are machine reports (`sessionTitle`, `sessionModel`,
+ * `sessionColor`; POD-7671, POD-8002), not metadata on this stream.
  */
 export const SessionMetadataChange = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('title'), source: z.enum(['osc', 'native']), title: z.string() }),
-  z.object({
-    kind: z.literal('model'),
-    source: z.enum(['transcript', 'native']),
-    model: z.string(),
-    effort: z.string().optional(),
-  }),
-  z.object({ kind: z.literal('color'), source: z.literal('transcript'), color: z.string() }),
   z.object({ kind: z.literal('context'), source: z.literal('transcript'), percent: z.number() }),
   z.object({
     kind: z.literal('context-observation'),

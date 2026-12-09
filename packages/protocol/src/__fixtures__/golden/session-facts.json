@@ -1,0 +1,79 @@
+{
+  "family": "session-facts",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "SessionColorReport",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "color": "color"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"color\":\"color\"}"
+    },
+    {
+      "schema": "SessionColorReport",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "color": "color"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"color\":\"color\"}"
+    },
+    {
+      "schema": "SessionModelReport",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "model": "model"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"model\":\"model\"}"
+    },
+    {
+      "schema": "SessionModelReport",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "model": "model",
+        "effort": "effort"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"model\":\"model\",\"effort\":\"effort\"}"
+    },
+    {
+      "schema": "SessionModeReport",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "mode": "mode"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"mode\":\"mode\"}"
+    },
+    {
+      "schema": "SessionModeReport",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "mode": "mode"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"mode\":\"mode\"}"
+    }
+  ]
+}

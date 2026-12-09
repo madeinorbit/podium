@@ -40,13 +40,9 @@ export type AgentRelayFrame = (typeof AGENT_RELAY_FRAMES)[number]
  * inventory's, not a judgement call at a send site.
  */
 export const HOST_EDGE_FRAMES = [
-  // Native harness hooks (instance-scoped /hooks or hook socket). The terminal title is a
-  // `sessionTitle` machine report since POD-7671.
-  'agentColor',
-  'agentModel',
-  'agentMode',
   // The machine reports (POD-7725), which carry the agent state the daemon owns and its
-  // observer identity (POD-7682, POD-7757).
+  // observer identity (POD-7682, POD-7757), and what native harness hooks see: the terminal
+  // title (POD-7671), the model, mode and colour (POD-8002).
   'machineReports',
   // Resume-ref receipts — explicitly "separate from the agent
   // command relay" in that spec's own words.

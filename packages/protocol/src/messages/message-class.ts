@@ -413,12 +413,10 @@ export const DAEMON_PLANE_CLASS = {
   spawnError: 'control.command',
   reattachFailed: 'control.command',
   sessionKillResult: 'control.command',
-  agentColor: 'stream.live',
   // Harness-reported context-window usage (POD-1262): a runtime observation on the
-  // same stream as agentState/agentModel, not a durable fact about the session.
+  // same stream as agentState, not a durable fact about the session. The model, mode and
+  // colour are machine reports since POD-8002.
   agentContext: 'stream.live',
-  agentModel: 'stream.live',
-  agentMode: 'stream.live',
   scanResult: 'control.command',
   conversationsChanged: 'control.entity',
   scanReposResult: 'control.command',
