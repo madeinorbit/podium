@@ -2002,6 +2002,7 @@
         "src/modules/machines/record-facts.ts",
         "src/modules/machines/records.statement-count.test.ts",
         "src/modules/machines/records.ts",
+        "src/modules/machines/refresh-query.test.ts",
         "src/modules/machines/refresh-query.ts",
         "src/modules/machines/refused-send.ts",
         "src/modules/machines/rpc.codex.test.ts",
