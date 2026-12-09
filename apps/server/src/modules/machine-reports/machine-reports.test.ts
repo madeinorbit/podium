@@ -426,6 +426,12 @@ describe('ownership over the whole registry (6)', () => {
         }
       case 'sessionLastActive':
         return { sessionId, at: '2999-01-01T00:00:00.000Z' }
+      case 'sessionModel':
+        return { sessionId, model: 'claude-opus-5', effort: 'high' }
+      case 'sessionMode':
+        return { sessionId, mode: 'plan' }
+      case 'sessionColor':
+        return { sessionId, color: 'blue' }
       default:
         throw new Error(`no test body for the session kind '${kind}'`)
     }

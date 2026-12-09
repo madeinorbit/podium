@@ -868,6 +868,30 @@ export class SessionDaemonLifecycle {
     return this.daemonProjection.reportTitle(machineId, report)
   }
 
+  /** The `sessionModel` report (POD-8002): the projection applies it. */
+  reportModel(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionModel'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    return this.daemonProjection.reportModel(machineId, report)
+  }
+
+  /** The `sessionMode` report (POD-8002): the projection applies it. */
+  reportMode(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionMode'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    return this.daemonProjection.reportMode(machineId, report)
+  }
+
+  /** The `sessionColor` report (POD-8002): the projection applies it. */
+  reportColor(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionColor'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    return this.daemonProjection.reportColor(machineId, report)
+  }
+
   /**
    * THE OBSERVER IDENTITY THE DAEMON HOLDS (POD-7757): its `sessionObserverIdentity` report, set
    * when its lease's provider, provider session id, binding version or generation changes. The

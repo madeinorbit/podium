@@ -27,9 +27,6 @@ export type SessionProjectionDaemonFrame = Extract<
   SessionsDaemonFrame,
   {
     type:
-      | 'agentColor'
-      | 'agentModel'
-      | 'agentMode'
       | 'agentContext'
       | 'sessionAuth'
       | 'sessionResumeRef'
@@ -71,6 +68,9 @@ export interface SessionDaemonProjectionPorts {
 
 const log = createLogger('server:sessions')
 
+/** What a model, mode or colour report runs after its batch committed: the sessions broadcast. */
+export type ReportBroadcast = () => Promise<void>
+
 /** Applies daemon-observed metadata to the session projection and its module views. */
 export class SessionDaemonProjection {
   private readonly metadataSeen = new Map<SessionId, Map<string, SessionMetadataObservation>>()
@@ -78,27 +78,12 @@ export class SessionDaemonProjection {
 
   constructor(private readonly ports: SessionDaemonProjectionPorts) {}
 
-  /** Called only after causal admission. Compatibility frames share the same
-   * setters and title history, so a dual-delivered sighting is idempotent. */
+  /** Called only after causal admission. The title, model, mode and colour are machine reports
+   * (POD-7671, POD-8002), not metadata. */
   async metadata(sessionId: SessionId, change: SessionMetadataChange): Promise<void> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return
     switch (change.kind) {
-      case 'title':
-        return this.title(session, change.title, change.source)
-      case 'model':
-        return this.handle(session.machineId, {
-          type: 'agentModel',
-          sessionId,
-          model: change.model,
-          effort: change.effort,
-        })
-      case 'color':
-        return this.handle(session.machineId, {
-          type: 'agentColor',
-          sessionId,
-          color: change.color,
-        })
       case 'context':
         return this.handle(session.machineId, {
           type: 'agentContext',
@@ -203,23 +188,10 @@ export class SessionDaemonProjection {
       })
     }
     // Each value keeps its own original envelope, not the snapshot request time.
-    // The same per-kind fence handles snapshots racing newer live observations.
+    // The same per-kind fence handles snapshots racing newer live observations. The snapshot's
+    // title is not read: titles arrive as `sessionTitle` reports only (POD-8002).
     for (const observation of snapshot.metadata ?? [])
       await this.runtimeEvent(sessionId, observation)
-    if (
-      snapshot.title !== undefined &&
-      !snapshot.metadata?.some((event) => event.change.kind === 'title')
-    ) {
-      await this.runtimeEvent(sessionId, {
-        t: 'metadata',
-        change: { kind: 'title', source: 'native', title: snapshot.title },
-        at: snapshot.at,
-        cursor: snapshot.cursor,
-        observerGeneration: snapshot.observerGeneration,
-        turnEpoch: snapshot.turnEpoch,
-        provenance: 'bootstrap',
-      })
-    }
   }
 
   async promptTitle(sessionId: SessionId): Promise<void> {
@@ -258,7 +230,60 @@ export class SessionDaemonProjection {
   }
 
   /**
-   * ONE TERMINAL TITLE, from the `sessionTitle` report or the runtime event stream (POD-7671).
+   * THE DAEMON'S `sessionModel`, `sessionMode` AND `sessionColor` REPORTS (POD-8002), applied in
+   * their batch's transaction through the session's own setter. The row is written only when the
+   * setter says the value moved, and only then do the sessions broadcast, after the commit. Any
+   * stored session of the machine, running or not: a model seen just before the session was
+   * parked is still true.
+   */
+  reportModel(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionModel'>,
+  ): Promise<ReportBroadcast | undefined> {
+    return this.reportFact(machineId, report.sessionId, (session, draft) =>
+      session.setObservedModel(report.model, report.effort, draft),
+    )
+  }
+
+  /** The `sessionMode` report (POD-8002): see {@link reportModel}. */
+  reportMode(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionMode'>,
+  ): Promise<ReportBroadcast | undefined> {
+    return this.reportFact(machineId, report.sessionId, (session, draft) =>
+      session.setObservedMode(report.mode, draft),
+    )
+  }
+
+  /** The `sessionColor` report (POD-8002): see {@link reportModel}. */
+  reportColor(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionColor'>,
+  ): Promise<ReportBroadcast | undefined> {
+    return this.reportFact(machineId, report.sessionId, (session, draft) =>
+      session.setAgentColor(report.color, draft),
+    )
+  }
+
+  private async reportFact(
+    machineId: MachineId,
+    sessionId: string,
+    set: (session: Session, draft: SessionDurableState) => boolean,
+  ): Promise<ReportBroadcast | undefined> {
+    const session = this.ports.sessions.get(sessionId as SessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    const draft = this.ports.draft(session)
+    if (!set(session, draft)) return undefined
+    await this.ports.persistDraft(session, draft)
+    return this.broadcastAfterCommit
+  }
+
+  private readonly broadcastAfterCommit: ReportBroadcast = async () => {
+    this.ports.broadcastSessions()
+  }
+
+  /**
+   * ONE TERMINAL TITLE, from the `sessionTitle` report (POD-7671).
    *
    * - The stateless filters run again ({@link stableSessionTitle}): the daemon is not trusted,
    *   and a title they drop is ignored, not an error.
@@ -266,8 +291,7 @@ export class SessionDaemonProjection {
    * - A specific title LOCKS the title (`title_locked`, stored with the session): the prompt
    *   fallback ({@link promptTitle}) never overwrites a locked title, also after a restart, when
    *   no title is reported again because the daemon's value did not change.
-   * - The row is written only when the title or the lock changes, so a title that arrives both
-   *   as a report and on the runtime event stream is written once.
+   * - The row is written only when the title or the lock changes.
    */
   private async title(session: Session, raw: string, source: SessionTitleSource): Promise<void> {
     const title = stableSessionTitle(raw, {
@@ -290,45 +314,6 @@ export class SessionDaemonProjection {
 
   async handle(machineId: MachineId, message: SessionProjectionDaemonFrame): Promise<void> {
     switch (message.type) {
-      // The three sightings below all ASK before they write [POD-3330]: the
-      // setter answers whether the value actually moved, and only then is there
-      // anything to persist. The draft is where the answer is computed, so a
-      // sighting that changes nothing leaves the live session untouched exactly
-      // as it did before, and one that does is on the object only once its row
-      // says so.
-      case 'agentColor': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
-        const draft = this.ports.draft(session)
-        if (session.setAgentColor(message.color, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
-      case 'agentModel': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
-        const draft = this.ports.draft(session)
-        if (session.setObservedModel(message.model, message.effort, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
-      case 'agentMode': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session) break
-        const draft = this.ports.draft(session)
-        if (session.setObservedMode(message.mode, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
       // WHAT THE HARNESS SAID IT AUTHENTICATED WITH (credential management §9).
       // Only the machine the session runs on may say so for it.
       case 'sessionAuth': {

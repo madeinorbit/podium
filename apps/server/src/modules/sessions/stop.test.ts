@@ -27,6 +27,7 @@ import {
 import { countStatements } from '../../test-support/statement-count'
 import { freeWorktreeIfUnused } from '../issues/worktree-free-command'
 import { getMachineCommand } from '../machine-commands'
+import { SessionDaemonProjection } from './daemon-projection'
 import { waitFor } from './oracle-support'
 
 const registries: SessionRegistry[] = []
@@ -477,9 +478,11 @@ describe('stopSession', () => {
     const pending: RuntimeEvent = {
       ...item,
       t: 'metadata',
-      change: { kind: 'title', title: 'Recovered metadata', source: 'native' },
+      change: { kind: 'context', source: 'transcript', percent: 61 },
       cursor: { segmentId: 'parked-replay', components: { seq: 4 } },
     }
+    // The title is a machine report (POD-8002); context is the metadata left on this stream.
+    const projected = vi.spyOn(SessionDaemonProjection.prototype, 'metadata')
     await reg.sessionStore.events.appendEvent({
       kind: RUNTIME_EVENT_LOG_KIND,
       ts: pending.at,
@@ -494,9 +497,8 @@ describe('stopSession', () => {
       event: lateItem,
     })
     await reg.modules.sessions.runtimeEventGate.replayBoardProjection()
-    expect((await reg.sessionStore.sessions.getSession(sessionId))?.title).toBe(
-      'Recovered metadata',
-    )
+    expect(projected).toHaveBeenCalledWith(sessionId, pending.change)
+    projected.mockRestore()
     expect(daemon).toContainEqual({
       type: 'runtimeEventAck',
       deliveryId: 'recover-projection',

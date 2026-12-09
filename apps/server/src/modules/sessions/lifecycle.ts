@@ -66,8 +66,8 @@ import { credentialIdForRef } from '../credentials/credential-ref'
 import type { WriteFunnel } from '../funnel'
 import type { DaemonRpcService } from '../machines/rpc'
 import type { MachinesService, MachineUseResolver } from '../machines/service'
-import { resolveShellOwningIssue } from '../shells/service'
 import type { HeadlessService } from '../sessions/headless'
+import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionClientControl } from './client-control'
 import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
@@ -191,6 +191,19 @@ export interface SessionMachineReports {
     body: MachineReportBody<'sessionEnded'>,
   ): Promise<ReportAfterCommit | undefined>
   title(machineId: MachineId, body: MachineReportBody<'sessionTitle'>): Promise<undefined>
+  /** The model, mode and colour (POD-8002): written only when moved; broadcast after commit. */
+  model(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionModel'>,
+  ): Promise<ReportAfterCommit | undefined>
+  mode(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionMode'>,
+  ): Promise<ReportAfterCommit | undefined>
+  color(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionColor'>,
+  ): Promise<ReportAfterCommit | undefined>
   activity(
     machineId: MachineId,
     body: MachineReportBody<'sessionActivity'>,
@@ -1196,6 +1209,9 @@ export class SessionLifecycle {
       this.daemonLifecycle.reportProviderRebound(machineId, body),
     sessionEnded: (machineId, body) => this.daemonLifecycle.reportSessionEnded(machineId, body),
     title: (machineId, body) => this.daemonLifecycle.reportTitle(machineId, body),
+    model: (machineId, body) => this.daemonLifecycle.reportModel(machineId, body),
+    mode: (machineId, body) => this.daemonLifecycle.reportMode(machineId, body),
+    color: (machineId, body) => this.daemonLifecycle.reportColor(machineId, body),
     activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
     lastActive: (machineId, body) => this.daemonLifecycle.reportLastActive(machineId, body),
   }

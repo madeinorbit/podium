@@ -2517,7 +2517,7 @@ it('admits native bootstrap after the same session early metadata prefix', async
     const at = '2026-09-15T00:00:00.000Z'
     const metadata: RuntimeEvent = {
       t: 'metadata',
-      change: { kind: 'title', source: 'native', title: 'Early title' },
+      change: { kind: 'context', source: 'transcript', percent: 12 },
       at,
       provenance: 'live',
       observerGeneration: 1,

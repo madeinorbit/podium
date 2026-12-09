@@ -2183,6 +2183,7 @@
         "src/modules/sessions/durable-write-ordering.test.ts",
         "src/modules/sessions/effective-auth.ts",
         "src/modules/sessions/ensure-ref-on-machine.test.ts",
+        "src/modules/sessions/facts-report.test.ts",
         "src/modules/sessions/facts.ts",
         "src/modules/sessions/find-repo-on-machine.test.ts",
         "src/modules/sessions/handoff-transfer.ts",

@@ -1,0 +1,92 @@
+/**
+ * A SESSION'S MODEL, MODE AND COLOUR ACROSS CORE PROCESSES (POD-8002, criterion 5). The daemon
+ * reports them as machine report values; the process that holds its link applies them to the
+ * session row in the batch's transaction, and keeps nothing of them in memory but the session it
+ * loads. So the other process reads them from the database, on both engines. The daemon is
+ * played by the test on a raw socket.
+ */
+import { expect, test } from 'bun:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import {
+  CAP_MACHINE_REPORTS_V1,
+  type ControlMessage,
+  type DaemonMessage,
+} from '@podium/protocol/daemon'
+import type WebSocket from 'ws'
+import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { daemonReportHistory } from './test-support/machine-reports'
+
+/** The test's daemon: what the server sent it, and a way to answer. */
+function daemonOn(socket: WebSocket) {
+  const frames: ControlMessage[] = []
+  socket.on('message', (raw, isBinary) => {
+    if (isBinary) return
+    try {
+      frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    } catch {
+      // Not a control frame.
+    }
+  })
+  return {
+    send: (message: DaemonMessage) => socket.send(JSON.stringify(message)),
+    async waitFor<T extends ControlMessage>(
+      matches: (frame: ControlMessage) => frame is T,
+      timeoutMs = 15_000,
+    ): Promise<T> {
+      const deadline = Date.now() + timeoutMs
+      while (Date.now() < deadline) {
+        const found = frames.find(matches)
+        if (found) return found
+        await delay(25)
+      }
+      throw new Error(`no matching frame within ${timeoutMs} ms: ${JSON.stringify(frames)}`)
+    },
+  }
+}
+
+interface FactsRow {
+  observedModel: string | null
+  observedEffort: string | null
+  observedMode: string | null
+  agentColor: string | null
+}
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: a model, mode and colour applied by the process holding the link are read from the other process', async (engine) => {
+  const cluster = await startCoreTestCluster(engine)
+  try {
+    const holder = cluster.size - 1
+    const daemon = await cluster.enrollDaemon(0)
+    const sessionId = `core-facts-${engine}`
+    await cluster.sessionRow(0, {
+      op: 'seed',
+      row: { sessionId, machineId: daemon.machineId, status: 'live' },
+    })
+    const row = async (index: number) =>
+      (await cluster.sessionRow(index, { op: 'read', sessionId })) as FactsRow
+    const reports = daemonReportHistory(`database-${daemon.machineId}`)
+    const socket = await cluster.connectDaemon(holder, daemon, [CAP_MACHINE_REPORTS_V1])
+    await reports.attach(daemonOn(socket))
+
+    await reports.send([
+      { kind: 'sessionModel', body: { sessionId, model: 'claude-opus-5', effort: 'high' } },
+      { kind: 'sessionMode', body: { sessionId, mode: 'plan' } },
+      { kind: 'sessionColor', body: { sessionId, color: 'blue' } },
+    ])
+    expect(await row(0)).toMatchObject({
+      observedModel: 'claude-opus-5',
+      observedEffort: 'high',
+      observedMode: 'plan',
+      agentColor: 'blue',
+    })
+
+    // A later change on the holder is what the other process reads next.
+    await reports.send([{ kind: 'sessionModel', body: { sessionId, model: 'claude-fable-5' } }])
+    expect(await row(0)).toMatchObject({ observedModel: 'claude-fable-5', observedEffort: 'high' })
+    socket.terminate()
+  } finally {
+    await cluster.close()
+  }
+}, 150_000)

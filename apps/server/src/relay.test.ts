@@ -2490,11 +2490,9 @@ describe('SessionRegistry', () => {
         source: 'requested',
       })
 
-      await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-        type: 'agentMode',
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionMode', {
         sessionId,
         mode: 'default',
-        source: 'transcript',
       })
       expect(sessionModeReadout((await meta()) as SessionMeta)).toEqual({
         mode: 'default',

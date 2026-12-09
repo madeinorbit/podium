@@ -60,9 +60,6 @@ export const DAEMON_FRAME_PORTS = {
   // The sessions a daemon holds and the durable end of one (POD-7684).
   machineSessionsHeld: ['sessions'],
   transcriptDelta: ['sessions'],
-  agentColor: ['sessions'],
-  agentModel: ['sessions'],
-  agentMode: ['sessions'],
   sessionAuth: ['sessions'],
   agentContext: ['sessions'],
   sessionResumeRef: ['sessions'],

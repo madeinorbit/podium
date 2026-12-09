@@ -153,7 +153,7 @@ describe('measured driver facts across session publication paths', () => {
         // Runtime metadata also republishes through the durable session writer.
         const event: RuntimeEvent = {
           t: 'metadata',
-          change: { kind: 'title', title: resident.title, source: 'native' },
+          change: { kind: 'context', source: 'transcript', percent: 10 + index },
           at: '2026-11-09T00:00:00.000Z',
           provenance: 'bootstrap',
           cursor: { segmentId: 'driver-publication', components: { seq: index + 1 } },

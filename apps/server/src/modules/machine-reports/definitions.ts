@@ -104,6 +104,37 @@ export const sessionLastActiveReport = define({
   apply: (body, ctx) => ctx.ports.sessions.lastActive(ctx.machineId, body),
 })
 
+/**
+ * The model producing a session's turns, with its effort (POD-8002): the row is written only when
+ * it moved, on any stored session of the machine, running or not; the sessions broadcast after
+ * the commit only then.
+ */
+export const sessionModelReport = define({
+  kind: K.sessionModel,
+  subject: 'session',
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.model(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
+/** The permission mode the harness says a session is in (POD-8002): as {@link sessionModelReport}. */
+export const sessionModeReport = define({
+  kind: K.sessionMode,
+  subject: 'session',
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.mode(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
+/** The agent's accent colour (POD-8002): as {@link sessionModelReport}. */
+export const sessionColorReport = define({
+  kind: K.sessionColor,
+  subject: 'session',
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.color(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
 /** The tip of a ref the machine watches (POD-7677): a moved tip refreshes its issues. */
 export const gitRefTipReport = define({
   kind: K.gitRefTip,
@@ -127,5 +158,8 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     gitRefTipReport,
     sessionActivityReport,
     sessionLastActiveReport,
+    sessionModelReport,
+    sessionModeReport,
+    sessionColorReport,
   ])
 }

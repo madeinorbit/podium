@@ -5,7 +5,8 @@
  * server, of machines in the fleet, or of items in the frame [POD-6227,
  * server-data rule 8]: terminal output in a batch, a terminal title, a host
  * sample as the daemon sends it (with its readiness), and an inventory report. The
- * title is a `sessionTitle` machine report since POD-7671.
+ * title is a `sessionTitle` machine report since POD-7671; the model a `sessionModel` one since
+ * POD-8002.
  * Each pin is proven armed: a read per row planted on the frame's own path
  * fails it.
  */
@@ -216,6 +217,32 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
 
   it('title pin is armed', async () => {
     await expectArmed(title, 18, plantPerSession('routeDaemonFrame'))
+  })
+
+  // POD-8002: the model is a `sessionModel` value report (the mode and the colour take the same
+  // path): the session row written through its setter, in a batch of its own.
+  const model = pin(
+    'sessionModel',
+    async (f) => {
+      await settledOperation(() =>
+        reportToServer(f.reg, f.reg.sessionStore.hostMachine!.id, 'sessionModel', {
+          sessionId: f.ids[0]!,
+          model: 'claude-opus-5',
+          effort: 'high',
+        }),
+      )
+      await settle(f.reg)
+    },
+    async (f) =>
+      expect((await f.store.sessions.getSession(f.ids[0]!))?.observedModel).toBe('claude-opus-5'),
+  )
+
+  it('sessionModel of one session among many', async () => {
+    await expectConstantStatements(model, 15)
+  })
+
+  it('sessionModel pin is armed', async () => {
+    await expectArmed(model, 18, plantPerSession('routeDaemonFrame'))
   })
 
   const metrics = pin('hostMetrics', async (f) => await route(f, hostSample()))

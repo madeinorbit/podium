@@ -11,8 +11,6 @@ import { SessionBindingReceipts } from './session-binding'
 const machineId = asMachineId('projection-machine')
 const sessionId = asSessionId('projection-session')
 const cases: { name: string; frame: SessionProjectionDaemonFrame; fallback?: boolean }[] = [
-  { name: 'color', frame: { type: 'agentColor', sessionId, color: 'blue' } },
-  { name: 'model', frame: { type: 'agentModel', sessionId, model: 'new-model' } },
   { name: 'cwd', frame: { type: 'sessionCwd', sessionId, cwd: '/new' } },
   { name: 'transcript', frame: { type: 'transcriptDelta', sessionId, items: [] } },
   {
@@ -149,43 +147,6 @@ describe('contract metadata projection', () => {
     turnEpoch: 1,
   })
 
-  it('deduplicates compatibility frames and native events without changing requested settings or user naming', async () => {
-    const f = fixture()
-    f.pending.resolve()
-    f.session.name = 'User name'
-    f.session.nameSource = 'user'
-    f.session.requestedModel = 'requested-model'
-    f.session.requestedEffort = 'low'
-    const event = observation(1, {
-      kind: 'model',
-      source: 'native',
-      model: 'actual-model',
-      effort: 'high',
-    })
-    await f.projection.handle(machineId, {
-      type: 'agentModel',
-      sessionId,
-      model: 'actual-model',
-      effort: 'high',
-    })
-    await f.projection.runtimeEvent(sessionId, event)
-    await f.projection.runtimeEvent(sessionId, event)
-    expect(f.save).toHaveBeenCalledTimes(1)
-    await f.projection.runtimeEvent(
-      sessionId,
-      observation(2, { kind: 'title', source: 'native', title: 'Agent summary' }),
-    )
-    expect(f.session).toMatchObject({
-      name: 'User name',
-      nameSource: 'user',
-      title: 'Agent summary',
-      observedModel: 'actual-model',
-      observedEffort: 'high',
-      requestedModel: 'requested-model',
-      requestedEffort: 'low',
-    })
-  })
-
   it('hydrates snapshot metadata but rejects stale bootstrap racing a live update', async () => {
     const f = fixture()
     f.pending.resolve()
@@ -219,57 +180,33 @@ describe('contract metadata projection', () => {
     expect(f.session.contextUsagePercent).toBe(0)
     // Context use is a live reading (POD-6764): it is never written to the row.
     expect(f.save).not.toHaveBeenCalled()
-    await f.projection.runtimeEvent(
-      sessionId,
-      observation(3, { kind: 'color', source: 'transcript', color: 'blue' }),
-    )
-    await f.projection.runtimeEvent(
-      sessionId,
-      observation(4, { kind: 'color', source: 'transcript', color: 'default' }),
-    )
-    expect(f.session.agentColor).toBeUndefined()
   })
 
-  it('keeps first-prompt fallback and stable title persistence on the contract path', async () => {
-    vi.useFakeTimers()
+  it("does not read a snapshot's title: titles arrive as sessionTitle reports only (POD-8002)", async () => {
     const f = fixture(true)
     f.pending.resolve()
-    try {
-      await f.projection.promptTitle(sessionId)
-      expect(f.session.title).toBe('A useful prompt title')
-      await f.projection.runtimeEvent(
+    const at = '2026-09-01T00:00:00.000Z'
+    await f.projection.metadataSnapshot(sessionId, {
+      binding: {
         sessionId,
-        observation(1, { kind: 'title', source: 'osc', title: 'Claude Code' }),
-      )
-      expect(f.session.title).toBe('A useful prompt title')
-      await f.projection.runtimeEvent(
-        sessionId,
-        observation(2, { kind: 'title', source: 'osc', title: '◐ Better summary' }),
-      )
-      await f.projection.runtimeEvent(
-        sessionId,
-        observation(3, { kind: 'title', source: 'osc', title: '◑ Better summary' }),
-      )
-      expect(f.session.title).toBe('Better summary')
-      await vi.advanceTimersByTimeAsync(500)
-      expect(f.published.filter((entry) => entry === 'title')).toEqual([])
-    } finally {
-      vi.useRealTimers()
-    }
-  })
-
-  it('refuses OSC titles for Codex even if the host forwards a spinner', async () => {
-    const f = fixture(false, 'codex')
-    f.pending.resolve()
-    await f.projection.runtimeEvent(
-      sessionId,
-      observation(1, { kind: 'title', source: 'native', title: 'Native summary' }),
-    )
-    await f.projection.runtimeEvent(
-      sessionId,
-      observation(2, { kind: 'title', source: 'osc', title: '◐ project' }),
-    )
-    expect(f.session.title).toBe('Native summary')
+        driver: 'codex-app-server',
+        family: 'server',
+        harness: 'codex',
+        workdir: '/repo',
+        resume: null,
+        process: { key: 'process' },
+        bindingVersion: 1,
+      },
+      title: 'Thread name',
+      state: {},
+      cursor: { segmentId: 'metadata', components: { seq: 1 } },
+      observerGeneration: 1,
+      turnEpoch: 1,
+      interactions: [],
+      at,
+    })
+    expect(f.session.title).toBe('Old title')
+    expect(f.save).not.toHaveBeenCalled()
   })
 })
 
@@ -304,31 +241,14 @@ describe('sessionTitle report apply', () => {
     expect(f.save).toHaveBeenCalledTimes(2)
   })
 
-  it('writes a title that arrives as a report and on the runtime event stream once', async () => {
+  it('keeps the first-prompt fallback until a specific title arrives', async () => {
     const f = ready()
-    await f.projection.reportTitle(machineId, report('Fixing the parser', 'native'))
-    await f.projection.runtimeEvent(sessionId, {
-      t: 'metadata',
-      change: { kind: 'title', source: 'native', title: 'Fixing the parser' },
-      at: '2026-09-01T00:00:00.000Z',
-      provenance: 'live',
-      cursor: { segmentId: 'metadata', components: { seq: 1 } },
-      observerGeneration: 1,
-      turnEpoch: 1,
-    })
-    // And the other way round: the runtime stream first, then the report.
-    await f.projection.runtimeEvent(sessionId, {
-      t: 'metadata',
-      change: { kind: 'title', source: 'osc', title: '✳ Next step' },
-      at: '2026-09-01T00:00:01.000Z',
-      provenance: 'live',
-      cursor: { segmentId: 'metadata', components: { seq: 2 } },
-      observerGeneration: 1,
-      turnEpoch: 1,
-    })
-    await f.projection.reportTitle(machineId, report('Next step'))
-    expect(f.session.title).toBe('Next step')
-    expect(f.save).toHaveBeenCalledTimes(2)
+    await f.projection.promptTitle(sessionId)
+    expect(f.session.title).toBe('A useful prompt title')
+    await f.projection.reportTitle(machineId, report('Claude Code'))
+    expect(f.session.title).toBe('A useful prompt title')
+    await f.projection.reportTitle(machineId, report('Better summary'))
+    expect(f.session.title).toBe('Better summary')
   })
 
   it('ignores, without an error, a title the stateless filters drop', async () => {
@@ -352,6 +272,74 @@ describe('sessionTitle report apply', () => {
   it('ignores a report for a session of another machine', async () => {
     const f = ready()
     await f.projection.reportTitle(asMachineId('other-machine'), report('Fixing the parser'))
+    expect(f.save).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * THE `sessionModel`, `sessionMode` AND `sessionColor` REPORTS ON THE SERVER (POD-8002): applied
+ * through the session's own setter, the row written only when the value moved, the sessions
+ * broadcast only after the commit and only then.
+ */
+describe('model, mode and colour report apply', () => {
+  const ready = () => {
+    const f = fixture()
+    f.pending.resolve()
+    return f
+  }
+
+  it('writes the row once per real change and broadcasts only after the commit', async () => {
+    const f = ready()
+    f.session.requestedModel = 'requested-model'
+    f.session.requestedEffort = 'low'
+    const model = { sessionId, model: 'actual-model', effort: 'high' }
+    const after = await f.projection.reportModel(machineId, model)
+    expect(f.save).toHaveBeenCalledTimes(1)
+    // Nothing is published before the batch committed.
+    expect(f.published).toEqual([])
+    await after?.()
+    expect(f.published).toEqual(['sessions'])
+    // The same value again (a batch applied twice): no write, nothing to run after.
+    await expect(f.projection.reportModel(machineId, model)).resolves.toBeUndefined()
+    expect(f.save).toHaveBeenCalledTimes(1)
+    expect(f.session).toMatchObject({
+      observedModel: 'actual-model',
+      observedEffort: 'high',
+      requestedModel: 'requested-model',
+      requestedEffort: 'low',
+    })
+
+    await (await f.projection.reportMode(machineId, { sessionId, mode: 'plan' }))?.()
+    await (await f.projection.reportColor(machineId, { sessionId, color: 'Blue' }))?.()
+    expect(f.session).toMatchObject({ observedMode: 'plan', agentColor: 'blue' })
+    expect(f.save).toHaveBeenCalledTimes(3)
+    await expect(
+      f.projection.reportMode(machineId, { sessionId, mode: 'plan' }),
+    ).resolves.toBeUndefined()
+    await expect(
+      f.projection.reportColor(machineId, { sessionId, color: 'blue' }),
+    ).resolves.toBeUndefined()
+    // Claude's "no colour" clears it.
+    await f.projection.reportColor(machineId, { sessionId, color: 'default' })
+    expect(f.session.agentColor).toBeUndefined()
+    expect(f.save).toHaveBeenCalledTimes(4)
+  })
+
+  it('N real changes write the row N times (8)', async () => {
+    const f = ready()
+    for (let i = 0; i < 5; i++) {
+      await f.projection.reportModel(machineId, { sessionId, model: `model-${i}` })
+      await f.projection.reportModel(machineId, { sessionId, model: `model-${i}` })
+    }
+    expect(f.save).toHaveBeenCalledTimes(5)
+  })
+
+  it('ignores a report for a session of another machine', async () => {
+    const f = ready()
+    const other = asMachineId('other-machine')
+    await f.projection.reportModel(other, { sessionId, model: 'm' })
+    await f.projection.reportMode(other, { sessionId, mode: 'plan' })
+    await f.projection.reportColor(other, { sessionId, color: 'blue' })
     expect(f.save).not.toHaveBeenCalled()
   })
 })

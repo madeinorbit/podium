@@ -3,6 +3,7 @@ import { asIssueId } from '@podium/model'
 import { afterEach, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { sessionReadPorts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
@@ -44,8 +45,7 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     forceUnknownModel: true,
   })
 
-  await registry.gateway.routeDaemonFrame(registry.sessionStore.hostMachine!.id, {
-    type: 'agentModel',
+  await reportToServer(registry, registry.sessionStore.hostMachine!.id, 'sessionModel', {
     sessionId: spawned.sessionId,
     model: 'observed-model',
     effort: 'xhigh',
