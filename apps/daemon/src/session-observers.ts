@@ -67,7 +67,7 @@ import {
   observerIdentityOf,
   type StoredObservationLease,
 } from './db'
-import { createGitCapture } from './git-capture'
+import { createGitCapture, type SessionGitActivityOut } from './git-capture'
 import { countTail, timeTask } from './loop-attribution'
 import type { SessionBinding } from './session-binding'
 import type { SessionFacts } from './session-facts'
@@ -174,6 +174,8 @@ export interface SessionObserversDeps {
   onTranscriptDirty(path: string): void
   /** The hook payload's live cwd — feeds the session cwd tracker. */
   cwdTracker: Pick<SessionCwdTracker, 'onHookCwd'>
+  /** A git attribution for a session, for its terminal driver (POD-8004). Absent (tests): dropped. */
+  onGitActivity?: (activity: SessionGitActivityOut) => void
   /** Test/embedding override for the otherwise canonical harness registry. */
   harnessAdapterFor?: typeof harnessAdapterFor
   /** Test seam for deterministically fencing an in-flight Claude bootstrap capture. */
@@ -268,7 +270,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const titleSeen: SessionTitles['seen'] = (sessionId, agentKind, title, source) =>
     deps.titles?.seen(sessionId, agentKind, title, source)
   // Git attribution capture [POD-98]: brackets shell tool calls with HEAD reads.
-  const gitCapture = createGitCapture({ send })
+  const gitCapture = createGitCapture({ send: (activity) => deps.onGitActivity?.(activity) })
   const adapterForKind = deps.harnessAdapterFor ?? harnessAdapterFor
   // One timer fans out every transcript/native-state stat poll in this daemon;
   const captureTranscript = deps.captureClaudeTranscript ?? captureClaudeTranscript

@@ -1801,7 +1801,7 @@ it('forwards superseded observations live and replays only retained events after
     {
       type: 'runtimeEvent',
       sessionId: asSessionId('s'),
-      event: { ...envelope, t: 'workspace', ev: { ev: 'cwd-changed', cwd: '/repo' } },
+      event: { ...envelope, t: 'state', change: { kind: 'activity' }, turnEpoch: 2 },
     },
   ]
   const bootstrap = {

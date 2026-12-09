@@ -280,6 +280,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
     sessionActivityReport: machineReportsOf(reportStore).kinds.sessionActivity,
     sessionAuthReport: machineReportsOf(reportStore).kinds.sessionAuth,
+    sessionCwdReport: machineReportsOf(reportStore).kinds.sessionCwd,
     sessionFactReports: {
       model: machineReportsOf(reportStore).kinds.sessionModel,
       mode: machineReportsOf(reportStore).kinds.sessionMode,

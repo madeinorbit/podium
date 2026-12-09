@@ -1,6 +1,6 @@
-import type { SessionId } from '@podium/model'
 import { execFile } from 'node:child_process'
 import { hookEventName, hookString } from '@podium/harness/adapters/shared/hook-fields'
+import type { SessionId } from '@podium/model'
 
 /**
  * Per-session git attribution capture [POD-98] — the daemon half of "did THIS
@@ -37,8 +37,13 @@ import { hookEventName, hookString } from '@podium/harness/adapters/shared/hook-
  * clear so a replacement starts clean.
  */
 
+/**
+ * One attribution, handed in process to the session's terminal driver, which carries it to the
+ * server as the runtime event `workspace`/`git-activity` (kept until confirmed). Every session that
+ * posts hooks has a terminal driver; there is no frame (POD-8004).
+ */
 export interface SessionGitActivityOut {
-  type: 'sessionGitActivity'
+  type: 'terminalGitActivity'
   sessionId: SessionId
   commits?: string[]
   touched?: string[]
@@ -120,7 +125,7 @@ export function createGitCapture(opts: {
       const head = await run(['rev-parse', 'HEAD'], cwd)
       // Fence C — register post-read drop: clear/rebind during the rev-parse.
       if (generationOf(sessionId) !== gen) return
-      if (head !== null) opts.send({ type: 'sessionGitActivity', sessionId })
+      if (head !== null) opts.send({ type: 'terminalGitActivity', sessionId })
     })
   }
 
@@ -170,7 +175,7 @@ export function createGitCapture(opts: {
           // stale sha list must never be sent to the replacement).
           if (generationOf(sessionId) !== gen) return
           const commits = list !== null ? list.split('\n').filter(Boolean) : [after]
-          if (commits.length > 0) opts.send({ type: 'sessionGitActivity', sessionId, commits })
+          if (commits.length > 0) opts.send({ type: 'terminalGitActivity', sessionId, commits })
         })
         return
       }
@@ -188,7 +193,7 @@ export function createGitCapture(opts: {
         if (sent.has(filePath)) return
         sent.add(filePath)
         touchedSent.set(sessionId, sent)
-        opts.send({ type: 'sessionGitActivity', sessionId, touched: [filePath] })
+        opts.send({ type: 'terminalGitActivity', sessionId, touched: [filePath] })
       }
     },
     clearSession(sessionId) {

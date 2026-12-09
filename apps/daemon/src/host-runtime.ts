@@ -275,7 +275,11 @@ import { TopicWatchRegistry } from './topics/watch-registry'
 import { restartAsServer, retireTargetDaemonAfterAcknowledgement } from './transfer-lifecycle'
 import { swapHeadlessBundle } from './update-install'
 import { DiscoveryWorkerClient } from './worker-client'
-import { createCwdResolver, createSessionCwdTracker } from './worktree-resolve'
+import {
+  createCwdResolver,
+  createSessionCwdTracker,
+  type SessionCwdValues,
+} from './worktree-resolve'
 
 const log = createLogger('daemon:host')
 /**
@@ -465,6 +469,8 @@ export async function createDaemonHostRuntime(args: {
   sessionActivityReport?: SessionActivityKeeperDeps['report']
   /** The `sessionAuth` value kind (POD-8003). Absent (tests): sign-in is not reported. */
   sessionAuthReport?: DaemonContext['sessionAuthReport']
+  /** The `sessionCwd` value kind (POD-8004). Absent (tests): the folder is not reported. */
+  sessionCwdReport?: SessionCwdValues
   /** The `sessionModel`, `sessionMode` and `sessionColor` kinds (POD-8002). Absent (tests): the
    *  three are not reported. */
   sessionFactReports?: SessionFactsDeps
@@ -526,10 +532,21 @@ export async function createDaemonHostRuntime(args: {
   /** Each session's model, mode and colour, kept as report values (POD-8002). */
   const facts = createSessionFacts(args.sessionFactReports ?? {})
   /**
+   * THE FOLDER EACH SESSION WORKS IN (POD-8004): the hook-reported folder resolved to its
+   * checkout's root, kept as the session's `sessionCwd` report value, its one path to the server.
+   * Seeded from the stored values, so a restart reports nothing for a session that did not move.
+   * The terminal driver is told the root for its snapshot.
+   */
+  const sessionCwdTracker = createSessionCwdTracker({
+    resolver: createCwdResolver(),
+    ...(args.sessionCwdReport ? { values: args.sessionCwdReport } : {}),
+    moved: (sessionId, cwd) => terminalRuntime?.observe({ type: 'terminalCwd', sessionId, cwd }),
+  })
+  /**
    * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
-   * (POD-7679), its last-active time (POD-7678), its model, mode and colour (POD-8002), and its
-   * sign-in (POD-8003). A report of any that already waits is still sent. `retain` does the same
-   * for every session not held at start.
+   * (POD-7679), its last-active time (POD-7678), its model, mode and colour (POD-8002), its
+   * sign-in (POD-8003) and its folder (POD-8004). A report of any that already waits is still
+   * sent. `retain` does the same for every session not held at start.
    */
   const sessionValues = {
     drop(sessionId: SessionId): void {
@@ -537,12 +554,14 @@ export async function createDaemonHostRuntime(args: {
       args.sessionLastActive?.drop(sessionId)
       facts.drop(sessionId)
       args.sessionAuthReport?.remove(sessionId)
+      sessionCwdTracker.clear(sessionId)
     },
     retain(sessionIds: ReadonlySet<string>): void {
       activity.retain(sessionIds)
       args.sessionLastActive?.retain(sessionIds)
       facts.retain(sessionIds)
       args.sessionAuthReport?.retain(sessionIds)
+      sessionCwdTracker.retain(sessionIds)
     },
   }
   /**
@@ -920,19 +939,6 @@ export async function createDaemonHostRuntime(args: {
     background: opts.discovery?.background ?? true,
     intervalMs: opts.discovery?.scanIntervalMs ?? DEFAULT_DISCOVERY_SCAN_INTERVAL_MS,
   })
-  const sessionCwdTracker = createSessionCwdTracker({
-    resolver: createCwdResolver(),
-    send: ({ sessionId, cwd, kind, branch, repoRoot, explicit }) =>
-      send({
-        type: 'sessionCwd',
-        sessionId,
-        cwd,
-        kind,
-        ...(branch ? { branch } : {}),
-        ...(repoRoot ? { repoRoot } : {}),
-        ...(explicit ? { explicit: true } : {}),
-      }),
-  })
   const gates = createReattachGates()
   // A native Claude login emits a terminal success line before its credential
   // store is necessarily observable by any portable file detector. Keep the
@@ -959,6 +965,8 @@ export async function createDaemonHostRuntime(args: {
     transcriptRoot: join(identityStateDir, 'transcripts'),
     onTranscriptDirty: (path) => discoveryLoop.markConversationDirty(path),
     cwdTracker: sessionCwdTracker,
+    // Commits and touched files reach the server only on the driver's runtime event stream.
+    onGitActivity: (activity) => terminalRuntime?.observe(activity),
     onState: (observation) => terminalRuntime?.observeState(observation),
     // POD-7682: the observers accept their own observations against the checkpoints in the
     // daemon database and hand each one to the terminal driver in process.

@@ -30,6 +30,10 @@
  * session, with no smallest gap; an unchanged reading stores nothing.
  * `machineInventory` and `machineHarnessDescriptors` (POD-8005) keep one value each in the
  * generic table, under a constant key: each probe sets them, and an equal value stores nothing.
+ * `sessionCwd` (POD-8004) keeps the root of the checkout each session works in in the generic
+ * table, one per session, with no smallest gap. An unchanged root stores nothing; a declaration
+ * carries its time, so each one is stored. `worktree-resolve.ts`'s tracker sets, seeds itself
+ * from and removes them.
  */
 import type { ObservedAgentState } from '@podium/harness'
 import type { AgentRuntimeState } from '@podium/model'
@@ -69,6 +73,7 @@ export interface DaemonReportKinds {
   readonly sessionAuth: ReportValue<MachineReportBody<'sessionAuth'>>
   readonly machineInventory: ReportValue<MachineReportBody<'machineInventory'>>
   readonly machineHarnessDescriptors: ReportValue<MachineReportBody<'machineHarnessDescriptors'>>
+  readonly sessionCwd: ReportValue<MachineReportBody<'sessionCwd'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -213,5 +218,7 @@ function declareDaemonReportKinds(
     machineHarnessDescriptors: store.value(kinds.machineHarnessDescriptors, {
       key: () => MACHINE_VALUE_KEY,
     }),
+    // The folder a session works in (POD-8004): equal bodies store nothing.
+    sessionCwd: store.value(kinds.sessionCwd, { key: (body) => body.sessionId }),
   }
 }

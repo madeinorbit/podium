@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process'
+import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import {
   machinePathBasename,
@@ -7,6 +8,10 @@ import {
   machinePathsEqual,
   resolveMachinePath,
 } from '@podium/model'
+import type { SessionCwdReport } from '@podium/protocol/daemon'
+import type { ReportValue } from './db'
+
+const log = createLogger('daemon:session')
 
 /** Where a directory sits in git's worktree layout:
  *  - `main`     — the repo's PRIMARY checkout. Never a workspace: agents step into
@@ -79,7 +84,9 @@ export function parseWorktreeInfo(cwd: string, out: string | null): WorktreeInfo
   if (lines.length !== 3 || lines.some((l) => l.startsWith('-'))) return null
   const [root, gitDir, commonDir] = lines as [string, string, string]
   const common = resolveMachinePath(cwd, commonDir)
-  const kind: WorktreeKind = machinePathsEqual(resolveMachinePath(cwd, gitDir), common) ? 'main' : 'worktree'
+  const kind: WorktreeKind = machinePathsEqual(resolveMachinePath(cwd, gitDir), common)
+    ? 'main'
+    : 'worktree'
   const repoRoot = machinePathBasename(common) === '.git' ? machinePathDirname(common) : undefined
   return { root, kind, ...(repoRoot ? { repoRoot } : {}) }
 }
@@ -131,28 +138,20 @@ export function createCwdResolver(opts?: {
   }
 }
 
-/** One `sessionCwd` send: the worktree a session now sits in, plus what the daemon
- *  knows about that directory — the daemon is the only side that can run git here. */
-export interface SessionCwdUpdate {
-  sessionId: SessionId
-  /** The resolved worktree root (not the raw cwd). */
-  cwd: string
-  kind: WorktreeKind
-  /** Branch checked out there; only looked up for a real worktree. */
-  branch?: string
-  repoRoot?: string
-  /** The agent DECLARED this worktree (`podium worktree`) rather than being observed
-   *  wandering into it. */
-  explicit?: boolean
-}
+/** The `sessionCwd` report kind (POD-8004), as the tracker uses it. */
+export type SessionCwdValues = Pick<
+  ReportValue<SessionCwdReport>,
+  'set' | 'remove' | 'retain' | 'values'
+>
 
 export interface SessionCwdTracker {
-  /** Feed one hook payload's cwd; resolves it to a worktree root and emits
-   *  `send` only when the session's resolved root actually changes. */
+  /** Feed one hook payload's cwd; resolves it to a worktree root and reports it
+   *  only when the session's resolved root actually changes. */
   onHookCwd(sessionId: SessionId, cwd: string): Promise<void>
   /** Agent-declared worktree (`podium worktree` via the loopback relay). Resolves
-   *  `path` to its worktree root, sends if it differs from the last sent root,
-   *  supersedes any in-flight hook resolution, and returns the resolved root.
+   *  `path` to its worktree root, reports it with the time of the declaration
+   *  (even the root the session already has), supersedes any in-flight hook
+   *  resolution, and returns the resolved root.
    *  The pin is STICKY: hook-observed cwds can no longer re-home the session
    *  (a `cd` into another checkout for one command doesn't bounce it); only a
    *  new `podium worktree` (or session exit) moves it again. */
@@ -182,12 +181,18 @@ export interface SessionCwdTracker {
    *
    *  Undefined until a hook reports; callers fall back to the root. */
   rawCwd(sessionId: SessionId): string | undefined
-  /** Forget a session (on exit) so a respawn re-reports from scratch. */
+  /** Forget a session (on exit, or when the daemon no longer holds it), and remove its
+   *  reported value, so a respawn re-reports from scratch. A report that already waits
+   *  is still sent. */
   clear(sessionId: SessionId): void
+  /** {@link clear} every session not in `sessionIds` (the held sessions at start). */
+  retain(sessionIds: ReadonlySet<string>): void
 }
 
 /**
- * Per-session cwd → worktree-root change tracker feeding `sessionCwd` sends.
+ * Per-session cwd → worktree-root change tracker setting the `sessionCwd` report value
+ * (POD-8004): the folder's one path to the server. A move while the link is down waits on the
+ * machine; only the newest folder of a session is sent after the reconnect.
  *
  * Why resolve at all: hook payloads carry the agent's LIVE shell directory, which
  * follows every `cd` — including into subdirectories of the same worktree. The
@@ -197,19 +202,45 @@ export interface SessionCwdTracker {
  * (EnterWorktree, cd into another checkout) regroup the session.
  *
  * Two dedup layers: raw cwd (skip re-resolving the dir we're already in) and
- * resolved root (a subdir cd resolves to the same root → no send). A per-session
+ * resolved root (a subdir cd resolves to the same root → no report). A per-session
  * sequence number drops stale async resolutions so a slow git call for an old cwd
- * can't overwrite a newer one.
+ * can't overwrite a newer one. The resolved roots are seeded from the kind's stored
+ * values at start, so a daemon restart reports nothing for a session that did not move.
  */
 export function createSessionCwdTracker(opts: {
   resolver: CwdResolver
   /** Branch lookup for a resolved worktree root. Injectable for tests; defaults to
    *  the real (uncached) git call. */
   branch?: (root: string) => Promise<string | null>
-  send: (update: SessionCwdUpdate) => void
+  /** The `sessionCwd` report kind. Absent (tests without a database): nothing is reported. */
+  values?: SessionCwdValues
+  /** The session now works in `root`: the terminal driver keeps it for its snapshot. */
+  moved?: (sessionId: SessionId, root: string) => void
+  now?: () => number
 }): SessionCwdTracker {
   const lastRawCwd = new Map<string, string>()
   const lastSentRoot = new Map<string, string>()
+  const now = opts.now ?? Date.now
+  try {
+    for (const body of opts.values?.values() ?? []) lastSentRoot.set(body.sessionId, body.cwd)
+  } catch (err) {
+    log.warn('stored session folders not read', { err })
+  }
+  /** Set the session's value and tell the driver. A failed write loses this move only. */
+  const report = (body: SessionCwdReport): void => {
+    try {
+      opts.values?.set(body)
+    } catch (err) {
+      log.warn('session folder not stored', { err, sessionId: body.sessionId })
+    }
+    opts.moved?.(body.sessionId, body.cwd)
+  }
+  const forget = (sessionId: string): void => {
+    lastRawCwd.delete(sessionId)
+    lastSentRoot.delete(sessionId)
+    seq.delete(sessionId)
+    pinned.delete(sessionId)
+  }
   const seq = new Map<string, number>()
   // Sessions pinned to their worktree: by birth (setLaunchCwd) or by declaration
   // (`podium worktree`). A pin means hook-observed wandering can no longer re-home
@@ -217,22 +248,22 @@ export function createSessionCwdTracker(opts: {
   const pinned = new Set<string>()
   const lookupBranch = opts.branch ?? gitBranch
 
-  /** Build the send for a resolved root. Only a real worktree gets a branch: main is
-   *  never adopted as a workspace, and a non-git directory has no branch to read. */
+  /** Build the value for a resolved root. Only a real worktree gets a branch: main is
+   *  never adopted as a workspace, and a non-git directory has no branch to read. A
+   *  declaration carries its time, so each one is a new value. */
   const update = async (
     sessionId: SessionId,
     info: WorktreeInfo,
-    explicit?: boolean,
-  ): Promise<SessionCwdUpdate> => {
-    const branch =
-      info.kind === 'worktree' ? await lookupBranch(info.root).catch(() => null) : null
+    declared?: boolean,
+  ): Promise<SessionCwdReport> => {
+    const branch = info.kind === 'worktree' ? await lookupBranch(info.root).catch(() => null) : null
     return {
       sessionId,
       cwd: info.root,
       kind: info.kind,
       ...(branch ? { branch } : {}),
       ...(info.repoRoot ? { repoRoot: info.repoRoot } : {}),
-      ...(explicit ? { explicit: true } : {}),
+      ...(declared ? { declaredAt: new Date(now()).toISOString() } : {}),
     }
   }
 
@@ -260,7 +291,7 @@ export function createSessionCwdTracker(opts: {
       const next = await update(sessionId, info)
       if (seq.get(sessionId) !== mySeq) return // the branch lookup is another await
       lastSentRoot.set(sessionId, info.root)
-      opts.send(next)
+      report(next)
     },
     async setExplicit(sessionId, path) {
       // Bump the sequence so an in-flight hook resolution can't overwrite this,
@@ -271,9 +302,10 @@ export function createSessionCwdTracker(opts: {
       lastRawCwd.delete(sessionId)
       pinned.add(sessionId)
       const info = await opts.resolver.resolve(path)
-      // Explicit declarations ALWAYS send (no root dedup): beyond regrouping,
-      // the server stamps the worktree onto the session's attached issue — which
-      // must happen even when the session is already grouped under this root.
+      // Explicit declarations ALWAYS report (no root dedup; `declaredAt` makes each
+      // one a new value): beyond regrouping, the server stamps the worktree onto the
+      // session's attached issue — which must happen even when the session is
+      // already grouped under this root.
       const next = await update(sessionId, info, true)
       // …unless a NEWER declaration already superseded this one while we resolved:
       // sending now would land the two out of order and leave the server on the
@@ -281,7 +313,7 @@ export function createSessionCwdTracker(opts: {
       // the caller asked what `path` resolves to, and that answer is unchanged.
       if (seq.get(sessionId) !== mySeq) return info.root
       lastSentRoot.set(sessionId, info.root)
-      opts.send(next)
+      report(next)
       return info.root
     },
     async setLaunchCwd(sessionId, cwd) {
@@ -326,16 +358,27 @@ export function createSessionCwdTracker(opts: {
       const next = await update(sessionId, info)
       if (seq.get(sessionId) !== mySeq) return
       lastSentRoot.set(sessionId, info.root)
-      opts.send(next)
+      report(next)
     },
     rawCwd(sessionId) {
       return lastRawCwd.get(sessionId)
     },
     clear(sessionId) {
-      lastRawCwd.delete(sessionId)
-      lastSentRoot.delete(sessionId)
-      seq.delete(sessionId)
-      pinned.delete(sessionId)
+      forget(sessionId)
+      try {
+        opts.values?.remove(sessionId)
+      } catch (err) {
+        log.warn('could not remove a session folder', { err, sessionId })
+      }
+    },
+    retain(sessionIds) {
+      for (const sessionId of [...lastSentRoot.keys(), ...pinned, ...lastRawCwd.keys()])
+        if (!sessionIds.has(sessionId)) forget(sessionId)
+      try {
+        opts.values?.retain(sessionIds)
+      } catch (err) {
+        log.warn('could not forget the folders of sessions no longer held', { err })
+      }
     },
   }
 }

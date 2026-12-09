@@ -553,7 +553,7 @@ describe('daemon multi-bridge', () => {
     expect(launchOpts.at(-1)?.newSessionId).toBeUndefined()
   })
 
-  it('forwards a changed cwd from the hook payload as sessionCwd (de-duped)', async () => {
+  it('reports a changed cwd from the hook payload as the sessionCwd value (de-duped)', async () => {
     send({ type: 'spawn', sessionId: 's1', agentKind: 'claude-code', cwd: '/tmp', geometry: G })
     await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === 's1'))
 
@@ -571,7 +571,7 @@ describe('daemon multi-bridge', () => {
       ),
     )
 
-    // A second hook with the SAME cwd forwards nothing further (daemon de-dup).
+    // A second hook with the SAME cwd reports nothing further (daemon de-dup).
     const count = (): number => received.filter((m) => m.type === 'sessionCwd').length
     const before = count()
     await post('/repo/.worktrees/feat')
@@ -629,7 +629,7 @@ describe('daemon multi-bridge', () => {
   it('session.setWorktree on the loopback relay restamps the session worktree locally', async () => {
     // The agent-initiated channel: `podium worktree <path>` POSTs to the agent-relay
     // loopback; the daemon handles session.setWorktree itself (never forwarded to
-    // the server's tracker relay) — validate, resolve to git toplevel, sessionCwd.
+    // the server's tracker relay) — validate, resolve to git toplevel, report sessionCwd.
     const repo = join(trackTmp('podium-setwt-'), 'repo')
     mkdirSync(join(repo, 'sub'), { recursive: true })
     execFileSync('git', ['-C', repo, 'init', '-q'])
@@ -651,7 +651,7 @@ describe('daemon multi-bridge', () => {
       received.some((m) => m.type === 'sessionCwd' && m.sessionId === 'sWt' && m.cwd === repo),
     )
 
-    // Relative and nonexistent paths are rejected without a sessionCwd send.
+    // Relative and nonexistent paths are rejected without a sessionCwd report.
     const rel = (await (await post({ path: 'sub' })).json()) as { ok: boolean }
     expect(rel.ok).toBe(false)
     const gone = (await (await post({ path: join(repo, 'nope') })).json()) as { ok: boolean }

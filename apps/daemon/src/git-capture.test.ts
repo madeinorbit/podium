@@ -73,10 +73,18 @@ describe('git-capture', () => {
       },
     })
     // Grok Build native hooks: camelCase hookEventName + toolName.
-    cap.onHookPayload(asSessionId('s1'), { hookEventName: 'PreToolUse', toolName: 'Bash', cwd: '/repo' })
+    cap.onHookPayload(asSessionId('s1'), {
+      hookEventName: 'PreToolUse',
+      toolName: 'Bash',
+      cwd: '/repo',
+    })
     await settle()
     head = 'bbb'
-    cap.onHookPayload(asSessionId('s1'), { hookEventName: 'PostToolUse', toolName: 'Bash', cwd: '/repo' })
+    cap.onHookPayload(asSessionId('s1'), {
+      hookEventName: 'PostToolUse',
+      toolName: 'Bash',
+      cwd: '/repo',
+    })
     await settle()
     const commitMsgs = sent.filter((m) => m.commits)
     expect(commitMsgs).toHaveLength(1)
@@ -103,7 +111,7 @@ describe('git-capture', () => {
     cap.onHookPayload(asSessionId('s1'), { hook_event_name: 'SessionStart', cwd: '/repo' })
     cap.onHookPayload(asSessionId('s1'), { hook_event_name: 'SessionStart', cwd: '/repo' })
     await settle()
-    expect(sent).toEqual([{ type: 'sessionGitActivity', sessionId: 's1' }])
+    expect(sent).toEqual([{ type: 'terminalGitActivity', sessionId: 's1' }])
   })
 
   it('never registers a session outside git', async () => {
@@ -129,7 +137,7 @@ describe('git-capture', () => {
     cap.onHookPayload(asSessionId('s1'), post('BashOutput'))
     await settle()
     expect(run).not.toHaveBeenCalled()
-    expect(sent).toEqual([{ type: 'sessionGitActivity', sessionId: 's1' }])
+    expect(sent).toEqual([{ type: 'terminalGitActivity', sessionId: 's1' }])
   })
 
   it('reports edit-tool touches once per file', async () => {
@@ -356,7 +364,9 @@ describe('git-capture', () => {
     await settle()
     await settle()
     await settle()
-    expect(run.mock.calls.some((c) => (c[0] as string[]).join(' ').startsWith('rev-list'))).toBe(false)
+    expect(run.mock.calls.some((c) => (c[0] as string[]).join(' ').startsWith('rev-list'))).toBe(
+      false,
+    )
     expect(sent.filter((m) => m.commits)).toEqual([])
   })
 
@@ -387,7 +397,9 @@ describe('git-capture', () => {
       await settle()
       if (run.mock.calls.some((c) => (c[0] as string[]).join(' ').startsWith('rev-list'))) break
     }
-    expect(run.mock.calls.some((c) => (c[0] as string[]).join(' ').startsWith('rev-list'))).toBe(true)
+    expect(run.mock.calls.some((c) => (c[0] as string[]).join(' ').startsWith('rev-list'))).toBe(
+      true,
+    )
     cap.clearSession(sid)
     releaseList('sha1\nsha2')
     await settle()
