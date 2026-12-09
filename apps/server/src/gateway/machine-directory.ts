@@ -19,7 +19,6 @@
  * POD-1079 fills them in without touching the handshake.
  */
 
-import { machineHelloTranscript } from '@podium/protocol'
 import { asMachineId, type MachineId } from '@podium/model'
 import type {
   BindingConfirmations,
@@ -30,6 +29,7 @@ import type {
   ResolvedMachine,
   UpdateKeyRotation,
 } from '@podium/protocol'
+import { machineHelloTranscript } from '@podium/protocol'
 import type { PairingGrant } from '../modules/machines/service'
 
 export interface MachineAuthenticationInput {
@@ -65,7 +65,11 @@ export type MachineAuthenticationResult =
 /** The async store-backed slice of `MachinesService` this adapter needs. */
 export interface MachineAuthenticator {
   readonly installationId?: string
-  rotateCredential?(machineId: MachineId, rotation: import('@podium/protocol').MachineCredentialRotation, transcript: string): Promise<boolean>
+  rotateCredential?(
+    machineId: MachineId,
+    rotation: import('@podium/protocol').MachineCredentialRotation,
+    transcript: string,
+  ): Promise<boolean>
   authenticateDaemon(
     frame: MachineAuthenticationInput,
     options?: MachineDirectoryOptions,
@@ -158,7 +162,9 @@ export const createMachineDirectory = (
   },
 
   /**
-   * ADR 5 D5 row 3, first contact. Single-use, short-TTL codes (`PairingManager`).
+   * ADR 5 D5 row 3, first contact. Single-use, short-TTL codes (`PairingManager`), saved as
+   * hashed rows of the workspace (`machine_pairing_codes`, POD-7998), so any server process
+   * redeems a code once.
    *
    * The peer's `machineId` is a REQUEST. `authenticateDaemon` refuses when that
    * id already has a row, so a pair code cannot rebind another machine's token
@@ -210,13 +216,33 @@ export const createResolvedMachineDirectory = (
 ): MachineDirectory => ({
   verifyMachineKey(credential, observed) {
     if (!credential.proof) return null
-    const auth = machines.authenticateDaemon({
-      type: 'hello', machineId: asMachineId(credential.machineHint), token: '',
-      hostname: observed?.hostname ?? credential.machineHint,
-      keyProof: { transcript: machineHelloTranscript({ machineId: credential.machineHint, ...credential.proof }), signature: credential.proof.signature },
-    }, options)
-    return auth.ok ? resolved(auth.machineId, auth.name, undefined, auth.updatePubkey,
-      auth.updateKeyRotations, auth.legacyBindingOwners, auth.bindingConfirmations) : null
+    const auth = machines.authenticateDaemon(
+      {
+        type: 'hello',
+        machineId: asMachineId(credential.machineHint),
+        token: '',
+        hostname: observed?.hostname ?? credential.machineHint,
+        keyProof: {
+          transcript: machineHelloTranscript({
+            machineId: credential.machineHint,
+            ...credential.proof,
+          }),
+          signature: credential.proof.signature,
+        },
+      },
+      options,
+    )
+    return auth.ok
+      ? resolved(
+          auth.machineId,
+          auth.name,
+          undefined,
+          auth.updatePubkey,
+          auth.updateKeyRotations,
+          auth.legacyBindingOwners,
+          auth.bindingConfirmations,
+        )
+      : null
   },
 
   verifyMachineToken(

@@ -3,8 +3,9 @@
  *
  * What authenticates it: a pair code from the join token (`JoinPayload` embeds
  * `serverUrl` + `pairCode`), redeemed through {@link MachineDirectory}. Codes are
- * single-use, short-TTL and memory-held (`PairingManager`), so a redeemed or
- * expired code authenticates nothing.
+ * single-use and short-TTL, saved by the server as hashed database rows
+ * (`PairingManager`), so a redeemed or expired code authenticates nothing, in any
+ * server process.
  *
  * What it may then address: what its machine principal is authorized for. The
  * pairer becomes the machine's OWNER (readiness §3.1.4 M3) and a newly paired
