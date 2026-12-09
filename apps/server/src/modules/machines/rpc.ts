@@ -124,6 +124,7 @@ import {
   type DaemonRequestKind,
   type DaemonRequestPort,
   daemonRequestKind,
+  type OfflineCause,
 } from '../daemon-request'
 import type { MemoryService } from '../memory/service'
 import type { MemoryReader } from '../memory/types'
@@ -133,7 +134,7 @@ import { type HandoffStageToken, stageTokenAsFrozenWireField } from '../sessions
 import { sessionPostureFor } from '../sessions/session-posture'
 import { mergeLatestTranscriptPage } from '../sessions/terminal'
 import type { ServerPlacement } from '../updates/service'
-import { isRefusedSend, REPO_ROOT_UNCHECKED } from './refused-send'
+import { isRefusedSend, REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 
 const SCAN_TIMEOUT_MS = 10_000
 const FILE_RPC_TIMEOUT_MS = 10_000
@@ -619,7 +620,11 @@ export class DaemonRpcService {
   constructor(private readonly deps: DaemonRpcDeps) {
     this.broker =
       deps.broker ??
-      new DaemonRequestBroker({ toMachine: deps.toMachine, defaultMachine: deps.defaultMachine })
+      new DaemonRequestBroker({
+        toMachine: deps.toMachine,
+        defaultMachine: deps.defaultMachine,
+        linked: (machineId) => deps.hasDaemon(machineId),
+      })
   }
 
   /** Globally-unique requestId mint — shared with the headless module so its
@@ -651,8 +656,46 @@ export class DaemonRpcService {
     onTimeout: () => T,
     build: (requestId: string) => ControlMessage | Promise<ControlMessage>,
     machineId?: MachineId,
+    onOffline?: (cause: OfflineCause) => T | Promise<T>,
   ): Promise<T> {
-    return await this.broker.request({ kind, timeoutMs, onTimeout, build, machineId })
+    return await this.broker.request({
+      kind,
+      timeoutMs,
+      onTimeout,
+      build,
+      machineId,
+      ...(onOffline ? { onOffline } : {}),
+    })
+  }
+
+  /**
+   * A family whose frame goes only over a live, judged link (a login file, a
+   * server promotion, a context read) was refused at the send when the machine had
+   * no link; its callers handle that refusal. Kept: `not-sent` rejects with the
+   * same `RefusedSendError`. A link lost while it waited answers the timeout value.
+   */
+  private refusedOffline<T>(machineId: MachineId, onTimeout: () => T) {
+    return (cause: OfflineCause): T => {
+      if (cause === 'not-sent') throw new RefusedSendError(`no daemon is connected to ${machineId}`)
+      return onTimeout()
+    }
+  }
+
+  /**
+   * THE WORDS FOR A PERSON when the machine has no link here (POD-8023): said at
+   * once, in place of a timeout. Only for the families a person waits on whose
+   * result carries a text; every other family answers its timeout value.
+   */
+  private async offlineText(machineId: MachineId, cause: OfflineCause): Promise<string> {
+    let name: string = machineId
+    try {
+      name = await this.deps.machineName(machineId)
+    } catch {
+      // The id says which machine as well as the name would.
+    }
+    return cause === 'not-sent'
+      ? `machine '${name}' is offline`
+      : `machine '${name}' went offline before it answered; the request may have run`
   }
 
   // ---- requests ----
@@ -689,20 +732,17 @@ export class DaemonRpcService {
     machineId: MachineId,
     signal: AbortSignal,
   ): Promise<ContextReadResult> {
+    const onTimeout = () => ({
+      sessionId: input.sessionId,
+      result: contextReadFailure(input.read, 'unavailable', 'timed-out', 'Context read timed out'),
+    })
     const reply = await this.broker.request({
       kind: CONTEXT_READ,
       machineId,
       timeoutMs: input.read.timeoutMs,
       build: (requestId) => ({ type: 'runtimeContextReadRequest', requestId, ...input }),
-      onTimeout: () => ({
-        sessionId: input.sessionId,
-        result: contextReadFailure(
-          input.read,
-          'unavailable',
-          'timed-out',
-          'Context read timed out',
-        ),
-      }),
+      onTimeout,
+      onOffline: this.refusedOffline(machineId, onTimeout),
       cancellation: {
         signal,
         onAbort: () => ({
@@ -856,6 +896,7 @@ export class DaemonRpcService {
         ...(input.currentName === undefined ? {} : { currentName: input.currentName }),
       }),
       machineId,
+      async (cause) => ({ error: await this.offlineText(machineId, cause) }),
     )
   }
 
@@ -877,6 +918,10 @@ export class DaemonRpcService {
         ...(input.destination ? { destination: input.destination } : {}),
       }),
       machineId,
+      async (cause) => ({
+        status: { state: 'logged-out' as const },
+        error: await this.offlineText(machineId, cause),
+      }),
     )
   }
 
@@ -1126,12 +1171,14 @@ export class DaemonRpcService {
     args?: Record<string, string>,
     machineId?: MachineId,
   ): Promise<OpResult> {
+    const target = asMachineId(machineId ?? (await this.deps.resolveMachine(undefined, cwd)))
     return await this.request(
       REPO_OP,
       35_000,
       () => ({ ok: false, output: 'no daemon answered the git request in time' }),
       (requestId) => ({ type: 'repoOpRequest', requestId, op, cwd, ...(args ? { args } : {}) }),
-      asMachineId(machineId ?? (await this.deps.resolveMachine(undefined, cwd))),
+      target,
+      async (cause) => ({ ok: false, output: await this.offlineText(target, cause) }),
     )
   }
 
@@ -1263,15 +1310,16 @@ export class DaemonRpcService {
     },
     machineId: MachineId,
   ): Promise<TurnReceipt> {
+    const unanswered = (): TurnReceipt => ({
+      outcome: 'unverified',
+      deliveredAs: input.delivery,
+      verificationWindowMs: RUNTIME_SEND_TIMEOUT_MS,
+      at: new Date().toISOString(),
+    })
     return await this.request(
       RUNTIME_SEND,
       RUNTIME_SEND_TIMEOUT_MS,
-      () => ({
-        outcome: 'unverified' as const,
-        deliveredAs: input.delivery,
-        verificationWindowMs: RUNTIME_SEND_TIMEOUT_MS,
-        at: new Date().toISOString(),
-      }),
+      unanswered,
       (requestId) => ({
         ...(input.rowId
           ? {
@@ -1314,6 +1362,16 @@ export class DaemonRpcService {
           : {}),
       }),
       machineId,
+      // OFFLINE IS NOT `unverified` (POD-8023): nothing was sent, so nothing can have
+      // been typed. `not_running` proves no write; the durable inbox keeps the row
+      // and forwards it again on the next bind.
+      (cause) =>
+        cause === 'not-sent'
+          ? {
+              outcome: 'refused' as const,
+              refusal: { reason: 'not_running' as const, detail: 'the machine is offline' },
+            }
+          : unanswered(),
     )
   }
 
@@ -1504,10 +1562,11 @@ export class DaemonRpcService {
     machineId: MachineId,
     options?: { propagation?: boolean; expectedFingerprint?: string },
   ): Promise<Omit<CredentialExportResultMessage, 'type' | 'requestId'>> {
+    const onTimeout = () => ({ bundles: [], unavailable: kinds })
     return await this.request(
       CREDENTIAL_EXPORT,
       15_000,
-      () => ({ bundles: [], unavailable: kinds }),
+      onTimeout,
       (requestId) => ({
         type: 'credentialExportRequest',
         requestId,
@@ -1518,6 +1577,7 @@ export class DaemonRpcService {
           : {}),
       }),
       machineId,
+      this.refusedOffline(machineId, onTimeout),
     )
   }
 
@@ -1588,10 +1648,11 @@ export class DaemonRpcService {
     machineId: MachineId,
     options?: { propagation?: boolean; expectedFingerprint?: string },
   ): Promise<Omit<CredentialInstallResultMessage, 'type' | 'requestId'>> {
+    const onTimeout = () => ({ installed: [], failed: bundles.map((bundle) => bundle.kind) })
     return await this.request(
       CREDENTIAL_INSTALL,
       15_000,
-      () => ({ installed: [], failed: bundles.map((bundle) => bundle.kind) }),
+      onTimeout,
       (requestId) => ({
         type: 'credentialInstallRequest',
         requestId,
@@ -1602,6 +1663,7 @@ export class DaemonRpcService {
           : {}),
       }),
       machineId,
+      this.refusedOffline(machineId, onTimeout),
     )
   }
 
@@ -1612,6 +1674,11 @@ export class DaemonRpcService {
     machineId: MachineId,
     confirmedConversations?: string[],
   ): Promise<HarnessActionResult> {
+    const offline = async (cause: OfflineCause): Promise<HarnessActionResult> => ({
+      ok: false,
+      error: await this.offlineText(machineId, cause),
+    })
+    if (!this.deps.hasDaemon(machineId)) return await offline('not-sent')
     if (!this.deps.daemonSupports?.(machineId, CAP_HARNESS_INSTALLS))
       return { ok: false, error: 'Update Podium on this machine to manage harness installs.' }
     switch (action) {
@@ -1622,6 +1689,7 @@ export class DaemonRpcService {
           () => ({ ok: false, error: 'The machine did not answer.' }),
           (requestId) => ({ type: 'harnessHomeInfoRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'remove-home':
         if (!confirmedConversations)
@@ -1640,6 +1708,7 @@ export class DaemonRpcService {
             confirmedConversations,
           }),
           machineId,
+          offline,
         )
 
       case 'install':
@@ -1652,6 +1721,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessInstallRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'check':
         return await this.request(
@@ -1663,6 +1733,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessCheckRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'back':
         return await this.request(
@@ -1674,6 +1745,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessBackRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'pause':
         return await this.request(
@@ -1685,6 +1757,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessPauseRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'resume':
         return await this.request(
@@ -1696,6 +1769,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessResumeRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'take-settings':
         return await this.request(
@@ -1707,6 +1781,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessTakeSettingsRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'remove-changes':
         return await this.request(
@@ -1718,6 +1793,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessRemoveChangesRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'changes':
         return await this.request(
@@ -1729,6 +1805,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessChangesRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'remove':
         return await this.request(
@@ -1740,6 +1817,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessRemoveRequest', requestId, harness }),
           machineId,
+          offline,
         )
       case 'cancel-install':
         if (!this.deps.daemonSupports?.(machineId, CAP_HARNESS_INSTALL_CANCEL))
@@ -1757,6 +1835,7 @@ export class DaemonRpcService {
           }),
           (requestId) => ({ type: 'harnessCancelInstallRequest', requestId, harness }),
           machineId,
+          offline,
         )
     }
   }
@@ -1850,6 +1929,7 @@ export class DaemonRpcService {
         ...(options.force ? { force: true } : {}),
       }),
       machineId,
+      async (cause) => ({ ok: false, error: await this.offlineText(machineId, cause) }),
     )
   }
 
@@ -2375,6 +2455,7 @@ export class DaemonRpcService {
         spec.onTimeout,
         (requestId) => build(requestId, repoRoot, worktreeRoot),
         machineId,
+        async (cause) => spec.refuse(await this.offlineText(machineId, cause)),
       )
     } catch (error) {
       if (isRefusedSend(error)) return spec.refuse(error.message)
@@ -2457,6 +2538,11 @@ export class DaemonRpcService {
           knownPath,
         }),
         session.machineId,
+        async (cause) => ({
+          ok: false,
+          path: input.path,
+          error: await this.offlineText(session.machineId, cause),
+        }),
       )
     }
     return await this.rootRequest(
@@ -2510,6 +2596,11 @@ export class DaemonRpcService {
           ...(input.length !== undefined ? { length: input.length } : {}),
         }),
         session.machineId, // the asset lives in the session's cwd on its machine
+        async (cause) => ({
+          ok: false,
+          path: input.path,
+          error: await this.offlineText(session.machineId, cause),
+        }),
       )
     }
     // Worktree-scoped variant (issue panel artifacts, worktree md images): same
@@ -2561,6 +2652,7 @@ export class DaemonRpcService {
         () => ({ ok: false, error: 'timeout' }),
         (requestId) => build(requestId, session.cwd),
         session.machineId,
+        async (cause) => ({ ok: false, error: await this.offlineText(session.machineId, cause) }),
       )
     }
     if (writesIntoGitDir(input.root, input.path)) return { ok: false, error: GIT_DIR_WRITE }
@@ -2817,17 +2909,18 @@ export class DaemonRpcService {
     vault: { vaultDataKey?: string | null; vaultCheck?: string } = {},
   ): Promise<Payload<ServerTransferResultMessage>> {
     this.serverTransferDigests.set(machineId + ':' + transferId, manifestDigest)
+    const onTimeout = () => ({
+      transferId,
+      operation: 'promote' as const,
+      ok: false,
+      state: 'uncertain' as const,
+      error: 'target promotion timed out; inspect the target before retrying',
+      errorCode: 'uncertain-commit' as const,
+    })
     return await this.request(
       SERVER_TRANSFER,
       120_000,
-      () => ({
-        transferId,
-        operation: 'promote',
-        ok: false,
-        state: 'uncertain',
-        error: 'target promotion timed out; inspect the target before retrying',
-        errorCode: 'uncertain-commit',
-      }),
+      onTimeout,
       (requestId) => ({
         type: 'serverTransferPromoteRequest',
         requestId,
@@ -2841,6 +2934,7 @@ export class DaemonRpcService {
         ...vault,
       }),
       machineId,
+      this.refusedOffline(machineId, onTimeout),
     )
   }
 

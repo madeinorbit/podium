@@ -32,6 +32,7 @@ function setup(
   const sent: unknown[] = []
   let rpc: DaemonRpcService
   const broker = new DaemonRequestBroker({
+    linked: () => true,
     defaultMachine: () => machineId,
     toMachine: (id, frame) => {
       const request = ControlMessage.parse(frame)

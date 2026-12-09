@@ -571,6 +571,7 @@ describe('the lake parts conversion', () => {
         now: Date.now,
         daemonRequest: new DaemonRequestBroker({
           toMachine: () => {},
+          linked: () => true,
           defaultMachine: () => machineId,
         }),
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),

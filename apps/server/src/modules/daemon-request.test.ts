@@ -29,6 +29,7 @@ function harness(defaultMachine = 'm1') {
     toMachine: (machineId, msg) => {
       sent.push({ machineId, msg })
     },
+    linked: () => true,
     defaultMachine: async () => asMachineId(defaultMachine),
   })
   const ask = async (machineId?: string) =>
@@ -60,6 +61,7 @@ afterEach(() => {
 describe('correlation', () => {
   it('a dispatch refusal rejects immediately without leaving a pending request or timer', async () => {
     const broker = new DaemonRequestBroker({
+      linked: () => true,
       defaultMachine: () => asMachineId('m1'),
       toMachine: () => {
         throw new Error('Upgrade the daemon before copying a login')
@@ -79,6 +81,7 @@ describe('correlation', () => {
 
   it('a refusal at the send, after the link was judged, rejects the same way (POD-7484)', async () => {
     const broker = new DaemonRequestBroker({
+      linked: () => true,
       defaultMachine: () => asMachineId('m1'),
       toMachine: async () => {
         throw new Error('refusing to send a login file to m1: its connection is not encrypted')
@@ -117,6 +120,7 @@ describe('correlation', () => {
       toMachine: (machineId, msg) => {
         sent.push({ machineId, msg })
       },
+      linked: () => true,
       defaultMachine: () => asMachineId(current),
     })
     const p = broker.request({
@@ -346,6 +350,7 @@ describe('server transfer RPC', () => {
       },
       serverPlacement: { kind: 'fleet', machineId: asMachineId('source-machine') },
       defaultMachine: () => 'source-machine',
+      hasDaemon: () => true,
     } as never)
 
     await rpc.serverTransferPrepare(
@@ -489,6 +494,7 @@ describe('server transfer RPC', () => {
         asMachineId('promoted-host'),
         asMachineId('next-target'),
       ],
+      hasDaemon: () => true,
     } as never)
 
     await expect(
@@ -561,5 +567,166 @@ describe('server transfer RPC', () => {
     ).resolves.toMatchObject({ ok: false, errorCode: 'identity-mismatch' })
     expect(sent).toHaveLength(1)
     expect(defaultMachine).not.toHaveBeenCalled()
+  })
+})
+
+describe('a machine with no link here (POD-8023)', () => {
+  /** A broker whose links are the set `linked`; every send is recorded. */
+  function offlineHarness(linked: Set<string>) {
+    const sent: { machineId: string; msg: ControlMessage }[] = []
+    const broker = new DaemonRequestBroker({
+      toMachine: (machineId, msg) => {
+        sent.push({ machineId, msg })
+      },
+      defaultMachine: () => asMachineId('m1'),
+      linked: (machineId) => linked.has(machineId),
+    })
+    const ask = (machineId: string, onOffline?: (cause: string) => { answer: string }) =>
+      broker.request({
+        kind: PROBE,
+        timeoutMs: 60_000,
+        onTimeout: () => ({ answer: 'timeout' }),
+        ...(onOffline ? { onOffline } : {}),
+        build: (requestId) => ({ type: 'scanRequest', requestId }),
+        machineId: asMachineId(machineId),
+      })
+    return { broker, sent, ask }
+  }
+
+  it('answers at once with the offline value and sends nothing, leaving no timer', async () => {
+    const h = offlineHarness(new Set(['m2']))
+    await expect(h.ask('m1', (cause) => ({ answer: `offline:${cause}` }))).resolves.toEqual({
+      answer: 'offline:not-sent',
+    })
+    expect(h.sent).toHaveLength(0)
+    expect(h.broker.inFlight).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
+    // Counterfactual: the linked machine is asked over its link.
+    const linked = h.ask('m2', () => ({ answer: 'offline' }))
+    await vi.waitFor(() => expect(h.sent).toHaveLength(1))
+    expect(h.sent[0]?.machineId).toBe('m2')
+    const requestId = (h.sent[0]?.msg as { requestId: string }).requestId
+    expect(h.broker.settle(PROBE, requestId, asMachineId('m2'), { answer: 'ok' })).toBe(true)
+    await expect(linked).resolves.toEqual({ answer: 'ok' })
+  })
+
+  it('a family with no offline words answers its timeout value, at once', async () => {
+    const h = offlineHarness(new Set())
+    await expect(h.ask('m1')).resolves.toEqual({ answer: 'timeout' })
+    expect(h.sent).toHaveLength(0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a link that goes while the frame is built: nothing is sent', async () => {
+    const links = new Set(['m1'])
+    const sent: ControlMessage[] = []
+    const broker = new DaemonRequestBroker({
+      toMachine: (_machineId, msg) => {
+        sent.push(msg)
+      },
+      defaultMachine: () => asMachineId('m1'),
+      linked: (machineId) => links.has(machineId),
+    })
+    const answer = await broker.request({
+      kind: PROBE,
+      timeoutMs: 60_000,
+      onTimeout: () => ({ answer: 'timeout' }),
+      onOffline: (cause) => ({ answer: cause }),
+      build: async (requestId) => {
+        links.delete('m1')
+        return { type: 'scanRequest', requestId }
+      },
+    })
+    expect(answer).toEqual({ answer: 'not-sent' })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('a closed link ends every request waiting on that machine at once, and only those', async () => {
+    const h = offlineHarness(new Set(['m1', 'm2']))
+    const onM1 = h.ask('m1', (cause) => ({ answer: `offline:${cause}` }))
+    const onM1Bare = h.ask('m1')
+    const onM2 = h.ask('m2', (cause) => ({ answer: `offline:${cause}` }))
+    await vi.waitFor(() => expect(h.sent).toHaveLength(3))
+
+    h.broker.linkClosed(asMachineId('m1'))
+
+    await expect(onM1).resolves.toEqual({ answer: 'offline:link-lost' })
+    await expect(onM1Bare).resolves.toEqual({ answer: 'timeout' })
+    expect(h.broker.inFlight).toBe(1)
+    const m2Request = (h.sent[2]?.msg as { requestId: string }).requestId
+    expect(h.broker.settle(PROBE, m2Request, asMachineId('m2'), { answer: 'ok' })).toBe(true)
+    await expect(onM2).resolves.toEqual({ answer: 'ok' })
+    expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('the words a person reads when the machine is offline (POD-8023)', () => {
+  function offlineRpc() {
+    const toMachine = vi.fn()
+    const rpc = new DaemonRpcService({
+      toMachine,
+      defaultMachine: () => asMachineId('laptop'),
+      resolveMachine: () => 'laptop',
+      hasDaemon: () => false,
+      daemonSupports: () => false,
+      machineName: async () => 'Laptop',
+      repoPaths: async () => ['/repo'],
+    } as never)
+    return { rpc, toMachine }
+  }
+
+  it('a git request, a uninstall and a harness action say the machine is offline, and send nothing', async () => {
+    const { rpc, toMachine } = offlineRpc()
+    const machineId = asMachineId('laptop')
+    await expect(rpc.repoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
+      ok: false,
+      output: "machine 'Laptop' is offline",
+    })
+    await expect(rpc.rootRepoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
+      ok: false,
+      output: "machine 'Laptop' is offline",
+    })
+    await expect(rpc.machineUninstall(machineId)).resolves.toEqual({
+      ok: false,
+      error: "machine 'Laptop' is offline",
+    })
+    await expect(rpc.harnessAction('install', 'claude-code', machineId)).resolves.toEqual({
+      ok: false,
+      error: "machine 'Laptop' is offline",
+    })
+    await expect(
+      rpc.dirOp('createFolder', machineId, { parentPath: '/repo', name: 'new' }),
+    ).resolves.toEqual({ error: "machine 'Laptop' is offline" })
+    await expect(rpc.readFile({ machineId, root: '/repo', path: '/repo/a.txt' })).resolves.toEqual({
+      ok: false,
+      path: '/repo/a.txt',
+      error: "machine 'Laptop' is offline",
+    })
+    expect(toMachine).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('a turn for an offline machine is refused as not running: nothing can have been typed', async () => {
+    const { rpc, toMachine } = offlineRpc()
+    await expect(
+      rpc.runtimeSend(
+        {
+          sessionId: 'session-1' as never,
+          rowId: 'row-1',
+          text: 'hello',
+          origin: 'controller' as never,
+          delivery: 'when-ready' as never,
+        },
+        asMachineId('laptop'),
+      ),
+    ).resolves.toMatchObject({ outcome: 'refused', refusal: { reason: 'not_running' } })
+    expect(toMachine).not.toHaveBeenCalled()
+  })
+
+  it('a login-file copy is refused at the send, as it always was', async () => {
+    const { rpc } = offlineRpc()
+    await expect(
+      rpc.credentialExport(['claude-code-state'], asMachineId('laptop')),
+    ).rejects.toThrow(/no daemon is connected/)
   })
 })

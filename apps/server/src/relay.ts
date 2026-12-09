@@ -1147,6 +1147,8 @@ export class SessionRegistry {
     let targetChanged: ((channel: UpdateChannel) => Promise<void>) | undefined
     // The condition topic is composed below the machines service (POD-6644).
     let machineConditionChanged: ((machineId: MachineId) => void) | undefined
+    // The request broker is built after the machines service; a closed link reaches it here.
+    let machineLinkClosed: ((machineId: MachineId) => void) | undefined
     // WHAT KIND OF CONNECTION EACH DAEMON IS ON (credential management §8).
     // Judged from the facts recorded at accept and this workspace's trusted
     // networks read from the store at each judgement (POD-7484), so an admin's
@@ -1195,6 +1197,7 @@ export class SessionRegistry {
         await this.store.grants.machineRecordWrites.compare(write, writer),
       daemonLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
       conditionChanged: (machineId) => machineConditionChanged?.(machineId),
+      linkClosed: (machineId) => machineLinkClosed?.(machineId),
       instanceId,
       ...(options.updatePubkey ? { updatePubkey: options.updatePubkey } : {}),
       ...(options.updateKeyRotations ? { updateKeyRotations: options.updateKeyRotations } : {}),
@@ -1402,7 +1405,11 @@ export class SessionRegistry {
     const requestBroker = new DaemonRequestBroker({
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       defaultMachine: async () => await machines.defaultMachine(),
+      // A link in THIS process (POD-8023): a request made in a process that does not
+      // hold the machine's link is refused like an offline one.
+      linked: (machineId) => machines.hasDaemon(machineId),
     })
+    machineLinkClosed = (machineId) => requestBroker.linkClosed(machineId)
     // config.json writes made by THIS process, published beside settings.changed.
     // Held so shutdown detaches it: the seam is a MODULE-level subscriber list in
     // @podium/runtime, so a relay that came and went without unsubscribing would
@@ -4217,7 +4224,7 @@ export class SessionRegistry {
       nowMs: this.now,
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       // The stall deadline runs only while a machine's daemon is actually attached:
-      // `toMachine` queues for an absent one, so that frame is parked, not lost.
+      // a daemon that took the frame and went away may still answer after it returns.
       hasDaemon: (machineId) => machines.hasDaemon(machineId),
       // An approval is its session owner's (POD-6284): only they decide it.
       sessionOwnerUserId: async (sessionId) =>

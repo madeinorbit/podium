@@ -448,6 +448,11 @@ export interface MachinesDeps {
   /** A machine's live condition moved (`machine.condition`). */
   conditionChanged?(machineId: MachineId): void
   /**
+   * The machine's daemon link in this process closed (POD-8023): the request
+   * broker ends every request still waiting on it, as offline.
+   */
+  linkClosed?(machineId: MachineId): void
+  /**
    * THE RECONNECT FENCE (POD-6293; design §4.5). Should a frame queued for this
    * machine while its daemon was away, on behalf of `sessionId`'s owner, be
    * dropped instead of sent? True when that owner can no longer act or their
@@ -731,7 +736,7 @@ export class MachinesService {
 
   retireIncarnation(id: MachineId): void {
     this.pendingByMachine.delete(id)
-    this.daemons.delete(id)
+    if (this.daemons.delete(id)) this.deps.linkClosed?.(id)
     this.daemonReadiness.delete(id)
     this.daemonCaps.delete(id)
     this.supervisors.delete(id)
@@ -1199,6 +1204,7 @@ export class MachinesService {
   detach(machineId: MachineId, transport?: DaemonControlPeer): boolean {
     if (transport !== undefined && this.daemons.get(machineId) !== transport) return false
     this.daemons.delete(machineId)
+    this.deps.linkClosed?.(machineId)
     this.heldRequests.delete(machineId)
     this.daemonReadiness.delete(machineId)
     void this.recordAvailability(machineId).catch(() => {})

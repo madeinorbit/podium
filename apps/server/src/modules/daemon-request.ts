@@ -47,6 +47,18 @@
  * The token is also checked at RUNTIME: settling request `dl3` through the
  * `fileRead` family is a wiring bug, not a mismatch a cast can hide, so it is
  * refused and logged rather than resolving the wrong caller's promise.
+ *
+ * ---------------------------------------------------------------------------
+ * OFFLINE IS AN ANSWER AT ONCE (POD-8023)
+ * ---------------------------------------------------------------------------
+ * A request to a machine with no link in this process sends nothing and
+ * resolves at once with `onOffline` (or `onTimeout` when the family has no
+ * offline words). It is never parked for a later connect: a git merge, a
+ * worktree change or an uninstall that ran when the machine came back, hours
+ * after its caller was told it failed, is the bug this rule exists for. A link
+ * that closes ends every request still waiting on it the same way
+ * ({@link DaemonRequestBroker.linkClosed}); a request made in a process that
+ * does not hold the machine's link is refused like an offline one.
  */
 
 import { createLogger } from '@podium/logger'
@@ -71,12 +83,22 @@ export interface DaemonRequestKind<T> {
 /** Declare a request family. The prefix namespaces its minted ids. */
 export const daemonRequestKind = <T>(prefix: string): DaemonRequestKind<T> => ({ prefix })
 
+/** Why a request ended as offline; see {@link DaemonRequestSpec.onOffline}. */
+export type OfflineCause = 'not-sent' | 'link-lost'
+
 /** One round-trip, as its caller describes it. */
 export interface DaemonRequestSpec<T> {
   readonly kind: DaemonRequestKind<T>
   readonly timeoutMs: number
   /** The value the caller receives when no VALID answer arrives in time. */
   onTimeout(): T
+  /**
+   * The value the caller receives when the machine has no link in this process:
+   * `not-sent` at the send (nothing went out), `link-lost` when the link closed
+   * while the request waited (the frame went out; the machine may have acted on
+   * it). Omitted: {@link onTimeout}.
+   */
+  onOffline?(cause: OfflineCause): T | Promise<T>
   build(requestId: string): ControlMessage | Promise<ControlMessage>
   /** The machine the request is sent to — and the only one allowed to answer.
    *  Omitted means the fleet's default machine, resolved at send time. */
@@ -122,13 +144,21 @@ export interface DaemonRequestBrokerDeps {
    */
   toMachine(machineId: MachineId, msg: ControlMessage): void | Promise<void>
   defaultMachine(): MachineId | Promise<MachineId>
+  /** Whether this process holds a live link to the machine's daemon now. */
+  linked(machineId: MachineId): boolean
 }
+
+/** What a request answers when its machine has no link here. */
+const offlineValue = async <T>(spec: DaemonRequestSpec<T>, cause: OfflineCause): Promise<T> =>
+  spec.onOffline ? await spec.onOffline(cause) : spec.onTimeout()
 
 /** One in-flight request: who may answer it, and what happens when they do. */
 interface PendingDaemonRequest {
   readonly prefix: string
   readonly targetMachineId: MachineId
   readonly resolve: (value: unknown) => void
+  /** End it as offline: its link closed while it waited. */
+  readonly offline: () => void
 }
 
 /**
@@ -159,8 +189,12 @@ export class DaemonRequestBroker implements DaemonRequestPort {
     // Resolved HERE, not at settle time: the target is a fact about the request,
     // and `defaultMachine()` can change between send and reply.
     const targetMachineId = spec.machineId ?? (await this.deps.defaultMachine())
+    if (!this.deps.linked(targetMachineId)) return await offlineValue(spec, 'not-sent')
     const message = await spec.build(requestId)
     if (spec.cancellation?.signal.aborted) return spec.cancellation.onAbort()
+    // Asked again after the build, which may have awaited: the send below is
+    // synchronous, so the link judged here is the link the frame goes to.
+    if (!this.deps.linked(targetMachineId)) return await offlineValue(spec, 'not-sent')
     return new Promise<T>((resolve, reject) => {
       const cleanup = () => {
         clearTimeout(timer)
@@ -194,6 +228,10 @@ export class DaemonRequestBroker implements DaemonRequestPort {
           cleanup()
           resolve(value as T)
         },
+        offline: () => {
+          cleanup()
+          offlineValue(spec, 'link-lost').then(resolve, reject)
+        },
       })
       spec.cancellation?.signal.addEventListener('abort', abort, { once: true })
       let sent: void | Promise<void>
@@ -208,6 +246,18 @@ export class DaemonRequestBroker implements DaemonRequestPort {
         reject(error)
       })
     })
+  }
+
+  /**
+   * The machine's link in this process closed: every request still waiting on it
+   * ends now, as offline. Its frame went over a socket that is gone; a daemon that
+   * reconnects does not hold it, so waiting out the timeout only delays the same
+   * answer.
+   */
+  linkClosed(machineId: MachineId): void {
+    for (const entry of [...this.pending.values()]) {
+      if (entry.targetMachineId === machineId) entry.offline()
+    }
   }
 
   settle<T>(

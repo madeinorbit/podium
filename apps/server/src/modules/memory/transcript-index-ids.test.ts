@@ -151,6 +151,7 @@ describe('transcript index-vs-lake identity (this issue)', () => {
         now: Date.now,
         daemonRequest: new DaemonRequestBroker({
           toMachine: () => {},
+          linked: () => true,
           defaultMachine: () => machineId,
         }),
         parseForAgentKind: (kind) => transcriptRecordMapperFor(kind),

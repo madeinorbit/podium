@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asIssueId, asMachineId } from '@podium/model'
+import { asIssueId, asMachineId, type MachineId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -766,6 +766,7 @@ describe('ServerTransferService vault key hand-over', () => {
     const wire = new DaemonRpcService({
       toMachine: machines.toMachine,
       defaultMachine: () => input.targetMachineId,
+      hasDaemon: (machineId: MachineId) => machines.hasDaemon(machineId),
     } as never)
     const fake = fakeRpc()
     fake.rpc.serverTransferPromote = vi.fn(serverTransferRpcAdapter(wire).serverTransferPromote)

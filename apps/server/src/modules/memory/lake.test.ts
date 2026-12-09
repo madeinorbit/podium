@@ -27,6 +27,7 @@ describe.each(LAKE_BACKENDS)('TranscriptLake mirror fence on the $name lake', (b
       toMachine: (machineId, message) => {
         sent.push({ machineId, message })
       },
+      linked: () => true,
       defaultMachine: () => asMachineId('m1'),
     })
     const lake = new TranscriptLake(
@@ -128,6 +129,7 @@ describe('a lake the deployment turned off', () => {
     const store = await openTestStore(':memory:')
     const daemonRequest = new DaemonRequestBroker({
       toMachine: () => {},
+      linked: () => true,
       defaultMachine: () => asMachineId('m1'),
     })
     const lake = new TranscriptLake(
@@ -154,6 +156,7 @@ describe('a lake the deployment turned off', () => {
     if (!backend) throw new Error('no lake backend')
     const daemonRequest = new DaemonRequestBroker({
       toMachine: () => {},
+      linked: () => true,
       defaultMachine: () => asMachineId('m1'),
     })
     const lake = new TranscriptLake(
@@ -282,6 +285,7 @@ describe.each(LAKE_BACKENDS)('lake namespaces on the $name lake', (backendKind) 
     const nativeId = 'native-session'
     const daemonRequest = new DaemonRequestBroker({
       toMachine: () => {},
+      linked: () => true,
       defaultMachine: () => machineId,
     })
     const lake = new TranscriptLake(
@@ -417,6 +421,7 @@ it('two workspaces with equal machine and native ids share no cache entry', asyn
           now: Date.now,
           daemonRequest: new DaemonRequestBroker({
             toMachine: () => {},
+            linked: () => true,
             defaultMachine: () => machineId,
           }),
           parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),

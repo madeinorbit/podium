@@ -102,6 +102,7 @@ describe('source transfer fence and the transcript mirror', () => {
           toMachine: (_machineId, message) => {
             sent.push(message)
           },
+          linked: () => true,
           defaultMachine: () => machineId,
         }),
         parseForAgentKind: (agentKind) => transcriptRecordMapperFor(agentKind),

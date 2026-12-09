@@ -12,6 +12,7 @@ function setup() {
     toMachine: (id, msg) => {
       sent.push({ machineId: id, msg: msg as Record<string, unknown> })
     },
+    linked: () => true,
     defaultMachine: () => machineId,
   })
   const rpc = new DaemonRpcService({
@@ -85,9 +86,13 @@ describe('DaemonRpcService.codexComplete (POD-4750)', () => {
       type: 'codexCompleteResult',
       requestId,
       ok: false,
-      error: 'this daemon (podium 0.4.1) does not know server-side Codex turns — update podium on this machine, then ask again',
+      error:
+        'this daemon (podium 0.4.1) does not know server-side Codex turns — update podium on this machine, then ask again',
     })
-    await expect(pending).resolves.toMatchObject({ ok: false, error: expect.stringContaining('update podium') })
+    await expect(pending).resolves.toMatchObject({
+      ok: false,
+      error: expect.stringContaining('update podium'),
+    })
   })
 
   it('a silent (older, pre-arm) daemon resolves on the deadline as "may be older", never "offline"', async () => {
@@ -100,7 +105,9 @@ describe('DaemonRpcService.codexComplete (POD-4750)', () => {
     const result = await pending
     expect(result).toMatchObject({
       ok: false,
-      error: expect.stringContaining('no reply from desk; its daemon may be older than this server'),
+      error: expect.stringContaining(
+        'no reply from desk; its daemon may be older than this server',
+      ),
     })
     if (!result.ok) expect(result.error).not.toMatch(/offline/)
   })
