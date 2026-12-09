@@ -75,7 +75,12 @@ export {
   openDaemonDatabase,
   SLOW_MIGRATION_MS,
 } from './open'
-export { type DaemonReportKinds, type DaemonReports, machineReportsOf } from './report-kinds'
+export {
+  type DaemonReportKinds,
+  type DaemonReports,
+  machineReportsOf,
+  reportedAgentState,
+} from './report-kinds'
 export {
   type DeliveryRecordRow,
   type DurableMessage,

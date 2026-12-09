@@ -18,7 +18,7 @@ import {
  * changes and re-observations of the same phase into the daemon's agent state owner without pause
  * and is killed at a random moment, again and again on the same database. After every kill the
  * one waiting report is the reported state, the stored state differs from it at most in a newer
- * observation inside the refresh gap, and the working time total is at least every total the
+ * observation (POD-8052), and the working time total is at least every total the
  * owner had stored and never goes back.
  */
 const roots: string[] = []
@@ -111,13 +111,16 @@ describe('an agent state and its report survive a kill together', () => {
         // Killed before its first change committed: neither is there.
         expect(waiting).toEqual([])
       } else {
-        // One value waits, and it is the reported state. The stored state is that state or the
-        // same state observed again inside the refresh gap: nothing of a write is half there.
+        // One value waits, and it is the reported state, without the observation (POD-8052). The
+        // stored state is that state or the same state observed again: nothing of a write is half
+        // there.
         expect(waiting).toHaveLength(1)
         expect(waiting[0]!.state).toEqual(store.reported('kill-session'))
         expect(isWorthReporting(waiting[0]!.state, state)).toBe(false)
         const { stateObservedAt: _o, stateSource: _s, stateConfidence: _c, ...rest } = state
         expect(waiting[0]!.state).toMatchObject(rest)
+        expect(waiting[0]!.state).not.toHaveProperty('stateObservedAt')
+        expect(waiting[0]!.state).not.toHaveProperty('stateConfidence')
         const total = state.workingMsTotal ?? 0
         // Every total the owner stored is kept. A line is written after its commit returned;
         // one cut short by the kill reads as a smaller number, which the check still covers.

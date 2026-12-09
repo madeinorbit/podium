@@ -7,6 +7,7 @@ import {
   captureClaudeTranscript,
   claudePromptHookFingerprint,
   claudeTranscriptSegmentId,
+  type ObservedAgentState,
 } from '@podium/harness'
 import { asSessionId } from '@podium/model'
 import type { AgentObservation, SessionObservationCheckpointV1 } from '@podium/protocol'
@@ -16,6 +17,8 @@ import { closeTestReportStore, testReportStore } from './fixtures/report-store'
 import { createSessionObservers } from './session-observers'
 
 const at = '2026-10-30T14:30:56.211Z'
+/** A checkpoint's turn state as the machine stores it: with its observation (POD-8052). */
+const observedTurnState = (state: ObservedAgentState): ObservedAgentState => state
 const record = (value: unknown) => `${JSON.stringify(value)}\n`
 const prompt = (content: string) =>
   record({ type: 'user', timestamp: at, message: { role: 'user', content } })
@@ -94,7 +97,8 @@ describe('Claude compaction rebuild [POD-2275]', () => {
             scenario === 'late_prompt_compacting'
               ? `fingerprint:${claudePromptHookFingerprint({ prompt: 'finish the task' })}`
               : 'prompt-5',
-          turnState: {
+          // The checkpoint keeps the state as this machine observed it (POD-8052).
+          turnState: observedTurnState({
             phase: compacting
               ? 'compacting'
               : waiting
@@ -118,7 +122,7 @@ describe('Claude compaction rebuild [POD-2275]', () => {
             stateSource: 'hook',
             stateConfidence: 1,
             stateObservedAt: new Date().toISOString(),
-          },
+          }),
           terminalFence:
             scenario === 'idle'
               ? { turnEpoch: 5, providerCursor: cursor, verdict: 'done', transitionId: 'stop-5' }

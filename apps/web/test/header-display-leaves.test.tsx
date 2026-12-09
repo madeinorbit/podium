@@ -113,7 +113,6 @@ it('renewal prepares zero displayed labels and a selected title updates only its
       agentState: {
         phase: 'working',
         since: new Date(observedAt).toISOString(),
-        stateObservedAt: new Date(observedAt + 1000).toISOString(),
       },
     })
   })

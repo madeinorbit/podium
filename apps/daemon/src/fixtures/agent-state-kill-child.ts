@@ -3,8 +3,8 @@
  *
  * `<dir> <run>`: folds state changes of one session into the daemon's agent state owner on the
  * database in `<dir>`, without pause, turn after turn. Inside each turn the same working phase is
- * observed again and again, a minute apart (POD-8033): those states are stored and reported only
- * once per refresh gap. After each stored change it appends the stored working time total to
+ * observed again and again, a minute apart (POD-8033): those states are stored and never reported
+ * (POD-8052). After each stored change it appends the stored working time total to
  * `<dir>/progress-<run>.log`, so every line is a total the owner stored and promised to keep.
  */
 import { appendFileSync } from 'node:fs'
@@ -66,7 +66,7 @@ let said = false
 for (let turn = 0; ; turn += 1) {
   const begin = turn * TURN_MS
   fold(change('prompt_submitted', begin))
-  // Seven minutes of the same phase, observed once a minute: one refresh among them.
+  // Seven minutes of the same phase, observed once a minute: stored, none reported.
   for (let minute = 1; minute <= 7; minute += 1)
     fold(observedAgain(begin + minute * 60_000, minute % 2 === 0))
   fold(change('turn_completed', begin + 8 * 60_000))

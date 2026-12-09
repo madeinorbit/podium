@@ -4,12 +4,12 @@
  * Every driver publishes what its agent does as state change events (`runtimeEvent` with
  * `t: 'state'`): the driver-run agents directly, and the agents in a terminal through the
  * terminal driver, which folds what the observers (hooks, transcript, screen) hand it. Those
- * events end here. They are folded with the shared reducer into one `AgentRuntimeState` per
+ * events end here. They are folded with the shared reducer into one `ObservedAgentState` per
  * session, which is stored in the daemon database. A state worth telling the server is stored
- * together with the `sessionAgentState` report that carries the whole value, in one transaction;
- * a state that only observed the same thing again is stored and reported once per
- * `AGENT_STATE_OBSERVATION_REFRESH_MS` (POD-8033, `db/agent-state.ts`). State change events
- * themselves never leave the machine.
+ * together with the `sessionAgentState` report that carries the whole value without its
+ * observation, in one transaction; a state that only observed the same thing again is stored and
+ * never reported (POD-8052, `db/agent-state.ts`). State change events themselves never leave the
+ * machine.
  *
  * - ORDER. A state event of an older observer generation, or one whose cursor is not after the
  *   last folded state event of its generation, is dropped: a replay cannot fold twice. The turn
@@ -20,9 +20,10 @@
  * - VALUE. A state equal to the stored one stores and reports nothing. Every other state is
  *   stored, and the next event folds from it, so the reducer's confidence rule sees the exact last
  *   observation; whether it is also reported the store decides against the state last reported.
- * - LISTENERS hear every stored state, reported or not: they are on this machine (a stop waiting
- *   for its turn to end, POD-7675; hibernation), and a turn's end is always a reported change, so
- *   none waits for a report.
+ * - LISTENERS hear every stored state, reported or not, with its `replayed` mark: they are on
+ *   this machine (a stop waiting for its turn to end, POD-7675; hibernation; the last-active time
+ *   of a working agent, POD-8052), and a turn's end is always a reported change, so none waits
+ *   for a report.
  * - CONTINUITY. After a daemon restart the fold continues from the stored state. When a
  *   session's process is replaced (a spawn of a session this daemon already holds state for),
  *   the working time total and the turn marker carry over, and the rest follows the reducer's
@@ -37,10 +38,11 @@ import {
   carryAcrossRebuild,
   compareProviderCursor,
   initialAgentState,
+  type ObservedAgentState,
   reduceAgentState,
 } from '@podium/harness'
 import { createLogger } from '@podium/logger'
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { SessionId } from '@podium/model'
 import type { ProviderCursor } from '@podium/protocol'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import type { AgentStateStore } from '../db'
@@ -66,16 +68,26 @@ export interface AgentStateOwnerDeps {
    */
   readonly store: AgentStateStore
   /** The stored state changed. */
-  readonly onChanged?: (sessionId: SessionId, state: AgentRuntimeState) => void
+  readonly onChanged?: AgentStateListener
   readonly now?: () => number
 }
+
+/**
+ * Hears a stored state. `replayed` is true for a state that came only from history folded again
+ * (a bootstrap, the snapshot of a reattached process): nothing new happened in it.
+ */
+export type AgentStateListener = (
+  sessionId: SessionId,
+  state: ObservedAgentState,
+  replayed: boolean,
+) => void
 
 export interface AgentStateOwner {
   /**
    * Take one runtime event of a session. Every event moves the turn bookkeeping; a state event is
    * folded. Returns the new state when the stored state changed.
    */
-  observe(sessionId: SessionId, event: RuntimeEvent): AgentRuntimeState | undefined
+  observe(sessionId: SessionId, event: RuntimeEvent): ObservedAgentState | undefined
   /** A spawn: the session's process is (re)started. */
   onSpawn(sessionId: SessionId, workingMsTotal: number | undefined): void
   /** A reattach: the same process, adopted again. */
@@ -84,14 +96,14 @@ export interface AgentStateOwner {
    * A driver handle adopted or resumed by this daemon says what its agent is doing now: folded
    * as a snapshot, so the stored working time total carries on.
    */
-  restore(sessionId: SessionId, state: AgentRuntimeState): AgentRuntimeState | undefined
+  restore(sessionId: SessionId, state: ObservedAgentState): ObservedAgentState | undefined
   /** The stored state, or `undefined`. */
-  current(sessionId: SessionId): AgentRuntimeState | undefined
+  current(sessionId: SessionId): ObservedAgentState | undefined
   /**
    * Hear every change of a stored state, after it is stored (a stop waiting for its turn to end
    * listens here, POD-7675). Returns the unsubscribe.
    */
-  onChange(listener: (sessionId: SessionId, state: AgentRuntimeState) => void): () => void
+  onChange(listener: AgentStateListener): () => void
 }
 
 const closesTurn = (event: RuntimeEvent): boolean =>
@@ -133,16 +145,16 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
   const orders = new Map<SessionId, SessionOrder>()
   /** Working time totals from spawn and reattach messages, for a session with no stored state. */
   const seeds = new Map<SessionId, number>()
-  const listeners = new Set<(sessionId: SessionId, state: AgentRuntimeState) => void>()
+  const listeners = new Set<AgentStateListener>()
 
   const store = (
     sessionId: SessionId,
-    next: AgentRuntimeState,
+    next: ObservedAgentState,
     replayed = false,
-  ): AgentRuntimeState | undefined => {
+  ): ObservedAgentState | undefined => {
     // Stored as JSON: compare and keep what a read returns, so `undefined` fields cannot make
     // an equal state look changed.
-    const value = JSON.parse(JSON.stringify(next)) as AgentRuntimeState
+    const value = JSON.parse(JSON.stringify(next)) as ObservedAgentState
     try {
       deps.store.write(sessionId, value, replayed)
     } catch (error) {
@@ -153,10 +165,10 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       log.error('agent state not stored', { sessionId, err: error })
       return undefined
     }
-    deps.onChanged?.(sessionId, value)
+    deps.onChanged?.(sessionId, value, replayed)
     for (const listener of listeners) {
       try {
-        listener(sessionId, value)
+        listener(sessionId, value, replayed)
       } catch (error) {
         log.error('an agent state listener threw', { sessionId, err: error })
       }
@@ -164,7 +176,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     return value
   }
 
-  const base = (sessionId: SessionId, at: string): AgentRuntimeState => {
+  const base = (sessionId: SessionId, at: string): ObservedAgentState => {
     const stored = deps.store.read(sessionId)
     if (stored) return stored
     return { ...initialAgentState(at), workingMsTotal: seeds.get(sessionId) ?? 0 }

@@ -107,7 +107,6 @@ async function settle(reg: SessionRegistry, sessionId: string): Promise<void> {
       phase: 'idle',
       since: observedAt,
       nativeSubagentCount: 0,
-      stateObservedAt: observedAt,
     },
   })
   await vi.advanceTimersByTimeAsync(1400)

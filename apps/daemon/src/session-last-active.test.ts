@@ -1,22 +1,32 @@
 /**
- * Each session's last-active time on the daemon (POD-7678), over a real daemon database with the
- * production kind declarations: which frames set it, cut to whole seconds; a time that is not
- * newer stores nothing; the value of a session that ended goes; the declared smallest gap. The
- * last block sends through the real sender to the fake server of `fixtures/report-server.ts`, with
- * the clock faked: the rate, a link that is down, the end of a session and a daemon restart.
- * Numbers in parentheses are the points of the POD-7678 acceptance list.
+ * Each session's last-active time on the daemon (POD-7678, POD-8052), over a real daemon database
+ * with the production kind declarations: which frames and which stored agent states set it, cut to
+ * whole seconds; a time that is not newer stores nothing; the value of a session that ended goes;
+ * the declared smallest gap. The later blocks send through the real sender to the fake server of
+ * `fixtures/report-server.ts`, with the clock faked: the rate, a link that is down, the end of a
+ * session, a daemon restart, and an agent that works silently. Numbers in parentheses are the
+ * points of the POD-7678 acceptance list; `8052:` marks the points of POD-8052.
  */
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId } from '@podium/model'
+import type { ObservedAgentState } from '@podium/harness'
+import {
+  type AgentRuntimeState,
+  asSessionId,
+  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
+  isAgentConfirmedComputing,
+  type SessionId,
+} from '@podium/model'
 import {
   type DaemonMessage,
+  type RuntimeEvent,
   SESSION_LAST_ACTIVE_MIN_GAP_MS,
   SessionLastActiveReport,
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { daemonDatabaseIdentity, machineReportsOf } from './db'
+import { createAgentStateOwner } from './agent-state'
+import { daemonDatabaseIdentity, machineReportsOf, openAgentStateStore } from './db'
 import {
   type FakeReportServerState,
   fakeReportServerState,
@@ -58,6 +68,18 @@ function daemon() {
         .pending(100)
         .filter((row) => row.type === 'sessionLastActive')
         .map((row) => JSON.parse(row.body) as SessionLastActiveReport),
+  }
+}
+
+/** A stored agent state of `phase`, observed at `at`. */
+function observedState(phase: AgentRuntimeState['phase'], at: string): ObservedAgentState {
+  return {
+    phase,
+    since: '2026-12-03T10:00:00.000Z',
+    nativeSubagentCount: 0,
+    stateSource: 'poll',
+    stateConfidence: 0.7,
+    stateObservedAt: at,
   }
 }
 
@@ -117,7 +139,35 @@ describe("a session's last-active time on the daemon", () => {
       form: 'value',
       minGapMs: SESSION_LAST_ACTIVE_MIN_GAP_MS,
     })
-    expect(SESSION_LAST_ACTIVE_MIN_GAP_MS).toBe(60_000)
+    expect(SESSION_LAST_ACTIVE_MIN_GAP_MS).toBe(300_000)
+  })
+
+  it('the smallest gap is at most half the age a working agent stays confirmed for (8052: 7, 14)', () => {
+    expect(SESSION_LAST_ACTIVE_MIN_GAP_MS).toBeLessThanOrEqual(
+      CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS / 2,
+    )
+  })
+
+  it('a live observation of a working or compacting agent sets its observation time (8052: 6)', () => {
+    const d = daemon()
+    d.lastActive.observed(ONE, observedState('working', '2026-12-03T10:00:05.750Z'), false)
+    expect(d.values()).toEqual([{ sessionId: ONE, at: '2026-12-03T10:00:05.000Z' }])
+    d.lastActive.observed(ONE, observedState('compacting', '2026-12-03T10:00:09.000Z'), false)
+    expect(d.values()).toEqual([{ sessionId: ONE, at: '2026-12-03T10:00:09.000Z' }])
+  })
+
+  it('an idle, waiting, replayed or unobserved state sets nothing (8052: 6)', () => {
+    const d = daemon()
+    for (const phase of ['idle', 'needs_user', 'unknown', 'errored', 'ended'] as const)
+      d.lastActive.observed(ONE, observedState(phase, '2026-12-03T10:00:05.000Z'), false)
+    d.lastActive.observed(ONE, observedState('working', '2026-12-03T10:00:06.000Z'), true)
+    const { stateObservedAt: _at, ...unobserved } = observedState(
+      'working',
+      '2026-12-03T10:00:07.000Z',
+    )
+    d.lastActive.observed(ONE, unobserved, false)
+    expect(d.values()).toEqual([])
+    expect(d.waiting()).toEqual([])
   })
 
   it('lastActiveSecond floors to the second and refuses a time that does not parse', () => {
@@ -140,6 +190,8 @@ function linkedDaemon(server: FakeReportServerState, dir?: string) {
     lastActive: createSessionLastActive({ report: kinds.sessionLastActive }),
     values: () =>
       kinds.sessionLastActive.values().map((body) => SessionLastActiveReport.parse(body)),
+    /** Every frame the server received, saved reports flattened. */
+    frames: sent,
     /** The sessionLastActive reports the server saved, in order. */
     saved: () =>
       sent
@@ -184,9 +236,9 @@ describe("a session's last-active time through the sender", () => {
     // The first value goes at once.
     expect(d.saved()).toEqual([{ sessionId: ONE, at: iso(start) }])
     let last = start
-    // Events for five whole gaps: the last one 100 ms before the fifth gap ends.
-    while (Date.now() - start < 5 * SESSION_LAST_ACTIVE_MIN_GAP_MS - 100) {
-      await vi.advanceTimersByTimeAsync(100)
+    // Events for five whole gaps: the last one a second before the fifth gap ends.
+    while (Date.now() - start < 5 * SESSION_LAST_ACTIVE_MIN_GAP_MS - 1_000) {
+      await vi.advanceTimersByTimeAsync(1_000)
       last = Date.now()
       d.lastActive.sent(runtimeEvent(ONE, 'item', iso(last)))
     }
@@ -310,5 +362,185 @@ describe("a session's last-active time through the sender", () => {
     again.sender.linkUp()
     await settle(again)
     expect(again.saved()).toEqual([])
+  })
+})
+
+/**
+ * AN AGENT THAT WORKS SILENTLY (POD-8052): a long tool call, no runtime event, the observers see
+ * it working every 5 s. The agent state is reported once; the observations move the last-active
+ * time, which the sender sends at most once per smallest gap, and that keeps the agent confirmed
+ * working for a person.
+ */
+describe('the last-active time of an agent observed working (POD-8052)', () => {
+  /** The daemon's agent state owner on the same database, wired as `daemon.ts` wires it. */
+  function withOwner(d: ReturnType<typeof linkedDaemon>) {
+    const owner = createAgentStateOwner({ store: openAgentStateStore(d.reports.db, d.reports) })
+    owner.onChange((sessionId, state, replayed) =>
+      d.lastActive.observed(sessionId, state, replayed),
+    )
+    return owner
+  }
+  let cursor = 0
+  /** The terminal driver's reading of the agent: a snapshot of `phase` since `since`. */
+  const reading = (
+    phase: 'working' | 'idle',
+    since: string,
+    when: string,
+    i: number,
+    provenance: 'live' | 'bootstrap' = 'live',
+  ): RuntimeEvent =>
+    ({
+      t: 'state',
+      change: {
+        kind: 'state_snapshot',
+        state: {
+          phase,
+          since,
+          nativeSubagentCount: 0,
+          ...(phase === 'idle' ? { idle: { kind: 'done' } } : {}),
+          stateSource: i % 2 === 0 ? 'poll' : 'hook',
+          stateConfidence: i % 2 === 0 ? 0.7 : 1,
+          stateObservedAt: when,
+        },
+      },
+      at: when,
+      provenance,
+      observerGeneration: 1,
+      turnEpoch: 0,
+      cursor: { segmentId: 'segment', components: { seq: ++cursor } },
+    }) as unknown as RuntimeEvent
+  const fakeClock = () =>
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'Date'],
+      now: Date.parse('2026-12-04T10:00:00.000Z'),
+    })
+  const savedAgentStates = (d: ReturnType<typeof linkedDaemon>) =>
+    d.frames.filter((f) => f.type === 'sessionAgentState') as unknown as Array<{
+      sessionId: SessionId
+      state: AgentRuntimeState
+    }>
+
+  /** Observe `phase` every 5 s for `minutes`; runtime events only at the start. */
+  async function observeFor(
+    d: ReturnType<typeof linkedDaemon>,
+    phase: 'working' | 'idle',
+    minutes: number,
+    onStep?: () => void,
+  ) {
+    const owner = withOwner(d)
+    const start = iso(Date.now())
+    d.lastActive.sent(runtimeEvent(ONE, 'turn', start))
+    owner.observe(ONE, reading(phase, start, start, 0))
+    await settle(d)
+    for (let i = 1; i * 5_000 <= minutes * 60_000; i += 1) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      owner.observe(ONE, reading(phase, start, iso(Date.now()), i))
+      await settle(d)
+      onStep?.()
+    }
+    return start
+  }
+
+  it('30 minutes observed working, no runtime event: one value per gap, confirmed working the whole time (8052: 6)', async () => {
+    fakeClock()
+    const d = linkedDaemon(fakeReportServerState())
+    d.sender.linkUp()
+    await settle(d)
+    let since = ''
+    const check = () => {
+      // What the server holds now: the reported agent state and the newest saved last-active time.
+      const agentState = savedAgentStates(d).at(-1)!.state
+      since = agentState.since
+      const lastActiveAt = d.saved().at(-1)?.at
+      expect(
+        isAgentConfirmedComputing(
+          { status: 'live', agentState, ...(lastActiveAt ? { lastActiveAt } : {}) },
+          Date.now(),
+        ),
+        `confirmed at ${iso(Date.now())}`,
+      ).toBe(true)
+    }
+    const start = await observeFor(d, 'working', 30, check)
+    expect(since).toBe(start)
+    // The agent state was reported once, without the observation.
+    expect(savedAgentStates(d)).toHaveLength(1)
+    expect(savedAgentStates(d)[0]!.state).not.toHaveProperty('stateObservedAt')
+    // The first value at once, then at most one per gap. A value sent at the end of a gap is
+    // the newest observation then, up to one 5 s step older than the gap's end.
+    const saved = d.saved()
+    expect(saved.length).toBeGreaterThan(1)
+    expect(saved.length).toBeLessThanOrEqual(30 / 5 + 1)
+    const times = saved.map((r) => Date.parse(r.at))
+    for (let i = 1; i < times.length; i++)
+      expect(times[i]! - times[i - 1]!).toBeGreaterThanOrEqual(
+        SESSION_LAST_ACTIVE_MIN_GAP_MS - 5_000,
+      )
+    // The newest observation is the value held.
+    expect(d.values()).toEqual([{ sessionId: ONE, at: iso(Date.now()) }])
+  })
+
+  it('the same stream with the agent idle moves no last-active time (8052: 6)', async () => {
+    fakeClock()
+    const d = linkedDaemon(fakeReportServerState())
+    d.sender.linkUp()
+    await settle(d)
+    const start = await observeFor(d, 'idle', 30)
+    // Only the runtime event at the start.
+    expect(d.saved()).toEqual([{ sessionId: ONE, at: start }])
+    expect(savedAgentStates(d)).toHaveLength(1)
+  })
+
+  it('folded history that ends in working (a resume, a reattach) sets no last-active time (8052: 6)', () => {
+    const d = linkedDaemon(fakeReportServerState())
+    const owner = withOwner(d)
+    owner.observe(
+      ONE,
+      reading('working', '2026-12-04T09:00:00.000Z', '2026-12-04T10:00:00.000Z', 0, 'bootstrap'),
+    )
+    owner.restore(TWO, {
+      phase: 'working',
+      since: '2026-12-04T09:00:00.000Z',
+      nativeSubagentCount: 0,
+      stateSource: 'poll',
+      stateConfidence: 0.7,
+      stateObservedAt: '2026-12-04T10:00:00.000Z',
+    })
+    expect(owner.current(ONE)?.phase).toBe('working')
+    expect(owner.current(TWO)?.phase).toBe('working')
+    expect(d.values()).toEqual([])
+  })
+
+  it('a synthetic 10 minute working session observed every 5 s: 1 agent state, at most 3 last-active reports (8052: 12)', async () => {
+    fakeClock()
+    const d = linkedDaemon(fakeReportServerState())
+    d.sender.linkUp()
+    await settle(d)
+    await observeFor(d, 'working', 10)
+    // Within the 10 minutes: the first at once, then one per gap.
+    expect(savedAgentStates(d)).toHaveLength(1)
+    expect(d.saved().length).toBeLessThanOrEqual(3)
+    expect(d.saved()[0]).toEqual({ sessionId: ONE, at: '2026-12-04T10:00:00.000Z' })
+    // If the agent then falls silent, the last observation still goes, one gap later.
+    await vi.advanceTimersByTimeAsync(SESSION_LAST_ACTIVE_MIN_GAP_MS)
+    await settle(d)
+    expect(d.saved().length).toBeLessThanOrEqual(4)
+    expect(d.saved().at(-1)).toEqual({ sessionId: ONE, at: '2026-12-04T10:10:00.000Z' })
+  })
+
+  it('one runtime event every 5 s for 20 minutes sends at most 6 values (8052: 14)', async () => {
+    fakeClock()
+    const d = linkedDaemon(fakeReportServerState())
+    d.sender.linkUp()
+    await settle(d)
+    const start = Date.now()
+    while (Date.now() - start < 20 * 60_000) {
+      d.lastActive.sent(runtimeEvent(ONE, 'item', iso(Date.now())))
+      await vi.advanceTimersByTimeAsync(5_000)
+      await settle(d)
+    }
+    await vi.advanceTimersByTimeAsync(SESSION_LAST_ACTIVE_MIN_GAP_MS)
+    await settle(d)
+    expect(d.saved().length).toBeGreaterThan(1)
+    expect(d.saved().length).toBeLessThanOrEqual(6)
   })
 })

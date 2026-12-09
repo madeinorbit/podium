@@ -88,6 +88,7 @@ import {
 } from '@podium/protocol/daemon'
 import type {
   AgentStateEvent,
+  ObservedAgentState,
   TerminalAcceptCorrelation,
   TerminalAcceptCorrelations,
   TerminalEchoCorrelation,
@@ -349,7 +350,7 @@ interface DriverSession {
   resume: ResumeRef | null
   bindingVersion: number
   observerGeneration: number
-  state?: AgentRuntimeState
+  state?: ObservedAgentState
   stateGeneration?: number
   lastEmittedCursor?: ProviderCursor
   turnEpoch: number
@@ -540,7 +541,7 @@ export function turnEventForObservation(observation: AgentObservation): RuntimeE
 
 export interface TerminalStateObservation {
   sessionId: SessionId
-  state: AgentRuntimeState
+  state: ObservedAgentState
   observerGeneration: number
   bindingVersion: number
   bootstrap?: boolean
@@ -975,7 +976,7 @@ export function createTerminalRuntime(
    */
   function syncScreenAsk(
     session: DriverSession,
-    state: AgentRuntimeState,
+    state: ObservedAgentState,
     provenance: ObservationProvenance,
   ): void {
     if (state.phase !== 'needs_user') {
@@ -1527,7 +1528,7 @@ export function createTerminalRuntime(
 
   function publishState(
     session: DriverSession,
-    state: AgentRuntimeState,
+    state: ObservedAgentState,
     at: string,
     provenance: ObservationProvenance,
     cursor?: ProviderCursor,

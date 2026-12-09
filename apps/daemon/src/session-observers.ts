@@ -23,6 +23,7 @@ import {
   harnessAdapterFor,
   initialAgentState,
   locateClaudeSessionFile,
+  type ObservedAgentState,
   observeWithCodexProcessLease,
   parseClaudeTranscriptSegmentId,
   reduceAgentState,
@@ -283,7 +284,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     string,
     {
       provider: AgentStateProvider
-      state: AgentRuntimeState
+      state: ObservedAgentState
       observerGeneration: number
       bindingVersion: number
     }
@@ -943,7 +944,9 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       capture.firstPrompt?.hasAssistantOutputAfter === false
     const latestPrompt = gapPromptCount > 0 ? capture.latestPrompt : null
     const bootstrapPromptOrigin = latestPrompt?.origin
-    let bootstrapState = checkpoint?.turnState ?? initialAgentState(new Date().toISOString())
+    // The checkpoint keeps the state as observed on this machine, with its observation.
+    let bootstrapState: ObservedAgentState =
+      checkpoint?.turnState ?? initialAgentState(new Date().toISOString())
     if (
       !checkpoint ||
       (bootstrapAdvanced && (!onlyUnflushedAcceptedPrompt || capture.compactedInRange))
@@ -1565,7 +1568,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   }
   const applyTrackedState = (
     sessionId: SessionId,
-    next: AgentRuntimeState,
+    next: ObservedAgentState,
     handToDriver: boolean,
   ): void => {
     const tracker = trackers.get(sessionId)

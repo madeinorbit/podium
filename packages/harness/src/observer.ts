@@ -267,9 +267,9 @@ export function acceptAgentObservation(
 // From agent-state/reducer.ts (POD-4472): unchanged, re-homed.
 // ---------------------------------------------------------------------------
 
-import type { AgentCompactingFrom, AgentNeed, AgentRuntimeState } from '@podium/model'
+import type { AgentCompactingFrom, AgentNeed } from '@podium/model'
 import { isTurnOpen, withTurnMarker } from '@podium/model'
-import type { AgentStateEvent } from './agent-state/types.js'
+import type { AgentStateEvent, ObservedAgentState } from './agent-state/types.js'
 
 /**
  * Is this the same wait, restated? A harness may announce one wait on several
@@ -294,7 +294,7 @@ export const STATE_CHANNEL_STALENESS_MS = 5_000
 function stateProvenance(
   event: AgentStateEvent,
   now: string,
-): Pick<AgentRuntimeState, 'stateSource' | 'stateConfidence' | 'stateObservedAt'> {
+): Pick<ObservedAgentState, 'stateSource' | 'stateConfidence' | 'stateObservedAt'> {
   if (event.source === undefined || event.confidence === undefined) return {}
   return {
     stateSource: event.source,
@@ -304,7 +304,7 @@ function stateProvenance(
 }
 
 function lowerConfidenceIsStale(
-  prev: AgentRuntimeState,
+  prev: ObservedAgentState,
   event: AgentStateEvent,
   now: string,
 ): boolean {
@@ -317,7 +317,7 @@ function lowerConfidenceIsStale(
   return age >= 0 && age <= STATE_CHANNEL_STALENESS_MS
 }
 
-export function initialAgentState(now: string): AgentRuntimeState {
+export function initialAgentState(now: string): ObservedAgentState {
   return { phase: 'unknown', since: now, workingMsTotal: 0, nativeSubagentCount: 0 }
 }
 
@@ -327,13 +327,13 @@ export function initialAgentState(now: string): AgentRuntimeState {
  * harness housekeeping while the agent waits; counting it would grow a stopped
  * session's motion timer with no turn the user can see.
  */
-function countsAsWorking(state: AgentRuntimeState): boolean {
+function countsAsWorking(state: ObservedAgentState): boolean {
   if (state.phase === 'working') return true
   if (state.phase !== 'compacting') return false
   return state.compactingFrom === undefined || state.compactingFrom.phase === 'working'
 }
 
-function workingMsAt(prev: AgentRuntimeState, nextSince: string): number {
+function workingMsAt(prev: ObservedAgentState, nextSince: string): number {
   const total = prev.workingMsTotal ?? 0
   if (!countsAsWorking(prev)) return total
   const from = Date.parse(prev.since)
@@ -347,7 +347,7 @@ function workingMsAt(prev: AgentRuntimeState, nextSince: string): number {
  * for a running turn (and for `unknown`, which has nothing to go back to): the
  * end then resumes plain `working`, as mid-turn auto-compaction always has.
  */
-function compactionResumePoint(prev: AgentRuntimeState): AgentCompactingFrom | undefined {
+function compactionResumePoint(prev: ObservedAgentState): AgentCompactingFrom | undefined {
   switch (prev.phase) {
     case 'compacting':
       return prev.compactingFrom
@@ -366,8 +366,8 @@ function compactionResumePoint(prev: AgentRuntimeState): AgentCompactingFrom | u
 }
 
 /** Carry the identity list only when non-empty (field is optional/additive). */
-function withSubagents(list: NonNullable<AgentRuntimeState['nativeSubagents']> | undefined): {
-  nativeSubagents?: NonNullable<AgentRuntimeState['nativeSubagents']>
+function withSubagents(list: NonNullable<ObservedAgentState['nativeSubagents']> | undefined): {
+  nativeSubagents?: NonNullable<ObservedAgentState['nativeSubagents']>
 } {
   return list && list.length > 0 ? { nativeSubagents: list } : {}
 }
@@ -406,9 +406,9 @@ function withSubagents(list: NonNullable<AgentRuntimeState['nativeSubagents']> |
  * the two totals rather than their sum.
  */
 export function carryAcrossRebuild(
-  next: AgentRuntimeState,
-  prev: AgentRuntimeState | undefined,
-): AgentRuntimeState {
+  next: ObservedAgentState,
+  prev: ObservedAgentState | undefined,
+): ObservedAgentState {
   return carryTurnMarker(carryLiveFields(next, prev), prev)
 }
 
@@ -420,9 +420,9 @@ export function carryAcrossRebuild(
  * new turn and keeps its own. A rebuild with no turn keeps the last turn's.
  */
 function carryTurnMarker(
-  next: AgentRuntimeState,
-  prev: AgentRuntimeState | undefined,
-): AgentRuntimeState {
+  next: ObservedAgentState,
+  prev: ObservedAgentState | undefined,
+): ObservedAgentState {
   const marker = prev?.turnStartedAt
   if (marker === undefined || marker === next.turnStartedAt) return next
   if (isTurnOpen(next)) {
@@ -435,9 +435,9 @@ function carryTurnMarker(
 }
 
 function carryLiveFields(
-  next: AgentRuntimeState,
-  prev: AgentRuntimeState | undefined,
-): AgentRuntimeState {
+  next: ObservedAgentState,
+  prev: ObservedAgentState | undefined,
+): ObservedAgentState {
   if (!prev) return next
   const workingMsTotal = Math.max(next.workingMsTotal ?? 0, prev.workingMsTotal ?? 0)
   if (prev.nativeSubagentCount <= 0) {
@@ -463,11 +463,11 @@ function carryLiveFields(
  * on the count only.
  */
 function applyTaskDelta(
-  prev: AgentRuntimeState,
+  prev: ObservedAgentState,
   event: Extract<AgentStateEvent, { kind: 'task_delta' }>,
 ): {
   nativeSubagentCount: number
-  nativeSubagents?: NonNullable<AgentRuntimeState['nativeSubagents']>
+  nativeSubagents?: NonNullable<ObservedAgentState['nativeSubagents']>
 } | null {
   const prevList = prev.nativeSubagents ?? []
   const identityMode = prevList.length > 0
@@ -533,19 +533,19 @@ export function withEventTime(
  * the marker and the server only carries it.
  */
 export function reduceAgentState(
-  prev: AgentRuntimeState,
+  prev: ObservedAgentState,
   event: AgentStateEvent,
   now: string,
-): AgentRuntimeState {
+): ObservedAgentState {
   const next = reduceAgentPhase(prev, event, now)
   return next === prev ? prev : withTurnMarker(prev, next)
 }
 
 function reduceAgentPhase(
-  prev: AgentRuntimeState,
+  prev: ObservedAgentState,
   event: AgentStateEvent,
   now: string,
-): AgentRuntimeState {
+): ObservedAgentState {
   // The driver already arbitrated its private observation channels. Preserve
   // their phase time and identity list, but keep the consumer's durable timer.
   if (event.kind === 'state_snapshot') {

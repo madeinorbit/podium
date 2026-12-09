@@ -48,8 +48,8 @@ function samplePhase(record: { payload: unknown; ts: string }): SessionPhaseSamp
 
 /** Durable per-session phase-transition recorder + windowed read model. */
 export class SessionActivityHistory {
-  /** Last phase we durably recorded per session — the dedupe for the frequent
-   *  same-phase refreshes (`stateSource: poll` re-asserts the current phase). */
+  /** Last phase we durably recorded per session — the dedupe for the state
+   *  changes that keep the phase (a subagent count, a need restated). */
   private readonly lastRecorded = new Map<SessionId, AgentPhase>()
   // Reserve a phase while its async append is outstanding so repeated events
   // cannot append it twice. Keep durable state separate so failed writes retry.

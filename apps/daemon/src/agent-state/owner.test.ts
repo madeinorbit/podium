@@ -18,22 +18,18 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { ObservedAgentState } from '@podium/harness'
 import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
-import {
-  type AgentRuntimeState,
-  asSessionId,
-  isAgentConfirmedComputing,
-  type SessionId,
-} from '@podium/model'
+import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
-import {
-  AGENT_STATE_OBSERVATION_REFRESH_MS,
-  type DaemonMessage,
-  type MachineReportBody,
-  type RuntimeEvent,
-} from '@podium/protocol/daemon'
+import type { DaemonMessage, MachineReportBody, RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
-import { openAgentStateStore, type ReportStore, SESSION_AGENT_STATE } from '../db'
+import {
+  openAgentStateStore,
+  type ReportStore,
+  reportedAgentState,
+  SESSION_AGENT_STATE,
+} from '../db'
 import {
   closeTestReportStore,
   releaseTestReportStores,
@@ -158,6 +154,8 @@ const stateChange = (
 
 /** The JSON a stored state reads back as. */
 const stored = (state: AgentRuntimeState) => JSON.parse(JSON.stringify(state)) as AgentRuntimeState
+/** The JSON a stored state is reported as: without the observation (POD-8052). */
+const sentForm = (state: ObservedAgentState) => reportedAgentState(stored(state))
 
 /** One causal observation of Claude, as the observer hands it to the terminal driver. */
 function observation(
@@ -268,7 +266,7 @@ describe('every agent family reaches the one owner', () => {
       const reports = mine.filter((m) => m.type === 'sessionAgentState')
       expect(reports.length).toBeGreaterThan(0)
       // The last value sent is the stored state, whole.
-      expect(reports.at(-1)).toMatchObject({ state: stored(d.owner.current(sessionId)!) })
+      expect(reports.at(-1)).toMatchObject({ state: sentForm(d.owner.current(sessionId)!) })
       // Nothing else about the state left: no state event and no old `agentState` message.
       expect(
         mine.filter(
@@ -321,7 +319,7 @@ describe('with the link down', () => {
     expect(d.sent).toEqual([])
     const waiting = d.waiting(id)
     expect(waiting).toHaveLength(1)
-    expect(waiting[0]!.state).toEqual(stored(d.owner.current(id)!))
+    expect(waiting[0]!.state).toEqual(sentForm(d.owner.current(id)!))
     expect(waiting[0]!.state).toMatchObject({ phase: 'idle', idle: { kind: 'done' } })
     expect(
       d.outbox.pending().map((m) => {
@@ -364,7 +362,7 @@ describe('working time', () => {
       turnStartedAt: at(100),
     })
     // The value a resume stores is reported, like every change.
-    expect(second.waiting(id).at(-1)?.state).toEqual(stored(resumed!))
+    expect(second.waiting(id).at(-1)?.state).toEqual(sentForm(resumed!))
 
     // The new process goes on with the turn; the total only grows.
     second.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 0, at(200), 3)))
@@ -803,13 +801,14 @@ describe('replayed history reaches the server as replayed (POD-7682)', () => {
 })
 
 /**
- * A POLL THAT SEES THE SAME THING AGAIN IS STORED, NOT REPORTED (POD-8033). A state that differs
- * from the one last reported only in `stateObservedAt`, `stateSource` and `stateConfidence` is
- * written to the row (the reducer folds from it) and reported once per
- * `AGENT_STATE_OBSERVATION_REFRESH_MS`. Every other change is reported at once. Time is the
- * events' own: the store decides from the observation times, never from a clock.
+ * A STATE THAT ONLY OBSERVED THE SAME THING AGAIN IS STORED AND NEVER REPORTED (POD-8033,
+ * POD-8052). A state that differs from the one last reported only in `stateObservedAt`,
+ * `stateSource` and `stateConfidence` is written to the row (the reducer folds from it) and not
+ * reported, however long ago the last report was. Every other change is reported at once, without
+ * `stateObservedAt` and `stateConfidence` and with the `stateSource` of that moment. Numbers in
+ * parentheses are the points of the POD-8052 acceptance list.
  */
-describe('only a state worth telling the server is reported (POD-8033)', () => {
+describe('only a real change of the state is reported (POD-8052)', () => {
   const atMs = (ms: number) => new Date(T0 + ms).toISOString()
   /** The terminal driver's reading of a working agent: same phase, a new observation. */
   const working = (
@@ -845,8 +844,12 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
     source: 'hook' | 'poll' | 'classifier',
     confidence: number,
   ) => stateChange({ ...change, source, confidence, observedAt: atMs(ms) }, 1, atMs(ms))
+  const noObservation = (body: MachineReportBody<'sessionAgentState'>) => {
+    expect(body.state).not.toHaveProperty('stateObservedAt')
+    expect(body.state).not.toHaveProperty('stateConfidence')
+  }
 
-  it('stores 100 re-observations over 4 minutes and reports none of them after the first', () => {
+  it('300 re-observations over 30 minutes, hook and poll in turn, set no report after the first (3)', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
     d.sink(frame(id, turnStarted(1, at(0))))
@@ -854,78 +857,37 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
     expect(d.set).toHaveLength(1)
     const issued = d.reports.issued()
     const writes = d.rowWrites()
-    for (let i = 1; i <= 100; i += 1) d.sink(frame(id, again(i, i * 2_400)))
+    for (let i = 1; i <= 300; i += 1) d.sink(frame(id, again(i, i * 6_000)))
     // Every changed state is a row write; no report row was made for any of them.
-    expect(d.rowWrites() - writes).toBeLessThanOrEqual(100)
-    expect(d.rowWrites() - writes).toBeGreaterThan(0)
+    expect(d.rowWrites() - writes).toBe(300)
     expect(d.set).toHaveLength(1)
     expect(d.reports.issued()).toBe(issued)
     expect(d.waiting(id)).toHaveLength(1)
-    // The row holds the newest observation; the waiting report still the first.
-    expect(d.owner.current(id)?.stateObservedAt).toBe(atMs(240_000))
-    expect(d.waiting(id)[0]!.state.stateObservedAt).toBe(atMs(0))
+    // The row holds the newest observation; the waiting report none at all.
+    expect(d.owner.current(id)?.stateObservedAt).toBe(atMs(1_800_000))
+    noObservation(d.waiting(id)[0]!)
+    expect(d.waiting(id)[0]!.state.stateSource).toBe('poll')
     d.close()
   })
 
-  it('reports one refresh per gap with the newest observation, and a silent agent stays confirmed working', () => {
-    const d = daemonAt(tempDir())
-    const id = asSessionId(randomUUID())
-    d.sink(frame(id, turnStarted(1, at(0))))
-    d.sink(frame(id, working(0, 'poll', 0.7)))
-    const stepMs = 2_400
-    const endMs = 30 * 60 * 1_000
-    /** What the server holds at each moment: the reports, by the observation time they carry. */
-    const told: Array<{ at: number; state: AgentRuntimeState }> = [
-      { at: 0, state: d.set[0]!.state },
-    ]
-    for (let i = 1; i * stepMs <= endMs; i += 1) {
-      const ms = i * stepMs
-      const before = d.set.length
-      d.sink(frame(id, again(i, ms)))
-      if (d.set.length > before) {
-        expect(d.set).toHaveLength(before + 1)
-        const state = d.set.at(-1)!.state
-        // The refresh carries the observation that made it, the newest.
-        expect(state.stateObservedAt).toBe(atMs(ms))
-        expect(ms - told.at(-1)!.at).toBeGreaterThanOrEqual(AGENT_STATE_OBSERVATION_REFRESH_MS)
-        // The first observation at or past the gap, not a later one.
-        expect(ms - told.at(-1)!.at).toBeLessThan(AGENT_STATE_OBSERVATION_REFRESH_MS + stepMs)
-        told.push({ at: ms, state })
-      }
-    }
-    // 0, then one per refresh gap through 30 minutes.
-    expect(told.map((t) => t.at)).toEqual([
-      0, 300_000, 600_000, 900_000, 1_200_000, 1_500_000, 1_800_000,
-    ])
-    // No runtime event moves `lastActiveAt` and `since` stands at the turn's start: only the
-    // reported observation keeps the session confirmed working, every second of the 30 minutes.
-    for (let ms = 0; ms <= endMs; ms += 1_000) {
-      const state = told.filter((t) => t.at <= ms).at(-1)!.state
-      expect(
-        isAgentConfirmedComputing({ status: 'live', agentState: state }, T0 + ms),
-        `confirmed at ${ms} ms`,
-      ).toBe(true)
-    }
-    d.close()
-  })
-
-  it('reports a real change at once, also one millisecond after a stored observation, with the observation of that moment', () => {
+  it('reports a real change at once, also one millisecond after a stored observation, with the source of that moment (2, 4)', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
     d.sink(frame(id, turnStarted(1, at(0))))
     d.sink(frame(id, channel({ kind: 'prompt_submitted' }, 0, 'classifier', 0.3)))
     expect(d.set).toHaveLength(1)
 
-    const changes: Array<[string, Record<string, unknown>]> = [
-      ['a need', { kind: 'needs_user', need: 'permission', summary: 'Run it?' }],
-      ['idle', { kind: 'turn_completed', verdict: { kind: 'done' } }],
-      ['a subagent', { kind: 'task_delta', delta: 1, agentId: 'a1' }],
+    const changes: Array<[string, Record<string, unknown>, 'hook' | 'poll']> = [
+      ['a need', { kind: 'needs_user', need: 'permission', summary: 'Run it?' }, 'hook'],
+      ['idle', { kind: 'turn_completed', verdict: { kind: 'done' } }, 'poll'],
+      ['a subagent', { kind: 'task_delta', delta: 1, agentId: 'a1' }, 'hook'],
     ]
     let ms = 10_000
-    for (const [what, change] of changes) {
-      // A higher-confidence observation of the same thing: stored, not reported.
+    for (const [what, change, source] of changes) {
+      // An observation of the same thing by the other channel: stored, not reported.
       const before = d.set.length
       const sameAgain = d.owner.current(id)!
+      const other = source === 'hook' ? 'poll' : 'hook'
       d.sink(
         frame(
           id,
@@ -934,8 +896,8 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
               kind: 'state_snapshot',
               state: {
                 ...sameAgain,
-                stateSource: 'hook',
-                stateConfidence: 1,
+                stateSource: other,
+                stateConfidence: 0.7,
                 stateObservedAt: atMs(ms),
               },
             },
@@ -947,25 +909,40 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
       expect(d.owner.current(id)?.stateObservedAt, what).toBe(atMs(ms))
       expect(d.set, what).toHaveLength(before)
       // The real change, one millisecond later.
-      d.sink(frame(id, channel(change, ms + 1, 'hook', 1)))
+      d.sink(frame(id, channel(change, ms + 1, source, 1)))
       expect(d.set, what).toHaveLength(before + 1)
       const row = d.owner.current(id)!
       const waiting = d.waiting(id)
       // The row and its report, from one transaction.
       expect(waiting, what).toHaveLength(1)
-      expect(waiting[0]!.state, what).toEqual(row)
-      expect(waiting[0]!.state, what).toMatchObject({
-        stateSource: 'hook',
-        stateConfidence: 1,
-        stateObservedAt: atMs(ms + 1),
-      })
+      expect(waiting[0]!.state, what).toEqual(sentForm(row))
+      expect(waiting[0]!.state.stateSource, what).toBe(source)
+      noObservation(waiting[0]!)
+      expect(row.stateObservedAt, what).toBe(atMs(ms + 1))
       ms += 10_000
     }
     expect(d.owner.current(id)).toMatchObject({ phase: 'idle', nativeSubagentCount: 1 })
+    // A new `since` alone (a snapshot of a new working stretch) is a real change too.
+    const before = d.set.length
+    d.sink(
+      frame(
+        id,
+        stateChange(
+          {
+            kind: 'state_snapshot',
+            state: { ...d.owner.current(id)!, since: atMs(ms), stateObservedAt: atMs(ms) },
+          },
+          1,
+          atMs(ms),
+        ),
+      ),
+    )
+    expect(d.set).toHaveLength(before + 1)
+    expect(d.set.at(-1)!.state.since).toBe(atMs(ms))
     d.close()
   })
 
-  it('keeps the 5 second rule on the stored observation, not the reported one', () => {
+  it('keeps the 5 second rule on the stored observation, not the reported one (5)', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
     d.sink(frame(id, turnStarted(1, at(0))))
@@ -988,7 +965,7 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
     d.close()
   })
 
-  it('after a restart folds from the stored row and decides from the saved reported state', () => {
+  it('after a restart folds from the stored row, and an unchanged phase sets no report (7)', () => {
     const dir = tempDir()
     const id = asSessionId(randomUUID())
     const first = daemonAt(dir)
@@ -1015,20 +992,17 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
       ),
     )
     expect(second.owner.current(id)?.phase).toBe('working')
-    // The same phase observed again inside the gap: stored, and no report after the restart.
+    // The same phase observed again, now and long after: stored, and no report after the restart.
     second.sink(frame(id, working(20_000, 'poll', 0.7, 2)))
     second.sink(frame(id, working(30_000, 'hook', 1, 2)))
-    expect(second.owner.current(id)?.stateObservedAt).toBe(atMs(30_000))
+    second.sink(frame(id, working(900_000, 'hook', 1, 2)))
+    expect(second.owner.current(id)?.stateObservedAt).toBe(atMs(900_000))
     expect(second.set).toEqual([])
     expect(second.reports.issued()).toBe(issued)
-    // Past the gap from the saved reported state (0 s), the next observation is reported.
-    second.sink(frame(id, working(300_000, 'hook', 1, 2)))
-    expect(second.set).toHaveLength(1)
-    expect(second.set[0]!.state.stateObservedAt).toBe(atMs(300_000))
     second.close()
   })
 
-  it('a synthetic 10 minute working session: every stored state was a report before, five are now', () => {
+  it('a synthetic 10 minute working session: a report for the start, each real change and the end, none for 89 observations', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
     d.sink(frame(id, turnStarted(1, at(0))))
@@ -1069,30 +1043,39 @@ describe('only a state worth telling the server is reported (POD-8033)', () => {
       observe(ms, i)
     }
     d.sink(frame(id, channel({ kind: 'turn_completed' }, 600_000, 'hook', 1)))
-    // Before POD-8033 every stored state set a report: the start, 89 observations, 3 changes.
+    // Every stored state: the start, 89 observations, 3 changes.
     expect(d.rowWrites()).toBe(93)
-    // Now: the start, the two subagent changes, one refresh 300 s after the last change (the
-    // observation at 395.3 s), and the turn's end.
-    expect(d.set.map((body) => body.state.stateObservedAt)).toEqual([
-      atMs(0),
-      atMs(60_000),
-      atMs(90_000),
-      atMs(395_300),
-      atMs(600_000),
-    ])
+    // Before POD-8052 a refresh 300 s after the last change (395.3 s) was reported too.
+    expect(d.set.map((body) => body.state.phase)).toEqual(['working', 'working', 'working', 'idle'])
+    expect(d.set.map((body) => body.state.nativeSubagentCount)).toEqual([0, 1, 0, 0])
+    for (const body of d.set) noObservation(body)
     d.close()
   })
 
-  it('tells listeners of every stored state, reported or not', () => {
+  it('tells listeners of every stored state, reported or not, with its replayed mark', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
-    const heard: string[] = []
-    d.owner.onChange((_, state) => heard.push(state.stateObservedAt ?? ''))
+    const heard: Array<[string, boolean]> = []
+    d.owner.onChange((_, state, replayed) => heard.push([state.stateObservedAt ?? '', replayed]))
     d.sink(frame(id, turnStarted(1, at(0))))
     d.sink(frame(id, working(0, 'poll', 0.7)))
     d.sink(frame(id, working(2_000, 'hook', 1)))
     expect(d.set).toHaveLength(1)
-    expect(heard).toEqual([atMs(0), atMs(2_000)])
+    // A reattached process says what it does: a replayed state.
+    d.owner.restore(id, {
+      phase: 'working',
+      since: at(0),
+      turnStartedAt: at(0),
+      nativeSubagentCount: 1,
+      stateSource: 'poll',
+      stateConfidence: 0.7,
+      stateObservedAt: atMs(3_000),
+    } as ObservedAgentState)
+    expect(heard).toEqual([
+      [atMs(0), false],
+      [atMs(2_000), false],
+      [atMs(3_000), true],
+    ])
     d.close()
   })
 })

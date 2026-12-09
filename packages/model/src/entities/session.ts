@@ -324,10 +324,13 @@ export const AgentRuntimeState = z.object({
   /** A harness explicitly reported that its normal state channel is unavailable.
    *  Present only with phase=unknown; this is observed uncertainty, not idle. */
   observationGap: z.object({ reason: z.enum(['transcript_disabled']) }).optional(),
-  /** Winning daemon observation provenance; never a user or provider-account identity. */
+  /**
+   * The observation channel of the last real change of this state (POD-8052); never a user or
+   * provider-account identity. A later observation of the same state by another channel does not
+   * change it. How sure the machine is of the state and when it last observed it stay on the
+   * machine (`ObservedAgentState` of the harness package).
+   */
   stateSource: z.enum(['hook', 'poll', 'classifier']).optional(),
-  stateConfidence: z.number().min(0).max(1).optional(),
-  stateObservedAt: z.string().optional(),
   /**
    * THE TURN MARKER (POD-6397, ADR 12 D5 E2): which turn this state belongs
    * to, so a client can NAME the turn it asks to interrupt. It is the time the
@@ -387,15 +390,12 @@ function opensTurn(prev: AgentRuntimeState | undefined, next: AgentRuntimeState)
  * the turn before it, so "turn T, now idle" stays nameable. Returns `next`
  * itself when the marker is already right.
  */
-export function withTurnMarker(
-  prev: AgentRuntimeState | undefined,
-  next: AgentRuntimeState,
-): AgentRuntimeState {
+export function withTurnMarker<S extends AgentRuntimeState>(prev: S | undefined, next: S): S {
   const marker = opensTurn(prev, next) ? next.since : prev?.turnStartedAt
   if (marker === next.turnStartedAt) return next
   if (marker === undefined) {
     const { turnStartedAt: _dropped, ...rest } = next
-    return rest
+    return rest as S
   }
   return { ...next, turnStartedAt: marker }
 }

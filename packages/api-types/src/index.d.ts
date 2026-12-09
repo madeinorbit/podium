@@ -2841,8 +2841,6 @@ type Output_credentials_login = Pick<{
         };
         phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
         since: string;
-        stateConfidence?: number | undefined;
-        stateObservedAt?: string | undefined;
         stateSource?: "classifier" | "hook" | "poll" | undefined;
         turnStartedAt?: string | undefined;
         workingMsTotal?: number | undefined;
@@ -3078,8 +3076,6 @@ type Output_credentials_login = Pick<{
         };
         phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
         since: string;
-        stateConfidence?: number | undefined;
-        stateObservedAt?: string | undefined;
         stateSource?: "classifier" | "hook" | "poll" | undefined;
         turnStartedAt?: string | undefined;
         workingMsTotal?: number | undefined;
@@ -5230,8 +5226,6 @@ type Output_issues_get = (null) | ({
             };
             phase: "compacting" | "ended" | "errored" | "idle" | "needs_user" | "unknown" | "working";
             since: string;
-            stateConfidence?: number | undefined;
-            stateObservedAt?: string | undefined;
             stateSource?: "classifier" | "hook" | "poll" | undefined;
             turnStartedAt?: string | undefined;
             workingMsTotal?: number | undefined;

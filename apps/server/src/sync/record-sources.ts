@@ -952,7 +952,8 @@ export const RECORD_SOURCES: RecordSources = {
   session: [
     // Not the activity and terminal counters and times or the terminal size: these are live
     // topics, not record fields (POD-6764). The record carries `last_active_at`, which only the
-    // daemon's reports move: sessionLastActive at most once a minute per session (POD-7678).
+    // daemon's reports move: sessionLastActive at most once per 5 minutes per session (POD-7678,
+    // POD-8052).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
     // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback

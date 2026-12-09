@@ -7,6 +7,7 @@
  * sink does with every runtime event: the daemon's own owner observes it, a state event stops
  * there, and every state the owner stores reaches the server as a `sessionAgentState` report.
  */
+import type { ObservedAgentState } from '@podium/harness'
 import type { MachineId, SessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { memoryAgentStateOwner } from '../../../daemon/src/agent-state/testing'
@@ -19,6 +20,8 @@ export interface DaemonAgentState {
    * Returns whether the event itself is the server's: every event but a state change.
    */
   take(sessionId: SessionId, event: RuntimeEvent): Promise<boolean>
+  /** The state the daemon stores for the session, as it observed it (POD-8052). */
+  current(sessionId: SessionId): ObservedAgentState | undefined
 }
 
 export function daemonAgentState(
@@ -35,5 +38,6 @@ export function daemonAgentState(
       }
       return event.t !== 'state'
     },
+    current: (sessionId) => owner.current(sessionId),
   }
 }

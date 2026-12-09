@@ -1,17 +1,24 @@
 /**
- * THE TIME OF EACH SESSION'S LAST RUNTIME EVENT (POD-7678; ADR 15 D6).
+ * THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678, POD-8052; ADR 15 D6): its last runtime event
+ * or the last observation of its agent working.
  *
  * Every runtime event the daemon sends passes the one send point of `daemon.ts`; there each event
  * but `metadata` and `transcript-reset` sets the session's `sessionLastActive` value to the event's
- * time, cut to whole seconds. The kind keeps its values in the generic table, so an equal value
- * stores nothing, and a value that is not newer than the stored one is not set. Its smallest gap
- * (`SESSION_LAST_ACTIVE_MIN_GAP_MS`) bounds what reaches the server: the first activity after a
- * quiet time goes at once, continuous activity one value per gap, the last value always.
+ * time ({@link SessionLastActive.sent}). Every agent state the daemon stores passes its agent state
+ * owner; a live state whose phase is `working` or `compacting` sets the value to the time it was
+ * observed ({@link SessionLastActive.observed}), so an agent that works silently (a long tool
+ * call, no runtime event) stays confirmed working. An idle agent polled again sets nothing, and
+ * neither does replayed history (a resume or a reattach does not stamp the time). Both cut the
+ * time to whole seconds. The kind keeps its values in the generic table, so an equal value stores
+ * nothing, and a value that is not newer than the stored one is not set. Its smallest gap
+ * (`SESSION_LAST_ACTIVE_MIN_GAP_MS`, 5 minutes) bounds what reaches the server: the first activity
+ * after a quiet time goes at once, continuous activity one value per gap, the last value always.
  *
  * When a session ends, is parked or retired, its value is removed: a report of it that already
  * waits is still sent (the same rule as the `sessionActivity` value of POD-7679; `host-runtime.ts`
  * drops both through one helper).
  */
+import type { ObservedAgentState } from '@podium/harness'
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import type { DaemonMessage, SessionLastActiveReport } from '@podium/protocol/daemon'
@@ -27,6 +34,11 @@ export interface SessionLastActiveDeps {
 export interface SessionLastActive {
   /** A frame the daemon sends upstream: a runtime event sets its session's value. */
   sent(message: DaemonMessage): void
+  /**
+   * The agent state owner stored a state: a live (not `replayed`) `working` or `compacting` state
+   * with an observation time sets its session's value to that time. Any other sets nothing.
+   */
+  observed(sessionId: SessionId, state: ObservedAgentState, replayed: boolean): void
   /** The session ended, was parked or retired: remove its value. */
   drop(sessionId: SessionId): void
   /** Remove the value of every session not in `sessionIds` (the held sessions at start). */
@@ -41,18 +53,27 @@ export function lastActiveSecond(at: string): string | undefined {
 }
 
 export function createSessionLastActive(deps: SessionLastActiveDeps): SessionLastActive {
+  const set = (sessionId: SessionId, time: string): void => {
+    const at = lastActiveSecond(time)
+    if (at === undefined) return
+    try {
+      deps.report?.set({ sessionId, at })
+    } catch (err) {
+      log.warn('could not set a session last-active value', { err, sessionId })
+    }
+  }
   return {
     sent(message) {
       if (message.type !== 'runtimeEvent') return
       const event = message.event
       if (event.t === 'metadata' || event.t === 'transcript-reset') return
-      const at = lastActiveSecond(event.at)
-      if (at === undefined) return
-      try {
-        deps.report?.set({ sessionId: message.sessionId, at })
-      } catch (err) {
-        log.warn('could not set a session last-active value', { err, sessionId: message.sessionId })
-      }
+      set(message.sessionId, event.at)
+    },
+    observed(sessionId, state, replayed) {
+      if (replayed) return
+      if (state.phase !== 'working' && state.phase !== 'compacting') return
+      if (state.stateObservedAt === undefined) return
+      set(sessionId, state.stateObservedAt)
     },
     drop(sessionId) {
       try {

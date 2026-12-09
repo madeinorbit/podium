@@ -1,1 +1,6 @@
-export { type AgentStateOwner, type AgentStateOwnerDeps, createAgentStateOwner } from './owner'
+export {
+  type AgentStateListener,
+  type AgentStateOwner,
+  type AgentStateOwnerDeps,
+  createAgentStateOwner,
+} from './owner'

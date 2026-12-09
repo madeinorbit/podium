@@ -65,7 +65,6 @@ function harness(
      *  starting-hold keys off: a starting session WITH history is rebinding
      *  after a restart and holds rows until live (POD-4360). */
     transcriptAvailable?: boolean
-    stateObservedAt?: string
     /** Exact live runtime binding facts reported by the daemon bind. */
     hasBoundDriver?: boolean
     driverId?: string
@@ -204,7 +203,6 @@ function harness(
     agentState: {
       phase: options.phase ?? 'idle',
       since: '2026-08-15T00:00:00.000Z',
-      ...(options.stateObservedAt ? { stateObservedAt: options.stateObservedAt } : {}),
     },
     // POD-3081: the launch record, and the sticky write the inbox performs on it.
     // A recorder rather than a reimplementation — what THIS suite decides is

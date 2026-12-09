@@ -229,11 +229,15 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   const agentState = createAgentStateOwner({
     store: openAgentStateStore(reportStore.db, reportStore),
   })
-  // THE TIME OF EACH SESSION'S LAST RUNTIME EVENT (POD-7678), set where every runtime event
-  // leaves the daemon; the server stamps no time of its own on an event.
+  // THE TIME OF EACH SESSION'S LAST ACTIVITY (POD-7678), set where every runtime event leaves
+  // the daemon and where every observation of a working agent is stored (POD-8052); the server
+  // stamps no time of its own on an event.
   const lastActive = createSessionLastActive({
     report: machineReportsOf(reportStore).kinds.sessionLastActive,
   })
+  agentState.onChange((sessionId, state, replayed) =>
+    lastActive.observed(sessionId, state, replayed),
+  )
   const host = await createDaemonHostRuntime({
     options,
     serverUrl: () => connection?.serverUrl ?? options.serverUrl,

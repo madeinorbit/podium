@@ -29,7 +29,6 @@ function session(id: string, issueId: string, over: Partial<SessionView> = {}): 
     agentState: {
       phase: 'working',
       since: ACTIVE_AT,
-      stateObservedAt: ACTIVE_AT,
       nativeSubagentCount: 0,
     },
     lastActiveAt: ACTIVE_AT,
@@ -166,7 +165,6 @@ describe('computeEpicProgress (#198)', () => {
         agentState: {
           phase: 'compacting',
           since: ACTIVE_AT,
-          stateObservedAt: ACTIVE_AT,
           nativeSubagentCount: 0,
         },
       }),
@@ -180,7 +178,6 @@ describe('computeEpicProgress (#198)', () => {
         agentState: {
           phase: 'working',
           since: staleAt,
-          stateObservedAt: staleAt,
           nativeSubagentCount: 0,
         },
       }),
