@@ -121,8 +121,8 @@ describe('GitHub project intake', () => {
     githubList
       .mockRejectedValueOnce(new MachineQueryError('machine-offline', 'offline'))
       .mockResolvedValue({ status: { state: 'ready', login: 'octocat' }, repositories: [] })
-    render(<GitHubProjectIntake machine={machine()} homePath="/home/ada" onClone={vi.fn()} />)
-    await screen.findByText('laptop is offline. Start Podium on it and try again.')
+    render(<GitHubProjectIntake machine={machine} homePath="/home/ada" onClone={vi.fn()} />)
+    await screen.findByText('Laptop is offline. Start Podium on it and try again.')
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => expect(githubList).toHaveBeenCalledTimes(2))
   })

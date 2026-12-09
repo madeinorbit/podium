@@ -26,7 +26,7 @@ const shots = [
     query: `refuse=${reason}`,
   })),
 ]
-for (const shot of shots) {
+for (const shot of shots.filter((shot) => !process.argv[3] || shot.name === process.argv[3])) {
   const page = await browser.newPage({ viewport: { width: 760, height: 720 } })
   page.on('pageerror', (error) => errors.push(`${shot.name}: ${error.message}`))
   await page.goto(`http://localhost:55661/harness/repo-picker.html?${shot.query}`)

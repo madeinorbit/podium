@@ -1769,7 +1769,7 @@ export class SessionRegistry {
         // ONE correlator, handed over as itself (POD-318). It was constructed
         // above precisely so every consumer can take it directly instead of
         // wrapping a not-yet-built service in a closure.
-        queries: machineQueries,
+        daemonRequest: requestBroker,
       },
       {
         ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
@@ -5964,18 +5964,6 @@ export class SessionRegistry {
       // The member, with today's role and grants, must still hold `use` (ADR 3 D8 at the
       // hand-over, ADR 15 "permission at hand-over").
       mayUseMachine,
-      mayManageMachine: async (member, machineId) => {
-        const user = await this.store.users.get(member)
-        if (!user || user.disabledAt) return false
-        return (
-          checkMachineVerb(
-            userCommandPrincipal(this.store.workspaceId, member, user.role),
-            machineId,
-            await ownershipSnapshotFromMachines(machines),
-            'manage',
-          ) === undefined
-        )
-      },
     })
     machineCommandLifecycle.install(this.machineCommands)
     // MACHINE REPORTS (POD-7725; ADR 15 D4, D6): everything a machine reports, saved through
