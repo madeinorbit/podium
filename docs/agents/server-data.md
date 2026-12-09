@@ -411,6 +411,71 @@ whatever happens to the process, is a reaction (above), not a local refresh.
    and a restarted process starts over. A listener's own sweep, or the next change, is its
    retry, and a listener that throws stops no other.
 
+## Saved readings
+
+A live reading whose last value must outlive the process is declared `saved` (POD-8050; design
+"Records and realtime", POD-7368). Terminal activity is the first:
+
+```ts
+// @podium/model records/declarations.ts, on the session record
+liveReadings: {
+  'session.activity': {
+    schema: SessionActivityLive, // what a client app receives on the topic
+    saved: { table: 'session_activity', schema: SessionActivitySaved },
+    source: { report: 'sessionActivity' }, // the machine report kind that carries it
+  },
+},
+```
+
+1. **Storage.** One typed table per reading, written by hand in `migrations/schema.ts` and
+   `migrations/pg/schema.ts`: the saved schema's fields, the record key, `observed_at` (the
+   reporting machine's time of the value), `machine_id` and `saved_at` (the database clock).
+   The saved schema is flat: each field a string, a number, a boolean or an enum of strings,
+   or one of those nullable. The declaration refuses anything else at load. The table is no
+   record source: a save writes no change-log entry and no capture, and no collection reads
+   it. `store/saved-readings.schema.test.ts` holds the table to its declaration on both
+   engines, and fails if server code other than the repository (`store/saved-readings.ts`),
+   the schema and the install manifests names it.
+2. **Writing.** `SavedReadings.saveReading(topic, id, value, observedAt, machineId)`
+   (`modules/live-readings/saved-readings.ts`) runs in the machine report batch's
+   transaction. It is one upsert. The row is replaced when another machine reported the value
+   or when `observed_at` is later; then `saved_at` takes the database clock. A late value,
+   a repeated one, or a batch two processes both apply writes nothing. The daemon stamps
+   `observedAt` on every value of a source kind as `max(now, last + 1 ms)` (`nextObservedAt`
+   in `apps/daemon/src/db/machine-reports.ts`), so a clock stepping back or a daemon restart
+   still moves forward. There is no age rule: a quiet session's value stays true for hours.
+3. **Reading.** `readSavedReading` and `readSavedReadings` read any number of records in one
+   statement, plus one read of which machines are linked. The answer is `undefined` when the
+   value was never observed or the record is gone or deleted. Otherwise it is
+   `{ state, value, observedAt }`. The state is `live` when the session runs (`starting` or
+   `live`) on the machine that reported the value and that machine is linked. Otherwise it is
+   `lastKnown`. A session that does not run reads its resting value (`session.activity`:
+   not busy, not active, its times kept). Server code reads only through these two methods.
+4. **Delivery.** `savedReadings.producer(topic)` is the topic producer. The subscribes that
+   arrive in one turn are answered with one read, and each value frame carries `state` and
+   `observedAt`. After a commit that saved a value, `changed(topic, id)` announces it on the
+   workspace wake-up signal `saved-reading` (in-process, the local socket, or the Postgres
+   channel `podium_saved_reading`). Every process that holds the key reads it again and sends
+   it to its watchers; a process that does not hold it reads nothing. When the signal's
+   transport reconnects, every held key is read again, one statement per topic. When a
+   machine's link goes down or comes back
+   (`machine.conditionChanged`), `machineLinkChanged` sends each held key of that machine
+   again with its new state, judged from what the key last read. That needs no statement.
+   The only memory is, for each held key, what it last sent. It is forgotten when the last
+   subscriber leaves.
+5. **The offer hidden by input.** Input after an offer hides it: `reportActivity` sets
+   `offers.input_seen_at` when the merged last input is newer than the offer, in the session
+   write's change-log commit, so client apps get one change of the session record. Every read
+   of the offer treats the row as absent from then on, and a new offer starts with it null.
+6. **A new saved reading.** Declare it; add its table to both schemas and a migration; add
+   its statements to `store/saved-readings.ts` and its entry to `TABLES` in
+   `modules/live-readings/saved-readings.ts`. Its report kind is
+   `defineSavedReadingKind(topic)` (`modules/live-readings/kind.ts`). The report mechanism
+   refuses an unknown, deleted or other-machine record before `apply`, and the kind drops a
+   report for a session that is not `starting` or `live`. A reading with its own merge or
+   more duties writes the long form with the same drops (`session.activity`:
+   `reportActivity` in `modules/sessions/daemon-lifecycle.ts`).
+
 ## Caching
 
 1. **The default is no cache.** Add a cache only after a fresh measurement shows the need. The order is: build it correct, measure, then fix.
