@@ -495,6 +495,20 @@ function link<K extends RecordKind>(kind: K, field: RecordLinkField<K>) {
   return { foreignKey, targetKey }
 }
 
+/**
+ * A machine's relations, declared once: the boot schema carries them so the effect's link has
+ * its inverse from the start, and the deferred machine declaration (`synced-models.ts`) reuses
+ * them when it replaces the identity-only entry.
+ */
+export const MACHINE_RELATIONS = {
+  effects: hasMany({
+    to: 'effect',
+    inverse: 'machine',
+    lazy: false,
+    why: 'The machine commands handed to this machine whose status a person sees (POD-8015).',
+  }),
+}
+
 const derived = (property?: string): FieldSource =>
   recordSource('issueProjection', 'IssueDerived', property)
 const projection = (property?: string): FieldSource =>
@@ -506,11 +520,15 @@ const meta = (property?: string): FieldSource => recordSource('session', 'Sessio
 /** The generic tables can receive these synced rows before a screen loads their
  * model definitions. Only identity/residency is needed for ingestion; the
  * deferred synced-models module installs the complete, cited declarations. */
-function syncedIdentity(schema: ModelSchemaName, arrivesOn: RowArrival) {
+function syncedIdentity<const R extends object = Record<never, never>>(
+  schema: ModelSchemaName,
+  arrivesOn: RowArrival,
+  relations: R = {} as R,
+) {
   return {
     key: 'id',
     components: {},
-    relations: {},
+    relations,
     fields: { id: { type: 'id' as const, source: { schema, arrivesOn } } },
     why: 'Detailed fields and models register from the deferred synced-models module.',
   }
@@ -1555,6 +1573,12 @@ const DECLARED = defineSchema({
         note: 'What the kind publishes of its input.',
       },
       cancelRequested: { type: 'boolean', source: effectWire() },
+      machineId: {
+        type: 'id',
+        optional: true,
+        source: effectWire(),
+        note: 'The machine a machine command is handed to (POD-8015): the key of the `machine` relation. Absent: the server runs it.',
+      },
       decision: {
         type: 'enum',
         values: ['approve', 'deny'],
@@ -1632,6 +1656,14 @@ const DECLARED = defineSchema({
         inverse: 'effects',
         lazy: true,
         why: 'The issue an effect acts on (a start, a stop), for its `effects` collection.',
+      }),
+      machine: belongsTo({
+        to: 'machine',
+        foreignKey: 'machineId',
+        targetKey: 'id',
+        inverse: 'effects',
+        lazy: true,
+        why: 'The machine a machine command runs on (POD-8015): whether it is online, and its name.',
       }),
     },
   },
@@ -1845,7 +1877,7 @@ const DECLARED = defineSchema({
   ),
   messageRecord: syncedIdentity('MessageRecordWire', 'replica:messageRecords'),
   pendingInteraction: syncedIdentity('PendingInteractionWire', 'replica:pendingInteractions'),
-  machine: syncedIdentity('MachineProjection', 'replica:machines'),
+  machine: syncedIdentity('MachineProjection', 'replica:machines', MACHINE_RELATIONS),
   automation: syncedIdentity('AutomationWire', 'replica:automations'),
   automationRun: syncedIdentity('AutomationRunWire', 'replica:automationRuns'),
   // POD-6676: agent profiles, workflows and trigger subscriptions; their fields

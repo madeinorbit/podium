@@ -9,6 +9,7 @@ import type {
   SessionId,
 } from '@podium/model'
 import type { HarnessDescriptorWire } from '@podium/protocol'
+import { worktreeFreeStatus } from '@podium/protocol/command-status'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 
 /** Where a new agent lands: a worktree path + its owning repo (+ machine). */
@@ -496,6 +497,22 @@ export function sessionAnswerEffect(args: {
     kind: SESSION_ANSWER_KIND,
     target: { kind: 'session', id: args.sessionId },
     input: args.answer,
+  }
+}
+
+/**
+ * A person's "Remove worktree" of a closed issue (POD-8015): a `worktree.free` machine command,
+ * asked for through its effect record. The server makes the same checks as for its own free.
+ */
+export function removeWorktreeEffect(args: {
+  effectId: string
+  issueId: IssueId
+}): EffectCreateInput {
+  return {
+    id: args.effectId,
+    kind: worktreeFreeStatus.kind,
+    target: { kind: 'issue', id: args.issueId },
+    input: {},
   }
 }
 

@@ -127,6 +127,14 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
     opts?: { force?: boolean },
   ) => Promise<string>
 
+  /**
+   * Ask for a closed issue's worktree to be removed (POD-8015): a `worktree.free` machine
+   * command and its effect record, created at once. Resolves with the record's id; rejects with
+   * the server's reason when it is not asked for now (a session still runs there, …).
+   */
+  removeWorktree: (issueId: IssueId) => Promise<string>
+  /** Cancel a machine command while its kind allows it (`effects.cancel`). Online-only. */
+  cancelEffect: (id: string) => Promise<void>
   /** Take an ended effect record off the feed (`effects.dismiss`). */
   dismissEffect: (id: string) => Promise<void>
   rename: (sessionId: SessionId, name: string) => Promise<void>

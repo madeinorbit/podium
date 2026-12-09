@@ -67,6 +67,12 @@ export function fixtureRoot<T extends object>(owner: T): T & ClientRuntime {
       get dismissEffect() {
         return read(access(), 'dismissEffect')
       },
+      get removeWorktree() {
+        return read(access(), 'removeWorktree')
+      },
+      get cancelEffect() {
+        return read(access(), 'cancelEffect')
+      },
       get rename() {
         return read(access(), 'renameSession')
       },

@@ -7,6 +7,7 @@ import { randomUUID } from '../id'
 import { UNSET } from '../records'
 import {
   issueActionEffect,
+  removeWorktreeEffect,
   sessionAnswerEffect,
   sessionCompactEffect,
   sessionConfigureEffect,
@@ -196,6 +197,19 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
       return id
     },
 
+    // A closed issue's "Remove worktree" (POD-8015), and a cancel of a machine command while
+    // it waits. Both online-only: a refusal says why at once (the worktree is in use, the
+    // command has started), and the issue shows the record (`IssueModel.commandStatus`).
+    removeWorktree: async (issueId) => {
+      const id = `eff_${randomUUID()}`
+      await submitNow(api, 'effects.create', removeWorktreeEffect({ effectId: id, issueId }), {
+        action: 'remove the worktree',
+      })
+      return id
+    },
+    cancelEffect: async (id) => {
+      await submitNow(api, 'effects.cancel', { id }, { action: 'cancel it' })
+    },
     dismissEffect: async (id) => await rt.write('effectDismiss', { id }),
     // The session's labels are plain fields of its record (POD-6406): one edit
     // each, last writer wins per field; an archive marks the work done in the
@@ -238,6 +252,9 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
     issueAction: reportCommandFailure(commands.issueAction, shared.reportFailure),
 
     dismissEffect: reportCommandFailure(commands.dismissEffect, shared.reportFailure),
+    // The caller shows the refusal itself (the server's reason), so it is not reported twice.
+    removeWorktree: commands.removeWorktree,
+    cancelEffect: commands.cancelEffect,
     rename: reportCommandFailure(commands.rename, shared.reportFailure),
     markRead: reportCommandFailure(commands.markRead, shared.reportFailure),
     markUnread: reportCommandFailure(commands.markUnread, shared.reportFailure),

@@ -51,6 +51,12 @@ import {
   OFFLINE_FEATURE_FACTS,
   resolveFeatureStates,
 } from '@podium/protocol'
+import {
+  type AnyCommandStatus,
+  type CommandStatusText,
+  commandStatusOf,
+  commandStatusText,
+} from '@podium/protocol/command-status'
 import { type PodiumSettings, resolveRole } from '@podium/runtime'
 import { featureEnabled } from './instance-preferences'
 import { here, isGone, type Lookup, omitGone } from './lookup'
@@ -727,6 +733,14 @@ export class IssueModel extends EntityModel {
       if (latest === undefined || effect.createdAt > latest.createdAt) latest = effect
     }
     return latest
+  }
+  /** The machine commands about this issue a person sees, newest first (POD-8015). */
+  @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
+    return commandRecordsOf(this.effects.ready)
+  }
+  /** The newest record of one machine command kind about this issue (`worktree.free`). */
+  commandStatus(kind: string): EffectModel | undefined {
+    return this.commandStatuses.find((record) => record.kind === kind)
   }
   /** The kind of the issue action still on its way (`issue.stop`, …), if any. */
   @lazy get workPending(): string | undefined {
@@ -1474,6 +1488,14 @@ export class SessionModel extends EntityModel {
     }
     return latest
   }
+  /** The machine commands about this session a person sees, newest first (POD-8015). */
+  @lazy({ equals: compareShallow }) get commandStatuses(): readonly EffectModel[] {
+    return commandRecordsOf(this.effects.ready)
+  }
+  /** The newest record of one machine command kind about this session. */
+  commandStatus(kind: string): EffectModel | undefined {
+    return this.commandStatuses.find((record) => record.kind === kind)
+  }
   /** A Stop is on its way: waiting to start, or waiting for its turn to end. */
   @lazy get interrupting(): boolean {
     return this.interrupt?.inFlight === true
@@ -2136,6 +2158,63 @@ export class EffectModel extends EntityModel {
     return this.status === 'failed' || this.status === 'expired' || this.status === 'unknown'
   }
 
+  // A machine command's status (POD-8015)
+  /** A machine command handed to a machine, whose status a person sees: not run by the server. */
+  @lazy get isCommand(): boolean {
+    return this.machineId !== undefined
+  }
+  /** What the command's kind declares for a person: its title, texts and cancel rule. */
+  @lazy get commandView(): AnyCommandStatus | undefined {
+    return this.isCommand ? commandStatusOf(this.kind) : undefined
+  }
+  /** The command's machine, once its record is here. */
+  @lazy private get commandMachine(): ModelOf['machine'] | undefined {
+    const machine = this.machine
+    return machine === null || machine === LOADING ? undefined : machine
+  }
+  /** Whether the command's machine is online now; `undefined` while that is not known. */
+  @lazy private get machineOnline(): boolean | undefined {
+    const machine = this.commandMachine
+    return machine?.onlineKnown === true ? machine.online : undefined
+  }
+  /**
+   * What a command not yet started waits for: its machine, which is offline, or its turn in
+   * the machine's queue. `undefined` once it has started or ended, or while the machine's state
+   * is not known.
+   */
+  @lazy get waitingFor(): 'machine' | 'queue' | undefined {
+    if (!this.isCommand || this.status !== 'pending') return undefined
+    const online = this.machineOnline
+    return online === undefined ? undefined : online ? 'queue' : 'machine'
+  }
+  /** A cancel was asked for and the command has not ended yet. */
+  @lazy get cancelling(): boolean {
+    return this.cancelRequested && this.inFlight
+  }
+  /** Whether a person may cancel the command now, by its kind's cancel rule. */
+  @lazy get canCancel(): boolean {
+    const rule = this.commandView?.cancel
+    if (rule === undefined || rule === 'never' || !this.inFlight || this.cancelRequested) {
+      return false
+    }
+    return rule === 'any-time' || this.status === 'pending'
+  }
+  /** The command's status in words: a title, one line, its tone, and any detail. */
+  @lazy({ equals: compareStructural }) get statusText(): CommandStatusText | undefined {
+    if (!this.isCommand) return undefined
+    return commandStatusText(this.commandView, {
+      kind: this.kind,
+      status: this.status,
+      stage: this.stage,
+      error: this.error,
+      result: this.result,
+      cancelRequested: this.cancelRequested,
+      deadline: this.effect?.deadline,
+      machineOnline: this.machineOnline,
+      machineName: this.commandMachine?.name,
+    })
+  }
+
   // A human gate (POD-6674)
   /** An agent's request for a management operation, which waits for its person. */
   @lazy get isApproval(): boolean {
@@ -2162,6 +2241,16 @@ export class EffectModel extends EntityModel {
       issueId: typeof input.issueId === 'string' ? input.issueId : null,
     }
   }
+}
+
+/**
+ * The machine command records among an owner's effects, newest first (POD-8015): what the
+ * issue, session and machine models show as `commandStatuses`.
+ */
+export function commandRecordsOf(effects: Iterable<EffectModel>): EffectModel[] {
+  return [...effects]
+    .filter((effect) => effect.isCommand)
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : a.createdAt > b.createdAt ? -1 : 0))
 }
 
 /** What an approval record asks for (`ApprovalEffectInput`, read structurally). */
