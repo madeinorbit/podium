@@ -43,7 +43,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
-import { reportToServer } from './test-support/machine-reports'
+import { reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import {
   expectConstantStatements,
@@ -119,8 +119,10 @@ async function fixture(size: number): Promise<Fixture> {
       onBehalfOf: null,
     })
   }
+  // POD-7725 (f65d60f897): the connect handshake is setup, not part of each state report.
+  await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+
   const call = appRouter.createCaller({
     registry: reg,
     repos,
@@ -235,10 +237,14 @@ const RENAME = 19
 // shared issue records none: still 58.
 // POD-7682: the session record no longer reads runtime_event_checkpoints for asks_user: 58 -> 57.
 // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 57 -> 55.
-const ISSUE_UPDATE = 55
+// POD-7964 (83d9189aaa): removing the issue-event feed removes its capture and publication: 55 -> 51.
+const ISSUE_UPDATE = 51
 // POD-6920: derived change capture: 24 -> 17.
 // POD-7682: the frame is the daemon's sessionAgentState report, not an observation. Stored
 // as told and followed by the state reactions (the queued-message tallies, the pending
 // interactions and the user preference read of the notice); no grant read: 17 -> 24.
 // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 24 -> 23.
-const AGENT_STATE = 23
+// POD-7725 (f65d60f897): report-batch bookkeeping adds four fixed statements: 23 -> 27.
+// POD-7843 (627dc517d6): the mail re-check leaves the counted operation: 27 -> 25.
+// POD-8045 (a97808d0d8): the three projection passes read draft times from SQL: 25 -> 28.
+const AGENT_STATE = 28

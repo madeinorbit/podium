@@ -198,7 +198,11 @@ describe('statement counts of effect records', () => {
     ] as const) {
       const groups = { names: 0, batches: 0, tail: 0, bounds: 0, captureBoundary: 0 }
       for (const [query, n] of tally.byQuery) {
-        if (query.startsWith('select "seq", "entity", "entity_id" from "changes"'))
+        // POD-7981 (a3bf7511d7): changeRefsBetween also selects command provenance.
+        if (
+          query.startsWith('select "seq", "entity", "entity_id", ') &&
+          query.includes(' as "provenance" from "changes"')
+        )
           groups.names += n
         if (
           query.includes('from "effects"') &&

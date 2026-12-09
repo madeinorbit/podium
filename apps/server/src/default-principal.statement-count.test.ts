@@ -1,26 +1,20 @@
-// POD-6789: two model-table builds replace the stored-copy comparison; source queue and registry writes publish atomically. Pins measured at both fixture sizes on the agents VM.
 /**
- * A RUNTIME EVENT ASKS FOR THE FIRST ADMIN AND ITS SETTINGS ONCE [POD-6218,
+ * A STATE REPORT ASKS FOR ITS OWNER'S SETTINGS ONCE [POD-6218,
  * server-data rule 8].
  *
- * Every session projection without an explicit reader once asked for the
- * instance's earliest admin (`SessionView.defaultPrincipal`, deleted by
- * POD-7597: such a read now asks for no person), and the runtime-event paths
- * read that member's settings (relay `onSessionActivity`, the auto-continue
- * check in `session-wiring.ts`). On the server-data bench (POD-6140 result §4)
- * one runtime event asked for the earliest admin about four times, two
- * statements each (the id, then the account by id), and read `meta` and
- * `user_preferences` for the settings twice: about 9.4k statements/min.
- *
- * Now `UsersRepository.earliestAdmin` and `SettingsRepository.getSettingsFor`
- * answer through per-operation loaders: one statement for the earliest admin's
- * row, and one read of each settings table, per operation.
+ * This originally pinned the default principal of a runtime state snapshot.
+ * POD-7597 (bd9965a2a4) removed the ambient admin from projections, and
+ * POD-7682 (9d4701738f) moved state transitions to daemon reports. Send that
+ * report for a non-admin's session: its reactions read the owner's preferences
+ * once, and never choose the first admin as a recipient.
  */
-import type { SessionId } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { asUserId, type SessionId } from '@podium/model'
+import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
+import { memberFacts } from './store/fixtures/test-support'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportHandshake, reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import {
   expectConstantStatements,
@@ -34,7 +28,10 @@ interface Fixture {
   store: SessionStore
   reg: SessionRegistry
   ids: SessionId[]
+  checkOwnerReads(): void
 }
+
+const OWNER = asUserId('state-owner')
 
 /** `size` bound codex sessions on the app-server contract driver. */
 async function fixture(size: number): Promise<Fixture> {
@@ -42,11 +39,22 @@ async function fixture(size: number): Promise<Fixture> {
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await attachHostDaemon(reg, () => {})
   await quietBackgroundWork(reg)
+  await memberFacts(store).create({
+    id: OWNER,
+    displayName: 'Session owner',
+    email: null,
+    role: 'member',
+    createdAt: at,
+    disabledAt: null,
+  })
+  // The owner's native login is usable only on a machine in their custody.
+  await store.machines.setMachineOwner(reg.sessionStore.hostMachine!.id, OWNER)
   const ids: SessionId[] = []
   for (let i = 0; i < size; i++) {
     const { sessionId } = await reg.modules.sessions.createSession({
       agentKind: 'codex',
       cwd: `/w${i}`,
+      ownerUserId: OWNER,
     })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
       type: 'bind',
@@ -59,8 +67,21 @@ async function fixture(size: number): Promise<Fixture> {
     } as never)
     ids.push(sessionId)
   }
+  // POD-7725 (f65d60f897): a connect handshake is outside the per-report window.
+  await reportHandshake(reg, reg.sessionStore.hostMachine!.id)
   await settle(reg)
-  return { store, reg, ids }
+  const adminRead = vi.spyOn(store.users, 'earliestAdmin')
+  const settingsRead = vi.spyOn(store.settings, 'getSettingsFor')
+  return {
+    store,
+    reg,
+    ids,
+    checkOwnerReads: () => {
+      expect(adminRead).not.toHaveBeenCalled()
+      expect(settingsRead).toHaveBeenCalledWith(OWNER)
+      for (const [member] of settingsRead.mock.calls) expect(member).toBe(OWNER)
+    },
+  }
 }
 
 /** Let the frame's unawaited bus listeners and the coalesced broadcast finish. */
@@ -75,7 +96,7 @@ const reads = (tally: StatementTally, table: RegExp): number =>
   [...tally.byQuery].reduce((n, [key, count]) => (table.test(key) ? n + count : n), 0)
 
 const USERS = /^select\b.*\bfrom "users"/i
-// The admin's settings are a workspace key, in workspace_meta since POD-7013.
+// The instance settings are a workspace key, in workspace_meta since POD-7013.
 const META = /^select\b.*\bfrom "workspace_meta"/i
 const PREFERENCES = /^select\b.*\bfrom "user_preferences"/i
 
@@ -86,38 +107,26 @@ const expectReads = (counts: PinnedCounts, table: RegExp, expected: number): voi
 
 const at = '2026-10-17T12:00:20.000Z'
 
-/** The bench's runtime event (`scripts/server-data-bench/drive.ts`): a state snapshot. */
-const stateSnapshot = (sessionId: SessionId, seq: number) => ({
-  type: 'runtimeEvent',
-  sessionId,
-  deliveryId: `state-${seq}`,
-  event: {
-    t: 'state',
-    change: {
-      kind: 'state_snapshot',
-      state: { phase: 'working', since: at, nativeSubagentCount: 0 },
-    },
-    at,
-    provenance: 'live',
-    cursor: { segmentId: 'runtime-segment', components: { seq } },
-    observerGeneration: 1,
-    turnEpoch: 0,
-  },
-})
+const working = { phase: 'working' as const, since: at, workingMsTotal: 0, nativeSubagentCount: 0 }
 
 const pin: StatementPin<Fixture> = {
-  name: 'runtimeEvent state snapshot',
+  name: 'sessionAgentState for its non-admin owner',
   setup: fixture,
   target: (f) => f.store,
   run: async (f) => {
-    await f.reg.gateway.routeDaemonFrame(
+    const refusal = await reportToServer(
+      f.reg,
       f.reg.sessionStore.hostMachine!.id,
-      stateSnapshot(f.ids[0]!, 30) as never,
+      'sessionAgentState',
+      { sessionId: f.ids[0]!, state: working },
     )
     await settle(f.reg)
+    return refusal
   },
-  check: (_result, f) => {
-    expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState?.phase).toBe('working')
+  check: (refusal, f) => {
+    expect(refusal).toBeUndefined()
+    expect(f.reg.modules.sessions.sessions.get(f.ids[0]!)?.agentState).toMatchObject(working)
+    f.checkOwnerReads()
   },
   teardown: async (f) => {
     await f.reg.dispose()
@@ -125,17 +134,16 @@ const pin: StatementPin<Fixture> = {
   },
 }
 
-describe('the default principal per runtime event: pinned at 5 and 200 sessions', () => {
-  it('reads the earliest admin once and its settings once', async () => {
-    const counts = await expectConstantStatements(pin, RUNTIME_EVENT)
-    expectReads(counts, USERS, 1)
+describe('the owner per state report: pinned at 5 and 200 sessions', () => {
+  it('reads its owner settings once without an ambient admin', async () => {
+    const counts = await expectConstantStatements(pin, AGENT_STATE)
+    expectReads(counts, USERS, 0)
     expectReads(counts, META, 1)
     expectReads(counts, PREFERENCES, 1)
   })
 })
 
-// Measured on the polaris VM. Before POD-6218 this frame ran 36 (on e617c446a5:
-// `users` 8, `meta` 2, `user_preferences` 2); POD-6216's board drain then
-// removed three (11ab04ade0 among them), so 33 on the parent of this change.
-// POD-6920: derived change capture (no build before the write; one drain after it): 36 -> 29.
-const RUNTIME_EVENT = 29
+// POD-7682 (9d4701738f) rejects runtime state events; pin the accepted report and its reactions instead.
+// POD-7725 (f65d60f897) adds batch bookkeeping; POD-8045 (a97808d0d8) reads draft times in projections.
+// POD-7301 (30dc2fa3d9): the first phase events also schedule housekeeping.steward-poll (+1).
+const AGENT_STATE = 27

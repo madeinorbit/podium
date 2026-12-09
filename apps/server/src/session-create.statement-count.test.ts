@@ -395,12 +395,14 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
     // Exclude the healing timer's feed-head read and empty change-name pass: 158 -> 156.
     // POD-7917: the saved session's mail check is the two-read check of which kinds of address
     // have waiting mail, in place of the session read and the per-target VALUES check: 156 -> 155.
-    await expectConstantStatements(trpc, 155)
+    // POD-7964 (83d9189aaa): removing the issue-event feed drops its capture/publication reads and writes: 155 -> 148.
+    // POD-8045 (a97808d0d8, 440b557c89): projection draft reads replace the record's read: 148 -> 149.
+    await expectConstantStatements(trpc, 149)
   })
 
   onSqliteFeedTiming('tRPC pin is armed', async () => {
-    // POD-7758/POD-7759/POD-7845: include the first run's hand-over and real effect dispatch.
-    await expectArmed(trpc, 155, plantPerSession)
+    // POD-7964/POD-8045: retain the planted-loop guard at the same current-projection budget.
+    await expectArmed(trpc, 149, plantPerSession)
   })
 
   onSqliteFeedTiming(
@@ -417,7 +419,9 @@ describe('session create: pinned statement counts at 5 and 200', { timeout: 90_0
       // transaction steps for its refreshes: 177 -> 212, constant at both sizes.
       // The healing timer's two unrelated reads are excluded, as above: 212 -> 210.
       // POD-7917, as above: 210 -> 209.
-      await expectConstantRoundTrips(trpc, 209)
+      // POD-7964 (83d9189aaa): the removed event publication also drops two transaction steps: 209 -> 200.
+      // POD-8045 (a97808d0d8, 440b557c89): the net draft-time read adds one round trip: 200 -> 201.
+      await expectConstantRoundTrips(trpc, 201)
     },
     60_000,
   )
