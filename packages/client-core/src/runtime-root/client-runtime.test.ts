@@ -906,10 +906,12 @@ describe('artifact file tabs (#441)', () => {
     api.machineQueries = { ask: { query: ask } }
     const { engine } = makeEngine({ api, networkEnabled: false })
     engine.start()
-    const reads = vi.spyOn(engine.replica, 'rows')
     engine.replica.applySnapshot('sessions', [
       { ...session('s-file', '/repo'), machineId: 'm-session' },
     ] as never)
+    // Let this source replacement reach the existing checkout-ingest listener first.
+    await settle()
+    const reads = vi.spyOn(engine.replica, 'rows')
     await engine.commands.files.read(
       { kind: 'session', sessionId: asSessionId('s-file') },
       '/repo/a',

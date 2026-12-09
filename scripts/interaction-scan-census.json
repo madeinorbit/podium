@@ -37772,18 +37772,18 @@
       "file": "packages/client-core/src/runtime-root/root.ts",
       "holder": "ClientRuntime/createCommands",
       "rule": "reader-summary",
-      "tokens": "a11ad270f8da294550880892d6ff328c8c7601599472cb68b070c61383bc5bc0",
+      "tokens": "10acd9e18e31ce60887e27d0bc1d33a9102858ff3a6513b89d0dcfe120fbf55c",
       "gate": [],
       "origin": [
         "e127385f68a2e0e7b02e4a47c230a27f7bb5bf4dbebec86e51ec1db20bf5bc9d"
       ],
-      "fingerprint": "683b170821f11d6212bc55070c4b31818845a15e2d019a2081dd7a1508ec809f",
+      "fingerprint": "6c8efc840a78bdf087cc87d65a6441a3855b355f30705dce264afb97d245e8cf",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
       "trigger": "Invocation of ClientRuntime/createCommands",
       "bound": "No cardinality bound is newly claimed for this transitive collection path.",
-      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 44aabfd58c690ac2ea8ba9dfb8b5cf40e064d4e4d58f01670b0e83f62773ff16. Removal updates source evidence only; predecessor 407e26f95599cb34b827b82964674c2a6ce649a2a99cc5be72a085e9c5a11b97.",
+      "reason": "POD-6682 exposes this existing command/helper path through explicit command modules and root readers. The command bodies and collection operations are unchanged; this entry preserves the existing scan debt rather than claiming a bounded replacement. POD-6682 integration repair: refreshed the command/root home and transitive evidence; the collection strategy and classification are unchanged. Predecessors: 44aabfd58c690ac2ea8ba9dfb8b5cf40e064d4e4d58f01670b0e83f62773ff16. Removal updates source evidence only; predecessor 407e26f95599cb34b827b82964674c2a6ce649a2a99cc5be72a085e9c5a11b97. POD-8024 adds addressed file-machine ports to the command configuration. The checkout lookup now uses an ancestor index maintained at existing checkout ingest; this transitive reader keeps its same origin, multiplicity, owner and REQUIRED REPAIR classification. Predecessor: 683b170821f11d6212bc55070c4b31818845a15e2d019a2081dd7a1508ec809f.",
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {
