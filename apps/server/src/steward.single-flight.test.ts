@@ -145,20 +145,26 @@ describe('the steward poll job hold', () => {
     const { store } = services[0]
     const kind = housekeepingJob('steward-poll').kind
     await scheduleHousekeeping(store.database, store.workspaceId, 'steward-poll', '', 0)
-    const entered = Promise.withResolvers<void>()
-    const release = Promise.withResolvers<void>()
+    let enter = () => {}
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve
+    })
+    let release = () => {}
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
     for (const service of services)
       service.setOnListEvents(async () => {
-        entered.resolve()
-        await release.promise
+        enter()
+        await released
       })
     const runners = services.map((service, index) => service.runner(`runner-${index}`))
     const attempts = runners.map((runner) => runner.runNow(kind, store.workspaceId))
     try {
-      await entered.promise
+      await entered
       expect(await Promise.race(attempts)).toBeUndefined()
       expect(services.reduce((sum, service) => sum + service.calls(), 0)).toBe(1)
-      release.resolve()
+      release()
       const results = await Promise.all(attempts)
       expect(results.filter((result) => result?.outcome === 'done')).toHaveLength(1)
       expect(await store.database.jobs.get(store.workspaceId, kind, '')).toBeUndefined()
@@ -168,7 +174,7 @@ describe('the steward poll job hold', () => {
       expect((await runners[next]?.runNow(kind, store.workspaceId))?.outcome).toBe('done')
       expect(services.map((service) => service.calls())).toEqual([1, 1])
     } finally {
-      release.resolve()
+      release()
       await Promise.all(attempts)
       for (const runner of runners) await runner.close(0)
     }
