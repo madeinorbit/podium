@@ -25,6 +25,7 @@ import type { CoreAttentionPushOp } from './core-test-attention-push'
 import type { CoreDeliveryOp } from './core-test-delivery'
 import type { CoreEffectOp } from './core-test-effects'
 import type { CoreGitWatchOp } from './core-test-git-watch'
+import type { CoreMachineQueriesOp } from './core-test-machine-queries'
 import type { CoreMachineReportsOp } from './core-test-machine-reports'
 import type { CoreMemoryRefreshOp } from './core-test-memory-refresh'
 import type { CoreQueuedInputOp } from './core-test-queued-input'
@@ -291,6 +292,8 @@ export type CoreTestCommand =
   | ({ type: 'memoryRefresh'; id: number } & CoreMemoryRefreshOp)
   /** A machine report handshake or batch of the test kind `test.item`, or its rows (POD-8012). */
   | ({ type: 'machineReports'; id: number } & CoreMachineReportsOp)
+  /** Machine queries and `machine_links` in one process (POD-8030). */
+  | ({ type: 'machineQueries'; id: number } & CoreMachineQueriesOp)
 export type CoreTestReply =
   | { type: 'mailMoveDone'; id: number; value?: unknown; error?: string }
   | { type: 'effectOnceDone'; id: number; value?: unknown; error?: string }
@@ -316,6 +319,7 @@ export type CoreTestReply =
   | { type: 'loopLagDone'; id: number; maxMs: number }
   | { type: 'memoryRefreshDone'; id: number; value?: unknown; error?: string }
   | { type: 'machineReportsDone'; id: number; value?: unknown; error?: string }
+  | { type: 'machineQueriesDone'; id: number; value?: unknown; error?: string }
 
 /** A Core's Sync child (POD-7767): its supervisor's view, and the child's own `/version`. */
 export interface CoreSyncChild {
@@ -880,6 +884,20 @@ function spawnCore(
       if (done.error !== undefined) throw new Error(done.error)
       return done.value
     },
+    async machineQueries(op: CoreMachineQueriesOp): Promise<unknown> {
+      const id = ++requestId
+      const reply = waitForReply(
+        child,
+        (reply): reply is Extract<CoreTestReply, { type: 'machineQueriesDone' }> =>
+          reply.type === 'machineQueriesDone' && reply.id === id,
+        () => describe('running a machine queries operation'),
+        30_000,
+      )
+      child.send({ type: 'machineQueries', id, ...op } satisfies CoreTestCommand)
+      const done = await reply
+      if (done.error !== undefined) throw new Error(done.error)
+      return done.value
+    },
     async memoryRefresh(op: CoreMemoryRefreshOp): Promise<unknown> {
       const id = ++requestId
       const reply = waitForReply(
@@ -1382,6 +1400,10 @@ export async function startCoreTestCluster(
     /** The test report kind `test.item` through process `index`'s report mechanism (POD-8012). */
     async machineReports(index: number, op: CoreMachineReportsOp): Promise<unknown> {
       return await coreAt(index).machineReports(op)
+    },
+    /** Machine queries and `machine_links` through process `index` (POD-8030). */
+    async machineQueries(index: number, op: CoreMachineQueriesOp): Promise<unknown> {
+      return await coreAt(index).machineQueries(op)
     },
     /** Observe settings, fencing and git attribution in one real server process. */
     async memoryRefresh(index: number, op: CoreMemoryRefreshOp): Promise<unknown> {

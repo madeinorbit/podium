@@ -1,11 +1,15 @@
 /**
- * A MACHINE QUERY ACROSS SERVER PROCESSES (POD-8022; design POD-8009 section 5). The query goes
- * over the link of the process that holds it; nothing of it is saved. A process without the link
- * refuses at once: `not-linked-here` while the machine's saved availability says a daemon is
- * connected to another process, `machine-offline` once it says none is. The daemon is played by
- * the test on a raw socket.
+ * A MACHINE QUERY ACROSS SERVER PROCESSES (POD-8022, POD-8024, POD-8030; design POD-8009 sections 5
+ * and 6).
+ * The daemon is linked to one process; a query asked in any other process, the background worker
+ * included, is passed to it over the pipe between server processes and the answer is passed
+ * back. Nothing of a query is saved. The daemon is played by the test on a raw socket.
+ *
+ * SQLite runs the local adapter (Unix sockets in the shared state folder); Postgres runs the
+ * network adapter (an internal listener per `machine` process and a shared secret).
  */
 import { expect, test } from 'bun:test'
+import { type AddressInfo, createServer } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { askMachine, MachineQueryError } from '@podium/client-core/machine-queries'
 import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
@@ -15,19 +19,26 @@ import {
   type DaemonMessage,
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { RelayResult } from './modules/machine-queries/pipe'
+import { type CoreTestDaemon, startCoreTestCluster } from './test-support/core-test-cluster'
+import type { LinkWrites } from './test-support/core-test-machine-queries'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import {
-  daemonReportHistory,
-  inventoryValueItems,
-  socketReportLink,
-} from './test-support/machine-reports'
+import { reportInventoryOverSocket } from './test-support/machine-reports'
+import type { TestStoreEngine } from './test-support/pg-test-database'
 
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
+const SECRET = 'core-test-internal-secret-0123456789abcdef'
 
-/** The test's daemon: it answers every `dir.browse` with `listing`. */
+type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+/**
+ * The test's daemon: `dir.browse` answers `listing`, `test.echo` echoes its text, unless the
+ * request has `wait`, which it never answers; `file.read` and `file.list` answer a fixed file
+ * (POD-8024). Once paused it answers nothing. It records what it was asked and cancelled.
+ */
 function answering(socket: WebSocket) {
-  let asked = 0
+  const asked: { id: string; kind: string; request: unknown }[] = []
+  const cancelled: string[] = []
   let paused = false
   socket.on('message', (raw, isBinary) => {
     if (isBinary) return
@@ -37,6 +48,7 @@ function answering(socket: WebSocket) {
     } catch {
       return
     }
+    // Adding a repository scans the machine; it has none to report.
     if (frame.type === 'scanReposRequest') {
       socket.send(
         JSON.stringify({
@@ -48,9 +60,11 @@ function answering(socket: WebSocket) {
       )
       return
     }
+    if (frame.type === 'machineQueryCancel') cancelled.push(frame.id)
     if (frame.type !== 'machineQuery') return
-    asked++
-    if (paused) return
+    asked.push({ id: frame.id, kind: frame.kind, request: frame.request })
+    const request = frame.request as { text?: string; wait?: number }
+    if (request.wait !== undefined || paused) return
     const answer: DaemonMessage = {
       type: 'machineQueryAnswer',
       id: frame.id,
@@ -60,139 +74,453 @@ function answering(socket: WebSocket) {
           ? { ok: true, path: '/core-test/a.txt', content: 'hello' }
           : frame.kind === 'file.list'
             ? { ok: true, path: '/core-test', entries: [{ name: 'a.txt', isDir: false }] }
-            : listing,
+            : frame.kind === 'dir.browse'
+              ? listing
+              : { text: request.text ?? '' },
     }
     socket.send(JSON.stringify(answer))
   })
   return {
-    asked: () => asked,
+    asked,
+    cancelled,
     pause: () => {
       paused = true
     },
   }
 }
 
-/**
- * Ask until the answer is `expected` (a refusal's reason, or `ok`): the attach and the saved
- * availability are written after the link opens or closes.
- */
-async function eventually(ask: () => Promise<unknown>, expected: string): Promise<unknown> {
-  const until = Date.now() + 15_000
-  let last: unknown
+/** Ask until `ready` accepts the answer: the attach writes the row after the link opens. */
+async function eventually<T>(
+  ask: () => Promise<T>,
+  ready: (answer: T) => boolean,
+  ms = 15_000,
+): Promise<T> {
+  const until = Date.now() + ms
+  let last: T | undefined
   while (Date.now() < until) {
     last = await ask()
-    const answer = last as { ok?: boolean; reason?: string }
-    if ((expected === 'ok' && answer.ok === true) || answer.reason === expected) return last
+    if (ready(last)) return last
     await delay(100)
   }
-  throw new Error(`never answered ${expected}; last ${JSON.stringify(last)}`)
+  throw new Error(`never ready; last ${JSON.stringify(last)}`)
 }
+
+async function until(check: () => Promise<boolean> | boolean, what: string, ms = 15_000) {
+  const end = Date.now() + ms
+  while (Date.now() < end) {
+    if (await check()) return
+    await delay(50)
+  }
+  throw new Error(`never: ${what}`)
+}
+
+async function freePort(): Promise<number> {
+  const probe = createServer()
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve))
+  const { port } = probe.address() as AddressInfo
+  await new Promise<void>((resolve) => probe.close(() => resolve()))
+  return port
+}
+
+/**
+ * The environment of each process: none on SQLite (the local adapter, as a self-hosted server),
+ * the network adapter on Postgres: a listener for each `machine` process, the secret for all.
+ */
+async function pipeEnv(
+  engine: TestStoreEngine,
+  roles: Readonly<Record<number, string>>,
+): Promise<Record<number, Record<string, string>>> {
+  if (engine === 'sqlite') return {}
+  const env: Record<number, Record<string, string>> = {}
+  for (const [index, role] of Object.entries(roles)) {
+    const own: Record<string, string> = { PODIUM_INTERNAL_SECRET: SECRET }
+    if (role.split(',').includes('machine')) {
+      const port = await freePort()
+      own.PODIUM_INTERNAL_LISTEN = `127.0.0.1:${port}`
+      own.PODIUM_INTERNAL_URL = `http://127.0.0.1:${port}`
+    }
+    env[Number(index)] = own
+  }
+  return env
+}
+
+/** A daemon paired through process `index` (a process with the machine role). */
+async function pairedThrough(cluster: Cluster, index: number): Promise<CoreTestDaemon> {
+  const { code } = await cluster.client(0).machines.pairingCode.mutate({ podiumManaged: false })
+  return await cluster.pairDaemon(index, code)
+}
+
+async function linkTo(cluster: Cluster, index: number, daemon: CoreTestDaemon) {
+  const socket = await cluster.connectDaemon(index, daemon, [
+    CAP_MACHINE_QUERIES_V1,
+    CAP_MACHINE_REPORTS_V1,
+  ])
+  const machine = answering(socket)
+  // The machine's inventory arrives as its report (POD-8005), numbered on across its links.
+  await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
+  return { socket, ...machine }
+}
+
+type Asked = { ok: boolean; answer?: unknown; reason?: string; ms: number; statements?: number }
+type LinkRow = { holder: string; address: string } | null
+
+const askVia = (cluster: Cluster, index: number, machineId: string, request: unknown) =>
+  cluster.client(index).machineQueries.ask.query({ machineId, kind: 'test.echo', request })
+
+const serverAsk = async (
+  cluster: Cluster,
+  index: number,
+  op: { machineId: string; kind: 'dir.browse' | 'test.echo'; request: unknown; count?: boolean },
+): Promise<Asked> =>
+  (await cluster.machineQueries(index, {
+    op: 'ask',
+    machineId: op.machineId,
+    kind: op.kind,
+    request: op.request,
+    ...(op.count ? { countStatements: true } : {}),
+  })) as Asked
+
+const linkRow = async (cluster: Cluster, index: number, machineId: string) =>
+  (await cluster.machineQueries(index, { op: 'link', machineId })) as LinkRow
 
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: only the process holding the link asks; the others refuse at once', async (engine) => {
-  const cluster = await startCoreTestCluster(engine)
+] as const)('%s: an api process and the background worker ask through the link holder; nothing is saved', async (engine) => {
+  // 0: api (B), 1: machine (A, the link holder), 2: worker only.
+  const roles = { 0: 'api', 1: 'machine', 2: 'worker' }
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles,
+    env: await pipeEnv(engine, roles),
+  })
   try {
-    expect(cluster.size).toBeGreaterThan(1)
-    const daemon = await cluster.enrollDaemon(0)
-    const holder = cluster.size - 1
-    const socket = await cluster.connectDaemon(holder, daemon, [
-      CAP_MACHINE_QUERIES_V1,
-      CAP_MACHINE_REPORTS_V1,
-    ])
-    const machine = answering(socket)
-    // The machine's inventory arrives as its report (POD-8005).
-    const reports = daemonReportHistory(`database-${daemon.machineId}`)
-    await reports.attach(socketReportLink(socket))
-    await reports.send(inventoryValueItems(fixtureInventory()))
-    const ask = (index: number) =>
-      cluster.client(index).machineQueries.ask.query({
-        machineId: daemon.machineId,
-        kind: 'dir.browse',
-        request: {},
-      })
+    const daemon = await pairedThrough(cluster, 1)
+    const machineId = daemon.machineId
+    // Pairing opened a link of its own and closed it: wait until A saw it end and wrote it off.
+    await until(async () => {
+      const settled = (await cluster.machineQueries(1, { op: 'linkSettled', machineId })) as {
+        linked: boolean
+        pending: number
+      }
+      return !settled.linked && settled.pending === 0
+    }, 'the pairing link is gone')
+    expect(await linkRow(cluster, 0, machineId)).toBeNull()
 
-    // The holder asks over its link and answers with the daemon's listing.
-    expect(await eventually(() => ask(holder), 'ok')).toEqual({ ok: true, answer: listing })
-    expect(machine.asked()).toBe(1)
+    // (7) Attach writes one row, naming the link holder: one write, one statement text.
+    await cluster.machineQueries(1, { op: 'watchLinkStatements' })
+    let machine = await linkTo(cluster, 1, daemon)
+    await until(async () => (await linkRow(cluster, 0, machineId)) !== null, 'the row is written')
+    const attach = (await cluster.machineQueries(1, { op: 'linkStatements' })) as LinkWrites
+    expect(attach.writes).toEqual(['hold'])
+    expect([...new Set(attach.statements)].filter((key) => /insert/i.test(key))).toHaveLength(1)
 
-    // Another process holds no link: refused at once, never sent, never queued.
-    const refused = await eventually(() => ask(0), 'not-linked-here')
-    expect(refused).toMatchObject({ ok: false, reason: 'not-linked-here' })
-    expect(machine.asked()).toBe(1)
+    // (1) Server code in the api process asks `dir.browse`: the listing, through the relay.
+    const browsed = await eventually(
+      () => serverAsk(cluster, 0, { machineId, kind: 'dir.browse', request: {} }),
+      (answer) => answer.ok,
+    )
+    expect(browsed.answer).toEqual(listing)
+    // The tRPC query of a client app on the api process works the same.
+    expect(
+      await cluster
+        .client(0)
+        .machineQueries.ask.query({ machineId, kind: 'dir.browse', request: {} }),
+    ).toEqual({ ok: true, answer: listing })
 
-    await cluster
-      .client(holder)
-      .repos.add.mutate({ machineId: daemon.machineId, path: '/core-test' })
+    // (3) A machine with no row: machine-offline at once, one read, no call.
+    const offline = await serverAsk(cluster, 0, {
+      machineId: '00000000-0000-4000-8000-000000000999',
+      kind: 'test.echo',
+      request: { text: '' },
+      count: true,
+    })
+    expect(offline).toMatchObject({ ok: false, reason: 'machine-offline', statements: 1 })
+    expect(offline.ms).toBeLessThan(200)
+
+    // (8) A marker in the request and the answer: nothing saved, nothing logged.
+    const marker = `relay-marker-${engine}-${Date.now()}`
+    expect(await askVia(cluster, 0, machineId, { text: marker })).toEqual({
+      ok: true,
+      answer: { text: marker },
+    })
+    expect(
+      machine.asked.some((query) => (query.request as { text?: string }).text === marker),
+    ).toBe(true)
+    expect(await cluster.machineQueries(0, { op: 'search', marker })).toEqual([])
+    for (let index = 0; index < cluster.size; index++) {
+      expect(cluster.output(index)).not.toContain(marker)
+    }
+
+    // (2) The background worker: a job in the worker-only process asks `test.echo` of the
+    // machine linked to A and gets the answer; its code ran only in the worker.
+    await cluster.scheduleTestJob(0, {
+      key: 'relay-ask',
+      payload: { ask: { machineId, text: 'from the worker' } },
+    })
+    await until(
+      async () => (await cluster.jobRuns(0)).some((run) => run.key === 'relay-ask=from the worker'),
+      'the worker job ran',
+      30_000,
+    )
+    const runs = (await cluster.jobRuns(0)).filter((run) => run.key.startsWith('relay-ask'))
+    expect(runs.map((run) => run.pid)).toEqual([cluster.route(2).pid])
+
+    // (10) The pipe is not reachable through the link holder's public listener.
+    const publicCall = await fetch(`${cluster.route(1).httpUrl}/machine-query`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-podium-internal-secret': SECRET },
+      body: JSON.stringify({
+        workspaceId: cluster.route(1).workspaceId,
+        machineId,
+        kind: 'test.echo',
+        request: { text: 'public' },
+        timeoutMs: 1_000,
+      }),
+    })
+    const publicText = await publicCall.text()
+    let publicJson: unknown
+    try {
+      publicJson = JSON.parse(publicText)
+    } catch {
+      publicJson = undefined
+    }
+    expect(RelayResult.safeParse(publicJson).success).toBe(false)
+    expect(
+      machine.asked.some((query) => (query.request as { text?: string }).text === 'public'),
+    ).toBe(false)
+
+    // (7) A steady link writes nothing: 10 s with the daemon connected and idle.
+    await cluster.machineQueries(1, { op: 'watchLinkStatements' })
+    await delay(10_000)
+    expect(await cluster.machineQueries(1, { op: 'linkStatements' })).toEqual({
+      writes: [],
+      statements: [],
+    })
+
+    // FILE QUERIES (POD-8024) through the relay. The asking process (the api one) removes forged
+    // server fields and fills them from stored facts (`forMachine`); the link holder keeps them
+    // and prepares nothing again, so the daemon gets exactly the prepared request.
+    await cluster.client(0).repos.add.mutate({ machineId, path: '/core-test' })
     await cluster.sessionRow(0, {
       op: 'seed',
-      row: { sessionId: 'file-query-session', machineId: daemon.machineId, status: 'hibernated' },
+      row: { sessionId: 'file-query-session', machineId, status: 'hibernated' },
     })
-    for (const [kind, request] of [
-      ['file.read', { root: '/core-test', path: '/core-test/a.txt', cwd: '/', knownPath: true }],
-      ['file.list', { root: '/core-test', repoRoot: '/' }],
+    for (const [kind, request, prepared] of [
+      [
+        'file.read',
+        { root: '/core-test', path: '/core-test/a.txt', cwd: '/', knownPath: true },
+        {
+          root: '/core-test',
+          cwd: '/core-test',
+          path: '/core-test/a.txt',
+          knownPath: false,
+          repoRoot: '/core-test',
+        },
+      ],
+      [
+        'file.list',
+        { root: '/core-test', repoRoot: '/' },
+        { root: '/core-test', path: '/core-test', repoRoot: '/core-test' },
+      ],
       [
         'file.read',
         { sessionId: 'file-query-session', path: '/core-test/a.txt', cwd: '/', knownPath: true },
+        {
+          sessionId: 'file-query-session',
+          cwd: '/core-test',
+          path: '/core-test/a.txt',
+          knownPath: false,
+        },
       ],
     ] as const) {
-      const fileAsk = (index: number) =>
-        cluster
-          .client(index)
-          .machineQueries.ask.query({ machineId: daemon.machineId, kind, request })
-      expect(await eventually(() => fileAsk(holder), 'ok')).toMatchObject({ ok: true })
-      const sentBefore = machine.asked()
-      const started = performance.now()
-      expect(await fileAsk(0)).toMatchObject({ ok: false, reason: 'not-linked-here' })
-      expect(performance.now() - started).toBeLessThan(1000)
-      expect(machine.asked()).toBe(sentBefore)
+      const answered = await eventually(
+        () => cluster.client(0).machineQueries.ask.query({ machineId, kind, request }),
+        (answer) => answer.ok,
+      )
+      expect(answered).toMatchObject({ ok: true })
+      expect(machine.asked.at(-1)).toMatchObject({ kind })
+      expect(machine.asked.at(-1)?.request).toEqual(prepared)
     }
-    // A real server dies during a file read: the web request ends and retry after reconnect works.
+    // A link holder dies during a file read: the request ends, and a retry after the daemon
+    // reconnects works.
     machine.pause()
-    const beforeRestart = machine.asked()
-    const interrupted = askMachine(
-      cluster.client(holder),
-      MACHINE_QUERY_KINDS.fileRead,
-      daemon.machineId,
-      { root: '/core-test', path: '/core-test/a.txt' },
-    ).catch((error: unknown) => error)
-    const sentBy = Date.now() + 5000
-    while (machine.asked() === beforeRestart && Date.now() < sentBy) await delay(20)
-    expect(machine.asked()).toBeGreaterThan(beforeRestart)
-    await cluster.kill(holder)
+    const beforeRestart = machine.asked.length
+    const interrupted = askMachine(cluster.client(0), MACHINE_QUERY_KINDS.fileRead, machineId, {
+      root: '/core-test',
+      path: '/core-test/a.txt',
+    }).catch((error: unknown) => error)
+    await until(() => machine.asked.length > beforeRestart, 'the daemon is asked')
+    await cluster.kill(1)
     const error = await interrupted
     expect(error).toBeInstanceOf(MachineQueryError)
-    expect(['not-connected', 'link-lost']).toContain((error as MachineQueryError).reason)
-    await cluster.start(holder)
-    const reconnected = await cluster.connectDaemon(holder, daemon, [
-      CAP_MACHINE_QUERIES_V1,
-      CAP_MACHINE_REPORTS_V1,
-    ])
-    answering(reconnected)
-    await reports.attach(socketReportLink(reconnected))
-    await reports.send(inventoryValueItems(fixtureInventory()))
+    expect((error as MachineQueryError).reason).toBe('link-lost')
+    await cluster.start(1)
+    machine = await linkTo(cluster, 1, daemon)
     expect(
       await eventually(
         () =>
-          cluster.client(holder).machineQueries.ask.query({
-            machineId: daemon.machineId,
+          cluster.client(0).machineQueries.ask.query({
+            machineId,
             kind: 'file.read',
             request: { root: '/core-test', path: '/core-test/a.txt' },
           }),
-        'ok',
+        (answer) => answer.ok,
       ),
     ).toMatchObject({ ok: true, answer: { content: 'hello' } })
 
-    // The daemon goes away: every process says the machine is offline.
-    reconnected.terminate()
-    for (const index of [0, holder]) {
-      expect(await eventually(() => ask(index), 'machine-offline')).toMatchObject({
-        ok: false,
-        reason: 'machine-offline',
-      })
-    }
+    // (7) Detach deletes the row; every process says the machine is offline.
+    machine.socket.terminate()
+    await until(async () => (await linkRow(cluster, 0, machineId)) === null, 'the row is deleted')
+    expect(await askVia(cluster, 0, machineId, { text: '' })).toMatchObject({
+      ok: false,
+      reason: 'machine-offline',
+    })
   } finally {
     await cluster.close()
   }
-}, 120_000)
+}, 240_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: a link holder that dies, a stale row, an asker that dies', async (engine) => {
+  // 0: api (B, the asker), 1: machine (A, the link holder), 2: machine (C).
+  const roles = { 0: 'api', 1: 'machine', 2: 'machine' }
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 3,
+    sqliteProcesses: 3,
+    roles,
+    env: await pipeEnv(engine, roles),
+  })
+  try {
+    const daemon = await pairedThrough(cluster, 1)
+    const machineId = daemon.machineId
+    let machine = await linkTo(cluster, 1, daemon)
+    await eventually(
+      () => askVia(cluster, 0, machineId, { text: 'up' }),
+      (answer) => answer.ok,
+    )
+    const heldBy = await linkRow(cluster, 0, machineId)
+    expect(heldBy).not.toBeNull()
+
+    // (6) The asker dies in the middle: the link holder sees the call close, cancels the
+    // daemon's handler, and keeps nothing.
+    const asking = serverAsk(cluster, 2, {
+      machineId,
+      kind: 'test.echo',
+      request: { text: 'held', wait: 60_000 },
+    }).catch((error: unknown) => error)
+    await until(
+      () =>
+        machine.asked.some(
+          (query) => query.request !== null && (query.request as { text?: string }).text === 'held',
+        ),
+      'the daemon is asked',
+    )
+    const heldId = machine.asked.find(
+      (query) => (query.request as { text?: string }).text === 'held',
+    )?.id
+    await cluster.kill(2)
+    // The op's reply never comes: the process is gone.
+    void asking
+    await until(
+      () => heldId !== undefined && machine.cancelled.includes(heldId),
+      'the daemon is told to cancel',
+    )
+    await until(
+      async () => (await cluster.machineQueries(1, { op: 'inFlight' })) === 0,
+      'A keeps nothing',
+    )
+    await cluster.start(2)
+
+    // (4) The link holder dies while a query from B waits: link-lost at once.
+    const waiting = askVia(cluster, 0, machineId, { text: 'waiting', wait: 60_000 })
+    await until(
+      () => machine.asked.some((query) => (query.request as { text?: string }).text === 'waiting'),
+      'the daemon is asked',
+    )
+    const killedAt = performance.now()
+    await cluster.kill(1)
+    expect(await waiting).toMatchObject({ ok: false, reason: 'link-lost' })
+    expect(performance.now() - killedAt).toBeLessThan(3_000)
+
+    // (5) A stale row: A was killed without a clean stop and its row remains. The pipe is
+    // closed: link-lost, and the row stays.
+    expect(await linkRow(cluster, 0, machineId)).toEqual(heldBy)
+    const stale = await askVia(cluster, 0, machineId, { text: 'stale' })
+    expect(stale).toMatchObject({ ok: false, reason: 'link-lost' })
+    expect(await linkRow(cluster, 0, machineId)).toEqual(heldBy)
+
+    // A new process answers at that address and holds no link: machine-offline, row deleted.
+    await cluster.start(1)
+    expect(await askVia(cluster, 0, machineId, { text: 'restarted' })).toMatchObject({
+      ok: false,
+      reason: 'machine-offline',
+    })
+    expect(await linkRow(cluster, 0, machineId)).toBeNull()
+
+    // (12) A row another holder wrote at that address: the restarted process holds no link and
+    // never passes the query on; the row goes, only because its holder is the one read.
+    await cluster.machineQueries(0, {
+      op: 'hold',
+      machineId,
+      holder: 'a-holder-that-is-gone',
+      address: (heldBy as { address: string }).address,
+    })
+    expect(await askVia(cluster, 0, machineId, { text: 'again' })).toMatchObject({
+      ok: false,
+      reason: 'machine-offline',
+    })
+    expect(await linkRow(cluster, 0, machineId)).toBeNull()
+
+    // (4) The daemon reconnects to another process: asking again works.
+    machine = await linkTo(cluster, 2, daemon)
+    expect(
+      await eventually(
+        () => askVia(cluster, 0, machineId, { text: 'over C' }),
+        (answer) => answer.ok,
+      ),
+    ).toEqual({ ok: true, answer: { text: 'over C' } })
+  } finally {
+    await cluster.close()
+  }
+}, 240_000)
+
+test.each([
+  'sqlite',
+  'pg',
+] as const)('%s: self-hosted, the background worker child asks through the local pipe; nothing to configure', async (engine) => {
+  // One process with every role, its background jobs in a child, as a self-hosted server.
+  const cluster = await startCoreTestCluster(engine, {
+    postgresProcesses: 1,
+    sqliteProcesses: 1,
+    backgroundWorker: { 0: 'child' },
+  })
+  try {
+    const daemon = await cluster.enrollDaemon(0)
+    await linkTo(cluster, 0, daemon)
+    await until(
+      async () =>
+        (await linkRow(cluster, 0, daemon.machineId))?.address.startsWith('unix:') === true,
+      'the row names the Unix socket',
+    )
+    await cluster.scheduleTestJob(0, {
+      key: 'child-ask',
+      payload: { ask: { machineId: daemon.machineId, text: 'from the child' } },
+    })
+    await until(
+      async () => (await cluster.jobRuns(0)).some((run) => run.key === 'child-ask=from the child'),
+      'the child job ran',
+      30_000,
+    )
+    const child = (await cluster.jobDiagnostics(0)).backgroundWorker
+    expect(child?.pid).toBeDefined()
+    const runs = (await cluster.jobRuns(0)).filter((run) => run.key.startsWith('child-ask'))
+    expect(runs.map((run) => run.pid)).toEqual([child?.pid as number])
+    expect(child?.pid).not.toBe(cluster.route(0).pid)
+  } finally {
+    await cluster.close()
+  }
+}, 180_000)

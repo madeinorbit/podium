@@ -51,6 +51,7 @@ import { coreDeliveryRuns, coreTestDelivery } from './core-test-delivery'
 import { coreTestEffects } from './core-test-effects'
 import { coreTestGitWatch } from './core-test-git-watch'
 import { defineCoreTestJobKinds, TEST_MARK } from './core-test-job-kinds'
+import { coreTestMachineQueries, defineCoreTestQueryKinds } from './core-test-machine-queries'
 import { coreTestMachineReports } from './core-test-machine-reports'
 import { coreTestMemoryRefresh } from './core-test-memory-refresh'
 import { coreTestQueuedInput } from './core-test-queued-input'
@@ -199,6 +200,9 @@ const syncChild =
         }),
       }
     : undefined
+
+// The machine query kinds of the tests (POD-8030), as a feature defines its own before the boot.
+defineCoreTestQueryKinds()
 
 // The one machine-command kind, in tests only (POD-7688): no production kind exists yet.
 defineCommandKind({ kind: 'test.probe', schema: z.object({ n: z.number() }).passthrough() })
@@ -957,6 +961,21 @@ process.on('message', (command: CoreTestCommand) => {
           error: error instanceof Error ? error.message : String(error),
         } satisfies CoreTestReply),
     )
+})
+let machineQueries: ReturnType<typeof coreTestMachineQueries> | undefined
+process.on('message', (command: CoreTestCommand) => {
+  if (command.type !== 'machineQueries') return
+  machineQueries ??= coreTestMachineQueries(server.registry)
+  void machineQueries(command).then(
+    (value) =>
+      process.send?.({ type: 'machineQueriesDone', id: command.id, value } satisfies CoreTestReply),
+    (error: unknown) =>
+      process.send?.({
+        type: 'machineQueriesDone',
+        id: command.id,
+        error: error instanceof Error ? error.message : String(error),
+      } satisfies CoreTestReply),
+  )
 })
 let machineReports: ReturnType<typeof coreTestMachineReports> | undefined
 process.on('message', (command: CoreTestCommand) => {

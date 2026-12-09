@@ -1,0 +1,184 @@
+/**
+ * Machine queries across real Core processes (POD-8022, POD-8030): the test kinds defined with
+ * the server (`test.echo`, which the test's daemon answers, and the secret `test.secret`), a
+ * query asked by server code in one process, the machine's row of `machine_links` as a process
+ * reads it, the statements a process runs on that table, and a search of every table for a
+ * marker. Defined in every Core and in every background worker child before they start.
+ */
+import { asMachineId } from '@podium/model'
+import { MACHINE_QUERY_KINDS, machineQueryKind, TEST_ECHO_QUERY } from '@podium/protocol'
+import { sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { defineQueryKind, isMachineQueryRefused } from '../modules/machine-queries'
+import type { LinkRows } from '../modules/machine-queries/link-rows'
+import type { SessionRegistry } from '../relay'
+import { probeStatements } from '../store/executor/statement-probe'
+import { storeEngineFor } from '../store-database'
+import { countStatements } from './statement-count'
+import { storeSql } from './store-sql'
+
+/** A secret kind of the tests: never asked by a member, crosses only a private pipe. */
+export const TEST_SECRET_QUERY = machineQueryKind({
+  kind: 'test.secret',
+  request: z.object({ text: z.string().max(4096) }),
+  answer: z.object({ text: z.string(), padding: z.string().optional() }),
+  maxAnswerBytes: 1024,
+  timeoutMs: 5_000,
+  askedBy: ['server'],
+  secret: true,
+})
+
+let defined = false
+
+/** Define the test kinds with the server's registry, once per process. */
+export function defineCoreTestQueryKinds(): void {
+  if (defined) return
+  defined = true
+  defineQueryKind({ kind: TEST_ECHO_QUERY, mayAsk: () => {} })
+  defineQueryKind({ kind: TEST_SECRET_QUERY })
+}
+
+export type CoreMachineQueriesOp =
+  /** Ask as server code in this process: the answer, or the refusal's reason; its duration. */
+  | {
+      op: 'ask'
+      machineId: string
+      kind: 'dir.browse' | 'test.echo' | 'test.secret'
+      request: unknown
+      /** Count the statements on `machine_links` the ask ran on this process's connection. */
+      countStatements?: boolean
+    }
+  /** The machine's row of `machine_links`, as this process reads it; null without one. */
+  | { op: 'link'; machineId: string }
+  /** Write the machine's row as another holder would: a row replaced in between. */
+  | { op: 'hold'; machineId: string; holder: string; address: string }
+  /** Start recording the writes of the link holder's rows and the statements on `machine_links`. */
+  | { op: 'watchLinkStatements' }
+  /** Stop recording and answer what was recorded: {@link LinkWrites}. */
+  | { op: 'linkStatements' }
+  /** Queries waiting on this process's own links. */
+  | { op: 'inFlight' }
+  /** Does this process hold the machine's link, and how many row writes still wait? */
+  | { op: 'linkSettled'; machineId: string }
+  /** Every table whose rows hold `marker`, and the change-log rows of `machine_links`. */
+  | { op: 'search'; marker: string }
+
+/** The link holder's row writes (repository calls) and the statements on `machine_links`. */
+export interface LinkWrites {
+  readonly writes: string[]
+  readonly statements: string[]
+}
+
+const KINDS = {
+  'dir.browse': MACHINE_QUERY_KINDS.dirBrowse,
+  'test.echo': TEST_ECHO_QUERY,
+  'test.secret': TEST_SECRET_QUERY,
+} as const
+
+export function coreTestMachineQueries(registry: SessionRegistry) {
+  const store = registry.sessionStore
+  let watched: LinkWrites | undefined
+  let detach: (() => void) | undefined
+  return async (op: CoreMachineQueriesOp): Promise<unknown> => {
+    if (op.op === 'ask') {
+      const ask = async () => {
+        const started = performance.now()
+        try {
+          const answer = await registry.modules.machineQueries.ask(
+            KINDS[op.kind],
+            asMachineId(op.machineId),
+            op.request as never,
+          )
+          return { ok: true, answer, ms: performance.now() - started }
+        } catch (error) {
+          if (!isMachineQueryRefused(error)) throw error
+          return { ok: false, reason: error.reason, ms: performance.now() - started }
+        }
+      }
+      if (!op.countStatements) return await ask()
+      // Other work of this process shares the connection's probe: only `machine_links` counts.
+      const counted = await countStatements(store, ask)
+      let statements = 0
+      for (const [key, count] of counted.byQuery)
+        if (key.includes('machine_links')) statements += count
+      return { ...counted.result, statements }
+    }
+    if (op.op === 'link') return (await store.machineLinks.of(asMachineId(op.machineId))) ?? null
+    if (op.op === 'hold') {
+      await store.machineLinks.hold(asMachineId(op.machineId), op.holder, op.address, Date.now())
+      return null
+    }
+    if (op.op === 'watchLinkStatements') {
+      detach?.()
+      const seen: LinkWrites = { writes: [], statements: [] }
+      watched = seen
+      const stopProbe = probeStatements(store as never, (observation) => {
+        if (observation.key.includes('machine_links')) seen.statements.push(observation.key)
+      })
+      // The link holder writes through this repository instance: count its calls.
+      const links = store.machineLinks
+      const original = { hold: links.hold, release: links.release, releaseAll: links.releaseAll }
+      links.hold = async (...args) => {
+        seen.writes.push('hold')
+        return await original.hold.apply(links, args)
+      }
+      links.release = async (...args) => {
+        seen.writes.push('release')
+        return await original.release.apply(links, args)
+      }
+      links.releaseAll = async (...args) => {
+        seen.writes.push('releaseAll')
+        return await original.releaseAll.apply(links, args)
+      }
+      detach = () => {
+        stopProbe()
+        links.hold = original.hold
+        links.release = original.release
+        links.releaseAll = original.releaseAll
+      }
+      return null
+    }
+    if (op.op === 'linkStatements') {
+      detach?.()
+      detach = undefined
+      const seen = watched ?? { writes: [], statements: [] }
+      watched = undefined
+      return seen
+    }
+    if (op.op === 'inFlight') return registry.modules.machineQueries.inFlight
+    if (op.op === 'linkSettled') {
+      const rows = (registry as unknown as { machineLinkRows: LinkRows }).machineLinkRows
+      return {
+        linked: registry.modules.machines.hasDaemon(asMachineId(op.machineId)),
+        pending: rows.pending,
+      }
+    }
+    return await search(registry, op.marker)
+  }
+}
+
+/** Every table of the database whose rows, as text, hold `marker`. */
+async function search(registry: SessionRegistry, marker: string): Promise<string[]> {
+  const raw = storeSql(registry.sessionStore)
+  // A pg Core is handed its database's URL; a SQLite one opens the state folder's file.
+  const pg = storeEngineFor(process.env.PODIUM_DATABASE_URL ?? '') === 'pg'
+  const tables = await raw.all<{ name: string }>(
+    pg
+      ? sql`SELECT table_name AS name FROM information_schema.tables
+            WHERE table_schema = current_schema() AND table_type = 'BASE TABLE'`
+      : sql`SELECT name FROM sqlite_master WHERE type = 'table'`,
+  )
+  const found: string[] = []
+  for (const { name } of tables) {
+    const rows = await raw.all<Record<string, unknown>>(sql`SELECT * FROM ${sql.identifier(name)}`)
+    const text = JSON.stringify(rows, (_key, value) =>
+      typeof value === 'bigint'
+        ? String(value)
+        : value instanceof Uint8Array
+          ? Buffer.from(value).toString('latin1')
+          : value,
+    )
+    if (text?.includes(marker)) found.push(name)
+  }
+  return found
+}

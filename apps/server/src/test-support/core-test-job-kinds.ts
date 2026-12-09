@@ -5,6 +5,8 @@
  * - `test.job` records each run as a marker row (`test.mark`, key `<job key>|<pid>|<attempt>`),
  *   in the same transaction as its finish. Its payload can make it compute (block its loop),
  *   sleep (honouring the abort signal), or write a session row a device sees.
+ * - `test.job` with `ask` asks the machine `test.echo` first (POD-8030), through the run's
+ *   `ctx.machineQueries`, and records the echoed text in its marker's key (`<job key>=<text>`).
  * - `test.flagged` is flagged `needsMachineLink`; it records its runs the same way.
  * - The reaction `test.session-saved` (POD-7842), defined only when the cluster asks for it
  *   (`reactions: true`, the environment's {@link CORE_TEST_REACTIONS_ENV}), so no other
@@ -13,6 +15,7 @@
  *   with the key `reaction:<session id>`; any other session's run does nothing.
  */
 import { asMachineId, asSessionId, asUserId } from '@podium/model'
+import { TEST_ECHO_QUERY } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { z } from 'zod'
 import { composedLedgerOf } from '../ledger-composition'
@@ -46,12 +49,25 @@ export const TestJobPayload = z
     issue: z.object({ issueId: z.string(), parentBranch: z.string() }).optional(),
     /** Write this session row (of the job's workspace) with the marker. */
     session: z.object({ sessionId: z.string(), machineId: z.string() }).optional(),
+    /** Ask the machine `test.echo` with this text before the write (POD-8030). */
+    ask: z.object({ machineId: z.string(), text: z.string() }).optional(),
   })
   .strict()
 export type TestJobPayload = z.infer<typeof TestJobPayload>
 
 async function run(ctx: JobRunContext<TestJobPayload>) {
-  const { computeMs, sleepMs, session, effectId, issue } = ctx.payload
+  const { computeMs, sleepMs, session, effectId, issue, ask } = ctx.payload
+  let echoed = ''
+  if (ask !== undefined) {
+    if (ctx.machineQueries === undefined) throw new Error('the run has no machine queries')
+    const answer = await ctx.machineQueries.ask(
+      TEST_ECHO_QUERY,
+      asMachineId(ask.machineId),
+      { text: ask.text },
+      { signal: ctx.signal },
+    )
+    echoed = `=${answer.text}`
+  }
   if (computeMs !== undefined) {
     const until = performance.now() + computeMs
     while (performance.now() < until) {
@@ -73,7 +89,7 @@ async function run(ctx: JobRunContext<TestJobPayload>) {
     await ctx.database.jobs.schedule({
       workspace: '',
       kind: TEST_MARK,
-      key: `${ctx.key}|${process.pid}|${ctx.attempt}`,
+      key: `${ctx.key}${echoed}|${process.pid}|${ctx.attempt}`,
       lane: 'worker',
       // Never due: a record, not work.
       delayMs: 365 * 24 * 3_600_000,
