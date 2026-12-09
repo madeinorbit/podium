@@ -19,6 +19,7 @@ import type { SessionStore } from './store'
 import { crashBetweenEffectAndFinish } from './test-support/jobs'
 import { TEST_MACHINE_ID } from './test-support/machine-id'
 import { openTestStore } from './test-support/open-test-store'
+import { testStoreEngine } from './test-support/pg-test-database'
 import { sessionReadPorts } from './test-support/session-facts'
 
 /**
@@ -43,7 +44,12 @@ describe('the steward poll job hold', () => {
     stores.push(first)
     await first.events.activateBackgroundSteward()
     await first.events.setStewardState('cursor', '0')
-    const second = await openTestStore(path, null, { secondWriter: true, vaultKeyFile })
+    // A SQLite second writer waits for the booting store to install change capture.
+    await first.attachChangeLog()
+    const second = await openTestStore(path, null, {
+      secondWriter: testStoreEngine() === 'sqlite',
+      vaultKeyFile,
+    })
     stores.push(second)
     return [await harness(first), await harness(second)] as const
   }
