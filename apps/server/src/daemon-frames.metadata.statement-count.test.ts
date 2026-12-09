@@ -308,12 +308,18 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
         name: 'machineInventory report (repeat)',
         setup: async (size) => {
           const f = await fixture(size)
-          await reportToServer(
-            f.reg,
-            f.reg.sessionStore.hostMachine!.id,
-            'machineInventory',
-            inventory(size, '1.0.0'),
+          await settledOperation(() =>
+            reportToServer(
+              f.reg,
+              f.reg.sessionStore.hostMachine!.id,
+              'machineInventory',
+              inventory(size, '1.0.0'),
+            ),
           )
+          // The first report's change reaches the change log's readers after its commit; on
+          // Postgres that delivery is asynchronous and would land inside the counted repeat.
+          await f.store.database.wakeUps.settled()
+          await settle(f.reg)
           return f
         },
       },
