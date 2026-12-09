@@ -889,6 +889,63 @@ describe('the inventory reaches the server only as reports (POD-8005)', () => {
     expect(second.store.waiting().count).toBe(0)
   })
 
+  it('an unchanged probe sends nothing; a changed login, install or home is sent at once', async () => {
+    const dir = tempDir()
+    const m = linkedMachine(dir)
+    const homes = new HomeRegistry({ root: join(dir, 'homes') })
+    Object.assign(m.ctx, { homes })
+    m.setLinked(true)
+    const probe = async (): Promise<void> => {
+      await reportInventory(m.ctx, { rebuild: true })
+      await m.flush()
+    }
+    await probe()
+    expect(m.saved()).toHaveLength(1)
+    await probe()
+    expect(m.saved()).toHaveLength(1)
+
+    // A login: the harness signed out.
+    const signedOut: Inventory = {
+      ...INV,
+      agents: INV.agents.map((agent) => ({ ...agent, login: { state: 'out' as const } })),
+    }
+    buildInventory.mockResolvedValue(signedOut)
+    await probe()
+    expect(m.saved()).toHaveLength(2)
+    expect(m.saved().at(-1)?.agents[0]?.login?.state).toBe('out')
+
+    // An install: codex appeared.
+    buildInventory.mockResolvedValue({
+      ...signedOut,
+      agents: [...signedOut.agents, { kind: 'codex', installed: true, login: { state: 'in' } }],
+    })
+    await probe()
+    expect(m.saved()).toHaveLength(3)
+    expect(
+      m
+        .saved()
+        .at(-1)
+        ?.agents.find((a) => a.kind === 'codex')?.installed,
+    ).toBe(true)
+
+    // A home: a Podium home for claude was added.
+    const { home } = await homes.ensure('cred_cccccccc-0000-4000-8000-0000000000c7', 'claude-code')
+    await probe()
+    expect(m.saved()).toHaveLength(4)
+    expect(
+      m
+        .saved()
+        .at(-1)
+        ?.agents.find((a) => a.kind === 'claude-code')
+        ?.logins?.map((login) => login.homeId),
+    ).toContain(home.homeId)
+
+    // Nothing changed since: nothing more is sent.
+    await probe()
+    expect(m.saved()).toHaveLength(4)
+    expect(m.others()).toEqual([])
+  })
+
   it('an agent installed 30 s after the start is saved within 15 s, by the machine alone', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     const m = linkedMachine(tempDir())
