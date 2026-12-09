@@ -158,6 +158,26 @@ Each rule has the reason for it and an example from this repository.
    - Tests: a store test runs on both engines (`bun run test:lane -- server-store-pg` is the Postgres leg) unless `apps/server/test-store-engines.json` lists it as SQLite-only with the reason. A statement pin counts the same on both engines (`expectConstantStatements` takes the engine); a different count is written `{ sqlite, pg }` with its reason. Plans: `store/query-plan-audit.test.ts` on SQLite, `store/query-plan-audit.pg.test.ts` on Postgres.
    - Example: `worktreesOfSessions` in `apps/server/src/store/user-layout.ts` used to match ids with `in (select value from json_each(…))` over a JSON string; a plain `IN (…)` list says the same in SQL both engines run.
 
+## One at a time across server processes
+
+A workspace's requests are served by any number of server processes, so a decision that work for one key runs once cannot rest on anything in one process's memory: a map of what is running, a flag, a "last done" time (POD-8100, the first of the group POD-7832). It rests on the workspace write lock. Every write transaction of a workspace takes it at its start: on Postgres `begin('write')` locks the workspace's `sync_feed` row, on SQLite `BEGIN IMMEDIATE` holds the file's one writer. Two write transactions of one workspace never overlap, on either engine, in any number of processes, and a read inside one sees every commit made before it began. So the read a decision rests on runs inside the transaction, then the write:
+
+```ts
+await store.transact(async () => {
+  const row = await repo.get(id)          // read under the workspace lock
+  if (!canDo(row)) return refuse(row)     // decide: join or refuse with a message
+  await repo.write(next(row))             // write
+})
+```
+
+- **Nothing slow inside.** No machine, provider, file store or network call: the transaction holds the whole workspace's write lock. Work outside the database runs after the commit, as a machine command or a job.
+- **The loser joins or refuses, never loops.** It reads the row once more and either answers with what is already there (the wish is met) or refuses with a message that names the state. A lost race is an outcome, not a thrown error.
+- **An install table needs the one-statement form.** `jobs`, `meta`, `server_secrets` and `member_window_presence` are outside the workspace lock: decide in the write itself, `UPDATE … WHERE revision = ?` or `INSERT … ON CONFLICT DO NOTHING RETURNING`, and read how many rows it changed.
+
+No lock table, advisory lock, `FOR UPDATE` of your own or timer for this.
+
+The mutation receipt is the first guard built this way. `MutationLedger.apply` (`packages/sync/src/mutation-ledger.ts`) reads `applied_mutations` as the first statement of the unit, then runs the body and records the receipt in it, so a client app's retry that reaches another process replays the first answer. A body that cannot run inside a write transaction (it waits for a machine or changes a session in memory) uses `applyUnfenced`, which is once per process only, until its owner task gives it a row of its own. Tests: `effect-once.ts` (twice in one process; a transaction that fails before its commit, then a new instance) and `expectEffectOnceAcrossProcesses` (`effect-once-processes.ts`; for a client request the roles `{ 0: 'api', 1: 'api', 2: 'machine,worker' }`, the trigger sent to the two `api` processes), with a scenario in `effect-once-scenarios.ts`.
+
 ## Background jobs
 
 Background work is a row in the install table `jobs` (POD-7291; POD-6954 design 4.7), keyed by
