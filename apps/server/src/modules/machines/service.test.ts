@@ -1018,7 +1018,7 @@ describe('MachinesService inventory persistence (#222)', () => {
       ownerUserId: firstAdminMemberId(),
     })
     expect(await svc.harnessDescriptorsFor(MACHINE)).toBeUndefined()
-    const descriptors = [
+    const descriptors: HarnessDescriptorWire[] = [
       {
         schemaVersion: 1,
         kind: 'claude-code',
@@ -1030,8 +1030,8 @@ describe('MachinesService inventory persistence (#222)', () => {
         catalog: { models: [], efforts: [], liveMerge: 'live-wins-when-non-empty' },
         accepts: [],
       },
-    ] as const
-    await applyInventory(svc, store, MACHINE, INV, [...descriptors])
+    ]
+    await applyInventory(svc, store, MACHINE, INV, descriptors)
     expect(await svc.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
     svc.retireIncarnation(MACHINE)
     expect(await svc.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)

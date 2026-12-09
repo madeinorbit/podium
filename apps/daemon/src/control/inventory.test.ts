@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { driverContextFor, type Inventory } from '@podium/model'
+import { driverContextFor, HOME_HARNESS_KINDS, type Inventory } from '@podium/model'
 import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { memoryMarkers, SessionAccessStore } from './access'
@@ -673,7 +673,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
     dirs.push(dir)
     const homes = new HomeRegistry({ root: join(dir, 'homes') })
     for (let n = 0; n < 5; n++) {
-      for (const kind of HARNESS_KINDS) {
+      for (const kind of HOME_HARNESS_KINDS) {
         await homes.ensure(`cred_cccccccc-0000-4000-8000-00000000000${n}`, kind)
       }
     }
