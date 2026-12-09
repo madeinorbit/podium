@@ -79,6 +79,8 @@ describe('the repository lock', () => {
       await first.promise
       order.push('first:end')
     })
+    // The holder has the lock before anyone else asks: key look-ups run in parallel.
+    while (!order.includes('first:start')) await tick()
     const linked = join(root, 'linked')
     git(repo, 'worktree', 'add', '-q', '-b', 'side', linked)
     // Through a linked worktree: the same repository, the same lock.
@@ -149,6 +151,7 @@ describe('the repository lock', () => {
       await first.promise
       order.push('a:end')
     })
+    while (!order.includes('a:start')) await tick()
     const b = withWorktreePathLock(join(link, 'wt'), async () => {
       order.push('b')
     })
@@ -242,6 +245,7 @@ describe('the lock keys a folder that is not a repository by its path', () => {
       await first.promise
       order.push('a:end')
     })
+    while (!order.includes('a:start')) await tick()
     const b = withRepoLock(gone, async () => {
       order.push('b')
     })
