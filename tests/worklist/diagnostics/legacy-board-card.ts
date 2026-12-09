@@ -6,7 +6,7 @@ import { omitGone } from '@podium/client-graph/lookup'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { confirmedWorkingAgentCount, type TaskProgress } from '@podium/client-core/values'
-import { asIssueId, asSessionId, CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS, ISSUE_STAGES } from '@podium/model/browser'
+import { agentActivityAt, asIssueId, asSessionId, CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS, ISSUE_STAGES } from '@podium/model/browser'
 import { ISSUE_BOARD_SUMMARIES } from '../../../packages/client-graph/src/issue-board-schema'
 import type { MobxPool } from '../../../packages/client-graph/src/pool'
 import { isFinished } from '../../../packages/client-graph/src/shared/predicates'
@@ -138,9 +138,8 @@ export function readLegacyBoardCard(
     for (const seat of seats) {
       if (seat.status !== 'live' || seat.archived || seat.agentKind === 'shell' ||
         !['working', 'compacting'].includes(seat.agentState?.phase ?? '')) continue
-      const at = Math.max(...[seat.lastActiveAt, seat.agentState?.since, seat.agentState?.stateObservedAt]
-        .map(stamp => Date.parse(stamp ?? '')).filter(Number.isFinite))
-      if (Number.isFinite(at)) pool.clock.passed(at + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS)
+      const at = agentActivityAt(seat)
+      if (at !== undefined) pool.clock.passed(at + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS)
     }
     return confirmedWorkingAgentCount(seats, pool.clock.peekNow())
   }

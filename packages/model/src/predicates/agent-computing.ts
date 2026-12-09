@@ -30,13 +30,28 @@ export interface AgentComputingFields {
     | {
         phase: string
         since?: string | undefined
-        stateObservedAt?: string | undefined
       }
     | undefined
 }
 
 /** A silent working phase stops being evidence after this long. */
 export const CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS = 15 * 60 * 1_000
+
+/**
+ * The time a working phase is confirmed from (POD-8052): the newest of the phase's start
+ * (`agentState.since`) and the session's last activity (`lastActiveAt`, which the machine moves
+ * on every runtime event and while it observes the agent working). `undefined` when neither
+ * parses. The one rule of {@link isAgentConfirmedComputing} and of every reader that needs the
+ * moment the confirmation runs out.
+ */
+export function agentActivityAt(
+  row: Pick<AgentComputingFields, 'agentState' | 'lastActiveAt'>,
+): number | undefined {
+  const times = [row.agentState?.since, row.lastActiveAt]
+    .map((stamp) => Date.parse(stamp ?? ''))
+    .filter(Number.isFinite)
+  return times.length > 0 ? Math.max(...times) : undefined
+}
 
 /**
  * True only for a session whose process is still around AND whose harness is
@@ -62,16 +77,9 @@ export function isAgentComputing(row: AgentComputingFields): boolean {
  * Counting that row until some later lifecycle event arrives turns an outage
  * into an ever-growing "agents working" headline.
  */
-export function isAgentConfirmedComputing(
-  row: AgentComputingFields,
-  nowMs: number,
-): boolean {
+export function isAgentConfirmedComputing(row: AgentComputingFields, nowMs: number): boolean {
   if (row.status !== 'live' || row.reconnecting) return false
   if (!isAgentComputing(row)) return false
-  const activityAt = Math.max(
-    ...[row.agentState?.stateObservedAt, row.lastActiveAt, row.agentState?.since]
-      .map((stamp) => Date.parse(stamp ?? ''))
-      .filter(Number.isFinite),
-  )
-  return Number.isFinite(activityAt) && nowMs - activityAt <= CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS
+  const activityAt = agentActivityAt(row)
+  return activityAt !== undefined && nowMs - activityAt <= CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS
 }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   type AgentComputingFields,
+  agentActivityAt,
   CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
   isAgentComputing,
   isAgentConfirmedComputing,
@@ -66,5 +67,35 @@ describe('isAgentComputing', () => {
       expect(isAgentComputing(row({ agentState: { phase } }))).toBe(false)
     }
     expect(isAgentComputing(row({ agentState: undefined }))).toBe(false)
+  })
+})
+
+describe('agentActivityAt (POD-8052)', () => {
+  const iso = (ms: number) => new Date(ms).toISOString()
+
+  it('is the newest of the phase start and the last activity', () => {
+    expect(
+      agentActivityAt({
+        lastActiveAt: iso(NOW - 1_000),
+        agentState: { phase: 'working', since: iso(NOW - 5_000) },
+      }),
+    ).toBe(NOW - 1_000)
+    expect(
+      agentActivityAt({
+        lastActiveAt: iso(NOW - 9_000),
+        agentState: { phase: 'working', since: iso(NOW - 5_000) },
+      }),
+    ).toBe(NOW - 5_000)
+    expect(
+      agentActivityAt({ lastActiveAt: 'never', agentState: { phase: 'working' } }),
+    ).toBeUndefined()
+  })
+
+  it('a working phase that began long ago stays confirmed while the last activity moves', () => {
+    const since = iso(NOW - 2 * 60 * 60 * 1_000)
+    const confirmed = (lastActiveAt: string) =>
+      isAgentConfirmedComputing(row({ lastActiveAt, agentState: { phase: 'working', since } }), NOW)
+    expect(confirmed(iso(NOW - CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS))).toBe(true)
+    expect(confirmed(iso(NOW - CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS - 1))).toBe(false)
   })
 })
