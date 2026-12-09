@@ -1,64 +1,82 @@
 /**
  * THE KEEPER OF A CHATGPT PLAN SIGN-IN (credential management §10 rule R3, §11
- * "Keeper"; epic Task 14, review focus 3).
+ * "Keeper"; epic Task 14, review focus 3; POD-8106).
  *
  * Podium's server is the one renewer of each ChatGPT sign-in. OpenAI replaces
  * the renewal token on every use, so two renewals of one sign-in must never
- * race: a renewal runs under a per-credential lock in this process, and the
- * new token set is stored with the vault's version check. A renewal that loses
- * that check (another writer stored first) discards its own answer and reads
- * the winner's tokens.
+ * race, in any server process. The keeper never calls OpenAI to renew: the call
+ * is the background job `credentials.chatgpt-renew` (`renew-job.ts`), one row per
+ * sign-in, whose hold lets one call be in flight at a time. A caller whose token
+ * runs low schedules that job due now and waits, bounded, for the stored token
+ * set to change.
  *
  * `accessToken` returns a token with at least five minutes left, renewing
  * first when fewer are left. `earliest_refresh_at` is advisory (POD-6894: not
  * enforced), so the five-minute rule is the only one.
  *
- * A renewal error OpenAI lists as final (the grant is gone, e.g. the person
- * disconnected Podium in ChatGPT's settings) moves the credential to "needs
- * attention" and raises one notice through the health service. Anything else
- * (network, 5xx) is passing: retried, and never marks the credential.
+ * THE WAIT reads the secret's stored version and the credential's status every
+ * 100 ms for the first second, then every 250 ms, for at most 20 s; it opens the
+ * secret only when the version moved. It ends at once when the credential is
+ * marked as needing attention (the job's verdict on a final refusal). When the
+ * 20 s are over: a token with more than 30 s left is handed out, else
+ * {@link RenewalUnavailable}. A job row nobody claimed in that time means no
+ * background worker runs: the server logs an error and the refusal says so. A
+ * renewal therefore needs a living background worker.
  *
  * Every read of the token set goes through `withSecret`; nothing here logs a
  * token.
  */
 
 import { createLogger } from '@podium/logger'
-import type { CredentialId } from '@podium/model'
+import type { CredentialId, WorkspaceId } from '@podium/model'
+import type { StoreDatabase } from '../../../store'
+import type { JobRow } from '../../../store/jobs'
+import { scheduleJob } from '../../jobs/schedule'
 import { CredentialRefusal } from '../../sessions/launch-config'
 import { ACCESS_REFUSAL_MESSAGES } from '../access'
-import { type SecretDeps, SecretUnavailableError, sealCredentialSecret, withSecret } from '../vault'
-import { CHATGPT_PLAN_TYPE } from './authorize'
-import {
-  type ChatgptTokenSet,
-  type FetchLike,
-  isFinalRefreshError,
-  OpenAiTokenError,
-  parseTokenSet,
-  refreshTokens,
-  revokeRefreshToken,
-} from './openai'
+import { type SecretDeps, SecretUnavailableError, withSecret } from '../vault'
+import { type ChatgptTokenSet, type FetchLike, parseTokenSet, revokeRefreshToken } from './openai'
+import { CHATGPT_RENEW } from './renew-refs'
 
 const log = createLogger('server:chatgpt-plan')
 
 /** A token handed out has at least this long left (acceptance 6). */
 export const RENEW_WHEN_LEFT_MS = 5 * 60_000
-/** A passing renewal failure is retried after these pauses. */
-export const RENEW_RETRY_DELAYS_MS: readonly number[] = [1_000, 4_000]
 /** An unrenewed token is still handed out on a passing failure while this much is left. */
-const STILL_USABLE_MS = 30_000
+export const STILL_USABLE_MS = 30_000
+/** How long a caller waits for the renewal job: longer than its 15 s hold. */
+export const RENEW_WAIT_MS = 20_000
+/** The wait's read steps: fast while a running worker answers, slower after. */
+const WAIT_FAST_STEP_MS = 100
+const WAIT_FAST_FOR_MS = 1_000
+const WAIT_STEP_MS = 250
 
-/** What the keeper reports to the health service (`CredentialHealth.noteFailure`). */
-export interface KeeperHealthPort {
-  noteFailure(i: { credentialId: CredentialId; failure: 'rejected'; reason: string }): Promise<void>
+/** The refusal when OpenAI could not renew in time. */
+export const RENEWAL_UNAVAILABLE_MESSAGE =
+  'OpenAI could not renew this ChatGPT sign-in just now. Try again in a minute.'
+/** The refusal when no background worker took the renewal. */
+export const NO_WORKER_MESSAGE =
+  "The ChatGPT sign-in could not be renewed: the server's background worker did not take the renewal. Check that the background worker runs."
+
+/** What the keeper reads and schedules with: a workspace's store. */
+export interface KeeperStore extends SecretDeps {
+  readonly database: StoreDatabase
+  readonly workspaceId: WorkspaceId
 }
 
 export interface ChatgptPlanKeeperDeps {
-  store: SecretDeps
+  store: KeeperStore
+  /** OpenAI's revocation endpoint (renewal is the job's). Default: the global `fetch`. */
   fetch?: FetchLike
   now?: () => number
-  health?: KeeperHealthPort
   sleep?: (ms: number) => Promise<void>
-  retryDelaysMs?: readonly number[]
+  /** How long a caller waits for the renewal; default {@link RENEW_WAIT_MS}. */
+  waitMs?: number
+  /**
+   * What the schedule runs in. Default: as it is, one statement on the install table `jobs`,
+   * which takes no workspace write lock. The effect-once restart check breaks it here.
+   */
+  transact?: <T>(fn: () => Promise<T>) => Promise<T>
 }
 
 /** A token handed out, and when it stops working (epoch ms). */
@@ -77,24 +95,28 @@ export class RenewalUnavailable extends Error {
   override readonly name = 'RenewalUnavailable'
 }
 
+const needsAttention = () =>
+  new CredentialRefusal('needs-attention', ACCESS_REFUSAL_MESSAGES['needs-attention'])
+
 export class ChatgptPlanKeeper {
-  private readonly inflight = new Map<CredentialId, Promise<IssuedToken>>()
   private readonly fetchImpl: FetchLike
   private readonly now: () => number
   private readonly sleep: (ms: number) => Promise<void>
-  private readonly retryDelays: readonly number[]
+  private readonly waitMs: number
+  private readonly transact: <T>(fn: () => Promise<T>) => Promise<T>
 
   constructor(private readonly deps: ChatgptPlanKeeperDeps) {
     this.fetchImpl = deps.fetch ?? ((input, init) => fetch(input, init))
     this.now = deps.now ?? Date.now
     this.sleep = deps.sleep ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
-    this.retryDelays = deps.retryDelaysMs ?? RENEW_RETRY_DELAYS_MS
+    this.waitMs = deps.waitMs ?? RENEW_WAIT_MS
+    this.transact = deps.transact ?? (async (fn) => await fn())
   }
 
   /**
    * An access token with at least five minutes left. Throws `CredentialRefusal`
    * when the credential cannot be read or its grant is gone, and
-   * {@link RenewalUnavailable} when OpenAI could not be reached in time.
+   * {@link RenewalUnavailable} when it could not be renewed in time.
    */
   async accessToken(credentialId: CredentialId): Promise<string> {
     return (await this.issue(credentialId)).token
@@ -110,22 +132,72 @@ export class ChatgptPlanKeeper {
     const minLeft = opts.minLeftMs ?? RENEW_WHEN_LEFT_MS
     const current = await this.read(credentialId)
     if (current.expiresAt - this.now() >= minLeft) return issued(current)
-    return await this.renewFor(credentialId, minLeft)
+    return await this.awaitRenewal(credentialId, current, minLeft)
   }
 
-  /** Renew now unless a renewal of this credential is already running; then share it. */
-  async renew(credentialId: CredentialId): Promise<string> {
-    return (await this.renewFor(credentialId, RENEW_WHEN_LEFT_MS)).token
+  /**
+   * Schedule the renewal job due now and wait for the stored set to change.
+   * Reads rows only: the call to OpenAI is the job's, in whichever worker holds it.
+   */
+  private async awaitRenewal(
+    credentialId: CredentialId,
+    current: ChatgptTokenSet,
+    minLeftMs: number,
+  ): Promise<IssuedToken> {
+    const { database, workspaceId, credentials } = this.deps.store
+    const startedAt = this.now()
+    await this.transact(
+      async () =>
+        await scheduleJob(database, CHATGPT_RENEW, {
+          workspaceId,
+          key: credentialId,
+          payload: { minLeftMs },
+        }),
+    )
+    const scheduled = await database.jobs.get(workspaceId, CHATGPT_RENEW.kind, credentialId)
+    // A mark that was there before this wait is not the job's verdict on it.
+    const markedBefore = (await credentials.get(credentialId))?.status === 'attention'
+    let latest = current
+    while (this.now() - startedAt < this.waitMs) {
+      const waited = this.now() - startedAt
+      await this.sleep(waited < WAIT_FAST_FOR_MS ? WAIT_FAST_STEP_MS : WAIT_STEP_MS)
+      const record = await credentials.get(credentialId)
+      if (record?.status === 'attention' && !markedBefore) throw needsAttention()
+      const stored = await credentials.latestSecret(credentialId)
+      // Gone, removed or emptied meanwhile: the read says which.
+      if (!record || record.status === 'revoked' || !stored) await this.read(credentialId)
+      if (stored && stored.version !== latest.seq) {
+        latest = await this.read(credentialId)
+        if (latest.expiresAt - this.now() >= minLeftMs) return issued(latest)
+      }
+    }
+    return await this.gaveUp(credentialId, latest, scheduled)
   }
 
-  private renewFor(credentialId: CredentialId, minLeftMs: number): Promise<IssuedToken> {
-    const running = this.inflight.get(credentialId)
-    if (running) return running
-    const renewal = this.renewUnderLock(credentialId, minLeftMs).finally(() => {
-      this.inflight.delete(credentialId)
-    })
-    this.inflight.set(credentialId, renewal)
-    return renewal
+  /** The wait is over and the set did not change enough: hand out what is usable, or refuse. */
+  private async gaveUp(
+    credentialId: CredentialId,
+    latest: ChatgptTokenSet,
+    scheduled: JobRow | undefined,
+  ): Promise<IssuedToken> {
+    const { database, workspaceId, credentials } = this.deps.store
+    if (latest.expiresAt - this.now() > STILL_USABLE_MS) return issued(latest)
+    if ((await credentials.get(credentialId))?.status === 'attention') throw needsAttention()
+    const row = await database.jobs.get(workspaceId, CHATGPT_RENEW.kind, credentialId)
+    const unclaimed =
+      scheduled !== undefined &&
+      row !== undefined &&
+      row.holder === null &&
+      row.attempt === scheduled.attempt
+    if (unclaimed) {
+      log.error('no background worker claimed a ChatGPT sign-in renewal', {
+        kind: CHATGPT_RENEW.kind,
+        credentialId,
+        waitedMs: this.waitMs,
+      })
+      throw new RenewalUnavailable(NO_WORKER_MESSAGE)
+    }
+    throw new RenewalUnavailable(RENEWAL_UNAVAILABLE_MESSAGE)
   }
 
   /**
@@ -145,85 +217,6 @@ export class ChatgptPlanKeeper {
       refreshToken: set.refreshToken,
     })
     return revoked ? 'confirmed' : 'not-confirmed'
-  }
-
-  private async renewUnderLock(
-    credentialId: CredentialId,
-    minLeftMs: number,
-  ): Promise<IssuedToken> {
-    // Read again inside the lock: a renewal that just finished made this one moot.
-    const set = await this.read(credentialId)
-    if (set.expiresAt - this.now() >= minLeftMs) return issued(set)
-    const record = { id: credentialId, type: CHATGPT_PLAN_TYPE }
-    const answer = await this.refreshWithRetry(credentialId, set)
-    if (typeof answer === 'string') return { token: answer, expiresAt: set.expiresAt }
-    const savedAt = this.now()
-    const next: ChatgptTokenSet = {
-      seq: set.seq + 1,
-      clientId: set.clientId,
-      accessToken: answer.accessToken,
-      refreshToken: answer.refreshToken,
-      idToken: answer.idToken ?? set.idToken,
-      expiresAt: savedAt + answer.expiresInSec * 1000,
-      scopes: answer.scopes ?? set.scopes,
-      savedAt,
-    }
-    const stored = await sealCredentialSecret(
-      this.deps.store,
-      record,
-      JSON.stringify(next),
-      set.seq,
-    )
-    if (stored === 'conflict') {
-      // Another writer stored a newer set first: it is the one to use.
-      return issued(await this.read(credentialId))
-    }
-    return issued(next)
-  }
-
-  /**
-   * The renewal call. A final error marks the credential and refuses; a passing
-   * one is retried, and after the last try the current token is handed out if
-   * it is still usable (a string), else {@link RenewalUnavailable}.
-   */
-  private async refreshWithRetry(credentialId: CredentialId, set: ChatgptTokenSet) {
-    for (let attempt = 0; ; attempt++) {
-      try {
-        return await refreshTokens(this.fetchImpl, {
-          clientId: set.clientId,
-          refreshToken: set.refreshToken,
-        })
-      } catch (err) {
-        if (isFinalRefreshError(err)) {
-          const code = err instanceof OpenAiTokenError ? err.code : undefined
-          await this.markRejected(
-            credentialId,
-            `OpenAI no longer accepts this ChatGPT sign-in${code ? ` (${code})` : ''}. Sign in with ChatGPT again.`,
-          )
-          throw new CredentialRefusal('needs-attention', ACCESS_REFUSAL_MESSAGES['needs-attention'])
-        }
-        const pause = this.retryDelays[attempt]
-        if (pause === undefined) {
-          log.warn('ChatGPT sign-in renewal failed for a passing reason', {
-            credentialId,
-            reason: err instanceof Error ? err.message : String(err),
-          })
-          if (set.expiresAt - this.now() > STILL_USABLE_MS) return set.accessToken
-          throw new RenewalUnavailable(
-            'OpenAI could not renew this ChatGPT sign-in just now. Try again in a minute.',
-          )
-        }
-        await this.sleep(pause)
-      }
-    }
-  }
-
-  private async markRejected(credentialId: CredentialId, reason: string): Promise<void> {
-    try {
-      await this.deps.health?.noteFailure({ credentialId, failure: 'rejected', reason })
-    } catch (err) {
-      log.warn('could not record a final ChatGPT renewal failure', { err, credentialId })
-    }
   }
 
   private async read(credentialId: CredentialId): Promise<ChatgptTokenSet> {

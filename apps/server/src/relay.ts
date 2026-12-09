@@ -2608,7 +2608,6 @@ export class SessionRegistry {
       now: () => this.now(),
       fetch: options.credentialProviderFetch,
       health: {
-        noteFailure: async (failure) => await planHealth.read().noteFailure(failure),
         afterRenew: async (record, verdict) => await planHealth.read().afterRenew(record, verdict),
       },
       machines,

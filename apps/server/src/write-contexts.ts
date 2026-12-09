@@ -59,6 +59,10 @@ export const SYSTEM_WRITE_ORIGINS = {
     what: 'credential expiry notices and the attention audit from the background worker',
     kind: 'server',
   },
+  'credentials.chatgpt-renew': {
+    what: 'a ChatGPT sign-in OpenAI refused to renew: the attention mark, its audit and notice, from the background worker',
+    kind: 'server',
+  },
   housekeeping: {
     what: 'background message expiry and bounded queue retention',
     kind: 'server',

@@ -22,7 +22,7 @@ import {
   SignInRefused,
 } from './authorize'
 import { chatgptHostId } from './host-id'
-import { ChatgptPlanKeeper, type KeeperHealthPort } from './keeper'
+import { ChatgptPlanKeeper } from './keeper'
 import { CHATGPT_DEFAULT_PORT, type FetchLike } from './openai'
 
 const log = createLogger('server:chatgpt-plan')
@@ -184,7 +184,7 @@ export function composeChatgptPlan(deps: {
   now: () => number
   /** OpenAI's endpoints; tests pass a fake. Absent: the global `fetch`. */
   fetch?: FetchLike | undefined
-  health: KeeperHealthPort & {
+  health: {
     afterRenew(record: CredentialRecord, v: { providerChecked: boolean }): Promise<void>
   }
   machines: {
@@ -197,12 +197,9 @@ export function composeChatgptPlan(deps: {
   }
 }): ChatgptPlanService {
   const fetch = deps.fetch ? { fetch: deps.fetch } : {}
-  const keeper = new ChatgptPlanKeeper({
-    store: deps.store,
-    now: deps.now,
-    ...fetch,
-    health: { noteFailure: async (failure) => await deps.health.noteFailure(failure) },
-  })
+  // The keeper schedules renewals on the workspace's own store and database; the call to
+  // OpenAI is the background worker's (`renew-job.ts`).
+  const keeper = new ChatgptPlanKeeper({ store: deps.store, now: deps.now, ...fetch })
   const signIn = new ChatgptSignIn({
     store: deps.store,
     hostId: async () => chatgptHostId(await deps.store.secrets.installationIdentity()),
