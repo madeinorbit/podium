@@ -123,8 +123,9 @@ export type RuntimeEventBody =
   | { t: 'interaction'; ev: InteractionAsked | InteractionAnswered | InteractionExpired }
   | { t: 'turn'; ev: TurnEvent }
   | { t: 'process'; ev: ProcessEvent }
-  /** `cd`/EnterWorktree moves, commits and touched files. */
-  | { t: 'workspace'; ev: CwdChanged | GitActivity }
+  /** Commits and touched files. The session's folder is not an event: it is the daemon's
+   *  `sessionCwd` machine report (POD-8004). */
+  | { t: 'workspace'; ev: GitActivity }
   /** Forwarded browser opens, classified by the harness manifest. A URL-only
    *  event cannot replace the native login callback protocol: requestId,
    *  callbackTarget and expiresAt preserve routing, paste-back, expiry and
@@ -139,15 +140,6 @@ export type RuntimeEventBody =
         expiresAt?: number
       }
     }
-
-export interface CwdChanged {
-  ev: 'cwd-changed'
-  cwd: string
-  kind?: 'main' | 'worktree' | 'none'
-  branch?: string
-  repoRoot?: string
-  explicit?: boolean
-}
 
 export interface GitActivity {
   ev: 'git-activity'

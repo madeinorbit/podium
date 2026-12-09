@@ -51,7 +51,7 @@ import { respondToMailBoundary } from './mail-boundary.js'
  * `agentObservation` carries the whole causal envelope (cursor, observer
  * generation, turn epoch, provenance, event time) plus the phase transition;
  * `transcriptDelta` carries items; `agentExit` carries process death;
- * `sessionCwd` and `sessionGitActivity` carry workspace moves; `agentContext`
+ * the daemon's git attribution (`terminalGitActivity`, in process) carries commits; `agentContext`
  * carries usage.
  *
  * So the driver TAPS that stream (see {@link TerminalRuntime.observe}) and
@@ -559,6 +559,23 @@ type TerminalObservation =
   | DaemonMessage
   | ({ type: 'terminalState' } & TerminalStateObservation)
   | { type: 'terminalObservation'; observation: AgentObservation }
+  | TerminalWorkspaceObservation
+
+/**
+ * What the daemon learns about a session's checkout, handed over in process (POD-8004): the
+ * root of the checkout it now works in, kept for the snapshot's `binding.workdir` (the server
+ * learns the folder from the daemon's `sessionCwd` report, never from this driver), and the
+ * commits and files its hooks attributed to it, which this driver turns into the `git-activity`
+ * workspace event. Neither is a frame any more.
+ */
+export type TerminalWorkspaceObservation =
+  | { type: 'terminalCwd'; sessionId: SessionId; cwd: string }
+  | {
+      type: 'terminalGitActivity'
+      sessionId: SessionId
+      commits?: readonly string[]
+      touched?: readonly string[]
+    }
 
 export interface TerminalRuntime {
   contextIdentity(
@@ -750,17 +767,17 @@ export function createTerminalRuntime(
   /**
    * The stamp for an event whose FRAME CARRIES NO EVENT TIME.
    *
-   * Four kinds are in this position — process exit, cwd change, git activity and
-   * a forwarded browser open. Each is derived from a daemon frame that reports
-   * WHAT happened and not WHEN: `agentExit` carries a code, `sessionCwd` a path,
-   * `sessionGitActivity` a list of shas, `sessionOpenUrl` a url. The observation
+   * Three kinds are in this position — process exit, git activity and a
+   * forwarded browser open. Each is derived from a daemon observation that reports
+   * WHAT happened and not WHEN: `agentExit` carries a code, `terminalGitActivity`
+   * a list of shas, `sessionOpenUrl` a url. The observation
    * moment is therefore the only time that exists for them, and the envelope
    * requires one.
    *
    * NAMED RATHER THAN INLINED so the exception is legible as a decision. The
    * codebase's rule is that `at` is EVENT time, because observe-time stamping is
    * what makes a reattach re-date every session to "now" — and the transcript
-   * path above honours it by preferring the record's own `ts`. These four have
+   * path above honours it by preferring the record's own `ts`. These three have
    * nothing to prefer. The cost is bounded in the way that matters: none of them
    * is replayed on a reattach, so none can restamp a session's history. If a
    * frame later grows a real event time, it stops calling this.
@@ -1354,32 +1371,12 @@ export function createTerminalRuntime(
         )
         return
       }
-      case 'sessionCwd': {
-        // Track the worktree root the daemon resolved: the snapshot's
-        // binding.workdir must stay current for reconnect, and the contract
-        // event must carry the full native facts (kind/branch/repoRoot/
-        // explicit) so the server's contract-only projection can update the
-        // row and adopt the issue worktree without the legacy frame.
+      case 'terminalCwd':
+        // The snapshot's binding.workdir stays current for reconnect. No event: the folder
+        // reaches the server only as the daemon's `sessionCwd` report (POD-8004).
         session.cwd = msg.cwd
-        emit(
-          session,
-          {
-            t: 'workspace',
-            ev: {
-              ev: 'cwd-changed',
-              cwd: msg.cwd,
-              ...(msg.kind ? { kind: msg.kind } : {}),
-              ...(msg.branch ? { branch: msg.branch } : {}),
-              ...(msg.repoRoot ? { repoRoot: msg.repoRoot } : {}),
-              ...(msg.explicit ? { explicit: true } : {}),
-            },
-          },
-          observedAt(),
-          'live',
-        )
         return
-      }
-      case 'sessionGitActivity': {
+      case 'terminalGitActivity': {
         // Late attribution travels here: git-capture's async rev-parse/rev-list
         // can resolve after the turn completed or the next turn started. The
         // event carries the session's identity, not a turn's — the server
