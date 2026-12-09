@@ -126,7 +126,7 @@ describe('issue/session deletion lifecycle', () => {
       )
       const plan = await registry.modules.sessions.prepareIssueSessionRestore(issue.id)
       const times = vi
-        .spyOn(store.sessions, 'loadDraftTimes')
+        .spyOn(store.sessions, 'draftTimesOf')
         .mockRejectedValue(new Error('read during apply'))
       const docs = vi
         .spyOn(store.sessions, 'loadDraftDocs')

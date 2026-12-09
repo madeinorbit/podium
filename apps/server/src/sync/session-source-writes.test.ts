@@ -339,3 +339,116 @@ describe('runtime transcript availability (the newest reset or complete item dec
     expect(await f.changes(cursor)).toHaveLength(1)
   })
 })
+
+// THE DRAFT'S LISTED TIME (POD-8045). The session record carries a draft's time
+// as `draftUpdatedAt`, read from `session_drafts.listed_at`, which the draft
+// row's write statement moves when the draft appears and then at most once per
+// `DRAFT_LISTED_AT_MIN_GAP_MS`. Text, rev, history and the exact `updated_at`
+// change on every saved edit and are not on the record, so typing appends no
+// change for every client app that may see the session.
+describe('the draft row changes the session record only when its listed time moves', () => {
+  const T0 = Date.parse('2026-11-11T09:00:00.000Z')
+  const iso = (ms: number) => new Date(ms).toISOString()
+  const draftAt = (text: string, ms: number, rev: number) => ({
+    text,
+    updatedAt: iso(ms),
+    rev,
+    origin: 'web',
+    history: [],
+  })
+  const recordDraftTime = (change: { value?: unknown } | undefined) =>
+    (change?.value as { draftUpdatedAt?: string } | undefined)?.draftUpdatedAt
+
+  it('logs ONE change for 200 edits over 4 minutes, and one for the clear', async () => {
+    const f = await fixture()
+    const id = f.session.sessionId
+    const write = async (text: string, ms: number, rev: number) =>
+      (
+        await f.writer.commit({
+          write: async () => await f.store.sessions.setDraftDoc(id, draftAt(text, ms, rev)),
+        })
+      ).result
+    const cursor = await f.ledger.cursor()
+    const listed: (string | undefined)[] = []
+    // 200 saved edits, 1.2 s apart: the last lands at 3 min 58.8 s.
+    for (let i = 0; i < 200; i += 1) listed.push(await write(`typing ${i}`, T0 + i * 1_200, i + 1))
+    const typed = await f.changes(cursor)
+    console.log(
+      'draft edits → session record changes',
+      JSON.stringify({ edits: 200, changes: typed.length }),
+    )
+    expect(typed).toHaveLength(1)
+    expect(recordDraftTime(typed[0])).toBe(iso(T0))
+    expect(new Set(listed)).toEqual(new Set([iso(T0)]))
+    // The draft row itself took every edit.
+    expect((await f.store.sessions.draftDocOf(id))?.rev).toBe(200)
+    expect((await f.store.sessions.draftDocOf(id))?.updatedAt).toBe(iso(T0 + 199 * 1_200))
+
+    const beforeClear = await f.ledger.cursor()
+    expect(await write('', T0 + 241_000, 201)).toBeUndefined()
+    const cleared = await f.changes(beforeClear)
+    expect(cleared).toHaveLength(1)
+    expect(recordDraftTime(cleared[0])).toBeUndefined()
+    expect(await f.store.sessions.draftTimesOf([id])).toEqual(new Map())
+  })
+
+  it('moves the listed time at 5 minutes, not at 4 minutes 59 seconds, and logs each move', async () => {
+    const f = await fixture()
+    const id = f.session.sessionId
+    const write = async (ms: number, rev: number) =>
+      (
+        await f.writer.commit({
+          write: async () =>
+            await f.store.sessions.setDraftDoc(id, draftAt(`text ${rev}`, ms, rev)),
+        })
+      ).result
+    expect(await write(T0, 1)).toBe(iso(T0))
+    const cursor = await f.ledger.cursor()
+    expect(await write(T0 + 299_000, 2)).toBe(iso(T0))
+    expect(await f.changes(cursor)).toEqual([])
+    expect(await write(T0 + 300_000, 3)).toBe(iso(T0 + 300_000))
+    const moved = await f.changes(cursor)
+    expect(moved).toHaveLength(1)
+    expect(recordDraftTime(moved[0])).toBe(iso(T0 + 300_000))
+    expect(await f.store.sessions.draftTimesOf([id])).toEqual(new Map([[id, iso(T0 + 300_000)]]))
+  })
+
+  it('moves a draft edited for 20 minutes at least four times', async () => {
+    const f = await fixture()
+    const id = f.session.sessionId
+    const listed = new Set<string | undefined>()
+    for (let i = 0; i <= 20 * 60; i += 10) {
+      const { result } = await f.writer.commit({
+        write: async () =>
+          await f.store.sessions.setDraftDoc(id, draftAt(`t${i}`, T0 + i * 1_000, i + 1)),
+      })
+      listed.add(result)
+    }
+    expect(listed.size).toBeGreaterThanOrEqual(4)
+  })
+
+  // Two server processes, or a late write with an older clock: the statement
+  // reads the stored listed time itself, so a write inside the window never moves
+  // it, whatever its writer last saw.
+  it('keeps the stored listed time against a second writer inside the window', async () => {
+    const f = await fixture()
+    const id = f.session.sessionId
+    await f.writer.commit({
+      write: async () => await f.store.sessions.setDraftDoc(id, draftAt('one', T0 + 60_000, 1)),
+    })
+    const cursor = await f.ledger.cursor()
+    const [a, b] = await Promise.all(
+      [T0 + 120_000, T0 + 30_000].map(
+        async (ms, i) =>
+          (
+            await f.writer.commit({
+              write: async () =>
+                await f.store.sessions.setDraftDoc(id, draftAt(`writer ${i}`, ms, i + 2)),
+            })
+          ).result,
+      ),
+    )
+    expect([a, b]).toEqual([iso(T0 + 60_000), iso(T0 + 60_000)])
+    expect(await f.changes(cursor)).toEqual([])
+  })
+})

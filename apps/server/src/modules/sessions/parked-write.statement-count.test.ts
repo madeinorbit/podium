@@ -99,7 +99,13 @@ async function fixture(size: number): Promise<Fixture> {
       actions: [{ label: 'Go', prompt: 'go' }],
       createdAt: at,
     })
-    await store.sessions.setDraft(id, 'draft')
+    await store.sessions.setDraftDoc(id, {
+      text: 'draft',
+      updatedAt: at,
+      rev: 1,
+      origin: null,
+      history: [],
+    })
     await store.events.appendEvent({
       ts: at,
       kind: RUNTIME_EVENT_LOG_KIND,
@@ -125,7 +131,7 @@ async function fixture(size: number): Promise<Fixture> {
   await attachHostDaemon(reg, () => {})
   await quietBackgroundWork(reg)
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+
   const call = appRouter.createCaller({
     registry: reg,
     repos,

@@ -541,7 +541,7 @@ describe('SessionStore sessions', () => {
       row({ issueId: asIssueId('iss_1'), status: 'live' }),
     )
     await store.sessions.addPin(firstAdminMemberId(), 'panel', 'id-1', '2026-11-08T00:00:00.000Z')
-    await store.sessions.setDraft(asSessionId('id-1'), 'recoverable input')
+    await store.sessions.setDraftDoc(asSessionId('id-1'), draftDoc('recoverable input'))
     await store.sessions.setSnooze(
       fixtureWriteScope(),
       firstAdminMemberId(),
@@ -796,35 +796,30 @@ describe('SessionStore sessions', () => {
   })
 })
 
+/** A versioned draft document with `text`, edited at `updatedAt`. */
+function draftDoc(text: string, updatedAt = '2026-07-13T10:00:00.000Z') {
+  return { text, updatedAt, rev: 1, origin: null, history: [] }
+}
+
 describe('SessionStore drafts', () => {
   it('round-trips, overwrites, and clears a draft on empty text', async () => {
     const file = await tmpDbPath()
     const a = await openTestStore(file)
-    await a.sessions.setDraft(asSessionId('sess'), 'half typed')
-    await a.sessions.setDraft(asSessionId('sess'), 'half typed and more') // overwrite, not append
+    await a.sessions.setDraftDoc(asSessionId('sess'), draftDoc('half typed'))
+    await a.sessions.setDraftDoc(asSessionId('sess'), draftDoc('half typed and more')) // overwrite, not append
     await a.close()
 
     const b = await openTestStore(file) // survives a "restart"
     expect(await b.sessions.loadDrafts()).toEqual({ sess: 'half typed and more' })
-    await b.sessions.setDraft(asSessionId('sess'), '') // composer cleared on send
+    await b.sessions.setDraftDoc(asSessionId('sess'), draftDoc('')) // composer cleared on send
     expect(await b.sessions.loadDrafts()).toEqual({})
     await b.close()
-  })
-
-  it('exposes draft edit times: setDraft returns the timestamp (undefined on clear) and loadDraftTimes round-trips it', async () => {
-    const store = await openTestStore(':memory:')
-    const at = await store.sessions.setDraft(asSessionId('sess'), 'typing')
-    expect(typeof at).toBe('string')
-    expect(await store.sessions.loadDraftTimes()).toEqual({ sess: at })
-    expect(await store.sessions.setDraft(asSessionId('sess'), '')).toBeUndefined()
-    expect(await store.sessions.loadDraftTimes()).toEqual({})
-    await store.close()
   })
 
   it('drops a session draft when the session is deleted', async () => {
     const store = await openTestStore(':memory:')
     await store.sessions.upsertSession(fixtureWriteScope(), row())
-    await store.sessions.setDraft(asSessionId('id-1'), 'work in progress')
+    await store.sessions.setDraftDoc(asSessionId('id-1'), draftDoc('work in progress'))
     await store.sessions.purgeSession(fixtureWriteScope(), asSessionId('id-1'))
     expect(await store.sessions.loadDrafts()).toEqual({})
     await store.close()
@@ -832,7 +827,7 @@ describe('SessionStore drafts', () => {
 
   it('ignores a blank session id', async () => {
     const store = await openTestStore(':memory:')
-    await store.sessions.setDraft(asSessionId('  '), 'orphan')
+    await store.sessions.setDraftDoc(asSessionId('  '), draftDoc('orphan'))
     expect(await store.sessions.loadDrafts()).toEqual({})
     await store.close()
   })

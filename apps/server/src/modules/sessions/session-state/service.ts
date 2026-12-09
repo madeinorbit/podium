@@ -977,21 +977,21 @@ export class SessionStateService {
     this.draftDocs.set(sessionId, doc)
     const session = this.ports.getSession(sessionId)
     const draftNonemptyChanged = session && (session.draftUpdatedAt !== undefined) !== !!doc.text
-    const editedAt = doc.text ? doc.editedAt : undefined
     // THE TAG IS WRITTEN THROUGH THE WRITE THAT PERSISTS IT [POD-3330] when the
     // DRAFT/no-DRAFT bit flips, because that is the case with a commit in the
-    // span. Every other edit only advances a stamp nothing is persisting here —
-    // the text itself lives in `session_drafts`, written above — so it stays a
-    // live assignment with no window to be captured in.
+    // span. Every other edit leaves the stamp alone: it is the draft's LISTED
+    // time (POD-8045), which only the draft row's write statement moves, at most
+    // once per `DRAFT_LISTED_AT_MIN_GAP_MS` ({@link writeDraftDoc}).
     if (draftNonemptyChanged) {
+      const listedAt = doc.text ? doc.editedAt : undefined
       try {
         await this.ports.writeSession(this.ports.liveWriter, sessionId, (draft) => {
-          draft.draftUpdatedAt = editedAt
+          draft.draftUpdatedAt = listedAt
         })
       } catch (error) {
         log.warn('failed to persist the DRAFT tag', { err: error, sessionId })
       }
-    } else if (session) session.draftUpdatedAt = editedAt
+    }
     if (this.draftDocs.get(sessionId) !== doc) return
     // TO EVERY CLIENT, THE SENDER INCLUDED (POD-2045).
     //
@@ -1070,9 +1070,16 @@ export class SessionStateService {
     this.draftDocWriteTimers.set(sessionId, timer)
   }
 
+  /**
+   * Write the document's row. The statement also decides the draft's LISTED
+   * time (POD-8045), the coarse `draftUpdatedAt` of the session record, from the
+   * stored one, and returns it: the resident session takes that value, so a
+   * record built from the session and one built from the table carry the same
+   * time. A session whose draft was cleared meanwhile keeps none.
+   */
   private async writeDraftDoc(doc: DraftDoc): Promise<void> {
     try {
-      await this.ports.liveWriter.commit({
+      const { result: listedAt } = await this.ports.liveWriter.commit({
         write: async () =>
           await this.ports.store.sessions.setDraftDoc(doc.sessionId, {
             text: doc.text,
@@ -1082,6 +1089,10 @@ export class SessionStateService {
             history: doc.history,
           }),
       })
+      const session = this.ports.getSession(doc.sessionId)
+      if (listedAt !== undefined && session?.draftUpdatedAt !== undefined) {
+        session.draftUpdatedAt = listedAt
+      }
     } catch (error) {
       log.warn('failed to persist the versioned draft', { err: error, sessionId: doc.sessionId })
     }

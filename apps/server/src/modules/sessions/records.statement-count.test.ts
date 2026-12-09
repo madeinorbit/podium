@@ -76,7 +76,15 @@ async function fixture(size: number): Promise<Fixture> {
         createdAt: '2026-10-01T00:00:00.000Z',
       })
     }
-    if (index % 4 === 0) await store.sessions.setDraft(id, 'draft')
+    if (index % 4 === 0) {
+      await store.sessions.setDraftDoc(id, {
+        text: 'draft',
+        updatedAt: '2026-10-01T00:00:00.000Z',
+        rev: 1,
+        origin: null,
+        history: [],
+      })
+    }
     if (index % 2 === 0) {
       await store.events.appendEvent({
         ts: '2026-09-01T00:00:00.000Z',

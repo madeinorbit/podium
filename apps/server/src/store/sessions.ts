@@ -14,6 +14,7 @@ import {
   asSessionId,
   type CredentialId,
   CredentialMismatch,
+  DRAFT_LISTED_AT_MIN_GAP_MS,
   EffectiveAuth,
   type IssueId,
   LaunchPostureReport,
@@ -1657,37 +1658,12 @@ const draftTexts = prepared((db, t) =>
     .prepare(),
 )
 
-const draftTimes = prepared((db, t) =>
-  db
-    .select({ sessionId: t.sessionDrafts.sessionId, updatedAt: t.sessionDrafts.updatedAt })
-    .from(t.sessionDrafts)
-    .where(inWorkspace(t.sessionDrafts))
-    .prepare(),
-)
-
 const draftTimesOfIds = preparedFamily((db, t, size: number) =>
   db
-    .select({ sessionId: t.sessionDrafts.sessionId, updatedAt: t.sessionDrafts.updatedAt })
+    .select({ sessionId: t.sessionDrafts.sessionId, listedAt: t.sessionDrafts.listedAt })
     .from(t.sessionDrafts)
     .where(inWorkspace(t.sessionDrafts, inListOf(t.sessionDrafts.sessionId, size)))
     .prepare(),
-)
-
-const upsertDraftText = prepared((db, t) =>
-  captureWrite(
-    db
-      .insert(t.sessionDrafts)
-      .values({
-        workspaceId: WORKSPACE,
-        sessionId: sql.placeholder('sessionId'),
-        text: sql.placeholder('text'),
-        updatedAt: sql.placeholder('updatedAt'),
-      })
-      .onConflictDoUpdate({
-        target: [t.sessionDrafts.workspaceId, t.sessionDrafts.sessionId],
-        set: { text: sql.placeholder('text'), updatedAt: sql.placeholder('updatedAt') },
-      }),
-  ).prepare(),
 )
 
 const allDraftRows = prepared((db, t) =>
@@ -1708,6 +1684,16 @@ const draftRowOf = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * Write a versioned draft document, and with it the draft's LISTED time
+ * (POD-8045): the coarse `draftUpdatedAt` the session record carries, so typing
+ * does not rewrite the record on every saved edit. A new row lists the draft at
+ * its edit time. An edit of an existing row moves `listed_at` to the edit time
+ * only when the stored one is at or before `listedBefore` (the edit time less
+ * `DRAFT_LISTED_AT_MIN_GAP_MS`); otherwise it keeps the stored one. The rule
+ * reads the stored value in this one statement, so two server processes cannot
+ * both move it inside the window. RETURNING hands back what was stored.
+ */
 const upsertDraftDoc = prepared((db, t) =>
   captureWrite(
     db
@@ -1720,6 +1706,7 @@ const upsertDraftDoc = prepared((db, t) =>
         rev: sql.placeholder('rev'),
         origin: sql.placeholder('origin'),
         history: sql.placeholder('history'),
+        listedAt: sql.placeholder('updatedAt'),
       })
       .onConflictDoUpdate({
         target: [t.sessionDrafts.workspaceId, t.sessionDrafts.sessionId],
@@ -1729,8 +1716,10 @@ const upsertDraftDoc = prepared((db, t) =>
           rev: sql.placeholder('rev'),
           origin: sql.placeholder('origin'),
           history: sql.placeholder('history'),
+          listedAt: sql`CASE WHEN ${t.sessionDrafts.listedAt} IS NOT NULL AND ${t.sessionDrafts.listedAt} > ${sql.placeholder('listedBefore')} THEN ${t.sessionDrafts.listedAt} ELSE excluded.updated_at END`,
         },
-      }),
+      })
+      .returning({ listedAt: t.sessionDrafts.listedAt }),
   ).prepare(),
 )
 
@@ -2882,8 +2871,8 @@ export class SessionsRepository {
   // "input into a text field... should be stored while typing so it's never
   // lost"). Kept in its OWN table, not a column on `sessions`: a draft changes on
   // every keystroke, while a SessionRow is rewritten on every meta change — sharing
-  // a row would make either write clobber the other. The registry debounces the
-  // writes here (see relay.ts) so SQLite isn't hit per keystroke.
+  // a row would make either write clobber the other. The session state service
+  // writes it on a fixed window (`persistDraftDoc`), not per keystroke.
   async loadDrafts(): Promise<Record<SessionId, string>> {
     const rows = await draftTexts(this.db).all()
     const out: Record<string, string> = {}
@@ -2891,48 +2880,26 @@ export class SessionsRepository {
     return out
   }
 
-  /** Draft last-edit times by session — the companion to {@link loadDrafts}, used
-   *  to seed `Session.draftUpdatedAt` at boot so a draft lifts its session in the
-   *  attention ordering after a restart. */
-  async loadDraftTimes(): Promise<Record<string, string>> {
-    const rows = await draftTimes(this.db).all()
-    const out: Record<string, string> = {}
-    for (const r of rows) out[r.sessionId] = r.updatedAt
-    return out
-  }
-
-  /** {@link loadDraftTimes} for a known set of sessions (POD-6160). */
+  /** The LISTED times of these sessions' drafts (POD-8045): the coarse
+   *  `draftUpdatedAt` a session record carries, moved by {@link setDraftDoc}. It
+   *  seeds `Session.draftUpdatedAt` and is what a record built from the table
+   *  reads (POD-6160: a known set of sessions, never every draft). */
   async draftTimesOf(sessionIds: readonly SessionId[]): Promise<Map<SessionId, string>> {
     const out = new Map<SessionId, string>()
     for (const chunk of chunked(sessionIds)) {
       const size = inListSize(chunk.length)
       for (const r of await draftTimesOfIds(this.db, size).all(inListValues(chunk, size))) {
-        out.set(r.sessionId as SessionId, r.updatedAt)
+        if (r.listedAt !== null) out.set(r.sessionId as SessionId, r.listedAt)
       }
     }
     return out
   }
 
-  /** Set (non-empty) or clear (empty/whitespace-only persists as a deleted row) a
-   *  session's draft. Returns the new updated_at when set, or undefined when cleared
-   *  — the registry mirrors it onto `Session.draftUpdatedAt`. */
-  async setDraft(sessionId: SessionId, text: string): Promise<string | undefined> {
-    const id = sessionId.trim()
-    if (!id) return undefined
-    if (text) {
-      const updatedAt = new Date().toISOString()
-      await upsertDraftText(this.db).run({ sessionId: asSessionId(id), text, updatedAt })
-      return updatedAt
-    }
-    await deleteDraftOf(this.db).run({ id: asSessionId(id) })
-    return undefined
-  }
-
   // ---- versioned drafts (POD-859, Draft Sync v2) ----
   // The same `session_drafts` row, read/written with its versioning columns
-  // (`rev`, `origin`, `history`). Used only by the flag-on versioned path; the
-  // legacy `loadDrafts`/`setDraft` above stay byte-for-byte for the flag-off path.
-  // `updatedAt` doubles as the doc's `editedAt`.
+  // (`rev`, `origin`, `history`) and its listed time (`listed_at`, POD-8045).
+  // {@link setDraftDoc} is the one writer of the row. `updatedAt` doubles as the
+  // doc's `editedAt`.
   //
   // THESE COLUMNS ARE ASSUMED PRESENT, and until POD-3246 they were not: a
   // `PRAGMA table_info` probe degraded to the legacy shape if `rev` was missing,
@@ -2962,15 +2929,17 @@ export class SessionsRepository {
   }
 
   /** Upsert (non-empty) or delete (empty text) a versioned draft doc. Empty text
-   *  removes the row just like {@link setDraft}, so a cleared draft never lingers. */
-  async setDraftDoc(sessionId: SessionId, doc: StoredDraftDoc): Promise<void> {
+   *  removes the row, so a cleared draft never lingers. Returns the draft's listed
+   *  time as stored (the coarse `draftUpdatedAt`, see {@link upsertDraftDoc}), or
+   *  undefined when the draft was cleared. */
+  async setDraftDoc(sessionId: SessionId, doc: StoredDraftDoc): Promise<string | undefined> {
     // `.trim()` returns a plain `string` — a normalizing method STRIPS the brand.
     // Re-applied because trimming an id yields the same id, not a different one.
     const id = asSessionId(sessionId.trim())
-    if (!id) return
+    if (!id) return undefined
     if (!doc.text) {
       await deleteDraftOf(this.db).run({ id })
-      return
+      return undefined
     }
     const values = {
       sessionId: id,
@@ -2979,8 +2948,10 @@ export class SessionsRepository {
       rev: doc.rev,
       origin: doc.origin,
       history: JSON.stringify(doc.history),
+      listedBefore: new Date(Date.parse(doc.updatedAt) - DRAFT_LISTED_AT_MIN_GAP_MS).toISOString(),
     }
-    await upsertDraftDoc(this.db).run(values)
+    const [row] = await upsertDraftDoc(this.db).all(values)
+    return row?.listedAt ?? undefined
   }
 }
 

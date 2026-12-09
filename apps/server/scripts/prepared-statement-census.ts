@@ -138,7 +138,17 @@ await op(
     } as never),
 )
 await op('sessions.listOffers', async () => await store.sessions.listOffers())
-await op('sessions.setDraft', async () => await store.sessions.setDraft(S1, 'draft'))
+await op(
+  'sessions.setDraftDoc',
+  async () =>
+    await store.sessions.setDraftDoc(S1, {
+      text: 'draft',
+      updatedAt: '2026-10-15T00:00:00.000Z',
+      rev: 1,
+      origin: null,
+      history: [],
+    }),
+)
 await op('sessions.loadDrafts', async () => await store.sessions.loadDrafts())
 await op(
   'sessions.softDeleteSessions',

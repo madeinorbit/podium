@@ -6546,44 +6546,6 @@ describe('versioned drafts (POD-2045)', () => {
     }
   })
 
-  // The upgrade's other direction: a draft written by the PREVIOUS build has the
-  // text column and nothing else. It must come back as a document, or text that
-  // was on screen before the upgrade is gone after it.
-  it('adopts a pre-upgrade draft row as a versioned document', async () => {
-    const dir = trackTmp('podium-draft-migrate-')
-    const dbPath = join(dir, 'podium.db')
-    const store = await openTestStore(dbPath)
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    await attachHostDaemon(reg)
-    const { sessionId } = await reg.modules.sessions.createSession({
-      agentKind: 'shell',
-      cwd: '/p',
-    })
-    await runStarted(reg, sessionId)
-    // Exactly what the old build persisted: text and updated_at, no rev, no
-    // origin, no history.
-    await seedRows(
-      store,
-      async () => await store.sessions.setDraft(sessionId, 'written before the upgrade'),
-    )
-    await reg.dispose()
-    await store.close()
-
-    const store2 = await openTestStore(dbPath)
-    const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
-    const c: ServerMessage[] = []
-    await attachCurrent(reg2, (m) => c.push(m))
-
-    await expect
-      .poll(() => c.find((m) => m.type === 'sessionDraftChanged'))
-      .toMatchObject({
-        sessionId,
-        text: 'written before the upgrade',
-      })
-    await reg2.dispose()
-    await store2.close()
-  })
-
   /**
    * THE ROW MUST NOT FALL ARBITRARILY FAR BEHIND THE REVS ALREADY BROADCAST
    * (POD-1204).

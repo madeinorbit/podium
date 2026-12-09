@@ -251,8 +251,10 @@ describe('the sessions repository reads only its own workspace', () => {
       expect(Object.keys(drafts).sort()).toEqual([sid(1), sid(2)])
       expect(drafts[sid(1)]).toBe(`${tag} draft`)
       onlyOwn(drafts, tag)
-      expect(Object.keys(await s.loadDraftTimes()).sort()).toEqual([sid(1), sid(2)])
-      expect([...(await s.draftTimesOf([sid(1), only(o)])).keys()]).toEqual([sid(1)])
+      expect([...(await s.draftTimesOf([sid(1), sid(2), only(o)])).keys()].sort()).toEqual([
+        sid(1),
+        sid(2),
+      ])
       const docs = await s.loadDraftDocs()
       expect(Object.keys(docs).sort()).toEqual([sid(1), sid(2)])
       onlyOwn(docs, tag)
@@ -332,7 +334,6 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     await s.clearAllSnoozes(scope, ONLY_B)
     await s.clearSnooze(scope, BOB, ONLY_B)
     await s.clearOffer(scope, ONLY_B)
-    await s.setDraft(ONLY_B, '')
     await s.setDraftDoc(ONLY_B, { text: '', updatedAt: AT, rev: 9, origin: null, history: [] })
     // The boot heal: in A, s5 points at an issue only B holds, so A detaches it; B's s5,
     // which points at an issue only A holds, is not A's to judge.
@@ -348,8 +349,9 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     await s.setOffer(scope, sid(2), { message: 'a more', actions: [], createdAt: AT })
     await s.setTabOrder(ALICE, ROOT, [sid(3)])
     await s.setTabOrder(ALICE, `${ROOT}/other`, [sid(1)])
-    await s.setDraft(sid(1), 'a typed')
-    await s.setDraft(sid(3), 'a typed')
+    for (const id of [sid(1), sid(3)]) {
+      await s.setDraftDoc(id, { text: 'a typed', updatedAt: AT, rev: 2, origin: null, history: [] })
+    }
     await s.setDraftDoc(sid(2), {
       text: 'a doc 2',
       updatedAt: AT,
@@ -386,7 +388,7 @@ describe("a write in one workspace leaves the other's rows unchanged", () => {
     expect(await s.clearAllSnoozes(scope, sid(2))).toEqual([ALICE])
     await s.clearOffer(scope, sid(1))
     await s.setTabOrder(ALICE, ROOT, [])
-    await s.setDraft(sid(2), '')
+    await s.setDraftDoc(sid(2), { text: '', updatedAt: AT, rev: 9, origin: null, history: [] })
     expect(await rowsOf(a, 'b')).toEqual(before)
     expect(await s.getSession(sid(1))).toBeUndefined()
     expect((await s.getSession(sid(4)))?.deletedAt).toBeNull()

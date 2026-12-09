@@ -27,7 +27,7 @@ import {
 } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -402,6 +402,75 @@ describe('durable session records: the database answers as the session does', ()
     expect(records2.get(attached)?.issueId).toBe(issue.id)
     expect(records2.get(archived)?.archived).toBe(true)
     expect(records2.get(hibernated)?.status).toBe('hibernated')
+  })
+
+  // ONE DRAFT TIME (POD-8045). The record's `draftUpdatedAt` is the draft's
+  // LISTED time, moved by the draft row's write statement; the resident session
+  // takes what that statement stored. So the session, the record read from the
+  // table and the facts agree while the person types, and after a reboot.
+  it('carries one coarse draft time in the session, the table record and the facts', async () => {
+    const T0 = Date.parse('2026-11-11T09:00:00.000Z')
+    vi.useFakeTimers({ now: T0 })
+    try {
+      const file = join(mkdtempSync(join(tmpdir(), 'podium-draft-time-')), 'state.sqlite')
+      const store = await openTestStore(file)
+      const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+      await attachHostDaemon(reg)
+      const sessions = reg.modules.sessions
+      const { sessionId: id } = await sessions.createSession({
+        agentKind: 'claude-code',
+        cwd: '/w',
+      })
+      await reg.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'bind',
+        sessionId: id,
+        cmd: 'claude-code',
+        cwd: '/w',
+        agentKind: 'claude-code',
+        geometry: { cols: 100, rows: 30 },
+      } as never)
+      const times = async () => {
+        const resident = sessions.sessions.get(id)
+        return {
+          resident: resident?.draftUpdatedAt,
+          facts: resident ? subjectFacts(resident).draftUpdatedAt : undefined,
+          table: (await sessions.records.read([id])).get(id)?.draftUpdatedAt,
+        }
+      }
+      const listedAt = (ms: number) => {
+        const at = new Date(ms).toISOString()
+        return { resident: at, facts: at, table: at }
+      }
+      // 50 edits over 4 minutes, each past the 750 ms write window.
+      for (let i = 0; i < 50; i += 1) {
+        await sessions.state.setDraft({ sessionId: id, text: `typing ${i}` })
+        await vi.advanceTimersByTimeAsync(4_800)
+      }
+      expect(await times()).toEqual(listedAt(T0))
+      // Past five minutes the next edit moves it, in all three.
+      vi.setSystemTime(T0 + 300_000)
+      await sessions.state.setDraft({ sessionId: id, text: 'typing on' })
+      await vi.advanceTimersByTimeAsync(1_000)
+      expect(await times()).toEqual(listedAt(T0 + 300_000))
+
+      await reg.dispose()
+      await store.close()
+      const store2 = await openTestStore(file)
+      const reg2 = await boot(store2)
+      const record = (await reg2.modules.sessions.records.read([id])).get(id)
+      expect(record?.draftUpdatedAt).toBe(new Date(T0 + 300_000).toISOString())
+      expect(subjectFacts(record!).draftUpdatedAt).toBe(record?.draftUpdatedAt)
+      expect(await sessionView(reg2, id, (s) => s.draftUpdatedAt)).toBe(record?.draftUpdatedAt)
+
+      // Sending or clearing the draft takes the time away everywhere.
+      await reg2.modules.sessions.state.setDraft({ sessionId: id, text: '' })
+      expect(
+        (await reg2.modules.sessions.records.read([id])).get(id)?.draftUpdatedAt,
+      ).toBeUndefined()
+      expect(await sessionView(reg2, id, (s) => s.draftUpdatedAt)).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('selects the sessions its predicate selects from every row, over the benchmark corpus', async () => {

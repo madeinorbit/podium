@@ -645,10 +645,6 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'Whole-table read (POD-6172): loadDrafts is a test oracle only; no production code calls it.',
   ],
   [
-    'apps/server/src/store/sessions.ts:draftTimes',
-    'Whole-table read (POD-6172): loadDraftTimes is a test oracle only; production reads the times of a known set of sessions (POD-6160).',
-  ],
-  [
     'apps/server/src/store/sessions.ts:allDraftRows',
     'Whole-table read (POD-6172): every stored draft, replayed to a connecting client (session-state replayDrafts); a row exists only while its text is not empty, so it grows with unsent drafts, not with history.',
   ],

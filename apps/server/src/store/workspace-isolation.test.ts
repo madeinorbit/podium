@@ -228,7 +228,13 @@ const sessionsGroup: Group = {
         await s.clearAllSnoozes(sessions.scope, sessions.sid(2))
         await s.clearOffer(sessions.scope, sessions.sid(1))
         await s.setTabOrder(sessions.ALICE, sessions.ROOT, [sessions.sid(3)])
-        await s.setDraft(sessions.sid(1), `${tag} typed`)
+        await s.setDraftDoc(sessions.sid(1), {
+          text: `${tag} typed`,
+          updatedAt: AT,
+          rev: 2,
+          origin: null,
+          history: [],
+        })
         await s.detachDanglingIssueReferences()
       },
     },

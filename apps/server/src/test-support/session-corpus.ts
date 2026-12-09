@@ -63,7 +63,13 @@ export async function plantSatellites(
       offers += 1
     }
     if (index % 7 === 0) {
-      await store.sessions.setDraft(id, `draft ${index}`)
+      await store.sessions.setDraftDoc(id, {
+        text: `draft ${index}`,
+        updatedAt: at(index),
+        rev: 1,
+        origin: null,
+        history: [],
+      })
       drafts += 1
     }
     // The causal envelope every stored runtime event carries (the boot replay

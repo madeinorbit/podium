@@ -994,7 +994,12 @@ export const RECORD_SOURCES: RecordSources = {
     own(offers, [offers.sessionId], (key) => str(key[0]), {
       rows: ofLiveSession(offers.sessionId),
     }),
+    // Of the draft row the record reads only its LISTED time, `draftUpdatedAt`
+    // (POD-8045): an edit that does not move it (text, rev, history and the exact
+    // `updated_at` all change on every saved edit) is not a change of the record.
+    // Inserting the row (a draft appears) and deleting it (sent or cleared) are.
     own(sessionDrafts, [sessionDrafts.sessionId], (key) => str(key[0]), {
+      reads: [sessionDrafts.listedAt],
       rows: ofLiveSession(sessionDrafts.sessionId),
     }),
     // The record reads of a lease whether it names a provider session

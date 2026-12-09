@@ -196,7 +196,13 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   })
   await store.sessions.setTabOrder(ALICE, ROOT, aliceOrder(tag))
   await store.sessions.setTabOrder(BOB, ROOT, [sid(1)])
-  await store.sessions.setDraft(sid(1), `${tag} draft`)
+  await store.sessions.setDraftDoc(sid(1), {
+    text: `${tag} draft`,
+    updatedAt: at,
+    rev: 1,
+    origin: null,
+    history: [],
+  })
   await store.sessions.setDraftDoc(sid(2), {
     text: `${tag} doc`,
     updatedAt: at,
