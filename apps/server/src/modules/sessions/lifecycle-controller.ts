@@ -167,6 +167,7 @@ export function satisfied(desired: SessionDesired, status: SessionStatusPersiste
 export class SessionLifecycleController {
   private readonly chains = new Map<SessionId, Promise<ReconcileResult>>()
   private readonly again = new Map<SessionId, ReconcileHint>()
+  // POD-7368: request-side reconciliation still reaches live session and daemon ports.
   private readonly outcomes = new Map<SessionId, { revision: number; outcome: LifecycleOutcome }>()
 
   constructor(private readonly ports: LifecycleControllerPorts) {}

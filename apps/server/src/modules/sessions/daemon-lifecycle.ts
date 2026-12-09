@@ -181,9 +181,7 @@ function sameAgentState(a: AgentRuntimeState | undefined, b: AgentRuntimeState):
 }
 
 export class SessionDaemonLifecycle {
-  /** Unfenced legacy exits can only be deduplicated until their replacement
-   * binds. Runtime exits carry an observer generation and use the durable lease
-   * comparison instead, which remains valid after bind as well. */
+  // POD-7368: current daemon exit senders can still omit observerGeneration.
   private readonly unfencedExitsAwaitingBind = new Set<SessionId>()
 
   constructor(private readonly ports: SessionDaemonLifecyclePorts) {}
