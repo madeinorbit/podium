@@ -334,10 +334,11 @@ describe('AgentPanel active wiring', () => {
     expect(dock?.querySelector('[data-testid="offer-artifact-thumb"]')).toBeNull()
 
     await act(async () =>
-      liveFixture(pool).sessionCondition('s1', {
+      liveFixture(pool).sessionActivity('s1', {
         busy: false,
-        requestsGated: 0,
+        active: true,
         lastInputAt: '2026-06-03T00:01:00.000Z',
+        lastOutputAt: null,
       }),
     )
 

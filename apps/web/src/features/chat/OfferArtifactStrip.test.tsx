@@ -179,22 +179,24 @@ describe('OfferArtifactStrip [POD-120, POD-2111]', () => {
         ),
       )
       expect(thumbs()).toHaveLength(0)
-      expect(live.live.watchedSessions('session.condition')).toContain('sess_1')
+      expect(live.live.watchedSessions('session.activity')).toContain('sess_1')
 
       await act(async () =>
-        live.sessionCondition('sess_1', {
+        live.sessionActivity('sess_1', {
           busy: false,
-          requestsGated: 0,
+          active: true,
           lastInputAt: '2026-07-21T09:00:00.000Z',
+          lastOutputAt: null,
         }),
       )
       expect([...thumbs()].map((tile) => tile.textContent)).toEqual(['new.png'])
 
       await act(async () =>
-        live.sessionCondition('sess_1', {
+        live.sessionActivity('sess_1', {
           busy: false,
-          requestsGated: 0,
+          active: true,
           lastInputAt: '2026-07-21T10:00:00.000Z',
+          lastOutputAt: null,
         }),
       )
       expect(thumbs()).toHaveLength(0)

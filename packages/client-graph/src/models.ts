@@ -1610,16 +1610,21 @@ export class SessionModel extends EntityModel {
     return this.host.spawnPlaceholders()?.has(this.id) ? undefined : this.host.live
   }
   /** Writing to its terminal now. Only a running session is asked: a stopped
-   *  one is not busy, so a list of finished sessions holds no topic. */
+   *  one is not busy, so a list of finished sessions holds no topic. Busy only
+   *  from a LIVE reading of the saved `session.activity` (POD-8050): while the
+   *  machine is offline the last value is last known, and busy is undefined. */
   @lazy get busy(): boolean | undefined {
     const status = this.status
     if (status !== 'live' && status !== 'starting') return false
-    const reading = this.liveReadings?.sessionConditionOf(this.id)
+    const reading = this.liveReadings?.recordReading('session.activity', this.id)
     return reading?.known ? reading.value.busy : undefined
   }
-  /** The last human input into the session (ISO 8601). */
+  /** The last input into the session (ISO 8601), live or last known. */
   @lazy get lastInputAt(): string | undefined {
-    return lastValue(this.liveReadings?.sessionConditionOf(this.id))?.lastInputAt
+    return (
+      lastValue(this.liveReadings?.recordReading('session.activity', this.id))?.lastInputAt ??
+      undefined
+    )
   }
   /** Compatibility only: normalized context wins, including explicit clears
    * and over-capacity percentages that the old wire cannot represent. */

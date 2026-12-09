@@ -1861,13 +1861,13 @@ export class SocketHub {
     switch (msg.type) {
       case 'topicSnapshot': {
         const payload = this.topicPayload(entry, msg.payload)
-        this.subscriptionRegistry.applyTopicSnapshot(entry, msg.position, payload)
+        this.subscriptionRegistry.applyTopicSnapshot(entry, msg.position, payload, msg)
         this.notifyTopic(entry)
         return
       }
       case 'topicUpdate': {
         const payload = this.topicPayload(entry, msg.payload)
-        if (this.subscriptionRegistry.applyTopicUpdate(entry, msg.position, payload)) {
+        if (this.subscriptionRegistry.applyTopicUpdate(entry, msg.position, payload, msg)) {
           this.notifyTopic(entry)
         }
         return

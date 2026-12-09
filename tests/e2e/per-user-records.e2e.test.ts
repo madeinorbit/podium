@@ -300,8 +300,6 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
       durableLabel: 'podium-e2e-6673',
       createdAt: at,
       lastActiveAt: at,
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       archived: false,
       workState: null,

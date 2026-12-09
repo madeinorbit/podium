@@ -338,7 +338,6 @@ export function createContextFixture(
     id = row.sessionId,
   ) =>
     live.sessionCondition(id, {
-      busy: false,
       requestsGated: 0,
       context,
       contextUsagePercent: legacyPercent,

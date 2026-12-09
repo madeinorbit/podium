@@ -77,9 +77,10 @@ export function readingOfTopic<T>(state: TopicState<T>, now: number): Reading<T>
     case 'value':
       return knownReading(state.value, now)
     case 'unknown':
-      return unknownReading(state.since, state.last)
+      // A saved reading the server answers last known lands here, with its time (POD-8050).
+      return unknownReading(state.since, state.last, state.lastAt)
     case 'closed':
-      return unknownReading(now, state.last)
+      return unknownReading(now, state.last, state.lastAt)
     case 'pending':
       return unknownReading(now)
   }

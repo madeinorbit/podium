@@ -332,11 +332,11 @@ describe('LiveFeed', () => {
     // Nothing is held for a session nobody looks at: the keys follow the screen.
     expect([...hub.held.keys()].filter((key) => key.startsWith('session.'))).toEqual([])
 
-    let busy: boolean | undefined
+    let gated: number | undefined
     let cols: number | undefined
     const stopCondition = autorun(() => {
       const reading = live.sessionConditionOf('s1')
-      busy = reading?.known ? reading.value.busy : undefined
+      gated = reading?.known ? reading.value.requestsGated : undefined
     })
     const stopTerminal = autorun(() => {
       const reading = live.sessionTerminalStateOf('s1')
@@ -345,12 +345,12 @@ describe('LiveFeed', () => {
     expect(hub.held.has('session.condition:s1')).toBe(true)
     expect(hub.held.has('session.terminalState:s1')).toBe(true)
     // Unknown until the first reading.
-    expect(busy).toBeUndefined()
+    expect(gated).toBeUndefined()
     expect(cols).toBeUndefined()
 
     hub.state('session.condition:s1', {
       status: 'value',
-      value: { busy: true, requestsGated: 0 },
+      value: { requestsGated: 2 },
       position,
     })
     hub.state('session.terminalState:s1', {
@@ -359,13 +359,13 @@ describe('LiveFeed', () => {
       position,
     })
     frames.flush()
-    expect(busy).toBe(true)
+    expect(gated).toBe(2)
     expect(cols).toBe(132)
 
     // The connection is declared lost: the hub says unknown, keeping the last value.
     hub.state('session.condition:s1', {
       status: 'unknown',
-      last: { busy: true, requestsGated: 0 },
+      last: { requestsGated: 2 },
       since: 5,
     })
     hub.state('session.terminalState:s1', {
@@ -374,7 +374,7 @@ describe('LiveFeed', () => {
       since: 5,
     })
     frames.flush()
-    expect(busy).toBeUndefined()
+    expect(gated).toBeUndefined()
     expect(live.sessionTerminalStates.get('s1')).toEqual({
       known: false,
       since: 5,

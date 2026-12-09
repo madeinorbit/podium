@@ -5,7 +5,9 @@
  * Busy, the last input time, context use and the terminal's size left the
  * synced record: only the running process knows them. The session model answers
  * them from the LiveStore, the roll-ups read busy where they read the row, and
- * the stored row is the same object before and after.
+ * the stored row is the same object before and after. Busy and the last input are
+ * the saved reading `session.activity` (POD-8050): while the machine is offline the
+ * last value is known but not current, so busy is unknown and the last input stays.
  */
 
 import '@podium/client-graph/synced-models'
@@ -31,6 +33,13 @@ const agent = (id: string) => ({
   ...shell(id),
   agentKind: 'codex',
   agentState: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+})
+
+const busyActivity = (busy: boolean) => ({
+  busy,
+  active: true,
+  lastInputAt: '2026-11-10T00:00:05.000Z',
+  lastOutputAt: null,
 })
 
 function fixture() {
@@ -59,19 +68,15 @@ describe("a session's live readings", () => {
       })
       expect(seen.at(-1)).toEqual([undefined, undefined, undefined, undefined])
 
-      live.sessionCondition('sh', {
+      live.sessionCondition('sh', { requestsGated: 0, contextUsagePercent: 41 })
+      live.sessionActivity('sh', {
         busy: true,
-        requestsGated: 0,
+        active: true,
         lastInputAt: '2026-11-10T00:00:05.000Z',
-        contextUsagePercent: 41,
+        lastOutputAt: null,
       })
       live.sessionTerminalState('sh', { controller: null, geometry: { cols: 132, rows: 43 } })
-      expect(seen.at(-1)).toEqual([
-        true,
-        '2026-11-10T00:00:05.000Z',
-        41,
-        { cols: 132, rows: 43 },
-      ])
+      expect(seen.at(-1)).toEqual([true, '2026-11-10T00:00:05.000Z', 41, { cols: 132, rows: 43 }])
       stop()
     } finally {
       pool.dispose()
@@ -82,7 +87,7 @@ describe("a session's live readings", () => {
     const { pool, live } = fixture()
     try {
       const before = pool.row('session', 'sh')
-      live.sessionCondition('sh', { busy: true, requestsGated: 0 })
+      live.sessionActivity('sh', busyActivity(true))
       const stop = autorun(() => void pool.sessionObject('sh').busy)
       expect(pool.sessionObject('sh').busy).toBe(true)
       expect(pool.row('session', 'sh')).toBe(before)
@@ -100,7 +105,7 @@ describe("a session's live readings", () => {
     try {
       const stop = autorun(() => void pool.sessionObject('done').busy)
       expect(pool.sessionObject('done').busy).toBe(false)
-      expect(live.live.watchedSessions('session.condition')).toEqual([])
+      expect(live.live.watchedSessions('session.activity')).toEqual([])
       stop()
     } finally {
       pool.dispose()
@@ -116,19 +121,46 @@ describe("a session's live readings", () => {
         verdictPartOf(pool.visibleInputs, 'ag')
         verdicts.push(typeof shellVerdict === 'object' ? shellVerdict?.working : null)
       })
-      // Only the shell's condition is watched: the agent has a phase to go by.
-      expect(live.live.watchedSessions('session.condition')).toEqual(['sh'])
+      // Only the shell's activity is watched: the agent has a phase to go by.
+      expect(live.live.watchedSessions('session.activity')).toEqual(['sh'])
       expect(verdicts.at(-1)).toBe(false)
 
-      live.sessionCondition('sh', { busy: true, requestsGated: 0 })
+      live.sessionActivity('sh', busyActivity(true))
       expect(verdicts.at(-1)).toBe(true)
-      live.sessionCondition('sh', { busy: false, requestsGated: 0 })
+      live.sessionActivity('sh', busyActivity(false))
       expect(verdicts.at(-1)).toBe(false)
       stop()
 
       // The stored row is read through a copy only while busy; never written.
       const row = pool.visibleInputs.loadedSession('sh')
-      expect(typeof row === 'object' && row && withLiveBusy(pool.visibleInputs, 'sh', row)).toBe(row)
+      expect(typeof row === 'object' && row && withLiveBusy(pool.visibleInputs, 'sh', row)).toBe(
+        row,
+      )
+    } finally {
+      pool.dispose()
+    }
+  })
+
+  it('(14) a last-known activity keeps the last input and leaves busy unknown', () => {
+    const { pool, live } = fixture()
+    try {
+      const model = pool.sessionObject('sh')
+      const seen: unknown[] = []
+      const stop = autorun(() => seen.push([model.busy, model.lastInputAt]))
+      live.sessionActivity('sh', busyActivity(true))
+      expect(seen.at(-1)).toEqual([true, '2026-11-10T00:00:05.000Z'])
+      // The machine went offline: the server sends the value as last known, with its time.
+      live.sessionActivity('sh', busyActivity(true), { lastKnown: true, at: NOW - 60_000 })
+      expect(seen.at(-1)).toEqual([undefined, '2026-11-10T00:00:05.000Z'])
+      const reading = live.live.recordReading('session.activity', 'sh')
+      expect(reading).toMatchObject({ known: false, lastAt: NOW - 60_000 })
+      // The connection is lost: still the last input, still no busy.
+      live.lost(NOW)
+      expect(seen.at(-1)).toEqual([undefined, '2026-11-10T00:00:05.000Z'])
+      // Back live.
+      live.sessionActivity('sh', busyActivity(false))
+      expect(seen.at(-1)).toEqual([false, '2026-11-10T00:00:05.000Z'])
+      stop()
     } finally {
       pool.dispose()
     }

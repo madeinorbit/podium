@@ -41,16 +41,27 @@ import type {
 import { action, type ObservableMap, observable, observableRef, runInAction } from 'mobx'
 import type { OutboxDeadLetterEntry } from '../outbox'
 
-/** A condition's reading (ADR 7 Amendment 2 D20). */
+/**
+ * A condition's reading (ADR 7 Amendment 2 D20). Unknown keeps the newest value it had as `last`;
+ * `lastAt` is that value's observation time when the server sent one (a saved reading, POD-8050):
+ * epoch milliseconds on the reporting machine's clock, so a screen that shows an age treats it as
+ * approximate.
+ */
 export type Reading<T> =
   | { readonly known: true; readonly value: T; readonly at: number }
-  | { readonly known: false; readonly last?: T; readonly since: number }
+  | { readonly known: false; readonly last?: T; readonly lastAt?: number; readonly since: number }
 
 export const knownReading = <T>(value: T, at: number): Reading<T> =>
   Object.freeze({ known: true, value, at })
 
-export const unknownReading = <T>(since: number, last?: T): Reading<T> =>
-  Object.freeze(last === undefined ? { known: false, since } : { known: false, last, since })
+export const unknownReading = <T>(since: number, last?: T, lastAt?: number): Reading<T> =>
+  Object.freeze(
+    last === undefined
+      ? { known: false, since }
+      : lastAt === undefined
+        ? { known: false, last, since }
+        : { known: false, last, lastAt, since },
+  )
 
 /** The newest value a reading carries: the current one, or the last before it went unknown. */
 export const lastValue = <T>(reading: Reading<T> | undefined): T | undefined =>
@@ -110,10 +121,13 @@ export interface LiveStoreOptions {
   readonly onUsageDemand?: (watched: boolean) => void
 }
 
-/** Keep a previous value when a fresh subscribe's pending reading carries none. */
+/**
+ * Keep a previous value, with its observation time, when a fresh subscribe's pending reading
+ * carries none.
+ */
 const carry = <T>(held: Reading<T> | undefined, next: Reading<T>): Reading<T> =>
   !next.known && next.last === undefined && lastValue(held) !== undefined
-    ? unknownReading(next.since, lastValue(held))
+    ? unknownReading(next.since, lastValue(held), held && !held.known ? held.lastAt : undefined)
     : next
 
 /**
@@ -292,8 +306,8 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
   }
 
   /**
-   * One session's condition: busy, gated requests, last input time, context
-   * use (POD-6764). Like {@link metricsOf}, a tracked read is the demand: the
+   * One session's condition: gated requests and context use (POD-6764); busy
+   * and the last input are the saved reading `session.activity` (POD-8050). Like {@link metricsOf}, a tracked read is the demand: the
    * `session.condition` topic is held while somebody watches this session.
    * Unknown until its first reading; the server answers a session nothing runs
    * from its stored row.
