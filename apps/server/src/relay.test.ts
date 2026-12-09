@@ -4270,63 +4270,6 @@ describe('hibernation', () => {
    * server's write to defer (POD-7681): the daemon parks by itself and reports it,
    * so a host sample during the fence only updates what people see.
    */
-  it('defers daemon inventory writes across the transfer fence', async () => {
-    // Store shutdown drains workspace wake-ups on setImmediate; keep host turns real.
-    vi.useFakeTimers({
-      toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'],
-    })
-    vi.setSystemTime(new Date('2026-08-18T00:00:00.000Z'))
-    const store = await SessionStore.open(':memory:', { id: TEST_MACHINE })
-    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
-    try {
-      const daemon: ControlMessage[] = []
-      await attachHostDaemon(reg, (message) => daemon.push(message))
-
-      await store.beginTransferFence()
-      await expect(
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'inventoryReport',
-          machineId: reg.sessionStore.hostMachine!.id,
-          inventory: {
-            os: 'linux',
-            arch: 'x64',
-            podiumVersion: 'fenced-report',
-            agents: [],
-            tools: [],
-          },
-        }),
-      ).resolves.toBeUndefined()
-      await expect(
-        reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-          type: 'hostMetrics',
-          hostname: 'box',
-          sampledAt: new Date().toISOString(),
-          memory: {
-            totalBytes: 100,
-            availableBytes: 90,
-            swapTotalBytes: 0,
-            swapFreeBytes: 0,
-          },
-        }),
-      ).resolves.toBeUndefined()
-      expect(
-        (await store.machines.getMachine(reg.sessionStore.hostMachine!.id))?.inventory,
-      ).toBeUndefined()
-
-      await store.endTransferFence()
-      await reg.modules.machines.resumeAfterTransferFence()
-      expect(
-        (await store.machines.getMachine(reg.sessionStore.hostMachine!.id))?.inventory,
-      ).toMatchObject({
-        podiumVersion: 'fenced-report',
-      })
-    } finally {
-      await reg.dispose()
-      await store.close()
-      vi.useRealTimers()
-    }
-  })
-
   it('does not write the DB on every output frame — coalesces to the flush', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })

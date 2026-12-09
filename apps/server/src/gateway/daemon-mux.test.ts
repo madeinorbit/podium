@@ -379,7 +379,6 @@ describe('machine scope and the writer class', () => {
     // routed without deciding how its scope travels.
     const audited = new Set(Object.keys(MACHINE_SCOPE_CARRIER))
     const machineAdjacent = [
-      'inventoryReport',
       'updateStatus',
       'hostMetrics',
       'memoryBreakdownResult',

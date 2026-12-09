@@ -43,6 +43,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -206,7 +207,7 @@ async function fixture(
     Object.entries(logins.homes ?? {})
       .filter(([homeId]) => homeId.endsWith(`:${harness}`))
       .map(([homeId, fingerprint]) => ({ homeId, state: 'in' as const, identity: { fingerprint } }))
-  await reg.modules.machines.recordInventory(machineId, {
+  await reportInventoryToServer(reg, machineId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
@@ -247,7 +248,7 @@ async function fixture(
       appRouter.createCaller({
         registry: reg,
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,

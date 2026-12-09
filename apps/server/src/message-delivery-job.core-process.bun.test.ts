@@ -10,6 +10,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   type DaemonMessage,
 } from '@podium/protocol/daemon'
@@ -18,6 +19,7 @@ import type { MessageRow } from './store/types'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreDeliveryRun } from './test-support/core-test-delivery'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { reportInventoryOverSocket } from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 type Rows = { lock: { holderSessionId: string }; mails: MessageRow[] }
@@ -78,13 +80,12 @@ function answering(socket: WebSocket) {
 /** A daemon of process `index` with `count` live sessions bound on it. */
 async function liveSessions(cluster: Cluster, index: number, count: number) {
   const daemon = await cluster.enrollDaemon(index)
-  const socket = await cluster.connectDaemon(index, daemon, [CAP_MACHINE_COMMANDS_V1])
+  const socket = await cluster.connectDaemon(index, daemon, [
+    CAP_MACHINE_COMMANDS_V1,
+    CAP_MACHINE_REPORTS_V1,
+  ])
   const { frames, send } = answering(socket)
-  send({
-    type: 'inventoryReport',
-    machineId: daemon.machineId,
-    inventory: fixtureInventory(),
-  } as DaemonMessage)
+  await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
   await until(
     async () =>
       (await cluster.client(index).machines.list.query()).some(
@@ -279,13 +280,12 @@ test.skipIf(process.platform === 'win32')(
           holdAfterCommit: hold,
         })
       await lockMail(0, 'prepare')
-      const socket = await cluster.connectDaemon(1, daemon, [CAP_MACHINE_COMMANDS_V1])
+      const socket = await cluster.connectDaemon(1, daemon, [
+        CAP_MACHINE_COMMANDS_V1,
+        CAP_MACHINE_REPORTS_V1,
+      ])
       const { frames, send } = answering(socket)
-      send({
-        type: 'inventoryReport',
-        machineId: daemon.machineId,
-        inventory: fixtureInventory(),
-      } as DaemonMessage)
+      await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
       await until(
         async () =>
           (await cluster.client(1).machines.list.query()).some(

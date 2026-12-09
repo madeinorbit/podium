@@ -9,6 +9,7 @@ import { privateResourceAccess } from './private-resources'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { worldSnapshot } from './test-support/bootstrap-snapshot'
+import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { feedDelta } from './test-support/feed-delta'
 import { grantMachineUse } from './test-support/host-daemon'
 import { runStarted } from './test-support/session-run'
@@ -261,7 +262,7 @@ describe('S1 session companion records', () => {
     const dirty = vi.spyOn(f.sessions.repository, 'markVolatileSessionDirty')
     const project = vi.spyOn(f.sessions.view, 'buildProjectionPass')
     if (verb === 'inventory')
-      await f.reg.modules.machines.recordInventory(id, {
+      await reportInventoryToServer(f.reg, id, {
         os: 'linux',
         arch: 'x64',
         agents: [],
@@ -338,7 +339,7 @@ describe('S1 session companion records', () => {
 
   it('machine inventory records carry logged-out harnesses without copying inventory', async () => {
     const f = await fixture()
-    await f.reg.modules.machines.recordInventory(f.store.hostMachine!.id, {
+    await reportInventoryToServer(f.reg, f.store.hostMachine!.id, {
       os: 'linux',
       arch: 'x64',
       agents: [{ kind: 'codex', installed: true, login: { state: 'out' } }],
@@ -353,7 +354,7 @@ describe('S1 session companion records', () => {
         custodian: f.A,
       }),
     )
-    await f.reg.modules.machines.recordInventory(f.store.hostMachine!.id, {
+    await reportInventoryToServer(f.reg, f.store.hostMachine!.id, {
       os: 'linux',
       arch: 'x64',
       agents: [{ kind: 'codex', installed: true, login: { state: 'in' } }],

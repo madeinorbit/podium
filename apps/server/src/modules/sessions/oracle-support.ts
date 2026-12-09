@@ -57,6 +57,7 @@ import { RepoRegistry } from '../../repo-registry'
 import { appRouter } from '../../router'
 import type { SessionStore } from '../../store'
 import { OPERATOR } from '../../test-support/capabilities'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { confirmingRetirement } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -182,6 +183,8 @@ export interface OfflineMachine {
     probeError?: AgentProbeError
     login: { state: 'in' | 'out' }
   }[]
+  /** Paired, and its daemon has never reported an inventory (POD-8005). */
+  neverReported?: true
 }
 
 /**
@@ -243,6 +246,7 @@ export async function makeOracle(
       // rather than offline since 34aa06cf2.
       assignment: { server: false, agentExecution: true },
     })
+    if (machine.neverReported) continue
     await store.machines.setMachineInventory(
       machine.id,
       JSON.stringify({
@@ -308,24 +312,18 @@ export async function makeOracle(
   await reg.gateway.attachDaemon(machineId, peer, [CAP_SESSION_ACCESS, CAP_MACHINE_COMMANDS_V1])
   // It runs machine commands (POD-7688): it states its mark, so the server hands them over.
   if (opts.machineCommandMark !== false) stateMachineCommandMark(reg, machineId, 0)
-  // A real daemon reports its current inventory immediately after attaching.
-  // Without this frame the fixture describes a connection that is permanently
-  // mid-probe, and every harness-gated command exercises reconnect timing
-  // rather than the behavior its oracle case names.
-  reg.gateway.routeDaemonFrame(machineId, {
-    type: 'inventoryReport',
-    machineId,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      homePath: '/home/u',
-      agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-        kind,
-        installed: true,
-        login: { state: 'in' as const },
-      })),
-      tools: [],
-    },
+  // The machine's inventory report (POD-8005): every harness installed and signed in, so a
+  // harness-gated command exercises the behavior its oracle case names.
+  await reportInventoryToServer(reg, machineId, {
+    os: 'linux',
+    arch: 'x64',
+    homePath: '/home/u',
+    agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+      kind,
+      installed: true,
+      login: { state: 'in' as const },
+    })),
+    tools: [],
   })
   const clientId = attachTestClient(reg.clientGateway, (msg) => client.push(msg))
   reg.clientGateway.routeClientFrame(clientId, {
@@ -339,7 +337,7 @@ export async function makeOracle(
   // The same app's `/feed` socket: saved data reaches `client` there (POD-7769).
   relayFeed(reg).attach((msg) => client.push(msg))
   const repos = new RepoRegistry(reg, reg.sessionStore)
-  
+
   // The oracle's own teardown is `reg.dispose()`; adoption is what makes that
   // stop the turn reaper too (POD-2772).
   const principal = await reg.modules.sessions.principalFor(OPERATOR)

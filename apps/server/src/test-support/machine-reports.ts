@@ -198,3 +198,69 @@ export async function reportHandshake(
 ): Promise<void> {
   await linkOf(registry, machineId)
 }
+
+/**
+ * A machine's inventory and served descriptors as the two reports its daemon sends (POD-8005),
+ * for {@link daemonReportHistory}'s `send`.
+ */
+export function inventoryReportItems(
+  inventory: MachineReportBody<'machineInventory'>,
+  descriptors: MachineReportBody<'machineHarnessDescriptors'>['descriptors'] = [],
+): Array<{ kind: MachineReportKindName; body: unknown }> {
+  return [
+    { kind: 'machineInventory', body: inventory },
+    { kind: 'machineHarnessDescriptors', body: { descriptors } },
+  ]
+}
+
+/** A raw test socket as a {@link ReportLink}: the frames it receives from now on, and a send. */
+export function socketReportLink(socket: {
+  send(data: string): void
+  on(event: 'message', listener: (raw: { toString(): string }, isBinary: boolean) => void): unknown
+}): ReportLink {
+  const frames: ControlMessage[] = []
+  socket.on('message', (raw, isBinary) => {
+    if (isBinary) return
+    try {
+      frames.push(JSON.parse(raw.toString()) as ControlMessage)
+    } catch {
+      // Not a control frame.
+    }
+  })
+  return {
+    send: (message) => socket.send(JSON.stringify(message)),
+    async waitFor(matches, timeoutMs = 15_000) {
+      const until = Date.now() + timeoutMs
+      while (Date.now() < until) {
+        const found = frames.find(matches)
+        if (found) return found
+        await new Promise((resolve) => setTimeout(resolve, 25))
+      }
+      throw new Error(`no matching frame within ${timeoutMs} ms`)
+    },
+  }
+}
+
+/** Each test daemon database's report history, kept across its links as its database keeps it. */
+const socketHistories = new Map<string, ReturnType<typeof daemonReportHistory>>()
+
+/**
+ * Report a machine's inventory over a raw test socket, as its daemon does when it changed
+ * (POD-8005): the report handshake on this link, then the two reports, and wait until the server
+ * saved them. The history of `databaseId` is kept across calls, so a second link of the same
+ * daemon goes on numbering where the first stopped. The socket's daemon must have accepted
+ * `machine.reports.v1`.
+ */
+export async function reportInventoryOverSocket(
+  socket: Parameters<typeof socketReportLink>[0],
+  databaseId: string,
+  inventory: MachineReportBody<'machineInventory'>,
+): Promise<void> {
+  let reports = socketHistories.get(databaseId)
+  if (!reports) {
+    reports = daemonReportHistory(databaseId)
+    socketHistories.set(databaseId, reports)
+  }
+  await reports.attach(socketReportLink(socket))
+  await reports.send(inventoryReportItems(inventory))
+}

@@ -12,7 +12,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
 
 const KIND = 'members.access-follow-up'
 const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
@@ -91,11 +91,7 @@ test.each(
     let link = daemonOn(socket)
     const reports = daemonReportHistory('core-test-daemon-db')
     await reports.attach(link)
-    link.send({
-      type: 'inventoryReport',
-      machineId: daemon.machineId,
-      inventory: fixtureInventory(),
-    } as DaemonMessage)
+    await reports.send(inventoryReportItems(fixtureInventory()))
     link.send({
       type: 'machineCommandsReceived',
       databaseId: 'core-test-daemon-db',

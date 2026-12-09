@@ -7,17 +7,9 @@ import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
 import { SessionWorkspace, type SessionWorkspacePorts } from './workspace'
 
-describe('prepareTarget reconnect inventory', () => {
-  it('waits for an explicit agent target before resolving its harness or preparing a repo', async () => {
+describe('prepareTarget on the saved inventory (POD-8005)', () => {
+  it('resolves an explicit agent target from its saved inventory, then prepares the repo, asking nothing', async () => {
     const order: string[] = []
-    let reportInventory!: () => void
-    const waitForInventory = vi.fn(async () => {
-      order.push('wait')
-      await new Promise<void>((resolve) => {
-        reportInventory = resolve
-      })
-      order.push('reported')
-    })
     const resolveMachineForAgent = vi.fn(() => {
       order.push('resolve')
       return asMachineId('machine-b')
@@ -27,44 +19,19 @@ describe('prepareTarget reconnect inventory', () => {
       return []
     })
     const workspace = new SessionWorkspace({
-      machines: { waitForInventory, resolveMachineForAgent },
+      machines: { resolveMachineForAgent },
       store: { repos: { listRepos } },
-    } as unknown as SessionWorkspacePorts)
-
-    const preparing = workspace.prepareTarget({
-      agentKind: 'claude-code',
-      cwd: '/repo',
-      machineId: asMachineId('machine-b'),
-      owner: OWNER,
-    })
-
-    expect(waitForInventory).toHaveBeenCalledWith('machine-b')
-    expect(resolveMachineForAgent).not.toHaveBeenCalled()
-    expect(listRepos).not.toHaveBeenCalled()
-
-    reportInventory()
-    await expect(preparing).resolves.toEqual({ cwd: '/repo', machineId: 'machine-b' })
-    expect(order).toEqual(['wait', 'reported', 'resolve', 'repos'])
-  })
-
-  it('does not wait for inventory when the explicit target runs a shell', async () => {
-    const waitForInventory = vi.fn(() => new Promise<void>(() => {}))
-    const resolveMachineForAgent = vi.fn(() => asMachineId('machine-b'))
-    const workspace = new SessionWorkspace({
-      machines: { waitForInventory, resolveMachineForAgent },
-      store: { repos: { listRepos: () => [] } },
     } as unknown as SessionWorkspacePorts)
 
     await expect(
       workspace.prepareTarget({
-        agentKind: 'shell',
+        agentKind: 'claude-code',
         cwd: '/repo',
         machineId: asMachineId('machine-b'),
         owner: OWNER,
       }),
     ).resolves.toEqual({ cwd: '/repo', machineId: 'machine-b' })
-    expect(waitForInventory).not.toHaveBeenCalled()
-    expect(resolveMachineForAgent).toHaveBeenCalledOnce()
+    expect(order).toEqual(['resolve', 'repos'])
   })
 })
 

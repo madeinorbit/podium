@@ -189,7 +189,7 @@ describe('raiseInstallNotices', () => {
   })
 })
 
-describe('MachinesService.recordInventory raises install notices', () => {
+describe('the inventory report raises install notices in its own transaction (POD-8005)', () => {
   it('compares each changed report with the one before, and with the stored one after a restart', async () => {
     const { openTestStore } = await import('../../test-support/open-test-store')
     const { MachinesService } = await import('./service')
@@ -229,14 +229,17 @@ describe('MachinesService.recordInventory raises install notices', () => {
       assignmentEvidence: { version: 1, source: 'test-enrollment', requestId: 'enroll-1' },
     })
     const failing = inventory(agent('grok', failingFor(INSTALL_FAILING_NOTICE_MS, 'HTTP 503')))
+    // As the report batch applies it: one transaction.
+    const report = async (svc: ReturnType<typeof service>, next: Inventory) =>
+      await store.transact(async () => await svc.applyInventoryReport(MACHINE, next))
     let first = service()
     try {
-      await first.recordInventory(MACHINE, failing)
+      await report(first, failing)
       expect(emitted.map((n) => [n.kind, n.recipientUserId, n.dedupeKey])).toEqual([
         ['harness-install-failing', firstAdminMemberId(), failingNoticeKey(MACHINE, 'grok')],
       ])
       // The same report again changes nothing.
-      await first.recordInventory(MACHINE, failing)
+      await report(first, failing)
       expect(emitted).toHaveLength(1)
     } finally {
       first.dispose()
@@ -247,8 +250,8 @@ describe('MachinesService.recordInventory raises install notices', () => {
     const rebuilt = { at: '2026-11-19T08:00:00.000Z', reason: 'missing' as const }
     first = service()
     try {
-      await first.recordInventory(
-        MACHINE,
+      await report(
+        first,
         inventory(
           agent('grok', { ...failingFor(INSTALL_FAILING_NOTICE_MS), ledgerRebuilt: rebuilt }),
         ),
@@ -257,10 +260,7 @@ describe('MachinesService.recordInventory raises install notices', () => {
       const count = emitted.length
       first.dispose()
       first = service()
-      await first.recordInventory(
-        MACHINE,
-        inventory(agent('grok', { ...managed(), ledgerRebuilt: rebuilt })),
-      )
+      await report(first, inventory(agent('grok', { ...managed(), ledgerRebuilt: rebuilt })))
       expect(emitted).toHaveLength(count)
       expect(resolved).toEqual([failingNoticeKey(MACHINE, 'grok')])
     } finally {

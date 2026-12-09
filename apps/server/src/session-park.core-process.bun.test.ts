@@ -17,6 +17,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
 
 const DATABASE_ID = 'core-test-daemon-db'
 const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
@@ -74,11 +75,6 @@ test.each([
     let socket = await cluster.connectDaemon(writer, daemon, CAPS)
     let link = daemonOn(socket)
     const hello = async () => {
-      link.send({
-        type: 'inventoryReport',
-        machineId: daemon.machineId,
-        inventory: fixtureInventory(),
-      } as DaemonMessage)
       link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark: 0 })
       link.send({
         type: 'machineSessionsHeld',
@@ -88,6 +84,10 @@ test.each([
       })
     }
     await hello()
+    // What it can run, reported once: the server keeps it across links (POD-8005).
+    const reports = daemonReportHistory(DATABASE_ID)
+    await reports.attach(link)
+    await reports.send(inventoryReportItems(fixtureInventory()))
 
     // A live, resumable session, created on the process that will park it.
     let created: { sessionId: string } | undefined

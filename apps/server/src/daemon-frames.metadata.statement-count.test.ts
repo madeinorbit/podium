@@ -262,10 +262,16 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
 
   const report = (version: string) =>
     pin(
-      `inventoryReport (${version})`,
+      `machineInventory report (${version})`,
       async (f, size) => {
         // No process that writes serves saved data (POD-7769): nothing is published here.
-        await route(f, { type: 'inventoryReport', inventory: inventory(size, version) })
+        // The inventory is a machine report (POD-8005), applied in its batch's transaction.
+        await reportToServer(
+          f.reg,
+          f.reg.sessionStore.hostMachine!.id,
+          'machineInventory',
+          inventory(size, version),
+        )
       },
       async (f, size) => {
         expect(
@@ -284,7 +290,9 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // `changes`, -1 `change_latest`): the projection names no tools, so the
   // published row is likely equal to the one already installed (inferred, not
   // traced). One more `meta` read (+1) is measured and not yet attributed.
-  it('inventoryReport that changes the machine', async () => {
+  // POD-8005: the inventory is a machine report; its batch's heads, saved-through and the
+  // stored inventory's read are measured on the VM lane.
+  it('a machineInventory report that changes the machine', async () => {
     // Exact tool/version checks above prevent a skipped write from satisfying it.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
     // Removing the retired harness-default initializer removes its preference
@@ -292,14 +300,19 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     await expectConstantStatements(report('1.0.0'), 16)
   })
 
-  it('inventoryReport that repeats the last one', async () => {
+  it('a machineInventory report that repeats the saved one', async () => {
     await expectConstantStatements(
       {
         ...report('1.0.0'),
-        name: 'inventoryReport (repeat)',
+        name: 'machineInventory report (repeat)',
         setup: async (size) => {
           const f = await fixture(size)
-          await route(f, { type: 'inventoryReport', inventory: inventory(size, '1.0.0') })
+          await reportToServer(
+            f.reg,
+            f.reg.sessionStore.hostMachine!.id,
+            'machineInventory',
+            inventory(size, '1.0.0'),
+          )
           return f
         },
       },
@@ -309,7 +322,7 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     )
   })
 
-  it('inventoryReport pin is armed', async () => {
+  it('machineInventory report pin is armed', async () => {
     await expectArmed(
       report('1.0.0'),
       16,

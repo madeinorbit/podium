@@ -17,7 +17,7 @@ import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
 import { SessionRegistry } from './relay'
 import { decideApproval, fileApproval } from './test-support/approvals'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 import { sessionReadPorts } from './test-support/session-facts'
@@ -337,7 +337,7 @@ async function launchHarness(coding: { model: string; effort: string }) {
   registries.push(reg)
   const machineMessaging = vi.fn<(message: ControlMessage) => void>()
   await attachHostDaemon(reg, machineMessaging, { repos: ['/r'] })
-  await reg.modules.machines.recordInventory(store.hostMachine!.id, fixtureInventory())
+  await reportInventoryToServer(reg, store.hostMachine!.id, fixtureInventory())
   machineMessaging.mockClear()
   return { reg, store, machineMessaging }
 }

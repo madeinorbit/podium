@@ -27,7 +27,7 @@ type CoreTestCluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
-import { daemonReportHistory } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
 import {
   QUEUED_WAKE_ROW,
   QUEUED_WAKE_SCENARIO,
@@ -102,11 +102,7 @@ async function connect(
   const socket = await cluster.connectDaemon(index, daemon, CAPS)
   const link = daemonOn(socket)
   await reports.attach(link)
-  link.send({
-    type: 'inventoryReport',
-    machineId: daemon.machineId,
-    inventory: fixtureInventory(),
-  } as DaemonMessage)
+  await reports.send(inventoryReportItems(fixtureInventory()))
   link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark })
   // The daemon holds nothing yet, unless the test says what runs: the run has not reached its
   // start.

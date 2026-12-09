@@ -23,6 +23,7 @@ import {
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
 import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
 import { firstStartRunId, runCommandsSent, runStarted } from '../../test-support/session-run'
@@ -83,19 +84,15 @@ async function reattach(o: Oracle): Promise<void> {
       }
     }),
   )
-  await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'inventoryReport',
-    machineId,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-        kind,
-        installed: true,
-        login: { state: 'in' as const },
-      })),
-      tools: [],
-    },
+  await reportInventoryToServer(o.reg, machineId, {
+    os: 'linux',
+    arch: 'x64',
+    agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+      kind,
+      installed: true,
+      login: { state: 'in' as const },
+    })),
+    tools: [],
   })
 }
 

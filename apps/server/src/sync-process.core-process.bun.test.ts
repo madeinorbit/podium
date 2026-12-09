@@ -17,7 +17,7 @@ import {
   SYNC_WIRE_VERSION_HEADER,
   topicKey,
 } from '@podium/protocol'
-import { CAP_MACHINE_REPORTS_V1, type DaemonMessage } from '@podium/protocol/daemon'
+import { CAP_MACHINE_REPORTS_V1 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import { CLIENT_WIRE_SUPPORT, wireWindowRefusalBody } from './gateway/client-upgrade'
 import {
@@ -26,6 +26,7 @@ import {
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { reportInventoryOverSocket } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -186,13 +187,7 @@ test.each(
     // ACCEPTANCE 12: a machine report on the machine process reaches /feed.
     const socket = await cluster.connectDaemon(0, daemon, [CAP_MACHINE_REPORTS_V1])
     const beforeReport = feed.changes().length
-    socket.send(
-      JSON.stringify({
-        type: 'inventoryReport',
-        machineId: daemon.machineId,
-        inventory: fixtureInventory(),
-      } as DaemonMessage),
-    )
+    await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
     await until('the report on /feed', () => feed.changes().length > beforeReport)
     socket.terminate()
 

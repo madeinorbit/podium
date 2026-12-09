@@ -11,7 +11,7 @@ import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { forceFeature } from './test-support/features'
 import { attachHostDaemon, confirmingRetirement } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
@@ -80,7 +80,7 @@ async function attachBothMembersMachines(
   await attachFixtureDaemon(registry)
   await attachFixtureDaemon(registry, BOB_MACHINE, bob)
   for (const machine of ['m1', BOB_MACHINE]) {
-    await registry.modules.machines.recordInventory(asMachineId(machine), fixtureInventory())
+    await reportInventoryToServer(registry, asMachineId(machine), fixtureInventory())
   }
 }
 

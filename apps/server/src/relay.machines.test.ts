@@ -25,7 +25,11 @@ import { withReadScope } from './store/executor/read-scope'
 import { memberFacts } from './store/fixtures/test-support'
 import { captureLogs } from './test-support/capture-logs'
 import { attachTestClient } from './test-support/client-transport'
-import { attachDaemonWithInventory, fixtureInventory } from './test-support/daemon-inventory'
+import {
+  attachDaemonWithInventory,
+  fixtureInventory,
+  reportInventoryToServer,
+} from './test-support/daemon-inventory'
 import { seedLegacyKeyCredential } from './test-support/legacy-key-credential'
 import { openTestStore } from './test-support/open-test-store'
 import { runEnded, runStarted, started } from './test-support/session-run'
@@ -117,18 +121,14 @@ async function regWithRevocableMachineGrant() {
   })
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   await reg.gateway.attachDaemon(SHARED_MACHINE, () => {})
-  await reg.gateway.routeDaemonFrame(SHARED_MACHINE, {
-    type: 'inventoryReport',
-    machineId: SHARED_MACHINE,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      agents: [
-        { kind: 'codex', installed: true, login: { state: 'out' } },
-        { kind: 'claude-code', installed: true, login: { state: 'out' } },
-      ],
-      tools: [],
-    },
+  await reportInventoryToServer(reg, SHARED_MACHINE, {
+    os: 'linux',
+    arch: 'x64',
+    agents: [
+      { kind: 'codex', installed: true, login: { state: 'out' } },
+      { kind: 'claude-code', installed: true, login: { state: 'out' } },
+    ],
+    tools: [],
   })
 
   let grantReads = 0

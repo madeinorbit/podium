@@ -457,7 +457,16 @@ describe('server agent relay handler (P1b)', () => {
         ok: true,
         result: { machineId, requested: true },
       })
-      expect(sent).toContainEqual({ type: 'inventoryRequest' })
+      // "Check again now" is a `machine.refresh` command (POD-8005), stored to be handed over;
+      // the server asks the daemon nothing by itself.
+      const refresh = await registry.sessionStore.machineCommands.openOfKindInPartition(
+        'machine:refresh',
+        'machine.refresh',
+      )
+      expect(refresh).toMatchObject({ machineId, kind: 'machine.refresh' })
+      expect(JSON.parse(refresh?.bodyJson ?? '{}')).toEqual({ what: ['inventory'] })
+      expect(refresh?.startBy).toBeGreaterThan(Date.now())
+      expect(sent.some((message) => (message.type as string) === 'inventoryRequest')).toBe(false)
     })
 
     it('still refuses every other machines proc', async () => {

@@ -10,6 +10,7 @@ import {
   machineCanTakeTargetPlatform,
   type WaveMachine,
 } from '../modules/updates/wave'
+import { reportInventoryToServer } from '../test-support/daemon-inventory'
 import { startServer } from '../test-support/enrolled-server'
 
 const priorStateDir = process.env.PODIUM_STATE_DIR
@@ -280,7 +281,7 @@ describe('machine build report over a live daemon socket', () => {
     })
     const listed = (await server.registry.modules.machines.listMachines())[0]
     expect(listed).toBeDefined()
-    await server.registry.modules.machines.recordInventory(asMachineId(listed?.id ?? ''), {
+    await reportInventoryToServer(server.registry, asMachineId(listed?.id ?? ''), {
       os: 'darwin',
       arch: 'arm64',
       agents: [],

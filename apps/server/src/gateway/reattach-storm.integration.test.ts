@@ -437,8 +437,8 @@ describe('a daemon reattach storm', () => {
     // both, which is a different bug (a detached daemon still being written to).
     stale.length = 0
     fresh.length = 0
-    machines.toMachine(machineId, { type: 'inventoryRequest' })
-    expect(fresh).toEqual([{ type: 'inventoryRequest' }])
+    machines.toMachine(machineId, { type: 'modelProbeRequest', requestId: 'probe-1' })
+    expect(fresh).toEqual([{ type: 'modelProbeRequest', requestId: 'probe-1' }])
     expect(stale).toEqual([])
 
     // The instrument must be able to say YES: a close from the CURRENT socket

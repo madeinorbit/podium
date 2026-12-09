@@ -21,7 +21,7 @@ import {
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
 
 test.each([
   'sqlite',
@@ -88,12 +88,9 @@ test.each([
         throw new Error(`no matching frame: ${JSON.stringify(frames.map((f) => f.type))}`)
       },
     }
-    await daemonReportHistory(DATABASE_ID).attach(link)
-    link.send({
-      type: 'inventoryReport',
-      machineId: daemon.machineId,
-      inventory: fixtureInventory(),
-    } as DaemonMessage)
+    const reports = daemonReportHistory(DATABASE_ID)
+    await reports.attach(link)
+    await reports.send(inventoryReportItems(fixtureInventory()))
     link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark: 0 })
     const held = await link.waitFor(
       (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>

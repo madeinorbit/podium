@@ -21,7 +21,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
 
 /** The test's daemon: what the server sent it, and a way to answer. */
 function daemonOn(socket: WebSocket) {
@@ -110,13 +110,8 @@ test.each([
     let link = daemonOn(socket)
     await reports.attach(link)
     // As a real daemon does right after its hello: what it can run.
-    const reportInventory = () =>
-      link.send({
-        type: 'inventoryReport',
-        machineId: daemon.machineId,
-        inventory: fixtureInventory(),
-      } as DaemonMessage)
-    reportInventory()
+    const reportInventory = async () => await reports.send(inventoryReportItems(fixtureInventory()))
+    await reportInventory()
     // It holds nothing yet.
     link.send({
       type: 'machineSessionsHeld',
@@ -171,7 +166,7 @@ test.each([
     // epoch, saved through the same number.
     const epoch = reports.epoch
     expect(await reports.attach(link)).toMatchObject({ epoch, through: 0 })
-    reportInventory()
+    await reportInventory()
     // The server asks the reconnected daemon for the sessions it holds (POD-7684). Its running
     // session, with the facts of its bind, is bound again on this process; no reattach is ordered.
     link.send({
@@ -255,11 +250,7 @@ test.each([
     let socket = await cluster.connectDaemon(holder, daemon, CAPS)
     let link = daemonOn(socket)
     await reports.attach(link)
-    link.send({
-      type: 'inventoryReport',
-      machineId: daemon.machineId,
-      inventory: fixtureInventory(),
-    } as DaemonMessage)
+    await reports.send(inventoryReportItems(fixtureInventory()))
     link.send({
       type: 'machineSessionsHeld',
       requestId: (await link.waitFor(isHeldRequest)).requestId,

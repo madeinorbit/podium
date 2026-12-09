@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
   CAP_MACHINE_COMMANDS_V1,
+  CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
   type DaemonMessage,
 } from '@podium/protocol/daemon'
@@ -16,6 +17,7 @@ import { QUEUED_INPUT_RETRY_MS } from './modules/sessions/queued-input-retry'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreQueuedInputOp } from './test-support/core-test-queued-input'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { reportInventoryOverSocket } from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 type Engine = 'sqlite' | 'pg'
@@ -59,7 +61,10 @@ async function attach(
   answers: () => Receipt,
   sessionId?: string,
 ) {
-  const socket = await cluster.connectDaemon(index, recipient.daemon, [CAP_MACHINE_COMMANDS_V1])
+  const socket = await cluster.connectDaemon(index, recipient.daemon, [
+    CAP_MACHINE_COMMANDS_V1,
+    CAP_MACHINE_REPORTS_V1,
+  ])
   const frames: ControlMessage[] = []
   const send = (frame: DaemonMessage) => socket.send(JSON.stringify(frame))
   socket.on('message', (raw, binary) => {
@@ -84,11 +89,11 @@ async function attach(
           : { outcome: 'refused', refusal: { reason: 'not_running' } },
     } as DaemonMessage)
   })
-  send({
-    type: 'inventoryReport',
-    machineId: recipient.daemon.machineId,
-    inventory: fixtureInventory(),
-  } as DaemonMessage)
+  await reportInventoryOverSocket(
+    socket,
+    `database-${recipient.daemon.machineId}`,
+    fixtureInventory(),
+  )
   await until(
     async () =>
       (await cluster.client(index).machines.list.query()).some(

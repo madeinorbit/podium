@@ -19,6 +19,7 @@ import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import { SessionRegistry } from '../../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import {
   answerHeldAsSurvivors,
   attachHostDaemon,
@@ -607,7 +608,7 @@ describe('non-picker driver requests', () => {
   it('CLI agent spawn requests the advertised headed driver', async () => {
     const { reg, daemon } = await makeRegistry()
     const machineId = reg.sessionStore.hostMachine!.id
-    await reg.modules.machines.recordInventory(machineId, {
+    await reportInventoryToServer(reg, machineId, {
       os: 'linux',
       arch: 'x64',
       tools: [],

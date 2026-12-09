@@ -101,7 +101,6 @@ async function harness(opts?: {
   sessions?: SessionMeta[]
   spawnSession?: MessageGateDeps['spawnSession']
   spawnOnWake?: MessageDeliveryDeps['spawnOnWake']
-  awaitMachineInventory?: MessageGateDeps['awaitMachineInventory']
   resolveWorkflowStepLaunch?: MessageGateDeps['resolveWorkflowStepLaunch']
   findAgentProfile?: MessageGateDeps['findAgentProfile']
   concertmasterTeammate?: MessageGateDeps['concertmasterTeammate']
@@ -185,7 +184,6 @@ async function harness(opts?: {
         spawns.push(i)
         return { sessionId: asSessionId('child1') }
       }),
-    ...(opts?.awaitMachineInventory ? { awaitMachineInventory: opts.awaitMachineInventory } : {}),
     ...(opts?.resolveWorkflowStepLaunch
       ? { resolveWorkflowStepLaunch: opts.resolveWorkflowStepLaunch }
       : {}),
@@ -211,33 +209,6 @@ async function harness(opts?: {
 }
 
 describe('agent spawn (gate)', () => {
-  it('waits for the current daemon inventory before spawning on a pinned machine', async () => {
-    let release!: () => void
-    const currentInventory = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    const waited: string[] = []
-    const { gate, spawns } = await harness({
-      issueOverrides: { machineId: 'machine-home' },
-      awaitMachineInventory: async (machineId) => {
-        waited.push(machineId)
-        await currentInventory
-      },
-    })
-
-    const pending = gate.dispatch(OPERATOR, undefined, 'spawnAgent', {
-      issue: ISSUE.id,
-      prompt: 'start after probing',
-      harness: 'claude-code',
-    })
-    await vi.waitFor(() => expect(waited).toEqual(['machine-home']))
-    expect(spawns).toEqual([])
-
-    release()
-    await expect(pending).resolves.toMatchObject({ ok: true })
-    expect(spawns).toHaveLength(1)
-  })
-
   it('spawns a full session on the issue with parent provenance + #285 metadata pass-through', async () => {
     const { gate, spawns, created, store } = await harness()
     const r = (await gate.dispatch(PARENT, true, 'spawnAgent', {

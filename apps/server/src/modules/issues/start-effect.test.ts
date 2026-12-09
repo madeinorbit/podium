@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../command-principal'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { reportInventoryToServer } from '../../test-support/daemon-inventory'
 import { settledEffects } from '../../test-support/effects'
 import { attachCommandDaemon, confirmingRetirement } from '../../test-support/host-daemon'
 import { runStarted } from '../../test-support/session-run'
@@ -41,22 +42,17 @@ async function oracle(opts?: Parameters<typeof makeOracle>[0]): Promise<Oracle> 
 
 /** What the daemon can run: every built-in harness, installed and logged in. */
 async function reportInventory(o: Oracle): Promise<void> {
-  const machineId = o.machineId
-  await o.reg.gateway.routeDaemonFrame(machineId, {
-    type: 'inventoryReport',
-    machineId,
-    inventory: {
-      os: 'linux',
-      arch: 'x64',
-      agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
-        kind,
-        installed: true,
-        login: { state: 'in' as const },
-      })),
-      tools: [],
-      // Issue start asks for a headed driver; a real daemon advertises it.
-      runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
-    },
+  await reportInventoryToServer(o.reg, o.machineId, {
+    os: 'linux',
+    arch: 'x64',
+    agents: BUILTIN_HARNESS_KINDS.map((kind) => ({
+      kind,
+      installed: true,
+      login: { state: 'in' as const },
+    })),
+    tools: [],
+    // Issue start asks for a headed driver; a real daemon advertises it.
+    runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
   })
 }
 

@@ -5,6 +5,7 @@ import {
   asSessionId,
   BUILTIN_HARNESS_KINDS,
   firstAdminMemberId,
+  type Inventory,
 } from '@podium/model'
 import { automationOccurrenceRunId } from '@podium/protocol'
 import { Ledger } from '@podium/sync'
@@ -217,7 +218,8 @@ async function harness(
     instanceId: 'default',
   })
   await machines.attach(machineId, () => {})
-  await machines.recordInventory(machineId, {
+  // The machine's inventory report (POD-8005), applied as its batch applies it.
+  const inventory: Inventory = {
     os: 'win32',
     arch: 'x64',
     ...(opts.homePath === null ? {} : { homePath: opts.homePath ?? 'C:\\Users\\u' }),
@@ -227,7 +229,8 @@ async function harness(
       login: { state: 'in' as const },
     })),
     tools: [],
-  })
+  }
+  await store.transact(async () => await machines.applyInventoryReport(machineId, inventory))
   let clock = NOW
   let n = 0
   let issueN = 0

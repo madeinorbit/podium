@@ -17,7 +17,7 @@ import WebSocket from 'ws'
 import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { sha256 } from './modules/machines/enrollment'
 import { SessionAuthz } from './modules/sessions/session-authz'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { startTwoMemberInstance, type TwoMemberInstance } from './test-support/two-member-instance'
 
 type RelayRequest = Extract<DaemonMessage, { type: 'agentRelayRequest' }>
@@ -76,9 +76,6 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
       }
       const msg = JSON.parse(raw.toString()) as ControlMessage
       if (msg.type === 'agentRelayResult') pending.get(msg.requestId)?.(msg)
-      if (msg.type === 'inventoryRequest') {
-        send({ type: 'inventoryReport', machineId, inventory: fixtureInventory() })
-      }
       if (msg.type === 'runtimeLifecycleRequest') {
         send({
           type: 'runtimeLifecycleResult',
@@ -89,8 +86,8 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
       }
     })
   })
-  // helloOk intentionally precedes server attach. Wait for that real attach
-  // before the first inventory; otherwise it can reset an early report to pending.
+  // helloOk intentionally precedes server attach. Wait for that real attach before the first
+  // inventory report.
   try {
     expect(attached).toHaveBeenCalledWith(
       expect.objectContaining({ kind: 'machine', machine: machineId }),
@@ -101,8 +98,7 @@ async function connect(machineId: MachineId, owner: 'alice' | 'bob'): Promise<vo
   } finally {
     attached.mockRestore()
   }
-  send({ type: 'inventoryReport', machineId, inventory: fixtureInventory() })
-  await registry.modules.machines.waitForInventory(machineId)
+  await reportInventoryToServer(registry, machineId, fixtureInventory())
 }
 
 beforeAll(async () => {

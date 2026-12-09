@@ -91,7 +91,7 @@ async function setup(
       },
       close: async (sessionId) => void calls.push(`close ${sessionId}`),
     },
-    requestInventory: (machineId) => void calls.push(`inventory? ${machineId}`),
+    requestRefresh: async (machineId) => void calls.push(`inventory? ${machineId}`),
     ttlMs: 60_000,
     reportWaitMs: 60_000,
   })
@@ -506,7 +506,7 @@ describe('cancelled or abandoned (acceptance 5)', () => {
         open: async () => asSessionId('abandoned-terminal'),
         close: async (id) => void calls.push(`close ${id}`),
       },
-      requestInventory: () => {},
+      requestRefresh: async () => {},
       ttlMs: 20,
     })
     services.push(service)

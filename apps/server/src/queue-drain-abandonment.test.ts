@@ -49,7 +49,7 @@ import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import type { SessionStore } from './store'
-import { fixtureInventory } from './test-support/daemon-inventory'
+import { fixtureInventory, reportInventoryToServer } from './test-support/daemon-inventory'
 import { confirmingRetirement } from './test-support/host-daemon'
 import { openTestStore } from './test-support/open-test-store'
 
@@ -100,7 +100,8 @@ describe('a queue-drain abandonment crosses the wire and leaves durable work que
     )
     // The report a real daemon files on attach; an agent spawn asks for the
     // headed terminal driver, which the machine must advertise.
-    await registry.modules.machines.recordInventory(
+    await reportInventoryToServer(
+      registry,
       asMachineId(MACHINE),
       fixtureInventory({
         runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],

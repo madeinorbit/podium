@@ -30,6 +30,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
+import { reportInventoryToServer } from './test-support/daemon-inventory'
 import { attachHostDaemon } from './test-support/host-daemon'
 import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
@@ -92,7 +93,7 @@ async function fixture(): Promise<Fixture> {
     },
     { repos: ['/r'] },
   )
-  await reg.modules.machines.recordInventory(machineId, {
+  await reportInventoryToServer(reg, machineId, {
     os: 'linux',
     arch: 'x64',
     tools: [],

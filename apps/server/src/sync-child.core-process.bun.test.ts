@@ -8,7 +8,7 @@ import { expect, test } from 'bun:test'
 import { existsSync, statSync } from 'node:fs'
 import { setTimeout as delay } from 'node:timers/promises'
 import { mintDeviceId } from '@podium/model'
-import { CAP_MACHINE_REPORTS_V1, type DaemonMessage } from '@podium/protocol/daemon'
+import { CAP_MACHINE_REPORTS_V1 } from '@podium/protocol/daemon'
 import WebSocket from 'ws'
 import {
   type CoreSyncChild,
@@ -17,6 +17,7 @@ import {
   startCoreTestCluster,
 } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
+import { reportInventoryOverSocket } from './test-support/machine-reports'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -316,13 +317,7 @@ test.each(
     // ACCEPTANCE 18: a machine report over a daemon link of the main process.
     const socket = await cluster.connectDaemon(0, daemon, [CAP_MACHINE_REPORTS_V1])
     const beforeReport = feed.changes().length
-    socket.send(
-      JSON.stringify({
-        type: 'inventoryReport',
-        machineId: daemon.machineId,
-        inventory: fixtureInventory(),
-      } as DaemonMessage),
-    )
+    await reportInventoryOverSocket(socket, `database-${daemon.machineId}`, fixtureInventory())
     await until(
       'the report on /feed through the Sync child',
       () => feed.changes().length > beforeReport,

@@ -636,9 +636,6 @@ describe('oracle: spawn placement fails closed', () => {
     ).toBe("machine 'Offline' is offline")
     expect(await sessions()).toBe(0)
 
-    // The fixture reports inventory asynchronously. The successful launch needs
-    // that report persisted; on Postgres it can still be probing at this point.
-    await o.reg.modules.machines.waitForInventory(o.machineId)
     expect(
       (
         await started(

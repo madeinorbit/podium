@@ -229,7 +229,14 @@ async function main(): Promise<void> {
     socket?: WebSocket
     open: boolean
     /** The daemon's report history (POD-7725): kept across reconnects, as its database does. */
-    reports: { epoch: number; issued: number; confirmed: number; ready: boolean }
+    reports: {
+      epoch: number
+      issued: number
+      confirmed: number
+      ready: boolean
+      /** Its inventory went up once (POD-8005): a value report, sent when it changed. */
+      inventory: boolean
+    }
   }
   const connect = (daemon: Daemon) =>
     new Promise<void>((resolve, reject) => {
@@ -276,13 +283,6 @@ async function main(): Promise<void> {
           clearTimeout(timer)
           counters.daemonsConnected++
           daemon.open = true
-          socket.send(
-            JSON.stringify({
-              type: 'inventoryReport',
-              machineId: machine.id,
-              inventory: { os: 'linux', arch: 'x64', agents: [] },
-            }),
-          )
           daemon.reports.ready = false
           socket.send(
             JSON.stringify({
@@ -299,6 +299,22 @@ async function main(): Promise<void> {
           daemon.reports.epoch = message.epoch ?? 0
           daemon.reports.confirmed = message.through ?? 0
           daemon.reports.ready = true
+          if (!daemon.reports.inventory) {
+            daemon.reports.inventory = true
+            socket.send(
+              JSON.stringify(
+                withReport(daemon.reports, {
+                  type: 'machineReports',
+                  items: [
+                    {
+                      kind: 'machineInventory',
+                      body: { os: 'linux', arch: 'x64', agents: [], tools: [] },
+                    },
+                  ],
+                }),
+              ),
+            )
+          }
         } else if (message.type === 'machineReportsSaved') {
           daemon.reports.confirmed = Math.max(daemon.reports.confirmed, message.through ?? 0)
         } else if (message.type === 'peerHelloRejected') {
@@ -333,7 +349,7 @@ async function main(): Promise<void> {
       machine,
       perMinute: (framesPerMinute * machine.liveSessionIds.length) / totalLive,
       open: false,
-      reports: { epoch: 0, issued: 0, confirmed: 0, ready: false },
+      reports: { epoch: 0, issued: 0, confirmed: 0, ready: false, inventory: false },
     }))
   await Promise.all(daemons.map(connect))
 

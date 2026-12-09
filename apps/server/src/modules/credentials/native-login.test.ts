@@ -34,7 +34,7 @@ function fixture(opts?: {
       ],
     },
   })
-  const toMachine = vi.fn()
+  const requestRefresh = vi.fn(async () => {})
   let spawned = 0
   const createSession = vi.fn(async () => ({
     sessionId: spawned++ === 0 ? SESSION : asSessionId(`login-session-${spawned}`),
@@ -53,7 +53,7 @@ function fixture(opts?: {
         machine(),
         ...(opts?.otherMemberMachine ? [{ ...machine(), id: OTHER_MACHINE, name: 'Beta' }] : []),
       ],
-      toMachine,
+      requestRefresh,
     } as never,
     sessions: { createSession } as never,
     // SETUP ONLY (POD-3257 / spec rule 18): `authorize` became `authorizerFor`,
@@ -66,7 +66,7 @@ function fixture(opts?: {
     bus,
     service,
     createSession,
-    toMachine,
+    requestRefresh,
     setLogin: (state: 'in' | 'out') => (login = state),
   }
 }
@@ -124,7 +124,8 @@ describe('NativeLoginService', () => {
     await f.service.start({ harness: 'codex', ownerUserId: OWNER })
 
     f.bus.emit('session.exited', { sessionId: SESSION, code: 0 })
-    expect(f.toMachine).toHaveBeenCalledWith('machine-a', { type: 'inventoryRequest' })
+    // "Check again now" is the machine command `machine.refresh`, for the member (POD-8005).
+    expect(f.requestRefresh).toHaveBeenCalledWith('machine-a', OWNER)
     expect(f.service.attempt(OWNER, 'codex')?.status).toBe('refreshing')
 
     f.bus.emit('machine.metadataChanged', { machineId: asMachineId('machine-a') })

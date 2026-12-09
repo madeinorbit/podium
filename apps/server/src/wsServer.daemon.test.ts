@@ -318,10 +318,7 @@ describe('revoked daemon connection', () => {
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
     await reg.modules.machines.revokeMachine(id)
     expect(ws.terminate).toHaveBeenCalledOnce()
-    await ws.emit(
-      'message',
-      frame({ type: 'inventoryReport', inventory: { os: 'linux', arch: 'x64', agents: [] } }),
-    )
+    await ws.emit('message', frame({ type: 'modelProbeResult', requestId: 'r1', byAgent: {} }))
     expect(route).not.toHaveBeenCalled()
     const retry = fakeWs()
     wireDaemonSocket(retry as never, reg, reg.workspaceId)

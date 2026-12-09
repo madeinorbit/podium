@@ -56,6 +56,7 @@ import { DiscoveryWorkerClient, type WorkerLike } from '../../apps/daemon/src/wo
 import { inProcessMachinePrincipal } from '../../apps/server/src/gateway/daemon-mux'
 import { MODEL_CATALOG_VERSION } from '../../apps/server/src/model-catalog'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../apps/server/src/self-hosted-workspace'
+import { reportInventoryToServer } from '../../apps/server/src/test-support/daemon-inventory'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { applySessionAgentState } from '../../apps/server/src/test-support/machine-reports'
 import {
@@ -507,7 +508,7 @@ if (E2E_ACCOUNT_ROLE === 'member' || E2E_ACCOUNT_ROLE === 'none') {
   })
   // Personal logins are derived only from online machines in the caller's custody.
   await server.registry.gateway.attachDaemon(identityId, () => {})
-  await server.registry.modules.machines.recordInventory(identityId, {
+  await reportInventoryToServer(server.registry, identityId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
@@ -564,7 +565,7 @@ if (process.env.PODIUM_E2E_HANDOFF === '1' || process.env.PODIUM_E2E_MULTI_MACHI
       })
     }
   })
-  await server.registry.modules.machines.recordInventory(targetId, {
+  await reportInventoryToServer(server.registry, targetId, {
     os: 'linux',
     arch: 'x64',
     tools: [],
