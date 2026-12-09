@@ -232,7 +232,11 @@ describe('the shipping executor runs beside the daemon', () => {
       send: (message) => {
         if (message.type === 'machineQueryAnswer') answers.push(message)
       },
-      context: () => ({ homeDir: undefined }),
+      context: () => ({
+        homeDir: undefined,
+        sessions: {} as never,
+        workerClient: {} as never,
+      }),
     })
     const frames: DaemonMessage[] = []
     const ctx = {
