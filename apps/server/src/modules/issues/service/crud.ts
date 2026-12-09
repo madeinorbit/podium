@@ -200,8 +200,6 @@ export interface ShippingIssueMutation {
  * labels/comments/panel/state, and the attention-state event emissions that
  * update() detects. Every mutation ends in persist()/broadcastList() (core).
  */
-/** The columns a manual-order key space is ordered and measured by. */
-
 interface IssueCrudHierarchyPort {
   reparent(writer: IssueWriter, id: string, parentId: string | null): Promise<IssueProjection>
   setParentForUpdate(row: IssueRow, parentId: import('@podium/model').IssueId | null): Promise<void>
@@ -1286,7 +1284,6 @@ export class IssueCrudModule {
     return await this.sortScopeRows(repoId, repoPath, parentId, { includePinned: true })
   }
 
-  /** The scope's current top key, corrupt/legacy keys ignored. */
   /** Resolve a sibling-relative position server-side, without making callers mint keys. */
   async move(
     writer: IssueWriter,
@@ -1403,6 +1400,7 @@ export class IssueCrudModule {
       {
         store: this.store.deps.store,
         now: () => this.store.now(),
+        getSettings: this.store.deps.getSettings,
         readRepo: this.store.deps.readRepo,
         requireIssueHomeMachine: this.store.deps.requireIssueHomeMachine,
       },

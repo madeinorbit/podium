@@ -25,6 +25,7 @@ import type { CreateIssueInput, IssueDeps, IssueWriter } from './types'
 export interface IssueCreationDeps {
   readonly store: SessionStore
   readonly now?: () => string
+  readonly getSettings?: IssueDeps['getSettings']
   readonly readRepo?: IssueDeps['readRepo']
   readonly requireIssueHomeMachine?: IssueDeps['requireIssueHomeMachine']
 }
@@ -37,9 +38,8 @@ async function defaultParentBranch(
 ): Promise<string> {
   const repoDefault = await deps.store.repos.defaultParentBranchForRepoId(repoId)
   if (repoDefault) return repoDefault
-  const configured = (
-    await deps.store.settings.getSettings()
-  ).gitWorkflow.defaultParentBranch.trim()
+  const settings = await (deps.getSettings?.() ?? deps.store.settings.getSettings())
+  const configured = settings.gitWorkflow.defaultParentBranch.trim()
   if (configured) return configured
   const readRepo = deps.readRepo
   if (!readRepo) return 'main'

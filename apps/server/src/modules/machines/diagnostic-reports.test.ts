@@ -45,7 +45,7 @@ async function fixture() {
     ownerUserId: owner,
   })
   await store.repos.addRepo('/repo', MACHINE)
-  const machines = new MachinesService({ store, instanceId: 'default' })
+  const machines = new MachinesService({ store, instanceId: 'default', hostMachine: null })
   closers.push(() => machines.dispose())
   const sent: ControlMessage[] = []
   let stopped = false
@@ -88,7 +88,7 @@ async function fixture() {
   const push = vi.fn()
   const registry = createJobKinds()
   const kind = defineMachineDiagnosticJob(registry, {
-    holdMs: 20,
+    holdMs: 1_000,
     deps: (store) => ({ ...machineDiagnosticRouterDeps(store), notify: push }),
   })
   const key = machineDiagnosticJobKey({ machineId: MACHINE, diagnostic })

@@ -179,6 +179,33 @@ describe('composeData and composeLive on SQLite', () => {
     expect(resolution).toMatchObject({ kind: 'member', memberId: firstAdminMemberId() })
   })
 
+  it('creates a system attention issue with the data composition alone', async () => {
+    api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
+    await api.store.repos.addRepo('/repo', asMachineId(SEEDED_MACHINE))
+    const issue = await api.issueCreator.create(api.ledger.writes.system('issues.server'), {
+      repoPath: '/repo',
+      title: 'Hooks unavailable',
+      description: 'Hook observations may be missing.',
+      startNow: false,
+      ownerUserId: await firstAdminMemberId(api.store),
+      visibility: 'personal',
+      createdByActor: 'system:machine-diagnostic',
+      createdByOnBehalfOf: null,
+    })
+    expect((await api.store.issues.getIssue(issue.id))?.description).toBe(
+      'Hook observations may be missing.',
+    )
+    expect((await api.store.issues.listIssueTextRevisions(issue.id, 'description'))[0]?.body).toBe(
+      'Hook observations may be missing.',
+    )
+    expect(
+      (await api.store.sync.changesSince(0)).some(
+        (row) => row.entity === 'issue' && row.entityId === issue.id,
+      ),
+    ).toBe(true)
+    expect(api.effectExecutors.kinds()).toEqual([])
+  })
+
   it('builds the registry on the data composition: one ledger, one executor registry', async () => {
     api = await composeData(process_, SELF_HOSTED_WORKSPACE_ID)
     const composition = api.ledger
