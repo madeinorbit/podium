@@ -849,7 +849,8 @@ function spawnCore(
         (reply): reply is Extract<CoreTestReply, { type: 'effectOnceDone' }> =>
           reply.type === 'effectOnceDone' && reply.id === id,
         () => describe(`running effect-once step ${op.op} of ${op.scenario}`),
-        20_000,
+        // A trigger may wait out a bounded wait of its own (the ChatGPT renewal's 20 s).
+        40_000,
       )
       child.send({ type: 'effectOnce', id, ...op } satisfies CoreTestCommand)
       const done = await reply

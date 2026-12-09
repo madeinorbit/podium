@@ -33,6 +33,11 @@ export interface EffectOnceProcessOptions {
   readonly triggerAt?: readonly [number, number]
   /** The process the test daemon enrolls on, one with the `machine` role. Default: 0. */
   readonly machineAt?: number
+  /**
+   * Where a process runs lane `worker` (`startCoreTestCluster`'s option): a role list that is
+   * not worker-only runs none unless it is asked to, e.g. `{ 2: 'inline' }` for `machine,worker`.
+   */
+  readonly backgroundWorker?: Readonly<Record<number, 'child' | 'inline' | 'off'>>
   /** More environment per process, passed through the cluster's existing override. */
   readonly env?: Readonly<Record<number, Readonly<Record<string, string>>>>
 }
@@ -58,6 +63,7 @@ export async function expectEffectOnceAcrossProcesses(
     roles,
     wakeUpPollMs: 60_000,
     env: options.env,
+    ...(options.backgroundWorker ? { backgroundWorker: options.backgroundWorker } : {}),
   })
   try {
     const [first, second] = triggerAt

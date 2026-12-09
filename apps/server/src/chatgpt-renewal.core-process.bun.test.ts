@@ -1,0 +1,290 @@
+/**
+ * ONE CHATGPT RENEWAL CALL PER SIGN-IN, ACROSS SERVER PROCESSES (POD-8106).
+ *
+ * The call to OpenAI's token endpoint is the background job `credentials.chatgpt-renew`; a
+ * caller schedules it and waits on rows. OpenAI is the fake of `fake-openai.ts`, served over HTTP
+ * to every Core (`served-openai.ts`), which counts the renewal requests it receives. The caller
+ * is the `credentials.chatgpt-renew` scenario's trigger (`chatgpt-renew-scenarios.ts`): the
+ * composed keeper of a process with the `api` role asking for a session token.
+ *
+ * - Two `api` processes and one `machine,worker` process (its worker inline), both engines: two
+ *   callers at the same moment, one renewal request, the same token for both.
+ * - Two workers (Postgres): the holder killed before its call, killed after OpenAI answered and
+ *   before the save (the fake then accepts or refuses the old refresh token), and stopped in
+ *   order while the answer is held back.
+ * - One worker (SQLite, the self-hosted default): the held pool beside four busy ordinary slots,
+ *   no worker at all, a restart of every process while the job is due, and the one worker killed
+ *   mid-call and restarted.
+ */
+import { expect, test } from 'bun:test'
+import { NO_WORKER_MESSAGE } from './modules/credentials/chatgpt-plan/keeper'
+import type { RenewState, RenewTriggerAnswer } from './test-support/chatgpt-renew-scenarios'
+import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { expectEffectOnceAcrossProcesses } from './test-support/effect-once-processes'
+import { refreshForms, servedOpenAi, stalledAnswer } from './test-support/served-openai'
+
+type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
+
+const RENEW = 'credentials.chatgpt-renew'
+const never = new Promise<void>(() => {})
+const reused = () => Response.json({ error: 'refresh_token_reused' }, { status: 400 })
+
+async function until(check: () => boolean | Promise<boolean>, what: string, ms = 30_000) {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() >= deadline) throw new Error(`timed out waiting for ${what}`)
+    await Bun.sleep(25)
+  }
+}
+
+const step = async (cluster: Cluster, scenario: string, at = 0) =>
+  await cluster.effectOnce(at, { op: 'trigger', scenario: `${RENEW}.${scenario}` })
+const state = async (cluster: Cluster) => (await step(cluster, 'state')) as RenewState
+/** A caller asking process 0 for a session token; settles to its answer or its refusal. */
+const caller = (cluster: Cluster) => {
+  const started = Date.now()
+  return cluster.effectOnce(0, { op: 'trigger', scenario: RENEW }).then(
+    (answer) => ({ answer: answer as RenewTriggerAnswer, ms: Date.now() - started }),
+    (error: unknown) => ({ refused: (error as Error).message, ms: Date.now() - started }),
+  )
+}
+/** The index of the worker process that holds the renewal row now. */
+async function holderIndex(cluster: Cluster, workers: readonly number[]): Promise<number> {
+  let holder: string | null = null
+  await until(async () => {
+    holder = (await state(cluster)).row?.holder ?? null
+    return holder !== null
+  }, 'a worker to hold the renewal')
+  const index = workers.find((i) => (holder ?? '').includes(String(cluster.route(i).pid)))
+  if (index === undefined) throw new Error(`no worker process holds ${holder}`)
+  return index
+}
+function dump(cluster: Cluster, error: unknown): Error {
+  const outputs = Array.from({ length: cluster.size }, (_, i) => {
+    try {
+      return `--- ${i} ---\n${cluster.output(i)}`
+    } catch {
+      return `--- ${i} --- (not running)`
+    }
+  })
+  return new Error(
+    `${error instanceof Error ? error.message : String(error)}\n${outputs.join('\n')}`,
+    { cause: error },
+  )
+}
+
+for (const engine of ['sqlite', 'pg'] as const) {
+  test(`${engine}: two api processes ask at once; one renewal request; both get its token`, async () => {
+    const api = servedOpenAi()
+    try {
+      const seen = await expectEffectOnceAcrossProcesses(
+        engine,
+        RENEW,
+        async (cluster) => {
+          // The job ran in the machine,worker process; nothing is left to run.
+          expect((await state(cluster)).row).toBeNull()
+        },
+        {
+          roles: { 0: 'api', 1: 'api', 2: 'machine,worker' },
+          triggerAt: [0, 1],
+          machineAt: 2,
+          backgroundWorker: { 2: 'inline' },
+          env: { 0: api.env, 1: api.env, 2: api.env },
+        },
+      )
+      expect(seen.triggers).toEqual(['ok', 'ok'])
+      expect(seen.counts).toEqual([1, 1])
+      const answers = seen.answers as RenewTriggerAnswer[]
+      expect(answers[0]?.token).toBe('FAKE-access-token-1')
+      expect(answers[1]?.token).toBe(answers[0]?.token)
+      expect(refreshForms(api.openai)).toHaveLength(1)
+      // Acceptance 9: a caller's wait, schedule to renewed token.
+      console.log(`[POD-8106] ${engine} caller waits ms: ${answers.map((a) => a.waitedMs)}`)
+    } finally {
+      api.close()
+    }
+  }, 240_000)
+}
+
+test('pg: two workers; a holder killed before or after its call, or stopped in order', async () => {
+  const api = servedOpenAi()
+  const env = { 0: api.env, 1: api.env, 2: api.env, 3: api.env }
+  const cluster = await startCoreTestCluster('pg', {
+    postgresProcesses: 4,
+    roles: { 0: 'api', 1: 'worker', 2: 'worker', 3: 'machine' },
+    jobPollMs: 500,
+    env,
+  })
+  const workers = [1, 2] as const
+  try {
+    await cluster.effectOnce(0, { op: 'seed', scenario: RENEW, machineId: 'none' })
+
+    // Acceptance 3: killed before its call took effect (the fake never answers it).
+    let hang = true
+    api.openai.state.beforeTokenAnswer = async () => {
+      if (!hang) return
+      hang = false
+      await never
+    }
+    const first = caller(cluster)
+    await until(() => refreshForms(api.openai).length === 1, 'the first renewal request')
+    const killed = await holderIndex(cluster, workers)
+    const killedAt = Date.now()
+    await cluster.kill(killed)
+    const served = await first
+    expect(served).toMatchObject({ answer: { token: 'FAKE-access-token-1' } })
+    expect(served.ms).toBeLessThan(21_000)
+    console.log(`[POD-8106] killed before the call: replaced after ${Date.now() - killedAt} ms`)
+    expect(refreshForms(api.openai)).toHaveLength(2)
+    expect(await state(cluster)).toMatchObject({ seq: 2, status: 'ok', row: null })
+    await cluster.start(killed)
+
+    // Killed after OpenAI answered and before the save; the fake accepts the old token again.
+    expect(await step(cluster, 'respend')).toBe(3)
+    api.openai.state.tokenQueue.push(() => stalledAnswer(never))
+    const second = caller(cluster)
+    await until(() => refreshForms(api.openai).length === 3, 'the stalled renewal request')
+    const killed2 = await holderIndex(cluster, workers)
+    await cluster.kill(killed2)
+    expect(await second).toMatchObject({ answer: { token: 'FAKE-access-token-2' } })
+    const again = refreshForms(api.openai).slice(2)
+    expect(again.map((form) => form.get('refresh_token'))).toEqual([
+      'FAKE-refresh-token-1',
+      'FAKE-refresh-token-1',
+    ])
+    expect(await state(cluster)).toMatchObject({ seq: 4, status: 'ok', row: null })
+    await cluster.start(killed2)
+
+    // The same, and the fake refuses the old token as reused: marked, and the job ends.
+    expect(await step(cluster, 'respend')).toBe(5)
+    api.openai.state.tokenQueue.push(() => stalledAnswer(never), reused)
+    const third = caller(cluster)
+    await until(() => refreshForms(api.openai).length === 5, 'the third stalled request')
+    const killed3 = await holderIndex(cluster, workers)
+    await cluster.kill(killed3)
+    expect(await third).toMatchObject({ refused: expect.stringContaining('needs attention') })
+    expect(await state(cluster)).toMatchObject({ seq: 5, status: 'attention', row: null })
+    await Bun.sleep(2_000)
+    expect(refreshForms(api.openai)).toHaveLength(6)
+    await cluster.start(killed3)
+
+    // Acceptance 3a: the holder stops in order while the answer is held back; it is saved.
+    expect(await step(cluster, 'respend')).toBe(6)
+    let release: () => void = () => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let held = true
+    api.openai.state.beforeTokenAnswer = async () => {
+      if (!held) return
+      held = false
+      await gate
+    }
+    const fourth = caller(cluster)
+    await until(() => refreshForms(api.openai).length === 7, 'the held renewal request')
+    const stopping = cluster.stop(await holderIndex(cluster, workers))
+    await Bun.sleep(1_000)
+    release()
+    await stopping
+    expect(await fourth).toMatchObject({ answer: { token: expect.stringMatching(/^FAKE-/) } })
+    await Bun.sleep(2_000)
+    // The other worker took the released row, found the saved set and made no second call.
+    expect(refreshForms(api.openai)).toHaveLength(7)
+    expect(await state(cluster)).toMatchObject({ seq: 7, status: 'ok', row: null })
+  } catch (error) {
+    throw dump(cluster, error)
+  } finally {
+    await cluster.close()
+    api.close()
+  }
+}, 300_000)
+
+test('sqlite: one worker; held pool, no worker, a restart of every process, a killed worker', async () => {
+  const api = servedOpenAi()
+  const env = { 0: api.env, 1: api.env, 2: api.env }
+  const cluster = await startCoreTestCluster('sqlite', {
+    sqliteProcesses: 3,
+    roles: { 0: 'api', 1: 'machine', 2: 'worker' },
+    jobPollMs: 500,
+    env,
+  })
+  const WORKER = 2
+  try {
+    await cluster.effectOnce(0, { op: 'seed', scenario: RENEW, machineId: 'none' })
+
+    // Acceptance 3c: eight ordinary jobs of the install keep the four ordinary slots busy.
+    for (let i = 0; i < 8; i++) {
+      await cluster.scheduleTestJob(0, {
+        key: `busy-${i}`,
+        payload: { sleepMs: 2_500 },
+        install: true,
+      })
+    }
+    await Bun.sleep(500)
+    const busy = (await caller(cluster)) as { answer: RenewTriggerAnswer; ms: number }
+    expect(busy.answer.token).toBe('FAKE-access-token-1')
+    expect(busy.answer.waitedMs).toBeLessThan(2_000)
+    console.log(
+      `[POD-8106] beside busy ordinary slots the caller waited ${busy.answer.waitedMs} ms`,
+    )
+
+    // Acceptance 3b: no worker runs.
+    await cluster.kill(WORKER)
+    await step(cluster, 'respend')
+    const spent = await caller(cluster)
+    expect(spent).toMatchObject({ refused: expect.stringContaining(NO_WORKER_MESSAGE) })
+    expect(spent.ms).toBeGreaterThanOrEqual(20_000)
+    expect(cluster.output(0)).toContain('no background worker claimed a ChatGPT sign-in renewal')
+    expect(cluster.output(0)).toContain(RENEW)
+    await step(cluster, 'usable')
+    const usable = await caller(cluster)
+    expect(usable).toMatchObject({
+      answer: { token: expect.stringMatching(/^FAKE-access-token-seeded-/) },
+    })
+    await step(cluster, 'respend')
+    const marked = caller(cluster)
+    await Bun.sleep(1_000)
+    await step(cluster, 'mark')
+    const refused = await marked
+    expect(refused).toMatchObject({ refused: expect.stringContaining('needs attention') })
+    expect(refused.ms).toBeLessThan(5_000)
+
+    // Acceptance 5: every process restarts while the renewal is due; it runs after the start.
+    const before = (await step(cluster, 'respend')) as number
+    await step(cluster, 'schedule')
+    await cluster.kill(0)
+    await cluster.kill(1)
+    for (const index of [0, 1, WORKER]) await cluster.start(index)
+    await until(async () => (await state(cluster)).seq > before, 'the due renewal after restart')
+    expect(await state(cluster)).toMatchObject({ seq: before + 1, status: 'ok', row: null })
+
+    // Acceptance 3a, one worker: the holder is killed mid-call and replaced when it restarts.
+    await step(cluster, 'respend')
+    const seq = (await state(cluster)).seq
+    let hang = true
+    api.openai.state.beforeTokenAnswer = async () => {
+      if (!hang) return
+      hang = false
+      await never
+    }
+    const count = refreshForms(api.openai).length
+    const waiting = caller(cluster)
+    await until(() => refreshForms(api.openai).length === count + 1, 'the request to kill')
+    const killedAt = Date.now()
+    await cluster.kill(WORKER)
+    await cluster.start(WORKER)
+    const restartedMs = Date.now() - killedAt
+    await until(async () => (await state(cluster)).seq > seq, 'the renewal after the restart')
+    const renewedMs = Date.now() - killedAt
+    const outcome = await waiting
+    console.log(
+      `[POD-8106] one worker killed mid-call: restarted after ${restartedMs} ms, renewed after ${renewedMs} ms; the caller ${'answer' in outcome ? 'got the token' : `was refused (${outcome.refused})`} after ${outcome.ms} ms`,
+    )
+    expect((await state(cluster)).seq).toBe(seq + 1)
+  } catch (error) {
+    throw dump(cluster, error)
+  } finally {
+    await cluster.close()
+    api.close()
+  }
+}, 300_000)

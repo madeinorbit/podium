@@ -11,6 +11,7 @@ import { composedLedgerOf } from '../ledger-composition'
 import type { SessionRegistry } from '../relay'
 import type { SessionStore } from '../store'
 import type { MessageRow } from '../store/types'
+import { CHATGPT_RENEW_SCENARIOS } from './chatgpt-renew-scenarios'
 import { DOCK_SHELL_SCENARIOS } from './dock-shell-scenarios'
 import { CREDENTIAL_IDENTITY_SCENARIOS } from './credential-identity-scenarios'
 import { MESSAGE_HOP_SCENARIOS } from './message-hop'
@@ -180,4 +181,6 @@ export const EFFECT_ONCE_SCENARIOS: Readonly<Record<string, EffectOnceScenario>>
   ...DOCK_SHELL_SCENARIOS,
   // The same account reported by a sign-in and inventory (POD-8111).
   ...CREDENTIAL_IDENTITY_SCENARIOS,
+  // One ChatGPT renewal call per sign-in (POD-8106).
+  ...CHATGPT_RENEW_SCENARIOS,
 }
