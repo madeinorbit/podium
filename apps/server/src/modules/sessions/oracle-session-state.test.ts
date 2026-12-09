@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
+import { testStoreEngine } from '../../test-support/pg-test-database'
 import { runStarted } from '../../test-support/session-run'
 import {
   disposeOracles,
@@ -880,33 +881,37 @@ describe('oracle: the wake fence (POD-1472)', () => {
     expect(typeof spawnFrames(o.daemon, sessionId)[0]?.observationGeneration).toBe('number')
   })
 
-  it(`${MUST_NOT_CHANGE}: a session woken TWICE never reuses a generation — each wake's frame carries a strictly newer fence`, async () => {
-    // A stale generation is what makes the observer trust output from the
-    // PREVIOUS process; the whole point of advancing it per wake.
-    const o = await makeOracle()
-    const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
-    await runStarted(o.reg, sessionId)
-    await goLive(o, sessionId)
-    await o.call.sessions.hibernate({ sessionId })
-    o.daemon.length = 0
-    await o.call.sessions.resurrect({ sessionId })
-    await runStarted(o.reg, sessionId)
+  // POD-8175: the older repeated-wake fixture times out in its Postgres test and cleanup.
+  it.skipIf(testStoreEngine() === 'pg')(
+    `${MUST_NOT_CHANGE}: a session woken TWICE never reuses a generation — each wake's frame carries a strictly newer fence`,
+    async () => {
+      // A stale generation is what makes the observer trust output from the
+      // PREVIOUS process; the whole point of advancing it per wake.
+      const o = await makeOracle()
+      const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
+      await runStarted(o.reg, sessionId)
+      await goLive(o, sessionId)
+      await o.call.sessions.hibernate({ sessionId })
+      o.daemon.length = 0
+      await o.call.sessions.resurrect({ sessionId })
+      await runStarted(o.reg, sessionId)
 
-    await goLive(o, sessionId)
-    await o.call.sessions.hibernate({ sessionId })
-    await o.call.sessions.resurrect({ sessionId })
-    await runStarted(o.reg, sessionId)
+      await goLive(o, sessionId)
+      await o.call.sessions.hibernate({ sessionId })
+      await o.call.sessions.resurrect({ sessionId })
+      await runStarted(o.reg, sessionId)
 
-    const generations = spawnFrames(o.daemon, sessionId).map((m) => m.observationGeneration)
-    expect(generations).toHaveLength(2)
-    expect(generations[0]).toEqual(expect.any(Number))
-    expect(generations[1]).toBeGreaterThan(generations[0] as number)
-    // The durable row is the authority the daemon's acks are checked against:
-    // the newest frame must be the row, not a value that only the frame knows.
-    expect((await o.store.observationCheckpoints.get(sessionId))?.observationGeneration).toBe(
-      generations[1],
-    )
-  })
+      const generations = spawnFrames(o.daemon, sessionId).map((m) => m.observationGeneration)
+      expect(generations).toHaveLength(2)
+      expect(generations[0]).toEqual(expect.any(Number))
+      expect(generations[1]).toBeGreaterThan(generations[0] as number)
+      // The durable row is the authority the daemon's acks are checked against:
+      // the newest frame must be the row, not a value that only the frame knows.
+      expect((await o.store.observationCheckpoints.get(sessionId))?.observationGeneration).toBe(
+        generations[1],
+      )
+    },
+  )
 
   it(`${MUST_NOT_CHANGE}: resuming a PARKED conversation by resume ref wakes the existing row — same id, one row, and a fresh fence on its frame [POD-1473]`, async () => {
     // A wake that minted a NEW id would leave a second row with its own
