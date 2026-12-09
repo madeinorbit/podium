@@ -291,6 +291,60 @@ describe('asking a machine', () => {
   })
 })
 
+describe('dir.browse access', () => {
+  function browseService(mayUse: boolean) {
+    const sent: ControlMessage[] = []
+    const capabilityRejection = vi.fn(async () => undefined)
+    const service = new MachineQueryService({
+      link: () => ({}),
+      linkSupports: () => true,
+      send: (_machineId, message) => {
+        sent.push(message)
+        return true
+      },
+      daemonConnectedSomewhere: async () => true,
+      secretLinkUnsafe: async () => undefined,
+      machines: { capabilityRejection, machineName: async () => 'laptop' } as never,
+      mayUseMachine: async () => mayUse,
+    })
+    return { service, sent, capabilityRejection }
+  }
+
+  it('refuses a member who may not use the machine, and asks it nothing (a gap repos.browse had)', async () => {
+    const { service, sent, capabilityRejection } = browseService(false)
+    const error = await service
+      .ask(MACHINE_QUERY_KINDS.dirBrowse, LAPTOP, {}, { member: MEMBER })
+      .then(
+        () => undefined,
+        (e: unknown) => e,
+      )
+    expect(error).toBeInstanceOf(MachineQueryRefused)
+    expect(error).toMatchObject({
+      reason: 'forbidden',
+      message: "you do not have access to browse directories on machine 'laptop'",
+    })
+    // Asked before anything else, so the refusal says nothing about the machine's state.
+    expect(capabilityRejection).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(0)
+  })
+
+  it('asks for a member who may use the machine', async () => {
+    const { service, sent } = browseService(true)
+    const asked = service.ask(MACHINE_QUERY_KINDS.dirBrowse, LAPTOP, {}, { member: MEMBER })
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    service.close()
+    await asked.catch(() => undefined)
+  })
+
+  it('server code asks without a member check', async () => {
+    const { service, sent } = browseService(false)
+    const asked = service.ask(MACHINE_QUERY_KINDS.dirBrowse, LAPTOP, {})
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    service.close()
+    await asked.catch(() => undefined)
+  })
+})
+
 describe("the server's kinds", () => {
   it('defines every declared kind', () => {
     for (const kind of Object.values(MACHINE_QUERY_KINDS)) {
