@@ -230,7 +230,6 @@ export const CONTROL_PLANE_CLASS = {
   sessionPriority: 'control.command',
   scanRequest: 'control.command',
   scanReposRequest: 'control.command',
-  browseDirsRequest: 'control.command',
   dirOpRequest: 'control.command',
   githubCliRequest: 'control.command',
   input: 'control.command',
@@ -327,6 +326,10 @@ export const CONTROL_PLANE_CLASS = {
   // is answered again after the next connect: control · command, like runtimeEventAck.
   machineReportsResume: 'control.command',
   machineReportsSaved: 'control.command',
+  // MACHINE QUERIES (POD-8022). A question the daemon answers once, and its cancel: never queued,
+  // because a query to a machine with no link is refused at once and asked again by its caller.
+  machineQuery: 'control.command',
+  machineQueryCancel: 'control.command',
   // GIT STATE IN ONE QUESTION (POD-7677). A machine query: it changes nothing, its answer is
   // useless once nobody waits for it, and asking again is free: control · command, like
   // repoOpRequest.
@@ -419,7 +422,6 @@ export const DAEMON_PLANE_CLASS = {
   scanResult: 'control.command',
   conversationsChanged: 'control.entity',
   scanReposResult: 'control.command',
-  browseDirsResult: 'control.command',
   dirOpResult: 'control.command',
   githubCliResult: 'control.command',
   transcriptMirrorResult: 'bulk.bulk',
@@ -502,6 +504,9 @@ export const DAEMON_PLANE_CLASS = {
   // A SERVER CALL of a `session.run` command (POD-7680): the daemon asks for the start material
   // and waits; neither side saves it: control · command, like agentRelayRequest.
   sessionStartMaterialRequest: 'control.command',
+  // The one answer to a machine query (POD-8022): matched to its query by id, and lost with the
+  // link, which ends the query: control · command.
+  machineQueryAnswer: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

@@ -8,7 +8,6 @@ import { ConversationPrepareResultMessage } from './conversation'
 import { CredentialExportResultMessage, CredentialInstallResultMessage } from './credentials'
 import { DesktopHomeResultMessage, DesktopResultMessage } from './desktop'
 import {
-  BrowseDirsResultMessage,
   ConversationsChangedMessage,
   DirOpResultMessage,
   RepoOpResultMessage,
@@ -70,6 +69,7 @@ import {
 import { InventoryReportMessage, ModelProbeResultMessage } from './inventory'
 import { AgentRelayRequestMessage } from './issues'
 import { MachineCommandsReceivedMessage } from './machine-commands'
+import { MachineQueryAnswerMessage } from './machine-queries'
 import { MachineReportsMessage, MachineReportsStateMessage } from './machine-reports'
 import { MachineSessionsHeldMessage } from './machine-sessions-held'
 import { MachineSettingsHeldMessage } from './machine-settings'
@@ -232,7 +232,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ScanResultMessage,
   ConversationsChangedMessage,
   ScanReposResultMessage,
-  BrowseDirsResultMessage,
   DirOpResultMessage,
   TranscriptMirrorResultMessage,
   HostMetricsMessage,
@@ -336,6 +335,9 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   DesktopResultMessage,
   /** Reply to `desktopHomeRequest` (POD-7732), appended at the END for index stability. */
   DesktopHomeResultMessage,
+  /** The one answer to a machine query (POD-8022), appended at the END for index stability; sent
+   *  only to a server that accepted `CAP_MACHINE_QUERIES_V1`. */
+  MachineQueryAnswerMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

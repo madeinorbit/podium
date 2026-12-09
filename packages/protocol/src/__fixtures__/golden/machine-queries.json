@@ -1,0 +1,113 @@
+{
+  "family": "machine-queries",
+  "note": "Golden wire fixtures (POD-360). Generated — regenerate with `bun run fixtures:wire:update`. `wire` is what a peer sends; `parseAdded` is what the schema defaults in; `parseChanged` must stay empty (parse is value-transparent); `encoded` pins the serialized bytes.",
+  "cases": [
+    {
+      "schema": "MachineQueryAnswerMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineQueryAnswer",
+        "id": "00000000-0000-4000-8000-000000000000",
+        "ok": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineQueryAnswer\",\"id\":\"00000000-0000-4000-8000-000000000000\",\"ok\":true}"
+    },
+    {
+      "schema": "MachineQueryAnswerMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineQueryAnswer",
+        "id": "00000000-0000-4000-8000-000000000000",
+        "ok": true,
+        "answer": {
+          "unknownFixture": "answer"
+        },
+        "reason": "machine-offline",
+        "message": "message"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineQueryAnswer\",\"id\":\"00000000-0000-4000-8000-000000000000\",\"ok\":true,\"answer\":{\"unknownFixture\":\"answer\"},\"reason\":\"machine-offline\",\"message\":\"message\"}"
+    },
+    {
+      "schema": "MachineQueryCancelMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineQueryCancel",
+        "id": "00000000-0000-4000-8000-000000000000"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineQueryCancel\",\"id\":\"00000000-0000-4000-8000-000000000000\"}"
+    },
+    {
+      "schema": "MachineQueryCancelMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineQueryCancel",
+        "id": "00000000-0000-4000-8000-000000000000"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineQueryCancel\",\"id\":\"00000000-0000-4000-8000-000000000000\"}"
+    },
+    {
+      "schema": "MachineQueryMessage",
+      "variant": "minimal",
+      "wire": {
+        "type": "machineQuery",
+        "id": "00000000-0000-4000-8000-000000000000",
+        "kind": "kind",
+        "request": {
+          "unknownFixture": "request"
+        },
+        "timeoutMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineQuery\",\"id\":\"00000000-0000-4000-8000-000000000000\",\"kind\":\"kind\",\"request\":{\"unknownFixture\":\"request\"},\"timeoutMs\":1}"
+    },
+    {
+      "schema": "MachineQueryMessage",
+      "variant": "full",
+      "wire": {
+        "type": "machineQuery",
+        "id": "00000000-0000-4000-8000-000000000000",
+        "kind": "kind",
+        "request": {
+          "unknownFixture": "request"
+        },
+        "timeoutMs": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"machineQuery\",\"id\":\"00000000-0000-4000-8000-000000000000\",\"kind\":\"kind\",\"request\":{\"unknownFixture\":\"request\"},\"timeoutMs\":1}"
+    },
+    {
+      "schema": "MachineQueryReason",
+      "variant": "minimal",
+      "wire": "machine-offline",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"machine-offline\""
+    },
+    {
+      "schema": "MachineQueryReason",
+      "variant": "full",
+      "wire": "machine-offline",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"machine-offline\""
+    }
+  ]
+}

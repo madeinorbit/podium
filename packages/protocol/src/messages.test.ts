@@ -36,6 +36,7 @@ import {
   parseServerMessageLenient,
   ServerMessage,
 } from './messages'
+import { MACHINE_QUERY_KINDS } from './messages/machine-queries'
 // Daemon-plane frame: reachable only through the daemon subpath since POD-2470.
 import { SessionEndedReport } from './messages/machine-sessions-held'
 import { RuntimeQueueDrainAbandonedMessage } from './messages/runtime'
@@ -530,8 +531,14 @@ describe('ControlMessage (server -> daemon)', () => {
     { type: 'kill', sessionId: asSessionId('s1') },
     { type: 'scanRequest', requestId: 'r1' },
     { type: 'scanReposRequest', requestId: 'rr1', roots: ['/home/u/src'] },
-    { type: 'browseDirsRequest', requestId: 'bd1' },
-    { type: 'browseDirsRequest', requestId: 'bd2', path: '~/src', includeHidden: true },
+    {
+      type: 'machineQuery',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      kind: 'dir.browse',
+      request: { path: '~/src', includeHidden: true },
+      timeoutMs: 20_000,
+    },
+    { type: 'machineQueryCancel', id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91' },
     { type: 'githubCliRequest', requestId: 'gh1', action: 'status' },
     {
       type: 'githubCliRequest',
@@ -629,21 +636,18 @@ describe('DaemonMessage (daemon -> server)', () => {
       diagnostics: [{ severity: 'warning', path: '/bad', message: 'nope' }],
     },
     {
-      type: 'browseDirsResult',
-      requestId: 'bd1',
-      listing: {
-        path: '/home/u/src',
-        homePath: '/home/u',
-        parentPath: '/home',
-        entries: [{ name: 'app', path: '/home/u/src/app' }],
-      },
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: true,
+      answer: { path: '/', homePath: '/home/u', parentPath: null, entries: [] },
     },
     {
-      type: 'browseDirsResult',
-      requestId: 'bd2',
-      listing: { path: '/', homePath: '/home/u', parentPath: null, entries: [] },
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: false,
+      reason: 'failed',
+      message: 'Could not open directory /nope',
     },
-    { type: 'browseDirsResult', requestId: 'bd3', error: 'Could not open directory /nope' },
     {
       type: 'githubCliResult',
       requestId: 'gh1',
@@ -678,28 +682,16 @@ describe('DaemonMessage (daemon -> server)', () => {
   })
 })
 
-describe('browseDirsResult listing', () => {
+describe('the dir.browse answer', () => {
+  const listing = MACHINE_QUERY_KINDS.dirBrowse.answer
   it('defaults entries to [] so a producer may omit an empty directory', () => {
-    const msg = parseDaemonMessage(
-      JSON.stringify({
-        type: 'browseDirsResult',
-        requestId: 'bd1',
-        listing: { path: '/srv', homePath: '/home/u', parentPath: '/' },
-      }),
+    expect(listing.parse({ path: '/srv', homePath: '/home/u', parentPath: '/' }).entries).toEqual(
+      [],
     )
-    expect(msg.type === 'browseDirsResult' && msg.listing?.entries).toEqual([])
   })
 
   it('rejects a listing missing homePath — the picker Home button needs it', () => {
-    expect(() =>
-      parseDaemonMessage(
-        JSON.stringify({
-          type: 'browseDirsResult',
-          requestId: 'bd1',
-          listing: { path: '/srv', parentPath: '/', entries: [] },
-        }),
-      ),
-    ).toThrow()
+    expect(listing.safeParse({ path: '/srv', parentPath: '/', entries: [] }).success).toBe(false)
   })
 })
 

@@ -1,7 +1,6 @@
 import {
   ConversationDiagnosticWire,
   ConversationDiscoveryWire,
-  DirectoryListingWire,
   GitDiscoveryDiagnosticWire,
   GitRepositoryWire,
 } from '@podium/model'
@@ -11,7 +10,8 @@ import { z } from 'zod'
 // live in @podium/model (POD-300) — the latter as one named group, because
 // everything that is a fact ABOUT a machine inherits that machine's scoping
 // (docs/multi-user-readiness.md §3.1.1/§3.1.4). What stays here is the FRAMES:
-// discovery scans, directory browsing, and the constrained repo-op vocabulary.
+// discovery scans and the constrained repo-op vocabulary. Directory browsing is
+// the `dir.browse` machine query (`machine-queries.ts`, POD-8022).
 
 // Daemon -> server only: file evidence never goes on the client sync feed.
 export const ConversationsChangedMessage = z.object({
@@ -54,36 +54,10 @@ export const ScanReposResultMessage = z.object({
   diagnostics: z.array(GitDiscoveryDiagnosticWire),
 })
 
-// ---- Daemon <-> server: directory browsing (POD-814) ----
-// The repo picker browses the SELECTED machine's disk through its daemon. The
-// server host's own filesystem is never the browse target: users pick a machine,
-// and in hub-only mode (mode=server) the hub may run no daemon at all.
-
-export const BrowseDirsRequestMessage = z.object({
-  type: z.literal('browseDirsRequest'),
-  requestId: z.string(),
-  /** Absolute path or `~`-relative; omitted browses the daemon's $HOME. */
-  path: z.string().optional(),
-  /** When false/omitted, dot-directories are filtered out of `entries`. */
-  includeHidden: z.boolean().optional(),
-})
-export type BrowseDirsRequestMessage = z.infer<typeof BrowseDirsRequestMessage>
-
-// Exactly one of `listing` / `error` is set. A failed browse is a RESULT, not a
-// dropped request: the daemon reports unreadable/missing paths in `error` so the
-// picker shows them instead of hanging until the RPC times out.
-export const BrowseDirsResultMessage = z.object({
-  type: z.literal('browseDirsResult'),
-  requestId: z.string(),
-  listing: DirectoryListingWire.optional(),
-  error: z.string().optional(),
-})
-export type BrowseDirsResultMessage = z.infer<typeof BrowseDirsResultMessage>
-
 // ---- Daemon <-> server: the picker's ONE write path (POD-1295) ----
 // A machine with nothing on its disk yet had no route through "Find a
 // repository": every other path assumes the checkout already exists. These ops
-// are the narrow counterpart to `browseDirs` — the same daemon, the same
+// are the narrow counterpart to the `dir.browse` query — the same daemon, the same
 // per-machine `use` grant, three fixed effects and nothing else.
 
 /** `USE` — ADR 9 D6 M1's "read/write files", the write half. */

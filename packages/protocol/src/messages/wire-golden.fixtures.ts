@@ -1020,12 +1020,14 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.browseDirsResult',
+    // A folder listing now travels as the answer to a `dir.browse` machine query (POD-8022).
+    name: 'frame.machineQueryAnswer',
     schema: DaemonMessage,
     value: {
-      type: 'browseDirsResult',
-      requestId: 'req-6',
-      listing: {
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: true,
+      answer: {
         path: '/home/u',
         homePath: '/home/u',
         parentPath: '/home',

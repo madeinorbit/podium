@@ -57,6 +57,7 @@ import * as issues from '../messages/issues'
 import * as localLink from '../messages/local-link'
 import * as logs from '../messages/logs'
 import * as machineCommands from '../messages/machine-commands'
+import * as machineQueries from '../messages/machine-queries'
 import * as machineReports from '../messages/machine-reports'
 import * as machineSessionsHeld from '../messages/machine-sessions-held'
 import * as machineSettings from '../messages/machine-settings'
@@ -125,6 +126,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['machine-settings', machineSettings],
   // Machine commands (POD-7688): arms of ControlMessage and DaemonMessage.
   ['machine-commands', machineCommands],
+  // Machine queries (POD-8022): the two generic frames of every kind, and the kinds' shapes.
+  ['machine-queries', machineQueries],
   // Machine reports (POD-7725): arms of ControlMessage and DaemonMessage, and the report bodies.
   ['machine-reports', machineReports],
   ['machine-sessions-held', machineSessionsHeld],

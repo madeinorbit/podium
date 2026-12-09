@@ -1,0 +1,260 @@
+/**
+ * MACHINE QUERIES ON THE WIRE (POD-8022; design POD-8009 sections 3 and 4).
+ *
+ * A machine query asks a machine something and changes nothing on it. It is never saved: not the
+ * request, not the answer, not a marker that one is in flight. A lost one is asked again by its
+ * caller; the transport never retries.
+ *
+ * A kind is declared once, here, with {@link machineQueryKind}: its name, the shape of its request
+ * and of its answer, the largest answer, the time limit, who may ask and whether it may carry a
+ * secret. The server (`apps/server/src/modules/machine-queries/`), the daemon
+ * (`apps/daemon/src/machine-queries/`) and the client apps (`@podium/client-core`) take their types
+ * from that declaration. Two generic frames carry every kind, so a new kind touches no transport
+ * file: no union, no message class, no routing entry, no golden fixture.
+ *
+ * Server to daemon:
+ * - `machineQuery`: one query, with the time limit the daemon stops its handler at.
+ * - `machineQueryCancel`: the asker went away; stop the handler, answer nothing.
+ *
+ * Daemon to server:
+ * - `machineQueryAnswer`: `ok: true` with the answer, or `ok: false` with a reason from
+ *   {@link MACHINE_QUERY_REASONS} and, for `failed`, a sentence for a person.
+ *
+ * Both sides use these only once the other accepted {@link CAP_MACHINE_QUERIES_V1}. There is no
+ * second path: a link without it is refused with `machine-too-old`.
+ */
+import { DirectoryListingWire } from '@podium/model'
+import { z } from 'zod'
+import { jsonByteLength } from './json-bytes'
+
+/** The daemon answers machine queries: handshake capability and build-report capability. */
+export const CAP_MACHINE_QUERIES_V1 = 'machine.queries.v1' as const
+
+/** The largest answer of a kind that names none, in bytes of its JSON text. */
+export const MACHINE_QUERY_DEFAULT_ANSWER_BYTES = 64 * 1024
+/** The largest answer any kind may declare. Anything larger is a file transfer, not a query. */
+export const MACHINE_QUERY_MAX_ANSWER_BYTES = 4 * 1024 * 1024
+/** The longest time limit any kind may declare. */
+export const MACHINE_QUERY_MAX_TIMEOUT_MS = 130_000
+/** Queries in flight to one machine, counted by the server process that holds its link. */
+export const MACHINE_QUERY_IN_FLIGHT_PER_MACHINE = 32
+/** Queries a daemon runs at once; over this it answers `busy`. */
+export const MACHINE_QUERY_IN_FLIGHT_ON_DAEMON = 64
+/** The longest sentence a refusal carries. */
+export const MACHINE_QUERY_MESSAGE_MAX = 2000
+/** The longest kind name. */
+export const MACHINE_QUERY_KIND_MAX = 128
+
+/**
+ * EVERY REASON A QUERY CAN BE REFUSED FOR, one closed list (design POD-8009 section 3). Each names
+ * what the mechanism itself refused; an outcome of the question ("no such folder") is a `failed`
+ * with its sentence, or part of the kind's answer.
+ *
+ * - `machine-offline`: no server process holds a link to the machine.
+ * - `not-linked-here`: another server process holds the link. Exists until the machine query relay
+ *   (POD-8030) passes the query there, and is deleted by it.
+ * - `machine-too-old`: the link did not accept machine queries.
+ * - `unsafe-link`: a secret kind, and the link may not carry secrets.
+ * - `forbidden`: the asker may not ask this of this machine.
+ * - `busy`: too many queries in flight.
+ * - `timeout`: no answer within the time limit.
+ * - `link-lost`: the link closed while the query waited.
+ * - `cancelled`: the caller went away.
+ * - `unknown-kind`: the daemon, or the server, does not know the kind.
+ * - `invalid`: the request or the answer does not fit the kind's shape.
+ * - `result-too-large`: the answer is over the kind's largest size.
+ * - `failed`: the handler on the machine failed; `message` is written for a person.
+ */
+export const MACHINE_QUERY_REASONS = [
+  'machine-offline',
+  'not-linked-here',
+  'machine-too-old',
+  'unsafe-link',
+  'forbidden',
+  'busy',
+  'timeout',
+  'link-lost',
+  'cancelled',
+  'unknown-kind',
+  'invalid',
+  'result-too-large',
+  'failed',
+] as const
+export type MachineQueryReason = (typeof MACHINE_QUERY_REASONS)[number]
+export const MachineQueryReason = z.enum(MACHINE_QUERY_REASONS)
+
+/** Who may ask a kind: a person through a client app, or server code. */
+export type MachineQueryAsker = 'member' | 'server'
+
+/** One declared kind. Read its types with {@link QueryRequest} and {@link QueryAnswer}. */
+export interface MachineQueryKind<
+  K extends string = string,
+  Req extends z.ZodTypeAny = z.ZodTypeAny,
+  Ans extends z.ZodTypeAny = z.ZodTypeAny,
+> {
+  /** Plain text on the wire, so a daemon that does not know it answers `unknown-kind`. */
+  readonly kind: K
+  readonly request: Req
+  readonly answer: Ans
+  /** The largest answer, in bytes of its JSON text. */
+  readonly maxAnswerBytes: number
+  /** No answer within this: `timeout`. The daemon stops its handler at the same limit. */
+  readonly timeoutMs: number
+  readonly askedBy: readonly MachineQueryAsker[]
+  /** The request or the answer may hold a secret: never asked by a member, never logged. */
+  readonly secret: boolean
+}
+
+export type AnyMachineQueryKind = MachineQueryKind<string, z.ZodTypeAny, z.ZodTypeAny>
+/** What a caller sends for a kind. */
+export type QueryRequest<Q extends AnyMachineQueryKind> = z.input<Q['request']>
+/** What a caller gets back for a kind. */
+export type QueryAnswer<Q extends AnyMachineQueryKind> = z.output<Q['answer']>
+
+/**
+ * Declare a kind. Throws on a declaration the mechanism cannot honour: a name outside 1 to 128
+ * characters, an answer bound above 4 MiB, a time limit above 130 s, nobody who may ask, or a
+ * secret kind a member may ask.
+ */
+export function machineQueryKind<
+  K extends string,
+  Req extends z.ZodTypeAny,
+  Ans extends z.ZodTypeAny,
+>(declaration: {
+  readonly kind: K
+  readonly request: Req
+  readonly answer: Ans
+  readonly maxAnswerBytes?: number
+  readonly timeoutMs: number
+  readonly askedBy: readonly MachineQueryAsker[]
+  readonly secret?: boolean
+}): MachineQueryKind<K, Req, Ans> {
+  const { kind, timeoutMs, askedBy } = declaration
+  const maxAnswerBytes = declaration.maxAnswerBytes ?? MACHINE_QUERY_DEFAULT_ANSWER_BYTES
+  const secret = declaration.secret ?? false
+  if (kind.length < 1 || kind.length > MACHINE_QUERY_KIND_MAX) {
+    throw new Error(
+      `machine query kind '${kind}' must be 1 to ${MACHINE_QUERY_KIND_MAX} characters`,
+    )
+  }
+  if (!Number.isInteger(maxAnswerBytes) || maxAnswerBytes < 1) {
+    throw new Error(`machine query kind '${kind}': maxAnswerBytes must be a positive integer`)
+  }
+  if (maxAnswerBytes > MACHINE_QUERY_MAX_ANSWER_BYTES) {
+    throw new Error(`machine query kind '${kind}': maxAnswerBytes is over 4 MiB`)
+  }
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MACHINE_QUERY_MAX_TIMEOUT_MS) {
+    throw new Error(`machine query kind '${kind}': timeoutMs must be 1 to 130000`)
+  }
+  if (askedBy.length === 0) {
+    throw new Error(`machine query kind '${kind}': askedBy names nobody`)
+  }
+  if (secret && askedBy.includes('member')) {
+    throw new Error(`machine query kind '${kind}' carries a secret, so a member may not ask it`)
+  }
+  return {
+    kind,
+    request: declaration.request,
+    answer: declaration.answer,
+    maxAnswerBytes,
+    timeoutMs,
+    askedBy: [...askedBy],
+    secret,
+  }
+}
+
+/**
+ * THE KINDS, a fixed list; new kinds are added here and nowhere else in the transport.
+ *
+ * - `dir.browse`: one folder's sub-folders on the machine's disk, for the repository picker
+ *   (POD-814). `path` absent lists the home folder; `~` and `~/…` are read from it. A path that
+ *   cannot be opened is a `failed` with the daemon's sentence.
+ */
+export const MACHINE_QUERY_KINDS = {
+  dirBrowse: machineQueryKind({
+    kind: 'dir.browse',
+    request: z.object({
+      path: z.string().max(4096).optional(),
+      includeHidden: z.boolean().optional(),
+    }),
+    answer: DirectoryListingWire,
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 20_000,
+    askedBy: ['member', 'server'],
+  }),
+} as const
+
+/** Every declared kind by its wire name. */
+export const MACHINE_QUERY_KINDS_BY_NAME: ReadonlyMap<string, AnyMachineQueryKind> = new Map(
+  Object.values(MACHINE_QUERY_KINDS).map((spec) => [spec.kind, spec] as const),
+)
+
+/**
+ * THE KIND THE TESTS REGISTER ON BOTH SIDES, as `test.probe` is for machine commands. Declared here
+ * so its shape is shared, and kept out of {@link MACHINE_QUERY_KINDS}: production defines and
+ * registers it nowhere. `wait` holds the handler that long, `fail` makes it a `failed`, `bytes`
+ * pads the answer.
+ */
+export const TEST_ECHO_QUERY = machineQueryKind({
+  kind: 'test.echo',
+  request: z.object({
+    text: z.string().max(4096),
+    wait: z.number().int().nonnegative().max(60_000).optional(),
+    fail: z.string().max(MACHINE_QUERY_MESSAGE_MAX).optional(),
+    bytes: z.number().int().nonnegative().max(MACHINE_QUERY_MAX_ANSWER_BYTES).optional(),
+  }),
+  answer: z.object({ text: z.string(), padding: z.string().optional() }),
+  maxAnswerBytes: 1024,
+  timeoutMs: 5_000,
+  askedBy: ['member', 'server'],
+})
+
+/** The size the mechanism measures an answer with: bytes of its JSON text. */
+export const machineQueryAnswerBytes: (answer: unknown) => number = jsonByteLength
+
+const QueryId = z.string().uuid()
+
+/** server → daemon: one query. `id` is a random UUID. */
+export const MachineQueryMessage = z.object({
+  type: z.literal('machineQuery'),
+  id: QueryId,
+  kind: z.string().min(1).max(MACHINE_QUERY_KIND_MAX),
+  request: z.unknown(),
+  timeoutMs: z.number().int().positive().max(MACHINE_QUERY_MAX_TIMEOUT_MS),
+})
+export type MachineQueryMessage = z.infer<typeof MachineQueryMessage>
+
+/** server → daemon: the asker went away. Best effort; nothing answers it. */
+export const MachineQueryCancelMessage = z.object({
+  type: z.literal('machineQueryCancel'),
+  id: QueryId,
+})
+export type MachineQueryCancelMessage = z.infer<typeof MachineQueryCancelMessage>
+
+/**
+ * daemon → server: the one answer to a query. On the wire one object, because the daemon union is
+ * discriminated by `type`; read it as `{ ok: true, answer }` or `{ ok: false, reason, message? }`.
+ * A refusal without a reason is read as `invalid`.
+ */
+export const MachineQueryAnswerMessage = z.object({
+  type: z.literal('machineQueryAnswer'),
+  id: QueryId,
+  ok: z.boolean(),
+  answer: z.unknown().optional(),
+  reason: MachineQueryReason.optional(),
+  message: z.string().max(MACHINE_QUERY_MESSAGE_MAX).optional(),
+})
+export type MachineQueryAnswerMessage = z.infer<typeof MachineQueryAnswerMessage>
+
+/** The server-to-daemon frame types of machine queries: sent only on a live link, never queued. */
+export const MACHINE_QUERY_CONTROL_TYPES: ReadonlySet<string> = new Set([
+  'machineQuery',
+  'machineQueryCancel',
+])
+
+/** A sentence cut to {@link MACHINE_QUERY_MESSAGE_MAX}. */
+export function machineQueryMessage(text: string): string {
+  return text.length <= MACHINE_QUERY_MESSAGE_MAX
+    ? text
+    : `${text.slice(0, MACHINE_QUERY_MESSAGE_MAX - 1)}…`
+}

@@ -7,7 +7,6 @@ import { ConversationPrepareRequestMessage } from './conversation'
 import { CredentialExportRequestMessage, CredentialInstallRequestMessage } from './credentials'
 import { DesktopHomeRequestMessage, DesktopRequestMessage } from './desktop'
 import {
-  BrowseDirsRequestMessage,
   DirOpRequestMessage,
   RepoOpRequestMessage,
   ScanReposRequestMessage,
@@ -69,6 +68,7 @@ import {
   MachineCommandMessage,
   MachineCommandsResumeMessage,
 } from './machine-commands'
+import { MachineQueryCancelMessage, MachineQueryMessage } from './machine-queries'
 import { MachineReportsResumeMessage, MachineReportsSavedMessage } from './machine-reports'
 import { MachineSessionsHeldRequestMessage } from './machine-sessions-held'
 import {
@@ -182,7 +182,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   SessionPriorityMessage,
   ScanRequestMessage,
   ScanReposRequestMessage,
-  BrowseDirsRequestMessage,
   DirOpRequestMessage,
   InputMessage,
   ResizeMessage,
@@ -309,6 +308,11 @@ export const ControlMessage = z.discriminatedUnion('type', [
   /** A person's browser sign-ins on this machine (POD-7732). Appended at the END
    *  for index stability; sent only to a daemon that accepted `CAP_DESKTOP_HOME_V1`. */
   DesktopHomeRequestMessage,
+  /** Machine queries (POD-8022): the two generic frames of every kind. Appended at the END for
+   *  index stability; sent only to a daemon that accepted `CAP_MACHINE_QUERIES_V1`, never
+   *  queued. */
+  MachineQueryMessage,
+  MachineQueryCancelMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 

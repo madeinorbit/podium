@@ -1,0 +1,112 @@
+/**
+ * The machine query declaration and frames (POD-8022): what a declaration may not say, and the
+ * bounds the frames hold.
+ */
+import { describe, expect, it } from 'vitest'
+import { z } from 'zod'
+import {
+  MACHINE_QUERY_CONTROL_TYPES,
+  MACHINE_QUERY_DEFAULT_ANSWER_BYTES,
+  MACHINE_QUERY_KINDS,
+  MACHINE_QUERY_KINDS_BY_NAME,
+  MACHINE_QUERY_MESSAGE_MAX,
+  MACHINE_QUERY_REASONS,
+  MachineQueryAnswerMessage,
+  MachineQueryMessage,
+  machineQueryKind,
+  machineQueryMessage,
+  TEST_ECHO_QUERY,
+} from './machine-queries'
+import { DAEMON_PLANE_CLASS } from './message-class'
+
+const base = {
+  kind: 'test.declared',
+  request: z.object({}),
+  answer: z.object({}),
+  timeoutMs: 1_000,
+  askedBy: ['server'] as const,
+}
+
+describe('declaring a machine query kind', () => {
+  it('fills the defaults', () => {
+    expect(machineQueryKind(base)).toMatchObject({
+      maxAnswerBytes: MACHINE_QUERY_DEFAULT_ANSWER_BYTES,
+      secret: false,
+    })
+  })
+
+  it.each([
+    ['an empty name', { kind: '' }],
+    ['a name over 128 characters', { kind: 'k'.repeat(129) }],
+    ['an answer bound over 4 MiB', { maxAnswerBytes: 4 * 1024 * 1024 + 1 }],
+    ['an answer bound of zero', { maxAnswerBytes: 0 }],
+    ['a time limit over 130 s', { timeoutMs: 130_001 }],
+    ['a time limit of zero', { timeoutMs: 0 }],
+    ['nobody who may ask', { askedBy: [] }],
+    ['a secret a member may ask', { secret: true, askedBy: ['member'] }],
+  ])('refuses %s', (_name, change) => {
+    expect(() => machineQueryKind({ ...base, ...change } as never)).toThrow()
+  })
+
+  it('declares dir.browse as the design says', () => {
+    expect(MACHINE_QUERY_KINDS.dirBrowse).toMatchObject({
+      kind: 'dir.browse',
+      maxAnswerBytes: 512 * 1024,
+      timeoutMs: 20_000,
+      askedBy: ['member', 'server'],
+      secret: false,
+    })
+    expect(MACHINE_QUERY_KINDS_BY_NAME.get('dir.browse')).toBe(MACHINE_QUERY_KINDS.dirBrowse)
+    // The test kind is shared, but declared for production nowhere.
+    expect(MACHINE_QUERY_KINDS_BY_NAME.has(TEST_ECHO_QUERY.kind)).toBe(false)
+  })
+
+  it('bounds the request path of dir.browse', () => {
+    const request = MACHINE_QUERY_KINDS.dirBrowse.request
+    expect(request.safeParse({ path: 'p'.repeat(4096) }).success).toBe(true)
+    expect(request.safeParse({ path: 'p'.repeat(4097) }).success).toBe(false)
+  })
+})
+
+describe('the frames', () => {
+  it('has thirteen reasons', () => {
+    expect(MACHINE_QUERY_REASONS).toHaveLength(13)
+  })
+
+  it('a query id is a UUID and its time limit at most 130 s', () => {
+    const frame = {
+      type: 'machineQuery',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      kind: 'dir.browse',
+      request: {},
+      timeoutMs: 20_000,
+    }
+    expect(MachineQueryMessage.safeParse(frame).success).toBe(true)
+    expect(MachineQueryMessage.safeParse({ ...frame, id: 'q1' }).success).toBe(false)
+    expect(MachineQueryMessage.safeParse({ ...frame, timeoutMs: 130_001 }).success).toBe(false)
+  })
+
+  it('an answer reason is from the closed list and its message bounded', () => {
+    const frame = {
+      type: 'machineQueryAnswer',
+      id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91',
+      ok: false,
+      reason: 'failed',
+      message: 'No such folder',
+    }
+    expect(MachineQueryAnswerMessage.safeParse(frame).success).toBe(true)
+    expect(MachineQueryAnswerMessage.safeParse({ ...frame, reason: 'nope' }).success).toBe(false)
+    expect(
+      MachineQueryAnswerMessage.safeParse({
+        ...frame,
+        message: 'm'.repeat(MACHINE_QUERY_MESSAGE_MAX + 1),
+      }).success,
+    ).toBe(false)
+    expect(machineQueryMessage('m'.repeat(5_000))).toHaveLength(MACHINE_QUERY_MESSAGE_MAX)
+  })
+
+  it('the query frames are never queued, and the answer has a class', () => {
+    expect([...MACHINE_QUERY_CONTROL_TYPES].sort()).toEqual(['machineQuery', 'machineQueryCancel'])
+    expect(DAEMON_PLANE_CLASS.machineQueryAnswer).toBeDefined()
+  })
+})
