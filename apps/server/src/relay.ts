@@ -1766,8 +1766,13 @@ export class SessionRegistry {
     const rpcSessions = new LifecyclePort<Pick<SessionLifecycle, 'residency' | 'repository'>>(
       'RPC session readers',
     )
+    const chatgptCallbacks = new LifecyclePort<Pick<ChatgptPlanService, 'onOauthLoopbackCallback'>>(
+      'ChatGPT loopback callbacks',
+    )
     const rpc = new DaemonRpcService({
       broker: requestBroker,
+      onOauthLoopbackCallback: async (machineId, requestId, callback) =>
+        await chatgptCallbacks.read().onOauthLoopbackCallback(machineId, requestId, callback),
       memory,
       toMachine: (machineId, msg) => machines.toMachine(machineId, msg),
       serverPlacement: options.serverPlacement,
@@ -2650,6 +2655,7 @@ export class SessionRegistry {
       machines,
       rpc,
     })
+    chatgptCallbacks.install(chatgptPlan)
 
     // Podium's own model calls (credential management §9). A ChatGPT login's
     // calls run on the machine whose Codex home holds it (POD-4750): that

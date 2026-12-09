@@ -11,6 +11,7 @@ import type { CredentialId, MachineId, UserId } from '@podium/model'
 import { CAP_OAUTH_LOOPBACK } from '@podium/protocol'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../../client-refusal'
 import type { SessionStore } from '../../../store'
+import type { ChatgptSignInAttemptsRepository } from '../../../store/chatgpt-sign-in-attempts'
 import type { CredentialRecord } from '../../../store/credentials'
 import {
   CHATGPT_SIGN_IN_TTL_MS,
@@ -33,7 +34,6 @@ export interface ChatgptLoopbackPort {
   listen(
     machineId: MachineId,
     i: { port: number; state: string; ttlMs: number },
-    onCallback: (callback: ChatgptCallback) => void,
   ): Promise<{ listening: boolean; error?: string; listenerId?: string }>
   cancel(machineId: MachineId, listenerId: string): void
 }
@@ -52,12 +52,10 @@ export type ChatgptSignInVia = 'machine' | 'paste'
 const fallbackPort = (random: () => number): number => 49_152 + Math.floor(random() * 16_000)
 
 export class ChatgptPlanService {
-  /** The listener each attempt opened, to close it when the attempt ends another way. */
-  private readonly listeners = new Map<string, { machineId: MachineId; listenerId: string }>()
-
   constructor(
     readonly signIn: ChatgptSignIn,
     readonly keeper: ChatgptPlanKeeper,
+    private readonly attempts: ChatgptSignInAttemptsRepository,
     readonly loopback?: ChatgptLoopbackPort,
     private readonly random: () => number = Math.random,
   ) {}
@@ -96,14 +94,19 @@ export class ChatgptPlanService {
     for (const port of [CHATGPT_DEFAULT_PORT, fallbackPort(this.random)]) {
       const started = await this.signIn.start({ ...base, port })
       const state = new URL(started.authorizeUrl).searchParams.get('state') ?? ''
-      const answer = await loopback.listen(
-        machineId,
-        { port, state, ttlMs: CHATGPT_SIGN_IN_TTL_MS },
-        (callback) => this.relayed(started.attemptId, i.ownerUserId, callback),
-      )
+      const answer = await loopback.listen(machineId, {
+        port,
+        state,
+        ttlMs: CHATGPT_SIGN_IN_TTL_MS,
+      })
       if (answer.listening) {
         if (answer.listenerId) {
-          this.listeners.set(started.attemptId, { machineId, listenerId: answer.listenerId })
+          const saved = await this.attempts.saveListener(
+            started.attemptId,
+            machineId,
+            answer.listenerId,
+          )
+          if (!saved) loopback.cancel(machineId, answer.listenerId)
         }
         return { ...started, via: 'machine' }
       }
@@ -126,7 +129,7 @@ export class ChatgptPlanService {
       callback,
       actorUserId: i.actorUserId,
     })
-    this.closeListener(i.attemptId)
+    await this.closeListener(i.attemptId)
     return outcome
   }
 
@@ -134,22 +137,40 @@ export class ChatgptPlanService {
     return await this.signIn.status(attemptId, ownerUserId)
   }
 
-  private relayed(attemptId: string, ownerUserId: UserId, callback: ChatgptCallback): void {
-    this.listeners.delete(attemptId)
-    void this.signIn
-      .complete({ attemptId, callback, actorUserId: ownerUserId })
-      .catch((err: unknown) => {
-        log.warn('a relayed ChatGPT sign-in was refused', {
-          reason: err instanceof SignInRefused ? err.message : String(err),
-        })
+  /** The authenticated machine relays a return; its state names the attempt across processes. */
+  async onOauthLoopbackCallback(
+    machineId: MachineId,
+    listenerId: string,
+    callback: ChatgptCallback,
+  ): Promise<void> {
+    const attempt = callback.state
+      ? await this.attempts.listenerForState(callback.state)
+      : undefined
+    if (!attempt || attempt.listenerMachineId !== machineId || attempt.listenerId !== listenerId) {
+      log.warn('dropped a sign-in callback no listener of this machine expects', {
+        requestId: listenerId,
+        machineId,
       })
+      return
+    }
+    try {
+      await this.signIn.complete({
+        attemptId: attempt.id,
+        callback,
+        actorUserId: attempt.ownerUserId,
+      })
+    } catch (err) {
+      log.warn('a relayed ChatGPT sign-in was refused', {
+        reason: err instanceof SignInRefused ? err.message : String(err),
+      })
+    }
   }
 
-  private closeListener(attemptId: string): void {
-    const listener = this.listeners.get(attemptId)
-    if (!listener) return
-    this.listeners.delete(attemptId)
-    this.loopback?.cancel(listener.machineId, listener.listenerId)
+  private async closeListener(attemptId: string): Promise<void> {
+    const attempt = await this.attempts.get(attemptId)
+    if (attempt?.listenerMachineId && attempt.listenerId) {
+      this.loopback?.cancel(attempt.listenerMachineId, attempt.listenerId)
+    }
   }
 }
 
@@ -189,15 +210,14 @@ export function composeChatgptPlan(deps: {
     afterRenew: async (record) => await deps.health.afterRenew(record, { providerChecked: true }),
     ...fetch,
   })
-  return new ChatgptPlanService(signIn, keeper, {
+  return new ChatgptPlanService(signIn, keeper, deps.store.chatgptSignInAttempts, {
     canListen: (machineId) =>
       !deps.machines.hasDaemon(machineId)
         ? 'offline'
         : deps.machines.daemonSupports(machineId, CAP_OAUTH_LOOPBACK)
           ? 'ok'
           : 'too-old',
-    listen: async (machineId, i, onCallback) =>
-      await deps.rpc.oauthLoopbackListen(machineId, i, onCallback),
+    listen: async (machineId, i) => await deps.rpc.oauthLoopbackListen(machineId, i),
     cancel: (machineId, listenerId) => deps.rpc.oauthLoopbackCancel(machineId, listenerId),
   })
 }

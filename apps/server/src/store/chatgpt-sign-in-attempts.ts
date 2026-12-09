@@ -78,6 +78,12 @@ export interface ChatgptAttemptRow {
   readonly deleteAt: number
 }
 
+/** Only the identity needed to route a machine's callback to its owner. */
+export type ChatgptAttemptListener = Pick<
+  ChatgptAttemptRow,
+  'id' | 'ownerUserId' | 'listenerMachineId' | 'listenerId'
+>
+
 /** What a new attempt saves. */
 export interface NewChatgptAttempt {
   readonly id: string
@@ -157,6 +163,45 @@ const discardWaiting = prepared((db, t) =>
         eq(t.chatgptSignInAttempts.phase, 'waiting'),
       ),
     )
+    .prepare(),
+)
+
+const listenerByStateHash = prepared((db, t) =>
+  db
+    .select({
+      id: t.chatgptSignInAttempts.id,
+      ownerUserId: t.chatgptSignInAttempts.ownerUserId,
+      listenerMachineId: t.chatgptSignInAttempts.listenerMachineId,
+      listenerId: t.chatgptSignInAttempts.listenerId,
+    })
+    .from(t.chatgptSignInAttempts)
+    .where(
+      inWorkspace(
+        t.chatgptSignInAttempts,
+        eq(
+          t.chatgptSignInAttempts.stateHash,
+          param(t.chatgptSignInAttempts.stateHash, 'stateHash'),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
+const saveWaitingListener = prepared((db, t) =>
+  db
+    .update(t.chatgptSignInAttempts)
+    .set({
+      listenerMachineId: sql.placeholder('machineId'),
+      listenerId: sql.placeholder('listenerId'),
+    })
+    .where(
+      inWorkspace(
+        t.chatgptSignInAttempts,
+        eq(t.chatgptSignInAttempts.id, param(t.chatgptSignInAttempts.id, 'id')),
+        eq(t.chatgptSignInAttempts.phase, 'waiting'),
+      ),
+    )
+    .returning({ id: t.chatgptSignInAttempts.id })
     .prepare(),
 )
 
@@ -320,6 +365,16 @@ export class ChatgptSignInAttemptsRepository {
   async get(id: string): Promise<ChatgptAttemptRow | undefined> {
     const row = (await attemptById(this.db).get({ id })) as SavedRow | undefined
     return row ? attemptOf(row) : undefined
+  }
+
+  /** Resolve a relayed state through its workspace's unique hash. One read, no secrets. */
+  async listenerForState(state: string): Promise<ChatgptAttemptListener | undefined> {
+    return await listenerByStateHash(this.db).get({ stateHash: signInStateHash(state) })
+  }
+
+  /** Save an acknowledged listener only while its attempt waits. One guarded statement. */
+  async saveListener(id: string, machineId: MachineId, listenerId: string): Promise<boolean> {
+    return (await saveWaitingListener(this.db).all({ id, machineId, listenerId })).length > 0
   }
 
   /** Delete a waiting attempt (its listener never opened). One statement; others are kept. */

@@ -252,6 +252,12 @@ function withRuntimeTranscriptItems(
 
 interface DaemonRpcDeps {
   broker?: DaemonRequestPort
+  /** A browser return belongs to a stored sign-in attempt, independent of this request broker. */
+  onOauthLoopbackCallback?(
+    machineId: MachineId,
+    requestId: string,
+    callback: Payload<OauthLoopbackCallbackMessage>,
+  ): Promise<void>
   memory: Pick<
     MemoryService,
     'canReadSession' | 'transcriptPathHint' | 'readTranscriptFromLake' | 'transcriptHasPredecessors'
@@ -355,8 +361,6 @@ const CREDENTIAL_INSTALL = daemonRequestKind<Payload<CredentialInstallResultMess
 /** Sign in with ChatGPT's loopback listener (credential management §11). */
 const OAUTH_LOOPBACK = daemonRequestKind<Payload<OauthLoopbackResultMessage>>('ol')
 const OAUTH_LOOPBACK_ACK_TIMEOUT_MS = 15_000
-/** A callback is accepted this long past the listener's own time. */
-const OAUTH_LOOPBACK_GRACE_MS = 30_000
 // Harness homes (credential management §10) and the removal of a login file
 // propagation copied (§8 cleanup), on a daemon that offered harness.homes.v1.
 const HARNESS_INSTALL = daemonRequestKind<HarnessActionResult>('hi0')
@@ -611,11 +615,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
 export class DaemonRpcService {
   private readonly broker: DaemonRequestPort
   private readonly serverTransferDigests = new Map<string, string>()
-  /** Open loopback listeners: who listens, and where its callback goes. Ten minutes at most. */
-  private readonly loopbacks = new Map<
-    string,
-    { machineId: MachineId; onCallback: (callback: Payload<OauthLoopbackCallbackMessage>) => void }
-  >()
 
   constructor(private readonly deps: DaemonRpcDeps) {
     this.broker =
@@ -1583,14 +1582,12 @@ export class DaemonRpcService {
 
   /**
    * Ask one daemon to listen on `127.0.0.1:<port>` for a ChatGPT sign-in's
-   * callback (credential management §11). Answers whether it listens; the
-   * callback, if the browser returns there, goes to `onCallback` once, and only
-   * when the machine that listens sends it.
+   * callback (credential management §11). Answers whether it listens and its
+   * listener id; the ChatGPT module saves that identity on the attempt row.
    */
   async oauthLoopbackListen(
     machineId: MachineId,
     i: { port: number; state: string; ttlMs: number },
-    onCallback: (callback: Payload<OauthLoopbackCallbackMessage>) => void,
   ): Promise<{ listening: boolean; error?: string; listenerId?: string }> {
     let requestId: string | undefined
     const answer = await this.request(
@@ -1602,8 +1599,6 @@ export class DaemonRpcService {
       }),
       (id) => {
         requestId = id
-        this.loopbacks.set(id, { machineId, onCallback })
-        setTimeout(() => this.loopbacks.delete(id), i.ttlMs + OAUTH_LOOPBACK_GRACE_MS).unref?.()
         return {
           type: 'oauthLoopbackRequest',
           requestId: id,
@@ -1615,31 +1610,16 @@ export class DaemonRpcService {
       },
       machineId,
     )
-    if (!answer.listening && requestId) this.loopbacks.delete(requestId)
     return answer.listening && requestId ? { ...answer, listenerId: requestId } : answer
   }
 
   /** Close a listener the server no longer needs; a no-op once it has closed. */
   oauthLoopbackCancel(machineId: MachineId, listenerId: string): void {
-    if (!this.loopbacks.delete(listenerId)) return
     try {
       this.deps.toMachine(machineId, { type: 'oauthLoopbackCancel', requestId: listenerId })
     } catch (err) {
       log.warn('could not cancel a sign-in listener', { err, machineId })
     }
-  }
-
-  private onLoopbackCallback(machineId: MachineId, msg: OauthLoopbackCallbackMessage): void {
-    const listener = this.loopbacks.get(msg.requestId)
-    if (!listener || listener.machineId !== machineId) {
-      log.warn('dropped a sign-in callback no listener of this machine expects', {
-        requestId: msg.requestId,
-        machineId,
-      })
-      return
-    }
-    this.loopbacks.delete(msg.requestId)
-    listener.onCallback(payloadOf(msg))
   }
 
   /** Atomically install allowlisted auth files on one authenticated daemon. */
@@ -3045,7 +3025,9 @@ export class DaemonRpcService {
    */
   settleDaemonReply(machineId: MachineId, msg: RpcDaemonFrame): void {
     if (msg.type === 'oauthLoopbackCallback') {
-      this.onLoopbackCallback(machineId, msg)
+      void this.deps
+        .onOauthLoopbackCallback?.(machineId, msg.requestId, payloadOf(msg))
+        .catch((err: unknown) => log.warn('could not relay a sign-in callback', { err, machineId }))
       return
     }
     const settle = RPC_REPLY_SETTLERS[msg.type] as ReplySettler<SettledFrameType>
