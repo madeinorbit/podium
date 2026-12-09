@@ -84,7 +84,7 @@ describe('the machine query runner', () => {
       send: (frame) => {
         if (frame.type === 'machineQueryAnswer') sent.push(frame)
       },
-      context: () => ({ homeDir: undefined }),
+      context: () => ({ homeDir: undefined, sessions: {} as never, workerClient: {} as never }),
     })
     const root = join(dir, 'repo')
     const outside = join(dir, 'outside.txt')

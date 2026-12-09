@@ -50,6 +50,7 @@ function daemonHarness() {
   })
   const link = {}
   const queries = new MachineQueryService({
+    store,
     link: () => (state.online ? link : undefined),
     linkSupports: () => state.capable,
     send: (id, message) => {
