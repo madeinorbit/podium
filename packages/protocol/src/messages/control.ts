@@ -27,19 +27,11 @@ import {
   HomeEnsureRequestMessage,
   HomeRemoveRequestMessage,
 } from './homes'
-import {
-  AgentQuotaRequestMessage,
-  MemoryBreakdownRequestMessage,
-  QuotaHistoryRequestMessage,
-  ReclaimDiskEstimateRequestMessage,
-  UsageRequestMessage,
-} from './host'
+import { AgentQuotaRequestMessage, QuotaHistoryRequestMessage, UsageRequestMessage } from './host'
 import {
   HarnessBackRequestMessage,
   HarnessCancelInstallRequestMessage,
-  HarnessChangesRequestMessage,
   HarnessCheckRequestMessage,
-  HarnessHomeInfoRequestMessage,
   HarnessHomeRemoveRequestMessage,
   HarnessInstallRequestMessage,
   HarnessPauseRequestMessage,
@@ -114,7 +106,6 @@ import {
 import {
   TranscriptContextRequestMessage,
   TranscriptMirrorReadMessage,
-  TranscriptPathsRequestMessage,
   TranscriptReadRequestMessage,
 } from './transcript'
 import { MachineUninstallRequestMessage } from './uninstall'
@@ -162,8 +153,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   InputMessage,
   ResizeMessage,
   RedrawMessage,
-  MemoryBreakdownRequestMessage,
-  ReclaimDiskEstimateRequestMessage,
   TranscriptReadRequestMessage,
   FileAssetRequestMessage,
   FileWriteRequestMessage,
@@ -225,8 +214,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  §9, epic Task 11). Appended at the END for index stability; sent only to
    *  a daemon that accepted `CAP_CONVERSATION_PREPARE`. */
   ConversationPrepareRequestMessage,
-  /** Batched transcript presence, sent only with CAP_TRANSCRIPT_PATHS. Appended for index stability. */
-  TranscriptPathsRequestMessage,
   HarnessInstallRequestMessage,
   HarnessCheckRequestMessage,
   HarnessBackRequestMessage,
@@ -234,9 +221,7 @@ export const ControlMessage = z.discriminatedUnion('type', [
   HarnessResumeRequestMessage,
   HarnessTakeSettingsRequestMessage,
   HarnessRemoveChangesRequestMessage,
-  HarnessChangesRequestMessage,
   HarnessRemoveRequestMessage,
-  HarnessHomeInfoRequestMessage,
   HarnessHomeRemoveRequestMessage,
   /** Uninstall Podium from the machine (managed installs §12 item 14).
    *  Appended at the END for index stability; sent only to a daemon that

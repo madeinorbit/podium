@@ -3,7 +3,7 @@
  *
  * `vite.repo-picker-harness.config.ts` points the picker's settings access and
  * settings readers here. `machineQueries.ask` answers `dir.browse` with one fixed folder listing and
- * `repos.githubList` one signed-in GitHub CLI, so both sources render as a
+ * `github.list` one signed-in GitHub CLI, so both sources render as a
  * connected machine shows them. `?refuse=<reason>` makes the listing a refusal instead.
  */
 import type { Dispatch, SetStateAction } from 'react'
@@ -53,8 +53,16 @@ const githubList = async () => ({
 })
 
 const trpc = {
-  machineQueries: { ask: { query: browse } },
-  repos: { githubList: { query: githubList } },
+  machineQueries: {
+    ask: {
+      query: async (input: { kind: string; request: { path?: string } }) =>
+        input.kind === 'github.list'
+          ? refuse !== null && refuse in REFUSALS
+            ? { ok: false as const, reason: refuse, message: REFUSALS[refuse] }
+            : { ok: true as const, answer: await githubList() }
+          : browse(input),
+    },
+  },
 }
 
 export const useSettingsTrpc = () => trpc as never

@@ -178,8 +178,9 @@ import { registerMachineUpdateEffect } from './modules/fleet/update-effect'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, type GitReader, resolveGitMachine } from './modules/git/read'
 import { ParkingFacts, type ParkingFactsSession } from './modules/hibernation/parking-facts'
+import { memoryBreakdownRoots } from './modules/hosts/memory-roots'
 import { MachineProcessesTopic } from './modules/hosts/processes-topic'
-import { HOST_COMMANDS_TRPC, type HostState, memoryBreakdownRoots } from './modules/hosts/registry'
+import { HOST_COMMANDS_TRPC, type HostState } from './modules/hosts/registry'
 import { HostsService, type MemoryBreakdown } from './modules/hosts/service'
 import {
   type CompleteInput,
@@ -205,6 +206,7 @@ import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/gi
 import './modules/fleet/dir-browse'
 import './modules/files/machine-queries'
 import './modules/machines/refresh-query'
+import './modules/machines/small-queries'
 import './modules/hibernation/settings'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
@@ -1767,7 +1769,7 @@ export class SessionRegistry {
         // ONE correlator, handed over as itself (POD-318). It was constructed
         // above precisely so every consumer can take it directly instead of
         // wrapping a not-yet-built service in a closure.
-        daemonRequest: requestBroker,
+        queries: machineQueries,
       },
       {
         ...(options.transcriptLake ? { transcriptLake: options.transcriptLake } : {}),
@@ -1896,6 +1898,18 @@ export class SessionRegistry {
           : { holder: relayPipe.holder, workspaceId: this.store.workspaceId, pipe: relayPipe.pipe },
       // A secret kind crosses only a link a login file may cross, judged now.
       secretLinkUnsafe: async (machineId) => await machines.loginLinkUnsafe(machineId),
+      mayManageMachine: async (member, machineId) => {
+        const user = await this.store.users.get(member)
+        if (!user || user.disabledAt) return false
+        return (
+          checkMachineVerb(
+            userCommandPrincipal(this.store.workspaceId, member, user.role),
+            machineId,
+            await ownershipSnapshotFromMachines(machines),
+            'manage',
+          ) === undefined
+        )
+      },
       access: { machines, mayUseMachine },
     })
     // THE LINK HOLDER'S ROWS (POD-8030): written when a daemon attaches here, deleted when its
@@ -2457,7 +2471,7 @@ export class SessionRegistry {
         clients: () => clientRegistry.values(),
         publishMetrics: (machineId, sample) => topics.publish('machine.metrics', machineId, sample),
         machineName: async (id) => await machines.machineName(id),
-        daemonRequest: requestBroker,
+        queries: machineQueries,
       },
       this.bus,
     )
@@ -5415,7 +5429,7 @@ export class SessionRegistry {
       rpc,
       machineQueries,
       readRepo,
-      costs: new CostService(this.store, rpc),
+      costs: new CostService(this.store, machineQueries),
       credentialHealth,
       credentialSwitch,
       chatgptPlan,
@@ -5476,13 +5490,12 @@ export class SessionRegistry {
     registerOutboxCommands(syncWrite.registry, syncFamilyDeps)
     // The rest of the synced writes, family by family (POD-6359).
     const fleetRepos = new RepoRegistry(this, this.store)
-    const processReadState: HostState = { hosts, rpc, issues, repos: fleetRepos }
+    const processReadState: HostState = { hosts, issues }
     processTopic.installReaders({
-      roots: (id) => memoryBreakdownRoots(processReadState, id),
+      roots: (id) => memoryBreakdownRoots(this.store, id),
       reclaim: (id) =>
         HOST_COMMANDS_TRPC.reclaimInventory.handler(processReadState, { machineId: id }),
-      fallback: (id) =>
-        HOST_COMMANDS_TRPC.memoryBreakdown.handler(processReadState, { machineId: id }),
+      fallback: (id) => machineQueries.ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, id, {}),
     })
     registerFamilyCommands(syncWrite.registry, {
       ...syncFamilyDeps,
@@ -5951,6 +5964,18 @@ export class SessionRegistry {
       // The member, with today's role and grants, must still hold `use` (ADR 3 D8 at the
       // hand-over, ADR 15 "permission at hand-over").
       mayUseMachine,
+      mayManageMachine: async (member, machineId) => {
+        const user = await this.store.users.get(member)
+        if (!user || user.disabledAt) return false
+        return (
+          checkMachineVerb(
+            userCommandPrincipal(this.store.workspaceId, member, user.role),
+            machineId,
+            await ownershipSnapshotFromMachines(machines),
+            'manage',
+          ) === undefined
+        )
+      },
     })
     machineCommandLifecycle.install(this.machineCommands)
     // MACHINE REPORTS (POD-7725; ADR 15 D4, D6): everything a machine reports, saved through

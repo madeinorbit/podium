@@ -1,13 +1,14 @@
 import type { BuiltinHarnessKind } from '@podium/model'
 import type { HarnessInstallAction } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlHandlers, DaemonContext } from '../control/context'
+import { registerQueryKind } from '../machine-queries/kinds'
 
 async function run(
   ctx: DaemonContext,
   msg: { requestId: string; harness: BuiltinHarnessKind; confirmedConversations?: string[] },
   action: HarnessInstallAction,
   type:
-    | 'harnessHomeInfoResult'
     | 'harnessHomeRemoveResult'
     | 'harnessInstallResult'
     | 'harnessCheckResult'
@@ -16,7 +17,6 @@ async function run(
     | 'harnessResumeResult'
     | 'harnessTakeSettingsResult'
     | 'harnessRemoveChangesResult'
-    | 'harnessChangesResult'
     | 'harnessRemoveResult'
     | 'harnessCancelInstallResult',
 ) {
@@ -28,7 +28,6 @@ async function run(
 
 export const installHandlers: Pick<
   ControlHandlers,
-  | 'harnessHomeInfoRequest'
   | 'harnessHomeRemoveRequest'
   | 'harnessInstallRequest'
   | 'harnessCheckRequest'
@@ -37,13 +36,9 @@ export const installHandlers: Pick<
   | 'harnessResumeRequest'
   | 'harnessTakeSettingsRequest'
   | 'harnessRemoveChangesRequest'
-  | 'harnessChangesRequest'
   | 'harnessRemoveRequest'
   | 'harnessCancelInstallRequest'
 > = {
-  harnessHomeInfoRequest: (ctx, msg) => {
-    void run(ctx, msg, 'home-info', 'harnessHomeInfoResult')
-  },
   harnessHomeRemoveRequest: (ctx, msg) => {
     void run(ctx, msg, 'remove-home', 'harnessHomeRemoveResult')
   },
@@ -68,9 +63,6 @@ export const installHandlers: Pick<
   harnessRemoveChangesRequest: (ctx, msg) => {
     void run(ctx, msg, 'remove-changes', 'harnessRemoveChangesResult')
   },
-  harnessChangesRequest: (ctx, msg) => {
-    void run(ctx, msg, 'changes', 'harnessChangesResult')
-  },
   harnessRemoveRequest: (ctx, msg) => {
     void run(ctx, msg, 'remove', 'harnessRemoveResult')
   },
@@ -78,3 +70,20 @@ export const installHandlers: Pick<
     void run(ctx, msg, 'cancel-install', 'harnessCancelInstallResult')
   },
 }
+
+registerQueryKind(MACHINE_QUERY_KINDS.harnessHomeInfo, async (request, ctx) =>
+  ctx.harnessInstalls
+    ? await ctx.harnessInstalls.run('home-info', request.harness)
+    : {
+        ok: false,
+        error: 'This machine cannot manage harness installs. Update its Podium daemon.',
+      },
+)
+registerQueryKind(MACHINE_QUERY_KINDS.harnessChanges, async (request, ctx) =>
+  ctx.harnessInstalls
+    ? await ctx.harnessInstalls.run('changes', request.harness)
+    : {
+        ok: false,
+        error: 'This machine cannot manage harness installs. Update its Podium daemon.',
+      },
+)

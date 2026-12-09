@@ -8,12 +8,12 @@
       "wire": {
         "type": "githubCliRequest",
         "requestId": "requestId",
-        "action": "status"
+        "action": "clone"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"githubCliRequest\",\"requestId\":\"requestId\",\"action\":\"status\"}"
+      "encoded": "{\"type\":\"githubCliRequest\",\"requestId\":\"requestId\",\"action\":\"clone\"}"
     },
     {
       "schema": "GitHubCliRequestMessage",
@@ -21,14 +21,14 @@
       "wire": {
         "type": "githubCliRequest",
         "requestId": "requestId",
-        "action": "status",
+        "action": "clone",
         "repository": "repository",
         "destination": "destination"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"githubCliRequest\",\"requestId\":\"requestId\",\"action\":\"status\",\"repository\":\"repository\",\"destination\":\"destination\"}"
+      "encoded": "{\"type\":\"githubCliRequest\",\"requestId\":\"requestId\",\"action\":\"clone\",\"repository\":\"repository\",\"destination\":\"destination\"}"
     },
     {
       "schema": "GitHubCliResultMessage",

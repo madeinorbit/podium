@@ -111,3 +111,25 @@ describe('machineQueryReasonText', () => {
     ).toBe('The folder has too many entries.')
   })
 })
+
+describe('small member queries offline', () => {
+  it.each([
+    [MACHINE_QUERY_KINDS.githubStatus, {}],
+    [MACHINE_QUERY_KINDS.githubList, {}],
+    [MACHINE_QUERY_KINDS.hostMemoryBreakdown, {}],
+    [MACHINE_QUERY_KINDS.harnessHomeInfo, { harness: 'codex' }],
+    [MACHINE_QUERY_KINDS.harnessChanges, { harness: 'codex' }],
+  ] as const)('%s rejects machine-offline without retrying', async (kind, request) => {
+    const query = vi.fn(async () => ({
+      ok: false as const,
+      reason: 'machine-offline' as const,
+      message: 'offline',
+    }))
+    const started = Date.now()
+    await expect(askMachine(api(query), kind, 'laptop', request)).rejects.toMatchObject({
+      reason: 'machine-offline',
+    })
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(query).toHaveBeenCalledTimes(1)
+  })
+})

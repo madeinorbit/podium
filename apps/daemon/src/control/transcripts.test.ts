@@ -120,30 +120,12 @@ describe('retained native archive boundary', () => {
   it('checks distinct registry paths and reports only confirmed missing files', async () => {
     const missing = join(path, '..', 'pruned.jsonl')
     const notDirectory = join(path, 'child.jsonl')
-    await checkTranscriptPaths(ctx, {
-      type: 'transcriptPathsRequest',
-      requestId: 'presence',
-      paths: [path, missing, missing, notDirectory, '\u0000'],
-    })
-    expect(replies).toEqual([
-      {
-        type: 'transcriptPathsResult',
-        requestId: 'presence',
-        missingPaths: expect.arrayContaining([missing, notDirectory]),
-      },
-    ])
-    const result = replies[0]
-    expect(result?.type === 'transcriptPathsResult' && result.missingPaths).toHaveLength(2)
+    const result = await checkTranscriptPaths([path, missing, missing, notDirectory, '\u0000'])
+    expect(result.missingPaths).toEqual(expect.arrayContaining([missing, notDirectory]))
+    expect(result.missingPaths).toHaveLength(2)
   })
 
   it('answers an empty transcript presence batch', async () => {
-    await checkTranscriptPaths(ctx, {
-      type: 'transcriptPathsRequest',
-      requestId: 'empty',
-      paths: [],
-    })
-    expect(replies).toEqual([
-      { type: 'transcriptPathsResult', requestId: 'empty', missingPaths: [] },
-    ])
+    expect(await checkTranscriptPaths([])).toEqual({ missingPaths: [] })
   })
 })

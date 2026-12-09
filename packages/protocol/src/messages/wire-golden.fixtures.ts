@@ -916,25 +916,28 @@ export const WIRE_FIXTURES: WireFixture[] = [
     },
   },
   {
-    name: 'frame.memoryBreakdownResult',
+    name: 'frame.machineQueryAnswer.memory-breakdown',
     schema: DaemonMessage,
     value: {
-      type: 'memoryBreakdownResult',
-      requestId: 'req-1',
-      hostname: 'ludovico',
-      sampledAt: '2026-07-30T10:00:00.000Z',
-      supported: true,
-      memory: HOST_MEMORY_FULL,
-      agents: [{ sessionId: 'sess-1', bytes: 1024, processCount: 3 }],
-      projects: [
-        {
-          root: '/home/u/repo',
-          bytes: 2048,
-          processCount: 4,
-          topProcesses: [{ name: 'node', bytes: 1024 }],
-        },
-      ],
-      otherBytes: 512,
+      type: 'machineQueryAnswer',
+      id: '00000000-0000-4000-8000-000000000001',
+      ok: true,
+      answer: {
+        hostname: 'machine',
+        sampledAt: '2026-07-30T10:00:00.000Z',
+        supported: true,
+        memory: HOST_MEMORY_FULL,
+        agents: [{ sessionId: 'sess-1', bytes: 1024, processCount: 3 }],
+        projects: [
+          {
+            root: '/home/u/repo',
+            bytes: 2048,
+            processCount: 4,
+            topProcesses: [{ name: 'node', bytes: 1024 }],
+          },
+        ],
+        otherBytes: 512,
+      },
     },
   },
   {

@@ -73,19 +73,12 @@ export const machineDiagnosticKey = (body: MachineDiagnosticReport): string =>
 // On-demand (chip click), not periodic — a full /proc walk is too heavy for the
 // 5s hostMetrics heartbeat. `roots` are the repo/worktree paths the client controls;
 // the daemon attributes non-agent processes to them by working directory.
-export const MemoryBreakdownRequestMessage = z.object({
-  type: z.literal('memoryBreakdownRequest'),
-  requestId: z.string(),
-  roots: z.array(z.string()),
-})
 
 // Who owns the used memory. Agents are attributed by process tree (the session's
 // PTY/durable-host subtree); projects by working directory under a controlled root.
 // Sizes are PSS where readable (shared pages divided fairly), RSS otherwise.
 
-export const MemoryBreakdownResultMessage = z.object({
-  type: z.literal('memoryBreakdownResult'),
-  requestId: z.string(),
+export const HostMemoryBreakdown = z.object({
   hostname: z.string(),
   sampledAt: z.string(), // ISO 8601
   // False where the breakdown can't be computed (no /proc — macOS/Windows);
@@ -101,24 +94,13 @@ export const MemoryBreakdownResultMessage = z.object({
   // used − agents − projects: everything on the box we don't control.
   otherBytes: z.number().int().nonnegative(),
 })
-export type MemoryBreakdownResultMessage = z.infer<typeof MemoryBreakdownResultMessage>
-
-/** The typed tRPC answer after the server removes the daemon-frame plumbing. */
-export type HostMemoryBreakdown = Omit<MemoryBreakdownResultMessage, 'type' | 'requestId'>
+export type HostMemoryBreakdown = z.infer<typeof HostMemoryBreakdown>
 
 // A potentially multi-minute inode walk. The server derives both sets from
 // registered repositories plus git's worktree registry; a web caller cannot
 // point the daemon at an arbitrary path.
-export const ReclaimDiskEstimateRequestMessage = z.object({
-  type: z.literal('reclaimDiskEstimateRequest'),
-  requestId: z.string(),
-  roots: z.array(z.string()),
-  reclaimRoots: z.array(z.string()),
-})
 
-export const ReclaimDiskEstimateResultMessage = z.object({
-  type: z.literal('reclaimDiskEstimateResult'),
-  requestId: z.string(),
+export const ReclaimDiskEstimate = z.object({
   recoverableBytes: z.number().int().nonnegative().optional(),
   measuredAt: z.string().optional(),
   error: z.string().optional(),

@@ -2,7 +2,7 @@ import { asMachineId } from '@podium/model'
 import {
   CAP_HARNESS_INSTALL_CANCEL,
   CAP_HARNESS_INSTALLS,
-  type HarnessInstallAction,
+  HarnessInstallAction,
 } from '@podium/protocol'
 import { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it } from 'vitest'
@@ -18,9 +18,7 @@ const pairs = [
   ['resume', 'Resume'],
   ['take-settings', 'TakeSettings'],
   ['remove-changes', 'RemoveChanges'],
-  ['changes', 'Changes'],
   ['remove', 'Remove'],
-  ['home-info', 'HomeInfo'],
   ['remove-home', 'HomeRemove'],
   ['cancel-install', 'CancelInstall'],
 ] as const
@@ -111,4 +109,9 @@ describe('managed install request round trips', () => {
     ).toBe(false)
     expect(sent).toEqual([])
   })
+})
+
+it('reading actions cannot use the changing harness wire', () => {
+  expect(HarnessInstallAction.safeParse('home-info').success).toBe(false)
+  expect(HarnessInstallAction.safeParse('changes').success).toBe(false)
 })

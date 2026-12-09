@@ -177,7 +177,7 @@ export function daemonRuntimeHost(
       const scopeUnit = process.platform === 'linux' ? scopeUnitName(label) : undefined
       const pid = entry?.terminal?.pid
       // THE MACHINE'S ONE CGROUP OBSERVER (POD-2413), which already falls back
-      // to the `/proc` attribution the `memoryBreakdownRequest` frame answers
+      // to the `/proc` attribution the `host.memory-breakdown` query answers
       // with when a session has no scope to read. A daemon composed without one
       // reports nothing rather than a zero: "we never looked" and "this session
       // uses no memory and was never OOM-killed" are different statements.

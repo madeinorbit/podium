@@ -22,7 +22,7 @@ export type GitHubRepositoryWire = z.infer<typeof GitHubRepositoryWire>
 export const GitHubCliRequestMessage = z.object({
   type: z.literal('githubCliRequest'),
   requestId: z.string(),
-  action: z.enum(['status', 'list', 'clone']),
+  action: z.literal('clone'),
   repository: z.string().optional(),
   destination: z.string().optional(),
 })

@@ -152,10 +152,6 @@ const DISPATCH: Dispatcher = {
     ports.machines.recordDaemonReadiness(principal.machine, msg.daemonReadiness)
     return result
   },
-  memoryBreakdownResult: (ports, principal, msg) =>
-    ports.hosts.onMemoryBreakdownResult(principal.machine, msg),
-  reclaimDiskEstimateResult: (ports, principal, msg) =>
-    ports.hosts.onReclaimDiskEstimateResult(principal.machine, msg),
 
   // ---- conversations: discovery is per-machine ----
   conversationsChanged: (ports, principal, msg) =>
@@ -177,7 +173,6 @@ const DISPATCH: Dispatcher = {
   // resolved from the AUTHENTICATED TRANSPORT, which the correlator checks
   // against the machine the request was sent to (POD-1175).
   scanReposResult: toRpc,
-  transcriptPathsResult: toRpc,
   dirOpResult: toRpc,
   githubCliResult: toRpc,
   repoOpResult: toRpc,
@@ -205,7 +200,6 @@ const DISPATCH: Dispatcher = {
   oauthLoopbackResult: toRpc,
   oauthLoopbackCallback: toRpc,
   homeEnsureResult: toRpc,
-  harnessHomeInfoResult: toRpc,
   harnessHomeRemoveResult: toRpc,
   harnessInstallResult: toRpc,
   harnessCheckResult: toRpc,
@@ -214,7 +208,6 @@ const DISPATCH: Dispatcher = {
   harnessResumeResult: toRpc,
   harnessTakeSettingsResult: toRpc,
   harnessRemoveChangesResult: toRpc,
-  harnessChangesResult: toRpc,
   harnessRemoveResult: toRpc,
   harnessCancelInstallResult: toRpc,
   desktopResult: toRpc,

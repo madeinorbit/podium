@@ -142,10 +142,7 @@ const BROKER_SETTLED = (Object.keys(DAEMON_FRAME_PORTS) as DaemonMessage['type']
       // A loopback listener streams callbacks after its opening request has
       // settled. RPC owns that stream, but it is not a broker settlement.
       type !== 'oauthLoopbackCallback' &&
-      (ports.every((port) => port === 'rpc') ||
-        ['memoryBreakdownResult', 'reclaimDiskEstimateResult', 'transcriptMirrorResult'].includes(
-          type,
-        ))
+      (ports.every((port) => port === 'rpc') || ['transcriptMirrorResult'].includes(type))
     )
   },
 )

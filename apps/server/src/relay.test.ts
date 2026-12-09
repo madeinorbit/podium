@@ -25,7 +25,7 @@ import {
   CAP_SESSION_ACCESS,
   CLIENT_WIRE_VERSION,
   DriverSelectedMessage,
-  MACHINE_QUERY_KINDS as GitQueryKinds,
+  MACHINE_QUERY_KINDS,
   type ServerMessage,
 } from '@podium/protocol'
 import {
@@ -2791,23 +2791,30 @@ describe('memory breakdown relay', () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
-    const pending = reg.modules.hosts.memoryBreakdown(['/src/app'])
-    await expect.poll(() => daemon.some((m) => m.type === 'memoryBreakdownRequest')).toBe(true)
-    const req = daemon.find(
-      (m): m is Extract<ControlMessage, { type: 'memoryBreakdownRequest' }> =>
-        m.type === 'memoryBreakdownRequest',
+    await reg.sessionStore.repos.addRepo('/src/app', reg.sessionStore.hostMachine!.id)
+    const pending = reg.modules.machineQueries.ask(
+      MACHINE_QUERY_KINDS.hostMemoryBreakdown,
+      reg.sessionStore.hostMachine!.id,
+      {},
     )
-    expect(req?.roots).toEqual(['/src/app'])
+    await expect.poll(() => daemon.some((m) => m.type === 'machineQuery')).toBe(true)
+    const req = daemon.find(
+      (m): m is Extract<ControlMessage, { type: 'machineQuery' }> => m.type === 'machineQuery',
+    )
+    expect(req?.request).toEqual({ roots: ['/src/app'] })
     await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
-      type: 'memoryBreakdownResult',
-      requestId: req?.requestId ?? '',
-      hostname: 'podium-host',
-      sampledAt: '2026-06-11T00:00:00.000Z',
-      supported: true,
-      memory,
-      agents: [{ sessionId: asSessionId('s1'), bytes: 4, processCount: 2 }],
-      projects: [],
-      otherBytes: 12,
+      type: 'machineQueryAnswer',
+      id: req?.id ?? '',
+      ok: true,
+      answer: {
+        hostname: 'podium-host',
+        sampledAt: '2026-06-11T00:00:00.000Z',
+        supported: true,
+        memory,
+        agents: [{ sessionId: asSessionId('s1'), bytes: 4, processCount: 2 }],
+        projects: [],
+        otherBytes: 12,
+      },
     })
     const result = await pending
     expect(result?.hostname).toBe('podium-host')
@@ -2815,15 +2822,17 @@ describe('memory breakdown relay', () => {
     expect(result).not.toHaveProperty('requestId')
   })
 
-  it('resolves undefined when no daemon answers in time', async () => {
+  it('refuses timeout when no daemon answers in time', async () => {
     vi.useFakeTimers()
     try {
       const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
       await attachHostDaemon(reg, () => {})
-      const pending = reg.modules.hosts.memoryBreakdown([])
+      const pending = reg.modules.machineQueries
+        .ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, reg.sessionStore.hostMachine!.id, {})
+        .catch((error: unknown) => error)
       // The broker awaits target/build inputs before arming its timeout.
       await vi.advanceTimersByTimeAsync(10_500)
-      await expect(pending).resolves.toBeUndefined()
+      await expect(pending).resolves.toMatchObject({ reason: 'timeout' })
     } finally {
       vi.useRealTimers()
     }
@@ -7423,14 +7432,14 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w', machineId)
     void reg.modules.machineQueries
       .ask(
-        GitQueryKinds.gitRead,
+        MACHINE_QUERY_KINDS.gitRead,
         machineId,
         { op: 'lsFiles', cwd: '/w/escape' },
         { member: firstAdminMemberId() },
       )
       .catch(() => {})
     void reg.modules.machineQueries
-      .ask(GitQueryKinds.gitRead, machineId, { op: 'statusProbe', cwd: '/worktrees/elsewhere' })
+      .ask(MACHINE_QUERY_KINDS.gitRead, machineId, { op: 'statusProbe', cwd: '/worktrees/elsewhere' })
       .catch(() => {})
     await expect
       .poll(() => daemon.filter((m) => m.type === 'machineQuery' && m.kind === 'git.read').length)
@@ -7449,7 +7458,7 @@ describe('listDir routing', () => {
     expect(ops.find((m) => m.op === 'statusProbe')).not.toHaveProperty('repoRoot')
     await expect(
       reg.modules.machineQueries.ask(
-        GitQueryKinds.gitRead,
+        MACHINE_QUERY_KINDS.gitRead,
         machineId,
         { op: 'lsFiles', cwd: '/elsewhere' },
         { member: firstAdminMemberId() },
@@ -7478,7 +7487,7 @@ describe('listDir routing', () => {
       error,
     })
     await expect(
-      reg.modules.machineQueries.ask(GitQueryKinds.gitRead, machineId, {
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
         op: 'logPanel',
         cwd: root,
       }),
@@ -7497,7 +7506,7 @@ describe('listDir routing', () => {
       error: "machine 'Host' is offline",
     })
     await expect(
-      reg.modules.machineQueries.ask(GitQueryKinds.gitRead, machineId, {
+      reg.modules.machineQueries.ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
         op: 'lsFiles',
         cwd: '/w',
       }),

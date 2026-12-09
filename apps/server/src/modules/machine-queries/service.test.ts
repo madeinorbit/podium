@@ -19,6 +19,7 @@ import type { MachineLinkRow } from '../../store/machine-links'
 import '../files/machine-queries'
 import '../git/queries'
 import '../machines/refresh-query'
+import '../machines/small-queries'
 import { createMachineQueryKinds, machineQueryKinds, type ServerQueryKind } from './kinds'
 import { PipeBroken, type RelayCall, type RelayResult } from './pipe'
 import { MachineQueryRefused } from './refusal'
@@ -869,5 +870,98 @@ describe('the relay between two services (POD-8030)', () => {
     expect(error).toMatchObject({ reason: 'machine-offline' })
     expect(rows.rows.size).toBe(0)
     expect(holder.sent).toHaveLength(0)
+  })
+})
+
+describe('small query access', () => {
+  function smallService({ use = true, manage = false, linked = true } = {}) {
+    const sent: ControlMessage[] = []
+    const link = {}
+    const service = new MachineQueryService({
+      link: () => (linked ? link : undefined),
+      linkSupports: () => true,
+      send: (_id, frame) => {
+        sent.push(frame)
+        return true
+      },
+      daemonConnectedSomewhere: async () => false,
+      secretLinkUnsafe: async () => undefined,
+      mayUseMachine: async () => use,
+      mayManageMachine: async () => manage,
+      machines: { capabilityRejection: async () => undefined, machineName: async () => 'laptop' },
+      store: {
+        repos: { listRepoPaths: async () => ['/registered'] },
+        checkouts: {
+          ofMachine: async () => [
+            { root: '/registered', path: '/registered-worktree' },
+            { root: '/foreign', path: '/foreign-worktree' },
+          ],
+        },
+      } as never,
+    })
+    return { service, sent }
+  }
+
+  it('home inspection requires manage even when the member holds use', async () => {
+    const { service, sent } = smallService()
+    await expect(
+      service.ask(
+        MACHINE_QUERY_KINDS.harnessHomeInfo,
+        LAPTOP,
+        { harness: 'codex' },
+        { member: MEMBER },
+      ),
+    ).rejects.toMatchObject({ reason: 'forbidden' })
+    expect(sent).toEqual([])
+  })
+
+  it('changes require use and disclose nothing about an inaccessible machine', async () => {
+    const { service, sent } = smallService({ use: false })
+    await expect(
+      service.ask(
+        MACHINE_QUERY_KINDS.harnessChanges,
+        LAPTOP,
+        { harness: 'codex' },
+        { member: MEMBER },
+      ),
+    ).rejects.toMatchObject({ reason: 'forbidden' })
+    expect(sent).toEqual([])
+  })
+
+  it('discards caller roots and sends only this machine’s registered roots and worktrees', async () => {
+    const { service, sent } = smallService()
+    const answer = service
+      .ask(
+        MACHINE_QUERY_KINDS.hostMemoryBreakdown,
+        LAPTOP,
+        { roots: ['/private'] },
+        { member: MEMBER },
+      )
+      .catch((error: unknown) => error)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0]).toMatchObject({
+      type: 'machineQuery',
+      kind: 'host.memory-breakdown',
+      request: { roots: ['/registered', '/registered-worktree'] },
+    })
+    service.close()
+    await answer
+  })
+
+  it.each([
+    [MACHINE_QUERY_KINDS.githubStatus, {}],
+    [MACHINE_QUERY_KINDS.githubList, {}],
+    [MACHINE_QUERY_KINDS.hostMemoryBreakdown, {}],
+    [MACHINE_QUERY_KINDS.harnessHomeInfo, { harness: 'codex' }],
+    [MACHINE_QUERY_KINDS.harnessChanges, { harness: 'codex' }],
+  ] as const)('%s refuses offline at once without sending', async (kind, request) => {
+    const { service, sent } = smallService({ linked: false, manage: true })
+    const started = Date.now()
+    await expect(service.ask(kind, LAPTOP, request, { member: MEMBER })).rejects.toMatchObject({
+      reason: 'machine-offline',
+    })
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(sent).toEqual([])
+    expect(service.inFlight).toBe(0)
   })
 })

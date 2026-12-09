@@ -248,7 +248,7 @@ async function dirOp(
 }
 
 export async function readMemoryBreakdown(
-  ctx: DaemonContext,
+  ctx: Pick<DaemonContext, 'sessions' | 'workerClient' | 'homeDir'>,
   roots: string[],
 ): Promise<import('@podium/protocol').HostMemoryBreakdown> {
   const memory = sampleHostMemory()
@@ -292,33 +292,24 @@ export async function readMemoryBreakdown(
   }
 }
 
-async function reclaimDiskEstimate(
-  ctx: DaemonContext,
-  requestId: string,
-  roots: string[],
-  reclaimRoots: string[],
-): Promise<void> {
+registerQueryKind(MACHINE_QUERY_KINDS.hostMemoryBreakdown, (request, ctx) =>
+  readMemoryBreakdown(ctx, request.roots),
+)
+
+registerQueryKind(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, async (request, ctx) => {
   try {
-    const result = (await ctx.workerClient.runJob(
+    return (await ctx.workerClient.runJob(
       'reclaimDiskEstimate',
-      { roots, reclaimRoots },
-      10 * 60_000,
+      { roots: request.roots, reclaimRoots: request.reclaimRoots },
+      MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.timeoutMs,
       false,
     )) as { recoverableBytes: number; measuredAt: string }
-    ctx.send({ type: 'reclaimDiskEstimateResult', requestId, ...result })
-  } catch (err) {
-    ctx.send({
-      type: 'reclaimDiskEstimateResult',
-      requestId,
-      error: err instanceof Error ? err.message : String(err),
-    })
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
   }
-}
+})
 
-export const discoveryHandlers: Pick<
-  ControlHandlers,
-  'scanReposRequest' | 'dirOpRequest' | 'memoryBreakdownRequest' | 'reclaimDiskEstimateRequest'
-> = {
+export const discoveryHandlers: Pick<ControlHandlers, 'scanReposRequest' | 'dirOpRequest'> = {
   scanReposRequest: (ctx, msg: Extract<ControlMessage, { type: 'scanReposRequest' }>) => {
     void scanRepos(ctx, msg.requestId, msg.roots, {
       ...(msg.includeHome === undefined ? {} : { includeHome: msg.includeHome }),
@@ -327,13 +318,5 @@ export const discoveryHandlers: Pick<
   },
   dirOpRequest: (ctx, msg: Extract<ControlMessage, { type: 'dirOpRequest' }>) => {
     void dirOp(ctx, msg.requestId, msg)
-  },
-  memoryBreakdownRequest: (ctx, msg) => {
-    void readMemoryBreakdown(ctx, msg.roots).then((value) =>
-      ctx.send({ type: 'memoryBreakdownResult', requestId: msg.requestId, ...value }),
-    )
-  },
-  reclaimDiskEstimateRequest: (ctx, msg) => {
-    void reclaimDiskEstimate(ctx, msg.requestId, msg.roots, msg.reclaimRoots)
   },
 }

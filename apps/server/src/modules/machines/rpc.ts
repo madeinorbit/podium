@@ -79,7 +79,6 @@ import {
   CAP_HARNESS_INSTALLS,
   CAP_REPO_ROOT_CHECK,
   CAP_TRANSCRIPT_CONTEXT,
-  CAP_TRANSCRIPT_PATHS,
   type HarnessActionResult,
   type HarnessInstallAction,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
@@ -283,7 +282,6 @@ type Payload<M extends { type: string; requestId: string }> = Omit<M, 'type' | '
  * reason to renumber the world.
  */
 const SCAN_REPOS = daemonRequestKind<ScanReposResult>('rr')
-const TRANSCRIPT_PATHS = daemonRequestKind<{ missingPaths: string[] }>('tp')
 const DIR_OP = daemonRequestKind<DirOpResult>('dp')
 const GITHUB_CLI = daemonRequestKind<Payload<GitHubCliResultMessage>>('gh')
 const REPO_OP = daemonRequestKind<OpResult>('ro')
@@ -338,9 +336,7 @@ const HARNESS_PAUSE = daemonRequestKind<HarnessActionResult>('hi3')
 const HARNESS_RESUME = daemonRequestKind<HarnessActionResult>('hi4')
 const HARNESS_TAKESETTINGS = daemonRequestKind<HarnessActionResult>('hi5')
 const HARNESS_REMOVECHANGES = daemonRequestKind<HarnessActionResult>('hi6')
-const HARNESS_CHANGES = daemonRequestKind<HarnessActionResult>('hi7')
 const HARNESS_REMOVE = daemonRequestKind<HarnessActionResult>('hi8')
-const HARNESS_HOMEINFO = daemonRequestKind<HarnessActionResult>('hih')
 const HARNESS_HOMEREMOVE = daemonRequestKind<HarnessActionResult>('hix')
 const HARNESS_CANCELINSTALL = daemonRequestKind<HarnessActionResult>('hic')
 const HOME_ENSURE = daemonRequestKind<Payload<HomeEnsureResultMessage>>('hn')
@@ -408,8 +404,6 @@ const payloadOf = <M extends { type: string; requestId: string }>(msg: M): Paylo
 type SettledFrameType = Exclude<RpcDaemonFrameType, 'oauthLoopbackCallback'>
 
 const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
-  transcriptPathsResult: (broker, machineId, msg) =>
-    void broker.settle(TRANSCRIPT_PATHS, msg.requestId, machineId, payloadOf(msg)),
   runtimeContextReadResult: (broker, machineId, msg) =>
     void broker.settle(CONTEXT_READ, msg.requestId, machineId, payloadOf(msg)),
   scanReposResult: (broker, machineId, msg) =>
@@ -506,8 +500,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(HARNESS_TAKESETTINGS, msg.requestId, machineId, payloadOf(msg)),
   harnessRemoveChangesResult: (broker, machineId, msg) =>
     void broker.settle(HARNESS_REMOVECHANGES, msg.requestId, machineId, payloadOf(msg)),
-  harnessChangesResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_CHANGES, msg.requestId, machineId, payloadOf(msg)),
   harnessRemoveResult: (broker, machineId, msg) =>
     void broker.settle(HARNESS_REMOVE, msg.requestId, machineId, payloadOf(msg)),
   harnessCancelInstallResult: (broker, machineId, msg) =>
@@ -516,8 +508,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     void broker.settle(DESKTOP, msg.requestId, machineId, payloadOf(msg)),
   desktopHomeResult: (broker, machineId, msg) =>
     void broker.settle(DESKTOP_HOME, msg.requestId, machineId, payloadOf(msg)),
-  harnessHomeInfoResult: (broker, machineId, msg) =>
-    void broker.settle(HARNESS_HOMEINFO, msg.requestId, machineId, payloadOf(msg)),
   harnessHomeRemoveResult: (broker, machineId, msg) =>
     void broker.settle(HARNESS_HOMEREMOVE, msg.requestId, machineId, payloadOf(msg)),
   homeEnsureResult: (broker, machineId, msg) =>
@@ -646,32 +636,6 @@ export class DaemonRpcService {
   }
 
   // ---- requests ----
-
-  canCheckTranscriptPaths(machineId: MachineId): boolean {
-    return (
-      this.deps.hasDaemon(machineId) &&
-      this.deps.daemonSupports?.(machineId, CAP_TRANSCRIPT_PATHS) === true
-    )
-  }
-
-  /** One metadata batch; uncertainty always credits a registry path as recorded. */
-  async missingTranscriptPaths(machineId: MachineId, paths: string[]): Promise<string[]> {
-    if (paths.length === 0 || !this.canCheckTranscriptPaths(machineId)) return []
-    try {
-      return (
-        await this.request(
-          TRANSCRIPT_PATHS,
-          1_000,
-          () => ({ missingPaths: [] }),
-          (requestId) => ({ type: 'transcriptPathsRequest', requestId, paths }),
-          machineId,
-        )
-      ).missingPaths
-    } catch {
-      // The daemon can disconnect between the online check and the send.
-      return []
-    }
-  }
 
   /** The caller already authorized this exact session and negotiated read.v1. */
   async contextRead(
@@ -812,15 +776,15 @@ export class DaemonRpcService {
     )
   }
 
-  /** Live GitHub CLI readiness/list/clone on one machine. No credential is returned. */
+  /** Clone a GitHub repository on one machine. No credential is returned. */
   async githubCli(
-    action: 'status' | 'list' | 'clone',
+    action: 'clone',
     machineId: MachineId,
     input: { repository?: string; destination?: string } = {},
   ): Promise<Payload<GitHubCliResultMessage>> {
     return await this.request(
       GITHUB_CLI,
-      action === 'clone' ? 130_000 : 35_000,
+      130_000,
       () => ({ status: { state: 'logged-out' }, error: 'GitHub CLI request timed out' }),
       (requestId) => ({
         type: 'githubCliRequest',
@@ -1503,15 +1467,6 @@ export class DaemonRpcService {
     if (!this.deps.daemonSupports?.(machineId, CAP_HARNESS_INSTALLS))
       return { ok: false, error: 'Update Podium on this machine to manage harness installs.' }
     switch (action) {
-      case 'home-info':
-        return await this.request(
-          HARNESS_HOMEINFO,
-          120000,
-          () => ({ ok: false, error: 'The machine did not answer.' }),
-          (requestId) => ({ type: 'harnessHomeInfoRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
       case 'remove-home':
         if (!confirmedConversations)
           return {
@@ -1613,18 +1568,6 @@ export class DaemonRpcService {
             error: 'The machine did not answer in time. Check its harness state before retrying.',
           }),
           (requestId) => ({ type: 'harnessRemoveChangesRequest', requestId, harness }),
-          machineId,
-          offline,
-        )
-      case 'changes':
-        return await this.request(
-          HARNESS_CHANGES,
-          120000,
-          () => ({
-            ok: false,
-            error: 'The machine did not answer in time. Check its harness state before retrying.',
-          }),
-          (requestId) => ({ type: 'harnessChangesRequest', requestId, harness }),
           machineId,
           offline,
         )

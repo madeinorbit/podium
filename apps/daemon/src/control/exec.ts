@@ -4,11 +4,13 @@ import { dirname } from 'node:path'
 import { scanHostUsageSources, scanQuotaHistory, UsageScanCache } from '@podium/harness/inventory'
 import type { UsageBucketWire, UsageSourceWire } from '@podium/model'
 import type { QuotaHistorySampleWire } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { githubCliClone, githubCliList, githubCliStatus } from '../github-cli'
 import { bundleStagePath } from '../handoff-package'
 import type { HarnessManagementContext } from '../harness-management.js'
 import { resolveManagementAccount } from '../harness-management.js'
+import { registerQueryKind } from '../machine-queries/kinds'
 import { repoOpCommand } from '../repo-op'
 import { execRepoOpCommand } from '../repo-op-exec'
 import { checkRepoOpRoot } from '../repo-root-check'
@@ -267,12 +269,7 @@ async function runGitHubCli(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'githubCliRequest' }>,
 ): Promise<void> {
-  const result =
-    msg.action === 'status'
-      ? { status: await githubCliStatus() }
-      : msg.action === 'list'
-        ? await githubCliList()
-        : await githubCliClone(msg.repository, msg.destination)
+  const result = await githubCliClone(msg.repository, msg.destination)
   ctx.send({ type: 'githubCliResult', requestId: msg.requestId, ...result })
 }
 
@@ -300,3 +297,8 @@ export const execHandlers: Pick<
     void runGitHubCli(ctx, msg)
   },
 }
+
+registerQueryKind(MACHINE_QUERY_KINDS.githubStatus, async () => ({
+  status: await githubCliStatus(),
+}))
+registerQueryKind(MACHINE_QUERY_KINDS.githubList, async () => await githubCliList())

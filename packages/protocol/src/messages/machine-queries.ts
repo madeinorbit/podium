@@ -29,6 +29,9 @@ import { GitReadOp } from './discovery'
 import { DirListResultMessage, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
 import { ModelCatalogProbeAnswer } from './inventory'
+import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
+import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
+import { HarnessActionResult, InstallHarness } from './installs'
 import { jsonByteLength } from './json-bytes'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
@@ -277,6 +280,62 @@ export const MACHINE_QUERY_KINDS = {
     maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
     timeoutMs: 10_000,
     askedBy: ['member', 'server'],
+  }),
+  githubStatus: machineQueryKind({
+    kind: 'github.status',
+    request: z.object({}),
+    answer: z.object({ status: GitHubCliStatusWire }),
+    timeoutMs: 35_000,
+    askedBy: ['member', 'server'],
+  }),
+  githubList: machineQueryKind({
+    kind: 'github.list',
+    request: z.object({}),
+    answer: z.object({
+      status: GitHubCliStatusWire,
+      repositories: z.array(GitHubRepositoryWire).optional(),
+      error: z.string().optional(),
+    }),
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 35_000,
+    askedBy: ['member', 'server'],
+  }),
+  hostMemoryBreakdown: machineQueryKind({
+    kind: 'host.memory-breakdown',
+    request: z.object({ roots: z.array(z.string()).default([]) }),
+    answer: HostMemoryBreakdown,
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 10_000,
+    askedBy: ['member', 'server'],
+  }),
+  hostDiskReclaimEstimate: machineQueryKind({
+    kind: 'host.disk-reclaim-estimate',
+    request: z.object({ roots: z.array(z.string()), reclaimRoots: z.array(z.string()) }),
+    answer: ReclaimDiskEstimate,
+    timeoutMs: 130_000,
+    askedBy: ['server'],
+  }),
+  harnessHomeInfo: machineQueryKind({
+    kind: 'harness.home-info',
+    request: z.object({ harness: InstallHarness }),
+    answer: HarnessActionResult,
+    timeoutMs: 120_000,
+    askedBy: ['member', 'server'],
+  }),
+  harnessChanges: machineQueryKind({
+    kind: 'harness.changes',
+    request: z.object({ harness: InstallHarness }),
+    answer: HarnessActionResult,
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 120_000,
+    askedBy: ['member', 'server'],
+  }),
+  transcriptPaths: machineQueryKind({
+    kind: 'transcript.paths',
+    request: z.object({ paths: z.array(z.string()) }),
+    answer: z.object({ missingPaths: z.array(z.string()) }),
+    timeoutMs: 1_000,
+    askedBy: ['server'],
   }),
   dirBrowse: machineQueryKind({
     kind: 'dir.browse',

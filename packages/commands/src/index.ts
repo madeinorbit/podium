@@ -252,8 +252,7 @@ export {
   HOST_CONTRACT_NAMES,
   HOST_CONTRACTS,
   type HostContractName,
-  hostsMemoryBreakdownContract,
-  hostsMemoryBreakdownInput,
+  hostsReclaimInventoryInput,
 } from './hosts/contracts'
 export {
   AUTH_CONTRACT_NAMES,

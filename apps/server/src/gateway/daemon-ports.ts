@@ -119,11 +119,6 @@ export interface UpdatesDaemonPort {
  *  so is the memory-breakdown reply, which the correlator checks the sender of. */
 export interface HostsDaemonPort {
   onHostMetrics(machineId: MachineId, sample: Omit<DaemonFrame<'hostMetrics'>, 'type'>): void
-  onMemoryBreakdownResult(machineId: MachineId, msg: DaemonFrame<'memoryBreakdownResult'>): void
-  onReclaimDiskEstimateResult(
-    machineId: MachineId,
-    msg: DaemonFrame<'reclaimDiskEstimateResult'>,
-  ): void
 }
 
 /** CONVERSATIONS. Discovery is per-machine; the mirror read is request-correlated

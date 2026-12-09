@@ -44,6 +44,7 @@ import {
   CAP_TOPICS_V1,
   checkoutTopicId,
   DAEMON_WIRE_VERSION,
+  MACHINE_QUERY_KINDS,
   type PeerHelloReply,
   parseTopicKey,
   topicKey,
@@ -3372,18 +3373,27 @@ describe('daemon memory breakdown', () => {
           }),
         )
         await waitFor(() => received.some((m) => m.type === 'bind' && m.sessionId === 'sb1'))
-        serverWs?.send(encode({ type: 'memoryBreakdownRequest', requestId: 'mb1', roots: [] }))
-        await waitFor(() => received.some((m) => m.type === 'memoryBreakdownResult'))
-        const result = received.find(
-          (m): m is Extract<DaemonMessage, { type: 'memoryBreakdownResult' }> =>
-            m.type === 'memoryBreakdownResult',
+        serverWs?.send(
+          encode({
+            type: 'machineQuery',
+            id: '00000000-0000-4000-8000-000000000001',
+            kind: 'host.memory-breakdown',
+            request: { roots: [] },
+            timeoutMs: 10_000,
+          }),
         )
-        expect(result?.requestId).toBe('mb1')
-        expect(result?.supported).toBe(true)
-        const agent = result?.agents.find((a) => a.sessionId === 'sb1')
+        await waitFor(() => received.some((m) => m.type === 'machineQueryAnswer'))
+        const result = received.find(
+          (m): m is Extract<DaemonMessage, { type: 'machineQueryAnswer' }> =>
+            m.type === 'machineQueryAnswer',
+        )
+        expect(result?.ok).toBe(true)
+        const breakdown = MACHINE_QUERY_KINDS.hostMemoryBreakdown.answer.parse(result?.answer)
+        expect(breakdown.supported).toBe(true)
+        const agent = breakdown.agents.find((a) => a.sessionId === 'sb1')
         expect(agent?.bytes).toBeGreaterThan(0)
         expect(agent?.processCount).toBeGreaterThan(0)
-        expect(result?.otherBytes).toBeGreaterThan(0)
+        expect(breakdown.otherBytes).toBeGreaterThan(0)
       } finally {
         await daemon.close()
         await new Promise<void>((r) => wss.close(() => r()))

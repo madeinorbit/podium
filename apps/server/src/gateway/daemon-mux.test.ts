@@ -340,7 +340,6 @@ describe('machine scope and the writer class', () => {
         'homeRemoveResult',
         'credentialRemoveResult',
         'conversationPrepareResult',
-        'transcriptPathsResult',
         // The machine menu's "Uninstall Podium" (managed installs §12 item 14).
         'machineUninstallResult',
         // The eleven harness install replies (managed installs §8, POD-7283).
@@ -361,7 +360,7 @@ describe('machine scope and the writer class', () => {
     )
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
     // File reads, git state and model enumeration answer through the shared machine-query port.
-    expect(rpcFrames.length).toBe(58)
+    expect(rpcFrames.length).toBe(55)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {
@@ -386,7 +385,6 @@ describe('machine scope and the writer class', () => {
     const machineAdjacent = [
       'updateStatus',
       'hostMetrics',
-      'memoryBreakdownResult',
       'scanReposResult',
       'conversationsChanged',
       'machineQueryAnswer',

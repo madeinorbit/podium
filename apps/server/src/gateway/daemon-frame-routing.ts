@@ -91,8 +91,6 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- host-owned ----
   hostMetrics: ['hosts', 'machines'],
-  memoryBreakdownResult: ['hosts'],
-  reclaimDiskEstimateResult: ['hosts'],
 
   // ---- conversation-owned ----
   conversationsChanged: ['conversations'],
@@ -100,7 +98,6 @@ export const DAEMON_FRAME_PORTS = {
 
   // ---- RPC replies, settled by the generic correlator (POD-318) ----
   scanReposResult: ['rpc'],
-  transcriptPathsResult: ['rpc'],
   dirOpResult: ['rpc'],
   githubCliResult: ['rpc'],
   repoOpResult: ['rpc'],
@@ -128,7 +125,6 @@ export const DAEMON_FRAME_PORTS = {
   oauthLoopbackResult: ['rpc'],
   oauthLoopbackCallback: ['rpc'],
   homeEnsureResult: ['rpc'],
-  harnessHomeInfoResult: ['rpc'],
   harnessHomeRemoveResult: ['rpc'],
   harnessInstallResult: ['rpc'],
   harnessCheckResult: ['rpc'],
@@ -137,7 +133,6 @@ export const DAEMON_FRAME_PORTS = {
   harnessResumeResult: ['rpc'],
   harnessTakeSettingsResult: ['rpc'],
   harnessRemoveChangesResult: ['rpc'],
-  harnessChangesResult: ['rpc'],
   harnessRemoveResult: ['rpc'],
   harnessCancelInstallResult: ['rpc'],
   desktopResult: ['rpc'],
@@ -251,11 +246,8 @@ export const MACHINE_SCOPE_CARRIER = {
   // The key names a machine-produced topic; the port checks it against THIS machine.
   topicPublish: 'principal',
   machineSettingsHeld: 'principal',
-  memoryBreakdownResult: 'request-correlated',
-  reclaimDiskEstimateResult: 'request-correlated',
   conversationsChanged: 'principal',
   scanReposResult: 'request-correlated',
-  transcriptPathsResult: 'request-correlated',
   dirOpResult: 'request-correlated',
   desktopResult: 'request-correlated',
   desktopHomeResult: 'request-correlated',

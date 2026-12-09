@@ -1,4 +1,3 @@
-import { firstAdminMemberId, asUserId, asMachineId } from '@podium/model'
 /**
  * #136: per-machine agent quota + machine-scoped memory breakdown.
  *
@@ -13,6 +12,8 @@ import { firstAdminMemberId, asUserId, asMachineId } from '@podium/model'
  *   4. memoryBreakdown(roots, machineId) routes to that machine.
  */
 import type { AgentQuotaWire } from '@podium/model'
+import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
+import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
@@ -52,7 +53,7 @@ async function regWithTwoDaemons() {
   const m1Out: ControlMessage[] = []
   const m2Out: ControlMessage[] = []
   await reg.gateway.attachDaemon('m1', (msg) => m1Out.push(msg))
-  await reg.gateway.attachDaemon('m2', (msg) => m2Out.push(msg))
+  await reg.gateway.attachDaemon('m2', (msg) => m2Out.push(msg), [CAP_MACHINE_QUERIES_V1])
   return { reg, store, m1Out, m2Out }
 }
 
@@ -152,8 +153,13 @@ describe('SessionRegistry.agentQuotaAll()', () => {
 describe('SessionRegistry.memoryBreakdown(roots, machineId)', () => {
   it('routes the breakdown request to the requested machine', async () => {
     const { reg, m1Out, m2Out } = await regWithTwoDaemons()
-    void await reg.modules.hosts.memoryBreakdown(['/x'], asMachineId('m2'))
-    expect(m2Out.some((m) => m.type === 'memoryBreakdownRequest')).toBe(true)
-    expect(m1Out.some((m) => m.type === 'memoryBreakdownRequest')).toBe(false)
+    const pending = reg.modules.machineQueries
+      .ask(MACHINE_QUERY_KINDS.hostMemoryBreakdown, asMachineId('m2'), {})
+      .catch((error: unknown) => error)
+    await vi.waitFor(() => expect(m2Out.some((m) => m.type === 'machineQuery')).toBe(true))
+    expect(m2Out.some((m) => m.type === 'machineQuery')).toBe(true)
+    expect(m1Out.some((m) => m.type === 'machineQuery')).toBe(false)
+    reg.modules.machineQueries.close()
+    await pending
   })
 })

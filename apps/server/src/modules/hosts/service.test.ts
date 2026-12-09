@@ -1,6 +1,6 @@
 import type { HostMetricsWire } from '@podium/model'
 import { asIssueId, asMachineId } from '@podium/model'
-import type { LiveServerMessage } from '@podium/protocol'
+import { type LiveServerMessage, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../bus'
 import { HOST_COMMANDS_TRPC, type HostState } from './registry'
@@ -23,11 +23,11 @@ function sample(usedPct: number): Omit<HostMetricsWire, 'machineId' | 'name'> {
   }
 }
 
-function harness(input: { daemonRequest: HostsDeps['daemonRequest'] }) {
+function harness(input: { queries: HostsDeps['queries'] }) {
   const deps: HostsDeps = {
     clients: () => [],
     machineName: async (id) => id,
-    daemonRequest: input.daemonRequest,
+    queries: input.queries,
   }
   return { service: new HostsService(deps, new EventBus()) }
 }
@@ -36,11 +36,9 @@ describe('reclaim disk estimate cache', () => {
   it('lists a workspace inventory without measuring its paths on a default machine', async () => {
     const request = vi.fn()
     const { service } = harness({
-      daemonRequest: {
-        request,
-        settle: vi.fn(),
-        nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['daemonRequest'],
+      queries: {
+        ask: request,
+      } as unknown as HostsDeps['queries'],
     })
     const candidates = ['first', 'second'].map((name) => ({
       issueId: asIssueId(`issue-${name}`),
@@ -82,11 +80,9 @@ describe('reclaim disk estimate cache', () => {
       measuredAt: '2026-08-23T12:00:00.000Z',
     }))
     const { service } = harness({
-      daemonRequest: {
-        request,
-        settle: vi.fn(),
-        nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['daemonRequest'],
+      queries: {
+        ask: request,
+      } as unknown as HostsDeps['queries'],
     })
 
     expect(
@@ -98,7 +94,9 @@ describe('reclaim disk estimate cache', () => {
     ).toEqual({ status: 'measuring', recoverableBytes: null, measuredAt: null })
     await vi.waitFor(() => expect(request).toHaveBeenCalledTimes(1))
     expect(request).toHaveBeenCalledWith(
-      expect.objectContaining({ machineId: asMachineId('local') }),
+      MACHINE_QUERY_KINDS.hostDiskReclaimEstimate,
+      asMachineId('local'),
+      { roots: ['/r', '/r/.worktrees/a'], reclaimRoots: ['/r/.worktrees/a'] },
     )
     await Promise.resolve()
 
@@ -164,11 +162,11 @@ describe('daemon loop minutes', () => {
     const deps: HostsDeps = {
       clients: () => [{ send: (msg: LiveServerMessage) => void sent.push(msg) }],
       machineName: async (id: string) => id,
-      daemonRequest: {
+      queries: {
         request: vi.fn(),
         settle: vi.fn(),
         nextRequestId: vi.fn(),
-      } as unknown as HostsDeps['daemonRequest'],
+      } as unknown as HostsDeps['queries'],
     }
     return { service: new HostsService(deps, bus), sent, bus }
   }

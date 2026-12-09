@@ -36,17 +36,13 @@ import {
 import {
   AgentQuotaResultMessage,
   HostMetricsMessage,
-  MemoryBreakdownResultMessage,
   QuotaHistoryResultMessage,
-  ReclaimDiskEstimateResultMessage,
   UsageResultMessage,
 } from './host'
 import {
   HarnessBackResultMessage,
   HarnessCancelInstallResultMessage,
-  HarnessChangesResultMessage,
   HarnessCheckResultMessage,
-  HarnessHomeInfoResultMessage,
   HarnessHomeRemoveResultMessage,
   HarnessInstallResultMessage,
   HarnessPauseResultMessage,
@@ -99,7 +95,6 @@ import {
 import {
   TranscriptDeltaMessage,
   TranscriptMirrorResultMessage,
-  TranscriptPathsResultMessage,
   TranscriptReadResultMessage,
 } from './transcript'
 import { MachineUninstallResultMessage } from './uninstall'
@@ -167,8 +162,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   DirOpResultMessage,
   TranscriptMirrorResultMessage,
   HostMetricsMessage,
-  MemoryBreakdownResultMessage,
-  ReclaimDiskEstimateResultMessage,
   TranscriptDeltaMessage,
   TranscriptReadResultMessage,
   FileAssetResultMessage,
@@ -222,7 +215,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  Task 11), appended at the END for index stability. */
   ConversationPrepareResultMessage,
   /** Reply to the capability-gated transcript presence batch. Appended for index stability. */
-  TranscriptPathsResultMessage,
   HarnessInstallResultMessage,
   HarnessCheckResultMessage,
   HarnessBackResultMessage,
@@ -230,9 +222,7 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   HarnessResumeResultMessage,
   HarnessTakeSettingsResultMessage,
   HarnessRemoveChangesResultMessage,
-  HarnessChangesResultMessage,
   HarnessRemoveResultMessage,
-  HarnessHomeInfoResultMessage,
   HarnessHomeRemoveResultMessage,
   /** Reply to `machineUninstallRequest` (managed installs §12 item 14),
    *  appended at the END for index stability. */

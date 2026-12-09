@@ -6,9 +6,7 @@ export const HOST_PLAIN_FAMILY = definePlainFamily({
   family: 'hosts',
   service: (state) => ({
     hosts: state.modules.hosts,
-    rpc: state.modules.rpc,
     issues: state.modules.issues,
-    repos: state.repos,
   }),
   commands: HOST_COMMANDS_TRPC,
 })

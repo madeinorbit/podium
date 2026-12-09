@@ -1,3 +1,4 @@
+import { MachineQueryError } from '@podium/client-core/machine-queries'
 // @vitest-environment happy-dom
 import '@/test-support/mock-screen-pool'
 import { GITHUB_PROJECT_INTAKE_DRAFT_KEY } from '@podium/client-core/ui-state'
@@ -28,7 +29,13 @@ const githubList = vi.fn()
 let publication = 0
 const storeListeners = new Set<() => void>()
 let storeSnapshot = {
-  trpc: { repos: { githubList: { query: githubList } } },
+  trpc: {
+    machineQueries: {
+      ask: {
+        query: async (...args: unknown[]) => ({ ok: true, answer: await githubList(...args) }),
+      },
+    },
+  },
   uiState,
   publication,
 }
@@ -97,13 +104,29 @@ afterEach(() => {
   vi.clearAllMocks()
   publication = 0
   storeSnapshot = {
-    trpc: { repos: { githubList: { query: githubList } } },
+    trpc: {
+      machineQueries: {
+        ask: {
+          query: async (...args: unknown[]) => ({ ok: true, answer: await githubList(...args) }),
+        },
+      },
+    },
     uiState,
     publication,
   }
 })
 
 describe('GitHub project intake', () => {
+  it('shows the offline sentence and retries the refused query', async () => {
+    githubList
+      .mockRejectedValueOnce(new MachineQueryError('machine-offline', 'offline'))
+      .mockResolvedValue({ status: { state: 'ready', login: 'octocat' }, repositories: [] })
+    render(<GitHubProjectIntake machine={machine()} homePath="/home/ada" onClone={vi.fn()} />)
+    await screen.findByText('laptop is offline. Start Podium on it and try again.')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(githubList).toHaveBeenCalledTimes(2))
+  })
+
   it('does not rerender when a store publication leaves its selected fields unchanged', async () => {
     githubList.mockResolvedValue({ status: { state: 'ready', login: 'octocat' }, repositories: [] })
     let updates = 0
@@ -159,7 +182,10 @@ describe('GitHub project intake', () => {
     ).toBe(true)
     githubList.mockResolvedValue({ status: { state: 'ready', login: 'octocat' }, repositories: [] })
     fireEvent.click(screen.getByRole('button', { name: 'Check again' }))
-    expect(githubList).toHaveBeenCalledWith({ machineId: 'laptop' })
+    expect(githubList).toHaveBeenCalledWith(
+      { machineId: 'laptop', kind: 'github.list', request: {} },
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
     expect(await screen.findByText('Signed in as octocat')).toBeTruthy()
     expect(screen.queryByText('GitHub CLI is not installed')).toBeNull()
   })
@@ -176,7 +202,12 @@ describe('GitHub project intake', () => {
 
     fireEvent.focus(window)
 
-    await waitFor(() => expect(githubList).toHaveBeenCalledWith({ machineId: 'laptop' }))
+    await waitFor(() =>
+      expect(githubList).toHaveBeenCalledWith(
+        { machineId: 'laptop', kind: 'github.list', request: {} },
+        expect.objectContaining({ signal: expect.any(AbortSignal) }),
+      ),
+    )
     expect(await screen.findByText('Signed in as octocat')).toBeTruthy()
   })
 

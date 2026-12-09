@@ -24,6 +24,7 @@ import {
 } from '@podium/harness/store'
 import { createLogger } from '@podium/logger'
 import type { AgentKind, SessionId } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   admitContextReadResult,
   type ContextReadResult,
@@ -32,6 +33,7 @@ import {
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { managementAccountFor, resolveManagementAccount } from '../harness-management.js'
+import { registerQueryKind } from '../machine-queries/kinds'
 import { sessionHomeFor } from '../session-harness-context'
 import type { ControlHandlers, DaemonContext } from './context'
 
@@ -314,10 +316,9 @@ export async function readTranscriptMirror(
  * Only ENOENT/ENOTDIR prove absence; permissions and I/O errors leave the path
  * recorded so an uncertain answer cannot become a permanent-looking gap. */
 export async function checkTranscriptPaths(
-  ctx: Pick<DaemonContext, 'send'>,
-  msg: Extract<ControlMessage, { type: 'transcriptPathsRequest' }>,
-): Promise<void> {
-  const paths = [...new Set(msg.paths)]
+  requestedPaths: string[],
+): Promise<{ missingPaths: string[] }> {
+  const paths = [...new Set(requestedPaths)]
   const missingPaths: string[] = []
   let next = 0
   await Promise.all(
@@ -334,12 +335,12 @@ export async function checkTranscriptPaths(
       }
     }),
   )
-  ctx.send({ type: 'transcriptPathsResult', requestId: msg.requestId, missingPaths })
+  return { missingPaths }
 }
 
 export const transcriptHandlers: Pick<
   ControlHandlers,
-  'transcriptRead' | 'transcriptMirrorRead' | 'transcriptPathsRequest' | 'transcriptContextRequest'
+  'transcriptRead' | 'transcriptMirrorRead' | 'transcriptContextRequest'
 > = {
   transcriptContextRequest: (ctx, msg) => {
     void readTranscriptContext(ctx, msg)
@@ -350,7 +351,8 @@ export const transcriptHandlers: Pick<
   transcriptMirrorRead: (ctx, msg) => {
     void readTranscriptMirror(ctx, msg)
   },
-  transcriptPathsRequest: (ctx, msg) => {
-    void checkTranscriptPaths(ctx, msg)
-  },
 }
+
+registerQueryKind(MACHINE_QUERY_KINDS.transcriptPaths, (request) =>
+  checkTranscriptPaths(request.paths),
+)

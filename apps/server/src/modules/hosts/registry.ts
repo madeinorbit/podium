@@ -23,17 +23,13 @@ import {
   registryClassificationErrors,
   type TransportTag,
 } from '@podium/commands'
-import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import type { RegistryModules } from '../../relay'
-import type { RepoRegistry } from '../../repo-registry'
 
 /** Exactly what the host family reaches, named. */
 export interface HostState {
   readonly hosts: RegistryModules['hosts']
-  readonly rpc: RegistryModules['rpc']
   readonly issues: RegistryModules['issues']
-  readonly repos: RepoRegistry
 }
 
 export type HostHandler<In, Out> = (state: HostState, input: In) => Out
@@ -45,41 +41,7 @@ export interface HostCommand {
   readonly handler: HostHandler<any, unknown>
 }
 
-/** The same registered roots for request and topic producers; no client paths. */
-export async function memoryBreakdownRoots(
-  state: Pick<HostState, 'repos' | 'rpc'>,
-  machineId?: import('@podium/model').MachineId,
-): Promise<string[]> {
-  const repoPaths = await state.repos.list(machineId)
-  const { repositories } = await state.rpc.scanRepos(
-    repoPaths,
-    { includeHome: false, maxDepth: 0 },
-    machineId ?? undefined,
-  )
-  const roots = [
-    ...new Set(repositories.flatMap((r) => [r.path, ...r.worktrees.map((w) => w.path)])),
-  ]
-  return roots
-}
-
 export const HOST_COMMANDS_TRPC = {
-  memoryBreakdown: {
-    contract: HOST_CONTRACTS.memoryBreakdown,
-    handler: (async (state, input) => {
-      const machineId = input?.machineId
-      const roots = await memoryBreakdownRoots(state, machineId)
-      const breakdown = await state.hosts.memoryBreakdown(roots, machineId)
-      if (!breakdown) {
-        // The M5 refusal the contract's errorConsistency points at: unreachable
-        // is a TIMEOUT and stays distinguishable from an unauthorized machine.
-        throw new TRPCError({
-          code: 'TIMEOUT',
-          message: 'no daemon answered the memory breakdown request',
-        })
-      }
-      return breakdown
-    }) satisfies HostHandler<z.infer<(typeof HOST_CONTRACTS)['memoryBreakdown']['input']>, unknown>,
-  },
   reclaimInventory: {
     contract: HOST_CONTRACTS.reclaimInventory,
     handler: (async (state, input) => {

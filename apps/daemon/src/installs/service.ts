@@ -7,7 +7,7 @@ import {
 } from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
 import type { BuiltinHarnessKind, Inventory } from '@podium/model'
-import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
+import type { HarnessAction, HarnessActionResult } from '@podium/protocol'
 import { HomeHarness } from '@podium/protocol'
 import type { DaemonHarnessRuntime } from '../harness-runtime'
 import { listHomeEditRecords, removeHomeEditRecords } from '../home-edit-service'
@@ -79,7 +79,7 @@ export class HarnessInstalls {
   }
 
   async run(
-    action: HarnessInstallAction,
+    action: HarnessAction,
     harness: BuiltinHarnessKind,
     confirmedConversations?: string[],
   ): Promise<HarnessActionResult> {

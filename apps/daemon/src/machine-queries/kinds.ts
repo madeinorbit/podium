@@ -17,6 +17,7 @@ import type {
   QueryAnswer,
   QueryParsedRequest,
 } from '@podium/protocol'
+import type { DaemonContext } from '../control/context'
 
 /** What a handler gets besides the request. */
 export interface QueryRunContext {
@@ -32,6 +33,10 @@ export interface QueryRunContext {
   readonly refreshModelCatalog?: (
     signal: AbortSignal,
   ) => Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.refreshModelCatalog>>
+  /** Live machine services, supplied by this daemon's runner, never by the registry. */
+  readonly sessions: DaemonContext['sessions']
+  readonly workerClient: DaemonContext['workerClient']
+  readonly harnessInstalls?: DaemonContext['harnessInstalls']
 }
 
 /** An outcome of the question a person should read: answered `failed` with this message. */

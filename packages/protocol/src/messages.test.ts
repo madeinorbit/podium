@@ -521,7 +521,6 @@ describe('ControlMessage (server -> daemon)', () => {
       timeoutMs: 20_000,
     },
     { type: 'machineQueryCancel', id: '6f1c2a4e-1b7d-4c55-9a3e-2d8f0b6c7e91' },
-    { type: 'githubCliRequest', requestId: 'gh1', action: 'status' },
     {
       type: 'githubCliRequest',
       requestId: 'gh2',
@@ -892,51 +891,18 @@ describe('host metrics messages', () => {
   })
 })
 
-describe('memory breakdown messages', () => {
-  it('round-trips a memoryBreakdownRequest control message', () => {
-    const msg = {
-      type: 'memoryBreakdownRequest' as const,
-      requestId: 'mb1',
-      roots: ['/src/app', '/src/lib'],
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips a memoryBreakdownResult daemon message', () => {
-    const msg = {
-      type: 'memoryBreakdownResult' as const,
-      requestId: 'mb1',
-      hostname: 'podium-host',
+describe('memory breakdown query payload', () => {
+  it.each([true, false])('parses a supported=%s answer', (supported) => {
+    const answer = {
+      hostname: 'machine',
       sampledAt: '2026-06-11T00:00:00.000Z',
-      supported: true,
-      memory: { totalBytes: 32, availableBytes: 16, swapTotalBytes: 0, swapFreeBytes: 0 },
-      agents: [{ sessionId: asSessionId('s1'), bytes: 4, processCount: 3 }],
-      projects: [
-        {
-          root: '/src/app',
-          bytes: 2,
-          processCount: 2,
-          topProcesses: [{ name: 'node', bytes: 2 }],
-        },
-      ],
-      otherBytes: 10,
-    }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips an unsupported (non-Linux) result with empty groups', () => {
-    const msg = {
-      type: 'memoryBreakdownResult' as const,
-      requestId: 'mb2',
-      hostname: 'mac',
-      sampledAt: '2026-06-11T00:00:00.000Z',
-      supported: false,
+      supported,
       memory: { totalBytes: 32, availableBytes: 16, swapTotalBytes: 0, swapFreeBytes: 0 },
       agents: [],
       projects: [],
       otherBytes: 16,
     }
-    expect(parseDaemonMessage(encode(msg))).toEqual(msg)
+    expect(MACHINE_QUERY_KINDS.hostMemoryBreakdown.answer.parse(answer)).toEqual(answer)
   })
 })
 
@@ -1407,30 +1373,14 @@ describe('parseServerMessageLenient (wire v2 feed frames)', () => {
   })
 })
 
-describe('reclaim disk estimate messages', () => {
-  it('round-trips the server-derived root sets', () => {
-    const msg = {
-      type: 'reclaimDiskEstimateRequest' as const,
-      requestId: 'rd1',
-      roots: ['/r', '/r/.worktrees/a'],
-      reclaimRoots: ['/r/.worktrees/a'],
-    }
-    expect(parseControlMessage(encode(msg))).toEqual(msg)
-  })
-
-  it('round-trips measured bytes and an unknown/error result', () => {
-    const ready = {
-      type: 'reclaimDiskEstimateResult' as const,
-      requestId: 'rd1',
-      recoverableBytes: 7 * 1024 ** 3,
-      measuredAt: '2026-08-23T12:00:00.000Z',
-    }
-    expect(parseDaemonMessage(encode(ready))).toEqual(ready)
-    const unknown = {
-      type: 'reclaimDiskEstimateResult' as const,
-      requestId: 'rd2',
-      error: 'timed out',
-    }
-    expect(parseDaemonMessage(encode(unknown))).toEqual(unknown)
+describe('reclaim disk estimate query payload', () => {
+  it('parses server-derived root sets and measured or unknown answers', () => {
+    const request = { roots: ['/r', '/r/tree'], reclaimRoots: ['/r/tree'] }
+    expect(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.request.parse(request)).toEqual(request)
+    for (const answer of [
+      { recoverableBytes: 7, measuredAt: '2026-08-23T12:00:00.000Z' },
+      { error: 'timed out' },
+    ])
+      expect(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.answer.parse(answer)).toEqual(answer)
   })
 })

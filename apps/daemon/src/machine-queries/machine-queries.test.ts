@@ -19,6 +19,9 @@ import '../control/discovery'
 import '../control/files'
 import '../control/git-queries'
 import '../control/inventory'
+import '../control/exec'
+import '../control/transcripts'
+import '../installs/control'
 import { createQueryKinds, machineQueryKinds, QueryFailure } from './kinds'
 import { MachineQueryRunner } from './runner'
 
@@ -48,7 +51,7 @@ function harness() {
     send: (message) => {
       if (message.type === 'machineQueryAnswer') sent.push(message)
     },
-    context: () => ({ homeDir: undefined }),
+    context: () => ({ homeDir: undefined, sessions: {} as never, workerClient: {} as never }),
   })
   const ask = (request: unknown, options: { kind?: string; timeoutMs?: number } = {}) => {
     const id = randomUUID()
@@ -294,7 +297,7 @@ describe("the daemon's kinds", () => {
       send: (message) => {
         if (message.type === 'machineQueryAnswer') sent.push(message)
       },
-      context: () => ({ homeDir: undefined }),
+      context: () => ({ homeDir: undefined, sessions: {} as never, workerClient: {} as never }),
     })
     const id = randomUUID()
     runner.onQuery({
@@ -307,5 +310,31 @@ describe("the daemon's kinds", () => {
     await vi.waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).toMatchObject({ id, ok: false, reason: 'failed' })
     expect(sent[0]?.ok === false && (sent[0].message ?? '').length > 0).toBe(true)
+  })
+})
+
+describe('small queries use their daemon context', () => {
+  it('disk estimation uses the worker supplied by this daemon', async () => {
+    const runJob = vi.fn(async () => ({
+      recoverableBytes: 123,
+      measuredAt: '2026-12-09T00:00:00.000Z',
+    }))
+    const registered = machineQueryKinds.get(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.kind)!
+    const answer = await registered.handler(
+      { roots: ['/repo'], reclaimRoots: ['/repo/tree'] },
+      {
+        signal: new AbortController().signal,
+        homeDir: '/home/fixture',
+        sessions: {} as never,
+        workerClient: { runJob } as never,
+      },
+    )
+    expect(answer).toEqual({ recoverableBytes: 123, measuredAt: '2026-12-09T00:00:00.000Z' })
+    expect(runJob).toHaveBeenCalledExactlyOnceWith(
+      'reclaimDiskEstimate',
+      { roots: ['/repo'], reclaimRoots: ['/repo/tree'] },
+      130_000,
+      false,
+    )
   })
 })

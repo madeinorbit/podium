@@ -1,13 +1,18 @@
+import {
+  askMachine,
+  isMachineQueryError,
+  machineQueryReasonText,
+} from '@podium/client-core/machine-queries'
 import { GITHUB_PROJECT_INTAKE_DRAFT_KEY } from '@podium/client-core/ui-state'
 import type { MachineFacts } from '@podium/model'
 import { isAbsoluteMachinePath } from '@podium/model'
 import { joinMachinePath, machinePresence } from '@podium/model/browser'
 import type { GitHubCliStatusWire, GitHubRepositoryWire } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { Check, Copy, Download, ExternalLink, GitFork, RefreshCw, Search } from 'lucide-react'
 import type { JSX } from 'react'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { formatAppError } from '@/app/AppErrorPage'
-import { MachinePresenceText } from '@/components/machine-presence'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useSettingsDraft } from '@/features/settings/readers'
@@ -63,6 +68,7 @@ export function GitHubProjectIntake({
   const [cloning, setCloning] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  const request = useRef<AbortController | null>(null)
 
   const machineId = machine?.id
   const machineOnline = machine?.online === true
@@ -71,32 +77,52 @@ export function GitHubProjectIntake({
 
   const refresh = useCallback(
     async (force = false) => {
-      if (!machineOnline || !machineId) return
+      if (!machineId || (!machineOnline && !force)) return
       if (knownMissing && !force) {
         setStatus({ state: 'missing' })
         setRepositories([])
         return
       }
+      request.current?.abort()
+      const current = new AbortController()
+      request.current = current
       setChecking(true)
       setError(null)
       try {
-        const result = await trpc.repos.githubList.query({ machineId })
+        const result = await askMachine(
+          trpc,
+          MACHINE_QUERY_KINDS.githubList,
+          machineId,
+          {},
+          { signal: current.signal },
+        )
+        if (current.signal.aborted) return
         setStatus(result.status)
         setRepositories(result.repositories ?? [])
         setError(result.error ?? null)
       } catch (cause) {
-        setError(formatAppError(cause, 'Could not check GitHub CLI'))
+        if (current.signal.aborted) return
+        setStatus(null)
+        setRepositories([])
+        setError(
+          isMachineQueryError(cause)
+            ? (machineQueryReasonText(cause, machine?.name ?? machineId) ?? null)
+            : formatAppError(cause, 'Could not check GitHub CLI'),
+        )
       } finally {
-        setChecking(false)
+        if (request.current === current) setChecking(false)
       }
     },
-    [knownMissing, machineId, machineOnline, trpc],
+    [knownMissing, machineId, machineOnline, machine?.name, trpc],
   )
 
   useEffect(() => {
     setStatus(null)
     setRepositories([])
     void refresh()
+    return () => {
+      request.current?.abort()
+    }
   }, [refresh])
 
   useEffect(() => {
@@ -161,7 +187,10 @@ export function GitHubProjectIntake({
   if (machinePresence(machine) !== 'Online') {
     return (
       <p className="p-4 text-xs text-muted-foreground">
-        {machine.name} · <MachinePresenceText machine={machine} />. Your GitHub selection is saved.
+        {machine.name} is offline. Start Podium on it and try again. Your GitHub selection is saved.
+        <Button size="sm" variant="outline" onClick={() => void refresh(true)} disabled={checking}>
+          Try again
+        </Button>
       </p>
     )
   }
@@ -365,6 +394,14 @@ export function GitHubProjectIntake({
         {error && (
           <div className="mt-3">
             <SetupError>{error}</SetupError>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => void refresh(true)}
+              disabled={checking}
+            >
+              Try again
+            </Button>
           </div>
         )}
       </div>

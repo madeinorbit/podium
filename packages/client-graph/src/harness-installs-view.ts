@@ -1,8 +1,19 @@
-import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
+import {
+  askMachine,
+  isMachineQueryError,
+  type MachineQueryApi,
+  machineQueryReasonText,
+} from '@podium/client-core/machine-queries'
+import {
+  type HarnessAction,
+  type HarnessActionResult,
+  type HarnessInstallAction,
+  MACHINE_QUERY_KINDS,
+} from '@podium/protocol'
 import type { MachineHarness } from './machine-harness'
 import { RequestAnswer } from './request-answer'
 
-export interface HarnessInstallClient {
+export interface HarnessInstallClient extends MachineQueryApi {
   harnessInstalls: {
     action: {
       mutate(input: {
@@ -20,10 +31,27 @@ export class HarnessInstallAnswer extends RequestAnswer<HarnessActionResult> {
   async run(
     client: HarnessInstallClient,
     row: MachineHarness,
-    action: HarnessInstallAction,
+    action: HarnessAction,
     confirmedConversations?: string[],
   ): Promise<void> {
     await this.load(async () => {
+      if (action === 'home-info' || action === 'changes') {
+        try {
+          return await askMachine(
+            client,
+            action === 'home-info'
+              ? MACHINE_QUERY_KINDS.harnessHomeInfo
+              : MACHINE_QUERY_KINDS.harnessChanges,
+            row.machine.id,
+            { harness: row.kind },
+          )
+        } catch (error) {
+          if (isMachineQueryError(error)) {
+            throw new Error(machineQueryReasonText(error, row.machine.name) ?? error.message)
+          }
+          throw error
+        }
+      }
       const result = await client.harnessInstalls.action.mutate({
         machineId: row.machine.id,
         harness: row.kind,

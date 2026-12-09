@@ -18,14 +18,16 @@ export const HarnessInstallAction = z.enum([
   'resume',
   'take-settings',
   'remove-changes',
-  'changes',
   'remove',
-  'home-info',
   'remove-home',
   /** Stop a running `install`; that install answers `cancelled` (POD-7471). */
   'cancel-install',
 ])
 export type HarnessInstallAction = z.infer<typeof HarnessInstallAction>
+
+/** View and local service actions include the two machine queries. The changing wire accepts only HarnessInstallAction. */
+export const HarnessAction = z.union([HarnessInstallAction, z.enum(['home-info', 'changes'])])
+export type HarnessAction = z.infer<typeof HarnessAction>
 
 /** A posture edit in the person's folder, with its original value and ownership test. */
 export const HarnessHomeChange = z.object({
@@ -138,16 +140,6 @@ export const HarnessRemoveChangesResultMessage = z.object({
   ...result,
 })
 export type HarnessRemoveChangesResultMessage = z.infer<typeof HarnessRemoveChangesResultMessage>
-export const HarnessChangesRequestMessage = z.object({
-  type: z.literal('harnessChangesRequest'),
-  ...request,
-})
-export type HarnessChangesRequestMessage = z.infer<typeof HarnessChangesRequestMessage>
-export const HarnessChangesResultMessage = z.object({
-  type: z.literal('harnessChangesResult'),
-  ...result,
-})
-export type HarnessChangesResultMessage = z.infer<typeof HarnessChangesResultMessage>
 export const HarnessRemoveRequestMessage = z.object({
   type: z.literal('harnessRemoveRequest'),
   ...request,
@@ -175,16 +167,6 @@ export const HarnessActionResult = z.object(result).omit({ requestId: true })
 export type HarnessActionResult = z.infer<typeof HarnessActionResult>
 
 /** A separate destructive action: the confirmation names the conversations inspected first. */
-export const HarnessHomeInfoRequestMessage = z.object({
-  type: z.literal('harnessHomeInfoRequest'),
-  ...request,
-})
-export type HarnessHomeInfoRequestMessage = z.infer<typeof HarnessHomeInfoRequestMessage>
-export const HarnessHomeInfoResultMessage = z.object({
-  type: z.literal('harnessHomeInfoResult'),
-  ...result,
-})
-export type HarnessHomeInfoResultMessage = z.infer<typeof HarnessHomeInfoResultMessage>
 export const HarnessHomeRemoveRequestMessage = z.object({
   type: z.literal('harnessHomeRemoveRequest'),
   ...request,

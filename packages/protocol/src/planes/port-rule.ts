@@ -55,10 +55,6 @@ export const HOST_EDGE_FRAMES = [
   'sessionOpenUrlDismiss',
   // Live model enumeration (POD-1466): the host edge, request-correlated.
   'hostMetrics',
-  'memoryBreakdownRequest',
-  'memoryBreakdownResult',
-  'reclaimDiskEstimateRequest',
-  'reclaimDiskEstimateResult',
   // PTY / agent-frame streams.
   'agentFrame',
   'agentFrameBatch',
@@ -100,8 +96,6 @@ export const HOST_EDGE_FRAMES = [
   'transcriptReadResult',
   'transcriptMirrorRead',
   'transcriptMirrorResult',
-  'transcriptPathsRequest',
-  'transcriptPathsResult',
   'transcriptContextRequest',
 ] as const
 export type HostEdgeFrame = (typeof HOST_EDGE_FRAMES)[number]

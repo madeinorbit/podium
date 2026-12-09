@@ -14,12 +14,7 @@ export async function runHarnessAction(
   input: z.infer<typeof harnessInstallActionInput>,
 ): Promise<HarnessActionResult> {
   const ownership = await ownershipSnapshotFromMachines(modules.machines)
-  const failure = checkMachineVerb(
-    principal,
-    input.machineId,
-    ownership,
-    input.action === 'changes' ? 'use' : 'manage',
-  )
+  const failure = checkMachineVerb(principal, input.machineId, ownership, 'manage')
   if (failure)
     throw new TRPCError({
       code: failure === 'absent' ? 'NOT_FOUND' : 'FORBIDDEN',

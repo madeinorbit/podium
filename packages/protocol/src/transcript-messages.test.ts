@@ -17,21 +17,6 @@ const item: TranscriptItem = {
   text: 'hello',
 }
 
-it('round-trips a batched transcript presence request and confirmed missing paths', () => {
-  const request = {
-    type: 'transcriptPathsRequest' as const,
-    requestId: 'tp1',
-    paths: ['/transcripts/present.jsonl', '/transcripts/pruned.jsonl'],
-  }
-  const result = {
-    type: 'transcriptPathsResult' as const,
-    requestId: 'tp1',
-    missingPaths: ['/transcripts/pruned.jsonl'],
-  }
-  expect(parseControlMessage(encode(request))).toEqual(request)
-  expect(parseDaemonMessage(encode(result))).toEqual(result)
-})
-
 describe('transcript read (server -> daemon)', () => {
   it('round-trips a transcriptRead control message (with anchor + session metadata)', () => {
     const msg = {

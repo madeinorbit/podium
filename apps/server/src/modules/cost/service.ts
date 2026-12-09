@@ -1,3 +1,4 @@
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { readIssues } from '../issues/issue-reader'
 /**
  * WHAT A TASK COST (POD-1858) — the read path, and the fold that fills it.
@@ -67,7 +68,7 @@ import { formatIssueRef } from '@podium/protocol'
 import type { SessionStore } from '../../store'
 import type { TranscriptCostRecord } from '../../store/transcript-costs'
 import type { SessionRow } from '../../store/types'
-import type { DaemonRpcService } from '../machines/rpc'
+import type { MachineQueryService } from '../machine-queries/service'
 import { cohortOfOwnTotals } from './comparison-cohort'
 
 /**
@@ -111,10 +112,7 @@ export class CostService {
 
   constructor(
     private readonly store: SessionStore,
-    private readonly rpc?: Pick<
-      DaemonRpcService,
-      'canCheckTranscriptPaths' | 'missingTranscriptPaths'
-    >,
+    private readonly queries?: Pick<MachineQueryService, 'ask'>,
   ) {}
 
   /**
@@ -543,7 +541,6 @@ export class CostService {
     const checks = new Map<string, Promise<boolean>>()
     const now = Date.now()
     for (const [machine, nativeIds] of byMachine) {
-      const canCheck = this.rpc?.canCheckTranscriptPaths(machine) === true
       const uncached = new Set<string>()
       for (const [nativeId, path] of await this.store.conversations.registry.pathsByNativeIds(
         machine,
@@ -552,17 +549,15 @@ export class CostService {
         if (!path) continue
         paths.set(transcriptKey(machine, nativeId), path)
         const key = transcriptKey(machine, path)
-        if (!canCheck) {
-          checks.set(key, Promise.resolve(true))
-          continue
-        }
         const cached = this.transcriptPresence.get(key)
         if (cached && cached.expiresAt > now) checks.set(key, cached.recorded)
         else uncached.add(path)
       }
       if (uncached.size === 0) continue
       const checked = (
-        this.rpc?.missingTranscriptPaths(machine, [...uncached]) ?? Promise.resolve([])
+        this.queries
+          ?.ask(MACHINE_QUERY_KINDS.transcriptPaths, machine, { paths: [...uncached] })
+          .then((answer) => answer.missingPaths) ?? Promise.resolve([])
       ).then(
         (missing) => new Set(missing),
         () => new Set<string>(),

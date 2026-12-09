@@ -8,7 +8,7 @@ import {
 } from '@podium/harness/browser'
 import { lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, HarnessInstallProgress } from '@podium/model'
-import { CAP_HARNESS_INSTALL_CANCEL, type HarnessInstallAction } from '@podium/protocol'
+import { CAP_HARNESS_INSTALL_CANCEL, type HarnessAction } from '@podium/protocol'
 import { compareShallow } from 'mobx'
 import type { MachineModel } from './synced-models'
 
@@ -159,11 +159,11 @@ export class MachineHarness {
       !['installing', 'removing'].includes(this.state)
     )
   }
-  @lazy({ equals: compareShallow }) get actions(): readonly HarnessInstallAction[] {
+  @lazy({ equals: compareShallow }) get actions(): readonly HarnessAction[] {
     if (this.state === 'installing') return this.canCancel ? ['cancel-install'] : []
     if (this.state === 'removing') return []
     if (this.state === 'shared') return ['remove']
-    const actions: HarnessInstallAction[] = []
+    const actions: HarnessAction[] = []
     // A failed first install leaves the row with no release: offer it again.
     if (!this.managed || this.noUsableRelease) actions.push('install')
     if (this.managed) {
@@ -177,7 +177,7 @@ export class MachineHarness {
     if (this.inventory?.management?.homeVariable) actions.push('home-info')
     return actions
   }
-  actionLabel(action: HarnessInstallAction): string {
+  actionLabel(action: HarnessAction): string {
     switch (action) {
       case 'home-info':
         return 'Podium home…'

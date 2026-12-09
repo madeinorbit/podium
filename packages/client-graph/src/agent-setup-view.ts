@@ -16,7 +16,7 @@
 import type { HarnessInstallBlock } from '@podium/harness/browser'
 import { companion, lazy } from '@podium/mobx-helpers'
 import type { BuiltinHarnessKind, SessionId } from '@podium/model'
-import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
+import type { HarnessAction, HarnessActionResult } from '@podium/protocol'
 import { action, compareShallow, observable, observableRef, runInAction } from 'mobx'
 import { HarnessInstallAnswer, type HarnessInstallClient } from './harness-installs-view'
 import type { MachineHarness } from './machine-harness'
@@ -114,7 +114,7 @@ function rowField<V>(row: MachineHarness, key: 'progress' | 'lastError'): V | un
 }
 
 /** Actions POD-7471 adds; spelled as strings until the protocol enum has them. */
-const CANCEL = 'cancel-install' as HarnessInstallAction
+const CANCEL = 'cancel-install' as HarnessAction
 
 // ---------------------------------------------------------------------------
 // Groups
@@ -212,7 +212,7 @@ export class AgentSetupItem {
   /** The answer to the last action this opening ran for the harness. */
   readonly answer = new HarnessInstallAnswer()
   /** The action that answer belongs to. */
-  @observable accessor lastAction: HarnessInstallAction | null = null
+  @observable accessor lastAction: HarnessAction | null = null
 
   constructor(
     readonly row: MachineHarness,
@@ -428,7 +428,7 @@ export class AgentSetupItem {
   }
 
   /** Run one existing harness action; its answer stays on this item. */
-  @action run(next: HarnessInstallAction, confirmedConversations?: string[]): void {
+  @action run(next: HarnessAction, confirmedConversations?: string[]): void {
     this.lastAction = next
     void this.answer.run(this.view.client, this.row, next, confirmedConversations)
   }
@@ -715,11 +715,11 @@ export type AgentSetupSectionKey = 'install' | 'updates' | 'own' | 'home' | 'rem
 export interface AgentSetupSection {
   readonly key: AgentSetupSectionKey
   readonly title: string
-  readonly actions: readonly HarnessInstallAction[]
+  readonly actions: readonly HarnessAction[]
 }
 
 /** Partial: an action a later protocol adds lands in Install rather than vanishing. */
-const SECTION_OF: Readonly<Partial<Record<HarnessInstallAction, AgentSetupSectionKey>>> = {
+const SECTION_OF: Readonly<Partial<Record<HarnessAction, AgentSetupSectionKey>>> = {
   install: 'install',
   check: 'updates',
   back: 'updates',
@@ -822,7 +822,7 @@ export class AgentSetupDetail {
 
   /** Every MachineHarness action, grouped; none is dropped. */
   @lazy({ equals: compareShallowSections }) get sections(): readonly AgentSetupSection[] {
-    const byKey = new Map<AgentSetupSectionKey, HarnessInstallAction[]>()
+    const byKey = new Map<AgentSetupSectionKey, HarnessAction[]>()
     for (const next of this.row.actions) {
       // Cancel belongs to the installing row in the list, not to the harness page.
       if (next === CANCEL) continue
@@ -838,21 +838,21 @@ export class AgentSetupDetail {
     })
   }
 
-  label(next: HarnessInstallAction): string {
+  label(next: HarnessAction): string {
     if (next === 'install' && this.item.status === 'failed') return 'Try again'
     if (next === 'pause') return 'Turn off automatic updates'
     if (next === 'resume') return 'Turn on automatic updates'
     return this.row.actionLabel(next)
   }
 
-  disabled(next: HarnessInstallAction): boolean {
+  disabled(next: HarnessAction): boolean {
     if (!this.item.canAct) return true
     if (next === 'install') return !this.item.installable
     return false
   }
 
   /** A press on one action: remove and home removal ask first. */
-  @action press(next: HarnessInstallAction): void {
+  @action press(next: HarnessAction): void {
     if (this.disabled(next)) return
     if (next === 'remove') {
       this.confirmingRemove = true
@@ -889,6 +889,17 @@ export class AgentSetupDetail {
   @lazy get waiting(): boolean {
     return this.item.answer.loading
   }
+  @lazy get canRetryRead(): boolean {
+    return (
+      !!this.error &&
+      !this.item.answer.loading &&
+      (this.item.lastAction === 'home-info' || this.item.lastAction === 'changes')
+    )
+  }
+  @action retryRead(): void {
+    if (this.canRetryRead && this.item.lastAction) this.item.run(this.item.lastAction)
+  }
+
   @lazy get error(): string | undefined {
     return this.item.answer.error ?? this.answer?.error ?? undefined
   }

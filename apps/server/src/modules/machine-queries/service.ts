@@ -124,6 +124,8 @@ export interface MachineQueryServiceDeps {
     | undefined
   /** The workspace's stored facts, which `mayAsk` and a kind's preparation (`forMachine`) read. */
   readonly store: MayAskInput['store']
+  /** Management access for queries that inspect a Podium-owned harness home. */
+  readonly mayManageMachine?: (member: UserId, machineId: MachineId) => Promise<boolean>
   readonly now?: () => number
 }
 
@@ -339,6 +341,7 @@ export class MachineQueryService {
         machines: access.machines,
         mayUseMachine: access.mayUseMachine,
         store: this.deps.store,
+        mayManageMachine: this.deps.mayManageMachine,
       })
     }
     const prepared = definition.forMachine

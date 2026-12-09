@@ -50,7 +50,6 @@ import {
   CAP_TERMINAL_PICTURE_V1,
   CAP_TOPICS_V1,
   CAP_TRANSCRIPT_CONTEXT,
-  CAP_TRANSCRIPT_PATHS,
   type CapabilityRef,
   createDefaultAuthRegistry,
   createHandshakeAcceptor,
@@ -193,7 +192,6 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       // POD-7689: this server sends settings to, and reads the held list of, a daemon that
       // accepted this.
       MACHINE_SETTINGS_CAPABILITY,
-      CAP_TRANSCRIPT_PATHS,
       // POD-7503: root-addressed file and repo-op requests are checked against
       // their repository on disk; the server sends them only when accepted.
       CAP_REPO_ROOT_CHECK,

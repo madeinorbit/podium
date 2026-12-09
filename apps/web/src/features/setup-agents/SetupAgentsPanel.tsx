@@ -1112,6 +1112,11 @@ const Answers = observer(function Answers({ detail }: { detail: AgentSetupDetail
         </p>
       )}
       {detail.error && <Notice tone="warn">{detail.error}</Notice>}
+      {detail.canRetryRead && (
+        <Button size="sm" variant="outline" onClick={() => detail.retryRead()}>
+          Try again
+        </Button>
+      )}
       {detail.pendingSessionsNote && <Notice>{detail.pendingSessionsNote}</Notice>}
       {changes && (
         <section aria-label="Podium’s changes" className="mx-4 mt-3 space-y-2 sm:mx-[22px]">

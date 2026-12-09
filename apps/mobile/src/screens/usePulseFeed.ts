@@ -1,3 +1,4 @@
+import { askMachine } from '@podium/client-core/machine-queries'
 import type { MachineTargetUnavailableReasons } from '@podium/client-core/values'
 import { type MachineCapacityReadings, machineViewsFromWire } from '@podium/client-core/values'
 import { instancePreferences } from '@podium/client-graph/instance-preferences'
@@ -5,6 +6,7 @@ import type { MobxPool } from '@podium/client-graph/pool'
 import type { PulseView } from '@podium/client-graph/pulse-view'
 import type { MachineFacts, MachineId, MachineQuotaWire, UsageBucketWire } from '@podium/model'
 import type { HostMemoryBreakdown } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
@@ -212,7 +214,12 @@ export function usePulseFeed(pulse: PulseView | null): PulseFeed {
             throw new Error('capacity refresh superseded')
           }
           try {
-            const breakdown = await trpc.hosts.memoryBreakdown.mutate({ machineId: machine.id })
+            const breakdown = await askMachine(
+              trpc,
+              MACHINE_QUERY_KINDS.hostMemoryBreakdown,
+              machine.id,
+              {},
+            )
             publish(machine.id, { status: 'fulfilled', value: breakdown })
             return breakdown
           } catch (reason) {

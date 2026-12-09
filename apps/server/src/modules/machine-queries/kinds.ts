@@ -29,6 +29,8 @@ export interface MayAskInput<Q extends AnyMachineQueryKind = AnyMachineQueryKind
   readonly machines: Pick<MachinesService, 'capabilityRejection' | 'machineName'>
   /** May this member use this machine now (`use`, with today's role and grants)? */
   readonly mayUseMachine: (member: UserId, machineId: MachineId) => Promise<boolean>
+  /** Management access for queries that inspect a Podium-owned harness home. */
+  readonly mayManageMachine?: (member: UserId, machineId: MachineId) => Promise<boolean>
   /** Stored facts only: a kind never acquires a resident session to answer a request. */
   readonly store: SessionStore
 }

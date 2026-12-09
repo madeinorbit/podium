@@ -1,19 +1,15 @@
 import type { HostMetricsWire, LoopMinuteWire, MachineId } from '@podium/model'
-import { CAP_TOPICS_V1, type LiveServerMessage, type ServerMessage } from '@podium/protocol'
-import type { DaemonMessage } from '@podium/protocol/daemon'
+import {
+  CAP_TOPICS_V1,
+  type HostMemoryBreakdown,
+  type LiveServerMessage,
+  MACHINE_QUERY_KINDS,
+  type ServerMessage,
+} from '@podium/protocol'
 import type { EventBus } from '../bus'
-import { type DaemonRequestPort, daemonRequestKind } from '../daemon-request'
+import type { MachineQueryService } from '../machine-queries/service'
 
-/** The daemon's memoryBreakdownResult, minus wire plumbing (type/requestId). */
-export type MemoryBreakdown = Omit<
-  Extract<DaemonMessage, { type: 'memoryBreakdownResult' }>,
-  'type' | 'requestId'
->
-
-type ReclaimDiskEstimateReply = Omit<
-  Extract<DaemonMessage, { type: 'reclaimDiskEstimateResult' }>,
-  'type' | 'requestId'
->
+export type MemoryBreakdown = HostMemoryBreakdown
 
 export type ReclaimDiskEstimateState =
   | { status: 'unknown'; recoverableBytes: null; measuredAt: null; error?: string }
@@ -26,13 +22,7 @@ interface ReclaimDiskEstimateCacheEntry {
   validUntilMs: number
 }
 
-const MEMORY_BREAKDOWN_TIMEOUT_MS = 10_000
-
-/** The host memory-probe request family (POD-318) — `undefined` is the timeout
- *  answer, so the result type is deliberately nullable. */
-const MEMORY_BREAKDOWN = daemonRequestKind<MemoryBreakdown | undefined>('mb')
-const RECLAIM_DISK_ESTIMATE = daemonRequestKind<ReclaimDiskEstimateReply>('rd')
-const RECLAIM_DISK_ESTIMATE_TIMEOUT_MS = 11 * 60_000
+const RECLAIM_DISK_ESTIMATE_TIMEOUT_MS = MACHINE_QUERY_KINDS.hostDiskReclaimEstimate.timeoutMs
 const RECLAIM_DISK_ESTIMATE_CACHE_MS = 5 * 60_000
 const RECLAIM_DISK_ESTIMATE_ERROR_RETRY_MS = 30_000
 export interface HostsDeps {
@@ -49,13 +39,7 @@ export interface HostsDeps {
   publishMetrics?(machineId: MachineId, sample: HostMetricsWire | undefined): void
   /** Display name for a machineId — stamps inbound samples. */
   machineName(id: string): string | Promise<string>
-  /**
-   * The ONE daemon-RPC correlator (POD-318), taken as the broker's own exported
-   * port instead of a locally re-declared function type. The port owns the
-   * registry, the timeout and the answering-machine check (POD-1175); `machineId`
-   * undefined still means the default machine, resolved by the broker at send time.
-   */
-  daemonRequest: DaemonRequestPort
+  queries: Pick<MachineQueryService, 'ask'>
 }
 
 /**
@@ -186,33 +170,6 @@ export class HostsService {
     }
   }
 
-  /** Ask a daemon who owns the used memory. Resolves undefined when no daemon
-   *  answers in time. `machineId` targets a specific machine (the one whose chip
-   *  was clicked); omitted → the default online machine. */
-  async memoryBreakdown(
-    roots: string[],
-    machineId?: MachineId,
-  ): Promise<MemoryBreakdown | undefined> {
-    return await this.deps.daemonRequest.request({
-      kind: MEMORY_BREAKDOWN,
-      timeoutMs: MEMORY_BREAKDOWN_TIMEOUT_MS,
-      onTimeout: () => undefined,
-      build: (requestId) => ({ type: 'memoryBreakdownRequest', requestId, roots }),
-      machineId,
-    })
-  }
-
-  /** The daemon's memoryBreakdownResult reply, settled through the one
-   *  correlator. `machineId` is who ANSWERED — a probe answered by a machine
-   *  other than the one it was sent to is dropped by the broker (POD-1175),
-   *  which matters here because a breakdown IS that machine's process list. */
-  onMemoryBreakdownResult(
-    machineId: MachineId,
-    msg: Extract<DaemonMessage, { type: 'memoryBreakdownResult' }>,
-  ): void {
-    const { type: _type, requestId: _requestId, ...breakdown } = msg
-    this.deps.daemonRequest.settle(MEMORY_BREAKDOWN, msg.requestId, machineId, breakdown)
-  }
   /**
    * Return the cached hardlink-aware estimate immediately and start a fresh
    * daemon worker measurement when the exact all/free path sets have changed.
@@ -247,19 +204,18 @@ export class HostsService {
       state: measuring,
       validUntilMs: Date.now() + RECLAIM_DISK_ESTIMATE_TIMEOUT_MS,
     })
-    void this.deps.daemonRequest
-      .request({
-        kind: RECLAIM_DISK_ESTIMATE,
-        timeoutMs: RECLAIM_DISK_ESTIMATE_TIMEOUT_MS,
-        onTimeout: () => ({ error: 'disk reclaim measurement timed out' }),
-        build: (requestId) => ({
-          type: 'reclaimDiskEstimateRequest',
-          requestId,
-          roots: stableRoots,
-          reclaimRoots: stableReclaimRoots,
-        }),
-        machineId,
+    void this.deps.queries
+      .ask(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, machineId, {
+        roots: stableRoots,
+        reclaimRoots: stableReclaimRoots,
       })
+      .catch(
+        (
+          error: unknown,
+        ): import('@podium/protocol').QueryAnswer<
+          typeof MACHINE_QUERY_KINDS.hostDiskReclaimEstimate
+        > => ({ error: error instanceof Error ? error.message : String(error) }),
+      )
       .then((result) => {
         const current = this.reclaimDiskEstimateByMachine.get(key)
         if (current?.fingerprint !== fingerprint) return
@@ -283,13 +239,5 @@ export class HostsService {
             : RECLAIM_DISK_ESTIMATE_ERROR_RETRY_MS)
       })
     return measuring
-  }
-
-  onReclaimDiskEstimateResult(
-    machineId: MachineId,
-    msg: Extract<DaemonMessage, { type: 'reclaimDiskEstimateResult' }>,
-  ): void {
-    const { type: _type, requestId: _requestId, ...result } = msg
-    this.deps.daemonRequest.settle(RECLAIM_DISK_ESTIMATE, msg.requestId, machineId, result)
   }
 }

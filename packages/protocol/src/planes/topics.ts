@@ -13,7 +13,7 @@ import {
 import { z } from 'zod'
 import { SessionOpenUrlMessage, SessionOpenUrlResultMessage } from '../messages/browser-open'
 import { DesktopTopicPayload, DesktopTopicPublish } from '../messages/desktop'
-import { AttentionEventMessage, MemoryBreakdownResultMessage } from '../messages/host'
+import { AttentionEventMessage, HostMemoryBreakdown } from '../messages/host'
 import { SetLogLevelMessage } from '../messages/logs'
 import { ServerRelocationMessage } from '../messages/server-transfer'
 import type { RoutingKey } from './routing'
@@ -126,10 +126,7 @@ export const parseCheckoutTopicId = (
   }
 }
 
-export const HostProcessBreakdown = MemoryBreakdownResultMessage.omit({
-  type: true,
-  requestId: true,
-})
+export const HostProcessBreakdown = HostMemoryBreakdown
 export const ReclaimInventoryPayload = z.object({
   candidates: z.array(
     z.object({

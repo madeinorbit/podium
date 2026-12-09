@@ -110,6 +110,74 @@
       "encoded": "{\"type\":\"attentionEvent\",\"sessionId\":\"sessionId\",\"title\":\"title\",\"body\":\"body\"}"
     },
     {
+      "schema": "HostMemoryBreakdown",
+      "variant": "minimal",
+      "wire": {
+        "hostname": "hostname",
+        "sampledAt": "sampledAt",
+        "supported": true,
+        "memory": {
+          "totalBytes": 1,
+          "availableBytes": 1,
+          "swapTotalBytes": 1,
+          "swapFreeBytes": 1
+        },
+        "agents": [],
+        "projects": [],
+        "otherBytes": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"hostname\":\"hostname\",\"sampledAt\":\"sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"agents\":[],\"projects\":[],\"otherBytes\":1}"
+    },
+    {
+      "schema": "HostMemoryBreakdown",
+      "variant": "full",
+      "wire": {
+        "hostname": "hostname",
+        "sampledAt": "sampledAt",
+        "supported": true,
+        "memory": {
+          "totalBytes": 1,
+          "availableBytes": 1,
+          "swapTotalBytes": 1,
+          "swapFreeBytes": 1
+        },
+        "disk": {
+          "path": "disk.path",
+          "totalBytes": 1,
+          "usedBytes": 1,
+          "availableBytes": 1
+        },
+        "agents": [
+          {
+            "sessionId": "agents[0].sessionId",
+            "bytes": 1,
+            "processCount": 1
+          }
+        ],
+        "projects": [
+          {
+            "root": "projects[0].root",
+            "bytes": 1,
+            "processCount": 1,
+            "topProcesses": [
+              {
+                "name": "projects[0].topProcesses[0].name",
+                "bytes": 1
+              }
+            ]
+          }
+        ],
+        "otherBytes": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"hostname\":\"hostname\",\"sampledAt\":\"sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"disk\":{\"path\":\"disk.path\",\"totalBytes\":1,\"usedBytes\":1,\"availableBytes\":1},\"agents\":[{\"sessionId\":\"agents[0].sessionId\",\"bytes\":1,\"processCount\":1}],\"projects\":[{\"root\":\"projects[0].root\",\"bytes\":1,\"processCount\":1,\"topProcesses\":[{\"name\":\"projects[0].topProcesses[0].name\",\"bytes\":1}]}],\"otherBytes\":1}"
+    },
+    {
       "schema": "HostMetricsChangedMessage",
       "variant": "minimal",
       "wire": {
@@ -345,104 +413,6 @@
       "encoded": "{\"harness\":\"claude-code\",\"version\":\"version\",\"probedAt\":\"2026-01-02T03:04:05.000Z\"}"
     },
     {
-      "schema": "MemoryBreakdownRequestMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "memoryBreakdownRequest",
-        "requestId": "requestId",
-        "roots": []
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"memoryBreakdownRequest\",\"requestId\":\"requestId\",\"roots\":[]}"
-    },
-    {
-      "schema": "MemoryBreakdownRequestMessage",
-      "variant": "full",
-      "wire": {
-        "type": "memoryBreakdownRequest",
-        "requestId": "requestId",
-        "roots": ["roots[0]"]
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"memoryBreakdownRequest\",\"requestId\":\"requestId\",\"roots\":[\"roots[0]\"]}"
-    },
-    {
-      "schema": "MemoryBreakdownResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "memoryBreakdownResult",
-        "requestId": "requestId",
-        "hostname": "hostname",
-        "sampledAt": "sampledAt",
-        "supported": true,
-        "memory": {
-          "totalBytes": 1,
-          "availableBytes": 1,
-          "swapTotalBytes": 1,
-          "swapFreeBytes": 1
-        },
-        "agents": [],
-        "projects": [],
-        "otherBytes": 1
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"memoryBreakdownResult\",\"requestId\":\"requestId\",\"hostname\":\"hostname\",\"sampledAt\":\"sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"agents\":[],\"projects\":[],\"otherBytes\":1}"
-    },
-    {
-      "schema": "MemoryBreakdownResultMessage",
-      "variant": "full",
-      "wire": {
-        "type": "memoryBreakdownResult",
-        "requestId": "requestId",
-        "hostname": "hostname",
-        "sampledAt": "sampledAt",
-        "supported": true,
-        "memory": {
-          "totalBytes": 1,
-          "availableBytes": 1,
-          "swapTotalBytes": 1,
-          "swapFreeBytes": 1
-        },
-        "disk": {
-          "path": "disk.path",
-          "totalBytes": 1,
-          "usedBytes": 1,
-          "availableBytes": 1
-        },
-        "agents": [
-          {
-            "sessionId": "agents[0].sessionId",
-            "bytes": 1,
-            "processCount": 1
-          }
-        ],
-        "projects": [
-          {
-            "root": "projects[0].root",
-            "bytes": 1,
-            "processCount": 1,
-            "topProcesses": [
-              {
-                "name": "projects[0].topProcesses[0].name",
-                "bytes": 1
-              }
-            ]
-          }
-        ],
-        "otherBytes": 1
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"memoryBreakdownResult\",\"requestId\":\"requestId\",\"hostname\":\"hostname\",\"sampledAt\":\"sampledAt\",\"supported\":true,\"memory\":{\"totalBytes\":1,\"availableBytes\":1,\"swapTotalBytes\":1,\"swapFreeBytes\":1},\"disk\":{\"path\":\"disk.path\",\"totalBytes\":1,\"usedBytes\":1,\"availableBytes\":1},\"agents\":[{\"sessionId\":\"agents[0].sessionId\",\"bytes\":1,\"processCount\":1}],\"projects\":[{\"root\":\"projects[0].root\",\"bytes\":1,\"processCount\":1,\"topProcesses\":[{\"name\":\"projects[0].topProcesses[0].name\",\"bytes\":1}]}],\"otherBytes\":1}"
-    },
-    {
       "schema": "QuotaHistoryRequestMessage",
       "variant": "minimal",
       "wire": {
@@ -548,51 +518,18 @@
       "encoded": "{\"agent\":\"claude-code\",\"email\":\"email\",\"machineId\":\"machineId\",\"windowKey\":\"windowKey\",\"label\":\"label\",\"plan\":\"plan\",\"usedPercent\":1,\"resetsAtMs\":1,\"windowMinutes\":1,\"atMs\":1}"
     },
     {
-      "schema": "ReclaimDiskEstimateRequestMessage",
+      "schema": "ReclaimDiskEstimate",
       "variant": "minimal",
-      "wire": {
-        "type": "reclaimDiskEstimateRequest",
-        "requestId": "requestId",
-        "roots": [],
-        "reclaimRoots": []
-      },
+      "wire": {},
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"reclaimDiskEstimateRequest\",\"requestId\":\"requestId\",\"roots\":[],\"reclaimRoots\":[]}"
+      "encoded": "{}"
     },
     {
-      "schema": "ReclaimDiskEstimateRequestMessage",
+      "schema": "ReclaimDiskEstimate",
       "variant": "full",
       "wire": {
-        "type": "reclaimDiskEstimateRequest",
-        "requestId": "requestId",
-        "roots": ["roots[0]"],
-        "reclaimRoots": ["reclaimRoots[0]"]
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"reclaimDiskEstimateRequest\",\"requestId\":\"requestId\",\"roots\":[\"roots[0]\"],\"reclaimRoots\":[\"reclaimRoots[0]\"]}"
-    },
-    {
-      "schema": "ReclaimDiskEstimateResultMessage",
-      "variant": "minimal",
-      "wire": {
-        "type": "reclaimDiskEstimateResult",
-        "requestId": "requestId"
-      },
-      "parseAdded": {},
-      "parseChanged": {},
-      "parseDropped": {},
-      "encoded": "{\"type\":\"reclaimDiskEstimateResult\",\"requestId\":\"requestId\"}"
-    },
-    {
-      "schema": "ReclaimDiskEstimateResultMessage",
-      "variant": "full",
-      "wire": {
-        "type": "reclaimDiskEstimateResult",
-        "requestId": "requestId",
         "recoverableBytes": 1,
         "measuredAt": "measuredAt",
         "error": "error"
@@ -600,7 +537,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"reclaimDiskEstimateResult\",\"requestId\":\"requestId\",\"recoverableBytes\":1,\"measuredAt\":\"measuredAt\",\"error\":\"error\"}"
+      "encoded": "{\"recoverableBytes\":1,\"measuredAt\":\"measuredAt\",\"error\":\"error\"}"
     },
     {
       "schema": "UsageRequestMessage",

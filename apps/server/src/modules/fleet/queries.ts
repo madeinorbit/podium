@@ -9,8 +9,6 @@
  * be a behaviour change wearing a refactor's clothes.
  */
 
-import { MachineIdField } from '@podium/model'
-import { GitHubCliResultMessage } from '@podium/protocol'
 import { z } from 'zod'
 import type { FamilyState } from '../derived-family'
 import { defineQuery } from '../query-table'
@@ -27,14 +25,4 @@ export const REPO_QUERIES = {
   inferFromPath: q(z.object({ path: z.string() }), async (s, input) => ({
     repoPath: (await s.repos.inferFromPath(input.path)) ?? null,
   })),
-  /** Live CLI/auth readiness. The response contains identity labels, never credentials. */
-  githubStatus: q(
-    z.object({ machineId: MachineIdField }),
-    async (s, input) => await s.modules.rpc.githubCli('status', input.machineId),
-  ),
-  /** Accessible repositories for the selected machine's current `gh` account. */
-  githubList: q(z.object({ machineId: MachineIdField }), async (s, input) => {
-    const result = await s.modules.rpc.githubCli('list', input.machineId)
-    return GitHubCliResultMessage.omit({ type: true, requestId: true }).parse(result)
-  }),
 } as const

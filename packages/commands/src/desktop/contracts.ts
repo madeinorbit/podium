@@ -11,7 +11,7 @@
  * IT WRITES NOTHING SYNCED. Each call is a request to the session's daemon,
  * answered with the desktop's state; the desktop lives on that machine and ends
  * with the session. So it takes the plain path (ADR 12 D8), like
- * `hosts.memoryBreakdown`: a mutation on the wire because it places work on
+ * `hosts.reclaimInventory`: a mutation on the wire because it places work on
  * owned compute, an action graded `write` because it changes what runs there.
  */
 

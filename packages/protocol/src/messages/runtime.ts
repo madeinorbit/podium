@@ -88,7 +88,7 @@ export * from './runtime-interactions'
  *
  *   - every `runtime*Request` and its `*Result` → `control.command`. They are
  *     correlated request/reply over a live path, exactly like `spawn`,
- *     `memoryBreakdownRequest` and every other session verb. A lost one is a
+ *     `machineQuery` and every other session verb. A lost one is a
  *     failed RPC the caller already has to handle, not a durability hole.
  *   - `runtimeEvent` → `control.entity`. POD-2411 makes coarse events
  *     the sole board/recency input after readiness, so the daemon fsync-retains

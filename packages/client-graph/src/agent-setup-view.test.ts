@@ -6,7 +6,7 @@ import {
   type Inventory,
   type SessionId,
 } from '@podium/model'
-import type { HarnessActionResult, HarnessInstallAction } from '@podium/protocol'
+import type { HarnessAction, HarnessActionResult } from '@podium/protocol'
 import { observable, observableRef, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import {
@@ -155,19 +155,32 @@ function setup(
   const machine = new Machine()
   machine.setAgents(options.agents ?? mixedAgents())
   const actions: {
-    action: HarnessInstallAction
+    action: HarnessAction
     harness: BuiltinHarnessKind
     confirmedConversations?: string[]
     reply: Deferred<HarnessActionResult>
   }[] = []
   const logins: { harness: BuiltinHarnessKind; reply: Deferred<{ sessionId: SessionId }> }[] = []
   const client = {
+    machineQueries: {
+      ask: {
+        query: vi.fn((input: { kind: string; request: { harness: BuiltinHarnessKind } }) => {
+          const reply = deferred<HarnessActionResult>()
+          actions.push({
+            action: input.kind === 'harness.home-info' ? 'home-info' : 'changes',
+            harness: input.request.harness,
+            reply,
+          })
+          return reply.promise.then((answer) => ({ ok: true as const, answer }))
+        }),
+      },
+    },
     harnessInstalls: {
       action: {
         mutate: vi.fn(
           (input: {
             harness: BuiltinHarnessKind
-            action: HarnessInstallAction
+            action: HarnessAction
             confirmedConversations?: string[]
           }) => {
             const reply = deferred<HarnessActionResult>()
@@ -750,6 +763,7 @@ describe('agent setup sign-in', () => {
     const view = new AgentSetupView({
       machine: machine as unknown as MachineModel,
       client: {
+        machineQueries: { ask: { query: vi.fn() } },
         harnessInstalls: { action: { mutate: vi.fn() } },
         credentials: {
           login: { mutate: vi.fn(async () => ({ sessionId: 'ses_login' as SessionId })) },

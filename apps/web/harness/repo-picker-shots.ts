@@ -19,6 +19,7 @@ const shots = [
   { name: 'local-light', query: 'theme=light' },
   { name: 'github-dark', query: 'source=github' },
   { name: 'github-light', query: 'source=github&theme=light' },
+  { name: 'github-offline', query: 'source=github&refuse=machine-offline' },
   // A refused listing (POD-8022): the reason's sentence with "Try again".
   ...['machine-offline', 'timeout', 'failed', 'forbidden'].map((reason) => ({
     name: `refused-${reason}`,

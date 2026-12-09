@@ -1,37 +1,3 @@
-/**
- * THE ONE HOST-METRICS COMMAND — `hosts.memoryBreakdown`.
- *
- * "Who owns the used memory right now" for the Machines panel: the server derives
- * the roots (the target machine's registered repos plus their worktrees, which
- * often live OUTSIDE the repo path as siblings) and asks that machine's daemon to
- * walk them.
- *
- * ---------------------------------------------------------------------------
- * IT IS A MUTATION ON THE WIRE AND IT WRITES NOTHING — WHY THAT IS NOT A HIDDEN
- * WRITE, AND WHY IT STAYS A MUTATION ANYWAY
- * ---------------------------------------------------------------------------
- *
- * The audits in this phase check procedure TYPE precisely so that a write cannot
- * hide among reads by being called a query. This command is the mirror image and
- * deserves the same scrutiny in reverse: it is spelled `.mutation(`, it returns a
- * breakdown, and it persists nothing.
- *
- * It stays a mutation, for two reasons that are about honesty rather than
- * convenience. First, changing the verb would change the wire and break the
- * shipped web client, and a router cutover graded as behaviour-preserving may not
- * do that. Second, and more importantly, the verb is not wrong: this command
- * PLACES WORK ON SOMEONE ELSE'S HARDWARE — a `/proc` walk over derived roots on
- * the target machine's daemon — which is a code-execution boundary (readiness
- * §3.1.4 M2), not a read of server-held state. `machineVerb: 'use'` is the field
- * that says so, and it is why the command carries the same execution
- * classification as a spec write despite storing nothing.
- *
- * CLASSIFICATION: `owned-compute`, from ADR 1's `hostMetrics` row, which declares
- * exactly that (`visibility: 'owned-compute'`, `offline: 'observe-only'`). The
- * state it concerns is a machine's live memory, and ADR 9 D3 rule 3 scopes facts
- * about a machine to the machine.
- */
-
 import { MachineIdField } from '@podium/model'
 import { z } from 'zod'
 import type {
@@ -52,15 +18,15 @@ const SERVED_ON: readonly TransportTag[] = ['trpc']
  * `.optional()`, and tightening it would refuse calls the current web client
  * makes.
  */
-export const hostsMemoryBreakdownInput = z
+export const hostsReclaimInventoryInput = z
   .object({ machineId: MachineIdField.optional() })
   .optional()
 
-export const hostsMemoryBreakdownContract = {
-  name: 'hosts.memoryBreakdown',
+export const hostsReclaimInventoryContract = {
+  name: 'hosts.reclaimInventory',
   version: 1,
   visibility: 'owned-compute',
-  input: hostsMemoryBreakdownInput,
+  input: hostsReclaimInventoryInput,
   policy: {
     action: 'read',
     roleFloor: 'member',
@@ -139,19 +105,9 @@ export const hostsMemoryBreakdownContract = {
       'everything inside a machine the caller may already use.',
   } satisfies ErrorConsistency,
   conflict: 'n/a',
-} as const satisfies CommandContract<typeof hostsMemoryBreakdownInput>
-
-export const hostsReclaimInventoryContract = {
-  ...hostsMemoryBreakdownContract,
-  name: 'hosts.reclaimInventory',
-  redaction: {
-    ...hostsMemoryBreakdownContract.redaction,
-    note: 'The output names registered checkout paths and unowned git worktrees on a machine the caller may use. Paths are derived server-side from the repos and issues tables; callers supply only a machine id and cannot aim the walk at arbitrary files.',
-  },
-} as const satisfies CommandContract<typeof hostsMemoryBreakdownInput>
+} as const satisfies CommandContract<typeof hostsReclaimInventoryInput>
 
 export const HOST_CONTRACTS = {
-  memoryBreakdown: hostsMemoryBreakdownContract,
   reclaimInventory: hostsReclaimInventoryContract,
 } as const
 

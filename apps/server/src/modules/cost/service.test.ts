@@ -13,14 +13,16 @@ import { join } from 'node:path'
 import { costCohort, taskCostView } from '@podium/client-core/values'
 import type { IssueId, MachineId, SessionId, UsageSourceWire } from '@podium/model'
 import { asMachineId, asUserId } from '@podium/model'
-import { CAP_TRANSCRIPT_PATHS } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, MACHINE_QUERY_REASONS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
 import type { IssueRow, SessionRow } from '../../store/types'
 import { openTestStore } from '../../test-support/open-test-store'
-import { DaemonRpcService } from '../machines/rpc'
+import '../machines/small-queries'
+import { MachineQueryRefused } from '../machine-queries/refusal'
+import { MachineQueryService } from '../machine-queries/service'
 import { CostService } from './service'
 
 let store: SessionStore
@@ -32,21 +34,34 @@ function daemonHarness() {
   const state = { online: true, capable: true, reply: true }
   const missing = new Map<MachineId, Set<string>>()
   const toMachine = vi.fn((id: MachineId, msg: ControlMessage) => {
-    if (msg.type !== 'transcriptPathsRequest' || !state.reply) return
+    if (msg.type !== 'machineQuery' || !state.reply) return
     queueMicrotask(() =>
-      rpc.settleDaemonReply(id, {
-        type: 'transcriptPathsResult',
-        requestId: msg.requestId,
-        missingPaths: msg.paths.filter((path) => missing.get(id)?.has(path) ?? !existsOnDisk(path)),
+      queries.onAnswer(id, {
+        type: 'machineQueryAnswer',
+        id: msg.id,
+        ok: true,
+        answer: {
+          missingPaths: (msg.request as { paths: string[] }).paths.filter(
+            (path) => missing.get(id)?.has(path) ?? !existsOnDisk(path),
+          ),
+        },
       }),
     )
   })
-  const rpc = new DaemonRpcService({
-    toMachine,
-    hasDaemon: () => state.online,
-    daemonSupports: (_id: MachineId, cap: string) => state.capable && cap === CAP_TRANSCRIPT_PATHS,
-  } as never)
-  return { state, missing, toMachine, rpc }
+  const link = {}
+  const queries = new MachineQueryService({
+    link: () => (state.online ? link : undefined),
+    linkSupports: () => state.capable,
+    send: (id, message) => {
+      toMachine(id, message)
+      return true
+    },
+    daemonConnectedSomewhere: async () => false,
+    secretLinkUnsafe: async () => undefined,
+    machines: {} as never,
+    mayUseMachine: async () => false,
+  })
+  return { state, missing, toMachine, queries }
 }
 
 // A REAL directory, because `not-recorded` now means the file is actually gone
@@ -66,7 +81,7 @@ beforeEach(async () => {
   // implicit placement), so the fixture's repo is reported by the host machine.
   await store.repos.addRepo('/repo', store.hostMachine!.id)
   daemon = daemonHarness()
-  service = new CostService(store, daemon.rpc)
+  service = new CostService(store, daemon.queries)
   machineId = store.hostMachine!.id
   const home = mkdtempSync(join(tmpdir(), 'podium-cost-'))
   tmpDirs.push(home)
@@ -405,9 +420,11 @@ describe('states', () => {
     const path = await transcript(ses.resumeValue as string, { onDisk: false, machineId: id })
     expect((await service.task(task.id)).state).toBe('not-recorded')
     expect(daemon.toMachine).toHaveBeenCalledExactlyOnceWith(id, {
-      type: 'transcriptPathsRequest',
-      requestId: expect.any(String),
-      paths: [path],
+      type: 'machineQuery',
+      id: expect.any(String),
+      kind: 'transcript.paths',
+      timeoutMs: 1_000,
+      request: { paths: [path] },
     })
   })
 
@@ -424,6 +441,15 @@ describe('states', () => {
     if (mode === 'timeout') daemon.state.reply = false
     expect((await service.task(task.id)).state).toBe('pending')
     expect(daemon.toMachine).toHaveBeenCalledTimes(mode === 'timeout' ? 1 : 0)
+  })
+
+  it.each(MACHINE_QUERY_REASONS)('credits paths on any query refusal: %s', async (reason) => {
+    const task = await issue()
+    const ses = await session({ issueId: task.id })
+    await transcript(ses.resumeValue as string, { onDisk: false })
+    vi.spyOn(daemon.queries, 'ask').mockRejectedValue(new MachineQueryRefused(reason))
+    expect((await service.task(task.id)).state).toBe('pending')
+    expect((await service.taskComparison(task.id)).task.state).toBe('pending')
   })
 
   it('batches distinct paths once per machine and scopes same-path observations by machine', async () => {
@@ -446,16 +472,22 @@ describe('states', () => {
     expect((await service.task(remoteTask.id)).state).toBe('pending')
     expect(daemon.toMachine).toHaveBeenCalledTimes(2)
     expect(daemon.toMachine).toHaveBeenCalledWith(machineId, {
-      type: 'transcriptPathsRequest',
-      requestId: expect.any(String),
-      paths: expect.arrayContaining([path, anotherPath]),
+      type: 'machineQuery',
+      id: expect.any(String),
+      kind: 'transcript.paths',
+      timeoutMs: 1_000,
+      request: { paths: expect.arrayContaining([path, anotherPath]) },
     })
     const hostCall = daemon.toMachine.mock.calls.find(([id]) => id === machineId)?.[1]
-    expect(hostCall && 'paths' in hostCall ? hostCall.paths : []).toHaveLength(2)
+    expect(
+      hostCall?.type === 'machineQuery' ? (hostCall.request as { paths: string[] }).paths : [],
+    ).toHaveLength(2)
     expect(daemon.toMachine).toHaveBeenCalledWith(remote, {
-      type: 'transcriptPathsRequest',
-      requestId: expect.any(String),
-      paths: [path],
+      type: 'machineQuery',
+      id: expect.any(String),
+      kind: 'transcript.paths',
+      timeoutMs: 1_000,
+      request: { paths: [path] },
     })
   })
 

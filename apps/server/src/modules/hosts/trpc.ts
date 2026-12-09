@@ -1,5 +1,5 @@
 /**
- * THE HOST SURFACE (POD-314) — `memoryBreakdown` and `reclaimInventory`, from the
+ * THE HOST SURFACE (POD-314) — `reclaimInventory`, from the
  * contract table.
  *
  * ON THE PLAIN COMMAND PATH (ADR 12 D8, POD-6419). Both ask a daemon about its
