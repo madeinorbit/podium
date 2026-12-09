@@ -267,6 +267,7 @@ const EFFECT_LABELS: Readonly<Record<string, string>> = {
   'session.compact': 'Compact the context',
   'session.handoff': 'Hand off the session',
   'session.answer': 'Answer the question',
+  'worktree.free': 'Remove the worktree',
   'issue.start': 'Start a new task',
   'issue.begin': 'Start the task',
   'issue.stop': 'Stop the task',

@@ -93,7 +93,8 @@ type NotNow = Exclude<FreeIfUnused, 'stored' | 'refused'>
 const NOT_NOW: Readonly<Record<NotNow, string>> = {
   'not-closed': 'Only a closed issue’s worktree is removed. Close the issue first.',
   'no-worktree': 'The issue has no worktree.',
-  'no-machine': 'The issue records no machine for its worktree.',
+  'no-machine':
+    'The issue records no machine for its worktree, so Podium cannot remove it. Remove the folder by hand.',
   'repo-root': 'The worktree is the repository’s own folder; it is never removed.',
   'in-use': 'A session is still running in the worktree. End it, then remove the worktree again.',
   parking: 'A session in the worktree is being stopped. Try again once it has stopped.',
@@ -147,10 +148,7 @@ async function planFree(
   const worktreePath = issue.worktreePath
   if (!worktreePath) return 'no-worktree'
   const machineId = issue.machineId ?? opts.machineId
-  if (!machineId) {
-    log.warn('a closed issue’s worktree has no machine to free it on', { issueId, worktreePath })
-    return 'no-machine'
-  }
+  if (!machineId) return 'no-machine'
   if (
     (await store.repos.listRepos(machineId)).some((repo) =>
       sameWorktreePath(repo.path, worktreePath),
@@ -249,12 +247,8 @@ export async function freeWorktreeIfUnused(
       await createMachineCommand(store, { kind: WORKTREE_FREE_KIND, ...planned })
     } catch (err) {
       if (!(err instanceof MachineCommandRefusedError)) throw err
-      // No command and no record: the machine takes no command now. Nothing shows it.
-      log.warn('a closed issue’s worktree was left: its machine takes no command', {
-        issueId,
-        machineId: planned.machineId,
-        refusal: err.refusal,
-      })
+      // No command and no record. The issue page still offers "Remove worktree" on the closed
+      // issue, and a person's ask is refused with the reason (the declaration's text).
       return 'refused'
     }
     return 'stored'

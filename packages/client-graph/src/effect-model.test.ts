@@ -333,3 +333,29 @@ it('a start refused for its credential names the refusal by its code, never by i
     f.dispose()
   }
 })
+
+it('a queued "Remove worktree" is on the issue at once, pending, before the server named its machine (POD-8015)', () => {
+  const f = fixture([])
+  try {
+    const task = requireHere(f.pool.model('issue', 'task')) as IssueModel
+    expect(task.commandStatuses).toEqual([])
+    // The queued create paints the record from its input: no `machineId` until the server's.
+    f.publish(
+      'eff_free',
+      effect('eff_free', 'pending', {
+        kind: 'worktree.free',
+        target: { kind: 'issue', id: 'task' },
+      }),
+    )
+    const [record] = task.commandStatuses
+    expect(record?.id).toBe('eff_free')
+    expect(record?.statusText).toMatchObject({
+      title: 'Remove worktree',
+      line: 'Waiting for the machine',
+      tone: 'waiting',
+    })
+    expect(task.commandStatus('worktree.free')?.inFlight).toBe(true)
+  } finally {
+    f.dispose()
+  }
+})

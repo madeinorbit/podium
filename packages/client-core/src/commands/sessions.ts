@@ -197,16 +197,15 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
       return id
     },
 
-    // A closed issue's "Remove worktree" (POD-8015), and a cancel of a machine command while
-    // it waits. Both online-only: a refusal says why at once (the worktree is in use, the
-    // command has started), and the issue shows the record (`IssueModel.commandStatus`).
+    // A closed issue's "Remove worktree" (POD-8015): a `worktree.free` effect record, queued
+    // durably and painted pending at once; the issue shows it (`IssueModel.commandStatus`). A
+    // refusal (the worktree is in use) comes back as the write's recovery, with its reason.
     removeWorktree: async (issueId) => {
       const id = `eff_${randomUUID()}`
-      await submitNow(api, 'effects.create', removeWorktreeEffect({ effectId: id, issueId }), {
-        action: 'remove the worktree',
-      })
+      await rt.write('effectCreate', removeWorktreeEffect({ effectId: id, issueId }))
       return id
     },
+    // A cancel while it waits: online-only, so a refusal (it has started) says why at once.
     cancelEffect: async (id) => {
       await submitNow(api, 'effects.cancel', { id }, { action: 'cancel it' })
     },

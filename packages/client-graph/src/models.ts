@@ -2161,7 +2161,9 @@ export class EffectModel extends EntityModel {
   // A machine command's status (POD-8015)
   /** A machine command handed to a machine, whose status a person sees: not run by the server. */
   @lazy get isCommand(): boolean {
-    return this.machineId !== undefined
+    // Its kind declares a command status. A person's ask paints at once from the queued
+    // create, before the server named the machine (`machineId` arrives with its record).
+    return this.machineId !== undefined || commandStatusOf(this.kind) !== undefined
   }
   /** What the command's kind declares for a person: its title, texts and cancel rule. */
   @lazy get commandView(): AnyCommandStatus | undefined {

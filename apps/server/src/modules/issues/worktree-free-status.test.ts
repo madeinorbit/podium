@@ -184,6 +184,77 @@ describe('the record of a server-asked free', () => {
     expect(statuses.sort()).toEqual(['failed', 'unknown'])
   })
 
+  it('a replaced daemon database ends a handed-over free unknown, with its reason', async () => {
+    const r = await makeRegistry()
+    const { id: issueId } = await issueWithWorktree(r, 'replaced')
+    await setStage(r, issueId, 'done')
+    const id = await theFree(r)
+    const machineId = r.store.hostMachine!.id
+    await vi.waitFor(async () =>
+      expect((await r.store.machineCommands.get(id))?.sentAt).not.toBeNull(),
+    )
+    await r.reg.gateway.routeDaemonFrame(machineId, {
+      type: 'machineCommandsReceived',
+      databaseId: 'a-replaced-daemon-database',
+      epoch: 0,
+      mark: 0,
+    })
+    await vi.waitFor(async () => expect((await recordOf(r, id))?.status).toBe('unknown'))
+    expect((await recordOf(r, id))?.error?.code).toBe('daemon-history-replaced')
+  })
+
+  it('a start and a result in one report batch write one change-log row for the record', async () => {
+    const r = await makeRegistry({ daemon: false })
+    const { id: issueId } = await issueWithWorktree(r, 'one-batch')
+    await setStage(r, issueId, 'done')
+    const id = await theFree(r)
+    const effectId = effectIdOfCommand(id)!
+    const row = await r.store.machineCommands.get(id)
+    const { epoch } = await r.store.machineCommands.heads(row!.machineId, Date.now())
+    await r.store.machineCommands.handOver({
+      id,
+      afterSeq: row!.seq - 1,
+      epoch,
+      bodyJson: row!.bodyJson,
+      now: Date.now(),
+    })
+    const before = await r.store.sync.maxChangeSeq()
+    // One batch, one transaction: the service applies a batch's reports so.
+    await r.store.transact(async () => {
+      await r.reg.machineCommands.reportStarted(row!.machineId, { epoch, id })
+      await r.reg.machineCommands.reportResult(row!.machineId, {
+        epoch,
+        id,
+        state: 'succeeded',
+        result: { outcome: 'gone' },
+      })
+    })
+    expect((await recordOf(r, id))?.status).toBe('succeeded')
+    const rows = (await r.store.sync.changesSince(before)).filter(
+      (change) => change.entity === 'effect' && change.entityId === effectId,
+    )
+    expect(rows).toHaveLength(1)
+  })
+
+  it('a machine that connects and leaves without taking the free writes nothing for its record', async () => {
+    const r = await makeRegistry({ daemon: false })
+    const { id: issueId } = await issueWithWorktree(r, 'offline')
+    await setStage(r, issueId, 'done')
+    const id = await theFree(r)
+    const effectId = effectIdOfCommand(id)!
+    const before = await r.store.sync.maxChangeSeq()
+    for (let i = 0; i < 3; i++) {
+      // A daemon that takes no machine commands: linked, then gone, three times.
+      await attachHostDaemon(r.reg, () => {}, { caps: [] })
+      await r.reg.gateway.detachDaemon(r.store.hostMachine!.id)
+    }
+    expect((await recordOf(r, id))?.status).toBe('pending')
+    const rows = (await r.store.sync.changesSince(before)).filter(
+      (change) => change.entity === 'effect' && change.entityId === effectId,
+    )
+    expect(rows).toEqual([])
+  })
+
   it('A1: a new free of the issue removes its ended records', async () => {
     const r = await makeRegistry()
     const { id: issueId } = await issueWithWorktree(r, 'supersede')
@@ -354,6 +425,9 @@ describe('in a role with no issue workflow: the background worker, an api proces
       await cancelMachineCommand(store, cancelled)
 
       expect((await store.effects.get(effectIdOfCommand(expiring)!))?.status).toBe('expired')
+      expect((await store.effects.get(effectIdOfCommand(expiring)!))?.error?.code).toBe(
+        'start-by-passed',
+      )
       expect((await store.effects.get(effectIdOfCommand(cancelled)!))?.status).toBe('cancelled')
       // Neither end changes the issue, so neither needs the issue workflow of a serving process.
       expect(logs.at('warn').map((entry) => entry.msg)).not.toContain(
