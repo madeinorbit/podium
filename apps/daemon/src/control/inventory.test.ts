@@ -652,7 +652,9 @@ describe('one login per home (credential management §10, acceptance 5)', () => 
 
 describe('the inventory as two value reports (POD-8005)', () => {
   const dirs: string[] = []
-  beforeEach(() => buildInventory.mockReset())
+  beforeEach(() => {
+    buildInventory.mockReset()
+  })
   afterEach(() => {
     releaseTestReportStores()
     for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })

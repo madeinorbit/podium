@@ -106,9 +106,8 @@ async function fetchCatalog(
       // A stale server read starts an SWR probe and returns the old value immediately.
       // Ask the machine for a current answer for this mounted picker. The shared max age keeps the client
       // and server on the same definition of stale.
-      if (!client.machineQueries) throw new Error('Machine queries are unavailable.')
       const answer = await askMachine(
-        { machineQueries: client.machineQueries },
+        client,
         MACHINE_QUERY_KINDS.refreshModelCatalog,
         snapshot.machineId,
         {},

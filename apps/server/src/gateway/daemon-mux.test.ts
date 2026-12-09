@@ -362,7 +362,8 @@ describe('machine scope and the writer class', () => {
       expect.arrayContaining(['harnessCancelInstallResult', 'desktopResult', 'desktopHomeResult']),
     )
     // Three dead RPC routes were removed: the buffered run, artifact probe and scan.
-    expect(rpcFrames.length).toBe(61)
+    // File reads and model enumeration now answer through the shared machine-query port.
+    expect(rpcFrames.length).toBe(59)
     expect(rpcFrames).not.toContain('machineQueryAnswer')
     expect(rpcFrames).not.toContain('runtimeDraftResult')
     for (const type of rpcFrames) {

@@ -794,7 +794,9 @@ describe('Check again now', () => {
       { signal: expect.any(AbortSignal) },
     )
     expect(savedCommand).not.toHaveBeenCalled()
-    expect(detail().getByRole('button', { name: 'Check again now' })).not.toBeDisabled()
+    expect(detail().getByRole('button', { name: 'Check again now' }).hasAttribute('disabled')).toBe(
+      false,
+    )
   })
 
   it('keeps the query pending until the probe finishes and reports unchanged', async () => {
@@ -811,7 +813,7 @@ describe('Check again now', () => {
     render()
     open()
     fireEvent.click(detail().getByRole('button', { name: 'Check again now' }))
-    expect(detail().getByRole('button', { name: 'Checking…' })).toBeDisabled()
+    expect(detail().getByRole('button', { name: 'Checking…' }).hasAttribute('disabled')).toBe(true)
     await act(async () => answer({ ok: true, answer: { changed: false } }))
     expect(detail().getByText('Everything is up to date.')).toBeTruthy()
     expect(ask).toHaveBeenCalledOnce()

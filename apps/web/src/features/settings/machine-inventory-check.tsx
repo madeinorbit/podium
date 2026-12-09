@@ -1,4 +1,8 @@
-import { askMachine, isMachineQueryError, machineQueryReasonText } from '@podium/client-core'
+import {
+  askMachine,
+  isMachineQueryError,
+  machineQueryReasonText,
+} from '@podium/client-core/machine-queries'
 import type { MachineModel } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'

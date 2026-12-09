@@ -406,7 +406,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
   // Codex Responses call (stubbed fetch): whose token goes out.
   await block(rows, 'codex responses', async () => {
     const seen = stubFetch()
-    const { ctx } = daemonCtx(w, snapshot, home)
+    const { ctx, sent } = daemonCtx(w, snapshot, home)
     codexHandlers.codexCompleteRequest(asAny(ctx), {
       type: 'codexCompleteRequest',
       requestId: 'cx',
@@ -434,7 +434,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
 
   // Usage scan: which folders the harvested files came from, per harness.
   await block(rows, 'usage', async () => {
-    const { ctx } = daemonCtx(w, snapshot, home)
+    const { ctx, sent } = daemonCtx(w, snapshot, home)
     execHandlers.usageRequest(asAny(ctx), {
       type: 'usageRequest',
       requestId: 'u',
@@ -456,7 +456,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
 
   // Credential export (an account operation, not guarded propagation).
   await block(rows, 'credential export', async () => {
-    const { ctx } = daemonCtx(w, snapshot, home)
+    const { ctx, sent } = daemonCtx(w, snapshot, home)
     CONTROL_HANDLERS.credentialExportRequest(asAny(ctx), {
       type: 'credentialExportRequest',
       requestId: 'ce',

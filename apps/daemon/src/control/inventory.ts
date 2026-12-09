@@ -466,6 +466,7 @@ export async function refreshInventory(
   signal: AbortSignal,
 ): Promise<{ changed: boolean }> {
   signal.throwIfAborted()
+  if (!ctx.inventoryValues) throw new QueryFailure('The machine inventory reports are unavailable.')
   let probe = refreshProbes.get(ctx)
   if (!probe) {
     const abort = new AbortController()

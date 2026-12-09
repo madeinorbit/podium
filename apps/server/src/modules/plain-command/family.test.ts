@@ -143,7 +143,7 @@ afterEach(() => {
 })
 
 describe('every non-sync command goes through the front door', () => {
-  it('a system principal with garbage input is refused as unauthorized by all 35', async () => {
+  it('a system principal with garbage input is refused as unauthorized by every plain command', async () => {
     expect(PLAIN_COMMANDS).toHaveLength(34)
     const { caller } = await harness({
       capability: OPERATOR,

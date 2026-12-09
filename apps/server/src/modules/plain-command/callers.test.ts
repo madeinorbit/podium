@@ -383,6 +383,7 @@ describe("a member's harness sign-in touches only their own account (POD-6360)",
     // Each user may use only their own machine, as `codexAuthorizerFor` answers.
     const ownMachine: Record<string, typeof MINE> = { [MEMBER]: MINE, [OTHER]: THEIRS }
     const service = new NativeLoginService({
+      requestRefresh: async () => {},
       bus: new EventBus(),
       machines: { listMachines: async () => [machine(MINE), machine(THEIRS)] } as never,
       sessions: { createSession } as never,
