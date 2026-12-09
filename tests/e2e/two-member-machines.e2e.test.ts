@@ -96,9 +96,11 @@ describe('two members on independent machine processes', () => {
         deliveryCaps: [],
         report: () => ({
           server: { policy: 'disabled', state: 'stopped', observedAt: new Date().toISOString() },
+          // Available, as a running daemon reports it: a degraded agent service may not host
+          // repositories, so folder browsing below would be refused (POD-2700).
           agentExecution: {
             policy: 'enabled',
-            state: 'starting',
+            state: 'available',
             observedAt: new Date().toISOString(),
           },
         }),
