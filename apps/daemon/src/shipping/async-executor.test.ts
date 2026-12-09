@@ -473,7 +473,7 @@ describe('limits', () => {
 
 describe('workspaces', () => {
   it('runs jobs of two workspaces side by side', async () => {
-    const shared = join(root, 'side-by-side')
+    const shared = join(root, 'side-by-side-lines')
     const one = workspace('side-one')
     const two = workspace('side-two')
     const script = (name: string) =>
@@ -493,7 +493,7 @@ describe('workspaces', () => {
   }, 30_000)
 
   it('runs the jobs of one workspace one at a time, in arrival order', async () => {
-    const shared = join(root, 'in-order')
+    const shared = join(root, 'in-order-lines')
     const ws = workspace('in-order')
     const script = (name: string) =>
       `echo start-${name} >> '${shared}'; sleep 1; echo end-${name} >> '${shared}'`
