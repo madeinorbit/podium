@@ -1146,7 +1146,9 @@ const defs = {
       // unapproved proposal, so the ancestor chain is checked, not just the row.
       await assertStartable(ctx, input.id)
       const gate = await workMachineGate(ctx, input.id, 'start')
-      return await ctx.withMutation(input.mutationId, async () =>
+      // Unfenced: the start runs git and a session on a machine, which must not
+      // hold the workspace's write transaction open (POD-8100).
+      return await ctx.withMutationUnfenced(input.mutationId, async () =>
         withWarning(
           gate,
           await ctx.gitWorkflow.start(input.id, input.agentKind, {

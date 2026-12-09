@@ -1109,11 +1109,16 @@ export class SessionRegistry {
      * which made the issue family reach the session service for a property that
      * belongs to neither.
      *
-     * Built here, at the composition root, ahead of every consumer: an envelope
-     * that constructed its own would be a second dedup cache, and two caches over
-     * one durable table is how a replay applies twice.
+     * Built here, at the composition root, ahead of every consumer. Its unit is
+     * this workspace's write transaction: `apply` reads the receipt inside it,
+     * under the workspace write lock, so the order of two deliveries comes from
+     * the database and not from this process (POD-8100).
      */
-    const mutations = new MutationLedger(this.store.sync, this.now)
+    const mutations = new MutationLedger(
+      this.store.sync,
+      this.now,
+      async (fn) => await this.store.transact(fn),
+    )
     // Client log + crash ingestion (chunk 3 of the logging strategy). Built at
     // the composition root like every other service; its file sinks open lazily
     // on the first forwarded batch, so a server nobody forwards to opens none.

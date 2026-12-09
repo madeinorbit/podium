@@ -31,22 +31,51 @@ import type { MutationId } from '@podium/model'
  * THE SEMANTICS, PRESERVED EXACTLY
  * ---------------------------------------------------------------------------
  *
- * The original relocation preserved these behaviors. Async store admission now
- * uses an in-flight reservation rather than an uninterrupted event-loop turn.
- *
  *   - No `mutationId` ⇒ no dedup at all. The write runs, every time, and NOTHING
  *     is recorded. (POD-379 pins this as must-not-change: the client outbox stamps
  *     an id only for the entries it queues.)
  *   - A recorded id returns its RECORDED result without running the body. The
  *     result travels through JSON, so a replay is deep-equal and not identical.
- *   - Check-run-record may yield at lookup, body, and receipt recording. The id is
- *     reserved before the lookup yields, so a replay joins rather than re-runs
- *     throughout that span, including for a synchronous body.
  *   - An async body records its RESOLVED value, and a REJECTED body records
  *     nothing — a failed mutation must be retryable, and recording it as applied
  *     would durably convert a transient failure into a permanent one.
- *   - A replay arriving while an async original is still in flight JOINS the same
- *     promise (both calls in one tRPC HTTP batch is the shipped case).
+ *
+ * ---------------------------------------------------------------------------
+ * ONE AT A TIME ACROSS SERVER PROCESSES: DECIDE INSIDE THE WRITE (POD-8100)
+ * ---------------------------------------------------------------------------
+ *
+ * {@link MutationLedger.apply} reads the receipt as the FIRST statement of the
+ * unit of work, then runs the body and records the receipt in the same unit.
+ * The unit is the workspace's write transaction, and every write transaction of
+ * a workspace takes the workspace write lock at its start (Postgres: the
+ * `sync_feed` row the driver locks in `begin('write')`; SQLite: `BEGIN
+ * IMMEDIATE`, one writer per file). So two deliveries of one id, in one server
+ * process or in two, are ordered by that lock: the second one's read runs after
+ * the first one's commit, finds the receipt, and replays it. Nothing in this
+ * process's memory takes part in that order. A replay's answer is built after
+ * the unit returned, so a digest's rebuild reads no rows inside the lock.
+ *
+ * The pattern every guard of this kind follows (docs/agents/server-data.md,
+ * "One at a time across server processes"):
+ *
+ *     await store.transact(async () => {
+ *       const row = await repo.get(id)        // read under the workspace lock
+ *       if (!canDo(row)) return refuse(row)   // decide: join or refuse
+ *       await repo.write(next(row))           // write
+ *     })
+ *
+ * Nothing slow inside (no machine, provider or file store); the loser joins or
+ * refuses with a message, never loops; a table outside the workspace lock
+ * (`jobs`, `meta`, `server_secrets`, `member_window_presence`) needs the
+ * one-statement form instead.
+ *
+ * {@link MutationLedger.applyUnfenced} is the exception, for a body that cannot
+ * run inside a write transaction (it waits for a machine or changes a session
+ * held in memory): receipt lookup, body, then receipt, each on its own. That is
+ * PROCESS-LOCAL admission only: a delivery that arrives while the first one still
+ * runs in THIS ledger joins it, and nothing orders deliveries on two processes.
+ * Its callers' "once" across processes belongs to their own tasks (POD-8062,
+ * POD-8064, the run command).
  *
  * ---------------------------------------------------------------------------
  * WHAT THIS DOES *NOT* DO — the ordering, which belongs to the caller
@@ -153,18 +182,17 @@ export interface MutationApplyOptions {
   /** An authorized legacy key, looked up with the current key in one statement. */
   readonly fallback?: AppliedMutationFallback
   /**
-   * THE DEDUP RECORD INSIDE THE UNIT (ADR 2 D10, ADR 12 D2 step 7; POD-6273).
+   * THE UNIT THE DECISION RUNS IN (ADR 2 D10, ADR 12 D2 step 7; POD-6273,
+   * POD-8100). Absent: the ledger's own, the store's `transact`.
    *
-   * Without a unit the body runs, and its result is recorded AFTER it returns, in
-   * a write of its own. A failure between the two leaves a write that applied with
-   * no record of it, and the client's retry applies it a second time.
+   * The receipt read, the body and the receipt insert run inside it: they see
+   * every earlier commit of the workspace, commit together, and a rollback takes
+   * both, so the retry finds no receipt and runs again. A caller passes its own
+   * to add what its unit carries (the sync write entry point: write
+   * provenance); it must still be one write transaction of the workspace.
    *
-   * With a unit, the body and the record run inside it: they commit together, and
-   * a rollback takes both, so the retry finds no record and runs again. The
-   * durable lookup and the in-flight join stay outside the unit, so a replay opens
-   * no transaction at all.
-   *
-   * With no `mutationId` the body still runs inside the unit; nothing is recorded.
+   * With no `mutationId` the body runs inside the unit only when one is passed
+   * here; nothing is recorded.
    */
   readonly unit?: MutationUnitOfWork
   /**
@@ -175,21 +203,43 @@ export interface MutationApplyOptions {
   readonly compaction?: ReceiptCompaction
 }
 
+/** {@link MutationLedger.applyUnfenced}'s options: no unit, it runs in none. */
+export type MutationUnfencedOptions = Omit<MutationApplyOptions, 'unit'>
+
+/** What the unit of {@link MutationLedger.apply} decided, read after it returned. */
+type Decision<T> =
+  | { readonly kind: 'applied'; readonly value: T }
+  | { readonly kind: 'replayed'; readonly stored: string }
+
 export class MutationLedger {
   /**
-   * Mutations admitted by this ledger instance, held through durable recording.
-   * A replay joins the SAME result instead of re-running. This is process-local
-   * admission, not a database claim across independently constructed ledgers.
+   * The deliveries {@link applyUnfenced} runs, by mutation id, held through the
+   * receipt: a second delivery of the same id in THIS process joins the first
+   * one's answer instead of running the body again. Per ledger, and one ledger
+   * is built per workspace composition, so this is per workspace. Used by
+   * `applyUnfenced` only; `apply` is ordered by the workspace write lock.
+   *
+   * Remove with POD-8062 and POD-8064: once a message send, an answer and a
+   * session lifecycle command each own their "once" in the database (the
+   * message row's id, the answer, the run command's id), nothing calls
+   * `applyUnfenced` and this map goes with it.
    */
   private readonly inFlight = new Map<string, Promise<MutationApplication<unknown>>>()
 
   constructor(
     private readonly store: AppliedMutationStore,
     private readonly now: () => number,
+    /** One write transaction of the workspace: the store's `transact`. */
+    private readonly transact: MutationUnitOfWork,
   ) {}
 
   /**
    * Run `body` at most once per `mutationId`, and say which happened.
+   *
+   * The receipt is read inside the unit (`options.unit`, else the store's
+   * transaction), under the workspace write lock: see the file header. A body
+   * that waits for a machine or a provider must not come here; it goes to
+   * {@link applyUnfenced}.
    *
    * `proc` is the dotted command name the receipt is recorded under. It is
    * recorded but never READ by this class: dedup is keyed on the mutationId
@@ -203,11 +253,60 @@ export class MutationLedger {
     body: () => T | Promise<T>,
     options: MutationApplyOptions = {},
   ): Promise<MutationApplication<Awaited<T>>> {
-    const unit = options.unit
     if (!mutationId) {
+      const unit = options.unit
       const value = unit ? await unit(async () => await body()) : await body()
       return { outcome: 'applied', value }
     }
+    const unit = options.unit ?? this.transact
+    const decision = await unit(async (): Promise<Decision<Awaited<T>>> => {
+      // FIRST, under the workspace write lock: a delivery that committed before
+      // this unit began is visible here, on any server process.
+      const prior = await this.store.getAppliedMutation(mutationId, options.fallback)
+      if (prior !== undefined) return { kind: 'replayed', stored: prior }
+      const value = await body()
+      await this.record(mutationId, proc, value, options.compaction)
+      return { kind: 'applied', value }
+    })
+    if (decision.kind === 'applied') return { outcome: 'applied', value: decision.value }
+    // Built after the unit returned: a digest's rebuild reads rows, and the
+    // replay's unit holds the workspace lock while writing nothing.
+    return {
+      outcome: 'replayed',
+      value: await this.replay<Awaited<T>>(proc, decision.stored, options),
+    }
+  }
+
+  /** {@link apply} when the caller does not need the outcome — the common case. */
+  async once<T>(
+    mutationId: MutationId | undefined,
+    proc: string,
+    body: () => T | Promise<T>,
+    options: MutationApplyOptions = {},
+  ): Promise<Awaited<T>> {
+    return (await this.apply(mutationId, proc, body, options)).value
+  }
+
+  /**
+   * {@link apply} for a body that cannot run inside a write transaction: it waits
+   * for a machine, changes a session held in memory, or calls a provider. The
+   * receipt is looked up, the body runs, then the receipt is recorded, each on
+   * its own.
+   *
+   * Once per id only within this ledger: a delivery that arrives while the first
+   * still runs joins it ({@link inFlight}). Across two server processes nothing
+   * orders them, and a crash between body and receipt lets the retry run the
+   * body again. Each caller is listed with the task that will own its "once"
+   * (POD-8100 report): message sends and queued input POD-8062, answers
+   * POD-8064, session lifecycle commands the run command's id.
+   */
+  async applyUnfenced<T>(
+    mutationId: MutationId | undefined,
+    proc: string,
+    body: () => T | Promise<T>,
+    options: MutationUnfencedOptions = {},
+  ): Promise<MutationApplication<Awaited<T>>> {
+    if (!mutationId) return { outcome: 'applied', value: await body() }
 
     const inFlight = this.inFlight.get(mutationId)
     if (inFlight !== undefined) {
@@ -219,24 +318,10 @@ export class MutationLedger {
     const owner = (async (): Promise<MutationApplication<Awaited<T>>> => {
       const prior = await this.store.getAppliedMutation(mutationId, options.fallback)
       if (prior !== undefined) {
-        const stored: unknown = JSON.parse(prior)
-        const compacted = storedDigest(stored)
-        if (compacted === undefined) return { outcome: 'replayed', value: stored as Awaited<T> }
-        if (options.compaction === undefined) {
-          // A receipt holds a digest only when a call with a compaction stored
-          // it. A replay through a door without one cannot rebuild the answer,
-          // and returning the digest as if it were the answer would be a lie.
-          throw new Error(`the receipt of ${proc} holds a digest this call cannot replay`)
-        }
-        const value = (await options.compaction.replay(compacted.digest)) as Awaited<T>
-        return { outcome: 'replayed', value }
+        return { outcome: 'replayed', value: await this.replay<Awaited<T>>(proc, prior, options) }
       }
-      const run = async (): Promise<Awaited<T>> => {
-        const value = await body()
-        await this.record(mutationId, proc, value, options.compaction)
-        return value
-      }
-      const value = unit ? await unit(run) : await run()
+      const value = await body()
+      await this.record(mutationId, proc, value, options.compaction)
       return { outcome: 'applied', value }
     })()
     // Share the promise the owner awaits: a derived value-only promise would
@@ -249,14 +334,22 @@ export class MutationLedger {
     }
   }
 
-  /** {@link apply} when the caller does not need the outcome — the common case. */
-  async once<T>(
-    mutationId: MutationId | undefined,
+  /** A stored receipt's answer: its result, or the answer rebuilt from its digest. */
+  private async replay<T>(
     proc: string,
-    body: () => T | Promise<T>,
-    options: MutationApplyOptions = {},
-  ): Promise<Awaited<T>> {
-    return (await this.apply(mutationId, proc, body, options)).value
+    prior: string,
+    options: MutationUnfencedOptions,
+  ): Promise<T> {
+    const stored: unknown = JSON.parse(prior)
+    const compacted = storedDigest(stored)
+    if (compacted === undefined) return stored as T
+    if (options.compaction === undefined) {
+      // A receipt holds a digest only when a call with a compaction stored
+      // it. A replay through a door without one cannot rebuild the answer,
+      // and returning the digest as if it were the answer would be a lie.
+      throw new Error(`the receipt of ${proc} holds a digest this call cannot replay`)
+    }
+    return (await options.compaction.replay(compacted.digest)) as T
   }
 
   private async record(
@@ -288,6 +381,6 @@ export function storedResult(value: unknown, compaction: ReceiptCompaction | und
  *
  * A `Pick` of the real class rather than a hand-written pair of signatures: a
  * restated signature is a second declaration that typechecks while drifting, and
- * the class above is where these two methods are already documented.
+ * the class above is where these methods are already documented.
  */
-export type MutationLedgerPort = Pick<MutationLedger, 'apply' | 'once'>
+export type MutationLedgerPort = Pick<MutationLedger, 'apply' | 'once' | 'applyUnfenced'>

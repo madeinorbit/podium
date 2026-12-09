@@ -221,7 +221,7 @@ export class SyncWriteEntry {
 
     // 5–7. Dedup; then provenance around one unit holding the handler and the record.
     const mutationId = envelope.mutationId
-    // A caller controls the wire id. Scope both in-flight and durable dedup to
+    // A caller controls the wire id. Scope the dedup to
     // the authenticated actor, so guessing another person's id cannot replay
     // their result. Keep the wire id unchanged in provenance and receipts.
     const dedupId = scopedMutationId(principal, mutationId)

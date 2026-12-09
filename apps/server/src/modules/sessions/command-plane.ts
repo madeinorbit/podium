@@ -998,6 +998,8 @@ export const SESSION_COMMAND_HANDLERS = {
   interrupt: async (ctx: SessionCommandCtx, input: InterruptInput) => {
     const target = await ctx.target(input.sessionId, 'sessions.interrupt')
     if (!target) return { ok: false, reason: 'unknown session' }
+    // The reservation's body only answers a constant, so it is decided inside
+    // the workspace's write transaction like every database write (POD-8100).
     const reserved = input.messageId
       ? (
           await ctx.deps.mutations.apply(
@@ -1303,15 +1305,23 @@ export async function dispatchSessionCommand<K extends SessionCommandKey>(
   // A command whose input carries no `mutationId` passes through unchanged — the
   // ledger's own documented no-dedup case — so this is behaviour-identical for the
   // six lifecycle commands and identical-by-construction for the three that do.
+  //
+  // UNFENCED (POD-8100): a session command waits for a machine or changes the
+  // session held in memory, so it cannot run inside a write transaction. A
+  // retry during a slow command joins the first delivery in this process; the
+  // "once" across processes belongs to the sends' message row (POD-8062) and to
+  // the lifecycle commands' run command, not to this receipt.
   const mutationId = (input as { mutationId?: unknown }).mutationId
   const run = async () =>
-    (await ctx.deps.mutations.once(
-      typeof mutationId === 'string'
-        ? scopedMutationId(ctx.principal, asMutationId(mutationId))
-        : undefined,
-      name,
-      () => handler(ctx, input),
-    )) as Awaited<SessionCommandResult<K>>
+    (
+      await ctx.deps.mutations.applyUnfenced(
+        typeof mutationId === 'string'
+          ? scopedMutationId(ctx.principal, asMutationId(mutationId))
+          : undefined,
+        name,
+        () => handler(ctx, input),
+      )
+    ).value as Awaited<SessionCommandResult<K>>
   // THE COMMAND'S SESSION IS RESIDENT WHILE IT RUNS (POD-6160 D2f): a parked
   // session is restored from its row for the command, gates included, and may
   // leave memory again once the command has settled.

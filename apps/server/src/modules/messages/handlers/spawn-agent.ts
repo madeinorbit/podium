@@ -70,9 +70,14 @@ export async function spawnAgentHandler(
   if (ctx.inEntry && ctx.deps.spawnRecord) return await spawnThroughRecord(ctx, input)
   const mutations = ctx.deps.mutations
   if (!input.requestId || !mutations) return await spawnOnce(ctx, input)
-  return await mutations.once(asMutationId(input.requestId), 'mail.spawnAgent', () =>
-    spawnOnce(ctx, input),
-  )
+  // Unfenced: the spawn starts a session on a machine, which must not hold the
+  // workspace's write transaction open. Once per id within this process only;
+  // across processes the spawn's "once" is its run command's (POD-8100).
+  return (
+    await mutations.applyUnfenced(asMutationId(input.requestId), 'mail.spawnAgent', () =>
+      spawnOnce(ctx, input),
+    )
+  ).value
 }
 
 /** What a spawn decided and checked before anything starts. */

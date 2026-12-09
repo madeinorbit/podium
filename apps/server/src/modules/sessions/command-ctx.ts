@@ -187,9 +187,10 @@ export async function sessionCommandCtx(
     rpc: () => modules.rpc,
     credentialSwitch: modules.credentialSwitch,
     ownership: await ownershipSnapshotFromMachines(modules.machines),
-    // THE composition root's ledger (POD-382), never a fresh one: two ledgers over
-    // one durable table have two in-flight maps, and a replay arriving on the other
-    // transport while the original is still running would apply twice.
+    // THE composition root's ledger (POD-382), never a fresh one: the plane's
+    // unfenced commands join a running delivery only within one ledger
+    // (`applyUnfenced`), so a replay arriving on the other transport while the
+    // original is still running would otherwise apply twice.
     mutations: modules.mutations,
     // The lifecycle routes onto `records.session.*` (POD-6356). Their
     // contracts are operator-only (tRPC and the in-process MCP; never the

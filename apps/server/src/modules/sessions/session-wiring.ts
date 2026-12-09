@@ -162,7 +162,13 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.store = deps.store
   bag.sessions = deps.sessions ?? new Map()
   bag.now = deps.now
-  bag.mutations = deps.mutations ?? new MutationLedger(store.sync, () => bag.now())
+  bag.mutations =
+    deps.mutations ??
+    new MutationLedger(
+      store.sync,
+      () => bag.now(),
+      async (fn) => await store.transact(fn),
+    )
   bag.clients = deps.clients ?? new ClientRegistry()
   bag.bus = deps.bus
   bag.machines = machines

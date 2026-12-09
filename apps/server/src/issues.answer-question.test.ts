@@ -81,6 +81,7 @@ async function harness(
     mutations: new MutationLedger(
       { getAppliedMutation: () => undefined, recordAppliedMutation: () => {} },
       () => 0,
+      async (fn) => await fn(),
     ),
     sessionById: async () => undefined,
     listSessionsForIssue: async () => [],

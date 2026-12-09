@@ -531,12 +531,30 @@ export class IssueCommandCtx {
     return this.deps.restoreIssue(this.writer, id)
   }
 
-  /** Framework idempotency, bound to this command's wire name (issues.<name>). */
+  /**
+   * Framework idempotency, bound to this command's wire name (issues.<name>).
+   * The receipt is read, `fn` runs and the receipt is written in ONE write
+   * transaction of the workspace (POD-8100), so `fn` reads and writes the
+   * database only: a body that acts on a machine or on git takes
+   * {@link withMutationUnfenced}.
+   */
   async withMutation<T>(
     mutationId: MutationId | undefined,
     fn: () => T | Promise<T>,
   ): Promise<Awaited<T>> {
     return await this.deps.mutations.once(mutationId, `issues.${this.name}`, fn)
+  }
+
+  /**
+   * {@link withMutation} for a body that cannot run inside a write transaction
+   * (`start`: git and a session on a machine). Once per id within this process
+   * only; its "once" across processes is the run command's (POD-8100 report).
+   */
+  async withMutationUnfenced<T>(
+    mutationId: MutationId | undefined,
+    fn: () => T | Promise<T>,
+  ): Promise<Awaited<T>> {
+    return (await this.deps.mutations.applyUnfenced(mutationId, `issues.${this.name}`, fn)).value
   }
 
   // RETIRED at POD-309: `issueWrite(input, local)` sat between every issue mutation

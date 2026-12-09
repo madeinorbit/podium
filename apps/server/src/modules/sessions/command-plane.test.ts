@@ -1644,6 +1644,10 @@ describe('session id prefix (POD-4536)', () => {
         ownership: { rowFor: () => undefined, delegatedMachines: () => undefined },
         mutations: {
           once: async (_id: never, _proc: never, fn: () => unknown) => await fn(),
+          applyUnfenced: async (_id: never, _proc: never, fn: () => unknown) => ({
+            outcome: 'applied',
+            value: await fn(),
+          }),
         } as never,
       },
       principal,

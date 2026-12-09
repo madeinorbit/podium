@@ -27,6 +27,7 @@
 import { asMutationId, type MutationId, type SessionId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ChangeLogWriteRow } from '../../../authority/change-lifecycle'
+import { type MutationApplication, MutationLedger } from '../../../mutation-ledger'
 import type { SyncServerTables } from '../server-tables'
 import type { SyncQueries } from '../store-queries'
 import { SyncRepository } from '../sync-repository'
@@ -554,6 +555,83 @@ export function describeSyncRepositoryGolden(open: OpenSyncRepositoryFixture): v
       ).toEqual([{ mutation_id: 'c' }, { mutation_id: 'd' }])
       expect(await repo.pruneAppliedMutationsBatch(1_000, 2)).toBe(2)
       expect(await repo.pruneAppliedMutationsBatch(1_000, 2)).toBe(0)
+    })
+
+    describe('under the mutation ledger: the decision inside the write (POD-8100)', () => {
+      /** A ledger of its own over one workspace, as a second server process builds it. */
+      const ledgerOver = async (workspaceId: string = SUITE_WORKSPACE_ID) => {
+        const own = await fixture().repository(workspaceId)
+        const queries = fixture().queries(workspaceId)
+        const ledger = new MutationLedger(
+          own,
+          () => 100,
+          async (fn) => await queries.createOrJoinTransaction(fn),
+        )
+        return { repo: own, ledger }
+      }
+      /** The body's effect: one change row, written through the ledger's own repository. */
+      const effect =
+        (over: SyncRepository, runs: { n: number }, fail = false) =>
+        async () => {
+          runs.n += 1
+          await over.appendChanges([change('issueProjection', `i${runs.n}`, 'upsert', '{}')], 5)
+          if (fail) throw new Error('the transaction fails before its commit')
+          return { issue: `i${runs.n}`, tags: ['a', 'b'] }
+        }
+      const count = async (table: string) =>
+        (await stored(`SELECT COUNT(*) AS n FROM ${table}`))[0]?.n
+
+      it('two ledgers over one database, one id at the same moment: the body runs once', async () => {
+        const a = await ledgerOver()
+        const b = await ledgerOver()
+        const runs = { n: 0 }
+        const outcomes = await Promise.all([
+          a.ledger.apply(id, 'issues.addComment', effect(a.repo, runs)),
+          b.ledger.apply(id, 'issues.addComment', effect(b.repo, runs)),
+        ])
+        expect(runs.n).toBe(1)
+        expect(outcomes.map((o: MutationApplication<unknown>) => o.outcome).sort()).toEqual([
+          'applied',
+          'replayed',
+        ])
+        expect(outcomes[0]?.value).toEqual(outcomes[1]?.value)
+        expect(await count('changes')).toBe(1)
+        expect(await count('applied_mutations')).toBe(1)
+      })
+
+      it('a delivery whose transaction fails stores nothing; the retry on another ledger applies once', async () => {
+        const a = await ledgerOver()
+        const b = await ledgerOver()
+        const runs = { n: 0 }
+        await expect(
+          a.ledger.apply(id, 'issues.addComment', effect(a.repo, runs, true)),
+        ).rejects.toThrow('fails before its commit')
+        expect(await count('changes')).toBe(0)
+        expect(await count('applied_mutations')).toBe(0)
+
+        const retry = await b.ledger.apply(id, 'issues.addComment', effect(b.repo, runs))
+        expect(retry).toEqual({ outcome: 'applied', value: { issue: 'i2', tags: ['a', 'b'] } })
+        const lost = await a.ledger.apply(id, 'issues.addComment', effect(a.repo, runs))
+        expect(lost).toEqual({ outcome: 'replayed', value: retry.value })
+        expect(runs.n).toBe(2)
+        expect(await count('changes')).toBe(1)
+      })
+
+      it('the same id in two workspaces runs once in each', async () => {
+        const a = await ledgerOver('ws_a')
+        const b = await ledgerOver('ws_b')
+        const runs = { n: 0 }
+        const [inA, inB] = await Promise.all([
+          a.ledger.apply(id, 'issues.addComment', effect(a.repo, runs)),
+          b.ledger.apply(id, 'issues.addComment', effect(b.repo, runs)),
+        ])
+        expect([inA.outcome, inB.outcome]).toEqual(['applied', 'applied'])
+        expect(runs.n).toBe(2)
+        const again = await (await ledgerOver('ws_a')).ledger.apply(id, 'issues.addComment', () => {
+          throw new Error('must not run')
+        })
+        expect(again).toEqual({ outcome: 'replayed', value: inA.value })
+      })
     })
 
     it("expires one session's queued rows through a time and leaves later rows and other sessions (POD-7035)", async () => {

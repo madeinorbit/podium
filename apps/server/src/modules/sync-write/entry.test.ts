@@ -79,7 +79,11 @@ async function harness(): Promise<Harness> {
   const entry = new SyncWriteEntry({
     workspaceId: store.workspaceId,
     registry,
-    mutations: new MutationLedger(store.sync, () => 1_000),
+    mutations: new MutationLedger(
+      store.sync,
+      () => 1_000,
+      async (fn) => await store.transact(fn),
+    ),
     legacyFallback: (id, human) =>
       legacyMutationFallback(id, human, { owner: legacyOwner, before: legacyCutoff }),
     unitOfWork: async (fn) => await store.transact(fn),

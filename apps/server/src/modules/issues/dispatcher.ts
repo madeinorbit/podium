@@ -61,6 +61,14 @@ const RUN_EVERY_TIME: MutationLedgerPort = {
   }),
   once: async <T>(_id: unknown, _proc: string, body: () => T | Promise<T>): Promise<Awaited<T>> =>
     await body(),
+  applyUnfenced: async <T>(
+    _id: unknown,
+    _proc: string,
+    body: () => T | Promise<T>,
+  ): Promise<{ outcome: 'applied'; value: Awaited<T> }> => ({
+    outcome: 'applied',
+    value: await body(),
+  }),
 }
 
 /** Whose eyes a command's result is for: the person, or an agent's human. A
@@ -84,10 +92,11 @@ export class IssueCommandDispatcher {
   /**
    * This dispatcher with its handlers' dedup turned off, for the sync write
    * entry point (POD-6350). The entry point has already deduplicated the call by
-   * the envelope's mutationId and holds that id in flight while the handler
-   * runs; a handler's own `withMutation` under the same id would join the
-   * in-flight owner, which is itself, and never return. Everything else (the
-   * arbitration, the services) is this dispatcher's.
+   * the envelope's mutationId, inside the unit the handler runs in; a handler's
+   * own `withMutation` under the same id would find no receipt yet (the entry
+   * point records it after the handler) and record a second one under the
+   * handler's name. Everything else (the arbitration, the services) is this
+   * dispatcher's.
    */
   withoutDedup(): IssueCommandDispatcher {
     return new IssueCommandDispatcher({ ...this.deps, mutations: RUN_EVERY_TIME })

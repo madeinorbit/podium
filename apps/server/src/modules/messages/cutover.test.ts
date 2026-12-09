@@ -326,9 +326,11 @@ describe('every path to message delivery is accounted for', () => {
     // ctx.sessions.withMutation(...)" is not a call site, and counting it made the
     // instrument report 2 for a file with exactly one.
     const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
-    const sites = [...code.matchAll(/\.(?:withMutation|once)\(/g)]
+    // The plane's commands wait for machines, so the one site is the ledger's
+    // unfenced door (POD-8100).
+    const sites = [...code.matchAll(/\.(?:withMutation|once|applyUnfenced)\(/g)]
     expect(sites).toHaveLength(1)
-    expect(code).toContain('ctx.deps.mutations.once(')
+    expect(code).toContain('ctx.deps.mutations.applyUnfenced(')
     // And the old seam is GONE, not merely unused: a re-introduction cannot
     // compile against `ctx.sessions.withMutation` because the service no longer
     // has it, so it would have to declare a new one — which the count above sees.

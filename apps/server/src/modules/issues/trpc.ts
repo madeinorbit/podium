@@ -130,7 +130,13 @@ async function throughEntry(ctx: Context, name: string, input: unknown): Promise
   try {
     return await modules.issueCommands.visibleResult(
       issueCaller(ctx),
-      await startAfterCreate(modules.issues, issueCaller(ctx), input, reply.result, modules.issueCommands),
+      await startAfterCreate(
+        modules.issues,
+        issueCaller(ctx),
+        input,
+        reply.result,
+        modules.issueCommands,
+      ),
     )
   } catch (err) {
     return rethrowAsTrpc(err)
@@ -143,9 +149,10 @@ export function routerFromCommands<T extends Record<string, AnyIssueCommandDef>>
   const record: Record<string, unknown> = {}
   for (const [name, def] of Object.entries<AnyIssueCommandDef>(registry.defs)) {
     const guard = guardFor(name, def)
-    // Check-run-record can yield even for a synchronous handler. MutationLedger
-    // reserves the mutation id before its durable lookup yields and keeps that
-    // join point through receipt recording, so same-batch replays join the owner.
+    // Two deliveries of one mutation id (one tRPC batch, or two server
+    // processes) are ordered by the workspace write lock: MutationLedger reads
+    // the receipt inside the write transaction (POD-8100), so the second one
+    // replays the first one's answer.
     // The resolver awaits dispatch here so its rejection is mapped to tRPC once.
     const resolve = async (opts: { ctx: Context; input: unknown }) => {
       if (writesThroughEntry(name, opts.input))

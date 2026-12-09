@@ -177,7 +177,11 @@ async function harness(opts?: {
     sessionOwnerUserId: async (sessionId) =>
       sessions.some((s) => s.sessionId === sessionId) ? firstAdminMemberId() : undefined,
     messageRecords: async () => [],
-    mutations: new MutationLedger(store.sync, () => Date.now()),
+    mutations: new MutationLedger(
+      store.sync,
+      () => Date.now(),
+      async (fn) => await store.transact(fn),
+    ),
     spawnSession:
       opts?.spawnSession ??
       (async (i) => {
