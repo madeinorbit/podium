@@ -71,11 +71,6 @@ import {
 
 const log = createLogger('server:gateway:daemon')
 
-/** Freshly-attached daemons get polled this often (see the attach site) … */
-const INVENTORY_SETTLE_INTERVAL_MS = 10_000
-/** … for this long, which covers a turnkey enrollment installing all three CLIs. */
-const INVENTORY_SETTLE_WINDOW_MS = 3 * 60_000
-
 /** At most one frame may wait behind the credential frame on an unauthenticated socket. */
 const MAX_QUEUED_PREAUTH_FRAMES = 1
 
@@ -392,23 +387,9 @@ export function wireDaemonSocket(
       } else {
         await registry.gateway.attachDaemon(principal, transport, [...acceptedCaps])
       }
-      // A machine that just paired reports an EMPTY agent list: `install.sh` pairs
-      // FIRST and installs Codex/Claude/Grok after, while the daemon's own inventory
-      // loop only re-reports once a minute. Everything that gates on capability reads
-      // that stale list — the handoff picker says "no Claude" for up to a minute after
-      // the CLI is already installed and logged in. Poll the fresh daemon briefly so
-      // it fills in seconds after each install lands, then fall back to its own loop.
-      const settle = setInterval(() => {
-        if (recoveryTransportOnly(registry)) return
-        send?.({ type: 'inventoryRequest' })
-      }, INVENTORY_SETTLE_INTERVAL_MS)
-      settle.unref?.()
-      const stopSettle = setTimeout(() => clearInterval(settle), INVENTORY_SETTLE_WINDOW_MS)
-      stopSettle.unref?.()
-      ws.on('close', () => {
-        clearInterval(settle)
-        clearTimeout(stopSettle)
-      })
+      // A machine that just paired reports an EMPTY agent list until install.sh finishes: the
+      // daemon itself looks again every 10 s for its first three minutes and reports a change
+      // (POD-8005). The server never asks.
       // A NEWLY PAIRED MACHINE gets its custodian's ticked logins (POD-6301,
       // D11: "all machines I hold custody of, now and in future"). The pairing
       // grant's `copyAgentCredentials` no longer copies anything by itself: the

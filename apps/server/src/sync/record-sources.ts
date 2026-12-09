@@ -515,6 +515,8 @@ const MACHINE_ROW_READS = {
       // The expiring daemon setting has its own revision and is on no synced record.
       machines.logLevelJson,
       machines.logLevelRevision,
+      // The served descriptors (POD-8005) are on no record: served on request.
+      machines.harnessDescriptors,
     ],
   },
   derived: [

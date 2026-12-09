@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "a5decab6-2acb-4b5b-84c0-a63162cb6c5e",
+  "id": "b432e6f3-702f-4653-8ffd-f96f336402a1",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -9509,6 +9509,19 @@
       "generated": null,
       "identity": null,
       "name": "harness_versions_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machines"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "harness_descriptors",
       "entityType": "columns",
       "schema": "public",
       "table": "machines"

@@ -587,6 +587,34 @@ const setInventoryOf = prepared((db, t) =>
   ).prepare(),
 )
 
+/** A live machine's stored inventory text (POD-8005). */
+const inventoryJsonOf = prepared((db, t) =>
+  db
+    .select({ inventoryJson: t.machines.inventoryJson })
+    .from(t.machines)
+    .where(liveMachineById(t))
+    .prepare(),
+)
+
+/** A live machine's stored served descriptors (POD-8005). */
+const harnessDescriptorsOf = prepared((db, t) =>
+  db
+    .select({ harnessDescriptors: t.machines.harnessDescriptors })
+    .from(t.machines)
+    .where(liveMachineById(t))
+    .prepare(),
+)
+
+const setHarnessDescriptorsOf = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.machines)
+      .set({ harnessDescriptors: sql.placeholder('harnessDescriptors') })
+      .where(liveMachineById(t))
+      .returning(),
+  ).prepare(),
+)
+
 const setBuildOf = prepared((db, t) =>
   captureWrite(
     db
@@ -801,6 +829,7 @@ const replaceRevokedEnrollment = prepared((db, t) =>
         lastSeenAt: sql.placeholder('now'),
         inventoryJson: null,
         harnessVersionsJson: null,
+        harnessDescriptors: null,
         serviceReportJson: null,
         appVersion: null,
         wireSchemaDigest: null,
@@ -1129,6 +1158,36 @@ export class MachinesRepository {
         'upsert',
       )
     })
+  }
+
+  /**
+   * A live machine's stored inventory as its JSON text (POD-8005): `undefined` when there is no
+   * live machine, `null` before its first report.
+   */
+  async inventoryJson(id: MachineId): Promise<string | null | undefined> {
+    const rows = await inventoryJsonOf(this.db).all({ id })
+    return rows[0] === undefined ? undefined : (rows[0].inventoryJson ?? null)
+  }
+
+  /**
+   * A live machine's served harness descriptors as their JSON text (POD-8005): `undefined` when
+   * there is no live machine, `null` before its first report.
+   */
+  async harnessDescriptorsJson(id: MachineId): Promise<string | null | undefined> {
+    const rows = await harnessDescriptorsOf(this.db).all({ id })
+    return rows[0] === undefined ? undefined : (rows[0].harnessDescriptors ?? null)
+  }
+
+  /**
+   * Save a machine's served harness descriptors (POD-8005). The column is on no synced record:
+   * the write reaches no change log.
+   */
+  async setHarnessDescriptors(id: MachineId, descriptorsJson: string): Promise<void> {
+    await this.committed.write(
+      async () =>
+        await setHarnessDescriptorsOf(this.db).all({ id, harnessDescriptors: descriptorsJson }),
+      'upsert',
+    )
   }
 
   /** Persist a compatibility-path build report. */

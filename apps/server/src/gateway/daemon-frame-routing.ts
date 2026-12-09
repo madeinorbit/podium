@@ -89,7 +89,6 @@ export const DAEMON_FRAME_PORTS = {
   runtimeInteractionAsked: ['sessions'],
 
   // ---- machine-owned ----
-  inventoryReport: ['machines'],
   machineDiagnostic: ['machines'],
   machineHarnessVersion: ['machines'],
   updateStatus: ['updates'],
@@ -264,7 +263,6 @@ export type RpcDaemonFrame = Extract<DaemonMessage, { type: RpcDaemonFrameType }
  */
 export const MACHINE_SCOPE_CARRIER = {
   runtimeContextReadResult: 'request-correlated',
-  inventoryReport: 'principal',
   machineDiagnostic: 'principal',
   machineHarnessVersion: 'principal',
   updateStatus: 'principal',

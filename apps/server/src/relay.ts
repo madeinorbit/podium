@@ -2452,7 +2452,8 @@ export class SessionRegistry {
             async () => await sessionsSvc.killSession(sessionsSvc.serverWriter, { sessionId }),
           ),
       },
-      requestInventory: (machineId) => machines.toMachine(machineId, { type: 'inventoryRequest' }),
+      requestRefresh: async (machineId, onBehalfOf) =>
+        await asSystemWrite(async () => await machines.requestRefresh(machineId, onBehalfOf)),
       now: () => this.now(),
     })
     this.bus.on('session.exited', async ({ sessionId, code }) => {
@@ -4078,7 +4079,6 @@ export class SessionRegistry {
         // Cross-harness subagent spawn (#237): the
         // child is a FULL Podium session through the one spawn path; --new is the
         // deliberate issue-create path (never automatic).
-        awaitMachineInventory: async (machineId) => await machines.waitForInventory(machineId),
         launchCredential: async (ref, owner) => await sessionsSvc.launchCredential(ref, owner),
         spawnSession: async (o) =>
           await sessionsSvc.createSession({
@@ -6059,6 +6059,7 @@ export class SessionRegistry {
         sessions: sessionsSvc.machineReports,
         machineCommands: this.machineCommands,
         gitRefs: this.gitRefWatch,
+        machines,
       },
       sessions: sessionsSvc.machineReports,
       send: (machineId, message) => {

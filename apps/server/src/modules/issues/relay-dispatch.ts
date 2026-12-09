@@ -47,6 +47,7 @@ import { DesktopAction, SyncSubmitInput, sessionTitleRule } from '@podium/protoc
 import { capabilityActsInOrReport, foreignPrincipalRefusal } from '../../command-principal'
 import type { getFeatureStates, isFeatureEnabled } from '../../features'
 import { type Capability, checkIssueAccess } from '../../issue-authz'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { RegistryModules } from '../../relay'
 import { isGenericClaudeTitle, isTransientTitle } from '../../title-filter'
 import type { ApprovalService } from '../approvals/service'
@@ -298,8 +299,19 @@ export function makeAgentRelayDispatch(
           code: 'SERVICE_UNAVAILABLE',
           message: `machine '${machine.name}' is offline`,
         })
-      modules().machines.toMachine(asMachineId(machine.id), { type: 'inventoryRequest' })
-      return await Promise.resolve({ machineId: machine.id, requested: true })
+      // "Check again now" is the machine command `machine.refresh` (POD-8005), on behalf of the
+      // person asking. What the machine finds arrives as its reports.
+      const principal = await relayPrincipal()
+      const onBehalfOf =
+        principal.kind === 'user'
+          ? principal.user
+          : principal.kind === 'agent'
+            ? principal.onBehalfOf
+            : undefined
+      await asSystemWrite(
+        async () => await modules().machines.requestRefresh(asMachineId(machine.id), onBehalfOf),
+      )
+      return { machineId: machine.id, requested: true }
     }
     // Advisory lease locks: the caller's session identity is
     // stamped server-side via the capability (actorSessionId), never from input.

@@ -1867,6 +1867,8 @@ export const machines = pgTable(
     inventoryJson: jsonText('inventory_json').$type<SqliteRow<'machines'>['inventoryJson']>(),
     harnessVersionsJson:
       jsonText('harness_versions_json').$type<SqliteRow<'machines'>['harnessVersionsJson']>(),
+    harnessDescriptors:
+      jsonText('harness_descriptors').$type<SqliteRow<'machines'>['harnessDescriptors']>(),
     podiumManaged: boolean('podium_managed')
       .notNull()
       .default(true)

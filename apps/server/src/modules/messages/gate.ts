@@ -130,8 +130,6 @@ export interface MessageGateDeps {
   /** The credential a spawn names (`--credential`), for the person it runs
    *  for: `SessionLifecycle.launchCredential`. Throws the refusal's sentence. */
   launchCredential?(ref: string, owner: UserId): Promise<CredentialId | null | undefined>
-  /** Wait for the current daemon connection's first inventory before spawning. */
-  awaitMachineInventory?(machineId: MachineId): Promise<void>
   /** The launch for a workflow run step that pins an agent profile (POD-6114):
    *  the profile AS THE RUN PINNED IT, its first usable candidate picked, and
    *  the placement re-checked against the caller's current grants. Null when

@@ -222,8 +222,6 @@ export interface HandoffPorts {
   ): Promise<{ sessionId: SessionId; machineId: MachineId; cwd: string; status: string }[]>
   listRepos(): Promise<HandoffRepo[]>
   listMachines(): Promise<HandoffMachine[]>
-  /** Join a freshly attached target's first current-generation inventory report. */
-  waitForInventory(machineId: MachineId): Promise<void>
   issueMeta(issueId: IssueId): Promise<HandoffIssue | undefined>
   rehomeIssue(issueId: IssueId, where: IssueRehomeTarget): Promise<void>
   ensureTargetRepo(sourceRepo: HandoffRepo, targetMachineId: MachineId): Promise<{ path: string }>

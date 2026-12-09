@@ -423,9 +423,6 @@ async function spawnAgentNow(
   input: SessionLaunchInput,
   spawn: NonNullable<SessionLaunchInput['spawnAgent']>,
 ): Promise<SessionSpawnResult> {
-  if (input.machineId !== undefined && input.agentKind !== 'shell') {
-    await modules.machines.waitForInventory(input.machineId)
-  }
   return await modules.sessions.createSession({
     requestTerminalDriver: true,
     sessionId,

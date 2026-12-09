@@ -3245,9 +3245,8 @@ export async function startServer(
           established: true as const,
           reply: PeerHelloReply.parse(outcome.reply),
           machineId: principal.machine,
-          // `inventoryReport` used to be special-cased at both socket call
-          // sites; it is a row in the gateway's routing table now, so this
-          // link routes the WHOLE daemon union through one seam.
+          // This link routes the WHOLE daemon union through one seam: the gateway's
+          // routing table.
           deliver: (msg) => {
             if (
               registry.recoveryOnly &&

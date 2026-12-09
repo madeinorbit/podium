@@ -121,8 +121,11 @@ export class HandoffCoordinator {
     caller: HandoffCaller,
     assertMachineUse: AssertMachineUse,
   ): Promise<HandoffResult> {
-    return await this.admission.admit(input, caller, assertMachineUse, async () =>
-      await this.run(input, caller, assertMachineUse),
+    return await this.admission.admit(
+      input,
+      caller,
+      assertMachineUse,
+      async () => await this.run(input, caller, assertMachineUse),
     )
   }
 
@@ -147,10 +150,8 @@ export class HandoffCoordinator {
     caller: HandoffCaller,
     assertMachineUse: AssertMachineUse,
   ): Promise<HandoffResult> {
-    // Admission has already established that this caller may use both
-    // machines. Join the target daemon's reconnect probe before placement
-    // interprets an omitted inventory as a retryable refusal.
-    await this.ports.waitForInventory(input.machineId)
+    // Admission has already established that this caller may use both machines. Placement
+    // reads the target's saved inventory, its own last report (POD-8005).
     const placement = await resolveHandoffPlacement(this.ports, input, caller)
     const prepared = await this.preflight.prepare(placement, input, assertMachineUse)
     return await this.transfer.apply(placement, prepared, input, caller, assertMachineUse)

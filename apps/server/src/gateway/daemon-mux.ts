@@ -143,9 +143,8 @@ const DISPATCH: Dispatcher = {
    *  fan-out and already holds the interaction service. */
   runtimeInteractionAsked: toSessions,
 
-  // ---- machines: the machine's own reported inventory, scoped by principal ----
-  inventoryReport: (ports, principal, msg) =>
-    ports.machines.recordInventory(principal.machine, msg.inventory, msg.descriptors),
+  // ---- machines: the machine's own reported facts, scoped by principal. Its inventory is a
+  // machine report (POD-8005). ----
   machineHarnessVersion: (ports, principal, msg) =>
     ports.machines.recordHarnessVersion(principal.machine, msg),
   machineDiagnostic: (ports, principal, msg) =>

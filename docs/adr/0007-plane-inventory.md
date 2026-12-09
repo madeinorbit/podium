@@ -244,7 +244,7 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `repoOpRequest` `scanRequest` `scanReposRequest` | C/c | |
 | `harnessExecRequest` | C/c | |
 | `headlessTurnRequest` `headlessInterrupt` `headlessTurnAck` `headlessBind` | C/c | |
-| `usageRequest` `agentQuotaRequest` `imageUploadRequest` `memoryBreakdownRequest` `inventoryRequest` | C/c | |
+| `usageRequest` `agentQuotaRequest` `imageUploadRequest` `memoryBreakdownRequest` | C/c | |
 | `fileReadRequest` `fileAssetRequest` `fileWriteRequest` `dirListRequest` | C/c | Structured file RPC (not bulk plane) |
 | `approvalExecRequest` | C/c | |
 | `agentRelayResult` | C/c | **Agent relay only** |
@@ -268,7 +268,6 @@ Legend: **C/e** control·entity · **C/c** control·command · **C/h** control·
 | `harnessExecResult` | C/c | |
 | `headlessTurnEvent` `headlessTurnResult` `headlessBindResult` | C/c | Correlated to turn; server may derive `headlessActivity` |
 | `usageResult` `agentQuotaResult` `imageUploadResult` `memoryBreakdownResult` | C/c | |
-| `inventoryReport` | C/c | Unsolicited post-auth + request reply |
 | `sessionResumeRef` | C/c | Pairs with `sessionResumeRefAck` (**D2**) |
 | `sessionCwd` | C/c | May trigger durable session/issue updates in service |
 | `fileReadResult` `fileAssetResult` `fileWriteResult` `dirListResult` | C/c | |

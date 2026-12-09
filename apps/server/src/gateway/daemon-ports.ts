@@ -75,7 +75,7 @@ export interface SessionsDaemonPort {
   onSessionDaemonOutput(principal: MachinePrincipal, batch: DaemonPtyOutputBatch): void
 }
 
-/** MACHINES. Socket bookkeeping plus the machine's own reported inventory. */
+/** MACHINES. Socket bookkeeping plus the machine's own reported facts. */
 export interface MachinesDaemonPort {
   /** `caps` is this SOCKET's negotiated capability set (POD-3239). Live, not
    *  durable: a machine that reconnects with an older daemon must lose the
@@ -96,11 +96,6 @@ export interface MachinesDaemonPort {
     machineId: MachineId,
     readiness: DaemonFrame<'hostMetrics'>['daemonReadiness'],
   ): void
-  recordInventory(
-    machineId: MachineId,
-    inventory: DaemonFrame<'inventoryReport'>['inventory'],
-    descriptors?: DaemonFrame<'inventoryReport'>['descriptors'],
-  ): Promise<void>
   recordHarnessVersion(
     machineId: MachineId,
     report: DaemonFrame<'machineHarnessVersion'>,

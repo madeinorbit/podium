@@ -1068,6 +1068,12 @@ export const machines = sqliteTable(
     lastSeenAt: text('last_seen_at').notNull(),
     inventoryJson: text('inventory_json'),
     harnessVersionsJson: text('harness_versions_json'),
+    /**
+     * The served harness descriptors the daemon last reported (POD-8005, the
+     * `machineHarnessDescriptors` report), as JSON. Served to client apps on request; on no
+     * synced record.
+     */
+    harnessDescriptors: text('harness_descriptors'),
     /** Pairing mode: managed hosts may receive copied native credentials. */ podiumManaged:
       integer('podium_managed', { mode: 'boolean' }).default(sql`1`).notNull(),
     /**

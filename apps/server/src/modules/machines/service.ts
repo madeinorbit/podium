@@ -5,7 +5,7 @@ import {
   HARNESS_VERSION_POLICIES,
   harnessInstallBlock,
 } from '@podium/harness/browser'
-import { createLogger, describeError } from '@podium/logger'
+import { createLogger } from '@podium/logger'
 import type { DaemonReadiness, SessionId } from '@podium/model'
 import {
   type AccountId,
@@ -18,7 +18,7 @@ import {
   asMachineId,
   asUserId,
   HOST_REPOS,
-  type Inventory,
+  Inventory,
   isMachinePathForOs,
   isMachinePathWithinRoot,
   type MachineAccessWire,
@@ -47,7 +47,6 @@ import type {
   BindingConfirmations,
   DaemonHandshake,
   DaemonPtyInputBatch,
-  HarnessDescriptorWire,
   MachineConditionPayload,
   MachineSupervisorControlMessage,
   MachineVerb,
@@ -63,6 +62,7 @@ import {
   CAP_REPO_ROOT_CHECK,
   CAP_SESSION_ACCESS,
   MACHINE_QUERY_CONTROL_TYPES,
+  HarnessDescriptorWire,
   SERVER_MOVE_CAPABILITY,
   supervisorGenerationOf,
   UPDATE_SPACE_CAPABILITY,
@@ -83,6 +83,7 @@ import { stateDir } from '@podium/runtime/config'
 import { loadSupervisorState } from '@podium/runtime/machine-supervisor'
 import { requestParentEnrollment } from '@podium/runtime/parent-control'
 import { TRPCError } from '@trpc/server'
+import { z } from 'zod'
 import type { DaemonLinkKind } from '../../gateway/daemon-link-kind'
 import type { DaemonControlPeer } from '../../gateway/daemon-ports'
 import type { HostMachine } from '../../host-machine'
@@ -113,6 +114,7 @@ import {
 } from './install-notices'
 import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
+import { createRefreshCommand } from './refresh-command'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
@@ -663,10 +665,8 @@ export class MachinesService {
     string,
     Send<Extract<ControlMessage, { type: 'updateGrant' }>>
   >()
-  /** Online daemon connections whose current-generation inventory has not arrived yet. */
+  /** Each online daemon's readiness, as its live metrics last stated it. */
   private readonly daemonReadiness = new Map<string, DaemonReadiness>()
-  private readonly inventoryPending = new Set<string>()
-  private readonly inventoryWaiters = new Map<string, Set<() => void>>()
   /** Latest authenticated legacy hello, retained for fallback after supervisor detach. */
   private readonly legacyBuilds = new Map<string, { build: PeerBuild; caps: string[] }>()
   private readonly presenceGraceUntil = new Map<string, number>()
@@ -691,26 +691,6 @@ export class MachinesService {
    * machine's chain, present only while one is in flight; never rejects.
    */
   private readonly sendOrder = new Map<MachineId, Promise<void>>()
-  /**
-   * Latest durable inventory report received while the server-transfer fence owns
-   * SQLite. Inventory is a replaceable machine fact, so one entry per machine is
-   * sufficient: an abort flushes the newest report after writability returns; a
-   * committed handoff leaves the sealed source untouched and the daemon reports
-   * again when it reconnects to the promoted target.
-   */
-  private readonly deferredInventoryByMachine = new Map<
-    MachineId,
-    { json: string; descriptors: HarnessDescriptorWire[] }
-  >()
-  /**
-   * Last served harness descriptors per machine (POD-4475): the daemon's
-   * `inventoryReport` descriptors, forwarded to clients. In-memory like
-   * `daemonReadiness` (a daemon re-reports on every connect, so nothing
-   * persists), cleared with the incarnation.
-   */
-  private readonly harnessDescriptorsByMachine = new Map<MachineId, HarnessDescriptorWire[]>()
-  /** The last inventory JSON persisted per machine; cleared with the incarnation. */
-  private readonly lastInventoryJsonByMachine = new Map<MachineId, string>()
   /**
    * The credential lifecycle's whole view of this service (see
    * {@link EnrollmentHost}): the injected deps plus the two inventory effects a
@@ -754,10 +734,6 @@ export class MachinesService {
     this.supervisors.delete(id)
     this.updateParticipants.delete(id)
     this.legacyBuilds.delete(id)
-    this.inventoryPending.delete(id)
-    this.lastInventoryJsonByMachine.delete(id)
-    this.harnessDescriptorsByMachine.delete(id)
-    this.settleInventoryWaiters(id)
     this.clearPresenceGrace(id)
     const connections = this.credentialConnections.get(id)
     this.credentialConnections.delete(id)
@@ -870,15 +846,10 @@ export class MachinesService {
     // connection, and answering it from a persisted list would keep saying yes
     // after a downgrade.
     this.daemonCaps.set(machineId, new Set(caps))
-    // A persisted inventory describes the PREVIOUS connection. Until this daemon
-    // reports, treating an old `installed: false` as current turns startup into a
-    // confident false negative.
-    this.inventoryPending.add(machineId)
-    this.daemonReadiness.set(machineId, {
-      state: 'attached',
-      reason: 'inventory pending',
-      quarantinedBindings: 0,
-    })
+    // The saved inventory is the machine's own report (POD-8005): it stays what every reader
+    // uses, across connections, until the daemon reports a change. Readiness is this
+    // connection's own: none until its daemon states it.
+    this.daemonReadiness.delete(machineId)
     if (!this.supervisors.has(machineId) && !this.presenceReadOnly) {
       await this.deps.store.machines.setPresenceSource(machineId, 'legacy-daemon')
       this.clearPresenceGrace(machineId)
@@ -1197,8 +1168,6 @@ export class MachinesService {
     this.daemonReadiness.delete(machineId)
     void this.recordAvailability(machineId).catch(() => {})
     this.daemonCaps.delete(machineId)
-    this.inventoryPending.delete(machineId)
-    this.settleInventoryWaiters(machineId)
     if (!this.supervisors.has(machineId)) this.beginPresenceGrace(machineId)
     return true
   }
@@ -1318,33 +1287,6 @@ export class MachinesService {
       if (this.daemons.get(machineId) === transport) return this.loginKindUnsafe(machineId, kind)
     }
     return LINK_KEPT_CHANGING
-  }
-
-  /** Wait briefly for the live daemon's first inventory, requesting it now. */
-  async waitForInventory(machineId: MachineId, timeoutMs = 25_000): Promise<void> {
-    if (!this.inventoryPending.has(machineId)) return
-    let timer: ReturnType<typeof setTimeout> | undefined
-    let settle!: () => void
-    const reported = new Promise<void>((resolve) => {
-      settle = () => {
-        if (timer) clearTimeout(timer)
-        this.inventoryWaiters.get(machineId)?.delete(settle)
-        resolve()
-      }
-      const waiters = this.inventoryWaiters.get(machineId)
-      if (waiters) waiters.add(settle)
-      else this.inventoryWaiters.set(machineId, new Set([settle]))
-      timer = setTimeout(settle, timeoutMs)
-      timer.unref?.()
-    })
-    this.toMachine(machineId, { type: 'inventoryRequest' })
-    await reported
-  }
-
-  private settleInventoryWaiters(machineId: MachineId): void {
-    const waiters = this.inventoryWaiters.get(machineId)
-    this.inventoryWaiters.delete(machineId)
-    for (const settle of waiters ?? []) settle()
   }
 
   /**
@@ -1868,7 +1810,7 @@ export class MachinesService {
     if (!this.daemons.has(machineId)) {
       throw new MachineHomeUnavailableError(machineId, name, 'offline')
     }
-    const home = this.inventoryPending.has(machineId) ? undefined : machine?.inventory?.homePath
+    const home = machine?.inventory?.homePath
     if (!home) throw new MachineHomeUnavailableError(machineId, name, 'home-unreported')
     return home
   }
@@ -2033,8 +1975,9 @@ export class MachinesService {
         })
       case 'harness-missing': {
         const label =
-          this.harnessDescriptorsFor(machineId)?.find((descriptor) => descriptor.kind === agentKind)
-            ?.label ??
+          (await this.harnessDescriptorsFor(machineId))?.find(
+            (descriptor) => descriptor.kind === agentKind,
+          )?.label ??
           bundledDescriptorFor(agentKind)?.label ??
           agentKind
         const harness = machine.inventory?.agents.find((agent) => agent.kind === agentKind)
@@ -2301,9 +2244,9 @@ export class MachinesService {
       ...(this.daemonReadiness.has(m.id)
         ? { daemonReadiness: this.daemonReadiness.get(m.id)! }
         : {}),
-      // A durable snapshot remains useful while OFFLINE, but it is not evidence
-      // about a newly attached daemon until that connection reports once.
-      ...(m.inventory && !this.inventoryPending.has(m.id) ? { inventory: m.inventory } : {}),
+      // The machine's own report, saved (POD-8005): the same answer online, offline and in
+      // every server process.
+      ...(m.inventory ? { inventory: m.inventory } : {}),
     }
   }
 
@@ -2571,26 +2514,72 @@ export class MachinesService {
     return await this.deps.store.grants.listForResources('machine', machineIds)
   }
 
-  /** Persist a daemon's inventoryReport (#222) on its machine row. */
-  async recordInventory(
-    machineId: MachineId,
-    inventory: Inventory,
-    descriptors: HarnessDescriptorWire[] = [],
-  ): Promise<void> {
-    const inventoryJson = JSON.stringify(inventory)
-    if (this.deps.store.transferFenceActive) {
-      this.deferredInventoryByMachine.set(machineId, { json: inventoryJson, descriptors })
-      return
+  /**
+   * APPLY A `machineInventory` REPORT (POD-8005), in the report batch's transaction: save the
+   * machine's inventory, and when it differs from the saved one, raise the install notices the
+   * difference calls for in the same transaction, so each is raised exactly once and a crash
+   * after the commit loses none. Returns whether the saved inventory changed; then
+   * {@link inventoryReportCommitted} runs after the commit.
+   */
+  async applyInventoryReport(machineId: MachineId, inventory: Inventory): Promise<boolean> {
+    const stored = await this.deps.store.machines.inventoryJson(machineId)
+    // A revoked or unknown machine: nothing to save.
+    if (stored === undefined) return false
+    const next = JSON.stringify(inventory)
+    if (stored !== null && sameJsonText(stored, next)) return false
+    await this.deps.store.machines.setMachineInventory(machineId, next)
+    const notices = this.deps.installNotices
+    if (notices) {
+      const previous = stored === null ? undefined : parseStoredInventory(stored)
+      if (reportsManagedInstalls(inventory) || reportsManagedInstalls(previous))
+        await raiseInstallNotices(notices, machineId, previous, inventory)
     }
-    await this.persistInventory(machineId, inventoryJson, descriptors)
+    return true
   }
 
-  /** Last served descriptors for a machine (POD-4475), if its daemon reported any. */
-  harnessDescriptorsFor(machineId: MachineId): HarnessDescriptorWire[] | undefined {
-    return this.harnessDescriptorsByMachine.get(machineId)
+  /**
+   * A person's "check again now" (POD-8005): the machine command `machine.refresh`, on behalf of
+   * `onBehalfOf`. Nothing waits for it: what the machine finds arrives as its reports. An offline
+   * machine's command expires unsent.
+   */
+  async requestRefresh(machineId: MachineId, onBehalfOf: UserId | undefined): Promise<void> {
+    await createRefreshCommand(this.deps.store, {
+      machineId,
+      what: ['inventory'],
+      ...(onBehalfOf !== undefined ? { onBehalfOf } : {}),
+    })
   }
 
-  /** Reconcile daemon inventory after a recoverable transfer abort releases SQLite. */
+  /** After a changed inventory committed: the sign-in flows and the bus hear of it. */
+  async inventoryReportCommitted(machineId: MachineId): Promise<void> {
+    await this.deps.onInventoryRecorded?.()
+    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId, inventory: true })
+  }
+
+  /**
+   * APPLY A `machineHarnessDescriptors` REPORT (POD-8005), in the report batch's transaction: the
+   * served descriptors are saved on the machine row, outside its synced record.
+   */
+  async applyHarnessDescriptorsReport(
+    machineId: MachineId,
+    descriptors: readonly HarnessDescriptorWire[],
+  ): Promise<void> {
+    const stored = await this.deps.store.machines.harnessDescriptorsJson(machineId)
+    if (stored === undefined) return
+    const next = JSON.stringify(descriptors)
+    if (stored !== null && sameJsonText(stored, next)) return
+    await this.deps.store.machines.setHarnessDescriptors(machineId, next)
+  }
+
+  /** The served descriptors a machine last reported (POD-4475, POD-8005), if any. */
+  async harnessDescriptorsFor(machineId: MachineId): Promise<HarnessDescriptorWire[] | undefined> {
+    const stored = await this.deps.store.machines.harnessDescriptorsJson(machineId)
+    if (stored === undefined || stored === null) return undefined
+    const parsed = z.array(HarnessDescriptorWire).safeParse(parseJsonText(stored))
+    return parsed.success ? parsed.data : undefined
+  }
+
+  /** Reopen the presence facts held in memory after a recoverable transfer abort. */
   async resumeAfterTransferFence(): Promise<void> {
     if (this.presenceReadOnly) return
     // A recoverable abort restores the presence facts retained in memory while
@@ -2608,81 +2597,6 @@ export class MachinesService {
         supervisor.build,
         supervisor.caps,
       )
-    }
-    for (const [machineId, deferred] of this.deferredInventoryByMachine) {
-      await this.persistInventory(machineId, deferred.json, deferred.descriptors)
-      // A synchronous projection callback could have received a newer report.
-      // Only remove the exact value just persisted so newest-wins remains true.
-      if (this.deferredInventoryByMachine.get(machineId) === deferred) {
-        this.deferredInventoryByMachine.delete(machineId)
-      }
-    }
-  }
-
-  private async persistInventory(
-    machineId: MachineId,
-    inventoryJson: string,
-    descriptors: HarnessDescriptorWire[] = [],
-  ): Promise<void> {
-    // Repeated inventory still settles waiters and persists the source, but
-    // only a changed report notifies login readers. The source write compares its records.
-    // Sessions join machine display facts on the client (POD-4974 S6).
-    const previousJson = this.lastInventoryJsonByMachine.get(machineId)
-    const unchanged = previousJson === inventoryJson
-    const installNotices = unchanged
-      ? undefined
-      : await this.installNoticeInputs(machineId, previousJson, inventoryJson)
-    this.lastInventoryJsonByMachine.set(machineId, inventoryJson)
-    this.harnessDescriptorsByMachine.set(machineId, descriptors)
-    await this.deps.store.machines.setMachineInventory(machineId, inventoryJson)
-    this.inventoryPending.delete(machineId)
-    this.settleInventoryWaiters(machineId)
-    await this.deps.onInventoryRecorded?.()
-    if (installNotices) await this.raiseInstallNotices(machineId, installNotices)
-    if (unchanged) return
-    if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId, inventory: true })
-  }
-
-  /**
-   * The two reports a changed inventory's install notices compare, or nothing
-   * when neither says anything about Podium-installed harnesses. The report
-   * before is this process's last one, or the stored one after a restart (read
-   * before the new one replaces it), so a restart raises nothing twice.
-   */
-  private async installNoticeInputs(
-    machineId: MachineId,
-    previousJson: string | undefined,
-    inventoryJson: string,
-  ): Promise<{ previous: Inventory | undefined; next: Inventory } | undefined> {
-    if (!this.deps.installNotices) return undefined
-    try {
-      const next = JSON.parse(inventoryJson) as Inventory
-      const previous =
-        previousJson !== undefined
-          ? (JSON.parse(previousJson) as Inventory)
-          : (await this.deps.store.machines.getMachine(machineId))?.inventory
-      if (!reportsManagedInstalls(next) && !reportsManagedInstalls(previous)) return undefined
-      return { previous, next }
-    } catch (error) {
-      log.warn('install notices: could not read the inventory reports', {
-        machineId,
-        error: describeError(error),
-      })
-      return undefined
-    }
-  }
-
-  /** Never fails the inventory write: a notice that could not be raised is logged. */
-  private async raiseInstallNotices(
-    machineId: MachineId,
-    reports: { previous: Inventory | undefined; next: Inventory },
-  ): Promise<void> {
-    const deps = this.deps.installNotices
-    if (!deps) return
-    try {
-      await raiseInstallNotices(deps, machineId, reports.previous, reports.next)
-    } catch (error) {
-      log.warn('install notices: could not raise', { machineId, error: describeError(error) })
     }
   }
 
@@ -2964,4 +2878,28 @@ export class MachinesService {
     if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId: id })
     return id
   }
+}
+
+/**
+ * Two JSON documents are equal: the same text, or the same once read and written again (a
+ * Postgres `json` column keeps the text it was given, whitespace included).
+ */
+function sameJsonText(stored: string, next: string): boolean {
+  if (stored === next) return true
+  const parsed = parseJsonText(stored)
+  return parsed !== undefined && JSON.stringify(parsed) === next
+}
+
+function parseJsonText(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    return undefined
+  }
+}
+
+/** A stored inventory, read through its schema; `undefined` when it does not read. */
+function parseStoredInventory(text: string): Inventory | undefined {
+  const parsed = Inventory.safeParse(parseJsonText(text))
+  return parsed.success ? parsed.data : undefined
 }

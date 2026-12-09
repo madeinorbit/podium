@@ -6,6 +6,7 @@
 import { MACHINE_REPORT_KINDS, type MachineReportKindSpec } from '@podium/protocol/daemon'
 import type { GitRefWatch } from '../issues/git-ref-watch'
 import type { MachineCommandService } from '../machine-commands/service'
+import type { MachinesService } from '../machines/service'
 import type { ReportAfterCommit } from '../sessions/daemon-lifecycle'
 import type { SessionMachineReports } from '../sessions/lifecycle'
 import {
@@ -21,6 +22,11 @@ export interface MachineReportPorts {
   readonly machineCommands: Pick<MachineCommandService, 'reportStarted' | 'reportResult'>
   /** Git watching on the daemon (POD-7677). Absent: the kind is known and its reports dropped. */
   readonly gitRefs?: Pick<GitRefWatch, 'applyTip' | 'tipMoved'>
+  /** The machine's own facts: its inventory and served harness descriptors (POD-8005). */
+  readonly machines: Pick<
+    MachinesService,
+    'applyInventoryReport' | 'inventoryReportCommitted' | 'applyHarnessDescriptorsReport'
+  >
 }
 
 const runAfter = async (after: ReportAfterCommit | undefined): Promise<void> => {
@@ -154,6 +160,28 @@ export const gitRefTipReport = define({
   },
 })
 
+/**
+ * The machine's inventory (POD-8005): saved on the machine row, and when it changed, the install
+ * notices it calls for in the same transaction. After the commit, only on a change: the sign-in
+ * flows and the bus hear of it.
+ */
+export const machineInventoryReport = define({
+  kind: K.machineInventory,
+  subject: 'machine',
+  apply: (body, ctx) => ctx.ports.machines.applyInventoryReport(ctx.machineId, body),
+  afterCommit: async (changed, _body, ctx) => {
+    if (changed) await ctx.ports.machines.inventoryReportCommitted(ctx.machineId)
+  },
+})
+
+/** The machine's served harness descriptors (POD-8005): saved on the machine row, off its record. */
+export const machineHarnessDescriptorsReport = define({
+  kind: K.machineHarnessDescriptors,
+  subject: 'machine',
+  apply: (body, ctx) =>
+    ctx.ports.machines.applyHarnessDescriptorsReport(ctx.machineId, body.descriptors),
+})
+
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
@@ -171,5 +199,7 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionModeReport,
     sessionColorReport,
     sessionAuthReport,
+    machineInventoryReport,
+    machineHarnessDescriptorsReport,
   ])
 }

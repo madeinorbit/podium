@@ -216,12 +216,6 @@ export class SessionRevival {
       }
       return { sessionId: existing.sessionId }
     }
-    // An explicit fresh-resume target may have reconnected a moment ago. Wait
-    // before resolving its harness capability, and before preparing anything
-    // that will be committed with the eventual spawn.
-    if (input.machineId && input.agentKind !== 'shell') {
-      await this.ports.machines.waitForInventory(input.machineId)
-    }
     const machineId = await this.ports.machines.resolveMachineForAgent(
       input.machineId,
       input.cwd,
@@ -337,7 +331,6 @@ export class SessionRevival {
         })),
       listRepos: async () => await this.ports.store.repos.listRepos(),
       listMachines: async () => await this.ports.machines.listMachines(),
-      waitForInventory: async (machineId) => await this.ports.machines.waitForInventory(machineId),
       issueMeta: async (issueId) => (await this.ports.issueAccess.getMeta(issueId)) ?? undefined,
       rehomeIssue: async (issueId, where) => {
         await issues.rehome(issueId, where)

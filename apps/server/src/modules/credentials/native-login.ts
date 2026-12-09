@@ -1,3 +1,4 @@
+import { createLogger } from '@podium/logger'
 import type {
   HarnessAgent,
   MachineId,
@@ -13,6 +14,8 @@ import { withReadScope } from '../../store/executor/read-scope'
 import type { EventBus } from '../bus'
 import type { MachinesService } from '../machines/service'
 import type { SessionLifecycle } from '../sessions/lifecycle'
+
+const log = createLogger('server:native-login')
 
 export type NativeLoginAttemptStatus = 'running' | 'refreshing' | 'succeeded' | 'failed'
 
@@ -38,7 +41,7 @@ export class NativeLoginService {
   /** Keyed by {@link attemptKey}: one attempt per (user, harness). */
   private readonly attempts = new Map<
     string,
-    NativeLoginAttempt & { readonly harness: HarnessAgent }
+    NativeLoginAttempt & { readonly harness: HarnessAgent; readonly ownerUserId: UserId }
   >()
   private readonly bySession = new Map<string, string>()
 
@@ -79,7 +82,7 @@ export class NativeLoginService {
   attempt(ownerUserId: UserId, harness: HarnessAgent): NativeLoginAttempt | undefined {
     const found = this.attempts.get(attemptKey(ownerUserId, harness))
     if (!found) return undefined
-    const { harness: _harness, ...attempt } = found
+    const { harness: _harness, ownerUserId: _owner, ...attempt } = found
     return attempt
   }
 
@@ -170,7 +173,7 @@ export class NativeLoginService {
       machineName: machine.name,
       status: 'running',
     }
-    this.attempts.set(key, { ...attempt, harness: input.harness })
+    this.attempts.set(key, { ...attempt, harness: input.harness, ownerUserId: input.ownerUserId })
     this.bySession.set(spawned.sessionId, key)
     return attempt
   }
@@ -190,7 +193,12 @@ export class NativeLoginService {
       return
     }
     this.attempts.set(key, { ...attempt, status: 'refreshing' })
-    this.deps.machines.toMachine(attempt.machineId, { type: 'inventoryRequest' })
+    // The machine looks again; a changed login arrives as its inventory report.
+    void asSystemWrite(
+      async () => await this.deps.machines.requestRefresh(attempt.machineId, attempt.ownerUserId),
+    ).catch((error: unknown) =>
+      log.warn('a login refresh was not ordered', { machineId: attempt.machineId, error }),
+    )
   }
 
   private async onInventory(machineId: MachineId): Promise<void> {

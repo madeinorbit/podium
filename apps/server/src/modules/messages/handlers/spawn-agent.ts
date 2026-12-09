@@ -110,11 +110,6 @@ async function spawnOnce(
   if (!deps.spawnSession) throw new Error('agent spawn is not wired on this server')
   const plan = await planSpawn(ctx, input)
   const { issue, issueId, cwd, spawnedBy, harness, model, effort, machineId, agentProfileId } = plan
-  // A newly attached daemon is online before its first probe completes. Wait for
-  // that current-connection fact instead of letting SessionStart judge the
-  // persisted snapshot from the previous connection. The wait stays below the
-  // relay deadline; on expiry SessionStart returns the honest probing refusal.
-  if (machineId && harness !== 'shell') await deps.awaitMachineInventory?.(machineId)
   const spawned = await deps.spawnSession({
     ownerUserId: plan.sessionOwner,
     cwd,

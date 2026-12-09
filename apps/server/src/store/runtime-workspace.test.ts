@@ -13,6 +13,7 @@ import type { SessionStore } from '../store'
 import { openWorkerReadSession } from '../sync-worker/read-session'
 import { jobWorkspaceId, type SyncJob } from '../sync-worker/types'
 import { bootstrapVisibility } from '../sync-worker/visibility'
+import { reportInventoryToServer } from '../test-support/daemon-inventory'
 import { countStatements, settledCommand } from '../test-support/statement-count'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
 import { writeProcedureBuilder } from '../trpc'
@@ -100,9 +101,7 @@ function registry(tag: Tag): SessionRegistry {
 
 const report = async (tag: Tag, failing: boolean) =>
   await settledCommand(() =>
-    asSystemWrite(() =>
-      registry(tag).modules.machines.recordInventory(MACHINE, inventory(failing)),
-    ),
+    asSystemWrite(() => reportInventoryToServer(registry(tag), MACHINE, inventory(failing))),
   )
 
 const feature = async (tag: Tag) => {

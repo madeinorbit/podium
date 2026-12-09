@@ -927,6 +927,7 @@ CREATE TABLE "machines" (
 	"last_seen_at" timestamp(3) with time zone NOT NULL,
 	"inventory_json" json,
 	"harness_versions_json" json,
+	"harness_descriptors" json,
 	"podium_managed" boolean DEFAULT true NOT NULL,
 	"update_channel" text COLLATE "C" DEFAULT 'stable' NOT NULL,
 	"update_channel_override" text COLLATE "C",

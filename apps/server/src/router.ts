@@ -393,9 +393,9 @@ export const appRouter = t.router({
       async ({ ctx }) => await visibleMachinesFor(familyState(ctx).modules, ctx.capability),
     ),
     /**
-     * Served harness descriptors for one machine (POD-4475): the daemon's
-     * last `inventoryReport` descriptors, or [] when none arrived (older
-     * daemon, no report yet) — clients fall back to the bundled copy in
+     * Served harness descriptors for one machine (POD-4475): the ones its
+     * daemon last reported (`machineHarnessDescriptors`, saved on the machine
+     * row since POD-8005), or [] before its first report — clients fall back to the bundled copy in
      * `@podium/harness/browser`. Visibility-scoped like `list`: a machine
      * the principal cannot see yields nothing, never an error that leaks
      * its existence.
@@ -406,7 +406,7 @@ export const appRouter = t.router({
         const modules = familyState(ctx).modules
         const visible = await visibleMachinesFor(modules, ctx.capability)
         if (!visible.some((machine) => machine.id === input.machineId)) return []
-        return modules.machines.harnessDescriptorsFor(input.machineId) ?? []
+        return (await modules.machines.harnessDescriptorsFor(input.machineId)) ?? []
       }),
     // rename · revoke · pairingCode — DERIVED (POD-384). All three are hub-role
     // by contract (`serverRole: 'hub'`), which is where the 404 now comes from.
