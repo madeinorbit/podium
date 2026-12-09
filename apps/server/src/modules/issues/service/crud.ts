@@ -1,16 +1,13 @@
 import { randomBytes, randomUUID } from 'node:crypto'
-import { ISSUE_FIELD_DEFAULTS, ISSUE_FRESH_CELLS } from '@podium/commands'
 import {
   type ArtifactId,
   type ArtifactUploadPacket,
   type Attribution,
   asArtifactId,
   asIssueId,
-  asRepoId,
   asSessionId,
   asUserId,
   canonicalIssueCloseReason,
-  firstAdminMemberId,
   type IssueId,
   IssuePanelArtifactWire,
   IssuePanelDeferredWire,
@@ -29,11 +26,9 @@ import {
   normalizeClosedPatch,
   type RepoId,
   type SessionId,
-  SORT_KEY_COMPACT_LEN,
   SORT_KEY_MAX_LEN,
   sameWorktreePath,
   sortKeyBetween,
-  spreadSortKeys,
   type UserId,
 } from '@podium/model'
 import { resolveSpawnDefaults } from '@podium/runtime'
@@ -41,13 +36,14 @@ import type { WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
-import { type StoredIssue, toStorage } from '../../../store/issue-storage'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
 import { readIssue } from '../issue-reader'
 import type { IssueStore } from './core'
+import { createIssueRow } from './creation'
 import { IssueNotFound } from './not-found'
-import { defaultParentBranchFor } from './parent-branch'
 import { IssueRefusal } from './refusal'
+import { compactSortKeys, orderedSortRows, type SortScopeRow, sortScopeRows } from './sort-keys'
+import { issueTexts, recordIssueTextRevisions } from './text-revisions'
 import type { CreateIssueInput, IssueDeps, IssuePanelOp, IssuePatch, IssueWriter } from './types'
 import { UNSNOOZE_BACKDATE_MS } from './types'
 
@@ -57,14 +53,6 @@ import { UNSNOOZE_BACKDATE_MS } from './types'
  * `computeUnread`: lastActivity > readAt). Whitelist: any new IssuePatch field
  * defaults to content/activity behavior so accidental omission stays safe.
  */
-/** The task texts that keep a revision history (POD-6289). */
-const ISSUE_TEXT_FIELDS = ['description', 'brief'] as const satisfies readonly IssueTextField[]
-
-/** A row's description and brief, absent spelled `''` so a compare sees text. */
-function issueTexts(row: IssueRow): Record<IssueTextField, string> {
-  return { description: row.description ?? '', brief: row.brief ?? '' }
-}
-
 const ORGANIZATIONAL_PATCH_KEYS = new Set<keyof IssuePatch>(['sortKey'])
 
 function isOrganizationalOnlyPatch(patch: IssuePatch): boolean {
@@ -213,12 +201,6 @@ export interface ShippingIssueMutation {
  * update() detects. Every mutation ends in persist()/broadcastList() (core).
  */
 /** The columns a manual-order key space is ordered and measured by. */
-interface SortScopeRow {
-  id: IssueId
-  sortKey: string | null
-  createdAt: string
-  seq: number
-}
 
 interface IssueCrudHierarchyPort {
   reparent(writer: IssueWriter, id: string, parentId: string | null): Promise<IssueProjection>
@@ -1287,23 +1269,11 @@ export class IssueCrudModule {
    */
   private async sortScopeRows(
     repoId: RepoId | null | undefined,
-    repoPath: string,
+    _repoPath: string,
     parentId: string | null,
     opts: { includePinned: true } | { unpinnedFor: UserId },
   ): Promise<SortScopeRow[]> {
-    // One narrow read of the key space (POD-6192): every stored issue has a
-    // repository id, so the top level is the repository's issues without a
-    // parent; the viewer's pins are left out in SQL.
-    const issues = this.store.deps.store.issues
-    const rows = parentId
-      ? await issues.sortScope({ parentId: asIssueId(parentId) })
-      : repoId
-        ? await issues.sortScope({
-            repoId,
-            ...('unpinnedFor' in opts ? { unpinnedFor: opts.unpinnedFor } : {}),
-          })
-        : []
-    return rows
+    return await sortScopeRows(this.store.deps.store, repoId, parentId, opts)
   }
 
   /** The rows a compaction of this scope must renumber — the whole key space,
@@ -1317,29 +1287,6 @@ export class IssueCrudModule {
   }
 
   /** The scope's current top key, corrupt/legacy keys ignored. */
-  private minSortKey(scope: readonly SortScopeRow[]): string | null {
-    let min: string | null = null
-    for (const r of scope) {
-      const k = r.sortKey
-      if (isSortKey(k) && (min === null || k < min)) min = k
-    }
-    return min
-  }
-
-  private orderedSortRows<T extends SortScopeRow>(scope: readonly T[]): T[] {
-    return [...scope].sort((a, b) => {
-      const ka = isSortKey(a.sortKey) ? a.sortKey : null
-      const kb = isSortKey(b.sortKey) ? b.sortKey : null
-      if (ka !== null && kb !== null && ka !== kb) return ka < kb ? -1 : 1
-      if (ka !== null && kb === null) return -1
-      if (ka === null && kb !== null) return 1
-      const dt = Date.parse(b.createdAt) - Date.parse(a.createdAt)
-      if (dt) return dt
-      if (a.seq !== b.seq) return b.seq - a.seq
-      return a.id.localeCompare(b.id)
-    })
-  }
-
   /** Resolve a sibling-relative position server-side, without making callers mint keys. */
   async move(
     writer: IssueWriter,
@@ -1372,7 +1319,7 @@ export class IssueCrudModule {
       if (!scope.some((sibling) => sibling.id === anchor.id)) {
         throw new IssueRefusal('move requires siblings with the same parent and repository')
       }
-      let siblings = this.orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
+      let siblings = orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
       // Old rows may lack keys, and reparenting can bring equal keys into one space.
       // Repair only when a strict midpoint cannot represent the existing order.
       const seen = new Set<string>()
@@ -1386,7 +1333,7 @@ export class IssueCrudModule {
       ) {
         await this.compactSortKeys(writer, scope)
         scope = await keySpace()
-        siblings = this.orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
+        siblings = orderedSortRows(scope).filter((sibling) => sibling.id !== row.id)
       }
       const anchorIndex = siblings.findIndex((sibling) => sibling.id === anchor.id)
       const insertionIndex = anchorIndex + (placement.after !== undefined ? 1 : 0)
@@ -1400,91 +1347,15 @@ export class IssueCrudModule {
     })
   }
 
-  /**
-   * Renumber a whole key space with fresh evenly-spread keys, in the order it
-   * already renders (POD-1102).
-   *
-   * NOT A REPAIR OF CORRUPTION — the keys being replaced are perfectly valid,
-   * just LONG. `mintSortKey` puts every new row above the scope's minimum, so a
-   * repo that keeps making work keeps pushing its own top key down toward zero:
-   * one character longer every five creates, forever. The growth is silent,
-   * because the writer doing it mints server-side inside this service where no
-   * schema is checked — and the only party a length limit could ever refuse is
-   * the DRAG, whose key merely inherited the scope's history.
-   *
-   * Ordering is read back off the rows rather than passed in, so this stays
-   * callable from anywhere the scope is known: valid keys ascending first (the
-   * manual order), then unkeyed legacy rows in creation order, newest first —
-   * the same fallback `compareManualOrder` uses on the client, so a compaction
-   * FREEZES the order the operator is looking at instead of reshuffling it.
-   *
-   * ONE COMMIT FOR THE WHOLE SCOPE, and that is not a micro-optimisation. Row by
-   * row through `persist`, this workspace's 921-row space took EIGHT SECONDS —
-   * measured — because each row paid its own transaction, its own `toWire` and
-   * its own change append. Batched, the same repair is ~2s.
-   */
   private async compactSortKeys(
     writer: IssueWriter,
     scope: readonly SortScopeRow[],
   ): Promise<void> {
-    const ordered = this.orderedSortRows(scope)
-    const keys = spreadSortKeys(ordered.length)
-    const moving = ordered.flatMap((row, i) => {
-      const next = keys[i]
-      return next === undefined || row.sortKey === next ? [] : [{ id: row.id, next }]
-    })
-    if (moving.length === 0) return
-    // The scope is read narrow; each row that actually moves is read whole once
-    // and drafted before its key is written [POD-3259].
-    const full = await this.store.rowsByIds(moving.map((m) => m.id))
-    const changed: IssueRow[] = []
-    for (const { id, next } of moving) {
-      const row = full.get(id)
-      if (!row) continue
-      const draft = this.store.draftOf(row)
-      draft.sortKey = next
-      changed.push(draft)
-    }
-    if (changed.length === 0) return
-    // `touch: false` for the same reason the reorder itself carries it: a scope
-    // repair is organizational, and stamping `updatedAt` across a repo would
-    // mark every issue in it unread (POD-325).
-    await this.store.persistManyWith(
-      writer,
-      changed,
-      () => undefined,
-      () => [],
-      { touch: false },
+    await compactSortKeys(
+      this.store.deps.store,
+      this.store.deps.arbitrate?.(writer) ?? writer,
+      scope,
     )
-  }
-
-  /** Mint a manual-order key ABOVE the sibling scope's current top (POD-168):
-   *  "new appears at top" (R2) is the sort's natural behavior, no special case.
-   *  Compacts first when the scope's top key has grown long enough that another
-   *  head-insert would push it toward the wire cap (POD-1102) — see
-   *  {@link compactSortKeys} for why an ever-growing key breaks the DRAG rather
-   *  than the create that grew it. */
-  private async mintSortKey(
-    writer: IssueWriter,
-    repoId: RepoId,
-    repoPath: string,
-    parentId: string | null,
-    /** Whose list the new task tops: its assignee's (POD-6291). Pins are per
-     *  member, so "the unpinned rows" is always somebody's. */
-    assignee: UserId,
-  ): Promise<string> {
-    // Measured over the unpinned rows, renumbered over the whole key space —
-    // see `sortScopeRows` for why those two sets differ.
-    let min = this.minSortKey(
-      await this.sortScopeRows(repoId, repoPath, parentId, { unpinnedFor: assignee }),
-    )
-    if (min !== null && min.length >= SORT_KEY_COMPACT_LEN) {
-      await this.compactSortKeys(writer, await this.sortKeySpaceRows(repoId, repoPath, parentId))
-      min = this.minSortKey(
-        await this.sortScopeRows(repoId, repoPath, parentId, { unpinnedFor: assignee }),
-      )
-    }
-    return sortKeyBetween(null, min)
   }
 
   /** `--profile <name|id>` → the profile id (POD-6107), or a refusal naming
@@ -1527,182 +1398,26 @@ export class IssueCrudModule {
     )
   }
 
-  /**
-   * The parent an issue in `repoPath` is cut from when the caller named none
-   * [POD-2065]: the repository's base branch, else the instance default — both as
-   * configured, unprobed, so a missing one is the start refusal's to explain —
-   * else, with neither set, the repository's detected base. Detection probes the
-   * machine that holds the source repo, which is where a start resolves the start
-   * point before shipping it to a pinned target.
-   */
-  private async defaultParentBranch(
-    repoId: RepoId,
-    repoPath: string,
-    machineId: MachineId | null | undefined,
-  ): Promise<string> {
-    const repoDefault = await this.store.deps.store.repos.defaultParentBranchForRepoId(repoId)
-    if (repoDefault) return repoDefault
-    const configured = (await this.store.deps.getSettings()).gitWorkflow.defaultParentBranch.trim()
-    if (configured) return configured
-    const readRepo = this.store.deps.readRepo
-    if (!readRepo) return 'main'
-    // Ask a machine that reported THIS repository at this path: the same path on
-    // another machine can be a different repository with a different base. With no
-    // such machine there is nobody to ask — routing by path alone could probe that
-    // other repository — so the issue takes `main`, and start explains if it lacks it.
-    const at = await this.store.deps.store.repos.reportingMachineFor(repoId, repoPath, machineId)
-    if (!at) return 'main'
-    return await defaultParentBranchFor((op, cwd, args) => readRepo(op, cwd, args, at), repoPath)
-  }
-
   async create(writer: IssueWriter, input: CreateIssueInput): Promise<IssueProjection> {
-    if ((input as { stage?: string }).stage === 'shipping') {
-      throw new IssueRefusal('shipping stage is system-owned and requires a ship order')
-    }
-    // Same gate as `update` below, at the other door an issue can be homed
-    // through (`podium issue create --machine`, the new-issue dialog):
-    // POD-2700 §2.5 lists issue homing as an enforcement site, and refusing only
-    // one of the two entry points is how a guard becomes decorative.
-    if (input.machineId != null) await this.store.d.requireIssueHomeMachine?.(input.machineId)
-    // Server-minted ids are unique by construction; a client-minted optimistic
-    // insert is not. Refuse it before allocating a sequence or touching storage:
-    // IssuesRepository upserts by id for ordinary updates, so allowing create to
-    // reach that seam would turn an additive command into an overwrite.
-    if (input.id && (await readIssue(this.store.deps.store.issues, input.id)) !== null) {
-      throw new IssueRefusal(`refusing to reuse an existing issue id: ${input.id}`)
-    }
-    // Allocate the #N off the stable repo_id so all checkouts of one origin share a
-    // single sequence (#140) — resolve the path to its repo_id first, then allocate.
-    const repoId = await this.store.deps.store.repos.resolveIssueRepoId(
-      input.repoPath,
-      input.machineId,
+    const { row, wire: created } = await createIssueRow(
+      {
+        store: this.store.deps.store,
+        now: () => this.store.now(),
+        readRepo: this.store.deps.readRepo,
+        requireIssueHomeMachine: this.store.deps.requireIssueHomeMachine,
+      },
+      this.store.deps.arbitrate?.(writer) ?? writer,
+      input,
+      {
+        ...(input.parentId
+          ? { parentId: asIssueId(await this.store.resolveRef(input.parentId, input.repoPath)) }
+          : {}),
+        ...(input.agentProfile
+          ? { agentProfileId: await this.agentProfileIdFor(input.agentProfile) }
+          : {}),
+      },
     )
-    const seq = await this.store.deps.store.issues.nextIssueSeq(repoId)
-    const ts = this.store.now()
-    const agentProfileId = input.agentProfile
-      ? await this.agentProfileIdFor(input.agentProfile)
-      : undefined
-    // What a new issue holds where the input is silent is DECLARED once
-    // (POD-6400, `@podium/commands` `records/issue-fresh.ts`): the creating
-    // device paints the same values before this answers.
-    const FIELD = ISSUE_FIELD_DEFAULTS
-    const CELL = ISSUE_FRESH_CELLS
-    // Built as the IN-MEMORY issue (R1) and encoded ONCE, through the pair that
-    // owns the R1 <-> R3 splits (ADR 4 §4.1). Everything absent here is absent by
-    // R1's own optionality — the storage nulls are `toStorage`'s to write, and
-    // spelling them out again is the restatement this issue deletes.
-    const issue: StoredIssue = {
-      id: asIssueId(input.id ?? `iss_${randomUUID()}`),
-      repoId: asRepoId(repoId),
-      seq,
-      title: input.title,
-      description: { value: input.description ?? FIELD.description },
-      ...(input.brief != null ? { brief: input.brief } : {}),
-      stage: (input.stage ?? CELL.stage) as StoredIssue['stage'],
-      worktreePath: null,
-      branch: null,
-      parentBranch:
-        input.parentBranch ||
-        (await this.defaultParentBranch(repoId, input.repoPath, input.machineId)),
-      // The issue stores picks only (POD-6133): an unnamed harness, model or effort
-      // stays `auto`, so the profile and then the Settings current at each
-      // session start decide it, and a stored harness is always a real pick.
-      defaultAgent: input.defaultAgent || CELL.defaultAgent,
-      defaultModel: input.defaultModel || CELL.defaultModel,
-      defaultEffort: input.defaultEffort || CELL.defaultEffort,
-      ...(agentProfileId ? { agentProfileId } : {}),
-      ...(input.machineId != null ? { machineId: input.machineId } : {}),
-      ...(input.linear?.id != null ? { linearId: input.linear.id } : {}),
-      ...(input.linear?.identifier != null ? { linearIdentifier: input.linear.identifier } : {}),
-      ...(input.linear?.url != null ? { linearUrl: input.linear.url } : {}),
-      blockedByNotes: [...CELL.blockedByNotes],
-      priority: input.priority ?? FIELD.priority,
-      // NOT AN ID CAST — this site carried an edge-cast marker that POD-362 read and
-      // removed: `type`/`stage` are ENUM-ish text, not entity ids, so no brand applies.
-      // They stay unvalidated here because the DDL CHECK is the constraint and
-      // validating at this seam would turn a create the tracker accepts today into
-      // a throw — a decoder/encoder change, and not this issue's.
-      type: (input.type || FIELD.type) as StoredIssue['type'],
-      // No `assignee`: a new task's assignee is its owner, the creating human
-      // (POD-6287). The column is only a legacy display label now.
-      // Keyed into the scope it will LAND in: the parent's children when this
-      // is a subtask create (parentId is applied after persist via reparent,
-      // so the scope is resolved from the input here).
-      sortKey: await this.mintSortKey(
-        writer,
-        repoId,
-        input.repoPath,
-        input.parentId ? await this.store.resolveRef(input.parentId, input.repoPath) : null,
-        input.ownerUserId ?? (await firstAdminMemberId(this.store.deps.store)),
-      ),
-      needsHuman: CELL.needsHuman,
-      createdAt: ts,
-      updatedAt: ts,
-      archived: FIELD.archived,
-      // D-2's renames: the input keeps the wire's names, R1 uses the qualified
-      // ones, and the pair maps them back onto the columns.
-      intentOrigin: input.origin ?? CELL.intentOrigin,
-      audience: input.audience ?? CELL.audience,
-      isDraftVessel: input.draft ?? CELL.isDraftVessel,
-      // Bare session id (same format as humanQuestionAskedBy / coordinatorSessionId).
-      // Absent for operator creates; registry stamps agent creates from actorSessionId.
-      ...(input.startedBySession != null
-        ? { startedBySession: asSessionId(input.startedBySession) }
-        : {}),
-    }
-    // The one R3-only column is not R1's to hold (see IssueStorageOnly): the repo
-    // spelling is the registry's. A fresh issue is unread, untucked and unpinned
-    // FOR EVERY USER, which after POD-1076 is expressed by writing no per-user row
-    // rather than by three nulls on the shared row.
-    // A CREATE IS A DRAFT WITH NO PREDECESSOR [POD-3259]: pinning it to `null`
-    // makes `upsertIssue` refuse rather than overwrite if a row with this id
-    // somehow already exists by the time the write reaches the database.
-    const row: IssueRow = this.store.registerNewDraft(
-      toStorage(issue, { repoPath: input.repoPath }),
-    )
-    // THE OWNER, WHEN THE CALLER DID NOT NAME ONE. It spelled the raw literal
-    // `'user:sole'` until A2 — a string this build compiled in, which after the
-    // migration names no member, so a row created without an owner would be
-    // owned by nobody and visible to nobody. Resolved now, like every other
-    // ambient site; a caller that knows whose issue it is still says so.
-    row.ownerUserId = input.ownerUserId ?? (await firstAdminMemberId(this.store.deps.store))
-    row.visibility = input.visibility ?? CELL.visibility
-    row.createdByActor = input.createdByActor ?? row.ownerUserId
-    row.createdByOnBehalfOf = input.createdByOnBehalfOf ?? row.ownerUserId
-    // parentId handled after persist via reparent (edge-maintaining): the row
-    // must exist first so wouldCycle/rowOrThrow find it.
-    // The first text of each field is its first revision, the creator's (POD-6289).
-    let wire = await this.store.persist(writer, row, {
-      afterWrite: async (committed) =>
-        await this.recordTextRevisions(
-          committed,
-          { description: '', brief: '' },
-          {
-            actor: committed.createdByActor ?? null,
-            onBehalfOf: committed.createdByOnBehalfOf ?? null,
-            source: 'create',
-            restoredFrom: null,
-          },
-        ),
-    })
-    // New list MEMBERSHIP: single-issue deltas only patch known ids on legacy
-    // clients, so a create still fans out the full list once (#22).
-
-    await this.store.emitEvent('issue.created', row.id, { seq: row.seq, title: row.title })
-    // Creating a task starts it for the creating human (POD-6290): their own
-    // start, or their agent's when an agent created it for them.
-    if (row.createdByOnBehalfOf) {
-      await this.store.recordParticipation(
-        writer,
-        row.id,
-        row.createdByOnBehalfOf,
-        row.createdByActor && row.createdByActor !== row.createdByOnBehalfOf ? 'agent' : 'start',
-      )
-    }
-    // Created FOR someone else: that person gets an "assigned to you" row.
-    if (row.ownerUserId && row.createdByOnBehalfOf && row.ownerUserId !== row.createdByOnBehalfOf) {
-      await this.store.recordAssignment(writer, row.id, row.ownerUserId, row.createdByOnBehalfOf)
-    }
+    let wire = created
     // Best-effort, isolated: an observer must never fail a create.
     try {
       this.store.deps.onIssueCreated?.({
@@ -1931,11 +1646,17 @@ export class IssueCrudModule {
         ...(reassigned ? { reassign: true as const } : {}),
         // In the row's own transaction: the history never disagrees with the text.
         afterWrite: async (committed) => {
-          revised = await this.recordTextRevisions(committed, textBefore, {
-            ...attribution,
-            source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
-            restoredFrom: opts?.restoredFrom ?? null,
-          })
+          revised = await recordIssueTextRevisions(
+            this.store.deps.store,
+            () => this.store.now(),
+            committed,
+            textBefore,
+            {
+              ...attribution,
+              source: opts?.restoredFrom !== undefined ? 'restore' : 'edit',
+              restoredFrom: opts?.restoredFrom ?? null,
+            },
+          )
           if (reassigned && previousOwner && committed.ownerUserId) {
             await this.announceReassignment(
               writer,
@@ -2108,52 +1829,6 @@ export class IssueCrudModule {
    * replaced as its `baseline`, whose author is unknown. Runs inside the
    * row's transaction. Returns the fields it recorded.
    */
-  private async recordTextRevisions(
-    row: IssueRow,
-    before: Record<IssueTextField, string>,
-    rev: {
-      actor: string | null
-      onBehalfOf: string | null
-      source: 'create' | 'edit' | 'restore'
-      restoredFrom: number | null
-    },
-  ): Promise<IssueTextField[]> {
-    const issues = this.store.deps.store.issues
-    const after = issueTexts(row)
-    const at = this.store.now()
-    const recorded: IssueTextField[] = []
-    for (const field of ISSUE_TEXT_FIELDS) {
-      if (after[field] === before[field]) continue
-      if (rev.source !== 'create' && before[field] !== '') {
-        if (!(await issues.hasIssueTextRevisions(row.id, field))) {
-          await issues.appendIssueTextRevision({
-            issueId: row.id,
-            field,
-            body: before[field],
-            source: 'baseline',
-            restoredFrom: null,
-            issueRevision: null,
-            actor: null,
-            onBehalfOf: null,
-            createdAt: at,
-          })
-        }
-      }
-      await issues.appendIssueTextRevision({
-        issueId: row.id,
-        field,
-        body: after[field],
-        source: rev.source,
-        restoredFrom: rev.restoredFrom,
-        issueRevision: row.revision ?? null,
-        actor: rev.actor,
-        onBehalfOf: rev.onBehalfOf,
-        createdAt: at,
-      })
-      recorded.push(field)
-    }
-    return recorded
-  }
 
   /** A task's description or brief history, oldest first (POD-6289). */
   async textRevisions(id: string, field: IssueTextField): Promise<IssueTextRevisionRow[]> {

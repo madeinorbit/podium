@@ -19,6 +19,7 @@ import { createMemberOfRequest, type MemberOfRequest } from './identity/member-o
 import { openServerIdentity, type ServerIdentity } from './identity/server-identity'
 import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composition'
 import type { EffectExecutorRegistry } from './modules/effects/registry'
+import { issueCreator } from './modules/issues/service/creation'
 import type { ServerProcess } from './server-process-context'
 import type { SessionStore } from './store'
 
@@ -30,6 +31,7 @@ export interface DataComposition {
   /** The workspace's effect kinds in this process; empty where no live composition registers any. */
   readonly effectExecutors: EffectExecutorRegistry
   /** The workspace's user files (POD-6963 design 2.1), on the state directory or a bucket. */
+  readonly issueCreator: ReturnType<typeof issueCreator>
   readonly files: BlobStore
   readonly identity: ServerIdentity
   /** Who a request is, in this workspace: one function for every transport (POD-6746). */
@@ -105,6 +107,7 @@ export async function composeData(process: DataProcess, id: WorkspaceId): Promis
     ledger,
     effectExecutors,
     files,
+    issueCreator: issueCreator(store),
     identity,
     memberOfRequest,
     credentials,
