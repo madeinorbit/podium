@@ -330,6 +330,11 @@
       "types": "./src/notices.ts",
       "import": "./src/notices.ts"
     },
+    "./machine-queries": {
+      "@podium/source": "./src/machine-queries.ts",
+      "types": "./src/machine-queries.ts",
+      "import": "./src/machine-queries.ts"
+    },
     "./test-support/command-hooks": {
       "@podium/source": "./test-support/command-hooks.ts",
       "types": "./test-support/command-hooks.ts",

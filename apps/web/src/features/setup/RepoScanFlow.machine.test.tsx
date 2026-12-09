@@ -31,6 +31,12 @@ const browse = vi.fn(async (input?: { path?: string; machineId?: string }) => {
     ...(isRepo ? { isRepo: true, originUrl: 'git@github.com:lumenfall/myrepo.git' } : {}),
   }
 })
+// Folder browsing is the `dir.browse` machine query (POD-8022): the one tRPC query
+// `machineQueries.ask`, answered here by `browse` with the machine and the request merged.
+const ask = async (input: { machineId: string; kind: string; request: { path?: string } }) => ({
+  ok: true as const,
+  answer: await browse({ ...input.request, machineId: input.machineId }),
+})
 const createRepo = vi.fn(async () => ({ path: '/home/vmi34/planner', repos: [] }))
 const createFolder = vi.fn(async () => ({ path: '/home/vmi34/projects' }))
 const renameFolder = vi.fn(async () => ({ path: '/home/vmi34/renamed' }))
@@ -61,11 +67,11 @@ const store = {
     },
   ],
   trpc: {
+    machineQueries: { ask: { query: ask } },
     repos: {
       add: { mutate: addRepo },
       addMany: { mutate: addMany },
       remove: { mutate: removeRepo },
-      browse: { query: browse },
       createRepo: { mutate: createRepo },
       createFolder: { mutate: createFolder },
       renameFolder: { mutate: renameFolder },

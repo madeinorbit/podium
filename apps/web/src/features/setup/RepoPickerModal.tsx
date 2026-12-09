@@ -1,3 +1,8 @@
+import {
+  askMachine,
+  isMachineQueryError,
+  machineQueryReasonText,
+} from '@podium/client-core/machine-queries'
 import { isAbsoluteMachinePath } from '@podium/model'
 import {
   asMachineId,
@@ -8,6 +13,7 @@ import {
   machinePathSeparator,
   machinePresence,
 } from '@podium/model/browser'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import {
   Check,
   ChevronLeft,
@@ -154,6 +160,17 @@ export function RepoPickerModal({
   const [manualPath, setManualPath] = useState('')
   const [browserPath, setBrowserPath] = useState('')
   const [error, setError] = useState<string | null>(null)
+  // Why the folder could not be listed (POD-8022): the reason's sentence, shown with "Try again".
+  const [browseFailure, setBrowseFailure] = useState<string | null>(null)
+  // The listing being asked for now; a newer ask, or closing the picker, cancels it.
+  const browseAsk = useRef<AbortController | null>(null)
+  // What the last ask asked, so "Try again" repeats that very ask.
+  const lastAsk = useRef<{
+    path: string | undefined
+    includeHidden: boolean | undefined
+    historyMode: 'push' | 'replace' | 'preserve'
+  }>({ path: undefined, includeHidden: undefined, historyMode: 'replace' })
+  useEffect(() => () => browseAsk.current?.abort(), [])
   const [source, setSource] = useState<'github' | 'local'>(initialSource)
   // The one row that is being typed into, if any (POD-1295). `kind` says what
   // Enter will do: a brand-new repo, a brand-new plain folder, or a rename of
@@ -211,14 +228,25 @@ export function RepoPickerModal({
       historyMode: 'push' | 'replace' | 'preserve' = 'push',
     ) => {
       if (!selectedMachineId) return false
+      browseAsk.current?.abort()
+      lastAsk.current = { path, includeHidden, historyMode }
+      const ask = new AbortController()
+      browseAsk.current = ask
       setLoading(true)
       setError(null)
+      setBrowseFailure(null)
       try {
-        const next = await trpc.repos.browse.query({
-          ...(path ? { path } : {}),
-          includeHidden: includeHidden ?? showHiddenRef.current,
-          machineId: selectedMachineId,
-        })
+        const next = await askMachine(
+          trpc,
+          MACHINE_QUERY_KINDS.dirBrowse,
+          selectedMachineId,
+          {
+            ...(path ? { path } : {}),
+            includeHidden: includeHidden ?? showHiddenRef.current,
+          },
+          { signal: ask.signal },
+        )
+        if (ask.signal.aborted) return false
         setListing(next)
         setBrowserPath(next.path)
         if (historyMode === 'replace') {
@@ -239,21 +267,33 @@ export function RepoPickerModal({
         onProgress?.({ browsePath: next.path })
         return true
       } catch (e) {
+        if (ask.signal.aborted) return false
         setListing(null)
-        setError(browseError(e, selectedMachine?.name))
+        const name = selectedMachine?.name ?? 'This machine'
+        setBrowseFailure(
+          isMachineQueryError(e)
+            ? (machineQueryReasonText(e, name) ?? null)
+            : formatAppError(e, 'Could not open directory'),
+        )
         return false
       } finally {
-        setLoading(false)
+        if (browseAsk.current === ask) {
+          browseAsk.current = null
+          setLoading(false)
+        }
       }
     },
     [trpc, selectedMachineId, selectedMachine?.name, onProgress],
   )
 
   // Land on the selected machine's home. Re-homes on every machine change: a path
-  // from one machine's disk means nothing on another's.
+  // from one machine's disk means nothing on another's. A machine whose saved record
+  // is not online is not asked (its presence says why); the ask runs by itself when
+  // the record turns online (`machineReady` changes).
   useEffect(() => {
     setListing(null)
     setBrowserPath('')
+    setBrowseFailure(null)
     historyRef.current = []
     historyIndexRef.current = -1
     setHistory([])
@@ -737,12 +777,32 @@ export function RepoPickerModal({
                     }
                   />
                 )}
-                {selectedMachine && machinePresence(selectedMachine) !== 'Online' && (
-                  <div className="p-3 text-xs text-muted-foreground/70">
-                    {selectedMachine.name} · <MachinePresenceText machine={selectedMachine} />. Its
-                    folders can't be browsed right now.
+                {browseFailure !== null && (
+                  <div className="flex items-start gap-3 p-3 text-xs">
+                    <SetupError>{browseFailure}</SetupError>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={loading}
+                      onClick={() => {
+                        const again = lastAsk.current
+                        void load(again.path, again.includeHidden, again.historyMode)
+                      }}
+                    >
+                      <RefreshCw size={14} />
+                      Try again
+                    </Button>
                   </div>
                 )}
+                {browseFailure === null &&
+                  selectedMachine &&
+                  machinePresence(selectedMachine) !== 'Online' && (
+                    <div className="p-3 text-xs text-muted-foreground/70">
+                      {selectedMachine.name} · <MachinePresenceText machine={selectedMachine} />.
+                      Its folders can't be browsed right now.
+                    </div>
+                  )}
                 {machineReady && loading && (
                   <div className="p-3 text-xs text-muted-foreground/70">Loading directories...</div>
                 )}
@@ -1226,15 +1286,4 @@ function EditRow({
       )}
     </div>
   )
-}
-
-/** A browse failure on a machine whose daemon predates the browse feature reads as
- *  a generic timeout; name the likely cause so it points at "update this machine"
- *  (POD-855) rather than a dead end. */
-function browseError(e: unknown, machineName?: string): string {
-  const msg = formatAppError(e, 'Could not open directory')
-  if (/tim(ed|e) ?out/i.test(msg)) {
-    return `${machineName ?? 'This machine'} didn't respond — its Podium may be out of date. Update it, or type a repo path below.`
-  }
-  return msg
 }
