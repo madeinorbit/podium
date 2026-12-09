@@ -280,6 +280,17 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
       },
     )
 
+  // POD-8005, measured on a VM lane on both engines: the same 17 statements run, but on Postgres
+  // the committed change reaches the feed's catch-up (the changes-with-prior read and the machine
+  // record read) through the log tail, after the counted operation; on SQLite the in-process wake
+  // runs them inside it.
+  const INVENTORY_CHANGE = {
+    sqlite: 17,
+    pg: 15,
+    reason:
+      "Postgres's log tail runs the change's catch-up reads (changes with prior, the machine record) after the operation; SQLite's in-process wake runs them inside it.",
+  } as const
+
   // The row's write, the machine projection's publication and the machine
   // broadcast, which reads the fleet once whatever its size. POD-6218: the
   // earliest admin and its settings once per operation: 19 -> 17.
@@ -298,7 +309,7 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
     // Removing the retired harness-default initializer removes its preference
     // reads/writes and second commit: 32 -> 16, at both fleet sizes.
-    await expectConstantStatements(report('1.0.0'), 17)
+    await expectConstantStatements(report('1.0.0'), INVENTORY_CHANGE)
   })
 
   it('a machineInventory report that repeats the saved one', async () => {
@@ -325,16 +336,17 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 18 -> 8.
       // The retired initializer's five reads are gone on a repeated report: 8 -> 3.
-      // POD-8005, measured on a VM lane: the report heads' read and saved-through write, the
-      // saved inventory's read and one grants read, and no machine write: 3 -> 4.
-      4,
+      // POD-8005, measured on a VM lane on both engines, with the first report settled before
+      // counting: the report heads' read and saved-through write and the saved inventory's read;
+      // no machine write: 3 -> 3. (An earlier 4 counted a grants read left over from the setup.)
+      3,
     )
   })
 
   it('machineInventory report pin is armed', async () => {
     await expectArmed(
       report('1.0.0'),
-      17,
+      INVENTORY_CHANGE,
       plantPerSession('setMachineInventory', (f) => f.store.machines),
     )
   })
