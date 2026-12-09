@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { firstAdminMemberId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { wireDaemonSocket } from './gateway/daemon-socket'
 import { PairingManager } from './hub/pairing'
@@ -111,7 +111,10 @@ describe('daemon socket auth', () => {
     expect(attach).not.toHaveBeenCalled()
 
     // A valid hello whose token is in the store → attach + helloOk.
-    await ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }))
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'tok', hostname: 'box' }),
+    )
     expect(attach).toHaveBeenCalledWith(
       machinePrincipal('m1'),
       expect.objectContaining({ send: expect.any(Function), sendInput: expect.any(Function) }),
@@ -208,7 +211,10 @@ describe('daemon socket auth', () => {
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
 
-    await ws.emit('message', frame({ type: 'hello', machineId: 'ghost', token: 'nope', hostname: 'box' }))
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'ghost', token: 'nope', hostname: 'box' }),
+    )
     expect(attach).not.toHaveBeenCalled()
     expect(ws.sent.some((s) => s.includes('helloRejected'))).toBe(true)
   })
@@ -218,10 +224,10 @@ describe('daemon socket auth', () => {
     // Pairing is a hub-role capability, injected the way server assembly does it.
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
-      pairing: new PairingManager(),
+      pairing: new PairingManager({ store }),
     })
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')
-    const code = reg.modules.machines.mintPairingCode()
+    const code = await reg.modules.machines.mintPairingCode()
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
 
@@ -235,7 +241,9 @@ describe('daemon socket auth', () => {
         name: 'newbox',
       }),
     )
-    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual(expect.objectContaining({ type: 'pairRejected' }))
+    expect(ws.sent.map((s) => JSON.parse(s))).toContainEqual(
+      expect.objectContaining({ type: 'pairRejected' }),
+    )
     expect(attach).not.toHaveBeenCalled()
     expect(await store.machines.getMachine('mNew')).toBeUndefined()
   })
@@ -279,32 +287,49 @@ describe('daemon socket auth', () => {
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
     // A failed handshake (bad token) never attaches — closing must not detach the
     // machine, which may well have a healthy daemon on another socket.
-    await ws.emit('message', frame({ type: 'hello', machineId: 'm1', token: 'wrong', hostname: 'h' }))
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: 'm1', token: 'wrong', hostname: 'h' }),
+    )
     await ws.emit('close')
     expect(detach).not.toHaveBeenCalled()
   })
 })
 
-
 describe('revoked daemon connection', () => {
   it('terminates the old socket and refuses its subsequent frames and hello', async () => {
     const store = await openTestStore(':memory:')
     const id = asMachineId('revoked-daemon')
-    await store.machines.upsertMachine({ id, name: 'box', hostname: 'box', tokenHash: sha256('old-token'), ownerUserId: firstAdminMemberId() })
+    await store.machines.upsertMachine({
+      id,
+      name: 'box',
+      hostname: 'box',
+      tokenHash: sha256('old-token'),
+      ownerUserId: firstAdminMemberId(),
+    })
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const ws = fakeWs()
     wireDaemonSocket(ws as never, reg, reg.workspaceId)
-    await ws.emit('message', frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }))
-    expect(ws.sent.some(s => s.includes('helloOk'))).toBe(true)
+    await ws.emit(
+      'message',
+      frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }),
+    )
+    expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
     await reg.modules.machines.revokeMachine(id)
     expect(ws.terminate).toHaveBeenCalledOnce()
-    await ws.emit('message', frame({ type: 'inventoryReport', inventory: { os: 'linux', arch: 'x64', agents: [] } }))
+    await ws.emit(
+      'message',
+      frame({ type: 'inventoryReport', inventory: { os: 'linux', arch: 'x64', agents: [] } }),
+    )
     expect(route).not.toHaveBeenCalled()
     const retry = fakeWs()
     wireDaemonSocket(retry as never, reg, reg.workspaceId)
-    await retry.emit('message', frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }))
-    expect(retry.sent.some(s => s.includes('helloRejected'))).toBe(true)
+    await retry.emit(
+      'message',
+      frame({ type: 'hello', machineId: id, token: 'old-token', hostname: 'box' }),
+    )
+    expect(retry.sent.some((s) => s.includes('helloRejected'))).toBe(true)
     await ws.emit('close')
   })
 })

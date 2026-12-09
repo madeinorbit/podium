@@ -762,12 +762,12 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
       store,
       hostMachine: { id: store.hostMachine!.id },
       pairing: {
-        mint: (grant = {}) => {
+        mint: async (grant = {}) => {
           codes.set('code-1', { ...grant, installationId: 'installation-test' })
           return 'code-1'
         },
-        peek: (code) => codes.get(code),
-        redeem: (code) => {
+        peek: async (code) => codes.get(code),
+        redeem: async (code) => {
           const grant = codes.get(code)
           codes.delete(code)
           return grant
@@ -784,7 +784,7 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
     const before = (await svc.listMachines()).map((m) => m.id)
     expect(before).not.toContain(MACHINE)
 
-    const code = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+    const code = await svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
     const result = await svc.authenticateDaemon({
       type: 'pair',
       publicKey: publicKeyWire(mintSigningKeyPair()),
@@ -811,7 +811,7 @@ describe('pair/hello writes are visible to the next read (POD-1479)', () => {
 
   test('an inventory lookup failure leaves the one-use pairing code retryable', async () => {
     const { svc, store } = await pairingService()
-    const code = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+    const code = await svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
     const lookup = vi
       .spyOn(store.sessions, 'bindingConfirmations')
       .mockRejectedValueOnce(new Error('lookup unavailable'))
@@ -1867,13 +1867,13 @@ describe('retained revocation and explicit replacement', () => {
       store,
       hostMachine: { id: store.hostMachine!.id },
       pairing: {
-        mint: (grant = {}) => {
+        mint: async (grant = {}) => {
           const code = `code-${++serial}`
           codes.set(code, { ...grant, installationId: 'installation-test' })
           return code
         },
-        peek: (code) => codes.get(code),
-        redeem: (code) => {
+        peek: async (code) => codes.get(code),
+        redeem: async (code) => {
           const grant = codes.get(code)
           codes.delete(code)
           return grant
@@ -1959,7 +1959,7 @@ describe('retained revocation and explicit replacement', () => {
     try {
       await svc.revokeMachine(MACHINE)
       await settleLocalRefresh(store)
-      const ordinary = svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+      const ordinary = await svc.mintPairingCode({ ownerUserId: firstAdminMemberId() })
       expect(await svc.authenticateDaemon({ ...frame, code: ordinary })).toMatchObject({
         ok: false,
       })
@@ -2069,7 +2069,7 @@ describe('administrator client registration recovery', () => {
     store.grants.machineRecordWrites.compare = async (write) =>
       await asSystemWrite(() => commit(write))
     const { PairingManager } = await import('../../hub/pairing')
-    const pairing = new PairingManager({ installationId: 'client-recovery' })
+    const pairing = new PairingManager({ store, installationId: 'client-recovery' })
     const svc = new MachinesService({
       instanceId: 'default',
       installationId: 'client-recovery',
@@ -2102,7 +2102,7 @@ describe('administrator client registration recovery', () => {
         expect(await f.svc.authenticateDaemon({ ...f.frame, ...conflict, code })).toMatchObject({
           ok: false,
         })
-        expect(f.pairing.peek(code)).toBeDefined()
+        expect(await f.pairing.peek(code)).toBeDefined()
       }
       expect(
         await f.svc.authenticateDaemon(
@@ -2110,7 +2110,7 @@ describe('administrator client registration recovery', () => {
           { source: 'supervisor' },
         ),
       ).toMatchObject({ ok: true, enrolledPublicKey: f.key })
-      expect(f.pairing.peek(code)).toBeUndefined()
+      expect(await f.pairing.peek(code)).toBeUndefined()
       expect(await f.store.machines.getMachine(f.id)).toMatchObject({
         podiumManaged: true,
         serviceAssignment: f.frame.assignment,
@@ -2127,14 +2127,14 @@ describe('administrator client registration recovery', () => {
   test('restores revoked retained identity with current admin authority and preserves explicit unmanaged policy/history', async () => {
     const f = await fixture()
     try {
-      const original = f.svc.mintPairingCode({ ownerUserId: f.actor, podiumManaged: false })
+      const original = await f.svc.mintPairingCode({ ownerUserId: f.actor, podiumManaged: false })
       await f.svc.authenticateDaemon({ ...f.frame, code: original })
       await f.svc.renameMachine(f.id, 'Preserved name')
       const before = await f.store.machines.getMachine(f.id)
       await f.svc.revokeMachine(f.id)
       await settleLocalRefresh(f.store)
       const code = await f.svc.mintClientRegistrationCode(f.request, f.actor)
-      expect(f.pairing.peek(code)).toMatchObject({
+      expect(await f.pairing.peek(code)).toMatchObject({
         replaceMachineId: f.id,
         replaceIncarnation: f.key,
         podiumManaged: false,
@@ -2181,16 +2181,17 @@ describe('administrator client registration recovery', () => {
       target: (f: Awaited<ReturnType<typeof fixture>>) => f.store,
       run: (f: Awaited<ReturnType<typeof fixture>>) =>
         f.svc.mintClientRegistrationCode(f.request, f.actor),
-      check: (code: unknown, f: Awaited<ReturnType<typeof fixture>>) => {
-        expect(f.pairing.peek(String(code))).toMatchObject({ clientRegistration: f.request })
+      check: async (code: unknown, f: Awaited<ReturnType<typeof fixture>>) => {
+        expect(await f.pairing.peek(String(code))).toMatchObject({ clientRegistration: f.request })
       },
       teardown: async (f: Awaited<ReturnType<typeof fixture>>) => {
         f.svc.dispose()
         await f.store.close()
       },
     }
-    await expectConstantStatements(pin, 2)
-    await expectArmed(pin, 2, (f, size) => {
+    // The decision's two reads, then the code's row and its expiry job (POD-7998).
+    await expectConstantStatements(pin, 4)
+    await expectArmed(pin, 4, (f, size) => {
       const read = f.store.machines.getMachine.bind(f.store.machines)
       const spy = vi.spyOn(f.store.machines, 'getMachine').mockImplementation(async (id) => {
         for (let i = 0; i < size; i++) await read(asMachineId(`other-${i}`))
@@ -2250,7 +2251,7 @@ describe('administrator client registration recovery', () => {
         ok: false,
         reason: 'replacement credential has changed',
       })
-      expect(f.pairing.peek(stale)).toBeDefined()
+      expect(await f.pairing.peek(stale)).toBeDefined()
       // A superseded row remains ineligible even if its retained key agrees.
       const replacementId = asMachineId('successor-client')
       await f.store.machines.upsertMachine({

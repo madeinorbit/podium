@@ -81,7 +81,7 @@ describe('e2e: two-daemon pairing + routing', () => {
 
     // mint a pairing code for daemon2
     const ownerUserId = await firstAdminMemberId(srv.registry.sessionStore)
-    const pairCode = srv.registry.modules.machines.mintPairingCode({ ownerUserId })
+    const pairCode = await srv.registry.modules.machines.mintPairingCode({ ownerUserId })
     const supervisorState = loadSupervisorState(tmp2)
     supervisorState.assignment = { server: false, agentExecution: true }
     supervisorState.generation = 1

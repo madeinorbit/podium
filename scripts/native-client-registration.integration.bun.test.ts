@@ -97,7 +97,7 @@ it.skipIf(!enabled)(
       const beforeKey = sha(join(state, 'machine.key'))
       // Seed an explicitly unmanaged enrollment, then revoke it. The actual page's
       // current admin login, not a background machine credential, must restore it.
-      const code = coordinator.registry.modules.machines.mintPairingCode({
+      const code = await coordinator.registry.modules.machines.mintPairingCode({
         ownerUserId: admin,
         podiumManaged: false,
       })

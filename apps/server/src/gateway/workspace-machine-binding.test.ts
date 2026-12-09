@@ -61,7 +61,7 @@ async function workspaceMachines(store: SessionStore) {
     installationId: INSTALLATION,
     store,
     hostMachine: store.hostMachine ? { id: store.hostMachine.id } : null,
-    pairing: new PairingManager({ installationId: INSTALLATION }),
+    pairing: new PairingManager({ store, installationId: INSTALLATION }),
   })
   const enroll = async (key: SigningKeyPair) =>
     await store.machines.enrollMachine({

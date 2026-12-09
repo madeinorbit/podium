@@ -466,7 +466,7 @@ for (const release of historical) {
         expect(readMachineState(clientDir)?.role).toEqual(before.role)
         for (const behavior of ['retain-code', 'lose-ack', 'lose-ack-newer', 'pending-rotation']) {
           const oldDir = join(root, behavior)
-          const oldCode = server.registry.modules.machines.mintPairingCode({
+          const oldCode = await server.registry.modules.machines.mintPairingCode({
             ownerUserId: await firstAdminMemberId(server.registry.sessionStore),
             podiumManaged: false,
           })

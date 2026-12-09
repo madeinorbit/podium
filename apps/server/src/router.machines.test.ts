@@ -27,7 +27,7 @@ async function machineCaller() {
   // Pairing is a hub-role capability, injected the way server assembly does it.
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    pairing: new PairingManager(),
+    pairing: new PairingManager({ store }),
   })
   // The host row setup enrollment writes — owned, and assigned agent execution
   // (34aa06cf2) — BEFORE the rename, which keeps the row's custodian and would
@@ -38,7 +38,7 @@ async function machineCaller() {
     agentExecution: true,
   })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   return {
     registry,
     call: appRouter.createCaller({
@@ -146,10 +146,10 @@ describe('machines.pairingCode as a member', () => {
     }
     const registry = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
-      pairing: new PairingManager(),
+      pairing: new PairingManager({ store }),
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     return appRouter.createCaller({
       registry,
       repos,
@@ -210,7 +210,7 @@ describe('sessions.create with machineId', () => {
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     await attachDaemonWithInventory(registry, 'm2', () => {}, inventory)
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     const call = appRouter.createCaller({
       registry,
       repos,
@@ -243,7 +243,7 @@ describe('sessions.create with machineId', () => {
       agentExecution: true,
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     const call = appRouter.createCaller({
       registry,
       repos,

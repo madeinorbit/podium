@@ -103,7 +103,10 @@ describe('desired assignment and observed availability', () => {
         hostMachine: { id: store.hostMachine!.id },
         instanceId: 'test',
         installationId,
-        pairing: { mint: () => 'valid', redeem: () => ({ ownerUserId, installationId }) },
+        pairing: {
+          mint: async () => 'valid',
+          redeem: async () => ({ ownerUserId, installationId }),
+        },
       })
       try {
         expect(

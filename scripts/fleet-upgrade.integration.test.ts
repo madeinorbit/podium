@@ -235,7 +235,7 @@ class Coordinator {
 
   async pairCode(): Promise<string> {
     const ownerUserId = await firstAdminMemberId(this.handle.registry.sessionStore)
-    return this.machines.mintPairingCode({
+    return await this.machines.mintPairingCode({
       ownerUserId,
       ownerAuthzGeneration: await this.machines.ownerAuthzGeneration(ownerUserId),
     })

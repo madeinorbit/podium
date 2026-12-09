@@ -1,50 +1,216 @@
-import { describe, expect, it } from 'vitest'
-import { asUserId } from '@podium/model'
-import { PairingManager } from './pairing'
+/**
+ * Machine pairing codes over a real store, on both engines (POD-7998): the code is a row, saved
+ * as its SHA-256, redeemed once, refused after its ten minutes, and its mint schedules the
+ * expiry job in the same transaction. The rate limits still count per process (POD-7831).
+ */
+
+import { asMachineId, asUserId } from '@podium/model'
+import { mintSigningKeyPair, publicKeyWire } from '@podium/runtime/signing'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { MACHINE_PAIRING_CODE_EXPIRY } from '../modules/machines/pairing-code-expiry-refs'
+import { MachinesService } from '../modules/machines/service'
+import type { SessionStore } from '../store'
+import { pairingCodeHash } from '../store/machine-pairing-codes'
+import { openTestStore } from '../test-support/open-test-store'
+import { countStatements } from '../test-support/statement-count'
+import { workspaceRows } from '../test-support/store-sql'
+import { PAIR_CODE_TTL_MS, PairingManager } from './pairing'
+
+let store: SessionStore
+beforeEach(async () => {
+  store = await openTestStore(':memory:')
+})
+afterEach(async () => {
+  vi.restoreAllMocks()
+  await store.close()
+})
+
+const codeRows = async () => await workspaceRows(store, 'machine_pairing_codes', store.workspaceId)
+const expiryJob = async () =>
+  await store.database.jobs.get(store.workspaceId, MACHINE_PAIRING_CODE_EXPIRY.kind, '')
 
 describe('PairingManager', () => {
-  it('redeems a freshly minted code exactly once', () => {
+  it('redeems a freshly minted code exactly once', async () => {
     let n = 0
-    const p = new PairingManager({ randomCode: () => `CODE-000${n++}`, ttlMs: 1000 })
-    const code = p.mint({ copyAgentCredentials: true }, 0)
-    expect(p.redeem(code, 100)).toEqual({ copyAgentCredentials: true })
-    expect(p.redeem(code, 100)).toBeUndefined() // single-use
+    const p = new PairingManager({ store, randomCode: () => `CODE-000${n++}`, ttlMs: 1000 })
+    const code = await p.mint({ copyAgentCredentials: true }, 0)
+    expect(await p.peek(code, 100)).toEqual({ copyAgentCredentials: true })
+    expect(await p.redeem(code, 100)).toEqual({ copyAgentCredentials: true })
+    expect(await p.redeem(code, 100)).toBeUndefined() // single-use
+    expect(await p.peek(code, 100)).toBeUndefined()
   })
-  it('rejects an expired code', () => {
-    const p = new PairingManager({ randomCode: () => 'CODE-0001', ttlMs: 1000 })
-    const code = p.mint({}, 0)
-    expect(p.redeem(code, 2000)).toBeUndefined()
+  it('rejects an expired code', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'CODE-0001', ttlMs: 1000 })
+    const code = await p.mint({}, 0)
+    expect(await p.peek(code, 2000)).toBeUndefined()
+    expect(await p.redeem(code, 2000)).toBeUndefined()
   })
-  it('expires default codes after ten minutes', () => {
-    const p = new PairingManager({ randomCode: () => 'CODE-0001' })
-    const code = p.mint({}, 0)
-    expect(p.redeem(code, 9 * 60_000)).toEqual({})
+  it('expires default codes after ten minutes, whether or not the expiry job has run', async () => {
+    let n = 0
+    const p = new PairingManager({ store, randomCode: () => `CODE-000${n++}` })
+    const code = await p.mint({}, 0)
+    expect(await p.peek(code, PAIR_CODE_TTL_MS - 1)).toEqual({})
+    expect(await p.redeem(code, PAIR_CODE_TTL_MS - 1)).toEqual({})
 
-    const expired = p.mint({}, 0)
-    expect(p.redeem(expired, 10 * 60_000)).toBeUndefined()
+    const expired = await p.mint({}, 0)
+    // The row is still there: no job has run.
+    expect(await codeRows()).toHaveLength(1)
+    expect(await p.peek(expired, PAIR_CODE_TTL_MS)).toBeUndefined()
+    expect(await p.redeem(expired, PAIR_CODE_TTL_MS)).toBeUndefined()
+    // The refused redeem burnt it too.
+    expect(await codeRows()).toHaveLength(0)
   })
-  it('rejects an unknown code', () => {
-    const p = new PairingManager({ randomCode: () => 'CODE-0001', ttlMs: 1000 })
-    expect(p.redeem('NOPE-NOPE', 0)).toBeUndefined()
+  it('rejects an unknown code', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'CODE-0001', ttlMs: 1000 })
+    expect(await p.peek('NOPE-NOPE', 0)).toBeUndefined()
+    expect(await p.redeem('NOPE-NOPE', 0)).toBeUndefined()
+  })
+  it('a code minted by one manager is redeemed by another over the same store', async () => {
+    const minter = new PairingManager({ store, installationId: 'installation-a' })
+    const redeemer = new PairingManager({ store, installationId: 'installation-a' })
+    const code = await minter.mint({ ownerUserId: asUserId('member-a') })
+    expect(await redeemer.redeem(code)).toEqual({
+      ownerUserId: 'member-a',
+      installationId: 'installation-a',
+    })
+    expect(await minter.redeem(code)).toBeUndefined()
+  })
+})
+
+describe('the saved row', () => {
+  it('holds only the SHA-256 of the code, the grant and the times', async () => {
+    const p = new PairingManager({
+      store,
+      installationId: 'installation-a',
+      randomCode: () => 'ABCD-EFGH',
+    })
+    const code = await p.mint({ ownerUserId: asUserId('member-a'), podiumManaged: true }, 1_000)
+    const rows = await codeRows()
+    expect(rows).toHaveLength(1)
+    const row = rows[0] as Record<string, unknown>
+    expect(row.code_hash).toBe(pairingCodeHash(code))
+    expect(Number(row.created_at)).toBe(1_000)
+    expect(Number(row.expires_at)).toBe(1_000 + PAIR_CODE_TTL_MS)
+    // The code appears nowhere in the row, in any spelling.
+    const text = JSON.stringify(row)
+    for (const spelling of [code, code.replace('-', ''), code.toLowerCase()])
+      expect(text).not.toContain(spelling)
+  })
+
+  it('schedules the expiry job at the expiry, in the transaction that saves the code', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+    expect(await expiryJob()).toBeUndefined()
+    await p.mint({}, 5_000)
+    expect(await expiryJob()).toMatchObject({ dueAt: 5_000 + PAIR_CODE_TTL_MS, lane: 'worker' })
+  })
+
+  it('saves no code when its expiry job cannot be scheduled', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+    vi.spyOn(store.database.jobs, 'schedule').mockRejectedValueOnce(new Error('queue down'))
+    await expect(p.mint({}, 0)).rejects.toThrow('queue down')
+    expect(await codeRows()).toEqual([])
+  })
+
+  it('mints another code once on a collision, and refuses after a second', async () => {
+    const codes = ['SAME-CODE', 'SAME-CODE', 'NEXT-CODE', 'SAME-CODE', 'SAME-CODE']
+    const p = new PairingManager({ store, randomCode: () => codes.shift() ?? 'LAST-CODE' })
+    expect(await p.mint({}, 0)).toBe('SAME-CODE')
+    expect(await p.mint({}, 0)).toBe('NEXT-CODE')
+    await expect(p.mint({}, 0)).rejects.toThrow('pairing code collision')
+    expect(await codeRows()).toHaveLength(2)
+  })
+})
+
+describe('two redeems of one code at the same moment', () => {
+  it('exactly one gets the grant; the other reads as an invalid or expired code', async () => {
+    const minter = new PairingManager({ store, randomCode: () => 'RACE-CODE' })
+    const code = await minter.mint({ podiumManaged: true })
+    const [a, b] = [new PairingManager({ store }), new PairingManager({ store })]
+    const results = await Promise.all([a.redeem(code), b.redeem(code)])
+    expect(results.filter((grant) => grant !== undefined)).toEqual([{ podiumManaged: true }])
+    expect(results.filter((grant) => grant === undefined)).toHaveLength(1)
+    expect(await codeRows()).toEqual([])
+  })
+})
+
+describe('statement counts', () => {
+  it('mint is one insert plus the job upsert; peek is one read; redeem is one statement', async () => {
+    const p = new PairingManager({ store, randomCode: () => 'ABCD-EFGH' })
+    const mint = await countStatements(store, () => p.mint({}, 0))
+    expect(mint.statements).toBe(2)
+    const mintQueries = [...mint.byQuery.keys()]
+    expect(mintQueries.filter((q) => /insert into "?machine_pairing_codes/i.test(q))).toHaveLength(
+      1,
+    )
+    expect(mintQueries.filter((q) => /insert into "?jobs/i.test(q))).toHaveLength(1)
+
+    const peek = await countStatements(store, () => p.peek('ABCD-EFGH', 1))
+    expect(peek.result).toEqual({})
+    expect(peek.statements).toBe(1)
+
+    const redeem = await countStatements(store, () => p.redeem('ABCD-EFGH', 1))
+    expect(redeem.result).toEqual({})
+    expect(redeem.statements).toBe(1)
+    expect([...redeem.byQuery.keys()][0]).toMatch(/^delete from "?machine_pairing_codes/i)
   })
 })
 
 describe('pairing boundaries', () => {
-  it('stamps the authoritative installation and bounds mints per member', () => {
+  it('stamps the authoritative installation and bounds mints per member', async () => {
     let n = 0
-    const p = new PairingManager({ installationId: 'installation-a', randomCode: () => `code-${n++}` })
+    const p = new PairingManager({
+      store,
+      installationId: 'installation-a',
+      randomCode: () => `code-${n++}`,
+    })
     const grant = { ownerUserId: asUserId('member-a'), installationId: 'forged' }
-    const code = p.mint(grant, 0)
-    expect(p.redeem(code, 1)?.installationId).toBe('installation-a')
-    for (let i = 0; i < 4; i++) p.mint(grant, 1)
-    expect(() => p.mint(grant, 1)).toThrow('rate limit')
-    expect(() => p.mint(grant, 60_000)).not.toThrow()
+    const code = await p.mint(grant, 0)
+    expect((await p.redeem(code, 1))?.installationId).toBe('installation-a')
+    for (let i = 0; i < 4; i++) await p.mint(grant, 1)
+    await expect(p.mint(grant, 1)).rejects.toThrow('rate limit')
+    await expect(p.mint(grant, 60_000)).resolves.toEqual(expect.any(String))
   })
-  it('bounds all redemption attempts, including unknown codes and new connections', () => {
-    const p = new PairingManager()
-    const code = p.mint({}, 0)
-    for (let i = 0; i < 120; i++) expect(p.redeem(`wrong-${i}`, 1)).toBeUndefined()
-    expect(p.redeem(code, 1)).toBeUndefined()
-    expect(p.redeem(code, 60_001)).toEqual({})
+  it('bounds all redemption attempts, including unknown codes and new connections', async () => {
+    const p = new PairingManager({ store })
+    const code = await p.mint({}, 0)
+    for (let i = 0; i < 120; i++) expect(await p.redeem(`wrong-${i}`, 1)).toBeUndefined()
+    // Over the limit, the attempt issues no statement and so does not burn the code.
+    const refused = await countStatements(store, () => p.redeem(code, 1))
+    expect(refused.result).toBeUndefined()
+    expect(refused.statements).toBe(0)
+    expect(await p.redeem(code, 60_001)).toEqual({})
+  })
+})
+
+describe('the burn rule (kept)', () => {
+  it('a redeem burns the code even when the enrolment that follows is refused', async () => {
+    const pairing = new PairingManager({ store, installationId: 'installation-a' })
+    const machines = new MachinesService({
+      instanceId: 'burn-test',
+      installationId: 'installation-a',
+      store,
+      hostMachine: store.hostMachine ? { id: store.hostMachine.id } : null,
+      pairing,
+    })
+    try {
+      // Minted for a member who is not in the directory: the enrolment refuses after the redeem.
+      const code = await pairing.mint({ ownerUserId: asUserId('member-gone') })
+      const frame = {
+        type: 'pair' as const,
+        publicKey: publicKeyWire(mintSigningKeyPair()),
+        code,
+        machineId: asMachineId('burn-machine'),
+        hostname: 'burn.local',
+      }
+      expect(await machines.authenticateDaemon(frame)).toEqual({
+        ok: false,
+        reason: 'invalid or expired code',
+      })
+      expect(await codeRows()).toEqual([])
+      expect(await pairing.peek(code)).toBeUndefined()
+      expect(await store.machines.getMachine(frame.machineId)).toBeUndefined()
+    } finally {
+      machines.dispose()
+    }
   })
 })

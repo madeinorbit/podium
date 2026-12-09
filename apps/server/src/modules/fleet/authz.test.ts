@@ -652,7 +652,7 @@ describe('the derived fleet router actually calls the gate', () => {
     })
     const registry = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
-      pairing: new PairingManager(),
+      pairing: new PairingManager({ store }),
     })
     await registry.modules.machines.ensureHostMachine('machine-under-test')
     await registry.modules.machines.attach(asMachineId('m1'), () => {})
@@ -661,7 +661,7 @@ describe('the derived fleet router actually calls the gate', () => {
       diagnostics: [],
     })
     const repos = new RepoRegistry(registry, registry.sessionStore)
-    
+
     return {
       store,
       // Expose the service so tests can read database-backed effective ownership.
@@ -1070,7 +1070,7 @@ describe('a paired machine belongs to whoever minted its code', () => {
     const registry = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       installationId: 'installation-test',
-      pairing: new PairingManager({ installationId: 'installation-test' }),
+      pairing: new PairingManager({ store, installationId: 'installation-test' }),
     })
     return { store, machines: registry.modules.machines }
   }
@@ -1087,7 +1087,7 @@ describe('a paired machine belongs to whoever minted its code', () => {
   it('the pairer named at mint becomes the owner of the machine that redeems the code', async () => {
     const { store, machines } = await service()
     try {
-      const code = machines.mintPairingCode({ ownerUserId: pairer })
+      const code = await machines.mintPairingCode({ ownerUserId: pairer })
       expect((await machines.authenticateDaemon(pairFrame(code))).ok).toBe(true)
       expect(await store.machines.custodian('joiner')).toBe(pairer)
     } finally {
@@ -1098,7 +1098,7 @@ describe('a paired machine belongs to whoever minted its code', () => {
   it('refuses a code without a pairer before creating a machine row', async () => {
     const { store, machines } = await service()
     try {
-      const code = machines.mintPairingCode({})
+      const code = await machines.mintPairingCode({})
       expect(await machines.authenticateDaemon(pairFrame(code))).toEqual({
         ok: false,
         reason: 'unknown machine — re-pair',

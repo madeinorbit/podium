@@ -98,7 +98,7 @@ it('pairs the same client identity, persists zero roles, reconnects by machine k
     expect(readFileSync(join(clientDir, 'machine.key'), 'utf8')).toBe(originalKey)
     connection.close()
 
-    const pairCode = coordinator.registry.modules.machines.mintPairingCode({
+    const pairCode = await coordinator.registry.modules.machines.mintPairingCode({
       podiumManaged: true,
       copyAgentCredentials: false,
       ownerUserId: await firstAdminMemberId(coordinator.registry.sessionStore),

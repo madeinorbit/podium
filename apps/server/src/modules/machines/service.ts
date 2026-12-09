@@ -308,9 +308,9 @@ export { deriveVersionState } from './version-state'
  * throws and `pair` handshakes are rejected, while `hello` auth is unaffected.
  */
 export interface PairingCodes {
-  mint(grant?: PairingGrant): string
-  peek?(code: string): PairingGrant | undefined
-  redeem(code: string): PairingGrant | undefined
+  mint(grant?: PairingGrant): Promise<string>
+  peek?(code: string): Promise<PairingGrant | undefined>
+  redeem(code: string): Promise<PairingGrant | undefined>
 }
 
 export interface PairingGrant {
@@ -1557,13 +1557,13 @@ export class MachinesService {
   /** Issue a short-lived, single-use pairing code for a new daemon (UI shows it).
    *  Hub role only — without an injected pairing manager this server does not
    *  accept new machines, so minting is a caller error, surfaced loudly. */
-  mintPairingCode(grant: PairingGrant = {}): string {
+  async mintPairingCode(grant: PairingGrant = {}): Promise<string> {
     if (!this.deps.pairing)
       throw new TRPCError({
         code: 'PRECONDITION_FAILED',
         message: 'inbound pairing is disabled on this server',
       })
-    return this.deps.pairing.mint(grant)
+    return await this.deps.pairing.mint(grant)
   }
 
   /** The minter's authorization generation, which a pairing code is bound to. */
@@ -1611,7 +1611,7 @@ export class MachinesService {
           code: 'PRECONDITION_FAILED',
           message: 'replacement credential is absent',
         })
-      return this.mintPairingCode({
+      return await this.mintPairingCode({
         ...grant,
         replaceMachineId: id,
         replaceIncarnation: incarnation,

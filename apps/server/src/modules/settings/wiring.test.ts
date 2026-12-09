@@ -55,7 +55,7 @@ async function harness(role: UserRole | undefined) {
   const store = await openTestStore(':memory:')
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
-    pairing: new PairingManager(),
+    pairing: new PairingManager({ store }),
     telegramSetup: {
       getMe: async () => ({ username: 'workspace_bot' }),
       sendMessage: async () => {},
@@ -74,7 +74,7 @@ async function harness(role: UserRole | undefined) {
   const storedRoleOf = users.roleOf.bind(users)
   users.roleOf = async (id: UserId) => (id === firstAdminMemberId() ? role : storedRoleOf(id))
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   const capability = {
     ...OPERATOR,
     role: role === 'member' ? ('worker' as const) : ('admin' as const),

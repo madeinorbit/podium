@@ -503,7 +503,7 @@ export const machinePairingCodeHandler = async ({
         grant,
         principal.capability.role === 'admin',
       )
-    : mods(ctx).machines.mintPairingCode(grant)
+    : await mods(ctx).machines.mintPairingCode(grant)
 
   return { code, joinCommand: pairingJoinCommand({ ctx, input, ports }, code) }
 }

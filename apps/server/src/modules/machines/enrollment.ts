@@ -153,7 +153,7 @@ async function authenticateDaemonUnlocked(
     // The peer proposed this id; the directory decides, and an existing row is a
     // hard no — otherwise a valid pair code rebinds someone else's tokenHash.
     const existing = await deps.store.machines.getMachine(frame.machineId)
-    const proposedGrant = deps.pairing.peek?.(frame.code)
+    const proposedGrant = await deps.pairing.peek?.(frame.code)
     if (
       proposedGrant?.clientRegistration &&
       (proposedGrant.clientRegistration.machineId !== frame.machineId ||
@@ -178,7 +178,7 @@ async function authenticateDaemonUnlocked(
     ) {
       return { ok: false, reason: 'replacement credential has changed' }
     }
-    const pairingGrant = deps.pairing.redeem(frame.code)
+    const pairingGrant = await deps.pairing.redeem(frame.code)
     if (!pairingGrant) {
       return { ok: false, reason: 'invalid or expired code' }
     }
@@ -492,6 +492,6 @@ export async function mintClientRegistrationCode(
         code: 'PRECONDITION_FAILED',
         message: 'inbound pairing is disabled on this server',
       })
-    return host.deps.pairing.mint(grant)
+    return await host.deps.pairing.mint(grant)
   })
 }

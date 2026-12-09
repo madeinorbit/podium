@@ -165,7 +165,7 @@ const enrollmentHandshakeWorld = async (options: EnrollmentHandshakeWorldOptions
       changeCapture: 'whenLogAttaches',
     },
   )
-  const pairing = new PairingManager({ installationId: 'installation-test' })
+  const pairing = new PairingManager({ store, installationId: 'installation-test' })
   const machines = new MachinesService({
     instanceId: 'verify-only-test',
     installationId: 'installation-test',
@@ -793,7 +793,7 @@ describe('recovery-only daemon handshake verification', () => {
         },
         'hash',
       )
-    const code = world.machines.mintPairingCode({ ownerUserId: firstAdminMemberId() })
+    const code = await world.machines.mintPairingCode({ ownerUserId: firstAdminMemberId() })
     const machineId = asMachineId('new-machine')
     try {
       const outcome = receiveDaemonFrame(
@@ -864,7 +864,7 @@ describe('payload identity is inert at the real MachinesService', () => {
 
   it('pairing passes the peer name through and records a public key once', async () => {
     const store = await openTestStore(':memory:')
-    const pairing = new PairingManager({ installationId: 'installation-test' })
+    const pairing = new PairingManager({ store, installationId: 'installation-test' })
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       installationId: 'installation-test',
@@ -882,7 +882,7 @@ describe('payload identity is inert at the real MachinesService', () => {
       },
       'hash',
     )
-    const code = pairing.mint({ ownerUserId: owner })
+    const code = await pairing.mint({ ownerUserId: owner })
     const directory = createMachineDirectory(reg.modules.machines)
     const paired = await directory.redeemPairCode(code, {
       publicKey: publicKeyWire(mintSigningKeyPair()),
@@ -927,7 +927,7 @@ describe('payload identity is inert at the real MachinesService', () => {
       tokenHash: sha256('unowned-tok'),
       ownerUserId: null,
     })
-    const pairing = new PairingManager({ installationId: 'installation-test' })
+    const pairing = new PairingManager({ store, installationId: 'installation-test' })
     const reg = await SessionRegistry.create(store, undefined, {
       instanceId: 'default',
       installationId: 'installation-test',
@@ -945,7 +945,7 @@ describe('payload identity is inert at the real MachinesService', () => {
       },
       'hash',
     )
-    const code = machines.mintPairingCode({ ownerUserId: asUserId('user:attacker') })
+    const code = await machines.mintPairingCode({ ownerUserId: asUserId('user:attacker') })
 
     // SECOND machine (attacker) attempts rebind under admin-laptop's id.
     const attackOwned = await machines.authenticateDaemon({
