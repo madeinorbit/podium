@@ -104,11 +104,11 @@ export function CommandStatusStripView({
             {row.tone === 'running' && (
               <LoaderCircle size={12} className="animate-spin" aria-hidden="true" />
             )}
-            <strong className="font-medium">{row.title}</strong>
-            <span role="status" className={cn('min-w-0 truncate', TONE_CLASS[row.tone])}>
+            <strong className="shrink-0 whitespace-nowrap font-medium">{row.title}</strong>
+            <span role="status" className={cn('min-w-0 flex-1 break-words', TONE_CLASS[row.tone])}>
               {row.line}
             </span>
-            <span className="ml-auto flex gap-1">
+            <span className="ml-auto flex shrink-0 gap-1">
               {row.canCancel && (
                 <Button type="button" variant="ghost" size="sm" onClick={() => onCancel(row.id)}>
                   Cancel

@@ -346,7 +346,7 @@ describe('in a role with no issue workflow: the background worker, an api proces
             },
             { now: T },
           )
-        ).id
+        ).command.id
       const expiring = await free('expiring', T + 1_000)
       const cancelled = await free('cancelled')
 
