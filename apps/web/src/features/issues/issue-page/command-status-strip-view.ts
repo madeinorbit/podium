@@ -52,10 +52,10 @@ export interface CommandStripView {
 
 export function commandStripView(
   issue: CommandStripIssue,
-  records: readonly CommandRecordLike[],
+  commands: readonly CommandRecordLike[],
 ): CommandStripView {
   const rows: CommandStripRow[] = []
-  for (const record of records) {
+  for (const record of commands) {
     const text = record.statusText
     if (text === undefined) continue
     rows.push({
@@ -73,7 +73,7 @@ export function commandStripView(
     !issue.deleted &&
     issue.worktreePath !== null &&
     issue.worktreePath !== issue.repoPath
-  const removing = records.some(
+  const removing = commands.some(
     (record) => record.kind === worktreeFreeStatus.kind && record.inFlight,
   )
   return {
