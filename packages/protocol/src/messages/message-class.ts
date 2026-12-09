@@ -320,9 +320,6 @@ export const CONTROL_PLANE_CLASS = {
   // because a query to a machine with no link is refused at once and asked again by its caller.
   machineQuery: 'control.command',
   machineQueryCancel: 'control.command',
-  // GIT STATE IN ONE QUESTION (POD-7677). A machine query: it changes nothing, its answer is
-  // useless once nobody waits for it, and asking again is free: control · command, like
-  // repoOpRequest.
   // THE START MATERIAL OF A RUN (POD-7680). The answer to a server call the daemon made, settled
   // by request id; never saved, asked again after a reconnect: control · command.
   sessionStartMaterial: 'control.command',

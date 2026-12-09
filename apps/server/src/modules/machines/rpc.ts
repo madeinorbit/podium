@@ -304,8 +304,6 @@ const QUOTA_HISTORY = daemonRequestKind<{ samples: QuotaHistorySampleWire[] }>('
  */
 const CODEX_COMPLETE_TIMEOUT_MS = 125_000
 const CODEX_COMPLETE = daemonRequestKind<Payload<CodexCompleteResultMessage>>('cc')
-/** The whole git state of a checkout is about six git processes on the machine, each bounded by
- *  the daemon's own git timeout; one minute covers a slow disk without holding a refresh forever. */
 const TRANSCRIPT_READ = daemonRequestKind<TranscriptSlice>('tr')
 const IMAGE_UPLOAD = daemonRequestKind<{ path: string; error?: string }>('iu')
 const FILE_ASSET = daemonRequestKind<Payload<FileAssetResultMessage>>('fa')

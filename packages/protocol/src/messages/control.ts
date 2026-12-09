@@ -270,8 +270,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
    *  `CAP_MACHINE_REPORTS_V1`. */
   MachineReportsResumeMessage,
   MachineReportsSavedMessage,
-  /** The whole git state of one checkout, asked in one machine query (POD-7677). Appended at the
-   *  END for index stability. */
   /** The answer to the daemon's `sessionStartMaterialRequest` server call (POD-7680): the
    *  secret and the instructions of a `session.run` command's process start. Appended at the
    *  END for index stability; carries a secret (listed below). */

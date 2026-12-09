@@ -37,7 +37,7 @@ it('an open tree refreshes expanded listings and search after checkout changes, 
   await settle()
   expect(listDir.mock.calls.map(([input]) => input.path)).toEqual(['/repo', '/repo/src'])
   expect(view.expanded.has('/repo/src')).toBe(true)
-  expect(search).toHaveBeenCalledTimes(1)
+  await expect.poll(() => search.mock.calls.length).toBe(1)
   view.close()
   changed()
   await settle()
