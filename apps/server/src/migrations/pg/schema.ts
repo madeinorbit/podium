@@ -906,6 +906,7 @@ export const effects = pgTable(
     finishedAt: int8('finished_at').$type<SqliteRow<'effects'>['finishedAt']>(),
     createdBy: textC('created_by').$type<SqliteRow<'effects'>['createdBy']>(),
     actor: textC('actor').$type<SqliteRow<'effects'>['actor']>(),
+    machineId: textC('machine_id').$type<SqliteRow<'effects'>['machineId']>(),
     createdAt: int8('created_at').notNull().$type<SqliteRow<'effects'>['createdAt']>(),
     updatedAt: int8('updated_at').notNull().$type<SqliteRow<'effects'>['updatedAt']>(),
     revision: int8('revision').notNull().default(1).$type<SqliteRow<'effects'>['revision']>(),
@@ -940,6 +941,11 @@ export const effects = pgTable(
       .on(table.workspaceId, table.kind, table.createdAt)
       .where(sql`decision = 'awaiting'`),
     index('idx_effects_unpublished').on(table.workspaceId, table.revision).where(sql`revision = 0`),
+    // A machine's command-backed records, newest first (POD-8015): `podium command list
+    // --machine`. Only those records have a machine, so the index holds no other.
+    index('idx_effects_machine')
+      .on(table.workspaceId, table.machineId, table.createdAt)
+      .where(sql`machine_id IS NOT NULL`),
   ],
 )
 

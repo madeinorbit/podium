@@ -167,7 +167,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   effects: {
     json: 'input_json result_json',
-    text: 'id kind target_kind target_id status error_code error_message stage decision deciders created_by actor workspace_id',
+    text: 'id kind target_kind target_id status error_code error_message stage decision deciders created_by actor machine_id workspace_id',
   },
   machine_command_heads: {
     text: 'machine_id database_id workspace_id',

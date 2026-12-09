@@ -298,7 +298,7 @@ const startReported = prepared((db, t) =>
         inArray(mc(t).state, ['waiting', 'received']),
       ),
     )
-    .returning({ id: mc(t).id })
+    .returning()
     .prepare(),
 )
 
@@ -642,8 +642,14 @@ export class MachineCommandsRepository {
     return row ? toRow(row) : undefined
   }
 
-  async startReported(id: string, machineId: MachineId, now: number): Promise<boolean> {
-    return (await startReported(this.db).all({ id, machineId, now })).length > 0
+  /** The start report moved the command to `running`: its row. `undefined`: it did not. */
+  async startReported(
+    id: string,
+    machineId: MachineId,
+    now: number,
+  ): Promise<MachineCommandRow | undefined> {
+    const [row] = await startReported(this.db).all({ id, machineId, now })
+    return row ? toRow(row) : undefined
   }
 
   async endReported(

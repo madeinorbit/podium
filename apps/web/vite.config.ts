@@ -352,6 +352,10 @@ export default defineConfig(({ command, mode }) => {
         '@podium/protocol/server-locate': fileURLToPath(
           new URL('../../packages/protocol/src/server-locate.ts', import.meta.url),
         ),
+        // What a person reads about a machine command (POD-8015): imports nothing of the wire.
+        '@podium/protocol/command-status': fileURLToPath(
+          new URL('../../packages/protocol/src/command-status/index.ts', import.meta.url),
+        ),
         '@podium/protocol': fileURLToPath(
           new URL('../../packages/protocol/src/index.ts', import.meta.url),
         ),

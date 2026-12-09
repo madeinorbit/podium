@@ -4225,6 +4225,12 @@ export const effects = sqliteTable(
     /** The attribution's actor half (`session:<id>` for an agent, the user id for
      *  a person); `created_by` is its on-behalf-of half. Server-side only. */
     actor: text(),
+    /**
+     * The machine whose machine command does the record's work (POD-8015): the record and
+     * the command `effect:<id>` are one. NULL: a server executor does it. The effect runner
+     * never touches a record that has one; the command's moves move it.
+     */
+    machineId: text('machine_id').$type<MachineId>(),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     revision: integer().default(1).notNull(),
@@ -4271,6 +4277,11 @@ export const effects = sqliteTable(
     // Rows a migration copied in that the feed has not seen yet (POD-6674):
     // the boot step republishes them through the write funnel.
     index('idx_effects_unpublished').on(table.workspaceId, table.revision).where(sql`revision = 0`),
+    // A machine's command-backed records, newest first (POD-8015): `podium command list
+    // --machine`. Only those records have a machine, so the index holds no other.
+    index('idx_effects_machine')
+      .on(table.workspaceId, table.machineId, table.createdAt)
+      .where(sql`machine_id IS NOT NULL`),
   ],
 )
 

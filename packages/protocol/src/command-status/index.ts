@@ -1,0 +1,31 @@
+/**
+ * `@podium/protocol/command-status` (POD-8015): what a person reads about a machine command, one
+ * declaration per kind. Its own entry, with no wire schema and no daemon code behind it: the
+ * web app and the phone load it on their first paint.
+ *
+ * Every kind's declaration is imported here, so `commandStatusOf(kind)` knows it in every
+ * process that imports this entry.
+ */
+
+export {
+  type AnyCommandStatus,
+  type CommandCancelRule,
+  type CommandStatusDeclaration,
+  commandStatusKinds,
+  commandStatusOf,
+  defineCommandStatus,
+} from './define'
+export {
+  COMMAND_REASONS,
+  type CommandReason,
+  isCommandReason,
+  withMachine,
+} from './reasons'
+export {
+  type CommandStatusInput,
+  type CommandStatusText,
+  type CommandStatusTone,
+  commandReasonText,
+  commandStatusText,
+} from './text'
+export { worktreeFreeStatus } from './worktree-free'

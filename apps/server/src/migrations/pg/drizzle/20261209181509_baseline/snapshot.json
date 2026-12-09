@@ -1,7 +1,13 @@
 {
   "version": "8",
   "dialect": "postgres",
+<<<<<<<< HEAD:apps/server/src/migrations/pg/drizzle/20261209181509_baseline/snapshot.json
   "id": "00871a4f-fc4f-43a0-8c19-ba0ea38f45fd",
+|||||||| parent of 47315aa8d6 (Command status declarations and effect records with a machine):apps/server/src/migrations/pg/drizzle/20261207072748_baseline/snapshot.json
+  "id": "ba7ca93e-8ee1-4ee9-85df-84386d18f6b6",
+========
+  "id": "677f22bd-f1e7-403c-81f9-8d2c1b0ea95f",
+>>>>>>>> 47315aa8d6 (Command status declarations and effect records with a machine):apps/server/src/migrations/pg/drizzle/20261209072440_baseline/snapshot.json
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -4490,6 +4496,19 @@
       "generated": null,
       "identity": null,
       "name": "actor",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "effects"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "machine_id",
       "entityType": "columns",
       "schema": "public",
       "table": "effects"
@@ -21631,6 +21650,41 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_effects_unpublished",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "effects"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "machine_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
+          "value": "created_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": "machine_id IS NOT NULL",
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_effects_machine",
       "entityType": "indexes",
       "schema": "public",
       "table": "effects"

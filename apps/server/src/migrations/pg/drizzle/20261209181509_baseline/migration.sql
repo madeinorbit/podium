@@ -384,6 +384,7 @@ CREATE TABLE "effects" (
 	"finished_at" bigint,
 	"created_by" text COLLATE "C",
 	"actor" text COLLATE "C",
+	"machine_id" text COLLATE "C",
 	"created_at" bigint NOT NULL,
 	"updated_at" bigint NOT NULL,
 	"revision" bigint DEFAULT 1 NOT NULL,
@@ -2197,6 +2198,7 @@ CREATE INDEX "idx_effects_target" ON "effects" ("workspace_id","target_kind","ta
 CREATE INDEX "idx_effects_kind_target" ON "effects" ("workspace_id","kind","target_kind","target_id","created_at");--> statement-breakpoint
 CREATE INDEX "idx_effects_awaiting" ON "effects" ("workspace_id","kind","created_at") WHERE decision = 'awaiting';--> statement-breakpoint
 CREATE INDEX "idx_effects_unpublished" ON "effects" ("workspace_id","revision") WHERE revision = 0;--> statement-breakpoint
+CREATE INDEX "idx_effects_machine" ON "effects" ("workspace_id","machine_id","created_at") WHERE machine_id IS NOT NULL;--> statement-breakpoint
 CREATE UNIQUE INDEX "grants_machine_custodian" ON "grants" ("workspace_id","resource_id") WHERE "resource_kind" = 'machine' AND "custody" = true;--> statement-breakpoint
 CREATE INDEX "idx_grants_grantee" ON "grants" ("workspace_id","grantee");--> statement-breakpoint
 CREATE INDEX "account_userId_idx" ON "account" ("user_id");--> statement-breakpoint

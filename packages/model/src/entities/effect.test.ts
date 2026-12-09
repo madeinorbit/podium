@@ -17,7 +17,7 @@ import { MESSAGE_DELIVERY_STATUSES, MessageDelivery } from './message-delivery'
 /** The whole table, written out: a test that asked the machine for its own
  *  expectation could never fail. */
 const MOVES: Record<EffectStatus, readonly EffectStatus[]> = {
-  pending: ['running', 'succeeded', 'failed', 'cancelled', 'expired'],
+  pending: ['running', 'succeeded', 'failed', 'cancelled', 'expired', 'unknown'],
   running: ['succeeded', 'failed', 'cancelled', 'unknown'],
   unknown: ['succeeded', 'failed', 'cancelled'],
   succeeded: [],

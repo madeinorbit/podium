@@ -15,12 +15,16 @@ export default defineConfig({
    * nothing — two modules through the leaf, the whole wire schema through the
    * barrel.
    *
+   * `src/command-status/index.ts` (POD-8015) is what a person reads about a machine command:
+   * the web app and the phone draw it on their first paint, without the wire schema.
+   *
    * `src/server-locate.ts` (POD-5921) is the locate proof every client checks;
    * it is its own entry and NOT in the barrel, so the follower — loaded lazily
    * by the web app — never lands in the startup bundle through it.
    */
   entry: [
     'src/index.ts',
+    'src/command-status/index.ts',
     'src/daemon.ts',
     'src/server-locate.ts',
     'src/update/dev-version.ts',

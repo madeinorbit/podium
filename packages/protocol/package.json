@@ -14,6 +14,11 @@
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
+    "./command-status": {
+      "@podium/source": "./src/command-status/index.ts",
+      "types": "./dist/command-status/index.d.ts",
+      "import": "./dist/command-status/index.js"
+    },
     "./daemon": {
       "@podium/source": "./src/daemon.ts",
       "types": "./dist/daemon.d.ts",
