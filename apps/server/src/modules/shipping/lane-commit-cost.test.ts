@@ -1,3 +1,4 @@
+import { issueGitTestPorts } from '../issues/service/test-plumbing'
 /**
  * COMMIT COST AGAINST THE ORDERS OUTSIDE THE LANE (POD-4974 O2, "Done when").
  *
@@ -62,6 +63,7 @@ async function world(outside: number, laneSize: number, outsideQueued = true) {
         sessionDefaults: { agent: 'codex' },
       }),
     spawnSession: async () => ({ sessionId: 'session-1' as never, machine: 'machine-1' }),
+    ...issueGitTestPorts(),
     repoOp: async () => ({ ok: true, output: '' }),
     resolveMachine: async () => asMachineId('machine-1'),
     funnel: { run: (op) => op.write() },

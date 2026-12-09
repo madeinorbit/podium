@@ -176,11 +176,45 @@ export const RepoOp = z.enum([
 export type RepoOp = z.infer<typeof RepoOp>
 
 /** Read operations travel only as machine queries. */
-export const GitReadOp = z.enum(['status', 'statusProbe', 'revListCount', 'logHead', 'logIssueCommits', 'logPanel', 'diffFile', 'commitFiles', 'commitDiffFile', 'lsFiles', 'log', 'branches', 'revParseVerify', 'worktreeList', 'revListUnreachableCount', 'isMergedInto', 'branchReflog'])
+export const GitReadOp = z.enum([
+  'status',
+  'statusProbe',
+  'revListCount',
+  'logHead',
+  'logIssueCommits',
+  'logPanel',
+  'diffFile',
+  'commitFiles',
+  'commitDiffFile',
+  'lsFiles',
+  'log',
+  'branches',
+  'revParseVerify',
+  'worktreeList',
+  'revListUnreachableCount',
+  'isMergedInto',
+  'branchReflog',
+])
 export type GitReadOp = z.infer<typeof GitReadOp>
 
 /** Repository changes retain the command RPC until their machine-command cutover. */
-export const RepoChangeOp = z.enum(['clone', 'worktreeAdd', 'worktreeAddExisting', 'worktreeAddReset', 'rebase', 'rebaseAbort', 'mergeFfOnly', 'prCreate', 'worktreeRemove', 'branchDelete', 'branchDeleteForce', 'checkout', 'checkoutReset', 'bundleCreate', 'bundleFetch'])
+export const RepoChangeOp = z.enum([
+  'clone',
+  'worktreeAdd',
+  'worktreeAddExisting',
+  'worktreeAddReset',
+  'rebase',
+  'rebaseAbort',
+  'mergeFfOnly',
+  'prCreate',
+  'worktreeRemove',
+  'branchDelete',
+  'branchDeleteForce',
+  'checkout',
+  'checkoutReset',
+  'bundleCreate',
+  'bundleFetch',
+])
 export type RepoChangeOp = z.infer<typeof RepoChangeOp>
 export const RepoOpRequestMessage = z.object({
   type: z.literal('repoOpRequest'),

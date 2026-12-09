@@ -7437,7 +7437,14 @@ describe('listDir routing', () => {
       .toBe(2)
     const ops = daemon
       .filter((m) => m.type === 'machineQuery' && m.kind === 'git.read')
-      .map((m) => m.request as { op: string; cwd: string; repoRoot?: string })
+      .map(
+        (m) =>
+          (m as Extract<ControlMessage, { type: 'machineQuery' }>).request as {
+            op: string
+            cwd: string
+            repoRoot?: string
+          },
+      )
     expect(ops.find((m) => m.op === 'lsFiles')).toMatchObject({ cwd: '/w/escape', repoRoot: '/w' })
     expect(ops.find((m) => m.op === 'statusProbe')).not.toHaveProperty('repoRoot')
     await expect(

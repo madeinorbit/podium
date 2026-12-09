@@ -8,10 +8,10 @@
  *     the transfer is attempted and its failure is raised.
  */
 
-import { asMachineId } from '@podium/model'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asMachineId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -86,6 +86,8 @@ async function makeRig(
   // The repo ops live on SessionWorkspace's ports in the module split, so the
   // stub goes where the code under test actually reads it from.
   ;(reg.modules.sessions.workspace as unknown as { ports: { rpc: unknown } }).ports.rpc = rpc
+  ;(reg.modules.sessions.workspace as unknown as { ports: { readRepo: unknown } }).ports.readRepo =
+    rpc.repoOp
   return { reg, calls }
 }
 

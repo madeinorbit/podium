@@ -37,7 +37,9 @@ async function checkout(dir: string, file: string, text: string): Promise<void> 
 }
 
 const cleanupRoots: string[] = []
-afterEach(async () => { for (const root of cleanupRoots.splice(0)) await rm(root, { recursive: true, force: true }) })
+afterEach(async () => {
+  for (const root of cleanupRoots.splice(0)) await rm(root, { recursive: true, force: true })
+})
 
 async function machine() {
   const base = await mkdtemp(join(tmpdir(), 'podium-repo-op-root-'))

@@ -13,10 +13,14 @@ it('an open tree refreshes expanded listings and search after checkout changes, 
     path: path ?? '/repo',
     entries: [{ name: 'new.ts', isDir: false }],
   }))
-  const search = vi.fn(async () => ({ paths: ['new.ts'] }))
-  const view = new FileTreeView('/repo', undefined, {
+  const search = vi.fn(async (_input?: unknown) => ({ paths: ['new.ts'] }))
+  const view = new FileTreeView('/repo', 'machine-1' as never, {
     listDir,
-    trpc: { files: { search: { query: search } } } as never,
+    trpc: {
+      machineQueries: {
+        ask: { query: async (input: unknown) => ({ ok: true, answer: await search(input) }) },
+      },
+    } as never,
     refreshSignal: (notify) => {
       changed = notify
       return stop

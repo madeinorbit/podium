@@ -336,9 +336,9 @@
       "import": "./src/machine-queries.ts"
     },
     "./file-search": {
-      "@podium/source": "./src/machine-queries.ts",
-      "types": "./src/machine-queries.ts",
-      "import": "./src/machine-queries.ts"
+      "@podium/source": "./src/file-search.ts",
+      "types": "./src/file-search.ts",
+      "import": "./src/file-search.ts"
     },
     "./test-support/command-hooks": {
       "@podium/source": "./test-support/command-hooks.ts",

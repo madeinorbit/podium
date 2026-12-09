@@ -11,7 +11,7 @@ import type {
   SessionMeta,
   UserId,
 } from '@podium/model'
-import type { MetadataChange, RepoChangeOp, GitReadOp } from '@podium/protocol'
+import type { GitReadOp, MetadataChange, RepoChangeOp } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
 import type { EntityChangeSpec, LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
 import type { LinearIssue } from '../../../linear'

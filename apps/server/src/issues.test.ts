@@ -165,7 +165,7 @@ const recordOps = (
 ): { op: string; cwd: string; args?: Record<string, string> }[] => {
   const ops: { op: string; cwd: string; args?: Record<string, string> }[] = []
   let inspected: { path: string; branch?: string } | null = null
-  h.deps.repoOp = async (op, cwd, args) => {
+  h.deps.repoOp = async (op: string, cwd, args) => {
     ops.push({ op, cwd, ...(args ? { args } : {}) })
     const reported = typeof status === 'string' ? status : status(cwd)
     if (op === 'status') {

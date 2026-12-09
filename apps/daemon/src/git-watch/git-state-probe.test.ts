@@ -15,7 +15,7 @@ import {
   parsePorcelainStatus,
   probeGitState as sharedProbe,
 } from '@podium/model'
-import { gitProbeTargetToWire, MACHINE_QUERY_KINDS } from '@podium/protocol/daemon'
+import { gitProbeTargetToWire, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { describe, expect, test } from 'vitest'
 import { answerGitState } from './probe'
 

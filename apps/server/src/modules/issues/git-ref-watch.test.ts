@@ -1,4 +1,3 @@
-import { MachineQueryRefused } from '../machine-queries/refusal'
 /**
  * GIT WATCHING ON THE DAEMON, THE SERVER'S HALF (POD-7677; ADR 15 D2, D6).
  *
@@ -33,6 +32,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { seedRows } from '../../test-support/seed-rows'
 import { sessionReadPorts } from '../../test-support/session-facts'
 import { countStatements } from '../../test-support/statement-count'
+import { MachineQueryRefused } from '../machine-queries/refusal'
 import { gitRefTipReport, type MachineReportPorts } from '../machine-reports/definitions'
 import type { MachineReportApplyContext } from '../machine-reports/registry'
 import { MachineSettingsRegistry, MachineSettingsService } from '../machine-settings'

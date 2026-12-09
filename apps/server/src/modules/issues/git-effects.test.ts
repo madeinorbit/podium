@@ -1,3 +1,4 @@
+import { MACHINE_QUERY_KINDS as GitQueryKinds, type RepoOp } from '@podium/protocol'
 /**
  * AN ISSUE'S GIT ACTIONS AS EFFECT RECORDS (POD-6394).
  *
@@ -59,7 +60,7 @@ describe('issue git operations stay on the pinned machine', () => {
   const sha = 'abcdef0123456789abcdef0123456789abcdef0123'
   const prUrl = 'https://github.com/example/project/pull/42'
 
-  type RepoRequest = Extract<ControlMessage, { type: 'repoOpRequest' }>
+  type RepoRequest = { op: RepoOp; cwd: string; args?: Record<string, string> }
 
   async function pinnedIssue(
     opts: {
@@ -80,23 +81,39 @@ describe('issue git operations stay on the pinned machine', () => {
     await o.store.repos.addRepo(repoPath, machineId, opts.originUrl)
     const requests: RepoRequest[] = []
     await attachDaemonWithInventory(o.reg, machineId, (msg) => {
-      if (msg.type !== 'repoOpRequest') return
-      requests.push(msg)
+      const request =
+        msg.type === 'repoOpRequest'
+          ? msg
+          : msg.type === 'machineQuery' && msg.kind === 'git.read'
+            ? GitQueryKinds.gitRead.request.parse(msg.request)
+            : undefined
+      if (!request) return
+      requests.push(request)
       const output =
-        msg.op === 'status'
-          ? `## ${msg.cwd === repoPath ? 'main' : branch}\n`
-          : msg.op === 'revParseVerify'
+        request.op === 'status'
+          ? `## ${request.cwd === repoPath ? 'main' : branch}\n`
+          : request.op === 'revParseVerify'
             ? `${sha}\n`
-            : msg.op === 'prCreate'
+            : request.op === 'prCreate'
               ? prUrl
-              : msg.op === 'worktreeList'
+              : request.op === 'worktreeList'
                 ? `worktree ${repoPath}\0HEAD ${sha}\0branch refs/heads/main\0\0worktree ${worktreePath}\0HEAD ${sha}\0branch refs/heads/${branch}\0\0`
                 : ''
-      void o.reg.gateway.routeDaemonFrame(machineId, {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
-        ...(opts.reply?.(msg) ?? { ok: msg.op !== 'isMergedInto', output }),
-      })
+      const result = opts.reply?.(request) ?? { ok: request.op !== 'isMergedInto', output }
+      if (msg.type === 'machineQuery') {
+        void o.reg.gateway.routeDaemonFrame(machineId, {
+          type: 'machineQueryAnswer',
+          id: msg.id,
+          ok: true,
+          answer: result,
+        })
+      } else if (msg.type === 'repoOpRequest') {
+        void o.reg.gateway.routeDaemonFrame(machineId, {
+          type: 'repoOpResult',
+          requestId: msg.requestId,
+          ...result,
+        })
+      }
     })
     await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, id, {
       machineId,
@@ -299,12 +316,12 @@ describe('issue git operations stay on the pinned machine', () => {
     })
     await attachDaemonWithInventory(o.reg, o.machineId, (msg) => {
       o.daemon.push(msg)
-      if (msg.type !== 'repoOpRequest') return
+      if (msg.type !== 'machineQuery' || msg.kind !== 'git.read') return
       void o.reg.gateway.routeDaemonFrame(o.machineId, {
-        type: 'repoOpResult',
-        requestId: msg.requestId,
+        type: 'machineQueryAnswer',
+        id: msg.id,
         ok: true,
-        output: 'def issue/2-wrong-checkout and issue/3-other',
+        answer: { ok: true, output: 'def issue/2-wrong-checkout and issue/3-other' },
       })
     })
     o.daemon.length = 0
@@ -314,9 +331,9 @@ describe('issue git operations stay on the pinned machine', () => {
 
     expect(orphans.map((issue) => issue.id)).toEqual(ok ? [id, other.id] : [other.id])
     expect(requests.map(({ op, cwd }) => ({ op, cwd }))).toEqual([{ op: 'log', cwd: repoPath }])
-    expect(o.daemon.filter((msg) => msg.type === 'repoOpRequest')).toMatchObject([
-      { op: 'log', cwd: repoPath },
-    ])
+    expect(
+      o.daemon.filter((msg) => msg.type === 'machineQuery' && msg.kind === 'git.read'),
+    ).toMatchObject([{ request: { op: 'log', cwd: repoPath } }])
   })
 })
 

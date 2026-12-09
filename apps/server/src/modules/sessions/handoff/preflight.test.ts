@@ -19,7 +19,7 @@ import { HandoffPreflight, type HandoffPreflightPorts } from './preflight'
 const SOURCE_MACHINE = asMachineId('m-source')
 const TARGET_MACHINE = asMachineId('m-target')
 const SESSION = asSessionId('session-1')
-const SOURCE_REPO = '/home/mgw/src/other/podium'
+const SOURCE_REPO = '/workspace/project'
 const TARGET_REPO = '/home/mgw/src/podium'
 const SOURCE_TIP = 'a'.repeat(40)
 const TARGET_TIP = 'b'.repeat(40)
@@ -72,11 +72,11 @@ describe('handoff pre-flight bundle-base negotiation', () => {
       async (_op: 'revParseVerify', repoPath: string, args: { ref: string }, machineId: string) => {
         expect(machineId).toBe(repoPath === SOURCE_REPO ? SOURCE_MACHINE : TARGET_MACHINE)
         if (repoPath === SOURCE_REPO) {
-          if (args.ref === TARGET_TIP) return { ok: true, output: TARGET_TIP }
+          if (args?.ref === TARGET_TIP) return { ok: true, output: TARGET_TIP }
           return { ok: true, output: SOURCE_TIP }
         }
-        if (args.ref === SOURCE_TIP) return { ok: false, output: 'missing' }
-        if (args.ref === 'main' || args.ref === 'origin/main') {
+        if (args?.ref === SOURCE_TIP) return { ok: false, output: 'missing' }
+        if (args?.ref === 'main' || args?.ref === 'origin/main') {
           return { ok: true, output: TARGET_TIP }
         }
         return { ok: false, output: 'missing' }
@@ -86,7 +86,7 @@ describe('handoff pre-flight bundle-base negotiation', () => {
     const broadcastSessions = vi.fn()
     const ensureTargetRepo = vi.fn(async () => ({ path: TARGET_REPO }))
     const ports: HandoffPreflightPorts = {
-      rpc: { repoOp } as unknown as HandoffPreflightPorts['rpc'],
+      readRepo: repoOp,
       ensureTargetRepo,
       mutateSessionView,
       broadcastSessions,
@@ -112,17 +112,16 @@ describe('handoff pre-flight bundle-base negotiation', () => {
 
   it('still refuses repositories with no object proven on both machines', async () => {
     const ports: HandoffPreflightPorts = {
-      rpc: {
-        repoOp: vi.fn(async (_op, path, args) => {
-          if (path === TARGET_REPO && args.ref !== SOURCE_TIP) {
-            return { ok: true, output: TARGET_TIP }
-          }
-          if (path === SOURCE_REPO && args.ref !== TARGET_TIP) {
-            return { ok: true, output: SOURCE_TIP }
-          }
-          return { ok: false, output: 'missing' }
-        }),
-      } as unknown as HandoffPreflightPorts['rpc'],
+      readRepo: vi.fn(async (_op, path, args) => {
+        if (path === TARGET_REPO && args?.ref !== SOURCE_TIP) {
+          return { ok: true, output: TARGET_TIP }
+        }
+        if (path === SOURCE_REPO && args?.ref !== TARGET_TIP) {
+          return { ok: true, output: SOURCE_TIP }
+        }
+        return { ok: false, output: 'missing' }
+      }),
+
       ensureTargetRepo: vi.fn(async () => ({ path: TARGET_REPO })),
       mutateSessionView: vi.fn(),
       broadcastSessions: vi.fn(),

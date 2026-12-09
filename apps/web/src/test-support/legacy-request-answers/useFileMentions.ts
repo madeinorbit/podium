@@ -1,3 +1,4 @@
+import { searchMachineFiles } from '@podium/client-core/file-search'
 // Frozen legacy owner for the before/after fixture proof; never imported by product code.
 
 import { useRequestClient } from '@podium/client-core/react'
@@ -39,8 +40,7 @@ export function useFileMentions({
     }
     const mySeq = ++seq.current
     const timer = setTimeout(() => {
-      trpc.files.search
-        .query({ root, query, limit, ...(machineId ? { machineId } : {}) })
+      searchMachineFiles(trpc, { root, query, limit, ...(machineId ? { machineId } : {}) })
         .then((result) => {
           if (seq.current === mySeq) setOptions(fileMentions(result.paths))
         })

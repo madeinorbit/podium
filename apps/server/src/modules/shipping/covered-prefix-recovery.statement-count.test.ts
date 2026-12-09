@@ -1,3 +1,4 @@
+import { issueGitTestPorts } from '../issues/service/test-plumbing'
 /**
  * The scheduler pass reads the same statements whatever the shipped history
  * [POD-6207, server-data rule 8]. Its covered-prefix recovery used to read
@@ -57,6 +58,7 @@ async function world(shipped: number): Promise<{ store: SessionStore; service: S
         sessionDefaults: { agent: 'codex' },
       }),
     spawnSession: async () => ({ sessionId: 'session-1' as never, machine: 'machine-1' }),
+    ...issueGitTestPorts(),
     repoOp: async () => ({ ok: true, output: '' }),
     resolveMachine: async () => asMachineId('machine-1'),
     funnel: { run: (op) => op.write() },

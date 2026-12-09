@@ -1,3 +1,5 @@
+import { createCommands } from '@podium/client-core/commands'
+import { asMachineId, asUserId } from '@podium/model'
 import '@/test-support/mock-core-store-handle'
 /**
  * What the dock's history has to get right (POD-1289).
@@ -117,4 +119,35 @@ describe('GitPanelView history', () => {
     // The working-tree half is untouched by a commit that could not be read.
     expect(screen.getByTitle(/src\/live\.ts/)).toBeTruthy()
   })
+})
+
+it('shows the offline sentence immediately through the shipping askMachine commands', async () => {
+  const query = vi.fn(async () => ({ ok: false, reason: 'machine-offline', message: 'offline' }))
+  const commands = createCommands({
+    api: { machineQueries: { ask: { query } } },
+    fileMachine: () => asMachineId('laptop'),
+    machineName: () => 'laptop',
+    userId: asUserId('person'),
+    ui: {},
+    outbox: {},
+    notices: { error: () => {} },
+  } as never)
+  gitStatus.mockImplementationOnce(() => commands.files.status({ root: '/w/1289' }))
+  gitLog.mockImplementationOnce(() => commands.files.log({ root: '/w/1289' }))
+  const started = performance.now()
+  panel()
+  expect(
+    await screen.findByText('laptop is offline. Start Podium on it and try again.'),
+  ).toBeTruthy()
+  expect(performance.now() - started).toBeLessThan(500)
+  expect(query.mock.calls).toEqual([
+    [
+      { machineId: 'laptop', kind: 'git.read', request: { op: 'statusProbe', cwd: '/w/1289' } },
+      undefined,
+    ],
+    [
+      { machineId: 'laptop', kind: 'git.read', request: { op: 'logPanel', cwd: '/w/1289' } },
+      undefined,
+    ],
+  ])
 })

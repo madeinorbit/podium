@@ -26,7 +26,7 @@
 import { DirectoryListingWire, IssueGitState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { GitReadOp } from './discovery'
-import { CAP_REPO_ROOT_CHECK, DirListResultMessage, FileReadAnswer } from './files'
+import { DirListResultMessage, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
 import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
@@ -104,7 +104,6 @@ export interface MachineQueryKind<
   readonly askedBy: readonly MachineQueryAsker[]
   /** The request or the answer may hold a secret: never asked by a member, never logged. */
   readonly secret: boolean
-  readonly requiredCapabilities: readonly string[]
 }
 
 export type AnyMachineQueryKind = MachineQueryKind<string, z.ZodTypeAny, z.ZodTypeAny>
@@ -132,7 +131,6 @@ export function machineQueryKind<
   readonly timeoutMs: number
   readonly askedBy: readonly MachineQueryAsker[]
   readonly secret?: boolean
-  readonly requiredCapabilities?: readonly string[]
 }): MachineQueryKind<K, Req, Ans> {
   const { kind, timeoutMs, askedBy } = declaration
   const maxAnswerBytes = declaration.maxAnswerBytes ?? MACHINE_QUERY_DEFAULT_ANSWER_BYTES
@@ -165,7 +163,6 @@ export function machineQueryKind<
     timeoutMs,
     askedBy: [...askedBy],
     secret,
-    requiredCapabilities: declaration.requiredCapabilities ?? [],
   }
 }
 
@@ -215,7 +212,6 @@ export const MACHINE_QUERY_KINDS = {
   }),
   gitRead: machineQueryKind({
     kind: 'git.read',
-    requiredCapabilities: [CAP_REPO_ROOT_CHECK],
     request: GitReadRequest,
     answer: GitReadAnswer,
     maxAnswerBytes: GIT_READ_ANSWER_BYTES,
@@ -236,7 +232,6 @@ export const MACHINE_QUERY_KINDS = {
   }),
   fileSearch: machineQueryKind({
     kind: 'file.search',
-    requiredCapabilities: [CAP_REPO_ROOT_CHECK],
     request: z.object({
       ...GitRoot,
       query: z.string().max(256).default(''),

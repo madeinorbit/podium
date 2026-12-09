@@ -7,6 +7,22 @@ import { installChangeLogHooks } from '../../../test-support/change-log-hooks'
 import { testStoreRecords } from '../../../test-support/record-writer'
 import type { IssueDeps } from './types'
 
+/** Scripted git answers for isolated service tests; production always asks a machine. */
+export function issueGitTestPorts(): Pick<IssueDeps, 'readRepo' | 'gitState'> {
+  return {
+    async readRepo(this: IssueDeps, op, cwd, args, machineId) {
+      return await this.repoOp(op as never, cwd, args, machineId)
+    },
+    async gitState(this: IssueDeps, target, machineId, now) {
+      return await probeGitState(
+        { repoOp: (op, cwd, args) => this.readRepo(op as never, cwd, args, machineId) },
+        target,
+        now,
+      )
+    },
+  }
+}
+
 /**
  * TEST-ONLY funnel/ledger/publish plumbing for IssueDeps (issues #190, #255):
  * a minimal in-memory IssueFunnel (authorize → write for the write-only sites),
@@ -78,16 +94,7 @@ export function issueTestPlumbing(
   // The store's own write funnels commit on this Ledger, as relay.ts wires them.
   if (store !== undefined) installChangeLogHooks(store, testLedgerWriter(ledger))
   return {
-    async readRepo(this: IssueDeps, op, cwd, args, machineId) {
-      return await this.repoOp(op as never, cwd, args, machineId)
-    },
-    async gitState(this: IssueDeps, target, machineId, now) {
-      return await probeGitState(
-        { repoOp: (op, cwd, args) => this.readRepo(op as never, cwd, args, machineId) },
-        target,
-        now,
-      )
-    },
+    ...issueGitTestPorts(),
 
     funnel: {
       run: async (op) => {

@@ -14,7 +14,7 @@
  *   state probe goes down, the whole `IssueGitState` comes back. One request per probe instead of
  *   one per git step.
  */
-import { type GitProbeTarget } from '@podium/model'
+import type { GitProbeTarget } from '@podium/model'
 import { z } from 'zod'
 
 /** The setting key: the refs this machine watches. */
@@ -91,4 +91,3 @@ export function gitProbeTargetFromWire(wire: GitProbeTargetWire): GitProbeTarget
   const { touched, ...rest } = wire
   return { ...rest, ...(touched !== undefined ? { touched: new Set(touched) } : {}) }
 }
-

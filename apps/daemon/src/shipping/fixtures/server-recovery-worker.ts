@@ -15,6 +15,7 @@ import { normalizeSettings } from '@podium/runtime'
 import { Ledger } from '@podium/sync'
 import { testLedgerWriter } from '@podium/sync/testing'
 import { IssueService } from '../../../../server/src/modules/issues/service'
+import { issueGitTestPorts } from '../../../../server/src/modules/issues/service/test-plumbing'
 import { DaemonRpcService } from '../../../../server/src/modules/machines/rpc'
 import {
   CompatibilityShippingPolicyResolver,
@@ -65,6 +66,7 @@ const issues = await IssueService.create({
       sessionDefaults: { agent: 'codex' },
     }),
   spawnSession: async () => ({ sessionId: 'recovery-session' as never, machine: machineId }),
+  ...issueGitTestPorts(),
   repoOp: async () => ({ ok: true, output: '' }),
   resolveMachine: async () => machineId,
   funnel: { run: (op) => op.write() },

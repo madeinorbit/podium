@@ -47,9 +47,6 @@ export function controlFrameByteLength(raw: RawData): number {
  *     fleet already out there — a daemon predating this arm drops the frame and
  *     the server's deadline reports "no reply … may be older" — and everything
  *     to the NEXT widening.)
- *   - `gitStateProbeRequest` → `gitStateProbeResult` (POD-7677: the probe's whole input is one
- *     object that grows with the probe, and a daemon that cannot read a newer input answers
- *     "no state" instead of leaving the server to its deadline.)
  *
  * The approval arm exists because the approval broker's op catalog GROWS. `ApprovalOp` is
  * a closed union with closed enums inside it, so every value a newer server adds — a new
@@ -100,15 +97,6 @@ export function payloadRejectionReply(rawText: string, err: unknown): DaemonMess
     // `exitCode: null` is the honest value: nothing was spawned, so there is no exit code
     // to report. The server folds `ok: false` into a `failed` row with this text.
     return { type: 'approvalExecResult', requestId, ok: false, exitCode: null, output }
-  }
-
-  if (type === 'gitStateProbeRequest') {
-    return {
-      type: 'gitStateProbeResult',
-      requestId,
-      ok: false,
-      error: `this daemon (podium ${version}) could not read the git state question: ${because}`,
-    }
   }
 
   if (type === 'codexCompleteRequest') {

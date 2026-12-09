@@ -116,6 +116,7 @@ describe('two members on independent machine processes', () => {
         env: {
           PATH: process.env.PATH ?? '/usr/local/bin:/usr/bin:/bin',
           NODE_ENV: 'test',
+          PODIUM_DEVELOPMENT: '1',
           LANG: 'C.UTF-8',
           HOME: home,
           PODIUM_STATE_DIR: state,
@@ -164,28 +165,73 @@ describe('two members on independent machine processes', () => {
       root: machine.root,
       path: join(machine.root, 'member.txt'),
     })
-    await expect(alice.files.read.query(file(aliceMachine))).resolves.toMatchObject({
+    await expect(
+      askMachine(alice, MACHINE_QUERY_KINDS.fileRead, aliceMachine.id, {
+        root: aliceMachine.root,
+        path: file(aliceMachine).path,
+      }),
+    ).resolves.toMatchObject({
       ok: true,
       content: "alice's independent machine",
     })
-    await expect(bob.files.read.query(file(bobMachine))).resolves.toMatchObject({
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.fileRead, bobMachine.id, {
+        root: bobMachine.root,
+        path: file(bobMachine).path,
+      }),
+    ).resolves.toMatchObject({
       ok: true,
       content: "bob's independent machine",
     })
     await expect(
-      alice.git.status.query({ machineId: aliceMachine.id, root: aliceMachine.root }),
+      askMachine(alice, MACHINE_QUERY_KINDS.gitRead, aliceMachine.id, {
+        op: 'statusProbe',
+        cwd: aliceMachine.root,
+      }),
     ).resolves.toMatchObject({ ok: true })
     await expect(
-      bob.git.status.query({ machineId: bobMachine.id, root: bobMachine.root }),
+      askMachine(bob, MACHINE_QUERY_KINDS.gitRead, bobMachine.id, {
+        op: 'statusProbe',
+        cwd: bobMachine.root,
+      }),
     ).resolves.toMatchObject({ ok: true })
+    expect(
+      await askMachine(alice, MACHINE_QUERY_KINDS.fileSearch, aliceMachine.id, {
+        cwd: aliceMachine.root,
+        query: 'member',
+        limit: 6,
+      }),
+    ).toEqual({ paths: ['member.txt'] })
+    expect(
+      await askMachine(alice, MACHINE_QUERY_KINDS.gitRead, aliceMachine.id, {
+        op: 'logPanel',
+        cwd: aliceMachine.root,
+      }),
+    ).toMatchObject({ ok: true, output: expect.stringContaining('Machine fixture') })
     // Admin role grants no file access; Bob's task access grants no machine use.
-    await expect(alice.files.read.query(file(bobMachine))).rejects.toThrow(/not found/i)
-    await expect(bob.files.read.query(file(aliceMachine))).rejects.toThrow(/not found/i)
     await expect(
-      alice.git.status.query({ machineId: bobMachine.id, root: bobMachine.root }),
+      askMachine(alice, MACHINE_QUERY_KINDS.fileRead, bobMachine.id, {
+        root: bobMachine.root,
+        path: file(bobMachine).path,
+      }),
     ).rejects.toThrow(/not found/i)
     await expect(
-      bob.git.status.query({ machineId: aliceMachine.id, root: aliceMachine.root }),
+      askMachine(bob, MACHINE_QUERY_KINDS.fileRead, aliceMachine.id, {
+        root: aliceMachine.root,
+        path: file(aliceMachine).path,
+      }),
+    ).rejects.toThrow(/not found/i)
+    await expect(
+      askMachine(alice, MACHINE_QUERY_KINDS.gitRead, bobMachine.id, {
+        op: 'statusProbe',
+        cwd: bobMachine.root,
+      }),
+    ).rejects.toThrow(/not found/i)
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.gitRead, aliceMachine.id, {
+        op: 'statusProbe',
+        cwd: aliceMachine.root,
+      }),
     ).rejects.toThrow(/not found/i)
     // FOLDER BROWSING IS A MACHINE QUERY (POD-8022), asked through client-core's `askMachine`
     // of a real daemon process: the member's own machine lists its home folder, and a member
@@ -202,7 +248,12 @@ describe('two members on independent machine processes', () => {
       verb: 'use',
       acknowledgeSharedMachine: true,
     })
-    await expect(bob.files.read.query(file(aliceMachine))).resolves.toMatchObject({
+    await expect(
+      askMachine(bob, MACHINE_QUERY_KINDS.fileRead, aliceMachine.id, {
+        root: aliceMachine.root,
+        path: file(aliceMachine).path,
+      }),
+    ).resolves.toMatchObject({
       ok: true,
       content: "alice's independent machine",
     })
@@ -211,7 +262,10 @@ describe('two members on independent machine processes', () => {
       askMachine(bob, MACHINE_QUERY_KINDS.dirBrowse, aliceMachine.id, { path: aliceMachine.root }),
     ).resolves.toMatchObject({ path: realpathSync(aliceMachine.root) })
     await expect(
-      bob.git.status.query({ machineId: aliceMachine.id, root: aliceMachine.root }),
+      askMachine(bob, MACHINE_QUERY_KINDS.gitRead, aliceMachine.id, {
+        op: 'statusProbe',
+        cwd: aliceMachine.root,
+      }),
     ).resolves.toMatchObject({ ok: true })
     await expect(
       bob.files.write.mutate({
@@ -227,7 +281,10 @@ describe('two members on independent machine processes', () => {
     )
     // An allowed root on Alice's machine is not a root on Bob's own machine.
     await expect(
-      bob.files.read.query({ ...file(aliceMachine), machineId: bobMachine.id }),
+      askMachine(bob, MACHINE_QUERY_KINDS.fileRead, bobMachine.id, {
+        root: aliceMachine.root,
+        path: file(aliceMachine).path,
+      }),
     ).rejects.toThrow(/known repository/i)
     // The fixture's existing private session remains a separate server control;
     // same-machine session-use controls are in two-member-release-safety.test.ts.

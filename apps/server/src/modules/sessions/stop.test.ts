@@ -1,3 +1,4 @@
+import { mockGitReadQueries } from '../../test-support/git-queries'
 import { clientSessionViews } from '../../test-support/session-views'
 /**
  * session/issue stop: park process, free worktree keep branch,
@@ -145,6 +146,7 @@ async function makeRegistry(
     if (op === 'worktreeList' && answer.output === '') return registryListing()
     return answer
   }
+  mockGitReadQueries(reg, impl)
   rpc.repoOp = (op, cwd, args, machineId) => impl(op, cwd, args, machineId)
   // The fixture reports measured completion and records the lifecycle request.
   rpc.runtimeLifecycle = async (input) => {

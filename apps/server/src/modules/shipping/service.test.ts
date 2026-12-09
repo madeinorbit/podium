@@ -32,6 +32,7 @@ import {
 } from '../../test-support/statement-count'
 import { storeSql } from '../../test-support/store-sql'
 import { IssueService } from '../issues/service'
+import { issueGitTestPorts } from '../issues/service/test-plumbing'
 import { localRefreshOf } from '../local-refresh'
 import type { ShippingPolicyResolver } from './policy'
 import { CompatibilityShippingPolicyResolver } from './policy'
@@ -113,6 +114,7 @@ async function harness(
       sessionId: 'session-1' as never,
       machine: 'machine-1',
     }),
+    ...issueGitTestPorts(),
     repoOp: async () => ({ ok: true, output: '' }),
     resolveMachine: async () => asMachineId('machine-1'),
     funnel: { run: (op) => op.write() },

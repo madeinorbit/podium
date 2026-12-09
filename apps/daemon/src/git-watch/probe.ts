@@ -7,10 +7,8 @@
  * one request per git step, about six per probe.
  */
 import { type GitProbeIo, probeGitState } from '@podium/model'
-import type { RepoOp, QueryRequest, QueryAnswer, MACHINE_QUERY_KINDS } from '@podium/protocol'
-import {
-  gitProbeTargetFromWire,
-} from '@podium/protocol/daemon'
+import type { MACHINE_QUERY_KINDS, QueryAnswer, QueryRequest, RepoOp } from '@podium/protocol'
+import { gitProbeTargetFromWire } from '@podium/protocol/daemon'
 import { localRepoOp } from '../repo-op-exec'
 
 /** This machine's git, as the probe's port. The machine id is ignored: this is the machine. */

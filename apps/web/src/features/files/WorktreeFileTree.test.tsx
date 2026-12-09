@@ -22,7 +22,13 @@ vi.mock('@/app/store', () => {
     store ??= {
       listDir,
       openFileInWorktree,
-      trpc: { files: { search: { query: searchFiles } } },
+      trpc: {
+        machineQueries: {
+          ask: {
+            query: async (input: unknown) => ({ ok: true, answer: await searchFiles(input) }),
+          },
+        },
+      },
     }
     return store
   }
@@ -150,10 +156,9 @@ describe('WorktreeFileTree', () => {
     await act(async () => void (await Promise.resolve()))
 
     expect(searchFiles).toHaveBeenCalledWith({
-      root: '/w',
-      query: 'deep',
-      limit: 50,
       machineId: 'machine-1',
+      kind: 'file.search',
+      request: { cwd: '/w', query: 'deep', limit: 50 },
     })
     expect(screen.getByText('src/deep')).toBeTruthy()
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search files' }), { key: 'Enter' })
@@ -167,7 +172,7 @@ describe('WorktreeFileTree', () => {
 
   it('moves through search results with arrow keys before opening one', async () => {
     searchFiles.mockResolvedValue({ paths: ['src/first.ts', 'src/second.ts'] })
-    render(<WorktreeFileTree root="/w" />)
+    render(<WorktreeFileTree root="/w" machineId={'machine-1' as never} />)
     await screen.findByText('a.ts')
     vi.useFakeTimers()
 
@@ -183,7 +188,7 @@ describe('WorktreeFileTree', () => {
     )
     fireEvent.keyDown(search, { key: 'Enter' })
     expect(openFileInWorktree).toHaveBeenCalledWith({
-      machineId: undefined,
+      machineId: 'machine-1',
       root: '/w',
       path: '/w/src/second.ts',
       permanent: true,
@@ -198,10 +203,10 @@ it('joins Windows directory entries and opens Windows search results', async () 
   searchFiles.mockReset()
   listDir.mockResolvedValue({ ok: true, path: root, entries: [{ name: 'x.ts', isDir: false }] })
   searchFiles.mockResolvedValue({ paths: ['src\\found.ts'] })
-  render(<WorktreeFileTree root={root} />)
+  render(<WorktreeFileTree root={root} machineId={'machine-1' as never} />)
   fireEvent.keyDown(await screen.findByText('x.ts'), { key: 'Enter' })
   expect(openFileInWorktree).toHaveBeenCalledWith({
-    machineId: undefined,
+    machineId: 'machine-1',
     root,
     path: 'C:\\repo\\x.ts',
     permanent: true,
@@ -214,7 +219,7 @@ it('joins Windows directory entries and opens Windows search results', async () 
   expect(screen.getByRole('option', { name: /found\.ts/ })).toBeDefined()
   fireEvent.keyDown(search, { key: 'Enter' })
   expect(openFileInWorktree).toHaveBeenLastCalledWith({
-    machineId: undefined,
+    machineId: 'machine-1',
     root,
     path: 'C:\\repo\\src\\found.ts',
     permanent: true,

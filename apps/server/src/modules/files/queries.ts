@@ -10,7 +10,7 @@ import type { TransportTag } from '@podium/commands'
 import { ArtifactIdField, IssueIdField } from '@podium/model'
 import type { FileReadAnswer } from '@podium/protocol'
 import { z } from 'zod'
-import { type FileState } from './registry'
+import type { FileState } from './registry'
 
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
@@ -45,7 +45,6 @@ export const FILE_QUERIES = {
         : { ok: false, path: input.path, error: 'artifact file not found' }
     },
   ),
-
 } as const
 
 export type FileQueryName = keyof typeof FILE_QUERIES

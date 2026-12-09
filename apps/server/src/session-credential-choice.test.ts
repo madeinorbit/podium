@@ -82,12 +82,23 @@ async function fixture(): Promise<Fixture> {
     reg,
     (message) => {
       daemon.push(message)
+      if (message.type === 'machineQuery' && message.kind === 'git.read') {
+        void reg.gateway.routeDaemonFrame(machineId, {
+          type: 'machineQueryAnswer',
+          id: message.id,
+          ok: true,
+          answer: {
+            ok: true,
+            output: (message.request as { op: string }).op === 'revParseVerify' ? 'deadbeef' : '',
+          },
+        })
+      }
       if (message.type === 'repoOpRequest') {
         void reg.gateway.routeDaemonFrame(machineId, {
           type: 'repoOpResult',
           requestId: message.requestId,
           ok: true,
-          output: message.op === 'revParseVerify' ? 'deadbeef' : '',
+          output: '',
         })
       }
     },

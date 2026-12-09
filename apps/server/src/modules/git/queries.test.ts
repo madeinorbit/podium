@@ -113,14 +113,14 @@ describe('git machine queries', () => {
     expect(f.sent).toEqual([])
   })
 
-  it('refuses offline and root-unchecked machines immediately, without queueing', async () => {
+  it('refuses offline machines and links without machine queries immediately', async () => {
     const f = await harness()
     f.link.current = undefined
     const started = performance.now()
     await expect(f.ask()).rejects.toMatchObject({ reason: 'machine-offline' })
     expect(performance.now() - started).toBeLessThan(200)
     f.link.current = {}
-    f.caps.delete(CAP_REPO_ROOT_CHECK)
+    f.caps.delete(CAP_MACHINE_QUERIES_V1)
     await expect(f.ask()).rejects.toMatchObject({ reason: 'machine-too-old' })
     expect(f.sent).toEqual([])
     expect(f.service.inFlight).toBe(0)

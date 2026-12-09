@@ -46,8 +46,7 @@ async function harness(opts: {
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-    readRepo: async (op, cwd, args) => await deps.repoOp(op, cwd, args),
-    repoOp: async (op, _cwd, args) => {
+    repoOp: async (op: string, _cwd, args) => {
       ops.push({ op, ...(args ? { args } : {}) })
       if (!git.answers) return { ok: false, output: 'no daemon answered the git request in time' }
       if (op === 'revParseVerify') {
@@ -213,10 +212,10 @@ describe('detecting the base on the right machine (POD-2065)', () => {
       ...sessionReadPorts(() => []),
       getSettings: async () => normalizeSettings({ sessionDefaults: { agent: 'claude-code' } }),
       spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-      readRepo,
       repoOp: async () => ({ ok: true, output: '' }),
       resolveMachine: vi.fn(async () => a),
       ...issueTestPlumbing(vi.fn(), { store }),
+      readRepo,
       setSessionArchived: vi.fn(),
       clearSessionOffer: vi.fn(),
       onWorktreesChanged: vi.fn(),
@@ -255,10 +254,10 @@ describe('detecting the base on the right machine (POD-2065)', () => {
       ...sessionReadPorts(() => []),
       getSettings: async () => normalizeSettings({ sessionDefaults: { agent: 'claude-code' } }),
       spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
-      readRepo,
       repoOp: async () => ({ ok: true, output: '' }),
       resolveMachine: vi.fn(async () => a),
       ...issueTestPlumbing(vi.fn(), { store }),
+      readRepo,
       setSessionArchived: vi.fn(),
       clearSessionOffer: vi.fn(),
       onWorktreesChanged: vi.fn(),
