@@ -73,8 +73,6 @@ await seedSessionRow(store, {
   archived: false,
   workState: null,
   machineId: 'machine-bench' as never,
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
 })
 const userIds = Array.from({ length: USERS }, (_, i) => asUserId(`user:bench-${i}`))

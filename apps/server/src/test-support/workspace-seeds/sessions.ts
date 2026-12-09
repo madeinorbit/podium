@@ -108,8 +108,6 @@ export function session(tag: Tag, n: number, patch: Partial<SessionRow> = {}): S
     archived: false,
     workState: null,
     machineId: MACHINE,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: 'parent',
     issueId: null,
@@ -197,6 +195,15 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
   })
   await store.sessions.setTabOrder(ALICE, ROOT, aliceOrder(tag))
   await store.sessions.setTabOrder(BOB, ROOT, [sid(1)])
+  // The saved terminal activity (POD-8050): the same session ids in both workspaces.
+  for (const n of [1, 2, 4]) {
+    await store.savedReadings.saveSessionActivity(
+      sid(n),
+      { busy: n === 1, active: true, lastInputAt: at, lastHumanInputAt: at, lastOutputAt: null },
+      at,
+      MACHINE,
+    )
+  }
   await store.sessions.setDraftDoc(sid(1), {
     text: `${tag} draft`,
     updatedAt: at,

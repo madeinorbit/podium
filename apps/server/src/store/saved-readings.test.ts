@@ -1,0 +1,167 @@
+/**
+ * THE SAVED-READINGS REPOSITORY (POD-8050), on the run's engine: SQLite on the store lane,
+ * Postgres on `server-store-pg`.
+ *
+ * A save is one upsert that answers whether it wrote: a new row, a later value of the same
+ * machine, or any value of another machine. An older or repeated value of the same machine
+ * writes nothing, so a late report and a batch two processes both apply save once. A saved
+ * value is outside the change log: a thousand saves append no change. A read is one statement
+ * that carries the session row; a stop keeps the value and the hard delete takes it.
+ */
+
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { asMachineId, asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import { fixtureWriteScope } from '@podium/sync/testing'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { SessionStore } from '../store'
+import { openTestStore } from '../test-support/open-test-store'
+import { countStatements } from '../test-support/statement-count'
+import type { SavedSessionActivity } from './saved-readings'
+
+const stores: SessionStore[] = []
+afterEach(async () => {
+  for (const store of stores.splice(0).reverse()) await store.close()
+})
+
+async function open(path = ':memory:'): Promise<SessionStore> {
+  const store = await openTestStore(path)
+  stores.push(store)
+  return store
+}
+
+const at = (second: number) => `2026-12-09T10:00:${String(second).padStart(2, '0')}.000Z`
+const M1 = asMachineId('saved-machine-1')
+const M2 = asMachineId('saved-machine-2')
+
+const value = (busy: boolean, second = 1): SavedSessionActivity => ({
+  busy,
+  active: true,
+  lastInputAt: at(second),
+  lastHumanInputAt: null,
+  lastOutputAt: null,
+})
+
+async function sessionRow(store: SessionStore, id: string, machineId: MachineId = M1) {
+  await store.sessions.upsertSession(fixtureWriteScope(), {
+    id: asSessionId(id),
+    ownerUserId: asUserId('user-test-owner'),
+    agentKind: 'shell',
+    cwd: '/w',
+    title: id,
+    name: null,
+    originKind: 'spawn',
+    conversationId: null,
+    resumeKind: null,
+    resumeValue: null,
+    status: 'live',
+    exitCode: null,
+    durableLabel: `podium-${id}`,
+    createdAt: at(0),
+    lastActiveAt: at(0),
+    lastResumedAt: null,
+    archived: false,
+    workState: null,
+    machineId,
+  })
+  return asSessionId(id)
+}
+
+describe('saving a session activity', () => {
+  it('writes a new value, a later one and another machine’s, and nothing older or repeated', async () => {
+    const store = await open()
+    const id = await sessionRow(store, 's-save')
+    const repo = store.savedReadings
+    expect(await repo.saveSessionActivity(id, value(true), at(5), M1)).toBe(true)
+    // Repeated, and older: the row keeps the value of at(5).
+    expect(await repo.saveSessionActivity(id, value(true), at(5), M1)).toBe(false)
+    expect(await repo.saveSessionActivity(id, value(false), at(4), M1)).toBe(false)
+    expect((await repo.sessionActivities([id])).get(id)).toMatchObject({
+      value: { busy: true },
+      observedAt: at(5),
+      machineId: M1,
+    })
+    const first = (await repo.sessionActivities([id])).get(id)!.savedAt
+    // Later: written, with a new database time.
+    expect(await repo.saveSessionActivity(id, value(false, 6), at(6), M1)).toBe(true)
+    const later = (await repo.sessionActivities([id])).get(id)!
+    expect(later).toMatchObject({ value: { busy: false, lastInputAt: at(6) }, observedAt: at(6) })
+    expect(later.savedAt).toBeGreaterThanOrEqual(first)
+    // Another machine (the session moved): written whatever its clock says.
+    expect(await repo.saveSessionActivity(id, value(true, 2), at(2), M2)).toBe(true)
+    expect((await repo.sessionActivities([id])).get(id)).toMatchObject({
+      value: { busy: true },
+      observedAt: at(2),
+      machineId: M2,
+    })
+  })
+
+  it('(2) a thousand saves append no change to the change log', async () => {
+    const store = await open()
+    const id = await sessionRow(store, 's-quiet')
+    await store.attachChangeLog()
+    const from = (await store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
+    const start = Date.parse(at(0))
+    for (let n = 1; n <= 1_000; n++) {
+      const observedAt = new Date(start + n).toISOString()
+      expect(
+        await store.savedReadings.saveSessionActivity(id, value(n % 2 === 0), observedAt, M1),
+      ).toBe(true)
+    }
+    expect(await store.sync.changesSince(from, 10_000)).toEqual([])
+  })
+
+  it('(5) the same value saved by two stores on one database is written once', async () => {
+    const path = join(mkdtempSync(join(tmpdir(), 'saved-readings-')), 'store.db')
+    const a = await open(path)
+    const id = await sessionRow(a, 's-twice')
+    const b = await open(path)
+    const wrote = await Promise.all([
+      a.savedReadings.saveSessionActivity(id, value(true), at(7), M1),
+      b.savedReadings.saveSessionActivity(id, value(true), at(7), M1),
+    ])
+    expect(wrote.filter(Boolean)).toHaveLength(1)
+    expect((await b.savedReadings.sessionActivities([id])).get(id)?.observedAt).toBe(at(7))
+  })
+})
+
+describe('reading saved activity', () => {
+  it('reads any number of sessions in one statement, with each session row', async () => {
+    const store = await open()
+    const ids: SessionId[] = []
+    for (let n = 0; n < 20; n++) {
+      const id = await sessionRow(store, `s-read-${n}`)
+      ids.push(id)
+      await store.savedReadings.saveSessionActivity(id, value(n % 2 === 0), at(n + 1), M1)
+    }
+    const missing = asSessionId('s-never-saved')
+    const { result, statements } = await countStatements(store, () =>
+      store.savedReadings.sessionActivities([...ids, missing]),
+    )
+    expect(statements).toBe(1)
+    expect(result.size).toBe(20)
+    expect(result.has(missing)).toBe(false)
+    expect(result.get(ids[0]!)).toMatchObject({
+      session: { status: 'live', machineId: M1, deleted: false },
+    })
+  })
+
+  it('a stopped session keeps its value; the hard delete takes it', async () => {
+    const store = await open()
+    const id = await sessionRow(store, 's-kept')
+    await store.savedReadings.saveSessionActivity(id, value(true), at(3), M1)
+    const row = (await store.sessions.getSession(id))!
+    await store.sessions.upsertSession(fixtureWriteScope(), {
+      ...row,
+      status: 'exited',
+      exitCode: 0,
+    })
+    expect((await store.savedReadings.sessionActivities([id])).get(id)).toMatchObject({
+      value: { busy: true },
+      session: { status: 'exited' },
+    })
+    await store.sessions.purgeSession(fixtureWriteScope(), id)
+    expect(await store.savedReadings.sessionActivities([id])).toEqual(new Map())
+  })
+})

@@ -88,8 +88,6 @@ async function seed(store: SessionStore, issues: number) {
         durableLabel: `podium-${id}`,
         createdAt: AT,
         lastActiveAt: AT,
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         archived: false,
         workState: null,

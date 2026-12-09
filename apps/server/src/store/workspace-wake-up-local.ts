@@ -55,6 +55,7 @@ const SIGNALS: ReadonlySet<string> = new Set<WakeUpSignal>([
   'visibility',
   'effect',
   'credential',
+  'saved-reading',
 ])
 
 /** A line longer than this is not a notice; the connection that sent it is dropped. */

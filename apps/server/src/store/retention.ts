@@ -223,6 +223,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   ),
   session_user_state: bounded("Per person per session; deleted with the session's purge."),
   session_drafts: bounded('At most one draft per session.'),
+  session_activity: bounded(
+    "One saved activity row per session that ever reported; deleted with the session's purge.",
+  ),
   pins: bounded('Pins people set by hand.'),
   snoozes: bounded('Snoozes people set by hand; cleared when they end.'),
   session_observation_checkpoints: bounded(

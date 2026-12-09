@@ -109,8 +109,6 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       archived: false,
       workState: null,
       machineId: asMachineId(store.hostMachine!.id),
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: 'user',
       issueId: null,
@@ -218,13 +216,15 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       createdAt: at(-30),
     })
     await follows(id, true)
-    // A later input makes the offer stale.
-    await upsert(id, { lastInputAt: at(-10) })
-    await follows(id, false)
-    // An input before the offer does not.
-    await upsert(id, { lastInputAt: at(-40) })
+    // An input before the offer does not make it stale (POD-8050: the offer's input_seen_at).
+    expect(
+      await store.sessions.markOfferInputSeen(fixtureWriteScope(), asSessionId(id), at(-40)),
+    ).toBe(false)
     await follows(id, true)
-    await upsert(id, { lastInputAt: at(-10) })
+    // A later input does.
+    expect(
+      await store.sessions.markOfferInputSeen(fixtureWriteScope(), asSessionId(id), at(-10)),
+    ).toBe(true)
     await follows(id, false)
     // A newer offer is open again.
     await store.sessions.setOffer(fixtureWriteScope(), asSessionId(id), {
@@ -429,8 +429,6 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
         archived: false,
         workState: null,
         machineId,
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         spawnedBy: 'user',
         issueId: null,

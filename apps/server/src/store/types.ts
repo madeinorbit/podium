@@ -176,16 +176,6 @@ export interface SessionRow {
   lastActiveAt: string
   /** Completed working/compacting time in milliseconds; absent for legacy rows. */
   workingMsTotal?: number | null
-  /**
-   * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last output and input it saw (ISO; null =
-   * none), the last input a person is responsible for, and whether the session was active and a
-   * shell busy. Optional beyond the two times so older row literals stay valid.
-   */
-  lastOutputAt: string | null
-  lastInputAt: string | null
-  lastHumanInputAt?: string | null
-  active?: boolean
-  busy?: boolean
   /** Last resume/resurrect (ISO); null = never. Hibernation signal only. */
   lastResumedAt: string | null
 

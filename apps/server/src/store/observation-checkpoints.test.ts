@@ -133,8 +133,6 @@ it('reads which sessions are bound from the lease, tombstones excluded (POD-7757
         archived: false,
         workState: null,
         machineId: store.hostMachine!.id,
-        lastOutputAt: null,
-        lastInputAt: null,
         lastResumedAt: null,
         spawnedBy: null,
       } as never)

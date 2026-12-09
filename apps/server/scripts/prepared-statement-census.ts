@@ -74,8 +74,6 @@ const session = (id: string) => ({
   archived: false,
   workState: null,
   machineId: 'machine-census' as never,
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
 })
 

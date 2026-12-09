@@ -72,6 +72,12 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261209235151_saved-readings':
+    'moves the terminal activity out of sessions (columns the session record never carried, ' +
+    'record-sources.ts) into session_activity, which no record reads (POD-8050); the offers it ' +
+    'marks seen are exactly those a later input made stale, which the session record already ' +
+    'read as absent (records.ts), and asks_user is recomputed to the value it had ' +
+    '(migrations/saved-readings.test.ts)',
   '20261209084628_daemon-log-level-setting':
     'adds machines.log_level_json and log_level_revision outside the synced machine record; ' +
     'existing record values are unchanged and the setting has its own revision',

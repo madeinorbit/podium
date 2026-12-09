@@ -45,8 +45,6 @@ describe('session upsert rebase seam', () => {
       archived: false,
       workState: null,
       machineId: asMachineId('machine-rebase-seam'),
-      lastOutputAt: null,
-      lastInputAt: null,
       lastResumedAt: null,
       spawnedBy: 'user',
       issueId: null,

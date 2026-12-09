@@ -95,8 +95,6 @@ const sessionRow = (id: string, owner: UserId, createdAt: string): SessionRow =>
   archived: false,
   workState: null,
   machineId: asMachineId('machine-1'),
-  lastOutputAt: null,
-  lastInputAt: null,
   lastResumedAt: null,
 })
 

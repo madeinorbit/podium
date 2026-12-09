@@ -124,8 +124,6 @@ function row(input: Omit<Partial<SessionRow>, 'id'> & { id: string }): SessionRo
     archived: false,
     workState: null,
     machineId: asMachineId('machine-1'),
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     ...input,
     id: asSessionId(input.id),

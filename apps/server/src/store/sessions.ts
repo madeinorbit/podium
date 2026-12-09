@@ -81,6 +81,7 @@ import { bareColumns, throughIndex } from './index-hints'
 import { jobDatabaseNow } from './job-clock'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
+import { deleteSavedReadingsOfSession } from './saved-readings'
 import type {
   OfferMap,
   OfferRecord,
@@ -880,11 +881,6 @@ export function sessionColumnValues(row: SessionRow) {
     titleLocked: row.titleLocked ?? false,
     workState: row.workState,
     machineId: row.machineId,
-    lastOutputAt: row.lastOutputAt ?? null,
-    lastInputAt: row.lastInputAt ?? null,
-    lastHumanInputAt: row.lastHumanInputAt ?? null,
-    active: row.active === true,
-    busy: row.busy === true,
     lastResumedAt: row.lastResumedAt ?? null,
     spawnedBy: row.spawnedBy ?? null,
     issueId: row.issueId ?? null,
@@ -1438,8 +1434,31 @@ const upsertOffer = prepared((db, t) =>
           actions: sql.placeholder('actions'),
           artifacts: sql.placeholder('artifacts'),
           createdAt: sql.placeholder('createdAt'),
+          // A new offer shows whatever input came before it (POD-8050).
+          inputSeenAt: null,
         },
       }),
+  ).prepare(),
+)
+
+/**
+ * INPUT FOLLOWED THE OFFER (POD-8050): set `input_seen_at` once, for an offer made before the
+ * input. One captured change of the session record, which then reads no offer.
+ */
+const markOfferInputSeen = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.offers)
+      .set({ inputSeenAt: sql.placeholder('at') })
+      .where(
+        inWorkspace(
+          t.offers,
+          eq(t.offers.sessionId, param(t.offers.sessionId, 'sessionId')),
+          isNull(t.offers.inputSeenAt),
+          lt(t.offers.createdAt, param(t.offers.createdAt, 'at')),
+        ),
+      )
+      .returning({ sessionId: t.offers.sessionId }),
   ).prepare(),
 )
 
@@ -2361,6 +2380,7 @@ export class SessionsRepository {
       await deleteSnoozesOf(this.db).run({ id })
       await deleteUserStateOf(this.db).run({ id })
       await deleteOfferOf(this.db).run({ id })
+      await deleteSavedReadingsOfSession(this.db, id)
       await deleteToolTokenOf(this.db).run({ id })
       await this.scrubTabOrders(id)
     })
@@ -2736,6 +2756,14 @@ export class SessionsRepository {
     return row?.createdAt
   }
 
+  /**
+   * Input at `at` followed the session's offer: hide it, when it was made before `at` and no input
+   * hid it yet. True when this hid it.
+   */
+  async markOfferInputSeen(_scope: WriteScope, sessionId: SessionId, at: string): Promise<boolean> {
+    return (await markOfferInputSeen(this.db).all({ sessionId, at })).length > 0
+  }
+
   /** Remove a session's offer (no-op if none). */
   async clearOffer(_scope: WriteScope, sessionId: SessionId): Promise<void> {
     await deleteOfferOf(this.db).run({ id: asSessionId(sessionId.trim()) })
@@ -2949,9 +2977,10 @@ function storedDraftDoc(r: typeof sessionDrafts.$inferSelect): StoredDraftDoc {
   }
 }
 
-/** One stored offer, or undefined for a row with corrupt JSON actions, which is
- *  dropped rather than failing the read. */
+/** One stored offer; none when input followed it (`input_seen_at`, POD-8050), or for a row
+ *  with corrupt JSON actions, which is dropped rather than failing the read. */
 function offerOfRow(r: typeof offersTable.$inferSelect): OfferMap[string] | undefined {
+  if (r.inputSeenAt !== null) return undefined
   try {
     const actions = JSON.parse(r.actions)
     if (!Array.isArray(actions)) return undefined
@@ -3144,12 +3173,6 @@ function mapSession(r: SessionSelect): SessionRow {
     ...(r.stoppingJson ? stoppingField(r.stoppingJson) : {}),
     workState: r.workState ?? null,
     machineId: r.machineId,
-    lastOutputAt: r.lastOutputAt ?? null,
-    lastInputAt: r.lastInputAt ?? null,
-    // The daemon's last activity report (POD-7679): read back only when it says something.
-    ...(r.lastHumanInputAt != null ? { lastHumanInputAt: r.lastHumanInputAt } : {}),
-    ...(r.active ? { active: true } : {}),
-    ...(r.busy ? { busy: true } : {}),
     lastResumedAt: r.lastResumedAt ?? null,
     spawnedBy: r.spawnedBy ?? null,
     // THE ATTRIBUTION PAIR (POD-1516). BOTH id columns must be present for a

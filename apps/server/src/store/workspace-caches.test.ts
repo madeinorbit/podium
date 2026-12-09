@@ -114,8 +114,6 @@ function session(tag: Tag, patch: Partial<SessionRow> = {}): SessionRow {
     archived: false,
     workState: null,
     machineId: MACHINE,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
     issueId: null,

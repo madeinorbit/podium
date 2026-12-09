@@ -2414,6 +2414,7 @@ export const offers = pgTable(
     actions: jsonText('actions').notNull().$type<SqliteRow<'offers'>['actions']>(),
     artifacts: jsonText('artifacts').$type<SqliteRow<'offers'>['artifacts']>(),
     createdAt: isoTimestamp('created_at').notNull().$type<SqliteRow<'offers'>['createdAt']>(),
+    inputSeenAt: isoTimestamp('input_seen_at').$type<SqliteRow<'offers'>['inputSeenAt']>(),
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'offers'>['workspaceId']>(),
   },
   (table) => [primaryKey({ name: 'offers_pk', columns: [table.workspaceId, table.sessionId] })],
@@ -2876,6 +2877,32 @@ export const serverSecrets = pgTable('server_secrets', {
   updatedAt: isoTimestamp('updated_at').notNull().$type<SqliteRow<'serverSecrets'>['updatedAt']>(),
 })
 
+export const sessionActivity = pgTable(
+  'session_activity',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionActivity'>['sessionId']>(),
+    busy: boolean('busy').notNull().$type<SqliteRow<'sessionActivity'>['busy']>(),
+    active: boolean('active').notNull().$type<SqliteRow<'sessionActivity'>['active']>(),
+    lastInputAt: isoTimestamp('last_input_at').$type<SqliteRow<'sessionActivity'>['lastInputAt']>(),
+    lastHumanInputAt:
+      isoTimestamp('last_human_input_at').$type<SqliteRow<'sessionActivity'>['lastHumanInputAt']>(),
+    lastOutputAt:
+      isoTimestamp('last_output_at').$type<SqliteRow<'sessionActivity'>['lastOutputAt']>(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'sessionActivity'>['observedAt']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionActivity'>['machineId']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sessionActivity'>['savedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionActivity'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_activity_pk', columns: [table.workspaceId, table.sessionId] }),
+    index('idx_session_activity_saved').on(table.workspaceId, table.savedAt),
+  ],
+)
+
 export const sessionDrafts = pgTable(
   'session_drafts',
   {
@@ -3119,12 +3146,6 @@ export const sessions = pgTable(
       .$type<SqliteRow<'sessions'>['archived']>(),
     workState: textC('work_state').$type<SqliteRow<'sessions'>['workState']>(),
     machineId: textC('machine_id').notNull().$type<SqliteRow<'sessions'>['machineId']>(),
-    lastOutputAt: isoTimestamp('last_output_at').$type<SqliteRow<'sessions'>['lastOutputAt']>(),
-    lastInputAt: isoTimestamp('last_input_at').$type<SqliteRow<'sessions'>['lastInputAt']>(),
-    lastHumanInputAt:
-      isoTimestamp('last_human_input_at').$type<SqliteRow<'sessions'>['lastHumanInputAt']>(),
-    active: boolean('active').notNull().default(false).$type<SqliteRow<'sessions'>['active']>(),
-    busy: boolean('busy').notNull().default(false).$type<SqliteRow<'sessions'>['busy']>(),
     lastResumedAt: isoTimestamp('last_resumed_at').$type<SqliteRow<'sessions'>['lastResumedAt']>(),
     spawnedBy: textC('spawned_by').$type<SqliteRow<'sessions'>['spawnedBy']>(),
     issueId: textC('issue_id').$type<SqliteRow<'sessions'>['issueId']>(),
@@ -3151,14 +3172,6 @@ export const sessions = pgTable(
       .default(24)
       .$type<SqliteRow<'sessions'>['terminalRows']>(),
     workingMsTotal: int8('working_ms_total').$type<SqliteRow<'sessions'>['workingMsTotal']>(),
-    inputCount: int8('input_count')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'sessions'>['inputCount']>(),
-    outputCount: int8('output_count')
-      .notNull()
-      .default(0)
-      .$type<SqliteRow<'sessions'>['outputCount']>(),
     delegation: jsonValue('delegation').$type<SqliteRow<'sessions'>['delegation']>(),
     createdByActorKind:
       textC('created_by_actor_kind').$type<SqliteRow<'sessions'>['createdByActorKind']>(),

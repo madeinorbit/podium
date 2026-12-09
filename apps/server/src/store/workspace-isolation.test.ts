@@ -237,6 +237,33 @@ const sessionsGroup: Group = {
         await s.detachDanglingIssueReferences()
       },
     },
+    savedReadings: {
+      read: async ({ store }) => ({
+        // Entries, not the Map: the answers are compared as JSON.
+        activity: [
+          ...(await store.savedReadings.sessionActivities([
+            sessions.sid(1),
+            sessions.sid(2),
+            sessions.sid(3),
+            sessions.sid(4),
+          ])),
+        ],
+      }),
+      write: async ({ store }) => {
+        await store.savedReadings.saveSessionActivity(
+          sessions.sid(1),
+          {
+            busy: false,
+            active: false,
+            lastInputAt: LATER,
+            lastHumanInputAt: null,
+            lastOutputAt: LATER,
+          },
+          LATER,
+          sessions.MACHINE,
+        )
+      },
+    },
     layout: {
       read: async ({ store }) => ({
         snapshot: await store.layout.getSnapshot(sessions.ALICE),

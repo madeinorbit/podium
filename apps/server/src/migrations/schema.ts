@@ -299,16 +299,6 @@ export const sessions = sqliteTable(
     archived: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     workState: text('work_state'),
     machineId: text('machine_id').$type<MachineId>().notNull(),
-    /**
-     * THE DAEMON'S LAST ACTIVITY REPORT (POD-7679): the last output and the last input, the last
-     * input a person is responsible for, whether the session was active (input or output in the
-     * last 30 s) and whether a shell was busy. The server counts no input or output of its own.
-     */
-    lastOutputAt: text('last_output_at'),
-    lastInputAt: text('last_input_at'),
-    lastHumanInputAt: text('last_human_input_at'),
-    active: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
-    busy: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
     lastResumedAt: text('last_resumed_at'),
     spawnedBy: text('spawned_by'),
     issueId: text('issue_id').$type<IssueId>(),
@@ -347,9 +337,6 @@ export const sessions = sqliteTable(
     terminalCols: integer('terminal_cols').notNull().default(80),
     terminalRows: integer('terminal_rows').notNull().default(24),
     workingMsTotal: integer('working_ms_total'),
-    // LEGACY(remove-after: 2027-01): unread and unwritten since POD-7679 (the daemon keeps the activity facts; the server counts nothing); kept for a one-release rollback, drop in the next release.
-    inputCount: integer('input_count').notNull().default(0),
-    outputCount: integer('output_count').notNull().default(0),
     // WHO CREATED THIS SESSION, AND FOR WHOM — ADR 9 D5 A3's pair (POD-1516).
     // All three NULLABLE with no backfill: a row written before these columns
     // existed genuinely has no recorded pair, and `owner_user_id` cannot supply
@@ -388,12 +375,12 @@ export const sessions = sqliteTable(
      * written by the application: 1 when the session is neither archived nor
      * deleted and the agent state its record carries asks (a phase of
      * `needs_user` or `errored`, or `idle` on a question or an approval), or
-     * it holds an offer no later input made stale. The agent state is the
-     * runtime turn state over the observation checkpoint over
-     * `agent_state_json`. The view `session_asks_user` computes it, and the
-     * triggers of migration `20261117220206_session-asks-user` write it in the
-     * same statement as every write of an input: this row's agent state, last
-     * input, archived and deleted columns, its offer, and both checkpoints.
+     * it holds an offer no input followed (`offers.input_seen_at` is null,
+     * POD-8050). The agent state is the row's `agent_state_json`. The view
+     * `session_asks_user` computes it, and the triggers declared in
+     * `migrations/session-asks-user.ts` write it in the same statement as every
+     * write of an input: this row's agent state, archived and deleted columns,
+     * and its offer.
      * `session.asking` seeks it (`collection-sql.ts`).
      */
     asksUser: integer('asks_user', { mode: 'boolean' }).default(sql`0`).notNull(),
@@ -1284,9 +1271,49 @@ export const offers = sqliteTable(
     actions: text().notNull(), // JSON array of { label, prompt }
     artifacts: text(), // JSON array of issue-artifact paths [POD-120]; NULL = none
     createdAt: text('created_at').notNull(),
+    /**
+     * WHEN INPUT FOLLOWED THE OFFER (POD-8050): the session's last input time the daemon's
+     * activity report carried once it was newer than `created_at`, set in that report's
+     * transaction. Not null hides the offer: the session record, the asking collection and
+     * `asks_user` read only this. A new offer starts null whatever the last input was.
+     */
+    inputSeenAt: text('input_seen_at'),
     ...workspaceColumn(),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'offers_pk' })],
+)
+
+/**
+ * A SESSION'S TERMINAL ACTIVITY, THE SAVED READING `session.activity` (POD-8050; POD-7679): the
+ * daemon's last `sessionActivity` report, one row per session that ever reported. Outside the
+ * change log: no record source and no collection rule reads it, and only the saved-reading
+ * module (`modules/live-readings/`, `store/saved-readings.ts`) names it. Its columns are the
+ * declaration's saved schema (`session.activity` in `@podium/model`) plus the key and:
+ * - `observed_at`: the reporting machine's time of the value (its own clock);
+ * - `machine_id`: the machine that reported it;
+ * - `saved_at`: the database's clock at the write, epoch milliseconds.
+ * No foreign key, like the session's other satellites (`session_drafts`, `offers`): the hard
+ * delete of a session removes its row (`purgeSession`).
+ */
+export const sessionActivity = sqliteTable(
+  'session_activity',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    busy: integer({ mode: 'boolean' }).notNull(),
+    active: integer({ mode: 'boolean' }).notNull(),
+    lastInputAt: text('last_input_at'),
+    lastHumanInputAt: text('last_human_input_at'),
+    lastOutputAt: text('last_output_at'),
+    observedAt: text('observed_at').notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    savedAt: integer('saved_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_activity_pk' }),
+    // The activity feed reads the rows saved after its position on every wake-up.
+    index('idx_session_activity_saved').on(table.workspaceId, table.savedAt),
+  ],
 )
 
 // USER ACCOUNTS (POD-1075, ADR 9 D1.2). The identity `client_sessions`,

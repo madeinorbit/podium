@@ -134,8 +134,6 @@ export function session(tag: Tag, n: number, id: SessionId = sid(n)): SessionRow
     archived: false,
     workState: null,
     machineId: MACHINE,
-    lastOutputAt: null,
-    lastInputAt: null,
     lastResumedAt: null,
     spawnedBy: null,
     issueId: null,

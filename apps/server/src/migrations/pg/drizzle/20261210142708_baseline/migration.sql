@@ -1169,6 +1169,7 @@ CREATE TABLE "offers" (
 	"actions" json NOT NULL,
 	"artifacts" json,
 	"created_at" timestamp(3) with time zone NOT NULL,
+	"input_seen_at" timestamp(3) with time zone,
 	"workspace_id" text COLLATE "C",
 	CONSTRAINT "offers_pk" PRIMARY KEY("workspace_id","session_id")
 );
@@ -1369,6 +1370,20 @@ CREATE TABLE "server_secrets" (
 	"updated_at" timestamp(3) with time zone NOT NULL
 );
 --> statement-breakpoint
+CREATE TABLE "session_activity" (
+	"session_id" text COLLATE "C",
+	"busy" boolean NOT NULL,
+	"active" boolean NOT NULL,
+	"last_input_at" timestamp(3) with time zone,
+	"last_human_input_at" timestamp(3) with time zone,
+	"last_output_at" timestamp(3) with time zone,
+	"observed_at" timestamp(3) with time zone NOT NULL,
+	"machine_id" text COLLATE "C" NOT NULL,
+	"saved_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "session_activity_pk" PRIMARY KEY("workspace_id","session_id")
+);
+--> statement-breakpoint
 CREATE TABLE "session_drafts" (
 	"session_id" text COLLATE "C",
 	"text" text COLLATE "C" NOT NULL,
@@ -1484,11 +1499,6 @@ CREATE TABLE "sessions" (
 	"archived" boolean DEFAULT false NOT NULL,
 	"work_state" text COLLATE "C",
 	"machine_id" text COLLATE "C" NOT NULL,
-	"last_output_at" timestamp(3) with time zone,
-	"last_input_at" timestamp(3) with time zone,
-	"last_human_input_at" timestamp(3) with time zone,
-	"active" boolean DEFAULT false NOT NULL,
-	"busy" boolean DEFAULT false NOT NULL,
 	"last_resumed_at" timestamp(3) with time zone,
 	"spawned_by" text COLLATE "C",
 	"issue_id" text COLLATE "C",
@@ -1508,8 +1518,6 @@ CREATE TABLE "sessions" (
 	"terminal_cols" bigint DEFAULT 80 NOT NULL,
 	"terminal_rows" bigint DEFAULT 24 NOT NULL,
 	"working_ms_total" bigint,
-	"input_count" bigint DEFAULT 0 NOT NULL,
-	"output_count" bigint DEFAULT 0 NOT NULL,
 	"delegation" json,
 	"created_by_actor_kind" text COLLATE "C",
 	"created_by_actor_id" text COLLATE "C",
@@ -2003,6 +2011,7 @@ CREATE INDEX "queued_messages_session" ON "queued_messages" ("workspace_id","ses
 CREATE INDEX "idx_quota_windows_series" ON "quota_windows" ("workspace_id","account_key","window_key","resets_at_ms");--> statement-breakpoint
 CREATE INDEX "idx_quota_windows_owner" ON "quota_windows" ("workspace_id","owner_user_id","account_key","window_key","resets_at_ms");--> statement-breakpoint
 CREATE INDEX "idx_quota_windows_resets" ON "quota_windows" ("workspace_id","resets_at_ms");--> statement-breakpoint
+CREATE INDEX "idx_session_activity_saved" ON "session_activity" ("workspace_id","saved_at");--> statement-breakpoint
 CREATE INDEX "idx_session_parking_facts_machine" ON "session_parking_facts" ("workspace_id","machine_id","session_id");--> statement-breakpoint
 CREATE UNIQUE INDEX "idx_session_tool_tokens_hash" ON "session_tool_tokens" ("workspace_id","token_hash");--> statement-breakpoint
 CREATE INDEX "idx_session_user_state_session" ON "session_user_state" ("workspace_id","session_id");--> statement-breakpoint
