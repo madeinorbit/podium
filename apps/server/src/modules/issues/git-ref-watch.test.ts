@@ -207,7 +207,10 @@ async function harness(
       now: Date.now(),
       ports: { gitRefs: w },
     } as unknown as MachineReportApplyContext<MachineReportPorts>
-    const moved = await store.transact(async () => await gitRefTipReport.apply(body, ctx))
+    // A kind gives `apply` or `applyMany` (POD-8012); this one gives `apply`.
+    const apply = gitRefTipReport.apply
+    if (!apply) throw new Error('gitRefTip saves one report at a time')
+    const moved = await store.transact(async () => await apply(body, ctx))
     gitRefTipReport.afterCommit?.(moved, body, ctx)
     await w.idle()
     return moved
