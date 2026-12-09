@@ -47,10 +47,22 @@ export interface SendSocket {
   onDrain?(listener: () => void): () => void
 }
 
+/**
+ * How a socket ended, when the transport knows (POD-7994). `heartbeat` is true
+ * when the server's liveness sweep terminated it after two unanswered pings;
+ * otherwise `code` and `reason` are the WebSocket close the peer or the server sent
+ * (1006 when the connection dropped without one).
+ */
+export interface SocketClose {
+  code?: number
+  reason?: string
+  heartbeat: boolean
+}
+
 export interface GatewaySocket extends SendSocket {
   ping(): void
   on(event: 'message', listener: (raw: string | Buffer) => void): this
-  on(event: 'close', listener: () => void): this
+  on(event: 'close', listener: (close?: SocketClose) => void): this
   on(event: 'pong', listener: () => void): this
 }
 

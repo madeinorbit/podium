@@ -149,6 +149,8 @@ export interface PlaneLivenessPolicy {
     alive: WeakSet<HeartbeatSocket>,
     timers?: SweepTimers,
     onTick?: () => void,
+    /** Hears each socket the sweep terminates, just before it is terminated. */
+    onReap?: (socket: HeartbeatSocket) => void,
   ): PlaneHeartbeat
 }
 
@@ -198,10 +200,10 @@ export function definePlaneLiveness(spec: {
         },
       }
     },
-    startHeartbeat(sockets, alive, timers = REAL_TIMERS, onTick) {
+    startHeartbeat(sockets, alive, timers = REAL_TIMERS, onTick, onReap) {
       const handle = timers.setInterval(() => {
         onTick?.()
-        sweepPlaneLiveness(sockets, alive)
+        sweepPlaneLiveness(sockets, alive, onReap)
       }, policy.heartbeatIntervalMs)
       return { stop: () => timers.clearInterval(handle) }
     },
@@ -269,14 +271,17 @@ export const DAEMON_PLANE_LIVENESS: PlaneLivenessPolicy = definePlaneLiveness({
  * sweep (absent from `alive`), and ping the rest — clearing their liveness mark
  * so the next sweep terminates them unless a pong re-marks them first. A dead
  * socket is thus reaped within two intervals. Exported for deterministic unit
- * testing.
+ * testing. `onReap` hears a socket before its terminate, so the close that
+ * follows can say the heartbeat ended it (POD-7994: a silent reap left no trace).
  */
 export function sweepPlaneLiveness(
   sockets: Iterable<HeartbeatSocket>,
   alive: WeakSet<HeartbeatSocket>,
+  onReap?: (socket: HeartbeatSocket) => void,
 ): void {
   for (const ws of sockets) {
     if (!alive.has(ws)) {
+      onReap?.(ws)
       ws.terminate()
       continue
     }

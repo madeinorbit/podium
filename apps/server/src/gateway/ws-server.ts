@@ -211,6 +211,8 @@ export function attachWebSockets(
   const daemons = new Set<NativeGatewaySocket>()
   const aliveClients = new WeakSet<HeartbeatSocket>()
   const aliveDaemons = new WeakSet<HeartbeatSocket>()
+  /** Machine-plane sockets the heartbeat sweep terminated; their close says so. */
+  const reapedDaemons = new WeakSet<HeartbeatSocket>()
   const principalValidity = new Map<NativeGatewaySocket, PrincipalValidity>()
   const clientsByCredential = new Map<string, Set<NativeGatewaySocket>>()
   const now = deps.now ?? Date.now
@@ -369,7 +371,7 @@ export function attachWebSockets(
       }
       socket.emit('pong')
     },
-    close(native) {
+    close(native, code, reason) {
       if (native.data.outdatedClose !== undefined) clearTimeout(native.data.outdatedClose)
       const socket = native.data.socket
       if (!socket) return
@@ -381,7 +383,7 @@ export function attachWebSockets(
         current?.delete(socket)
         if (current?.size === 0) clientsByCredential.delete(native.data.credentialId)
       }
-      socket.emit('close')
+      socket.emit('close', { code, reason, heartbeat: reapedDaemons.has(socket) })
     },
   }
 
@@ -391,7 +393,13 @@ export function attachWebSockets(
     deps.timers,
     maintainClientPrincipals,
   )
-  const daemonHeartbeat = DAEMON_PLANE_LIVENESS.startHeartbeat(daemons, aliveDaemons, deps.timers)
+  const daemonHeartbeat = DAEMON_PLANE_LIVENESS.startHeartbeat(
+    daemons,
+    aliveDaemons,
+    deps.timers,
+    undefined,
+    (socket) => reapedDaemons.add(socket),
+  )
 
   return {
     websocket,

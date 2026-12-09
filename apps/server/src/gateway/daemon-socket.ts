@@ -537,9 +537,14 @@ export function wireDaemonSocket(
       })
     return preAuthSerial
   })
-  ws.on('close', () => {
+  ws.on('close', (close) => {
     unregisterCredential?.()
     acceptedCaps.clear()
+    if (principal && close?.heartbeat) {
+      log.warn('the heartbeat ended a daemon connection that stopped answering pings', {
+        machineId: principal.machine,
+      })
+    }
     if (principal && link !== undefined) registry.daemonLinks.disconnected(principal.machine, ws)
     // Pass THIS socket's send fn: if the daemon already reconnected, the registry
     // holds the new socket and this close must not evict it.
@@ -749,18 +754,27 @@ export function wireMachineSocket(ws: GatewaySocket, registry: SessionRegistry):
       })
     return preAuthSerial
   })
-  ws.on('close', async () => {
+  ws.on('close', async (close) => {
     unregisterCredential?.()
     if (!principal || !send) return
+    const machineId = principal.machine
     try {
       // AWAITED: detachSupervisor is async, and a promise in this condition is
       // always truthy -- the disconnect would be announced for a socket that was
       // already replaced, which is exactly what the comment below rules out.
-      if (await registry.modules.machines.detachSupervisor(principal.machine, send)) {
-        // A replaced socket closing is not a new lifecycle transition.
-        if (!recoveryTransportOnly(registry))
-          registry.bus.emit('machine.disconnected', { machineId: principal.machine })
+      const current = await registry.modules.machines.detachSupervisor(machineId, send)
+      // Every supervisor close leaves a line (POD-7994): one went unlogged, and with
+      // it the only clue to why a machine lost its command link. `current` false
+      // means a newer supervisor socket already holds the machine.
+      const fields = { machineId, current, code: close?.code, reason: close?.reason || undefined }
+      if (close?.heartbeat) {
+        log.warn('the heartbeat ended a supervisor connection that stopped answering pings', fields)
+      } else {
+        log.info('supervisor detached', fields)
       }
+      // A replaced socket closing is not a new lifecycle transition.
+      if (current && !recoveryTransportOnly(registry))
+        registry.bus.emit('machine.disconnected', { machineId })
     } catch (error) {
       warnDroppedFrame('machine', error)
     }

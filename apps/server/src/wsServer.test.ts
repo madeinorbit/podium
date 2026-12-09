@@ -184,6 +184,20 @@ describe('sweepPlaneLiveness', () => {
     expect(ws.terminate).toHaveBeenCalledOnce()
   })
 
+  it('names each reaped socket to onReap before terminating it, and only those', () => {
+    // The close a reap causes must be able to say the heartbeat ended it (POD-7994).
+    const silent = fakeSocket()
+    const live = fakeSocket()
+    const alive = new WeakSet<HeartbeatSocket>([live])
+    const reaped: HeartbeatSocket[] = []
+    sweepPlaneLiveness([silent, live], alive, (socket) => {
+      expect(silent.terminate).not.toHaveBeenCalled()
+      reaped.push(socket)
+    })
+    expect(reaped).toEqual([silent])
+    expect(silent.terminate).toHaveBeenCalledOnce()
+  })
+
   it('a socket that pongs between sweeps survives', () => {
     const ws = fakeSocket()
     const alive = new WeakSet<HeartbeatSocket>([ws])

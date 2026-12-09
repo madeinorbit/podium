@@ -7,7 +7,12 @@
 import { createLogger } from '@podium/logger'
 import { CLIENT_ERROR_DIAGNOSTICS } from '../client-error-diagnostics'
 import { CLIENT_PLANE_LIVENESS } from './plane-liveness'
-import { type GatewaySocket, shouldCompressWebSocketFrame, WS_MAX_PAYLOAD_BYTES } from './ws-send'
+import {
+  type GatewaySocket,
+  type SocketClose,
+  shouldCompressWebSocketFrame,
+  WS_MAX_PAYLOAD_BYTES,
+} from './ws-send'
 
 const log = createLogger('server:gateway:ws')
 
@@ -181,7 +186,7 @@ export class NativeGatewaySocket implements GatewaySocket {
   }
 
   on(event: 'message', listener: (raw: string | Buffer) => void): this
-  on(event: 'close', listener: () => void): this
+  on(event: 'close', listener: (close?: SocketClose) => void): this
   on(event: 'pong', listener: () => void): this
   on(event: 'drain', listener: () => void): this
   on(event: SocketEvent, listener: SocketListener): this {
