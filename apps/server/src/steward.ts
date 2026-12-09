@@ -476,10 +476,10 @@ function completionNote(closed: IssueReport | undefined, comments: IssueComment[
  * The steward's trigger queue: a poll loop over the durable event log that turns
  * issue events into deterministic actions (no LLM at this layer). P1 shape:
  *
- * - Poll, not push: every `intervalMs` (15s) read `podium_events` past the
- *   persisted cursor, group through TRIGGER_RULES, run one handler per key.
- * - Serialization: batches run sequentially on the single tick loop — that IS
- *   the per-repo serialization at P1; no extra locking exists or is needed.
+ * - A scheduled poll reads `podium_events` past the persisted cursor, groups
+ *   through TRIGGER_RULES and runs one handler per key.
+ * - Serialization: the housekeeping.steward-poll job hold runs one poll per
+ *   workspace at a time, across server processes.
  * - Cursor discipline: the cursor advances only AFTER the whole run's handlers
  *   completed, so a crash mid-run re-reads the same events. Handlers must
  *   therefore be idempotent-ish (the unblock handler dedups on its own comment).
@@ -497,8 +497,6 @@ export class StewardService {
    *  (issue, target) pair must never suppress a fresh one. */
   private static readonly COMMUNICATED_GRACE_MS = 5 * 60_000
 
-  /** True while a poll is running — see {@link StewardService.tick}. */
-  private ticking = false
   private readonly arbiter: NotificationArbiter
   private readonly principal: SystemCommandPrincipal
 
@@ -577,29 +575,9 @@ export class StewardService {
     return seeded
   }
 
-  /** One poll: read past the cursor, coalesce, handle, then advance. Public so
-   *  tests drive it directly instead of waiting on real timers. */
+  /** One poll under the housekeeping.steward-poll job hold: read past the
+   *  cursor, coalesce, handle, then advance. Tests can drive it directly. */
   async tick(options: StewardTickOptions = {}): Promise<void> {
-    // SINGLE-FLIGHT (POD-3258). A poll is a read-decide-write over ONE durable
-    // cursor: read it, list the events past it, deliver them, then advance it.
-    // The cursor is what makes an event window run once, and it is not written
-    // until the deliveries are durable — deliberately, so a failure re-reads the
-    // window. Two polls overlapping therefore both read the pre-advance cursor
-    // and both handle the same events. The handlers are idempotent and
-    // mutation-keyed, so this is survivable rather than corrupting, but it is
-    // the same window done twice and jobs can be retried on the same
-    // instance. Skipped, not queued: the cursor is durable, so whatever a
-    // dropped poll would have read is still past the cursor for the next one.
-    if (this.ticking) return
-    this.ticking = true
-    try {
-      await this.runTick(options)
-    } finally {
-      this.ticking = false
-    }
-  }
-
-  private async runTick(options: StewardTickOptions): Promise<void> {
     if (!(await this.deps.getSettings()).steward?.enabled) return
     if (options.owner === 'job') {
       const seededAt = await this.deps.store.activateBackgroundSteward()
