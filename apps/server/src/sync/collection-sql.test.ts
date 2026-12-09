@@ -23,6 +23,7 @@ import {
   type RuleArgs,
   type SessionId,
 } from '@podium/model'
+import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import { collectRecords } from '@podium/sync/record-builders'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { getTableName, sql } from 'drizzle-orm'
@@ -35,9 +36,11 @@ import { issueRowFixture } from '../test-support/issue-row'
 import { openTestStore } from '../test-support/open-test-store'
 import { storeSql } from '../test-support/store-sql'
 import { type CollectionKind, collectionFields, collectionQuery } from './collection-sql'
+import { policyFor } from './policy'
 import { type RecordReads, serverRecordBuilders } from './record-builders'
 
 const NOW = Date.parse('2026-11-17T12:00:00.000Z')
+const RECENT_DAYS = policyFor(undefined).recentDays
 const ago = (days: number) => new Date(NOW - days * 86_400_000).toISOString()
 const state = (
   phase: AgentRuntimeState['phase'],
@@ -58,6 +61,19 @@ interface Planted {
 
 /** What each session's row says, and what its satellites say over it. */
 const PLANTED: readonly Planted[] = [
+  ...[
+    { name: 'current', eventAt: NOW },
+    { name: 'old', eventAt: NOW - (RECENT_DAYS + 1) * 86_400_000 },
+    { name: 'cutoff', eventAt: NOW - RECENT_DAYS * 86_400_000 + 120_000 },
+  ].flatMap(({ name, eventAt }) =>
+    [
+      { suffix: 'exact', lag: 0 },
+      { suffix: 'coarse', lag: SESSION_LAST_ACTIVE_MIN_GAP_MS },
+    ].map(({ suffix, lag }) => ({
+      id: `s-recency-${name}-${suffix}`,
+      row: { status: 'exited' as const, lastActiveAt: new Date(eventAt - lag).toISOString() },
+    })),
+  ),
   { id: 's-row-asks', row: { agentState: state('needs_user'), issueId: 'iss_a' as IssueId } },
   // The checkpoint's turn state asks, the row does not: the row wins (POD-7682).
   {
@@ -315,6 +331,26 @@ describe('collection rules over the server tables', () => {
     }
     expect(collectionFields('session')).toContain('agentState')
   })
+
+  for (const id of ['session.recent', 'session.noIssue']) {
+    it(`${id}: a five-minute gap preserves current activity and old history at the default days window (POD-8051)`, async () => {
+      const rule = declaredRules().find((rule) => rule.id === id)!
+      const selected = await sqlAnswer('session', rule.where, { recentDays: RECENT_DAYS })
+      for (const suffix of ['exact', 'coarse']) {
+        expect(selected).toContain(`s-recency-current-${suffix}`)
+        expect(selected).not.toContain(`s-recency-old-${suffix}`)
+      }
+    })
+
+    it(`${id}: the exact days cutoff can distinguish a five-minute-old value (POD-8051)`, async () => {
+      // The window's unit does not round the cutoff. This is the boundary exception reported
+      // to POD-7368; a final value released at stop removes that lag for ended sessions.
+      const rule = declaredRules().find((rule) => rule.id === id)!
+      const selected = await sqlAnswer('session', rule.where, { recentDays: RECENT_DAYS })
+      expect(selected).toContain('s-recency-cutoff-exact')
+      expect(selected).not.toContain('s-recency-cutoff-coarse')
+    })
+  }
 
   for (const rule of declaredRules().filter((r) => (KINDS as readonly string[]).includes(r.of))) {
     for (const [at, args] of ARGS.entries()) {

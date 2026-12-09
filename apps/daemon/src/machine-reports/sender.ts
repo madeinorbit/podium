@@ -114,6 +114,12 @@ export class MachineReportSender {
     this.clearGapTimer()
   }
 
+  /** The value's final event: let its waiting report go in the next batch. */
+  releaseGap(valueKey: string): void {
+    this.lastSent.delete(valueKey)
+    this.queuePump()
+  }
+
   /** The server's answer to the handshake, or to a batch of another epoch. */
   onResume(message: MachineReportsResumeMessage): void {
     if (this.closed) return

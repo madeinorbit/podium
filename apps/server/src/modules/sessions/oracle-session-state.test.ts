@@ -1,3 +1,5 @@
+import { sessionValues } from '@podium/client-core/session-values'
+import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
 /**
@@ -266,6 +268,36 @@ describe('oracle: setArchived', () => {
 })
 
 describe('oracle: read state', () => {
+  for (const afterRead of [false, true]) {
+    it(`${MUST_NOT_CHANGE}: a last-active report five minutes late ${afterRead ? 'reopens unread after' : 'stays read before'} readAt (POD-8051)`, async () => {
+      let now = Date.now()
+      const o = await makeOracle({ now: () => now })
+      const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+      await runStarted(o.reg, sessionId)
+      now += 10_000
+      const observedAt = new Date(now - 1_000).toISOString()
+      const readAt = new Date(now).toISOString()
+      expect((await o.meta(sessionId)).lastActiveAt <= observedAt).toBe(true)
+      await o.call.sessions.markRead({ sessionId, readAt: observedAt })
+      expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(readAt)
+      expect((await o.meta(sessionId)).unread).toBe(false)
+      const eventAt = new Date(now + (afterRead ? 1_000 : -1_000)).toISOString()
+      now = Date.parse(eventAt) + SESSION_LAST_ACTIVE_MIN_GAP_MS
+      await reportToServer(o.reg, o.store.hostMachine!.id, 'sessionLastActive', {
+        sessionId,
+        at: eventAt,
+      })
+      const meta = await o.meta(sessionId)
+      expect(meta.lastActiveAt).toBe(eventAt)
+      expect(meta.readAt).toBe(readAt)
+      expect(meta.unread).toBe(afterRead)
+      // The actual client predicate over the same synced fields, not a second implementation.
+      expect(sessionValues(meta, { userState: { readAt: meta.readAt ?? null } }).unread).toBe(
+        afterRead,
+      )
+    })
+  }
+
   it(`${MUST_NOT_CHANGE}: keeps post-read grace when a quiet historical session is viewed`, async () => {
     let now = Date.parse('2026-10-29T12:00:00.000Z')
     const o = await makeOracle({ now: () => now })

@@ -1,4 +1,5 @@
 import { type AgentRuntimeState, asMachineId, asSessionId } from '@podium/model'
+import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -292,6 +293,26 @@ describe('AgentConcurrencyHistory against the real event log', () => {
 })
 
 describe('workingAgentCount', () => {
+  it('counts a thirty-minute working turn throughout five-minute reports of runtime events (POD-8051)', () => {
+    const session = live('working')
+    let lastSent = NOW
+    let previousEvent = NOW
+    // At a gap boundary the sender can pump before that step's runtime event, so the
+    // delivered value is one event behind. Check every 5 s, including the end of each gap.
+    for (let elapsed = 0; elapsed <= 30 * 60_000; elapsed += 5_000) {
+      const now = NOW + elapsed
+      if (now - lastSent >= SESSION_LAST_ACTIVE_MIN_GAP_MS) {
+        session.lastActiveAt = new Date(previousEvent).toISOString()
+        lastSent = now
+      }
+      expect(
+        workingAgentCount([session], now, (id) => id === CONNECTED),
+        `at ${elapsed} ms`,
+      ).toBe(1)
+      previousEvent = now
+    }
+  })
+
   it('counts only agents that are both alive and computing', () => {
     expect(
       workingAgentCount(

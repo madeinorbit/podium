@@ -185,11 +185,38 @@ describe('the sessionLastActive report on the server (POD-7678)', () => {
     await lastActive(s, at(10))
     expect(s.session().lastActiveAt).toBe(at(10))
     expect((await s.row()).lastActiveAt).toBe(at(10))
+    const from = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
     const writes = vi.spyOn(s.store.sessions, 'upsertSession')
     await lastActive(s, at(5))
     await lastActive(s, at(10))
     expect(writes).not.toHaveBeenCalled()
+    expect(
+      (await s.store.sync.changesSince(from, 10_000)).filter(
+        (change) => change.entity === 'session',
+      ),
+    ).toEqual([])
     expect((await s.row()).lastActiveAt).toBe(at(10))
+  })
+
+  it('twenty minutes of five-minute reports and the final stop value append six session changes (POD-8051)', async () => {
+    const s = await shell()
+    const from = (await s.store.sync.changesSince(0, 10_000)).at(-1)?.seq ?? 0
+    const start = Date.parse(at(0))
+    // The daemon fake-clock test supplies this sequence for runtime events every 5 s:
+    // the sender pumps just before the event on a boundary, then stop releases the final one.
+    const times = [0, 295, 595, 895, 1195, 1200].map((second) =>
+      new Date(start + second * 1000).toISOString(),
+    )
+    for (const time of times) await lastActive(s, time)
+    const changes = (await s.store.sync.changesSince(from, 10_000)).filter(
+      (change) => change.entity === 'session' && change.entityId === s.sessionId,
+    )
+    expect(changes).toHaveLength(6)
+    expect(
+      changes.map(
+        (change) => (JSON.parse(change.payload!) as { lastActiveAt: string }).lastActiveAt,
+      ),
+    ).toEqual(times)
   })
 
   it('moves the time of a session that no longer runs', async () => {

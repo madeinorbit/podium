@@ -234,6 +234,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
   // stamps no time of its own on an event.
   const lastActive = createSessionLastActive({
     report: machineReportsOf(reportStore).kinds.sessionLastActive,
+    releaseGap: (valueKey) => machineReports.releaseGap(valueKey),
   })
   agentState.onChange((sessionId, state, replayed) =>
     lastActive.observed(sessionId, state, replayed),

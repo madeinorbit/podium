@@ -9,10 +9,13 @@
  * at 4 issues, 75 at 24 (six per closed, read issue). Now the statement count
  * does not grow with the number of closed issues.
  */
+
+import { SESSION_LAST_ACTIVE_MIN_GAP_MS } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
+import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import { countStatements } from '../../test-support/statement-count'
 
@@ -24,16 +27,18 @@ afterEach(async () => {
 
 /** `n` issues, half closed and read; every issue has a parked session that was
  *  active after the read, so the sweep looks at each and archives none. */
-async function world(n: number) {
+async function world(n: number, now?: () => number) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
   await store.repos.addRepo('/r', TEST_MACHINE_ID)
   const reg = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     sessionResidency: { evictParked: true, sweepIntervalMs: 0 },
+    ...(now ? { now } : {}),
   })
   registries.push(reg)
   await attachHostDaemon(reg)
   const w = reg.modules.issues.reports.store.serverWriter
+  const members = []
   for (let i = 0; i < n; i++) {
     const issue = await reg.modules.issues.crud.create(w, {
       repoPath: '/r',
@@ -49,6 +54,7 @@ async function world(n: number) {
       cwd: '/r',
       issueId: issue.id,
     })
+    members.push({ issueId: issue.id, sessionId })
     await reg.gateway.routeDaemonFrame(TEST_MACHINE_ID, {
       type: 'agentExit',
       sessionId,
@@ -56,10 +62,37 @@ async function world(n: number) {
     })
   }
   reg.modules.sessions.residency.sweep()
-  return { reg, store }
+  return { reg, store, members, writer: w }
 }
 
 describe('auto-archive sweep statement count (POD-7036)', () => {
+  for (const delay of [0, SESSION_LAST_ACTIVE_MIN_GAP_MS]) {
+    it(`post-read activity arriving ${delay} ms late keeps a done issue unread and out of the sweep (POD-8051)`, async () => {
+      let now = Date.now()
+      const { reg, members, writer } = await world(1, () => now)
+      const { issueId, sessionId } = members[0]!
+      now += 10_000
+      await reg.modules.issues.crud.markIssueRead(writer, issueId)
+      expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(false)
+      const readAt = now
+      const eventAt = readAt + 1_000
+      now = eventAt + delay
+      await reportToServer(reg, TEST_MACHINE_ID, 'sessionLastActive', {
+        sessionId,
+        at: new Date(eventAt).toISOString(),
+      })
+      expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(true)
+      const sweepAt = now + 9 * 24 * 3600_000
+      expect(await reg.modules.issues.attention.sweepAutoArchive(sweepAt)).toEqual([])
+      // Arm the assertion: once that activity is read, the same sweep archives the issue.
+      await reg.modules.issues.crud.markIssueRead(writer, issueId)
+      expect(await reg.modules.issues.reports.unreadFor(issueId)).toBe(false)
+      expect(
+        (await reg.modules.issues.attention.sweepAutoArchive(sweepAt)).map((row) => row.id),
+      ).toEqual([issueId])
+    })
+  }
+
   it('reads the sessions of every candidate together, whatever their number', async () => {
     const counts: number[] = []
     for (const n of [4, 16]) {

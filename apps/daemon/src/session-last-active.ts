@@ -15,20 +15,25 @@
  * after a quiet time goes at once, continuous activity one value per gap, the last value always.
  *
  * When a session ends, is parked or retired, its value is removed: a report of it that already
- * waits is still sent (the same rule as the `sessionActivity` value of POD-7679; `host-runtime.ts`
- * drops both through one helper).
+ * waits is released from its smallest gap and sent in the next batch (POD-8051).
+ * `host-runtime.ts` drops this and the `sessionActivity` value through one helper.
  */
 import type { ObservedAgentState } from '@podium/harness'
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
 import type { DaemonMessage, SessionLastActiveReport } from '@podium/protocol/daemon'
-import type { ReportValue } from './db'
+import { type ReportValue, reportValueKey } from './db'
 
 const log = createLogger('daemon:session-last-active')
 
 export interface SessionLastActiveDeps {
   /** The `sessionLastActive` report kind. Absent (tests without a database): nothing is reported. */
-  readonly report?: Pick<ReportValue<SessionLastActiveReport>, 'set' | 'remove' | 'retain'>
+  readonly report?: Pick<
+    ReportValue<SessionLastActiveReport>,
+    'set' | 'remove' | 'retain' | 'values'
+  >
+  /** Release the final value from the sender's smallest gap before forgetting it. */
+  readonly releaseGap: (valueKey: string) => void
 }
 
 export interface SessionLastActive {
@@ -39,7 +44,7 @@ export interface SessionLastActive {
    * with an observation time sets its session's value to that time. Any other sets nothing.
    */
   observed(sessionId: SessionId, state: ObservedAgentState, replayed: boolean): void
-  /** The session ended, was parked or retired: remove its value. */
+  /** The session ended, was parked or retired: release its waiting report and remove its value. */
   drop(sessionId: SessionId): void
   /** Remove the value of every session not in `sessionIds` (the held sessions at start). */
   retain(sessionIds: ReadonlySet<string>): void
@@ -77,6 +82,7 @@ export function createSessionLastActive(deps: SessionLastActiveDeps): SessionLas
     },
     drop(sessionId) {
       try {
+        deps.releaseGap(reportValueKey('sessionLastActive', sessionId))
         deps.report?.remove(sessionId)
       } catch (err) {
         log.warn('could not remove a session last-active value', { err, sessionId })
@@ -84,6 +90,10 @@ export function createSessionLastActive(deps: SessionLastActiveDeps): SessionLas
     },
     retain(sessionIds) {
       try {
+        for (const { sessionId } of deps.report?.values() ?? []) {
+          if (!sessionIds.has(sessionId))
+            deps.releaseGap(reportValueKey('sessionLastActive', sessionId))
+        }
         deps.report?.retain(sessionIds)
       } catch (err) {
         log.warn('could not forget the last-active values of sessions no longer held', { err })

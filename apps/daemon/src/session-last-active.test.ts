@@ -52,7 +52,10 @@ afterEach(() => {
 function daemon() {
   const reports = testReportStore(mkdtempSync(join(tmpdir(), 'podium-session-last-active-')))
   const { store, kinds } = machineReportsOf(reports)
-  const lastActive = createSessionLastActive({ report: kinds.sessionLastActive })
+  const lastActive = createSessionLastActive({
+    report: kinds.sessionLastActive,
+    releaseGap: vi.fn(),
+  })
   return {
     lastActive,
     store,
@@ -187,7 +190,10 @@ function linkedDaemon(server: FakeReportServerState, dir?: string) {
     reports,
     store,
     up: true,
-    lastActive: createSessionLastActive({ report: kinds.sessionLastActive }),
+    lastActive: createSessionLastActive({
+      report: kinds.sessionLastActive,
+      releaseGap: (valueKey) => d.sender.releaseGap(valueKey),
+    }),
     values: () =>
       kinds.sessionLastActive.values().map((body) => SessionLastActiveReport.parse(body)),
     /** Every frame the server received, saved reports flattened. */
@@ -222,6 +228,88 @@ async function settle(d: ReturnType<typeof linkedDaemon>): Promise<void> {
 const iso = (ms: number) => new Date(ms).toISOString()
 
 describe("a session's last-active time through the sender", () => {
+  it('20 minutes of runtime events every 5 s then a stop sends six reports, the final one at the stop (8051)', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'Date'],
+      now: Date.parse('2026-12-04T10:00:00.000Z'),
+    })
+    const d = linkedDaemon(fakeReportServerState())
+    d.sender.linkUp()
+    await settle(d)
+    const start = Date.now()
+    d.lastActive.sent(runtimeEvent(ONE, 'item', iso(start)))
+    await settle(d)
+    for (let second = 5; second <= 20 * 60; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000)
+      d.lastActive.sent(runtimeEvent(ONE, 'item', iso(Date.now())))
+      await settle(d)
+    }
+    expect(d.saved()).toHaveLength(5)
+    d.lastActive.drop(ONE)
+    await settle(d)
+    expect(Date.now() - start).toBe(20 * 60_000)
+    expect(d.saved()).toHaveLength(6)
+    expect(d.saved().map((report) => (Date.parse(report.at) - start) / 1000)).toEqual([
+      0, 295, 595, 895, 1195, 1200,
+    ])
+    expect(d.values()).toEqual([])
+    expect(d.store.waiting().count).toBe(0)
+    await vi.advanceTimersByTimeAsync(SESSION_LAST_ACTIVE_MIN_GAP_MS)
+    expect(d.saved()).toHaveLength(6)
+  })
+
+  for (const end of ['drop', 'retain'] as const) {
+    it(`${end} releases the final value 10 s after a send, while a held session keeps its gap (8051)`, async () => {
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'Date'],
+        now: Date.parse('2026-12-04T10:00:00.000Z'),
+      })
+      const d = linkedDaemon(fakeReportServerState())
+      d.sender.linkUp()
+      await settle(d)
+      for (const id of [ONE, TWO]) d.lastActive.sent(runtimeEvent(id, 'item', iso(Date.now())))
+      await settle(d)
+      await vi.advanceTimersByTimeAsync(10_000)
+      const final = iso(Date.now())
+      for (const id of [ONE, TWO]) d.lastActive.sent(runtimeEvent(id, 'item', final))
+      await settle(d)
+      expect(d.saved()).toHaveLength(2)
+      if (end === 'drop') d.lastActive.drop(ONE)
+      else d.lastActive.retain(new Set([TWO]))
+      await settle(d)
+      expect(d.saved()).toHaveLength(3)
+      expect(d.saved().at(-1)).toEqual({ sessionId: ONE, at: final })
+      expect(d.values()).toEqual([{ sessionId: TWO, at: final }])
+      expect(d.store.pending(100).filter((row) => row.type === 'sessionLastActive')).toHaveLength(1)
+    })
+  }
+
+  it('a restart forgets the sender gap: the first new value goes at once (8051)', async () => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'Date'],
+      now: Date.parse('2026-12-04T10:00:00.000Z'),
+    })
+    const server = fakeReportServerState()
+    const d = linkedDaemon(server)
+    d.sender.linkUp()
+    await settle(d)
+    d.lastActive.sent(runtimeEvent(ONE, 'item', iso(Date.now())))
+    await settle(d)
+    const epoch = server.epoch
+    await vi.advanceTimersByTimeAsync(10_000)
+    d.lastActive.sent(runtimeEvent(ONE, 'item', iso(Date.now())))
+    await settle(d)
+    expect(d.saved()).toHaveLength(1)
+    d.sender.close()
+    closeTestReportStore(d.reports)
+    const again = linkedDaemon(server, d.dir)
+    again.sender.linkUp()
+    await settle(again)
+    expect(server.epoch).toBe(epoch)
+    expect(again.saved()).toEqual([{ sessionId: ONE, at: iso(Date.now()) }])
+    expect(again.store.waiting().count).toBe(0)
+  })
+
   it('continuous activity for 5 gaps sends the first value at once, then at most one per gap, the last one last (7)', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'Date'],
@@ -299,7 +387,6 @@ describe("a session's last-active time through the sender", () => {
     await vi.advanceTimersByTimeAsync(5_000)
     d.lastActive.sent(runtimeEvent(ONE, 'item', '2026-12-04T10:00:05.000Z'))
     d.lastActive.drop(ONE)
-    await vi.advanceTimersByTimeAsync(SESSION_LAST_ACTIVE_MIN_GAP_MS)
     await settle(d)
     expect(d.saved().filter((r) => r.sessionId === ONE)).toEqual([
       { sessionId: ONE, at: '2026-12-04T10:00:00.000Z' },
@@ -316,7 +403,7 @@ describe("a session's last-active time through the sender", () => {
     expect(again.saved()).toEqual([{ sessionId: TWO, at: '2026-12-04T10:00:00.000Z' }])
   })
 
-  it('with the link down at most one value per session waits; after the reconnect the server has the newest (11)', async () => {
+  it('20 minutes offline: the same epoch sends one waiting value once, with nothing restated (8051)', async () => {
     vi.useFakeTimers({
       toFake: ['setTimeout', 'Date'],
       now: Date.parse('2026-12-04T10:00:00.000Z'),
@@ -327,20 +414,35 @@ describe("a session's last-active time through the sender", () => {
     await settle(d)
     d.lastActive.sent(runtimeEvent(ONE, 'item', '2026-12-04T10:00:00.000Z'))
     await settle(d)
+    const epoch = server.epoch
+    const from = d.frames.length
     d.sender.linkDown()
     d.up = false
-    for (let s = 1; s <= 300; s++) {
-      await vi.advanceTimersByTimeAsync(1_000)
+    for (let s = 5; s <= 20 * 60; s += 5) {
+      await vi.advanceTimersByTimeAsync(5_000)
       d.lastActive.sent(runtimeEvent(ONE, 'item', iso(Date.now())))
     }
     const newest = iso(Date.now())
     expect(d.store.pending(100).filter((r) => r.type === 'sessionLastActive')).toHaveLength(1)
     d.up = true
     d.sender.linkUp()
-    await vi.advanceTimersByTimeAsync(SESSION_LAST_ACTIVE_MIN_GAP_MS)
     await settle(d)
+    expect(server.epoch).toBe(epoch)
+    const reconnected = d.frames.slice(from)
+    const items = reconnected.flatMap((f) => (f.type === 'machineReports' ? f.items : []))
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      kind: 'sessionLastActive',
+      body: { sessionId: ONE, at: newest },
+    })
+    expect(items[0]).not.toHaveProperty('restated')
     expect(d.saved().at(-1)).toEqual({ sessionId: ONE, at: newest })
+    expect(d.saved()).toHaveLength(2)
     expect(d.store.waiting().count).toBe(0)
+    d.sender.linkDown()
+    d.sender.linkUp()
+    await settle(d)
+    expect(d.saved()).toHaveLength(2)
   })
 
   it('a daemon restart knows the value it last set and does not report the same time again (18)', async () => {

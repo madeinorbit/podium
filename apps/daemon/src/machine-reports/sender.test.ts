@@ -440,6 +440,34 @@ describe('value kinds', () => {
       { key: 'y', v: 1 },
     ])
   })
+
+  it('releaseGap sends only that key in the next batch and preserves one batch in flight', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'Date'] })
+    const h = harness()
+    h.sender.linkUp()
+    resume(h, 1, 0)
+    h.gapped.set({ key: 'a', v: 1 })
+    h.gapped.set({ key: 'b', v: 1 })
+    await flush(h)
+    save(h, batches(h)[0]!)
+    await vi.advanceTimersByTimeAsync(10)
+    h.gapped.set({ key: 'a', v: 2 })
+    h.gapped.set({ key: 'b', v: 2 })
+    await flush(h)
+    expect(batches(h)).toHaveLength(1)
+    // An unrelated report is already in flight when the final value is released.
+    h.probe.report({ n: 1 })
+    await flush(h)
+    h.sender.releaseGap(h.gapped.valueKey({ key: 'a', v: 2 }))
+    await flush(h)
+    expect(batches(h)).toHaveLength(2)
+    save(h, batches(h)[1]!)
+    expect(batches(h)[2]!.items.map((item) => item.body)).toEqual([{ key: 'a', v: 2 }])
+    save(h, batches(h)[2]!)
+    expect(h.store.pending(10).map((row) => JSON.parse(row.body))).toEqual([{ key: 'b', v: 2 }])
+    await vi.advanceTimersByTimeAsync(990)
+    expect(batches(h)[3]!.items.map((item) => item.body)).toEqual([{ key: 'b', v: 2 }])
+  })
 })
 
 describe('the daemon kinds', () => {
