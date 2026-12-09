@@ -4378,6 +4378,35 @@ export const machineNudges = sqliteTable(
 )
 
 /**
+ * WHICH SERVER PROCESS HOLDS A MACHINE'S LINK (POD-8030; design POD-8009 section 5.1).
+ *
+ * One row per machine with a live daemon link: the random id the link holder took at its start
+ * (`holder`) and the address of its pipe between server processes (`address`), so a process
+ * without the link can pass a machine query to the one that has it. Written by the link holder
+ * when a daemon attaches (insert or replace) and deleted by it when the link ends, only where
+ * `holder` is its own id; nothing renews it, so a steady link writes nothing. A stale row (its
+ * process died) is found when it is used. Outside the synced data: no change-log row, never sent
+ * to a client app, because an internal address must not reach one.
+ */
+export const machineLinks = sqliteTable(
+  'machine_links',
+  {
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    holder: text().notNull(),
+    address: text().notNull(),
+    /** Epoch milliseconds of the attach that wrote the row. */
+    attachedAt: integer('attached_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.machineId],
+      name: 'machine_links_pk',
+    }),
+  ],
+)
+
+/**
  * THE NUMBERS OF ONE MACHINE'S COMMAND HISTORY (POD-7688): the last number given out
  * (`last_seq`), the highest number handed over (`offered`), the daemon's stated mark
  * (`received`), the epoch the server gave out and only raises, and the id of the daemon

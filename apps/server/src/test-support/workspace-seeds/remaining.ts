@@ -42,6 +42,7 @@ export const TABLES = [
   'machine_commands',
   'machine_command_heads',
   'machine_nudges',
+  'machine_links',
   'machine_report_heads',
   'machine_reports_parked',
   'memory_facts',
@@ -255,6 +256,8 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     now: SEEN,
   })
   await store.machineNudges.raise(COMMAND_MACHINE, 'machine-commands', SEEN)
+  // The process that holds the machine's link (POD-8030).
+  await store.machineLinks.hold(COMMAND_MACHINE, `${tag}-holder`, `unix:/run/${tag}.sock`, SEEN)
   // The same machine's report history and one parked report (POD-7725).
   await store.machineReports.heads(COMMAND_MACHINE, SEEN)
   await store.machineReports.writeHeads(

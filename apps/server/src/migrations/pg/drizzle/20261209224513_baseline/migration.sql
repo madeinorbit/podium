@@ -861,6 +861,15 @@ CREATE TABLE "machine_commands" (
 	CONSTRAINT "machine_commands_pk" PRIMARY KEY("workspace_id","id")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_links" (
+	"machine_id" text COLLATE "C",
+	"holder" text COLLATE "C" NOT NULL,
+	"address" text COLLATE "C" NOT NULL,
+	"attached_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "machine_links_pk" PRIMARY KEY("workspace_id","machine_id")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_nudges" (
 	"machine_id" text COLLATE "C",
 	"topic" text COLLATE "C",

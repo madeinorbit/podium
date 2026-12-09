@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "9e233304-76e2-49df-8e3b-606f8d8afb5b",
+  "id": "6d29689b-3da5-4c53-8bb1-287d4b653f26",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -363,6 +363,12 @@
     {
       "isRlsEnabled": false,
       "name": "machine_commands",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "machine_links",
       "entityType": "tables",
       "schema": "public"
     },
@@ -8927,6 +8933,71 @@
       "entityType": "columns",
       "schema": "public",
       "table": "machine_commands"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "machine_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_links"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "holder",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_links"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "address",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_links"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "attached_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_links"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_links"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -29477,6 +29548,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "machine_commands"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "machine_id"
+      ],
+      "nameExplicit": true,
+      "name": "machine_links_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "machine_links"
     },
     {
       "columns": [

@@ -1,0 +1,68 @@
+/**
+ * `machine_links` (POD-8030): which server process holds a machine's link. One row per machine,
+ * the latest attach wins, a delete only where the holder is the one named, and outside the
+ * synced data: a write or a delete adds no change-log row.
+ */
+import { asMachineId } from '@podium/model'
+import { sql } from 'drizzle-orm'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import type { SessionStore } from '../store'
+import { openTestStore } from '../test-support/open-test-store'
+import { storeSql } from '../test-support/store-sql'
+
+const LAPTOP = asMachineId('laptop')
+const DESKTOP = asMachineId('desktop')
+
+let store: SessionStore
+beforeEach(async () => {
+  store = await openTestStore(':memory:')
+})
+afterEach(async () => {
+  await store.close()
+})
+
+describe('machine_links', () => {
+  it('one row per machine: the latest attach replaces whoever held it', async () => {
+    await store.machineLinks.hold(LAPTOP, 'a', 'unix:/run/a.sock', 1)
+    await store.machineLinks.hold(LAPTOP, 'b', 'unix:/run/b.sock', 2)
+    expect(await store.machineLinks.of(LAPTOP)).toEqual({
+      machineId: LAPTOP,
+      holder: 'b',
+      address: 'unix:/run/b.sock',
+      attachedAt: 2,
+    })
+    expect(await store.machineLinks.of(DESKTOP)).toBeUndefined()
+  })
+
+  it('deletes a row only where its holder is the one named: a row replaced in between stays', async () => {
+    await store.machineLinks.hold(LAPTOP, 'a', 'unix:/run/a.sock', 1)
+    // Another process took the link before the first one's delete ran.
+    await store.machineLinks.hold(LAPTOP, 'b', 'unix:/run/b.sock', 2)
+    await store.machineLinks.release(LAPTOP, 'a')
+    expect((await store.machineLinks.of(LAPTOP))?.holder).toBe('b')
+    await store.machineLinks.release(LAPTOP, 'b')
+    expect(await store.machineLinks.of(LAPTOP)).toBeUndefined()
+  })
+
+  it("a clean stop deletes every row of its holder and no other's", async () => {
+    await store.machineLinks.hold(LAPTOP, 'a', 'unix:/run/a.sock', 1)
+    await store.machineLinks.hold(DESKTOP, 'b', 'unix:/run/b.sock', 1)
+    await store.machineLinks.releaseAll('a')
+    expect(await store.machineLinks.of(LAPTOP)).toBeUndefined()
+    expect((await store.machineLinks.of(DESKTOP))?.holder).toBe('b')
+  })
+
+  it('is outside the synced data: a write or a delete adds no change-log row', async () => {
+    await store.attachChangeLog()
+    const raw = storeSql(store)
+    const changes = async () =>
+      Number((await raw.get<{ n: number | string }>(sql`SELECT COUNT(*) AS n FROM changes`))?.n)
+    const before = await changes()
+    await store.machineLinks.hold(LAPTOP, 'a', 'unix:/run/a.sock', 1)
+    await store.machineLinks.hold(LAPTOP, 'b', 'unix:/run/b.sock', 2)
+    await store.machineLinks.release(LAPTOP, 'b')
+    await store.machineLinks.hold(DESKTOP, 'a', 'unix:/run/a.sock', 3)
+    await store.machineLinks.releaseAll('a')
+    expect(await changes()).toBe(before)
+  })
+})

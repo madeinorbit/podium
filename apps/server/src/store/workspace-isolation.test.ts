@@ -748,6 +748,22 @@ const remainingGroup: Group = {
         )
       },
     },
+    machineLinks: {
+      read: async ({ store }) => ({
+        link: await store.machineLinks.of(remaining.COMMAND_MACHINE),
+      }),
+      write: async ({ store }) => {
+        await store.machineLinks.hold(
+          remaining.COMMAND_MACHINE,
+          'other-holder',
+          'unix:/run/other.sock',
+          remaining.SEEN + 1,
+        )
+        await store.machineLinks.release(remaining.COMMAND_MACHINE, 'other-holder')
+        await store.machineLinks.releaseAll('a-holder')
+        await store.machineLinks.releaseAll('b-holder')
+      },
+    },
     machineNudges: {
       read: async ({ store }) => ({
         nudges: await store.machineNudges.ofMachines([remaining.COMMAND_MACHINE]),

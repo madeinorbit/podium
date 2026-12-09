@@ -197,6 +197,10 @@ export const TABLE_MANIFEST = {
     'machine',
     "one counter per machine of the workspace and topic (POD-7688), keyed by the machine's id",
   ),
+  machine_links: workspace(
+    'machine',
+    "which server process holds the link of a machine of the workspace (POD-8030), keyed by the machine's id",
+  ),
   git_watch_lists: workspace(
     'machine',
     "the refs one machine of the workspace watches and the revision of that list (POD-7677), keyed by the machine's id",

@@ -79,6 +79,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     'The background job queue (POD-7291): one row per workspace, kind and key; a finished job leaves, a parked one stays until its reason is scheduled again.',
   ),
   machine_nudges: bounded('One counter per machine and topic.'),
+  machine_links: bounded(
+    'One row per machine with a live link; its holder deletes it when the link ends or the holder stops (POD-8030).',
+  ),
   git_watch_lists: bounded('One row per machine that ever watched a ref.'),
   git_ref_tips: bounded(
     "One row per ref a machine watches now; a ref leaves with the machine's list (POD-7677).",

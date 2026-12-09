@@ -175,6 +175,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   machine_nudges: {
     text: 'machine_id topic workspace_id',
   },
+  machine_links: {
+    text: 'machine_id holder address workspace_id',
+  },
   git_watch_lists: {
     text: 'machine_id refs workspace_id',
   },

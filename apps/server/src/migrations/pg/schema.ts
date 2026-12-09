@@ -1754,6 +1754,20 @@ export const machineNudges = pgTable(
   ],
 )
 
+export const machineLinks = pgTable(
+  'machine_links',
+  {
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'machineLinks'>['machineId']>(),
+    holder: textC('holder').notNull().$type<SqliteRow<'machineLinks'>['holder']>(),
+    address: textC('address').notNull().$type<SqliteRow<'machineLinks'>['address']>(),
+    attachedAt: int8('attached_at').notNull().$type<SqliteRow<'machineLinks'>['attachedAt']>(),
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'machineLinks'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_links_pk', columns: [table.workspaceId, table.machineId] }),
+  ],
+)
+
 export const machinePairingCodes = pgTable(
   'machine_pairing_codes',
   {

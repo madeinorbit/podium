@@ -103,6 +103,7 @@ import {
 } from './store/legacy-plaintext-jobs'
 import { LocksRepository } from './store/locks'
 import { MachineCommandsRepository } from './store/machine-commands'
+import { MachineLinksRepository } from './store/machine-links'
 import { MachineNudgesRepository } from './store/machine-nudges'
 import { MachinePairingCodesRepository } from './store/machine-pairing-codes'
 import { MachineReportsRepository } from './store/machine-reports'
@@ -1448,6 +1449,8 @@ export class SessionStore {
   readonly sessionToolTokens: SessionToolTokensRepository
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudgesRepository
+  /** Which server process holds a machine's link, for the machine query relay (POD-8030). */
+  readonly machineLinks: MachineLinksRepository
   /** Where queued input waits on a running session: the queued input retry's reads (POD-7916). */
   readonly queuedInput: QueuedInputRepository
   /** Blocking asks (POD-2020, spec §4) — durable so a stuck session is enumerable. */
@@ -1654,6 +1657,7 @@ export class SessionStore {
     this.parkingFacts = new ParkingFactsRepository(this.queries)
     this.sessionToolTokens = new SessionToolTokensRepository(this.queries)
     this.machineNudges = new MachineNudgesRepository(this.queries)
+    this.machineLinks = new MachineLinksRepository(this.queries)
     this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
