@@ -481,12 +481,8 @@ export const DAEMON_PLANE_CLASS = {
   // A daemon-produced topic value (ADR 7 Amendment 2 D21): live like hostMetrics,
   // which it replaces on a topics.v1 link; a lost one is superseded by the next.
   topicPublish: 'stream.live',
-  // WHAT A HARNESS SAID IT AUTHENTICATED WITH (credential management §9, epic
-  // Task 10). An entity fact, not a hint: a dropped one would leave a session
-  // on the wrong login looking as if nothing were wrong.
-  sessionAuth: 'control.entity',
   // SETTINGS HELD BY THE DAEMON (POD-7689). The acted-on revisions are durable facts the
-  // server stores, as sessionAuth is; a lost list is sent again after the next connect.
+  // server stores; a lost list is sent again after the next connect.
   machineSettingsHeld: 'control.entity',
   // MACHINE COMMANDS (POD-7688). The mark is restated after every connect and every stored
   // command, so a lost one costs nothing: control · command. Its reports are machine reports.

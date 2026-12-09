@@ -235,6 +235,7 @@
     "apps/server/src/modules/machines/rpc.history.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/rpc.installs.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/machines/secret-send.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/sessions/effective-auth.test.ts": "Sign-in reports (POD-8003): credential judgement, session ownership, deduplication and applying to an unloaded session must hold on both engines.",
     "apps/server/src/modules/members/access-follow-up.test.ts": "The durable member access follow-up (POD-7850): transactional scheduling, current state, retry safety and crash recovery must hold on both store engines.",
     "apps/server/src/modules/memory/lake.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/memory/search.predicates.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

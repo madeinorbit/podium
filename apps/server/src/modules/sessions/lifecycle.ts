@@ -145,8 +145,6 @@ const DAEMON_FRAMES_FOR_PARKED: ReadonlySet<string> = new Set([
   'bind',
   'reattachFailed',
   'sessionKillResult',
-  // What the harness said it authenticated with may land as a session parks.
-  'sessionAuth',
 ])
 
 /** Session lifecycle runtime + composition boundary (POD-1396 facade). */
@@ -203,6 +201,11 @@ export interface SessionMachineReports {
   color(
     machineId: MachineId,
     body: MachineReportBody<'sessionColor'>,
+  ): Promise<ReportAfterCommit | undefined>
+  /** The sign-in reading (POD-8003): judgement stays here; broadcast after a changed row. */
+  auth(
+    machineId: MachineId,
+    body: MachineReportBody<'sessionAuth'>,
   ): Promise<ReportAfterCommit | undefined>
   activity(
     machineId: MachineId,
@@ -1212,6 +1215,7 @@ export class SessionLifecycle {
     model: (machineId, body) => this.daemonLifecycle.reportModel(machineId, body),
     mode: (machineId, body) => this.daemonLifecycle.reportMode(machineId, body),
     color: (machineId, body) => this.daemonLifecycle.reportColor(machineId, body),
+    auth: (machineId, body) => this.daemonLifecycle.reportAuth(machineId, body),
     activity: (machineId, body) => this.daemonLifecycle.reportActivity(machineId, body),
     lastActive: (machineId, body) => this.daemonLifecycle.reportLastActive(machineId, body),
   }

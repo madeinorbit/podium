@@ -24,6 +24,8 @@
  * `sessionModel`, `sessionMode` and `sessionColor` (POD-8002) keep their current values in the
  * generic table, one per session, with no smallest gap: equal bodies store nothing, and a model
  * without an effort keeps the stored effort. `session-facts.ts` sets and removes them.
+ * `sessionAuth` (POD-8003) keeps the harness's sign-in reading in the generic table, one per
+ * session, with no smallest gap; an unchanged reading stores nothing.
  */
 import {
   gitRefTipKey,
@@ -55,6 +57,7 @@ export interface DaemonReportKinds {
   readonly sessionModel: ReportValue<MachineReportBody<'sessionModel'>>
   readonly sessionMode: ReportValue<MachineReportBody<'sessionMode'>>
   readonly sessionColor: ReportValue<MachineReportBody<'sessionColor'>>
+  readonly sessionAuth: ReportValue<MachineReportBody<'sessionAuth'>>
 }
 
 /** A database's machine report store with this daemon's kinds declared on it. */
@@ -182,5 +185,6 @@ function declareDaemonReportKinds(
     // The permission mode and the accent colour (POD-8002): equal bodies store nothing.
     sessionMode: store.value(kinds.sessionMode, { key: (body) => body.sessionId }),
     sessionColor: store.value(kinds.sessionColor, { key: (body) => body.sessionId }),
+    sessionAuth: store.value(kinds.sessionAuth, { key: (body) => body.sessionId }),
   }
 }

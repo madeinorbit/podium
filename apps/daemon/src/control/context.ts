@@ -9,6 +9,7 @@ import type { AgentRelayHub } from '../agent-relay'
 import type { AgentStateOwner } from '../agent-state'
 import type { BindingStore } from '../binding-store'
 import type { BrowserOpenManager } from '../browser-open'
+import type { DaemonReportKinds } from '../db'
 import type { DesktopManager } from '../desktop/manager'
 import type { DaemonHarnessRuntime } from '../harness-runtime.js'
 import type { HeldSessions } from '../held-sessions'
@@ -209,6 +210,8 @@ export interface DaemonContext {
   agentState?: AgentStateOwner
   /** The one sender of machine reports (POD-7725): takes the server's answers. */
   machineReports?: MachineReportSender
+  /** The harness's sign-in reading, saved until confirmed (POD-8003). */
+  sessionAuthReport?: DaemonReportKinds['sessionAuth']
   /** The sessions this daemon holds, over the daemon database (POD-7684). */
   heldSessions?: HeldSessions
   /** The daemon's hibernation decider (POD-7681): typing, viewers and parks. */

@@ -892,6 +892,14 @@ export class SessionDaemonLifecycle {
     return this.daemonProjection.reportColor(machineId, report)
   }
 
+  /** The `sessionAuth` report (POD-8003): the projection judges and applies it. */
+  reportAuth(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionAuth'>,
+  ): Promise<ReportAfterCommit | undefined> {
+    return this.daemonProjection.reportAuth(machineId, report)
+  }
+
   /**
    * THE OBSERVER IDENTITY THE DAEMON HOLDS (POD-7757): its `sessionObserverIdentity` report, set
    * when its lease's provider, provider session id, binding version or generation changes. The

@@ -44,6 +44,7 @@ import {
   SessionObserverIdentityReport,
   SessionProviderReboundReport,
 } from './session-agent-state'
+import { SessionAuthReport } from './session-auth'
 import {
   SESSION_FACT_REPORT_MAX_BYTES,
   SESSION_MODEL_REPORT_MAX_BYTES,
@@ -299,6 +300,12 @@ export const MACHINE_REPORT_KINDS = {
     form: 'value',
     body: SessionColorReport,
     maxBytes: SESSION_FACT_REPORT_MAX_BYTES,
+  }),
+  /** What the harness says it signed in with after start (POD-8003), never a secret. */
+  sessionAuth: machineReportKind({
+    kind: 'sessionAuth',
+    form: 'value',
+    body: SessionAuthReport,
   }),
 } as const satisfies Record<string, MachineReportKindSpec>
 

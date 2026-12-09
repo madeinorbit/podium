@@ -270,6 +270,7 @@ export async function startDaemon(opts: DaemonOptions): Promise<DaemonHandle> {
     observationCheckpoints: openObservationCheckpointStore(reportStore.db, reportStore),
     sessionTitleReport: machineReportsOf(reportStore).kinds.sessionTitle,
     sessionActivityReport: machineReportsOf(reportStore).kinds.sessionActivity,
+    sessionAuthReport: machineReportsOf(reportStore).kinds.sessionAuth,
     sessionFactReports: {
       model: machineReportsOf(reportStore).kinds.sessionModel,
       mode: machineReportsOf(reportStore).kinds.sessionMode,

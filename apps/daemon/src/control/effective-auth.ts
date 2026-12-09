@@ -6,7 +6,7 @@
  * still produces a working session that bills someone else. So once a harness
  * process for a session has started, the daemon asks the harness itself, with
  * that process's exact environment, which login it is on (its manifest's
- * `authStatusProbe`), and sends the answer to the server as `sessionAuth`.
+ * `authStatusProbe`), and saves the answer as a `sessionAuth` value report.
  *
  * For a credential delivered in a variable, the daemon also says whether the
  * harness read exactly the value the session's access delivered: the comparison
@@ -23,9 +23,11 @@ import {
 } from '@podium/harness'
 import type { AgentKind } from '@podium/model'
 import type { PipeSecret } from '@podium/process/durable'
-import type { AccessField, SessionAuthMessage } from '@podium/protocol'
+import type { AccessField } from '@podium/protocol'
+import type { MachineReportBody } from '@podium/protocol/daemon'
+import type { DaemonContext } from './context'
 
-export type SessionAuthReport = Omit<SessionAuthMessage, 'type' | 'sessionId'>
+export type SessionAuthReport = Omit<MachineReportBody<'sessionAuth'>, 'sessionId'>
 
 /**
  * The environment the harness process actually has: the child's layered over
@@ -95,14 +97,14 @@ export async function readEffectiveAuth(i: {
 }
 
 /**
- * Ask in the background and send the answer as `sessionAuth`. Never throws and
- * never delays the session: a failed read sends nothing, and the session keeps
+ * Ask in the background and set the `sessionAuth` value. Never throws and
+ * never delays the session: a failed read stores nothing, and the session keeps
  * whatever it last reported.
  */
 export function reportEffectiveAuth(
-  ctx: { send(message: SessionAuthMessage): void },
+  ctx: Pick<DaemonContext, 'sessionAuthReport'>,
   i: {
-    sessionId: SessionAuthMessage['sessionId']
+    sessionId: MachineReportBody<'sessionAuth'>['sessionId']
     agentKind: AgentKind
     executable: string
     env: Readonly<Record<string, string>>
@@ -111,6 +113,6 @@ export function reportEffectiveAuth(
   },
 ): void {
   void readEffectiveAuth(i)
-    .then((report) => ctx.send({ type: 'sessionAuth', sessionId: i.sessionId, ...report }))
+    .then((report) => ctx.sessionAuthReport?.set({ sessionId: i.sessionId, ...report }))
     .catch(() => undefined)
 }

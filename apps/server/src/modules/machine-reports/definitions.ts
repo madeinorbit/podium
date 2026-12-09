@@ -135,6 +135,15 @@ export const sessionColorReport = define({
   afterCommit: runAfter,
 })
 
+/** The harness's sign-in (POD-8003): the server judges it against the chosen credential. */
+export const sessionAuthReport = define({
+  kind: K.sessionAuth,
+  subject: 'session',
+  loads: 'any',
+  apply: (body, ctx) => ctx.ports.sessions.auth(ctx.machineId, body),
+  afterCommit: runAfter,
+})
+
 /** The tip of a ref the machine watches (POD-7677): a moved tip refreshes its issues. */
 export const gitRefTipReport = define({
   kind: K.gitRefTip,
@@ -161,5 +170,6 @@ export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
     sessionModelReport,
     sessionModeReport,
     sessionColorReport,
+    sessionAuthReport,
   ])
 }

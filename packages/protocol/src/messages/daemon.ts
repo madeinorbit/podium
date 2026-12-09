@@ -90,7 +90,6 @@ import {
   RuntimeStageAttachmentResultMessage,
 } from './runtime'
 import { ServerEndpointResultMessage, ServerTransferResultMessage } from './server-transfer'
-import { SessionAuthMessage } from './session-auth'
 import { SessionStartMaterialRequestMessage } from './session-run'
 import {
   ShippingEvidenceResultMessage,
@@ -286,7 +285,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   /** What a harness says it authenticated with after it started (credential
    *  management §9, epic Task 10), appended at the END so the golden corpus's
    *  index-sampled arms stay byte-identical. */
-  SessionAuthMessage,
   /** Replies to the harness-home requests (credential management §10, epic
    *  Task 8), appended at the END for index stability. */
   HomeEnsureResultMessage,

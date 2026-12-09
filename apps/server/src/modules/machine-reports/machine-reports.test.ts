@@ -440,6 +440,8 @@ describe('ownership over the whole registry (6)', () => {
         return { sessionId, mode: 'plan' }
       case 'sessionColor':
         return { sessionId, color: 'blue' }
+      case 'sessionAuth':
+        return { sessionId, method: 'subscription', identity: { fingerprint: 'fp-login' } }
       default:
         throw new Error(`no test body for the session kind '${kind}'`)
     }

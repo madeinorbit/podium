@@ -25,7 +25,7 @@ import {
   type EffectiveAuth,
   type EffectiveAuthMethod,
 } from '@podium/model'
-import type { SessionAuthMessage } from '@podium/protocol'
+import type { MachineReportBody } from '@podium/protocol/daemon'
 
 /** The credential the session was given, as its record holds it. */
 export interface ChosenCredential {
@@ -34,7 +34,7 @@ export interface ChosenCredential {
   identity: { fingerprint?: string | undefined; email?: string | undefined }
 }
 
-export type SessionAuthReport = Omit<SessionAuthMessage, 'type' | 'sessionId'>
+export type SessionAuthReport = Omit<MachineReportBody<'sessionAuth'>, 'sessionId'>
 
 /** How a harness running on each type should say it authenticated. A
  *  ChatGPT plan reaches the harness as a provider token, which no harness

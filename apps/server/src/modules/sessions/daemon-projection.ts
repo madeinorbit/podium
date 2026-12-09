@@ -28,7 +28,6 @@ export type SessionProjectionDaemonFrame = Extract<
   {
     type:
       | 'agentContext'
-      | 'sessionAuth'
       | 'sessionResumeRef'
       | 'sessionCwd'
       | 'sessionGitActivity'
@@ -68,7 +67,7 @@ export interface SessionDaemonProjectionPorts {
 
 const log = createLogger('server:sessions')
 
-/** What a model, mode or colour report runs after its batch committed: the sessions broadcast. */
+/** What a session fact report runs after its batch committed: the sessions broadcast. */
 export type ReportBroadcast = () => Promise<void>
 
 /** Applies daemon-observed metadata to the session projection and its module views. */
@@ -265,6 +264,32 @@ export class SessionDaemonProjection {
     )
   }
 
+  /**
+   * The harness's sign-in reading (POD-8003), applied in the report batch's transaction. The
+   * chosen credential is read here: the server judges the mismatch, never the daemon (ADR 15
+   * D7). The row is written only when the setter says it moved; broadcast after commit.
+   */
+  async reportAuth(
+    machineId: MachineId,
+    report: MachineReportBody<'sessionAuth'>,
+  ): Promise<ReportBroadcast | undefined> {
+    const session = this.ports.sessions.get(report.sessionId)
+    if (!session || session.machineId !== machineId) return undefined
+    const record = session.credentialId
+      ? await this.ports.credentialOf?.(session.credentialId)
+      : undefined
+    const chosen =
+      session.credentialId && record
+        ? { credentialId: session.credentialId, type: record.type, identity: record.identity }
+        : null
+    const judged = judgeEffectiveAuth(report, chosen)
+    const draft = this.ports.draft(session)
+    if (!session.setEffectiveAuth(judged.effectiveAuth, judged.credentialMismatch, draft))
+      return undefined
+    await this.ports.persistDraft(session, draft)
+    return this.broadcastAfterCommit
+  }
+
   private async reportFact(
     machineId: MachineId,
     sessionId: string,
@@ -314,28 +339,6 @@ export class SessionDaemonProjection {
 
   async handle(machineId: MachineId, message: SessionProjectionDaemonFrame): Promise<void> {
     switch (message.type) {
-      // WHAT THE HARNESS SAID IT AUTHENTICATED WITH (credential management §9).
-      // Only the machine the session runs on may say so for it.
-      case 'sessionAuth': {
-        const session = this.ports.sessions.get(message.sessionId)
-        if (!session || session.machineId !== machineId) break
-        const { type: _type, sessionId: _sessionId, ...report } = message
-        const record = session.credentialId
-          ? await this.ports.credentialOf?.(session.credentialId)
-          : undefined
-        const chosen =
-          session.credentialId && record
-            ? { credentialId: session.credentialId, type: record.type, identity: record.identity }
-            : null
-        const judged = judgeEffectiveAuth(report, chosen)
-        const draft = this.ports.draft(session)
-        if (session.setEffectiveAuth(judged.effectiveAuth, judged.credentialMismatch, draft)) {
-          const result: Promise<void> = this.ports.persistDraft(session, draft)
-          await result
-          this.ports.broadcastSessions()
-        }
-        break
-      }
       case 'agentContext': {
         const session = this.ports.sessions.get(message.sessionId)
         if (!session) break

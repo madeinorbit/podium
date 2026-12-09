@@ -11,6 +11,7 @@
  */
 
 import {
+  asMachineId,
   asUserId,
   type CredentialId,
   firstAdminMemberId,
@@ -18,7 +19,7 @@ import {
   type SessionId,
   type UserId,
 } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import type { ControlMessage, MachineReportBody } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ACCESS_REFUSAL_MESSAGES } from './modules/credentials/access'
@@ -30,6 +31,7 @@ import type { SessionStore } from './store'
 import { memberFacts } from './store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from './test-support/capabilities'
 import { attachHostDaemon } from './test-support/host-daemon'
+import { reportToServer } from './test-support/machine-reports'
 import { openTestStore } from './test-support/open-test-store'
 import { seedRows } from './test-support/seed-rows'
 import type { ProcessStartFrame } from './test-support/session-run'
@@ -115,7 +117,7 @@ async function fixture(): Promise<Fixture> {
       appRouter.createCaller({
         registry: reg,
         repos: {} as never,
-        
+
         capability: OPERATOR,
         principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
           parentSessionOf: () => undefined,
@@ -456,19 +458,9 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
   const report = async (
     f: Fixture,
     sessionId: SessionId,
-    frame: Record<string, unknown>,
-    machineId: string = f.store.hostMachine!.id,
+    reading: Omit<MachineReportBody<'sessionAuth'>, 'sessionId'>,
   ) => {
-    await f.reg.gateway.routeDaemonFrame(
-      machineId as never,
-      {
-        type: 'sessionAuth',
-        sessionId,
-        ...frame,
-      } as never,
-    )
-    // Routing is delivered, not answered: let the projection's write land.
-    for (let i = 0; i < 20; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    await reportToServer(f.reg, f.store.hostMachine!.id, 'sessionAuth', { sessionId, ...reading })
     return await f.store.sessions.getSession(sessionId)
   }
 
@@ -515,15 +507,26 @@ describe('acceptance 5 and 7: the session records what the harness said', () => 
     expect(cleared?.effectiveAuth).toEqual({ method: 'api-key', fingerprint: 'fp-work' })
   })
 
-  it('ignores a report from a machine the session does not run on', async () => {
+  it('refuses a report from a machine the session does not run on', async () => {
     const f = await fixture()
     const { sessionId } = await onKey(f)
-    const row = await report(
-      f,
-      sessionId,
-      { method: 'subscription', identity: { fingerprint: 'fp-forged' } },
-      'machine-elsewhere',
-    )
+    const other = asMachineId('machine-elsewhere')
+    await f.store.machines.upsertMachine({
+      id: other,
+      name: 'other',
+      hostname: 'other',
+      tokenHash: 'other-token-hash',
+      ownerUserId: f.admin,
+      assignment: { server: false, agentExecution: true },
+    })
+    expect(
+      await reportToServer(f.reg, other, 'sessionAuth', {
+        sessionId,
+        method: 'subscription',
+        identity: { fingerprint: 'fp-forged' },
+      }),
+    ).toBe('not-yours')
+    const row = await f.store.sessions.getSession(sessionId)
     expect(row?.effectiveAuth ?? undefined).toBeUndefined()
   })
 })

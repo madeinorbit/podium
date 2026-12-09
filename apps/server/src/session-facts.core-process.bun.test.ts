@@ -1,5 +1,6 @@
 /**
- * A SESSION'S MODEL, MODE AND COLOUR ACROSS CORE PROCESSES (POD-8002, criterion 5). The daemon
+ * A SESSION'S MODEL, MODE, COLOUR AND SIGN-IN ACROSS CORE PROCESSES (POD-8002 criterion 5,
+ * POD-8003 criterion 4). The daemon
  * reports them as machine report values; the process that holds its link applies them to the
  * session row in the batch's transaction, and keeps nothing of them in memory but the session it
  * loads. So the other process reads them from the database, on both engines. The daemon is
@@ -49,12 +50,14 @@ interface FactsRow {
   observedEffort: string | null
   observedMode: string | null
   agentColor: string | null
+  effectiveAuth: { method: string; fingerprint?: string; email?: string } | null
+  credentialMismatch: unknown
 }
 
 test.each([
   'sqlite',
   'pg',
-] as const)('%s: a model, mode and colour applied by the process holding the link are read from the other process', async (engine) => {
+] as const)('%s: model, mode, colour and sign-in applied by the link holder are read from the other process', async (engine) => {
   const cluster = await startCoreTestCluster(engine)
   try {
     const holder = cluster.size - 1
@@ -74,17 +77,33 @@ test.each([
       { kind: 'sessionModel', body: { sessionId, model: 'claude-opus-5', effort: 'high' } },
       { kind: 'sessionMode', body: { sessionId, mode: 'plan' } },
       { kind: 'sessionColor', body: { sessionId, color: 'blue' } },
+      {
+        kind: 'sessionAuth',
+        body: {
+          sessionId,
+          method: 'subscription',
+          identity: { fingerprint: 'fp-login', email: 'person@example.com' },
+        },
+      },
     ])
     expect(await row(0)).toMatchObject({
       observedModel: 'claude-opus-5',
       observedEffort: 'high',
       observedMode: 'plan',
       agentColor: 'blue',
+      effectiveAuth: {
+        method: 'subscription',
+        fingerprint: 'fp-login',
+        email: 'person@example.com',
+      },
+      credentialMismatch: null,
     })
 
     // A later change on the holder is what the other process reads next.
     await reports.send([{ kind: 'sessionModel', body: { sessionId, model: 'claude-fable-5' } }])
     expect(await row(0)).toMatchObject({ observedModel: 'claude-fable-5', observedEffort: 'high' })
+    await reports.send([{ kind: 'sessionAuth', body: { sessionId, method: 'unknown' } }])
+    expect(await row(0)).toMatchObject({ effectiveAuth: { method: 'unknown' } })
     socket.terminate()
   } finally {
     await cluster.close()

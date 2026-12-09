@@ -452,6 +452,8 @@ export async function createDaemonHostRuntime(args: {
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
   sessionActivityReport?: SessionActivityKeeperDeps['report']
+  /** The `sessionAuth` value kind (POD-8003). Absent (tests): sign-in is not reported. */
+  sessionAuthReport?: DaemonContext['sessionAuthReport']
   /** The `sessionModel`, `sessionMode` and `sessionColor` kinds (POD-8002). Absent (tests): the
    *  three are not reported. */
   sessionFactReports?: SessionFactsDeps
@@ -514,20 +516,22 @@ export async function createDaemonHostRuntime(args: {
   const facts = createSessionFacts(args.sessionFactReports ?? {})
   /**
    * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
-   * (POD-7679), its last-active time (POD-7678) and its model, mode and colour (POD-8002). A
-   * report of any that already waits is still sent. `retain` does the same for every session not
-   * held at start.
+   * (POD-7679), its last-active time (POD-7678), its model, mode and colour (POD-8002), and its
+   * sign-in (POD-8003). A report of any that already waits is still sent. `retain` does the same
+   * for every session not held at start.
    */
   const sessionValues = {
     drop(sessionId: SessionId): void {
       activity.drop(sessionId)
       args.sessionLastActive?.drop(sessionId)
       facts.drop(sessionId)
+      args.sessionAuthReport?.remove(sessionId)
     },
     retain(sessionIds: ReadonlySet<string>): void {
       activity.retain(sessionIds)
       args.sessionLastActive?.retain(sessionIds)
       facts.retain(sessionIds)
+      args.sessionAuthReport?.retain(sessionIds)
     },
   }
   /**
@@ -1488,6 +1492,7 @@ export async function createDaemonHostRuntime(args: {
     ...(args.machineCommands ? { machineCommands: args.machineCommands } : {}),
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
+    ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
       opts.restartAfterTransfer ??
