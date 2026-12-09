@@ -6,6 +6,7 @@
 
 import { asCredentialId, asMachineId, asUserId, type SessionId } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import type { SessionStore } from '../../store'
@@ -71,7 +72,10 @@ async function fixture(chosen: ChosenCredential | null = null) {
   if (chosen) {
     const row = (await store.sessions.getSession(sessionId))!
     await seedRows(store, () =>
-      store.sessions.upsertSession({ ...row, credentialId: chosen.credentialId }),
+      store.sessions.upsertSession(fixtureWriteScope(), {
+        ...row,
+        credentialId: chosen.credentialId,
+      }),
     )
   }
   return { reg, store, machineId, sessionId }

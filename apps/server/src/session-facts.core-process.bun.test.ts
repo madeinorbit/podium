@@ -86,7 +86,8 @@ test.each([
         },
       },
     ])
-    expect(await row(0)).toMatchObject({
+    const reported = await row(0)
+    expect(reported).toMatchObject({
       observedModel: 'claude-opus-5',
       observedEffort: 'high',
       observedMode: 'plan',
@@ -96,8 +97,8 @@ test.each([
         fingerprint: 'fp-login',
         email: 'person@example.com',
       },
-      credentialMismatch: null,
     })
+    expect(reported.credentialMismatch ?? undefined).toBeUndefined()
 
     // A later change on the holder is what the other process reads next.
     await reports.send([{ kind: 'sessionModel', body: { sessionId, model: 'claude-fable-5' } }])
