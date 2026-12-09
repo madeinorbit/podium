@@ -31,7 +31,6 @@ import {
   AUTOMATION_QUERIES,
   COST_QUERIES,
   FEATURE_QUERIES,
-  GIT_QUERIES,
   QUOTA_QUERIES,
   SEARCH_QUERIES,
   USAGE_QUERIES,
@@ -497,7 +496,6 @@ export const appRouter = t.router({
    * server IS the user's server. See `packages/commands/src/logs/contracts.ts`.
    */
   logs: t.router(logsFamilyProcedures()),
-  git: t.router(queryProcedures('git', GIT_QUERIES)),
   files: t.router(fileFamilyProcedures()),
   /**
    * THE WORKFLOW SURFACE IS DERIVED (POD-732, the 3.10 cutover).

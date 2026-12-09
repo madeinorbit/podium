@@ -144,7 +144,7 @@ export class IssueEpicIntegrationModule {
       provenDescendants: DescendantTip[]
     }> = []
     for (const child of ordered) {
-      const tip = await this.store.d.repoOp(
+      const tip = await this.store.d.readRepo(
         'revParseVerify',
         row.repoPath,
         {
@@ -168,7 +168,7 @@ export class IssueEpicIntegrationModule {
               `integrate: cannot mint receipt: nested descendant #${descendant.seq} is not a closed branch-backed integration input`,
             )
           }
-          const nestedTip = await this.store.d.repoOp(
+          const nestedTip = await this.store.d.readRepo(
             'revParseVerify',
             row.repoPath,
             {
@@ -206,7 +206,7 @@ export class IssueEpicIntegrationModule {
 
     // Reset-or-create the integration worktree at the parentBranch tip only
     // after the complete input/provenance snapshot has succeeded.
-    const st = await this.store.d.repoOp('status', worktree, undefined, machineId)
+    const st = await this.store.d.readRepo('status', worktree, undefined, machineId)
     if (!st.ok && /cannot change to .*: no such file or directory/i.test(st.output)) {
       const add = await this.store.d.repoOp(
         'worktreeAddReset',
@@ -310,7 +310,7 @@ export class IssueEpicIntegrationModule {
     // that did not commit. Failed/partial rebuilds retain their existing audit
     // summary but never mint proof.
     if (blockedAt == null) {
-      const rootHead = await this.store.d.repoOp(
+      const rootHead = await this.store.d.readRepo(
         'revParseVerify',
         worktree,
         { ref: intBranch },

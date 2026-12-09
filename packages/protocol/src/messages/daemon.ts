@@ -20,7 +20,6 @@ import {
   ImageUploadResultMessage,
 } from './files'
 import { DaemonLogBatchMessage } from './fleet-logs'
-import { GitStateProbeResultMessage } from './git-watch'
 import { GitHubCliResultMessage } from './github'
 import {
   HandoffBindingFinalizeResultMessage,
@@ -256,8 +255,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
    *  server that accepted `CAP_MACHINE_REPORTS_V1`. */
   MachineReportsStateMessage,
   MachineReportsMessage,
-  /** The answer to `gitStateProbeRequest` (POD-7677), appended at the END for index stability. */
-  GitStateProbeResultMessage,
   /** A server call of a `session.run` command (POD-7680): the start material, asked at process
    *  start. Appended at the END for index stability. */
   SessionStartMaterialRequestMessage,

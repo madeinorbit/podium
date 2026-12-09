@@ -23,11 +23,13 @@
  * Both sides use these only once the other accepted {@link CAP_MACHINE_QUERIES_V1}. There is no
  * second path: a link without it is refused with `machine-too-old`.
  */
-import { DirectoryListingWire, SessionIdField } from '@podium/model'
+import { DirectoryListingWire, IssueGitState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { DirListResultMessage, FileReadAnswer } from './files'
 import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
+import { GitReadOp } from './discovery'
+import { GitProbeTargetWire } from './git-watch'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
 export const CAP_MACHINE_QUERIES_V1 = 'machine.queries.v1' as const
@@ -164,6 +166,26 @@ export function machineQueryKind<
   }
 }
 
+/** Git output includes JSON escaping; 4 MiB also covers the largest measured recent diff. */
+export const GIT_READ_ANSWER_BYTES = 4 * 1024 * 1024
+export const GIT_READ_TOO_LARGE = 'The git output is too large to show. Choose a smaller diff.'
+
+const GitRoot = {
+  cwd: z.string().min(1),
+  /** Derived from registered repositories by the server, never trusted from a member. */
+  repoRoot: z.string().optional(),
+  worktreeRoot: z.string().optional(),
+}
+
+/** Every read has the existing cwd and optional operation arguments. */
+export const GitReadRequest = z.object({
+  ...GitRoot,
+  op: GitReadOp,
+  args: z.record(z.string()).optional(),
+})
+export const GitReadAnswer = z.object({ ok: z.boolean(), output: z.string() })
+export type GitReadAnswer = z.infer<typeof GitReadAnswer>
+
 /**
  * THE KINDS, a fixed list; new kinds are added here and nowhere else in the transport.
  *
@@ -188,6 +210,35 @@ export const MACHINE_QUERY_KINDS = {
     timeoutMs: 130_000,
     askedBy: ['member', 'server'],
   }),
+  gitRead: machineQueryKind({
+    kind: 'git.read',
+    request: GitReadRequest,
+    answer: GitReadAnswer,
+    maxAnswerBytes: GIT_READ_ANSWER_BYTES,
+    timeoutMs: 35_000,
+    askedBy: ['member', 'server'],
+  }),
+  gitState: machineQueryKind({
+    kind: 'git.state',
+    request: z.object({ target: GitProbeTargetWire, now: z.string() }),
+    answer: z.object({ ok: z.boolean(), state: IssueGitState.optional(), error: z.string().optional() }),
+    maxAnswerBytes: 1024 * 1024,
+    timeoutMs: 60_000,
+    askedBy: ['server'],
+  }),
+  fileSearch: machineQueryKind({
+    kind: 'file.search',
+    request: z.object({
+      ...GitRoot,
+      query: z.string().max(256).default(''),
+      limit: z.number().int().positive().max(50).default(10),
+    }),
+    answer: z.object({ paths: z.array(z.string()) }),
+    maxAnswerBytes: 512 * 1024,
+    timeoutMs: 35_000,
+    askedBy: ['member', 'server'],
+  }),
+
   fileList: machineQueryKind({
     kind: 'file.list',
     request: z.object({

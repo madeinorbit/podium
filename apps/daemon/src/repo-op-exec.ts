@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import type { RepoOp } from '@podium/protocol'
+import { GitReadOp, type RepoOp } from '@podium/protocol'
 import { type RepoOpCommand, repoOpCommand } from './repo-op'
 
 const execFileAsync = promisify(execFile)
@@ -14,6 +14,7 @@ export async function execRepoOpCommand(
   op: RepoOp,
   cmd: Exclude<RepoOpCommand, { error: string }>,
   cwd: string,
+  signal?: AbortSignal,
 ): Promise<{ stdout: string; stderr: string }> {
   const runArgs = cmd.bin === 'git' ? ['-C', cwd, ...cmd.argv] : cmd.argv
   const opts =
@@ -27,11 +28,13 @@ export async function execRepoOpCommand(
           // simply offers no file rows (see `files.search`), which is the
           // right failure: an @-menu is a convenience, never a correctness
           // surface.
+          signal,
           timeout: 120_000,
-          maxBuffer: op === 'lsFiles' ? 8 * 1024 * 1024 : 1024 * 1024,
+          maxBuffer: GitReadOp.safeParse(op).success ? 8 * 1024 * 1024 : 1024 * 1024,
           ...(op === 'clone' ? { env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } } : {}),
         }
-      : { cwd, timeout: 120_000, maxBuffer: 1024 * 1024 }
+      : { cwd, signal,
+          timeout: 120_000, maxBuffer: 1024 * 1024 }
   const { stdout, stderr } = await execFileAsync(cmd.bin, runArgs, opts)
   return { stdout: String(stdout), stderr: String(stderr) }
 }
@@ -44,11 +47,12 @@ export async function localRepoOp(
   op: RepoOp,
   cwd: string,
   args?: Record<string, string>,
+  signal?: AbortSignal,
 ): Promise<{ ok: boolean; output: string }> {
   const cmd = repoOpCommand(op, args)
   if ('error' in cmd) return { ok: false, output: cmd.error }
   try {
-    const { stdout, stderr } = await execRepoOpCommand(op, cmd, cwd)
+    const { stdout, stderr } = await execRepoOpCommand(op, cmd, cwd, signal)
     return { ok: true, output: `${stdout}${stderr ? `\n${stderr}` : ''}`.trim() }
   } catch (err) {
     return { ok: false, output: err instanceof Error ? err.message : String(err) }

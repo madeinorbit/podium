@@ -3,7 +3,6 @@ import {
   asUserId,
   IssueIdField,
   type MachineId,
-  MachineIdField,
   type SessionId,
   type TaskCostComparisonWire,
 } from '@podium/model'
@@ -12,22 +11,12 @@ import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
 import { getFeatureStates } from '../features'
 import type { FamilyState } from './derived-family'
-import { assertReadableRoot } from './files/registry'
 import { defineQuery } from './query-table'
 import { QUOTA_HISTORY_DEFAULT_DAYS, recordQuotaSamples } from './quota-history/service'
 import { readUsageSummary, UsageAttributionUnavailable } from './usage-summary'
 
 const q = defineQuery<FamilyState>()
 const noInput = z.object({}).passthrough().optional()
-
-/** The file family's state shape, built from the bundle so `git` runs the
- *  IDENTICAL allowlist rather than a second copy of it. */
-const fileState = (s: FamilyState) => ({
-  rpc: s.modules.rpc,
-  artifacts: s.modules.issueArtifacts,
-  repos: s.repos,
-  access: s.privateAccess,
-})
 
 // ---------------------------------------------------------------------------
 // search
@@ -45,76 +34,6 @@ export const SEARCH_QUERIES = {
     async (s, input) =>
       await s.modules.memory.search({ kind: 'user', id: asUserId(s.caller.userId) }, input),
   ),
-} as const
-
-// ---------------------------------------------------------------------------
-// git — read-only checkout inspection for the web RightDock [POD-114]
-// ---------------------------------------------------------------------------
-
-/** Working-tree status, recent commits, one file's diff. Same repo-root
- *  allowlist gate as `files`; each query maps to a fixed lock-free daemon repo
- *  op (never a shell string). */
-type GitPanelOp = 'statusProbe' | 'logPanel' | 'diffFile' | 'commitFiles' | 'commitDiffFile'
-
-/** Which extra arguments each op forwards to the daemon — one table rather than
- *  a chain of per-op conditionals, so adding the commit ops [POD-1289] states
- *  what they need instead of restating the branching twice. */
-const REPO_OP_ARGS: Record<GitPanelOp, ReadonlyArray<'path' | 'sha'>> = {
-  statusProbe: [],
-  logPanel: [],
-  diffFile: ['path'],
-  commitFiles: ['sha'],
-  commitDiffFile: ['sha', 'path'],
-}
-
-const repoOp = (op: GitPanelOp) => {
-  const needs = REPO_OP_ARGS[op]
-  return q(
-    z.object({
-      machineId: MachineIdField.optional(),
-      root: z.string(),
-      ...(needs.includes('path') ? { path: z.string() } : {}),
-      // A sha is an object name, never a user-typed ref: hex only, so nothing
-      // that could parse as a git OPTION reaches the daemon's argv (which
-      // guards it a second time — this is the outer of the two gates).
-      ...(needs.includes('sha') ? { sha: z.string().regex(/^[0-9a-f]{7,40}$/) } : {}),
-      // Five ops, one schema, so the shape is asserted rather than inferred. The
-      // INPUT parameter is spelled out and stays a bare `string`: a zod brand is
-      // an OUTPUT-side type, and tRPC types a procedure's argument as `z.input`.
-      // Collapsing this to the one-parameter form would publish `MachineId` as
-      // what a CALLER must pass, which no caller can construct — and `store.tsx`
-      // says so, since apps/web constrains the live client to `PodiumClientApi`.
-    }) as z.ZodType<
-      { machineId?: MachineId | undefined; root: string; path?: string; sha?: string },
-      z.ZodTypeDef,
-      { machineId?: MachineId | undefined; root: string; path?: string; sha?: string }
-    >,
-    async (s, input) => {
-      // A checkout is private to the people who may run on its machine (POD-6284).
-      const machineId = input.machineId ?? (await s.modules.rpc.answeringMachineId(input.root))
-      await assertReadableRoot(fileState(s), input.root, machineId)
-      const args: Record<string, string> = {}
-      if (needs.includes('path')) args.path = input.path as string
-      if (needs.includes('sha')) args.sha = input.sha as string
-      // The root is the caller's text: the daemon checks it against the matched
-      // repository on disk (POD-7503).
-      return await s.modules.rpc.rootRepoOp(
-        op,
-        input.root,
-        needs.length > 0 ? args : undefined,
-        machineId,
-      )
-    },
-  )
-}
-
-export const GIT_QUERIES = {
-  status: repoOp('statusProbe'),
-  log: repoOp('logPanel'),
-  diffFile: repoOp('diffFile'),
-  /** Unfolding a commit row [POD-1289]: its files, then one file's diff. */
-  commitFiles: repoOp('commitFiles'),
-  commitDiffFile: repoOp('commitDiffFile'),
 } as const
 
 // ---------------------------------------------------------------------------

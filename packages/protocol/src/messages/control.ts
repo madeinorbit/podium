@@ -13,7 +13,6 @@ import {
   FileWriteRequestMessage,
   ImageUploadRequestMessage,
 } from './files'
-import { GitStateProbeRequestMessage } from './git-watch'
 import { GitHubCliRequestMessage } from './github'
 import {
   HandoffBindingFinalizeRequestMessage,
@@ -273,7 +272,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   MachineReportsSavedMessage,
   /** The whole git state of one checkout, asked in one machine query (POD-7677). Appended at the
    *  END for index stability. */
-  GitStateProbeRequestMessage,
   /** The answer to the daemon's `sessionStartMaterialRequest` server call (POD-7680): the
    *  secret and the instructions of a `session.run` command's process start. Appended at the
    *  END for index stability; carries a secret (listed below). */

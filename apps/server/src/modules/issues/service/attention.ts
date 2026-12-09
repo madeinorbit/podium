@@ -492,7 +492,7 @@ export class IssueAttentionModule {
       if (cached.merged === true) return false
     }
     if (!origin.worktreePath) return false
-    const status = await this.store.d.repoOp(
+    const status = await this.store.d.readRepo(
       'status',
       origin.worktreePath,
       undefined,
@@ -504,7 +504,7 @@ export class IssueAttentionModule {
       .some((line) => line.trim() !== '' && !line.startsWith('## '))
     if (dirty) return true
     if (!origin.branch) return true
-    const merged = await this.store.d.repoOp(
+    const merged = await this.store.d.readRepo(
       'isMergedInto',
       origin.repoPath,
       { branch: origin.branch, parentBranch: origin.parentBranch },

@@ -11,7 +11,7 @@ import type {
   SessionMeta,
   UserId,
 } from '@podium/model'
-import type { MetadataChange, RepoOp } from '@podium/protocol'
+import type { MetadataChange, RepoChangeOp, GitReadOp } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
 import type { EntityChangeSpec, LedgerCommitOp, LedgerCommitResult } from '@podium/sync'
 import type { LinearIssue } from '../../../linear'
@@ -263,24 +263,23 @@ export interface IssueDeps {
    * span lint can tell it from git writes: create runs inside spans (attach
    * --subissue). Optional; without it create keeps the unprobed default.
    */
-  readRepo?(
-    op: Extract<RepoOp, 'revParseVerify' | 'statusProbe'>,
+  readRepo(
+    op: GitReadOp,
     cwd: string,
     args?: Record<string, string>,
     machineId?: MachineId,
   ): Promise<{ ok: boolean; output: string }>
   repoOp(
-    op: RepoOp,
+    op: RepoChangeOp,
     cwd: string,
     args?: Record<string, string>,
     machineId?: MachineId,
   ): Promise<{ ok: boolean; output: string }>
   /**
    * The whole git state of one checkout, in ONE machine query (POD-7677; ADR 15 D5): the daemon
-   * runs the shared probe over its local git. The relay always wires it. Absent (test deps): the
-   * shared probe runs here over {@link repoOp}, one request per git step.
+   * runs the shared probe over its local git. A refusal leaves the last saved state intact.
    */
-  gitStateProbe?(
+  gitState(
     target: import('@podium/model').GitProbeTarget,
     machineId: MachineId | undefined,
     /** The stamp of the state (`updatedAt`): the server's clock. */

@@ -6,11 +6,11 @@ import type { MachineId } from '@podium/model'
  * checkout actually contains. Two decisions shape this file, and both are about WHERE the work
  * happens rather than how clever the scoring is:
  *
- * 1. THE LIST NEVER LEAVES THE SERVER. A `git ls-files` of this repository is
+ * 1. THE LIST NEVER LEAVES THE MACHINE. A `git ls-files` of this repository is
  *    ~180 KB and this is a keystroke-rate surface; shipping the tree to the
  *    browser once per session would trade one 180 KB transfer for a permanently
  *    larger client heap, and shipping it per query would be absurd. The daemon
- *    reads the index, the server ranks, and the wire carries at most `limit`
+ *    reads the index and ranks, and the wire carries at most `limit`
  *    rows — a few hundred bytes.
  *
  * 2. THE INDEX IS CACHED PER ROOT, BRIEFLY. Every keystroke past the debounce is

@@ -18,7 +18,6 @@ import {
   joinMachinePath,
   type MachineId,
   parseGitWorktreeList,
-  probeGitState,
   type SessionId,
   type SessionMeta,
   sameWorktreePath,
@@ -929,7 +928,7 @@ export class IssueGitWorkflowModule {
     // crash-loop the backend. Instead, GUARD: only merge if the root is already on the
     // parent branch; otherwise fail clearly without merging.
     await stage('checking')
-    const st = await this.store.d.repoOp('status', repoPath, undefined, machineId)
+    const st = await this.store.d.readRepo('status', repoPath, undefined, machineId)
     const current = this.parseCurrentBranch(st.output)
     if (current !== parentBranch) {
       return {
@@ -944,7 +943,7 @@ export class IssueGitWorkflowModule {
     // fail a merge that otherwise succeeded, so `landedAt` (the fact) is
     // independent of `landedSha` (the evidence).
     const tip = await this.store.d
-      .repoOp('revParseVerify', repoPath, { ref: branch }, machineId)
+      .readRepo('revParseVerify', repoPath, { ref: branch }, machineId)
       .catch(() => ({ ok: false, output: '' }))
     await stage('merging')
     const r = await this.store.d.repoOp('mergeFfOnly', repoPath, { branch }, machineId)
@@ -1028,7 +1027,7 @@ export class IssueGitWorkflowModule {
     if (row.landedAt) return true
     if (!row.branch) return false
     try {
-      const r = await this.store.d.repoOp(
+      const r = await this.store.d.readRepo(
         'isMergedInto',
         row.repoPath,
         { branch: row.branch, parentBranch: row.parentBranch },
@@ -1101,7 +1100,7 @@ export class IssueGitWorkflowModule {
         output: `refusing removal: ${worktreePath} is a registered repository root`,
       }
     }
-    const listed = await this.store.d.repoOp('worktreeList', repoPath, undefined, machineId)
+    const listed = await this.store.d.readRepo('worktreeList', repoPath, undefined, machineId)
     if (!listed.ok) {
       return {
         ok: false,
@@ -1141,7 +1140,7 @@ export class IssueGitWorkflowModule {
         output: 'refusing removal: worktree has neither a branch nor a readable detached HEAD',
       }
     }
-    const unreachable = await this.store.d.repoOp(
+    const unreachable = await this.store.d.readRepo(
       'revListUnreachableCount',
       worktreePath,
       { head: registered.head },
@@ -1225,7 +1224,7 @@ export class IssueGitWorkflowModule {
       return await refuse(`refusing free: ${worktreePath} is a registered repository root`)
     }
     // not be inspected/removed against the hub's local path.
-    const st = await this.store.d.repoOp('status', worktreePath, undefined, machineId)
+    const st = await this.store.d.readRepo('status', worktreePath, undefined, machineId)
     // Already gone on disk — clear the path of record, keep the branch.
     if (!st.ok && /cannot change to .*: no such file or directory/i.test(st.output)) {
       const row = await this.store.draftOrThrow(id)
@@ -1666,7 +1665,7 @@ export class IssueGitWorkflowModule {
         pinnedMachineId,
         recordedWorktreePath,
       )
-      const st = await this.store.d.repoOp(
+      const st = await this.store.d.readRepo(
         'status',
         recordedWorktreePath,
         undefined,
@@ -1826,7 +1825,7 @@ export class IssueGitWorkflowModule {
     machineId: MachineId | undefined,
   ): Promise<boolean> {
     if (!/already exists/i.test(failure)) return false
-    const st = await this.store.d.repoOp('status', path, undefined, machineId)
+    const st = await this.store.d.readRepo('status', path, undefined, machineId)
     if (!st.ok) return false
     // `git status --porcelain=v1 -b` opens with `## <branch>` (…`...<upstream>` when set).
     const head = st.output.split('\n')[0]?.match(/^## ([^.\s]\S*?)(?:\.\.\..*)?$/)
@@ -1890,7 +1889,7 @@ export class IssueGitWorkflowModule {
     if (!at.worktreePath && at.branch) {
       // Retry path after a partial cleanup: re-verify ancestry, then delete.
       const branch = at.branch
-      const merged = await this.store.d.repoOp(
+      const merged = await this.store.d.readRepo(
         'isMergedInto',
         repoPath,
         { branch, parentBranch },
@@ -1926,7 +1925,7 @@ export class IssueGitWorkflowModule {
     //     `git -C <missing>` fails "cannot change to '<p>': No such file or
     //     directory". EACCES ("Permission denied") or "not a working tree"
     //     (files still on disk) must REFUSE, not clear a live worktree's columns.
-    const st = await this.store.d.repoOp('status', worktreePath, undefined, machineId)
+    const st = await this.store.d.readRepo('status', worktreePath, undefined, machineId)
     if (!st.ok && /cannot change to .*: no such file or directory/i.test(st.output)) {
       const row = await this.store.draftOrThrow(id)
       row.worktreePath = null
@@ -1962,7 +1961,7 @@ export class IssueGitWorkflowModule {
     //     check against the repo ROOT's ref database — exit 1 (not an ancestor)
     //     and any error both refuse.
     if (branch) {
-      const merged = await this.store.d.repoOp(
+      const merged = await this.store.d.readRepo(
         'isMergedInto',
         repoPath,
         { branch, parentBranch },
@@ -2397,7 +2396,7 @@ export class IssueGitWorkflowModule {
       const at = machineId ?? (await this.store.resolveWorktreeMachine(undefined, row.repoPath))
       const defaults = await this.store.baseBranchDefaults(row.repoPath, row.machineId)
       const refusal = await missingParentBranchRefusal(
-        (op, cwd, args) => this.store.d.repoOp(op, cwd, args, at),
+        (op, cwd, args) => this.store.d.readRepo(op, cwd, args, at),
         {
           repoPath: row.repoPath,
           parentBranch: row.parentBranch,
@@ -2515,19 +2514,8 @@ export class IssueGitWorkflowModule {
         createdAt: row.createdAt,
         finished: this.store.isClosed(row) || row.stage === 'review',
       }
-      // ONE machine query for the whole state (POD-7677): the daemon runs the probe over its
-      // local git. Test deps without it run the same function here, one request per git step.
       const machineId = row.machineId ?? undefined
-      const state = this.store.d.gitStateProbe
-        ? await this.store.d.gitStateProbe(target, machineId, this.store.now())
-        : await probeGitState(
-            {
-              repoOp: async (op, opCwd, args, onMachine) =>
-                await this.store.d.repoOp(op as never, opCwd, args, onMachine),
-            },
-            target,
-            this.store.now(),
-          )
+      const state = await this.store.d.gitState(target, machineId, this.store.now())
       // Discard it rather than overwrite the state the merge action settled.
       if (((await this.store.row(id))?.landedAt ?? null) !== landedAt) return undefined
       return { state, landedAt }

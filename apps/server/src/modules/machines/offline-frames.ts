@@ -164,7 +164,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   harnessHomeRemoveRequest: 'refuse',
   harnessCancelInstallRequest: 'refuse',
   machineUninstallRequest: 'refuse',
-  gitStateProbeRequest: 'refuse',
   desktopRequest: 'refuse',
   desktopHomeRequest: 'refuse',
 }

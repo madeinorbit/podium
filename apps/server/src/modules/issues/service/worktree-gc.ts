@@ -93,7 +93,7 @@ export class IssueWorktreeGcModule {
 
     await Promise.all(
       repoRows.map(async (repo) => {
-        const result = await this.store.d.repoOp(
+        const result = await this.store.d.readRepo(
           'worktreeList',
           repo.path,
           undefined,

@@ -10,11 +10,11 @@
  *   the tip of one watched ref, reported when it differs from the one last reported and once for a
  *   ref seen for the first time. The server stores it and refreshes the issues that watch the ref
  *   when a known tip moved.
- * - The MACHINE QUERY `gitStateProbeRequest` / `gitStateProbeResult`: the whole input of the git
+ * - The MACHINE QUERY `git.state`: the whole input of the git
  *   state probe goes down, the whole `IssueGitState` comes back. One request per probe instead of
  *   one per git step.
  */
-import { type GitProbeTarget, IssueGitState } from '@podium/model'
+import { type GitProbeTarget } from '@podium/model'
 import { z } from 'zod'
 
 /** The setting key: the refs this machine watches. */
@@ -92,22 +92,3 @@ export function gitProbeTargetFromWire(wire: GitProbeTargetWire): GitProbeTarget
   return { ...rest, ...(touched !== undefined ? { touched: new Set(touched) } : {}) }
 }
 
-/** server → daemon: probe one checkout's whole git state now (a machine query). */
-export const GitStateProbeRequestMessage = z.object({
-  type: z.literal('gitStateProbeRequest'),
-  requestId: z.string(),
-  target: GitProbeTargetWire,
-  /** The time the state is stamped with (`IssueGitState.updatedAt`), the server's clock. */
-  now: z.string(),
-})
-export type GitStateProbeRequestMessage = z.infer<typeof GitStateProbeRequestMessage>
-
-/** daemon → server: the whole state, or why there is none. */
-export const GitStateProbeResultMessage = z.object({
-  type: z.literal('gitStateProbeResult'),
-  requestId: z.string(),
-  ok: z.boolean(),
-  state: IssueGitState.optional(),
-  error: z.string().optional(),
-})
-export type GitStateProbeResultMessage = z.infer<typeof GitStateProbeResultMessage>

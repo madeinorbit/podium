@@ -1,3 +1,4 @@
+import './git-queries'
 import { handleCredentialExport, handleCredentialInstall } from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
 import {
@@ -22,7 +23,6 @@ import type { ControlHandlers, DaemonContext } from './context'
 import { discoveryHandlers } from './discovery'
 import { execHandlers } from './exec'
 import { fileHandlers } from './files'
-import { gitWatchHandlers } from './git-watch'
 import { handoffHandlers } from './handoff'
 import { homeHandlers } from './homes'
 import { reportInventory } from './inventory'
@@ -143,7 +143,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...machineQueryHandlers,
   ...machineReportHandlers,
   ...heldSessionHandlers,
-  ...gitWatchHandlers,
   agentRelayResult: (ctx, msg) => ctx.agentRelayHub.onResult(msg),
   // A Concertmaster's desktop (POD-7526): always answered, so the server never
   // waits for its timeout.

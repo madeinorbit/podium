@@ -1188,7 +1188,7 @@ export class IssueReportsModule {
       if (log === undefined) {
         const res = await this.store
           .resolveWorktreeMachine(r.machineId, r.repoPath)
-          .then((machineId) => this.store.deps.repoOp('log', r.repoPath, undefined, machineId))
+          .then((machineId) => this.store.deps.readRepo('log', r.repoPath, undefined, machineId))
           .catch(() => ({ ok: false, output: '' }))
         log = res.ok ? res.output : ''
         logs.set(checkout, log)

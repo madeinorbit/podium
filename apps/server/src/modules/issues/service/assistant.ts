@@ -100,10 +100,10 @@ export class IssueAssistantDigestModule {
     }))
     const [status, history] = await Promise.all([
       this.store.d
-        .repoOp('status', row.worktreePath, undefined, machineId)
+        .readRepo('status', row.worktreePath, undefined, machineId)
         .catch(() => ({ ok: false, output: '' })),
       this.store.d
-        .repoOp('log', row.worktreePath, undefined, machineId)
+        .readRepo('log', row.worktreePath, undefined, machineId)
         .catch(() => ({ ok: false, output: '' })),
     ])
     // The repository's other live, unarchived issues, in one SQL listing.

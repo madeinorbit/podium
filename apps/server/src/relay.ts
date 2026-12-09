@@ -1,3 +1,5 @@
+import './modules/git/queries'
+import { createGitReader, type GitReader } from './modules/git/read'
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
@@ -643,6 +645,7 @@ export interface RegistryModules {
   rpc: DaemonRpcService
   /** Asking a machine (POD-8022): the one door, `ask`, for server code and the tRPC query. */
   machineQueries: MachineQueryService
+  readRepo: GitReader
   costs: CostService
   /** Credential verification, attention, expiry, renewal and removal (§7, §8; Task 13). */
   credentialHealth: CredentialHealth
@@ -1909,6 +1912,7 @@ export class SessionRegistry {
       machineQueries.linkEnded(machineId, link)
       machineLinkRows.ended(machineId)
     })
+    const readRepo = createGitReader(machineQueries, (cwd) => machines.resolveMachine(undefined, cwd))
     const loginPropagation = new LoginPropagationService({
       store: this.store,
       machines,
@@ -2236,6 +2240,7 @@ export class SessionRegistry {
       machines,
       rpc,
       machineQueries,
+      readRepo,
       onSpawnTargetLogin: async ({ machineId, agentKind, ownerUserId }) =>
         await loginPropagation.trigger({
           targetMachineId: machineId,
@@ -2728,9 +2733,14 @@ export class SessionRegistry {
       agentProfiles,
       repoOp: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
       // One machine query answers an issue's whole git state (POD-7677).
-      gitStateProbe: async (target, machineId, now) =>
-        await rpc.gitStateProbe(gitProbeTargetToWire(target), now, machineId),
-      readRepo: async (op, cwd, args, machineId) => await rpc.repoOp(op, cwd, args, machineId),
+      gitState: async (target, machineId, now) => {
+        const answer = await machineQueries.ask(MACHINE_QUERY_KINDS.gitState,
+          machineId ?? await machines.resolveMachine(undefined, target.cwd),
+          { target: gitProbeTargetToWire(target), now })
+        if (!answer.ok || !answer.state) throw new Error(answer.error ?? 'The machine could not read the git state.')
+        return answer.state
+      },
+      readRepo,
       resolveMachine: async (requested, cwd) => {
         try {
           return await machines.resolveMachine(requested, cwd)
@@ -4093,7 +4103,7 @@ export class SessionRegistry {
       events: this.store.events,
       // Tier-3 recap watermarks persist per (reader, target).
       watermarks: this.store.readWatermarks,
-      repoOp: async (op, cwd, machineId) => await rpc.repoOp(op, cwd, undefined, machineId),
+      repoOp: async (op, cwd, machineId) => await readRepo(op, cwd, undefined, machineId),
       readTranscript: async (input) =>
         await rpc.readTranscript(input, {
           kind: 'system',
@@ -4842,7 +4852,7 @@ export class SessionRegistry {
           })
         const machineId =
           issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
-        const result = await rpc.repoOp(
+        const result = await readRepo(
           'revParseVerify',
           issue.repoPath,
           { ref: `refs/heads/${issue.branch}` },
@@ -4860,7 +4870,7 @@ export class SessionRegistry {
       resolveRefTip: async (issue, ref) => {
         const machineId =
           issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
-        const result = await rpc.repoOp(
+        const result = await readRepo(
           'revParseVerify',
           issue.repoPath,
           { ref: `refs/heads/${ref}` },
@@ -4878,7 +4888,7 @@ export class SessionRegistry {
       isAncestor: async (issue, ancestorSha, descendantSha) => {
         const machineId =
           issue.machineId ?? (await machines.pickMachineForRepo(undefined, issue.repoPath))
-        const result = await rpc.repoOp(
+        const result = await readRepo(
           'isMergedInto',
           issue.repoPath,
           { branch: ancestorSha, parentBranch: descendantSha },
@@ -5405,6 +5415,7 @@ export class SessionRegistry {
       updateFleetBridge,
       rpc,
       machineQueries,
+      readRepo,
       costs: new CostService(this.store, rpc),
       credentialHealth,
       credentialSwitch,
@@ -5721,7 +5732,7 @@ export class SessionRegistry {
             let lastCommit: string | undefined
             if (meta) {
               try {
-                const r = await rpc.repoOp('log', meta.cwd, undefined, meta.machineId)
+                const r = await readRepo('log', meta.cwd, undefined, meta.machineId)
                 if (r.ok) lastCommit = r.output.split('\n')[0]
               } catch {}
             }

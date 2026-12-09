@@ -214,12 +214,12 @@ export class RepoRegistry {
       // otherwise let `tf.dev~1` resolve and be stored as a branch.
       if (!isBranchName(name))
         throw new TRPCError({ code: 'BAD_REQUEST', message: `invalid branch name '${name}'` })
-      const rpc = this.sessionReg.modules.rpc
-      const found = await rpc.repoOp('revParseVerify', p, { ref: `refs/heads/${name}` }, mid)
+      const { readRepo } = this.sessionReg.modules
+      const found = await readRepo('revParseVerify', p, { ref: `refs/heads/${name}` }, mid)
       if (!found.ok) {
         // A repository that cannot resolve HEAD either did not answer; say that
         // rather than blaming the branch.
-        const head = await rpc.repoOp('revParseVerify', p, { ref: 'HEAD' }, mid)
+        const head = await readRepo('revParseVerify', p, { ref: 'HEAD' }, mid)
         if (!head.ok)
           throw new TRPCError({
             code: 'PRECONDITION_FAILED',
