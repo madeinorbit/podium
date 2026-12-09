@@ -20,11 +20,11 @@ import {
 import type { z } from 'zod'
 import type { FleetLogLevelDirector } from './fleet-director'
 import type { ClientLogLevelDirector } from './level-director'
-import type { CrashTelemetry, LogIngestService } from './service'
+import type { CrashTelemetry, WorkspaceLogIngest } from './service'
 
 /** Exactly what the logs family reaches. */
 export interface LogsState {
-  readonly ingest: LogIngestService
+  readonly ingest: WorkspaceLogIngest
   /**
    * The operator's reach into running clients (POD-1920). A second member on
    * this bundle for the same reason the telemetry emitter is one: exactly one

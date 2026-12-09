@@ -89,6 +89,10 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
       'Starts the installation: enrollment, update keys, server moves and the control socket.',
   },
   {
+    path: 'installation-services.ts',
+    reason: 'Builds the server move on the installation machine and checks it is capable.',
+  },
+  {
     path: 'live/live-composition.ts',
     reason: "Hands the installation machine to the workspace's repository registry.",
   },

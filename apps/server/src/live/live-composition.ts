@@ -143,6 +143,11 @@ export async function composeLive(
   const registry: SessionRegistry = await SessionRegistry.create(store, undefined, {
     // The data composition's ledger and executor registry: the registry composes none (POD-8101).
     data: api,
+    // The installation's services, built on this registry's parts: only a server with its own
+    // machine has them (POD-8148).
+    installation: installation.services ?? null,
+    // The process's log writers, one of each whatever number of workspaces it holds (POD-8148).
+    logWriters: process.logWriters,
     serverPlacement: process.serverPlacement,
     capabilities,
     instanceId: process.instanceId,
@@ -324,11 +329,6 @@ export async function composeLive(
         registry.modules.operations.engine.stop()
       },
     ],
-    // Release the per-origin client log descriptors. The sink writes synchronously, so
-    // nothing is buffered and this loses no records.
-    ['logs.close', () => registry.modules.logs.close()],
-    // The same, for the per-machine fleet descriptors (POD-3156).
-    ['fleetLogs.close', () => registry.modules.fleetLogs.close()],
     ['registry.dispose', () => registry.dispose()],
     ['data.close', () => api.close()],
   ]

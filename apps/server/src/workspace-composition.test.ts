@@ -27,6 +27,7 @@ import type { MemberOfRequest } from './identity/member-of-request'
 import { startInstallation } from './installation'
 import { composeLive, type LiveComposition } from './live/live-composition'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
+import { openProcessLogWriters } from './process-log-writers'
 import { resolveServerRole } from './roles'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { serverCapabilities } from './server-mode'
@@ -77,6 +78,7 @@ function selfHostedProcess(
     allowedOrigins: new Set(),
     observedRequest: (request) => request,
     memberOfRequest: new LifecyclePort<MemberOfRequest>('member of a bound request'),
+    logWriters: openProcessLogWriters(),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
   }
 }
@@ -121,6 +123,7 @@ describe('composeData and composeLive on SQLite', () => {
     else await api?.close()
     machine = undefined
     api = undefined
+    await process_.logWriters.close()
     await database.close()
     if (priorStateDir === undefined) delete process.env.PODIUM_STATE_DIR
     else process.env.PODIUM_STATE_DIR = priorStateDir

@@ -19,11 +19,13 @@ import type { LifecyclePort } from './composition/lifecycle-port'
 import type { ServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
+import type { BuildInstallationServices } from './installation-services'
 import type { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { DevelopmentRuntime } from './modules/updates/development-runtime'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
 import type { ChannelFeed } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
+import type { ProcessLogWriters } from './process-log-writers'
 import type { ServerRoleConfig } from './roles'
 import type { ServerCapabilities } from './server-mode'
 import type { StartServerOptions } from './server-options'
@@ -68,6 +70,12 @@ export interface InstallationFacts {
    * process's background worker child. A workspace's registry takes it.
    */
   readonly backgroundFileWork: { pause(): Promise<void>; resume(): void }
+  /**
+   * The installation's services that run on a workspace's parts (POD-8148): the server move,
+   * the update reconciler and their operation kinds. Set only under `capabilities.hostMachine`;
+   * `composeLive` hands it to the registry, which builds none of them itself.
+   */
+  readonly services: BuildInstallationServices | undefined
 }
 
 export interface ServerProcess {
@@ -132,6 +140,11 @@ export interface ServerProcess {
   readonly memberOfRequest: LifecyclePort<MemberOfRequest>
   /** A parent desktop app supervises this process (PODIUM_DESKTOP_SUPERVISED). */
   readonly desktopSupervised: boolean
+  /**
+   * This process's log writers (POD-8148): one client log ingestion, one fleet log store, one
+   * mobile versions file, whatever number of workspaces it holds. Closed after every registry.
+   */
+  readonly logWriters: ProcessLogWriters
   /** The installation's facts a registry takes, once `startInstallation` has read them. */
   readonly installation: LifecyclePort<InstallationFacts>
 }

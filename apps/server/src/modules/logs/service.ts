@@ -42,12 +42,19 @@
  * and a client whose crash report failed cannot do anything useful with the
  * error anyway. Failures degrade to a single server-side log line and a truthful
  * count in the response.
+ *
+ * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
+ * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
+ * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
+ * told to B's bus only. The files are not yet keyed by workspace (POD-8104 picks the folder
+ * from the id each call now carries).
  */
 
 import { join } from 'node:path'
 import type { LogOrigin, LogsCrashInput, LogsForwardInput } from '@podium/commands'
 import { createLogger, type LogRecord } from '@podium/logger'
 import type { FileSink } from '@podium/logger/node'
+import type { WorkspaceId } from '@podium/model'
 import { type CrashStore, createCrashStore } from '@podium/runtime/crash-store'
 import { logDir } from '@podium/runtime/run-registry'
 import { QueuedRecordWriter } from './queued-writer'
@@ -90,25 +97,32 @@ export interface CrashTelemetry {
   recordCrash(err: unknown): void
 }
 
+/**
+ * A stored crash, for a composition root that publishes it on the bus
+ * (podium-cloud's analytics plugin forwards these to error tracking).
+ *
+ * Same contract as the telemetry hop in {@link LogIngestService.crash}:
+ * best-effort, AFTER the durable write, isolated. It is handed the error and
+ * the origin and deliberately NOT `input.snapshot` — the ring buffer is what
+ * makes the durable event useful to support here, and it is not something an
+ * observer should be able to forward anywhere else.
+ */
+export type CrashObserver = (event: {
+  origin: LogsCrashInput['origin']
+  err: unknown
+  crashId?: string
+}) => void
+
+/** Who an ingest call is for: the workspace whose client sent it, and its crash observer. */
+export interface IngestCaller {
+  readonly workspaceId: WorkspaceId
+  readonly onCrash?: CrashObserver
+}
+
 export interface LogIngestDeps {
   /** Defaults to `<stateDir>/logs/clients`. */
   dir?: string
   crashStore?: CrashStore
-  /**
-   * A stored crash, for a composition root that publishes it on the bus
-   * (podium-cloud's analytics plugin forwards these to error tracking).
-   *
-   * Same contract as the telemetry hop in {@link LogIngestService.crash}:
-   * best-effort, AFTER the durable write, isolated. It is handed the error and
-   * the origin and deliberately NOT `input.snapshot` — the ring buffer is what
-   * makes the durable event useful to support here, and it is not something an
-   * observer should be able to forward anywhere else.
-   */
-  onCrash?: (event: {
-    origin: LogsCrashInput['origin']
-    err: unknown
-    crashId?: string
-  }) => void
   /** Injected by tests. Production uses the chunk-2 rotating file sink. */
   createSink?: (path: string) => FileSink
   maxOriginFiles?: number
@@ -175,7 +189,6 @@ export function taggedRecord(record: Record<string, unknown>, origin: LogOrigin)
 
 export class LogIngestService {
   private readonly crashStore: CrashStore
-  private readonly onCrash: LogIngestDeps['onCrash']
   /**
    * THE SHARED PRIMITIVE, configured with this service's policy. Everything
    * about WHEN and HOW MUCH gets written lives there; everything about WHERE and
@@ -185,7 +198,6 @@ export class LogIngestService {
 
   constructor(deps: LogIngestDeps = {}) {
     this.crashStore = deps.crashStore ?? createCrashStore()
-    this.onCrash = deps.onCrash
     this.writer = new QueuedRecordWriter({
       dir: deps.dir ?? join(logDir(), 'clients'),
       kind: 'client',
@@ -212,7 +224,7 @@ export class LogIngestService {
    * look identical — and the reader of `clients/web-m1.ndjson` is not holding
    * this process's counters.
    */
-  forward(input: LogsForwardInput): ForwardResult {
+  forward(_caller: IngestCaller, input: LogsForwardInput): ForwardResult {
     const key = originKey(input.origin)
     const dropped = input.dropped ?? 0
     if (this.writer.closed) {
@@ -242,7 +254,7 @@ export class LogIngestService {
   }
 
   /** Drops THIS SERVER made under its own backpressure, for this origin. */
-  serverDroppedFor(origin: LogOrigin): number {
+  serverDroppedFor(_caller: IngestCaller, origin: LogOrigin): number {
     return this.writer.droppedFor(originKey(origin))
   }
 
@@ -255,7 +267,7 @@ export class LogIngestService {
    * turning the tier off takes effect without a restart, and a second gate here
    * would be a second answer to the same question.
    */
-  crash(input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
+  crash(caller: IngestCaller, input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
     const stored = this.crashStore.record({
       origin: input.origin,
       err: input.err,
@@ -300,7 +312,7 @@ export class LogIngestService {
     // same reasons: best-effort, after the durable write, isolated, and the wire
     // error passes through unrebuilt. The SNAPSHOT STAYS HERE — see `onCrash`.
     try {
-      this.onCrash?.({
+      caller.onCrash?.({
         origin: input.origin,
         err: input.err,
         ...(stored ? { crashId: stored.id } : {}),
@@ -322,5 +334,35 @@ export class LogIngestService {
    */
   async close(): Promise<void> {
     await this.writer.close()
+  }
+}
+
+/**
+ * ONE WORKSPACE'S DOOR TO THE PROCESS'S LOG INGESTION (POD-8148): what `logs.forward` and
+ * `logs.crash` call. It names its workspace on every call and owns the workspace's crash
+ * observer (its registry emits `client.crashed` on its own bus). It owns no file: the process
+ * closes the service.
+ */
+export class WorkspaceLogIngest {
+  private readonly caller: IngestCaller
+
+  constructor(
+    private readonly shared: LogIngestService,
+    workspaceId: WorkspaceId,
+    onCrash?: CrashObserver,
+  ) {
+    this.caller = { workspaceId, ...(onCrash ? { onCrash } : {}) }
+  }
+
+  forward(input: LogsForwardInput): ForwardResult {
+    return this.shared.forward(this.caller, input)
+  }
+
+  serverDroppedFor(origin: LogOrigin): number {
+    return this.shared.serverDroppedFor(this.caller, origin)
+  }
+
+  crash(input: LogsCrashInput, telemetry?: CrashTelemetry): CrashResult {
+    return this.shared.crash(this.caller, input, telemetry)
   }
 }

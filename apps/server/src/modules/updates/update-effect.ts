@@ -25,7 +25,7 @@ import type { EffectExecutorRegistry } from '../effects/registry'
 import type { EffectsRunner } from '../effects/runner'
 import { operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
-import { UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
+import { notAvailableOnThisServer, UPDATE_EFFECT_KIND } from '../operations/instance-effect-kinds'
 import { NO_TARGET } from '../sync-write/registry'
 import { logWaveDecision, type UpdateStartPorts, updateStartPlan } from './handlers'
 import { UPDATE_OPERATION_KIND, type UpdateOperationContext, type UpdateSurface } from './operation'
@@ -61,6 +61,12 @@ export function registerUpdateEffect(deps: {
   readonly runner: Pick<EffectsRunner, 'poke'>
   readonly engine: OperationEngine
   readonly hostMachine: HostMachine
+  /**
+   * Whether this server has the installation's services (POD-8148): the `update` operation
+   * kind is registered only with them. Without them a record fails with
+   * `not_available_on_this_server`; it does not wait for ports that never come.
+   */
+  readonly installed: boolean
 }): UpdateEffects {
   let bound: UpdateStartPorts | undefined
   /** In-flight route calls' ports, by the record each one created. */
@@ -82,8 +88,9 @@ export function registerUpdateEffect(deps: {
         deps.hostMachine !== null && target.id === deps.hostMachine.id
           ? undefined
           : { kind: 'invalid', details: ['target'] },
-      ready: (record) => portsFor(record.id) !== undefined,
+      ready: (record) => !deps.installed || portsFor(record.id) !== undefined,
       prepare: async (record, input) => {
+        if (!deps.installed) return { refused: notAvailableOnThisServer('A server update') }
         const ports = portsFor(record.id)
         handed.delete(record.id)
         if (ports === undefined) {

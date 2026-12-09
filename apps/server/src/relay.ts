@@ -1,6 +1,5 @@
 import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
-import { join } from 'node:path'
 import type { BlobStore } from '@podium/blob-store'
 import { LocalBlobStorage } from '@podium/blob-store/local'
 import { type HumanCeiling, workflowAssignInput } from '@podium/commands'
@@ -57,10 +56,7 @@ import {
   MACHINE_QUERY_KINDS,
   parseCheckoutTopicId,
   platformTargetFor,
-  SERVER_MOVE_CAPABILITY,
-  SERVER_MOVE_VAULT_KEY_CAPABILITY,
   SubscriptionRegistry,
-  wireSchemaDigest,
 } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -78,7 +74,6 @@ import {
 import { resolveSpawnDefaults } from '@podium/runtime'
 import { durableSessionLabel } from '@podium/runtime/instance'
 import { stateDir } from '@podium/runtime/local-machine'
-import { prepareSourceDaemonCutover } from '@podium/runtime/transfer-lifecycle'
 import {
   FeedIdentityRegistry,
   kernelVisibilityResolver,
@@ -92,7 +87,6 @@ import { IssueAttachOrchestrator } from './application/issue-attach-orchestrator
 import { bootStage } from './boot-timing'
 import { serverBuildVersion } from './build-version'
 import { capabilityPrincipalResolver } from './capability-principal'
-import { clientRelocations } from './client-relocation'
 import { codexAuthorizerFor } from './codex-machine'
 import {
   attributionOf,
@@ -110,11 +104,11 @@ import { DaemonLinks } from './gateway/daemon-link-kind'
 import { DaemonMux } from './gateway/daemon-mux'
 import { FeedPosition } from './gateway/feed-position'
 import { MemberAccessFollower } from './gateway/member-access-follower'
-import { MobileClientVersions } from './gateway/mobile-client-versions'
 import { PresenceRouting } from './gateway/presence-routing'
 import { createDaemonTopicIngress } from './gateway/topic-ingress'
 import { daemonTopicProducer, type TopicProducers, TopicRouting } from './gateway/topic-routing'
 import type { MemberCredentials } from './identity/member-credentials'
+import { type BuildInstallationServices, buildInstallationServices } from './installation-services'
 import { checkIssueAccess, mayReachPrivate } from './issue-authz'
 import { composeWorkspaceLedger, type WorkspaceLedger } from './ledger-composition'
 import {
@@ -231,9 +225,9 @@ import { localRefreshOf } from './modules/local-refresh'
 import { LockCommandDispatcher } from './modules/lock/registry'
 import { LockService } from './modules/lock/service'
 import { FleetLogLevelDirector } from './modules/logs/fleet-director'
-import { FleetLogStore } from './modules/logs/fleet-store'
+import type { FleetLogStore } from './modules/logs/fleet-store'
 import { ClientLogLevelDirector } from './modules/logs/level-director'
-import { LogIngestService } from './modules/logs/service'
+import { WorkspaceLogIngest } from './modules/logs/service'
 import {
   cancelMachineCommand,
   getMachineCommand,
@@ -283,17 +277,8 @@ import { AccountQuotaTopic, AccountUsageTopic } from './modules/quota-history/qu
 import { QuotaSampler } from './modules/quota-history/service'
 
 import { registerRecordCommands } from './modules/records/register'
-import {
-  restartSourceAfterRecovery,
-  retireSourceAfterTransfer,
-} from './modules/server-transfer/lifecycle'
-import { serverMoveOperationKind } from './modules/server-transfer/operation'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
-import { serverTransferRpcAdapter } from './modules/server-transfer/rpc-adapter'
-import type { ServerTransferTargetState } from './modules/server-transfer/service'
-import { ServerTransferService } from './modules/server-transfer/service'
-import { sourceTransferFence } from './modules/server-transfer/source-fence'
-import { readPromotedTargetMetadata } from './modules/server-transfer/target-status'
+import type { ServerTransferService } from './modules/server-transfer/service'
 import { accessStopOf, registerAccessStopHandlers } from './modules/sessions/access-stop-command'
 import { AccessStopHolds } from './modules/sessions/access-stop-holds'
 import type { HeadlessService } from './modules/sessions/headless'
@@ -349,13 +334,9 @@ import { legacyMutationFallback } from './modules/sync-write/legacy-receipt'
 import { registerOutboxCommands } from './modules/sync-write/outbox-commands'
 import { SyncWriteRegistry } from './modules/sync-write/registry'
 import { GRANT_EVENT_KIND } from './modules/updates/grant-cause'
-import {
-  createUpdateFleetBridge,
-  exclusiveUpdateVersion,
-  updateOperationKind,
-} from './modules/updates/operation'
+import { createUpdateFleetBridge, exclusiveUpdateVersion } from './modules/updates/operation'
 import { updateOperationObserver } from './modules/updates/operation-observer'
-import { UpdateReconciler } from './modules/updates/reconciler'
+import type { UpdateReconciler } from './modules/updates/reconciler'
 import { type ChannelFeed, resolveReleaseTarget } from './modules/updates/release-target'
 import type { ServerPlacement } from './modules/updates/service'
 import { UpdatesService } from './modules/updates/service'
@@ -364,6 +345,7 @@ import { readUsageSummary } from './modules/usage-summary'
 import { WorkflowService } from './modules/workflows/service'
 import { asSystemWrite } from './plain-command-scope'
 import { privateResourceAccess } from './private-resources'
+import { openProcessLogWriters, type ProcessLogWriters } from './process-log-writers'
 import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
@@ -418,6 +400,22 @@ interface SessionRegistryOptions {
    * build one): it composes the same pair for its store (`composeWorkspaceLedger`).
    */
   data?: WorkspaceLedger
+  /**
+   * THE INSTALLATION'S SERVICES (POD-8148, installation-services.ts): the server move, the
+   * update reconciler and their operation kinds, built by the installation on this
+   * registry's parts. `null`: none, as on a server without its own machine; the
+   * `server.update` and `server.move` effects then fail with `not_available_on_this_server`.
+   * Absent (a registry built alone, as tests and scripts build one): built as a self-hosted
+   * install builds them, when its capabilities have a host machine.
+   */
+  installation?: BuildInstallationServices | null
+  /**
+   * THE PROCESS'S LOG WRITERS (POD-8148, process-log-writers.ts): the client log ingestion,
+   * the fleet log store and the mobile versions file, one of each per process, which the
+   * process closes. Absent (a registry built alone): the registry opens its own and closes
+   * them when it is disposed.
+   */
+  logWriters?: ProcessLogWriters
   serverPlacement?: ServerPlacement
   /** What this server's mode allows (server-mode.ts). Absent: a self-hosted install. */
   capabilities?: ServerCapabilities
@@ -644,7 +642,11 @@ export interface RegistryModules {
   credentialSwitch: CredentialSwitcher
   /** Sign in with ChatGPT, and the keeper of those sign-ins (§11; Task 14). */
   chatgptPlan: ChatgptPlanService
-  serverTransfer: ServerTransferService
+  /**
+   * The server move (POD-8148): the installation's, so OPTIONAL. Present only on a server with
+   * its own machine, whose installation built it on this registry's parts.
+   */
+  serverTransfer?: ServerTransferService
   loginPropagation: LoginPropagationService
   nativeLogin: NativeLoginService
   /** Signing in to a subscription in a home on a machine (§6 way 2; Task 9). */
@@ -733,8 +735,8 @@ export interface RegistryModules {
    *  exposed here so router procs reach it through the module seam. */
   perf: PerfRegistry
   /** Client log + crash ingestion (chunk 3 of the logging strategy) — the
-   *  service behind `logs.forward` / `logs.crash`. */
-  logs: LogIngestService
+   *  door behind `logs.forward` / `logs.crash` to the process's one service (POD-8148). */
+  logs: WorkspaceLogIngest
   /** The operator's runtime log-level control over connected clients — the
    *  service behind `logs.setLevel` (POD-1920). Holds no state: it selects
    *  connections and pushes a frame. */
@@ -812,7 +814,8 @@ function parkingFactsView(session: Session): ParkingFactsSession {
  * (or the store's aggregate repositories) directly.
  */
 export class SessionRegistry {
-  private mobileVersions?: MobileClientVersions
+  /** The log writers this registry opened itself, when it was built alone (POD-8148). */
+  private readonly ownLogWriters: ProcessLogWriters | undefined
   /** The workspace this registry serves: its store's. Every principal made
    *  for a call into this registry names it (POD-7483). */
   get workspaceId(): WorkspaceId {
@@ -1119,12 +1122,16 @@ export class SessionRegistry {
       this.now,
       async (fn) => await this.store.transact(fn),
     )
-    // Client log + crash ingestion (chunk 3 of the logging strategy). Built at
-    // the composition root like every other service; its file sinks open lazily
-    // on the first forwarded batch, so a server nobody forwards to opens none.
-    const logs = new LogIngestService({
-      onCrash: (event) => this.bus.emit('client.crashed', event),
-    })
+    // THE PROCESS'S LOG WRITERS (POD-8148): one of each per process, whatever number of
+    // workspaces it holds. A registry built alone opens its own and closes them at dispose.
+    this.ownLogWriters = options.logWriters ? undefined : openProcessLogWriters()
+    const logWriters = options.logWriters ?? (this.ownLogWriters as ProcessLogWriters)
+    // Client log + crash ingestion (chunk 3 of the logging strategy), through this
+    // workspace's door: it names the workspace on each call, and a crash its clients report
+    // reaches this registry's bus only.
+    const logs = new WorkspaceLogIngest(logWriters.logs, this.store.workspaceId, (event) =>
+      this.bus.emit('client.crashed', event),
+    )
     const sessionInstructions = new SessionInstructionRegistry()
     // MESSAGE CONTEXT PROVIDERS (POD-7777): what the server may put in front of
     // a message to a session, composed once when it is first handed on.
@@ -1147,25 +1154,12 @@ export class SessionRegistry {
     // THE CLIENT CONNECTION SET, built before the sessions service that reads it:
     // the gateway owns it (POD-390), and the mux below is what mutates it.
     const clientRegistry = new ClientRegistry()
-    // Plaintext claims live only until this source tells its already-authenticated
-    // browser sockets to leave. Their hashes enter the final portable snapshot.
-    const relocations = clientRelocations({
-      codes: options.clientRelocationCodes,
-      clients: () => clientRegistry.values(),
-      // The socket was admitted by memberOfRequest; the current row could
-      // have been disabled since then.
-      accountFor: async (memberId) => (await this.store.users.get(memberId))?.accountId,
-    })
     // The operator's log-level valve over that same connection set (POD-1920).
     // Stateless: it selects connections and delivers a frame, so a client that
     // reconnects is back at its own default with nothing to clean up.
     const clientLogLevels = new ClientLogLevelDirector(clientRegistry)
-    // FLEET DAEMON LOG CAPTURE (POD-3156, POD-3184). The store's file sinks open
-    // lazily on the first batch, and a daemon now forwards `warn`+ without being
-    // asked — so a server with a healthy remote fleet opens a file per machine
-    // and writes very little to it, and one whose only daemon is its own process
-    // still opens nothing (that daemon does not forward outside a raise).
-    const fleetLogs = new FleetLogStore()
+    // FLEET DAEMON LOG CAPTURE (POD-3156, POD-3184): the process's store (POD-8148).
+    const fleetLogs = logWriters.fleetLogs
 
     const issueAccess = new DurableIssueAccessIndex(
       this.store.issues,
@@ -1889,172 +1883,6 @@ export class SessionRegistry {
       mayUseMachine,
     })
     machines.onLinkEnded((machineId, link) => machineQueries.linkEnded(machineId, link))
-    // ONE machines read, then a pure per-machine answer (POD-3257). The
-    // single-machine dep below is this one applied to one id, so the eligibility
-    // rules cannot drift between the fleet path and the point lookup — and a
-    // caller looping over the fleet no longer re-reads the whole table per
-    // machine.
-    const targetStateResolver = async (): Promise<
-      (machineId: MachineId) => ServerTransferTargetState
-    > => {
-      const byId = new Map((await machines.listMachines()).map((m) => [m.id, m] as const))
-      const digest = wireSchemaDigest()
-      return (machineId) => {
-        const machine = byId.get(machineId)
-        return {
-          exists: machine !== undefined && !machine.revokedAt,
-          online: machines.hasDaemon(machineId),
-          capable:
-            machine?.wireSchemaDigest === digest &&
-            machine.serverMoveEligibility?.eligible === true,
-          // POD-2700. `undefined` components mean NOT RECORDED, which must not
-          // refuse — same reading as everywhere else — so only an evaluated row
-          // that lacks the component answers `false`.
-          hasDaemon:
-            machine?.serviceAssignment?.agentExecution === true &&
-            machine.availability?.daemon === true,
-          vaultKeyHandover:
-            machine?.deliveryCaps?.includes(SERVER_MOVE_VAULT_KEY_CAPABILITY) === true,
-        }
-      }
-    }
-    // The order the source's writers stop in for a transfer snapshot, and
-    // restart in after it: the mirror pauses before the portable fence goes up
-    // (modules/server-transfer/source-fence.ts).
-    const sourceFence = sourceTransferFence({
-      daemon: () => this.localDaemonPortableState,
-      background: options.backgroundFileWork,
-      mirror: {
-        pause: async () => await memory.pauseMirroringForTransfer(),
-        resume: async () => await memory.resumeMirroringAfterTransfer(),
-      },
-      portable: portableStateFence,
-      store: {
-        begin: async () => await this.store.beginTransferFence(),
-        end: async () => await this.store.endTransferFence(),
-      },
-    })
-    const serverTransfer = new ServerTransferService({
-      stateRoot: stateDir(),
-      sourceInstanceId: options.instanceId,
-      hostMachine: this.store.hostMachine,
-      sourceFeedIdentity: async () => {
-        const identity = await feedPosition.identity()
-        return { feedId: identity.feedId, feedEpoch: identity.epoch }
-      },
-      sourceApplicationVersion: options.targetVersion?.() ?? 'dev',
-      sourceSchemaVersion: () => this.store.schemaVersionForTransfer(),
-      sourceWireSchemaDigest: wireSchemaDigest(),
-      sourceCapable: async () => {
-        if (!this.store.hostMachine) return false
-        const source = (await machines.listMachines()).find(
-          (machine) => machine.id === this.store.hostMachine?.id,
-        )
-        return (
-          source?.online === true &&
-          source.wireSchemaDigest === wireSchemaDigest() &&
-          source.deliveryCaps?.includes(SERVER_MOVE_CAPABILITY) === true
-        )
-      },
-      rpc: serverTransferRpcAdapter(rpc),
-      // Credential management design §7: the data key moves in promotion, only to a
-      // target the server itself judged not `plain`.
-      // Read through at each use: the store opens its vault at boot, after which
-      // this always answers; a registry built over a bare store still constructs.
-      vault: {
-        state: () => this.store.vault.state(),
-        status: () => this.store.vault.status(),
-        exportDataKey: () => this.store.vault.exportDataKey(),
-      },
-      targetLinkKind: (machineId) => this.daemonLinks.daemonLinkKind(machineId),
-      localPromotedTransfer: () => readPromotedTargetMetadata(stateDir()),
-      // ONE machines read for the whole fleet (POD-3257). The per-machine form
-      // delegates to it: asking `targetState` inside a loop is what re-read the
-      // whole table per machine, which is quadratic and a round trip each on a
-      // networked backend.
-      targetStateResolver,
-      targetState: async (machineId) => (await targetStateResolver())(machineId),
-      endpointHandoff: {
-        registeredMachineIds: async () =>
-          (await machines.listMachines())
-            .filter(
-              (machine) =>
-                !machine.revokedAt &&
-                machine.serviceAssignment?.agentExecution === true &&
-                machine.availability?.daemon === true,
-            )
-            .map((machine) => machine.id),
-        onlineMachineIds: () => machines.onlineMachineIds(),
-        probeCandidate: async (input) => {
-          const endpoint = new URL(
-            `/server-transfer/candidate/${input.transferId}`,
-            input.publicUrl,
-          )
-          const response = await fetch(endpoint, {
-            headers: { authorization: `Bearer ${input.reachabilityToken}` },
-            signal: AbortSignal.timeout(10_000),
-          })
-          if (!response.ok) throw new Error(`target candidate returned HTTP ${response.status}`)
-          const proof = (await response.json()) as Record<string, unknown>
-          if (
-            proof.transferId !== input.transferId ||
-            proof.manifestDigest !== input.manifestDigest ||
-            proof.targetMachineId !== input.targetMachineId
-          ) {
-            throw new Error('target candidate reachability proof does not match the move')
-          }
-        },
-        probeMachine: async (input, machineId) => {
-          const result = await rpc.serverEndpointProbe(input, machineId)
-          return result.ok && result.operation === 'probe' && result.transferId === input.transferId
-            ? { ok: true }
-            : { ok: false, error: result.error ?? 'endpoint probe was refused' }
-        },
-        commitMachine: async (input, machineId) => {
-          const result = await rpc.serverEndpointCommit(input, machineId)
-          return result.ok &&
-            result.operation === 'commit' &&
-            result.transferId === input.transferId
-            ? { ok: true }
-            : { ok: false, error: result.error ?? 'endpoint commit was refused' }
-        },
-        resumeMachine: async (transferId, machineId) => {
-          const result = await rpc.serverEndpointResume(transferId, machineId)
-          return result.ok && result.operation === 'resume' && result.transferId === transferId
-            ? { ok: true }
-            : { ok: false, error: result.error ?? 'endpoint resume was refused' }
-        },
-        prepareClientRelocations: relocations.prepare,
-        cancelClientRelocations: relocations.cancel,
-        relocateClients: (input) => {
-          const claimFor = relocations.take(input.operationId)
-          for (const client of clientRegistry.values()) {
-            const claimToken = claimFor(client.id)
-            clientRegistry.deliverAccountEvent(client, {
-              type: 'serverRelocation',
-              transferId: input.transferId,
-              publicUrl: input.publicUrl,
-              ...(claimToken ? { claimToken } : {}),
-            })
-          }
-        },
-      },
-      sourceHealthy: () => this.store.checkpointForTransfer(),
-      checkpoint: () => this.store.checkpointForTransfer(),
-      fence: async () => await sourceFence.fence(),
-      releaseFence: async () => {
-        await sourceFence.releaseFence()
-        await machines.resumeAfterTransferFence()
-      },
-      demoteSource: ({ transferId, publicUrl }) => {
-        prepareSourceDaemonCutover({ transferId, serverUrl: publicUrl })
-      },
-      // The service fsyncs committed before this callback. Desktop continuity
-      // therefore sees matching daemon config + committed journal before exit.
-      afterJournalCommitted: options.afterServerMoveJournalCommitted,
-      afterCommitted: ({ serverUrl }) => retireSourceAfterTransfer(serverUrl),
-      afterRecoveredAbort: () => restartSourceAfterRecovery(),
-    })
     const loginPropagation = new LoginPropagationService({
       store: this.store,
       machines,
@@ -5187,30 +5015,60 @@ export class SessionRegistry {
     })
 
     /**
-     * DURABLE OPERATIONS, AND THE ONE KIND THIS BINARY KNOWS (POD-2097/POD-2098).
-     *
-     * The registry is named on the module seam precisely so this registration is
-     * a line a reviewer can see rather than a reach-through from inside the
-     * engine. Registering `update` here — next to the `UpdatesService` it drives
-     * — is what turns "an update" from four independently polled facts into one
-     * object with an id, a plan and an outcome (spec §3.0/§3.1).
+     * DURABLE OPERATIONS (POD-2097/POD-2098). The kinds this binary knows, `update` and
+     * `server-move`, are the installation's (POD-8148): its services register them below.
      */
     // Declared before the engine it reads and after the service it drives, which
     // is the only order the cycle allows: the engine's `onChanged` has to be
     // able to reach the reconciler, and the reconciler has to be able to ask the
     // engine whether an operation is active. Both reads are lazy, so neither
     // half captures the other's construction moment.
-    const updateReconciliation = new LifecyclePort<
-      Pick<UpdateReconciler, 'onOperationStarted' | 'onOperationSettled'>
-    >('update transition reconciliation')
+    const updateReconciliation = new LifecyclePort<{
+      readonly reconciler:
+        | Pick<UpdateReconciler, 'onOperationStarted' | 'onOperationSettled'>
+        | undefined
+    }>('update transition reconciliation')
     const operationsModule = createOperations({
       store: this.store.operations,
       startCleanupWorker: !backgroundDisabled,
-      onChanged: updateOperationObserver(updatesService, updateReconciliation.read),
+      onChanged: updateOperationObserver(
+        updatesService,
+        () => updateReconciliation.read().reconciler,
+      ),
     })
-    operationsModule.kinds.register(updateOperationKind())
-    operationsModule.kinds.register(serverMoveOperationKind(serverTransfer))
     operations = operationsModule
+    /**
+     * THE INSTALLATION'S SERVICES (POD-8148, installation-services.ts): the server move, the
+     * standing update reconciliation and the `update` / `server-move` operation kinds. Built
+     * by the installation on this workspace's parts, here, where the engine exists and before
+     * the boot recovery runs: a record or an operation adopted at boot finds its kind. None on
+     * a server without its own machine.
+     */
+    const buildInstallation =
+      options.installation === undefined
+        ? this.capabilities.hostMachine
+          ? buildInstallationServices
+          : null
+        : options.installation
+    const installation = buildInstallation?.({
+      store: this.store,
+      instanceId: options.instanceId,
+      targetVersion: options.targetVersion,
+      feedIdentity: async () => await feedPosition.identity(),
+      machines,
+      rpc,
+      daemonLinks: this.daemonLinks,
+      clients: clientRegistry,
+      clientRelocationCodes: options.clientRelocationCodes,
+      memory,
+      localDaemonPortableState: () => this.localDaemonPortableState,
+      backgroundFileWork: options.backgroundFileWork,
+      portableStateFence,
+      afterServerMoveJournalCommitted: options.afterServerMoveJournalCommitted,
+      updates: updatesService,
+      operations: operationsModule,
+    })
+    updateReconciliation.install({ reconciler: installation?.updatesReconciler })
     /**
      * The wave's own events are the operation's heartbeat (§3.3). Wired to the
      * daemon frames and the connection edges rather than to a poll, so a step's
@@ -5228,19 +5086,6 @@ export class SessionRegistry {
     targetChanged = async () => {
       await updateFleetBridge.onTargetChanged()
     }
-    /**
-     * THE STANDING RECONCILIATION (§3.6, POD-2105). Offline machines are
-     * `deferred` at plan time so an update can finish without them; this is what
-     * converges them afterwards, on their own reconnect, with no operation and
-     * no second click.
-     */
-    const updatesReconciler = new UpdateReconciler({
-      updates: updatesService,
-      operationActive: async () =>
-        (await operationsModule.engine.active(LIFECYCLE_EXCLUSION_GROUP)) !== undefined,
-    })
-    updateReconciliation.install(updatesReconciler)
-    const reconciler = updatesReconciler
     this.bus.on('machine.connected', ({ machineId }) => {
       // The daemon's hello — and therefore the version it just booted with — is
       // already recorded by the time this fires: `recordHelloBuild` precedes
@@ -5251,7 +5096,7 @@ export class SessionRegistry {
       // deliberately does not wait for either task (rule 51 case 3).
       return Promise.all([
         updateFleetBridge.onFleetChanged(),
-        reconciler.onMachineConnected(machineId),
+        installation?.updatesReconciler.onMachineConnected(machineId),
       ])
     })
     this.bus.on('machine.disconnected', () => updateFleetBridge.onFleetChanged())
@@ -5549,7 +5394,7 @@ export class SessionRegistry {
       checkouts: this.checkouts,
       updates: updatesService,
       operations: operationsModule,
-      updatesReconciler: reconciler,
+      ...(installation ? { updatesReconciler: installation.updatesReconciler } : {}),
       updateFleetBridge,
       rpc,
       machineQueries,
@@ -5557,7 +5402,7 @@ export class SessionRegistry {
       credentialHealth,
       credentialSwitch,
       chatgptPlan,
-      serverTransfer,
+      ...(installation ? { serverTransfer: installation.serverTransfer } : {}),
       loginPropagation,
       nativeLogin,
       homeSignIn,
@@ -5704,6 +5549,7 @@ export class SessionRegistry {
       runner: this.effectsRunner,
       engine: operationsModule.engine,
       hostMachine: this.store.hostMachine,
+      installed: installation !== undefined,
     })
     registerServerMoveEffect({
       executors: effectExecutors,
@@ -5957,8 +5803,8 @@ export class SessionRegistry {
     // that both surfaces arrive on the same socket.
     // The CLIENT plane's mux. Every client frame is session-owned today except
     // `ping`, which the mux answers itself — see gateway/client-frame-routing.ts.
-    const mobileVersions = new MobileClientVersions(join(stateDir(), 'mobile-client-versions.json'))
-    this.mobileVersions = mobileVersions
+    // The mobile client versions seen: the process's one file (POD-8148).
+    const mobileVersions = logWriters.mobileVersions
     // A MEMBER'S ACCESS CHANGED ON ANOTHER PROCESS (POD-7288): the store's signal and a poll
     // read the member's row again for every member with a socket here.
     const memberClientGateway = new LifecyclePort<Pick<ClientMux, 'applyAccessChange'>>(
@@ -6242,7 +6088,6 @@ export class SessionRegistry {
     await Promise.allSettled(this.backgroundTasks)
     this.unsubscribeAccessChanges?.()
     await this.memberAccess.close()
-    this.mobileVersions?.close()
     // FIRST, and before store.close() further down the shutdown's persist list:
     // the memory service owns paced loops (transcript mirror + FTS indexer) that
     // keep writing to the store on later turns. Left running they woke after the
@@ -6272,6 +6117,8 @@ export class SessionRegistry {
     await this.modules.sessions.dispose()
     // POD-7585: last, once nothing else commits: the next start has no tail to replay.
     await this.ledger.authority.flushAccessMoves()
+    // The log writers of a registry built alone; a process closes its own (POD-8148).
+    await this.ownLogWriters?.close()
   }
 
   /** One bounded steward job with

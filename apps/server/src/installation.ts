@@ -71,6 +71,7 @@ import { createSyncPipe, type SyncPipe } from './gateway/sync-pipe'
 import { hostSignIns } from './host-sign-ins'
 import { isAllowedHttpOrigin } from './http-cors'
 import { MemberHasNoAccount } from './identity/member-credentials'
+import { buildInstallationServices } from './installation-services'
 import type { LiveComposition } from './live/live-composition'
 import type { memberLinks } from './member-links'
 import {
@@ -79,6 +80,7 @@ import {
 } from './migrations/artifact-key-conversion'
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
+import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { serverMoveAuthorization } from './modules/server-transfer/authorization'
@@ -87,6 +89,7 @@ import {
   reconcileSafeServerTransferBoot,
 } from './modules/server-transfer/journal'
 import { serverMoveFaultHook } from './modules/server-transfer/operation'
+import type { ServerTransferService } from './modules/server-transfer/service'
 import {
   readNewestTargetPromotionMetadata,
   readPromotedTargetMetadata,
@@ -183,7 +186,6 @@ export class InstallationChildren {
     private readonly process: ServerProcess,
     /** Where the Sync child runs: `off`, the production command, or a test's command. */
     readonly syncChildPlacement: 'child' | 'off' | { readonly command: () => ChildCommand },
-    private readonly servedEffectKinds: () => readonly string[],
   ) {
     this.syncPipe =
       syncChildPlacement === 'off' || process.rehearsal || process.recoveryOnly
@@ -253,10 +255,11 @@ export class InstallationChildren {
         : (placement as { command: () => ChildCommand }).command
     this.syncChild = new ChildSupervisor({
       name: 'sync',
-      // Read at every start: a restart gets a new secret (Windows) and the served kinds now.
+      // Read at every start: a restart gets a new secret (Windows). The served kinds are the
+      // build's list, whether or not this process holds a workspace (POD-8148).
       command: () => {
         this.syncChildReadyPort = undefined
-        this.syncChildCommand = withSyncChildEffectKinds(command(), this.servedEffectKinds())
+        this.syncChildCommand = withSyncChildEffectKinds(command(), SERVED_EFFECT_KINDS)
         return this.syncChildCommand
       },
       stopGraceMs: SYNC_CHILD_STOP_BOUND_MS + 3_000,
@@ -529,11 +532,7 @@ export async function startInstallation(
   const syncChildPlacement = process.rolesNamed
     ? 'off'
     : (process.options.syncChild ?? (isTestRun ? 'off' : 'child'))
-  // The effect kinds this server serves (POD-6770): its executor registry's, on which the
-  // live composition's effect families register (the registry holds the same instance).
-  const children = new InstallationChildren(process, syncChildPlacement, () =>
-    api.effectExecutors.kinds(),
-  )
+  const children = new InstallationChildren(process, syncChildPlacement)
   const installation: Installation = {
     identity: installationIdentity,
     publicKey: installationPublicKey,
@@ -547,6 +546,9 @@ export async function startInstallation(
       devChannelFeed = feed
     },
     backgroundFileWork: children.backgroundFileWork,
+    // The server move, the update reconciler and their operation kinds: one installation's,
+    // so only a server with its own machine has them (POD-8148).
+    services: process.capabilities.hostMachine ? buildInstallationServices : undefined,
     signInCarryOver,
     connect,
     tunnelHealth,
@@ -631,6 +633,18 @@ async function wireInstallationTelemetry(
         .map((flag) => flag.id),
     loadConfig: () => store.settings.telemetryConfig(),
   })
+}
+
+/**
+ * The installation's server move (POD-8148): absent on a server without its own machine. Only a
+ * `server-move` operation reads it in {@link startLiveInstallation}, and that kind is registered
+ * on the engine only together with the service: the engine abandons a row of a kind it does not
+ * know before it asks for the row's reality or context.
+ */
+function serverTransferOf(registry: LiveComposition['registry']): ServerTransferService {
+  const service = registry.modules.serverTransfer
+  if (service === undefined) throw new Error('this server has no server move service')
+  return service
 }
 
 /**
@@ -837,7 +851,7 @@ export async function startLiveInstallation(
           return {
             promoted: bootTargetPromotion?.state === 'promoted' ? bootTargetPromotion : null,
             promoting: bootTargetPromotion?.state === 'promoting' ? bootTargetPromotion : null,
-            journal: registry.modules.serverTransfer.status(),
+            journal: serverTransferOf(registry).status(),
             machineId: hostMachine?.id,
             targetOnline:
               targetMachineId !== undefined &&
@@ -877,7 +891,7 @@ export async function startLiveInstallation(
         )
           return undefined
         return {
-          service: registry.modules.serverTransfer,
+          service: serverTransferOf(registry),
           engine: registry.modules.operations.engine,
           input: {
             targetMachineId: asMachineId(targetMachineId),
@@ -895,7 +909,7 @@ export async function startLiveInstallation(
           }),
           authorizedBy,
           transferId,
-          sourceMachineId: registry.modules.serverTransfer.sourceMachineId(),
+          sourceMachineId: serverTransferOf(registry).sourceMachineId(),
           publicUrl,
           bindHost,
           port,
@@ -928,7 +942,7 @@ export async function startLiveInstallation(
     })
 
   bootStage('machines updates adoption', adoptionStarted)
-  const deferredSourceJournal = registry.modules.serverTransfer.status()
+  const deferredSourceJournal = registry.modules.serverTransfer?.status()
   const deferredSourceMove =
     deferredSourceJournal &&
     ['preparing', 'staged', 'validated', 'fence-pending'].includes(deferredSourceJournal.state) &&
@@ -961,7 +975,7 @@ export async function startLiveInstallation(
           {
             promoted,
             machineId: hostMachine?.id,
-            journal: registry.modules.serverTransfer.status(),
+            journal: serverTransferOf(registry).status(),
             now: Date.now(),
           },
         )
@@ -1009,7 +1023,7 @@ export async function startLiveInstallation(
         await registry.modules.operations.engine.resumeDeferredAdoption(
           deferredSourceMove.operationId,
           {
-            journal: registry.modules.serverTransfer.status(),
+            journal: serverTransferOf(registry).status(),
             machineId: hostMachine?.id,
             targetOnline,
             now: Date.now(),

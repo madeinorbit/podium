@@ -204,12 +204,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
         code: 'PRECONDITION_FAILED',
         message: 'Server move is unavailable on this server: it has no host machine.',
       })
-      expect(
-        await server.registry.modules.serverTransfer.publicStatus([{ id: machineId }]),
-      ).toMatchObject({
-        sourceMachineId: null,
-        targetEligibility: [{ targetMachineId: machineId, eligible: false, reason: 'unsupported' }],
-      })
+      // The server move is the installation's (POD-8148): a server without its own machine
+      // builds none.
+      expect(server.registry.modules.serverTransfer).toBeUndefined()
     })
 
     it('refuses host enrollment with a typed precondition', async () => {

@@ -26,7 +26,10 @@ import type { RegistryModules } from '../../relay'
 import type { EffectExecutorRegistry } from '../effects/registry'
 import { operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
-import { SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
+import {
+  notAvailableOnThisServer,
+  SERVER_MOVE_EFFECT_KIND,
+} from '../operations/instance-effect-kinds'
 import { serverMoveAuthorization } from '../server-transfer/authorization'
 import {
   SERVER_MOVE_OPERATION_KIND,
@@ -47,6 +50,8 @@ export function registerServerMoveEffect(deps: {
   modules(): RegistryModules
   roleOf(userId: UserId): Promise<UserRole | undefined>
 }): void {
+  // The server move is the installation's (POD-8148): absent on a server without its own
+  // machine, where the record fails with `not_available_on_this_server`.
   deps.executors.register(
     operationEffectExecutor<ServerMoveEffectInput, ServerMoveContext>(deps.engine, {
       kind: SERVER_MOVE_EFFECT_KIND,
@@ -67,6 +72,9 @@ export function registerServerMoveEffect(deps: {
         input.targetMachineId === target.id ? undefined : { kind: 'invalid', details: ['target'] },
       prepare: async (record, input) => {
         const modules = deps.modules()
+        const serverTransfer = modules.serverTransfer
+        if (serverTransfer === undefined)
+          return { refused: notAvailableOnThisServer('A server move') }
         if (!modules.machines.hostMachine)
           return {
             refused: {
@@ -83,7 +91,7 @@ export function registerServerMoveEffect(deps: {
         )?.id
         return {
           context: {
-            service: modules.serverTransfer,
+            service: serverTransfer,
             engine: deps.engine,
             input: { ...input, publicUrl, port },
             authorization: serverMoveAuthorization({
@@ -95,7 +103,7 @@ export function registerServerMoveEffect(deps: {
             }),
             authorizedBy,
             transferId: randomUUID(),
-            sourceMachineId: modules.serverTransfer.sourceMachineId(),
+            sourceMachineId: serverTransfer.sourceMachineId(),
             publicUrl,
             bindHost: input.bindHost,
             port,

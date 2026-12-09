@@ -21,7 +21,15 @@ import type { PodiumConfig } from '@podium/runtime/config'
 import { createCrashStore } from '@podium/runtime/crash-store'
 import { readQueue, TelemetryEmitter } from '@podium/telemetry'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { type LogIngestDeps, LogIngestService, originKey, taggedRecord } from './service'
+import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import {
+  type CrashObserver,
+  type LogIngestDeps,
+  LogIngestService,
+  originKey,
+  taggedRecord,
+  WorkspaceLogIngest,
+} from './service'
 
 const INSTALL = '/opt/podium'
 const INSTALL_ID = '3f9c1a2e-0000-4000-8000-000000000000'
@@ -61,22 +69,33 @@ const crashInput = (over: Partial<LogsCrashInput> = {}): LogsCrashInput => ({
   ...over,
 })
 
-/** Ingestion writing into a temp dir, with a crash store on the same clock. */
-function service(
-  overrides: { telemetryDir?: string; onCrash?: LogIngestDeps['onCrash'] } = {},
-) {
-  let n = 0
-  return new LogIngestService({
-    dir: join(dir, 'clients'),
-    ...(overrides.onCrash ? { onCrash: overrides.onCrash } : {}),
-    crashStore: createCrashStore({
-      dir: join(dir, 'crashes'),
-      id: () => {
-        n += 1
-        return `id${n}`
-      },
-    }),
+/**
+ * The process's service as one workspace's registry calls it (POD-8148), with the process's
+ * close: the facade names the workspace and owns its crash observer.
+ */
+function ingestWith(deps: LogIngestDeps, onCrash?: CrashObserver) {
+  const shared = new LogIngestService(deps)
+  return Object.assign(new WorkspaceLogIngest(shared, SELF_HOSTED_WORKSPACE_ID, onCrash), {
+    close: async () => await shared.close(),
   })
+}
+
+/** Ingestion writing into a temp dir, with a crash store on the same clock. */
+function service(overrides: { telemetryDir?: string; onCrash?: CrashObserver } = {}) {
+  let n = 0
+  return ingestWith(
+    {
+      dir: join(dir, 'clients'),
+      crashStore: createCrashStore({
+        dir: join(dir, 'crashes'),
+        id: () => {
+          n += 1
+          return `id${n}`
+        },
+      }),
+    },
+    overrides.onCrash,
+  )
 }
 
 /** One event-loop turn. The service's drain was scheduled first, so it runs
@@ -144,7 +163,7 @@ describe('forwarded client logs', () => {
   })
 
   it('caps how many distinct origins get their own file', async () => {
-    const ingest = new LogIngestService({
+    const ingest = ingestWith({
       dir: join(dir, 'clients'),
       crashStore: createCrashStore({ dir: join(dir, 'crashes') }),
       maxOriginFiles: 2,
@@ -203,7 +222,7 @@ describe('forwarded client logs', () => {
    *  is where the file is opened — so what this asserts is that neither end
    *  throws and the records are discarded rather than held forever. */
   it('degrades rather than throwing when the sink cannot be built', async () => {
-    const ingest = new LogIngestService({
+    const ingest = ingestWith({
       dir: join(dir, 'clients'),
       crashStore: createCrashStore({ dir: join(dir, 'crashes') }),
       createSink: () => {
@@ -232,7 +251,7 @@ describe('forwarded client logs', () => {
    */
   it('writes nothing inside the request — the batch is only queued', async () => {
     const written: string[] = []
-    const ingest = new LogIngestService({
+    const ingest = ingestWith({
       dir: join(dir, 'clients'),
       crashStore: createCrashStore({ dir: join(dir, 'crashes') }),
       createSink: () =>

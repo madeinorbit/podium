@@ -105,6 +105,7 @@ import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { DesktopStreamTransport, isDesktopViewPath } from './modules/desktop/stream-transport'
+import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
 import { bindFileJobStorage } from './modules/files/job-storage'
 import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
@@ -114,6 +115,7 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerPlacement } from './modules/updates/service'
 import { originRefusalReporter } from './origin-refusal'
 import { privateResourceAccess } from './private-resources'
+import { openProcessLogWriters } from './process-log-writers'
 import {
   authReadinessBoundary,
   isHostLocalRequest,
@@ -203,6 +205,16 @@ export class PortInUseError extends Error {
 }
 
 /** True for a failed-listen "address in use" error, whether ours or a raw runtime errno. */
+/**
+ * The effect kinds this build serves (POD-6770, POD-8148): the static list every registry
+ * registers, which the Sync child, the background worker child and the sync worker thread are
+ * told. A fact of the build, not of a workspace: a process that holds none (an `api` process)
+ * hands its children the same kinds as one that holds a registry.
+ */
+export function servedEffectKinds(): readonly string[] {
+  return SERVED_EFFECT_KINDS
+}
+
 export function isAddressInUseError(err: unknown): boolean {
   if (err instanceof PortInUseError) return true
   return (
@@ -716,6 +728,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
     allowedOrigins,
     observedRequest,
     memberOfRequest: new LifecyclePort<MemberOfRequest>('member of a bound request'),
+    // ONE OF EACH PER PROCESS (POD-8148): every workspace's registry takes them.
+    logWriters: openProcessLogWriters(),
     installation: new LifecyclePort<InstallationFacts>('installation facts'),
   }
   // THE WORKSPACE'S DATA COMPOSITION (POD-8101): its store, the ledger composition it writes
@@ -858,11 +872,6 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
   const jobRunners: JobRunner[] = []
   /** The stores this process's job runners write through (POD-7755); flushed at the close. */
   let jobStores: import('./ledger-composition').RecordWritingStores | undefined
-  /**
-   * The effect kinds this server serves (POD-6770): its executor registry's, the data
-   * composition's, on which the live composition's effect families register.
-   */
-  const servedEffectKinds = (): readonly string[] => api.effectExecutors.kinds()
   let jobsStarting: Promise<void> | undefined
   let jobsClosing = false
   // BEFORE the route, or Hono never runs it: middleware and handlers share one
@@ -1439,6 +1448,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       // same order as the shutdown persist list below.
       machine.registry.modules.operations.cleanupWorker.stop()
       machine.registry.modules.operations.engine.stop()
+      await serverProcess.logWriters.close()
       await api.store.close()
       reject(
         isAddressInUseError(err)
@@ -2034,7 +2044,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
                 },
               ],
               // This workspace's own steps, in their order: messaging, the operation timers, the
-              // log descriptors, the registry, then the data composition (live-composition.ts).
+              // registry, then the data composition (live-composition.ts).
               // NO 'store.close' STEP HERE. `drainStore` above already IS
               // api.store.close(persist) -- it runs this whole list from inside the
               // close it is performing. dev/mw had no drainStore and closed the
@@ -2045,6 +2055,8 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               // inside, and awaited a drain that could not finish. That was the
               // shutdown hang: handle.close() never resolved.
               ['workspace.close', () => machine.close()],
+              // The process's log writers, once no registry writes to them (POD-8148).
+              ['processLogs.close', () => serverProcess.logWriters.close()],
             ],
           }),
       })

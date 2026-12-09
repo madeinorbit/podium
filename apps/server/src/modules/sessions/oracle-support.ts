@@ -229,6 +229,12 @@ export async function makeOracle(
     runSessionRuns?: false
     /** {@link SessionRegistryOptions.sessionInterruptGraceMs}. */
     sessionInterruptGraceMs?: number
+    /**
+     * False: the registry is built without the installation's services (POD-8148), as on a
+     * server without its own machine: no server move, no update reconciler, no `update` or
+     * `server-move` operation kind.
+     */
+    installation?: false
   } = {},
 ): Promise<Oracle> {
   const machineId = opts.machineId ?? TEST_MACHINE_ID
@@ -276,6 +282,7 @@ export async function makeOracle(
     ...(opts.sessionInterruptGraceMs !== undefined
       ? { sessionInterruptGraceMs: opts.sessionInterruptGraceMs }
       : {}),
+    ...(opts.installation === false ? { installation: null } : {}),
   })
   registries.push(reg)
   const daemon: ControlMessage[] = []

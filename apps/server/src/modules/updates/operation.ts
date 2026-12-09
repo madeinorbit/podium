@@ -1666,6 +1666,16 @@ export const UPDATE_STEP_DEADLINES: Record<string, StepDeadlines> = {
   [UPDATE_STEP_WEB]: { silenceMs: 2 * 60_000, totalMs: 15 * 60_000 },
 }
 
+/*
+ * ONE INSTALLATION'S OPERATIONS, NOT ONE WORKSPACE'S (POD-8148). The maps below are module-level
+ * and keyed by operation id alone, which is right only because every operation id that reaches
+ * them is one installation's: they are filled by the `update` kind's runners and its cancel,
+ * and that kind is registered only by the installation's services (installation-services.ts),
+ * which exist only under `capabilities.hostMachine`, on a self-hosted server with one workspace.
+ * A process without a machine of its own (hosted, many workspaces) registers no `update` kind,
+ * so nothing writes here. A kind that ran per workspace could not share them.
+ */
+
 /** In-flight preparation, per operation: `ensure()` twice must be one build. */
 const preparing = new Map<string, Promise<unknown>>()
 const heldCoordinatorUpdates = new Map<string, PreparedCoordinatorUpdate>()
