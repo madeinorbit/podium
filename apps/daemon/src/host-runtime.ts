@@ -458,7 +458,7 @@ export async function createDaemonHostRuntime(args: {
    * The `machineInventory` and `machineHarnessDescriptors` report kinds (POD-8005). Absent
    * (tests): a probe reports nothing.
    */
-  inventoryReports?: Omit<InventoryReports, 'probed'>
+  inventoryValues?: Omit<InventoryReports, 'probed'>
   /** The `sessionTitle` report kind (POD-7671). Absent (tests): titles are not reported. */
   sessionTitleReport?: SessionTitlesDeps['report']
   /** The `sessionActivity` report kind (POD-7679). Absent (tests): activity is not reported. */
@@ -558,7 +558,7 @@ export async function createDaemonHostRuntime(args: {
    * the context are both built below this line.
    */
   /** The first inventory probe after this start set its values (POD-8005). */
-  let inventoryReported = () => {}
+  let inventoryValuesSet = () => {}
   /** A session process of this daemon ended: arm the binding reaper (POD-7673). */
   let agentExited = () => {}
   const frameSink = createFrameSink({
@@ -1510,8 +1510,8 @@ export async function createDaemonHostRuntime(args: {
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
     ...(args.sessionAuthReport ? { sessionAuthReport: args.sessionAuthReport } : {}),
-    ...(args.inventoryReports
-      ? { inventoryReports: { ...args.inventoryReports, probed: () => inventoryReported() } }
+    ...(args.inventoryValues
+      ? { inventoryValues: { ...args.inventoryValues, probed: () => inventoryValuesSet() } }
       : {}),
     promoteMachineAssignment: opts.promoteMachineAssignment,
     restartAfterTransfer:
@@ -2381,7 +2381,7 @@ export async function createDaemonHostRuntime(args: {
   })
 
   const readiness = createRecoveryReadiness(() => pushHostMetrics())
-  inventoryReported = () => readiness.inventoryReported()
+  inventoryValuesSet = () => readiness.inventoryValuesSet()
   // THE MACHINE WATCHES ITS OWN INVENTORY from its start, link or no link (POD-8005): a look that
   // finds nothing new costs the server nothing.
   const stopInventoryRefresh = startInventoryRefresh(ctx)

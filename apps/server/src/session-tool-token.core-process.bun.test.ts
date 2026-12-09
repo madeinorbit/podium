@@ -21,7 +21,7 @@ import {
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 test.each([
   'sqlite',
@@ -90,7 +90,7 @@ test.each([
     }
     const reports = daemonReportHistory(DATABASE_ID)
     await reports.attach(link)
-    await reports.send(inventoryReportItems(fixtureInventory()))
+    await reports.send(inventoryValueItems(fixtureInventory()))
     link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark: 0 })
     const held = await link.waitFor(
       (frame): frame is Extract<ControlMessage, { type: 'machineSessionsHeldRequest' }> =>

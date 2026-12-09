@@ -403,7 +403,7 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         machineId: 'm-logged-out',
         homeDir: `/fake/mgmt-logged-out-${Date.now()}`,
         agentRuntime: { inventory: async () => loggedOut },
-        inventoryReports: recorded.reports,
+        inventoryValues: recorded.reports,
       } as unknown as Parameters<typeof reportInventory>[0]
       await reportInventory(ctx)
       expect(recorded.inventories[0]).toMatchObject({
@@ -426,7 +426,7 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       const mk = (home: string, inv: Inventory, recorded: RecordedInventoryReports) =>
         ({
           send: () => {},
-          inventoryReports: recorded.reports,
+          inventoryValues: recorded.reports,
           machineId: 'm-shared',
           homeDir: home,
           agentRuntime: {

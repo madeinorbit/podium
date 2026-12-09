@@ -79,11 +79,11 @@ const inventoryRebuildQueued = new Map<string, Promise<void>>()
 /** How often the machine looks at its own inventory once it settled. */
 export const DEFAULT_INVENTORY_REFRESH_INTERVAL_MS = 60_000
 /**
- * How often it looks in the first {@link INVENTORY_SETTLE_WINDOW_MS} after the daemon starts: an
+ * How often it looks in the first {@link FIRST_MINUTES_PROBE_WINDOW_MS} after the daemon starts: an
  * installer pairs first and installs the agents after, so each install shows within seconds.
  */
-export const INVENTORY_SETTLE_INTERVAL_MS = 10_000
-export const INVENTORY_SETTLE_WINDOW_MS = 3 * 60_000
+export const FIRST_MINUTES_PROBE_INTERVAL_MS = 10_000
+export const FIRST_MINUTES_PROBE_WINDOW_MS = 3 * 60_000
 
 /**
  * WHERE A PROBE'S RESULT GOES (POD-8005): the two value reports, and the daemon's readiness.
@@ -101,11 +101,11 @@ export interface InventoryReports {
 
 /** Set both values; an equal one stores nothing and is not sent. */
 function setInventoryValues(
-  ctx: Pick<HarnessManagementContext, 'inventoryReports'>,
+  ctx: Pick<HarnessManagementContext, 'inventoryValues'>,
   inventory: Inventory,
   descriptors: HarnessDescriptorWire[],
 ): void {
-  const reports = ctx.inventoryReports
+  const reports = ctx.inventoryValues
   if (!reports) return
   reports.inventory.set(inventory)
   reports.descriptors.set({ descriptors })
@@ -425,7 +425,7 @@ export async function reportInventory(
 
 /**
  * THE MACHINE WATCHES ITS OWN INVENTORY, link or no link (POD-8005): every
- * {@link INVENTORY_SETTLE_INTERVAL_MS} for the first {@link INVENTORY_SETTLE_WINDOW_MS} after
+ * {@link FIRST_MINUTES_PROBE_INTERVAL_MS} for the first {@link FIRST_MINUTES_PROBE_WINDOW_MS} after
  * the daemon starts, then every `intervalMs`. Each look that finds nothing new stores and sends
  * nothing.
  */
@@ -433,8 +433,8 @@ export function startInventoryRefresh(
   ctx: HarnessManagementContext,
   intervalMs = DEFAULT_INVENTORY_REFRESH_INTERVAL_MS,
   settle: { readonly intervalMs: number; readonly windowMs: number } = {
-    intervalMs: INVENTORY_SETTLE_INTERVAL_MS,
-    windowMs: INVENTORY_SETTLE_WINDOW_MS,
+    intervalMs: FIRST_MINUTES_PROBE_INTERVAL_MS,
+    windowMs: FIRST_MINUTES_PROBE_WINDOW_MS,
   },
 ): () => void {
   const startedAt = Date.now()

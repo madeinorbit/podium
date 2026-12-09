@@ -2519,7 +2519,7 @@ export class MachinesService {
    * machine's inventory, and when it differs from the saved one, raise the install notices the
    * difference calls for in the same transaction, so each is raised exactly once and a crash
    * after the commit loses none. Returns whether the saved inventory changed; then
-   * {@link inventoryReportCommitted} runs after the commit.
+   * {@link inventoryChangeCommitted} runs after the commit.
    */
   async applyInventoryReport(machineId: MachineId, inventory: Inventory): Promise<boolean> {
     const stored = await this.deps.store.machines.inventoryJson(machineId)
@@ -2551,7 +2551,7 @@ export class MachinesService {
   }
 
   /** After a changed inventory committed: the sign-in flows and the bus hear of it. */
-  async inventoryReportCommitted(machineId: MachineId): Promise<void> {
+  async inventoryChangeCommitted(machineId: MachineId): Promise<void> {
     await this.deps.onInventoryRecorded?.()
     if (this.deps.bus) this.deps.bus.emit('machine.metadataChanged', { machineId, inventory: true })
   }

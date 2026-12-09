@@ -20,7 +20,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 const DATABASE_ID = 'core-test-daemon-db'
 const CAPS = [CAP_MACHINE_COMMANDS_V1, CAP_MACHINE_SESSIONS_HELD_V1, CAP_MACHINE_REPORTS_V1]
@@ -83,7 +83,7 @@ test.each([
     let link = daemonOn(socket)
     await reports.attach(link)
     // What it can run, reported once: the server keeps it (POD-8005).
-    await reports.send(inventoryReportItems(fixtureInventory()))
+    await reports.send(inventoryValueItems(fixtureInventory()))
     // As a real daemon does after its hello: the last command it received.
     const hello = (mark: number) => {
       link.send({ type: 'machineCommandsReceived', databaseId: DATABASE_ID, epoch: 0, mark })

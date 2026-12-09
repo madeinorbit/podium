@@ -84,7 +84,7 @@ export interface DaemonContext {
    * `machineHarnessDescriptors` reports (POD-8005). Absent in hand-built contexts: a probe then
    * reports nothing.
    */
-  inventoryReports?: import('./inventory').InventoryReports
+  inventoryValues?: import('./inventory').InventoryReports
   /** Where per-session hook settings files are written. */
   settingsDir: string
   /** Discovery homeDir override (tests / isolated HOME); undefined = real home. */

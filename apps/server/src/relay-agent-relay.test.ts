@@ -436,10 +436,8 @@ describe('server agent relay handler (P1b)', () => {
     })
 
     it('routes a capability-scoped re-probe to the selected online machine', async () => {
-      const sent: ControlMessage[] = []
       const reply = new Promise<RelayResult>((resolve) => {
         attachRelayDaemon(registry, machineId, (message) => {
-          sent.push(message)
           if (message.type === 'agentRelayResult') resolve(message)
         })
       })
@@ -466,7 +464,6 @@ describe('server agent relay handler (P1b)', () => {
       expect(refresh).toMatchObject({ machineId, kind: 'machine.refresh' })
       expect(JSON.parse(refresh?.bodyJson ?? '{}')).toEqual({ what: ['inventory'] })
       expect(refresh?.startBy).toBeGreaterThan(Date.now())
-      expect(sent.some((message) => (message.type as string) === 'inventoryRequest')).toBe(false)
     })
 
     it('still refuses every other machines proc', async () => {

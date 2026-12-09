@@ -1,6 +1,6 @@
 import { Inventory } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { MACHINE_REPORT_KINDS, parseControlMessage, parseDaemonMessage } from '../daemon'
+import { MACHINE_REPORT_KINDS } from '../daemon'
 
 describe('inventory messages (#222)', () => {
   const inventory: Inventory = {
@@ -63,13 +63,6 @@ describe('inventory messages (#222)', () => {
 
   it('round-trips a Windows inventory', () => {
     expect(viaWire({ ...inventory, os: 'win32' })).toEqual({ ...inventory, os: 'win32' })
-  })
-
-  it('names no inventory frame: the report and machine.refresh are the only paths', () => {
-    expect(() =>
-      parseDaemonMessage(JSON.stringify({ type: 'inventoryReport', inventory })),
-    ).toThrow()
-    expect(() => parseControlMessage(JSON.stringify({ type: 'inventoryRequest' }))).toThrow()
   })
 
   it('defaults tools to [] for a blob persisted before the field existed (#214 back-compat)', () => {

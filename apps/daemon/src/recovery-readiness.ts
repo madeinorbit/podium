@@ -51,7 +51,7 @@ export function createRecoveryReadiness(changed: () => void) {
       publish()
       return generation
     },
-    inventoryReported() {
+    inventoryValuesSet() {
       inventory = true
       publish()
     },

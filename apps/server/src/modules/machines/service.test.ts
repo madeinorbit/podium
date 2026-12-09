@@ -110,7 +110,7 @@ async function applyInventory(
     changed = await svc.applyInventoryReport(machineId, inventory)
     if (descriptors) await svc.applyHarnessDescriptorsReport(machineId, descriptors)
   })
-  if (changed) await svc.inventoryReportCommitted(machineId)
+  if (changed) await svc.inventoryChangeCommitted(machineId)
   return changed
 }
 /** A keystroke — the message class that silently queued into the void during the outage. */
@@ -1040,6 +1040,50 @@ describe('MachinesService inventory persistence (#222)', () => {
     expect(await svc.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
     // Not on the machine's synced record.
     expect(JSON.stringify(await store.machines.getMachine(MACHINE))).not.toContain('accepts')
+  })
+
+  test('a restarted server serves the saved inventory and descriptors before any daemon is back (POD-8005)', async () => {
+    const { svc, store } = await makeStoreService()
+    await store.machines.upsertMachine({
+      assignment: { server: false, agentExecution: true },
+      id: MACHINE,
+      name: 'vmi',
+      hostname: 'vmi',
+      tokenHash: 'x',
+      ownerUserId: firstAdminMemberId(),
+    })
+    const descriptors: HarnessDescriptorWire[] = [
+      {
+        schemaVersion: 1,
+        kind: 'codex',
+        provider: 'openai',
+        label: 'Codex',
+        shortLabel: 'Codex',
+        icon: { id: 'codex', viewBox: '0 0 24 24', d: 'M0 0h24v24H0z' },
+        capabilities: { argvPrompt: true, effort: true, systemPrompt: false },
+        catalog: { models: [], efforts: [], liveMerge: 'live-wins-when-non-empty' },
+        accepts: [],
+      },
+    ]
+    await applyInventory(svc, store, MACHINE, INV, descriptors)
+
+    // A new server process over the same database: nothing attached, nothing asked.
+    const metadata = vi.fn()
+    const restarted = new MachinesService({
+      instanceId: 'default',
+      store,
+      hostMachine: { id: store.hostMachine!.id },
+      bus: { emit: metadata } as unknown as MachinesDeps['bus'],
+    } satisfies MachinesDeps)
+    expect((await restarted.listMachines()).find((m) => m.id === MACHINE)?.inventory).toEqual(INV)
+    expect(await restarted.harnessDescriptorsFor(MACHINE)).toEqual(descriptors)
+
+    // The daemon sends the same reports again (a batch it was never told was saved): nothing is
+    // written and nobody is told.
+    const before = await store.machines.getMachine(MACHINE)
+    expect(await applyInventory(restarted, store, MACHINE, INV, descriptors)).toBe(false)
+    expect(await store.machines.getMachine(MACHINE)).toEqual(before)
+    expect(metadata).not.toHaveBeenCalled()
   })
 
   test('names the harness login the target machine reports', async () => {

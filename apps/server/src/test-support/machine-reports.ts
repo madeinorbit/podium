@@ -203,7 +203,7 @@ export async function reportHandshake(
  * A machine's inventory and served descriptors as the two reports its daemon sends (POD-8005),
  * for {@link daemonReportHistory}'s `send`.
  */
-export function inventoryReportItems(
+export function inventoryValueItems(
   inventory: MachineReportBody<'machineInventory'>,
   descriptors: MachineReportBody<'machineHarnessDescriptors'>['descriptors'] = [],
 ): Array<{ kind: MachineReportKindName; body: unknown }> {
@@ -262,5 +262,5 @@ export async function reportInventoryOverSocket(
     socketHistories.set(databaseId, reports)
   }
   await reports.attach(socketReportLink(socket))
-  await reports.send(inventoryReportItems(inventory))
+  await reports.send(inventoryValueItems(inventory))
 }

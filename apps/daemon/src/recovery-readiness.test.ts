@@ -7,7 +7,7 @@ describe('daemon recovery readiness', () => {
     const readiness = createRecoveryReadiness(() => states.push(readiness.snapshot().state))
     const epoch = readiness.begin(0)
     expect(readiness.snapshot().reason).toBe('inventory pending')
-    readiness.inventoryReported()
+    readiness.inventoryValuesSet()
     expect(readiness.snapshot().state).toBe('recovering')
     readiness.recovered(epoch, 0)
     expect(readiness.snapshot()).toEqual({ state: 'ready', reason: '', quarantinedBindings: 0 })
@@ -19,7 +19,7 @@ describe('daemon recovery readiness', () => {
     const epoch = readiness.begin(2)
     readiness.recovered(epoch, 2)
     expect(readiness.snapshot().reason).toBe('inventory pending')
-    readiness.inventoryReported()
+    readiness.inventoryValuesSet()
     expect(readiness.snapshot()).toEqual({
       state: 'ready',
       reason: '',
@@ -34,7 +34,7 @@ describe('daemon recovery readiness', () => {
   it('reports recovery progress and real handshake retries ahead of quarantine counts', () => {
     const readiness = createRecoveryReadiness(() => {})
     const epoch = readiness.begin(2)
-    readiness.inventoryReported()
+    readiness.inventoryValuesSet()
     expect(readiness.snapshot()).toEqual({
       state: 'recovering',
       reason: 'recovering bindings',
@@ -57,7 +57,7 @@ describe('daemon recovery readiness', () => {
     const readiness = createRecoveryReadiness(() => {})
     const old = readiness.begin(0)
     const next = readiness.begin(3)
-    readiness.inventoryReported()
+    readiness.inventoryValuesSet()
     readiness.failed(next)
     readiness.recovered(old, 0)
     expect(readiness.snapshot()).toEqual({
@@ -73,7 +73,7 @@ describe('daemon recovery readiness', () => {
   it('a new link after the first probe of this start does not wait for another (POD-8005)', () => {
     const readiness = createRecoveryReadiness(() => {})
     const first = readiness.begin(0)
-    readiness.inventoryReported()
+    readiness.inventoryValuesSet()
     readiness.recovered(first, 0)
     expect(readiness.snapshot().state).toBe('ready')
     // The link drops and comes back: the values are saved on the machine and sent by the reports.

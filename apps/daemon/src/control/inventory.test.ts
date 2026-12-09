@@ -42,9 +42,19 @@ import {
   HARNESS_KINDS,
   OPENCODE_VERSION_POLICY,
 } from '@podium/harness'
-import { machineReportsOf } from '../db'
-import { releaseTestReportStores, testReportStore } from '../fixtures/report-store'
+import { daemonDatabaseIdentity, machineReportsOf } from '../db'
+import {
+  fakeReportServerState,
+  loopbackReportServer,
+  type ReceivedFrame,
+} from '../fixtures/report-server'
+import {
+  closeTestReportStore,
+  releaseTestReportStores,
+  testReportStore,
+} from '../fixtures/report-store'
 import { HomeRegistry } from '../homes/registry'
+import { MachineReportSender } from '../machine-reports/sender'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
@@ -59,8 +69,8 @@ import type { DaemonContext } from './context'
 import {
   DEFAULT_INVENTORY_REFRESH_INTERVAL_MS,
   driverCapabilityInventory,
-  INVENTORY_SETTLE_INTERVAL_MS,
-  INVENTORY_SETTLE_WINDOW_MS,
+  FIRST_MINUTES_PROBE_INTERVAL_MS,
+  FIRST_MINUTES_PROBE_WINDOW_MS,
   inventoryHandlers,
   machineRefreshCommand,
   reportInventory,
@@ -253,7 +263,7 @@ function makeCtx(): {
     homeDir: `/fake/home/${seq++}`,
     agentRuntime: { inventory: () => buildInventory() },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
-    inventoryReports: recorded.reports,
+    inventoryValues: recorded.reports,
   } as unknown as DaemonContext
   return { ctx, sent, recorded }
 }
@@ -290,7 +300,7 @@ function makeRuntimeCtx(opencode2Executable?: string): {
       isCurrent: (candidate: unknown) => candidate === snapshot,
     },
     access: new SessionAccessStore({ markers: memoryMarkers() }),
-    inventoryReports: recorded.reports,
+    inventoryValues: recorded.reports,
   } as unknown as DaemonContext
   return { ctx, sent, recorded, current, refresh, reprobe }
 }
@@ -470,9 +480,9 @@ describe('daemon inventory reporting (#222)', () => {
     try {
       const { ctx } = makeCtx()
       const stop = startInventoryRefresh(ctx)
-      await vi.advanceTimersByTimeAsync(INVENTORY_SETTLE_WINDOW_MS)
+      await vi.advanceTimersByTimeAsync(FIRST_MINUTES_PROBE_WINDOW_MS)
       expect(buildInventory).toHaveBeenCalledTimes(
-        INVENTORY_SETTLE_WINDOW_MS / INVENTORY_SETTLE_INTERVAL_MS,
+        FIRST_MINUTES_PROBE_WINDOW_MS / FIRST_MINUTES_PROBE_INTERVAL_MS,
       )
       buildInventory.mockClear()
       await vi.advanceTimersByTimeAsync(DEFAULT_INVENTORY_REFRESH_INTERVAL_MS * 3)
@@ -693,7 +703,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
     Object.assign(ctx, {
       homes,
       homeDir: join(dir, 'person'),
-      inventoryReports: {
+      inventoryValues: {
         inventory: kinds.machineInventory,
         descriptors: kinds.machineHarnessDescriptors,
       },
@@ -730,7 +740,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
   it('stays well inside the declared largest bodies', async () => {
     const { ctx } = await largeMachine()
     const recorded = recordInventoryReports()
-    Object.assign(ctx, { inventoryReports: recorded.reports })
+    Object.assign(ctx, { inventoryValues: recorded.reports })
     await reportInventory(ctx, { rebuild: true })
     const inventoryBytes = Buffer.byteLength(JSON.stringify(recorded.inventories[0]))
     const descriptorBytes = Buffer.byteLength(
@@ -740,5 +750,190 @@ describe('the inventory as two value reports (POD-8005)', () => {
     expect(descriptorBytes).toBeLessThan(
       MACHINE_REPORT_KINDS.machineHarnessDescriptors.maxBytes / 4,
     )
+  })
+})
+
+describe('the inventory reaches the server only as reports (POD-8005)', () => {
+  const dirs: string[] = []
+  beforeEach(() => buildInventory.mockReset().mockResolvedValue(INV))
+  afterEach(() => {
+    vi.useRealTimers()
+    releaseTestReportStores()
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  const tempDir = (): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-inventory-link-'))
+    dirs.push(dir)
+    return dir
+  }
+
+  /**
+   * A daemon on its own database in `dir`, its one report sender linked to the fake server of
+   * `fixtures/report-server.ts`. The server only answers the report handshake and saves batches:
+   * it never asks for anything.
+   */
+  function linkedMachine(dir: string, server = fakeReportServerState()) {
+    const reports = testReportStore(join(dir, 'db'))
+    const { store, kinds } = machineReportsOf(reports)
+    const sent: ReceivedFrame[] = []
+    let linked = false
+    const sender: MachineReportSender = new MachineReportSender({
+      store,
+      databaseId: daemonDatabaseIdentity(reports.db).databaseId,
+      send: loopbackReportServer(server, sent, () => sender),
+      linked: () => linked,
+    })
+    const { ctx } = makeCtx()
+    Object.assign(ctx, {
+      homeDir: join(dir, 'home'),
+      inventoryValues: {
+        inventory: kinds.machineInventory,
+        descriptors: kinds.machineHarnessDescriptors,
+      },
+    })
+    return {
+      ctx,
+      reports,
+      store,
+      sent,
+      async flush(): Promise<void> {
+        for (let i = 0; i < 4; i++) {
+          await sender.idle()
+          await new Promise<void>((resolve) => setImmediate(resolve))
+        }
+      },
+      setLinked(up: boolean): void {
+        linked = up
+        if (up) sender.linkUp()
+        else sender.linkDown()
+      },
+      /** The inventories the server saved, in order. */
+      saved: (): Inventory[] =>
+        sent
+          .filter((frame) => frame.type === 'machineInventory')
+          .map((frame) => {
+            const { type: _type, seq: _seq, ...body } = frame as { type: string; seq: number }
+            return body as unknown as Inventory
+          }),
+      /** Every frame the server received that is not part of the report mechanism. */
+      others: (): ReceivedFrame[] =>
+        sent.filter(
+          (frame) =>
+            !frame.type.startsWith('machineReports') &&
+            frame.type !== 'machineInventory' &&
+            frame.type !== 'machineHarnessDescriptors',
+        ),
+    }
+  }
+
+  const withCodex = (installed: boolean): Inventory => ({
+    ...INV,
+    agents: [...INV.agents, { kind: 'codex', installed, login: { state: 'unknown' } }],
+  })
+
+  it('an agent installed while the link was down is saved after the reconnect, unasked', async () => {
+    const m = linkedMachine(tempDir())
+    buildInventory.mockResolvedValue(withCodex(false))
+    m.setLinked(true)
+    await reportInventory(m.ctx, { rebuild: true })
+    await m.flush()
+    expect(
+      m
+        .saved()
+        .at(-1)
+        ?.agents.find((a) => a.kind === 'codex')?.installed,
+    ).toBe(false)
+
+    m.setLinked(false)
+    buildInventory.mockResolvedValue(withCodex(true))
+    // The machine's own look while the link is down: stored, not sent.
+    await reportInventory(m.ctx, { reprobe: true })
+    await m.flush()
+    expect(m.saved()).toHaveLength(1)
+    expect(m.store.waiting().count).toBe(1)
+
+    m.setLinked(true)
+    await m.flush()
+    expect(m.saved()).toHaveLength(2)
+    expect(
+      m
+        .saved()
+        .at(-1)
+        ?.agents.find((a) => a.kind === 'codex')?.installed,
+    ).toBe(true)
+    expect(m.store.waiting().count).toBe(0)
+    // The server sent nothing but its report answers; the daemon sent nothing else.
+    expect(m.others()).toEqual([])
+  })
+
+  it('a daemon restarted on an unchanged machine sends no inventory report', async () => {
+    const dir = tempDir()
+    const server = fakeReportServerState()
+    const first = linkedMachine(dir, server)
+    first.setLinked(true)
+    await reportInventory(first.ctx, { rebuild: true })
+    await first.flush()
+    expect(first.saved()).toHaveLength(1)
+    first.setLinked(false)
+    closeTestReportStore(first.reports)
+
+    // The same database, the same server: a restart.
+    const second = linkedMachine(dir, server)
+    second.setLinked(true)
+    await reportInventory(second.ctx, { rebuild: true })
+    await second.flush()
+    expect(buildInventory).toHaveBeenCalledTimes(2)
+    expect(second.saved()).toEqual([])
+    expect(second.sent.filter((frame) => frame.type === 'machineHarnessDescriptors')).toEqual([])
+    expect(second.store.waiting().count).toBe(0)
+  })
+
+  it('an agent installed 30 s after the start is saved within 15 s, by the machine alone', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const m = linkedMachine(tempDir())
+    buildInventory.mockResolvedValue(withCodex(false))
+    m.setLinked(true)
+    await reportInventory(m.ctx, { rebuild: true })
+    const stop = startInventoryRefresh(m.ctx)
+    try {
+      await vi.advanceTimersByTimeAsync(30_001)
+      await m.flush()
+      expect(m.saved()).toHaveLength(1)
+      buildInventory.mockResolvedValue(withCodex(true))
+      await vi.advanceTimersByTimeAsync(15_000)
+      await m.flush()
+      expect(
+        m
+          .saved()
+          .at(-1)
+          ?.agents.find((a) => a.kind === 'codex')?.installed,
+      ).toBe(true)
+      expect(m.others()).toEqual([])
+    } finally {
+      stop()
+    }
+  })
+
+  it('an idle machine costs nothing: an hour with no change stores and sends no report', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    const m = linkedMachine(tempDir())
+    m.setLinked(true)
+    await reportInventory(m.ctx, { rebuild: true })
+    await m.flush()
+    const stop = startInventoryRefresh(m.ctx)
+    try {
+      const batches = () => m.sent.filter((frame) => frame.type === 'machineReports').length
+      const before = batches()
+      expect(m.saved()).toHaveLength(1)
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      await m.flush()
+      // It looked (every 10 s, then every minute) and found nothing new.
+      expect(buildInventory.mock.calls.length).toBeGreaterThan(60)
+      expect(batches()).toBe(before)
+      expect(m.store.waiting().count).toBe(0)
+    } finally {
+      stop()
+    }
   })
 })

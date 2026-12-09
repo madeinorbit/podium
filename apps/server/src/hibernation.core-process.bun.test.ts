@@ -23,7 +23,7 @@ import {
 import type WebSocket from 'ws'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 /** The test's daemon: what the server sent it, and a way to answer. */
 function daemonOn(socket: WebSocket) {
@@ -114,7 +114,7 @@ test.each([
     let socket = await cluster.connectDaemon(holder, daemon, CAPS)
     let link = daemonOn(socket)
     await reports.attach(link)
-    await reports.send(inventoryReportItems(fixtureInventory()))
+    await reports.send(inventoryValueItems(fixtureInventory()))
     link.send({
       type: 'machineSessionsHeld',
       requestId: (await link.waitFor(isHeldRequest)).requestId,

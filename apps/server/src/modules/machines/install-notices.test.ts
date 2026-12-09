@@ -11,7 +11,7 @@ import {
   Inventory as InventorySchema,
   type UserId,
 } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { EmitNoticeInput } from '../notices/emit'
 import {
   failingNoticeKey,
@@ -266,6 +266,44 @@ describe('the inventory report raises install notices in its own transaction (PO
     } finally {
       first.dispose()
       await store.close()
+    }
+  })
+
+  it('a report batch applied twice raises its notice once, and the notice is in the commit itself', async () => {
+    const { openTestStore } = await import('../../test-support/open-test-store')
+    const { SessionRegistry } = await import('../../relay')
+    const { reportInventoryToServer } = await import('../../test-support/daemon-inventory')
+    const { firstAdminMemberId } = await import('@podium/model')
+    const store = await openTestStore(':memory:')
+    await store.machines.upsertMachine({
+      id: MACHINE,
+      name: 'build box',
+      hostname: 'host',
+      tokenHash: 'hash',
+      ownerUserId: firstAdminMemberId(),
+      assignment: { server: false, agentExecution: true },
+      assignmentEvidence: { version: 1, source: 'test-enrollment', requestId: 'enroll-1' },
+    })
+    const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+    try {
+      // The server stops right after the batch's commit: nothing after the commit runs.
+      const afterCommit = vi
+        .spyOn(reg.modules.machines, 'inventoryChangeCommitted')
+        .mockRejectedValue(new Error('the server stopped after the commit'))
+      const failing = inventory(agent('grok', failingFor(INSTALL_FAILING_NOTICE_MS, 'HTTP 503')))
+      const failingNotices = async () =>
+        (await store.notices.allOpen()).filter(
+          (notice) => notice.dedupeKey === failingNoticeKey(MACHINE, 'grok'),
+        )
+      await reportInventoryToServer(reg, MACHINE, failing)
+      expect(afterCommit).toHaveBeenCalledTimes(1)
+      expect(await failingNotices()).toHaveLength(1)
+      // The daemon sends the same value again: nothing is applied, nothing raised.
+      await reportInventoryToServer(reg, MACHINE, failing)
+      expect(afterCommit).toHaveBeenCalledTimes(1)
+      expect(await failingNotices()).toHaveLength(1)
+    } finally {
+      await reg.dispose()
     }
   })
 })

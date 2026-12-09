@@ -20,6 +20,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { MachineNudges } from '../machine-nudges'
+import { createRefreshCommand, MACHINE_REFRESH_START_WITHIN_MS } from '../machines/refresh-command'
 import {
   cancelMachineCommand,
   createMachineCommand,
@@ -715,6 +716,32 @@ describe('cancel', () => {
     clearFrames()
     await mark(M1, 1)
     expect(framesOf(M1)).toEqual([])
+  })
+})
+
+describe('machine.refresh (POD-8005)', () => {
+  it('a refresh asked of an offline machine expires unsent 15 s later, on behalf of the member', async () => {
+    const member = firstAdminMemberId()
+    h.links.clear()
+    h.service.onDisconnected(M1)
+    const command = await createRefreshCommand(h.store, {
+      machineId: M1,
+      what: ['inventory'],
+      onBehalfOf: member,
+      now: h.clock,
+    })
+    expect(command).toMatchObject({ kind: 'machine.refresh', onBehalfOf: member })
+    h.clock = START + MACHINE_REFRESH_START_WITHIN_MS - 1
+    await sweep()
+    expect(await stateOf(command.id)).toBe('waiting')
+    h.clock = START + MACHINE_REFRESH_START_WITHIN_MS + 1
+    await sweep()
+    expect(await getMachineCommand(h.store, command.id)).toMatchObject({
+      state: 'expired',
+      reason: 'start-by-passed',
+    })
+    await flush()
+    expect(framesOf(M1).filter((frame) => frame.type === 'machineCommand')).toEqual([])
   })
 })
 

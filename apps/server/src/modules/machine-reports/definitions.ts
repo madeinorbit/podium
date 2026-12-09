@@ -25,7 +25,7 @@ export interface MachineReportPorts {
   /** The machine's own facts: its inventory and served harness descriptors (POD-8005). */
   readonly machines: Pick<
     MachinesService,
-    'applyInventoryReport' | 'inventoryReportCommitted' | 'applyHarnessDescriptorsReport'
+    'applyInventoryReport' | 'inventoryChangeCommitted' | 'applyHarnessDescriptorsReport'
   >
 }
 
@@ -170,7 +170,7 @@ export const machineInventoryReport = define({
   subject: 'machine',
   apply: (body, ctx) => ctx.ports.machines.applyInventoryReport(ctx.machineId, body),
   afterCommit: async (changed, _body, ctx) => {
-    if (changed) await ctx.ports.machines.inventoryReportCommitted(ctx.machineId)
+    if (changed) await ctx.ports.machines.inventoryChangeCommitted(ctx.machineId)
   },
 })
 

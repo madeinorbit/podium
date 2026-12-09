@@ -71,7 +71,7 @@ export type HarnessManagementContext = Pick<
   | 'usageMemo'
   | 'harnessLoginState'
 > &
-  Partial<Pick<DaemonContext, 'homes' | 'homeQuota' | 'harnessInstalls' | 'inventoryReports'>> & {
+  Partial<Pick<DaemonContext, 'homes' | 'homeQuota' | 'harnessInstalls' | 'inventoryValues'>> & {
     /**
      * Inventory fallback only. The legacy prober (`agentRuntime.inventory()`) is a
      * management read — install/version/login per harness — not a live handle. Only

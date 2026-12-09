@@ -49,7 +49,7 @@ import {
   TEST_REACTION_SESSION_PREFIX,
 } from './test-support/core-test-job-kinds'
 import { fixtureInventory } from './test-support/daemon-inventory'
-import { daemonReportHistory, inventoryReportItems } from './test-support/machine-reports'
+import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
@@ -948,7 +948,7 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
     waitFor: (matches, timeoutMs) =>
       until('a daemon control frame', () => frames.find(matches), timeoutMs),
   })
-  await reports.send(inventoryReportItems(fixtureInventory()))
+  await reports.send(inventoryValueItems(fixtureInventory()))
   send({ type: 'machineCommandsReceived', databaseId, epoch: 0, mark: 0 })
   const held = await until('the sessions-held request', () =>
     frames.find(
@@ -1263,7 +1263,7 @@ async function attentionSession(cluster: Cluster, via: number) {
     waitFor: async <T extends ControlMessage>(matches: (frame: ControlMessage) => frame is T) =>
       await until('the daemon control frame', () => frames.find(matches)),
   })
-  await reports.send(inventoryReportItems(fixtureInventory()))
+  await reports.send(inventoryValueItems(fixtureInventory()))
   send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
   send({ type: 'bind', sessionId, ...bind } as DaemonMessage)
   let tick = 0
