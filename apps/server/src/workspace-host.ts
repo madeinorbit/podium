@@ -1,0 +1,513 @@
+/**
+ * THE WORKSPACE HOST (POD-8084 design 2.2, 3.5, 3.6; task 1a, POD-8089).
+ *
+ * One per kind of composition in a process: it loads a workspace's composition on first use,
+ * holds it while anything uses it, and drops it afterwards. It knows nothing of roles, the
+ * session registry or the store: a process builds the hosts it needs (every process one for
+ * its data compositions; a process with the `machine` role also one for its live
+ * compositions; the Sync process one for its workspaces) and hands each its `compose`.
+ *
+ * A hold is the only way to get a composition. The states of one entry: `loading`, then
+ * `serving`, then `draining`, then gone. A closed composition never serves again: an
+ * `acquire` that meets a draining entry waits for the close and loads a new one.
+ */
+import { createLogger } from '@podium/logger'
+import type { WorkspaceId } from '@podium/model'
+
+const log = createLogger('server:workspace-host')
+
+/** What a host holds: a workspace's composition. */
+export interface Hosted {
+  readonly id: WorkspaceId
+  /**
+   * End everything of the workspace in this process except its sockets: loops, flushes,
+   * after-commit effects, the store's release. It must not throw for a second call.
+   */
+  close(): Promise<void>
+  /**
+   * Close the workspace's sockets. Called once, AFTER {@link close} has settled (design 3.6:
+   * the sockets close last), and only by a drain: an idle composition has no socket holds.
+   */
+  endSockets?(reason: DrainReason): void
+}
+
+export interface WorkspaceHostCounts {
+  readonly loaded: number
+  readonly loading: number
+  readonly draining: number
+  /** Loads that succeeded since the host was made. */
+  readonly loads: number
+  /** Compositions closed since the host was made (idle drops and drains). */
+  readonly drops: number
+}
+
+export interface WorkspaceHold<C> {
+  readonly workspace: C
+  /**
+   * Idempotent. `linger: false`: this hold admitted nobody, so its end starts no idle time
+   * (design 3.2). A release after the composition closed does nothing. A `permanent` hold
+   * ignores it: it ends only in {@link WorkspaceHost.close}.
+   */
+  release(options?: { linger?: boolean }): void
+}
+
+/**
+ * Why a hold is taken. `'live'` is the hold a live composition keeps on its data composition
+ * for as long as it lives; it is never waited for and never broken by a drain.
+ */
+export type HoldReason =
+  | 'client-socket'
+  | 'daemon-socket'
+  | 'request'
+  | 'job'
+  | 'recovery'
+  | 'effect'
+  | 'live'
+  | 'permanent'
+
+export type DrainReason = 'stopping' | 'failed' | 'limit' | 'moved'
+
+export type HostRefusalCode =
+  | 'workspace_moving'
+  | 'workspace_not_served'
+  | 'workspace_unavailable'
+  | 'workspace_held_live'
+
+/** The host said no. `code` is what an edge answers with. */
+export class HostRefusal extends Error {
+  override readonly name = 'HostRefusal'
+  constructor(
+    readonly code: HostRefusalCode,
+    readonly workspaceId: WorkspaceId,
+    options?: { cause?: unknown },
+  ) {
+    super(`${code}: workspace ${workspaceId}`, options)
+  }
+}
+
+/** The host's clock, so a test drives the idle time, the backoff and the waits. */
+export interface HostClock {
+  now(): number
+  setTimeout(run: () => void, ms: number): unknown
+  clearTimeout(handle: unknown): void
+}
+
+export interface WorkspaceHostOptions<C extends Hosted> {
+  /**
+   * Build the workspace's composition. When it throws it must leave nothing behind: the host
+   * does not clean up a half-built composition.
+   */
+  compose(id: WorkspaceId): Promise<C>
+  /** Whether this process may serve `id` at all (it is provisioned). Asked before each load. */
+  exists(id: WorkspaceId): Promise<boolean>
+  /** How long a composition with no hold stays loaded. Default 60 000. */
+  idleDropMs?: number
+  /** How long after a failed load the next one may start. Default 5 000. */
+  failedLoadBackoffMs?: number
+  /** How long a drain waits for the work holds (`request`, `job`, `effect`, `recovery`). Default 10 000. */
+  drainWaitMs?: number
+  /** How long a drain waits for `composition.close()` before it goes on. Default 10 000. */
+  closeWaitMs?: number
+  /** How many compositions {@link WorkspaceHost.close} closes at once. Default 8. */
+  closeConcurrency?: number
+  clock?: HostClock
+}
+
+export const DEFAULT_IDLE_DROP_MS = 60_000
+export const DEFAULT_FAILED_LOAD_BACKOFF_MS = 5_000
+export const DEFAULT_DRAIN_WAIT_MS = 10_000
+export const DEFAULT_CLOSE_WAIT_MS = 10_000
+export const DEFAULT_CLOSE_CONCURRENCY = 8
+
+/** The holds a drain waits for: work that ends by itself. Sockets end after the close. */
+const WORK_HOLDS: ReadonlySet<HoldReason> = new Set(['request', 'job', 'effect', 'recovery'])
+
+const systemClock: HostClock = {
+  now: () => Date.now(),
+  setTimeout: (run, ms) => {
+    const handle = setTimeout(run, ms)
+    handle.unref?.()
+    return handle
+  },
+  clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+}
+
+interface HoldRecord {
+  readonly why: HoldReason
+  released: boolean
+}
+
+interface Entry<C extends Hosted> {
+  readonly id: WorkspaceId
+  state: 'loading' | 'serving' | 'draining'
+  /** Settles when the load ends; rejects with the load's refusal. */
+  readonly loading: Promise<C>
+  composition: C | undefined
+  readonly holds: Set<HoldRecord>
+  /** Some hold was released with `linger` not false since the load. */
+  lingered: boolean
+  /** When the last lingering hold ended: the start of the idle time. */
+  idleSince: number
+  idleTimer: unknown
+  /** Set when the entry starts draining; settles when it is gone. */
+  closing: Promise<void> | undefined
+  /** Woken at each release, for a drain waiting on holds. */
+  readonly released: Set<() => void>
+}
+
+/**
+ * The host. See the file comment; the options are {@link WorkspaceHostOptions}'s.
+ */
+export class WorkspaceHost<C extends Hosted> {
+  private readonly idleDropMs: number
+  private readonly failedLoadBackoffMs: number
+  private readonly drainWaitMs: number
+  private readonly closeWaitMs: number
+  private readonly closeConcurrency: number
+  private readonly clock: HostClock
+  private readonly entries = new Map<WorkspaceId, Entry<C>>()
+  /** A workspace whose load failed: no new load before this time. */
+  private readonly failedUntil = new Map<WorkspaceId, number>()
+  private readonly loadedListeners = new Set<(composition: C) => void>()
+  private readonly droppedListeners = new Set<
+    (id: WorkspaceId, reason: DrainReason | 'idle') => void
+  >()
+  private loads = 0
+  private drops = 0
+  private closing: Promise<void> | undefined
+
+  constructor(private readonly options: WorkspaceHostOptions<C>) {
+    this.idleDropMs = options.idleDropMs ?? DEFAULT_IDLE_DROP_MS
+    this.failedLoadBackoffMs = options.failedLoadBackoffMs ?? DEFAULT_FAILED_LOAD_BACKOFF_MS
+    this.drainWaitMs = options.drainWaitMs ?? DEFAULT_DRAIN_WAIT_MS
+    this.closeWaitMs = options.closeWaitMs ?? DEFAULT_CLOSE_WAIT_MS
+    this.closeConcurrency = Math.max(1, options.closeConcurrency ?? DEFAULT_CLOSE_CONCURRENCY)
+    this.clock = options.clock ?? systemClock
+  }
+
+  /** Load the workspace if needed and hold it. Refuses with a {@link HostRefusal}. */
+  async acquire(id: WorkspaceId, why: HoldReason): Promise<WorkspaceHold<C>> {
+    for (;;) {
+      if (this.closing !== undefined) throw new HostRefusal('workspace_moving', id)
+      const entry = this.entries.get(id)
+      if (entry === undefined) {
+        const until = this.failedUntil.get(id)
+        if (until !== undefined) {
+          if (this.clock.now() < until) throw new HostRefusal('workspace_unavailable', id)
+          this.failedUntil.delete(id)
+        }
+        this.startLoad(id)
+        continue
+      }
+      if (entry.state === 'serving') return this.hold(entry, why)
+      if (entry.state === 'loading') {
+        await entry.loading
+        continue
+      }
+      // Draining: wait for the close, then load a new composition.
+      await entry.closing
+    }
+  }
+
+  /** The composition if it is loaded and serving; never loads. */
+  loaded(id: WorkspaceId): C | undefined {
+    const entry = this.entries.get(id)
+    return entry?.state === 'serving' ? entry.composition : undefined
+  }
+
+  /** The ids serving now. */
+  loadedIds(): readonly WorkspaceId[] {
+    return [...this.entries.values()]
+      .filter((entry) => entry.state === 'serving')
+      .map((entry) => entry.id)
+  }
+
+  /**
+   * End one workspace in this process: no new holds, wait for its work holds, close it, then
+   * end its sockets. Refused with `workspace_held_live`, changing nothing, while a `'live'`
+   * hold is on it: the caller drains the live host's entry first, whose close releases it.
+   */
+  async drain(id: WorkspaceId, reason: DrainReason): Promise<void> {
+    const entry = this.entries.get(id)
+    if (entry === undefined) return
+    if (entry.state === 'loading') {
+      try {
+        await entry.loading
+      } catch {
+        return
+      }
+      await this.drain(id, reason)
+      return
+    }
+    if (entry.state === 'serving' && [...entry.holds].some((record) => record.why === 'live'))
+      throw new HostRefusal('workspace_held_live', id)
+    await this.closeEntry(entry, reason)
+  }
+
+  /**
+   * Drain every entry with reason `stopping`, `closeConcurrency` at a time, then refuse
+   * everything. A `'live'` hold is waited for here like a work hold (the live host is closed
+   * first, and its closes release them); `permanent` holds end here.
+   */
+  close(): Promise<void> {
+    this.closing ??= this.closeAll()
+    return this.closing
+  }
+
+  onLoaded(listener: (composition: C) => void): () => void {
+    this.loadedListeners.add(listener)
+    return () => this.loadedListeners.delete(listener)
+  }
+
+  onDropped(listener: (id: WorkspaceId, reason: DrainReason | 'idle') => void): () => void {
+    this.droppedListeners.add(listener)
+    return () => this.droppedListeners.delete(listener)
+  }
+
+  counts(): WorkspaceHostCounts {
+    let loaded = 0
+    let loading = 0
+    let draining = 0
+    for (const entry of this.entries.values()) {
+      if (entry.state === 'serving') loaded++
+      else if (entry.state === 'loading') loading++
+      else draining++
+    }
+    return { loaded, loading, draining, loads: this.loads, drops: this.drops }
+  }
+
+  private sleep(ms: number): { done: Promise<void>; cancel(): void } {
+    let handle: unknown
+    const done = new Promise<void>((resolve) => {
+      handle = this.clock.setTimeout(resolve, Math.max(0, ms))
+    })
+    return { done, cancel: () => this.clock.clearTimeout(handle) }
+  }
+
+  private notify<A extends unknown[]>(listeners: Set<(...args: A) => void>, ...args: A): void {
+    for (const listener of listeners) {
+      try {
+        listener(...args)
+      } catch (error) {
+        log.error('a workspace host listener threw', { err: error })
+      }
+    }
+  }
+
+  private startLoad(id: WorkspaceId): void {
+    const loading = (async (): Promise<C> => {
+      let served: boolean
+      try {
+        served = await this.options.exists(id)
+      } catch (error) {
+        throw new HostRefusal('workspace_unavailable', id, { cause: error })
+      }
+      // An unknown workspace composes nothing, and is not a failure to back off from.
+      if (!served) throw new HostRefusal('workspace_not_served', id)
+      try {
+        return await this.options.compose(id)
+      } catch (error) {
+        throw new HostRefusal('workspace_unavailable', id, { cause: error })
+      }
+    })()
+    const entry: Entry<C> = {
+      id,
+      state: 'loading',
+      loading,
+      composition: undefined,
+      holds: new Set(),
+      lingered: false,
+      idleSince: 0,
+      idleTimer: undefined,
+      closing: undefined,
+      released: new Set(),
+    }
+    this.entries.set(id, entry)
+    // Registered before any caller awaits the load, so the entry is serving (or gone) by the
+    // time a caller's continuation looks at it.
+    entry.loading.then(
+      (composition) => {
+        entry.composition = composition
+        entry.state = 'serving'
+        this.loads += 1
+        this.notify(this.loadedListeners, composition)
+      },
+      (error: unknown) => {
+        if (this.entries.get(id) === entry) this.entries.delete(id)
+        if (error instanceof HostRefusal && error.code === 'workspace_unavailable') {
+          this.failedUntil.set(id, this.clock.now() + this.failedLoadBackoffMs)
+          log.warn('a workspace failed to load', { workspaceId: id, err: error.cause })
+        }
+      },
+    )
+  }
+
+  private hold(entry: Entry<C>, why: HoldReason): WorkspaceHold<C> {
+    const record: HoldRecord = { why, released: false }
+    entry.holds.add(record)
+    this.cancelIdle(entry)
+    return {
+      workspace: entry.composition as C,
+      release: (releaseOptions) => {
+        if (record.released || why === 'permanent') return
+        record.released = true
+        entry.holds.delete(record)
+        for (const wake of [...entry.released]) wake()
+        // Released after the close began: a socket's late release, say. Nothing to do.
+        if (entry.state !== 'serving' || this.entries.get(entry.id) !== entry) return
+        if (releaseOptions?.linger !== false) {
+          entry.lingered = true
+          entry.idleSince = this.clock.now()
+        }
+        if (entry.holds.size === 0) this.scheduleIdle(entry)
+      },
+    }
+  }
+
+  private cancelIdle(entry: Entry<C>): void {
+    if (entry.idleTimer === undefined) return
+    this.clock.clearTimeout(entry.idleTimer)
+    entry.idleTimer = undefined
+  }
+
+  /**
+   * No hold is left. A composition that admitted nobody drops at once; one that did drops
+   * `idleDropMs` after its last lingering release, which a later `linger: false` release
+   * does not move.
+   */
+  private scheduleIdle(entry: Entry<C>): void {
+    this.cancelIdle(entry)
+    const remaining = entry.lingered ? entry.idleSince + this.idleDropMs - this.clock.now() : 0
+    if (remaining <= 0) {
+      void this.closeEntry(entry, 'idle')
+      return
+    }
+    entry.idleTimer = this.clock.setTimeout(() => {
+      entry.idleTimer = undefined
+      if (entry.state === 'serving' && entry.holds.size === 0) void this.closeEntry(entry, 'idle')
+    }, remaining)
+  }
+
+  /** Wait until no hold of `entry` matches `waited`, or `ms` passed. False on the timeout. */
+  private async waitForHolds(
+    entry: Entry<C>,
+    waited: (record: HoldRecord) => boolean,
+    ms: number,
+  ): Promise<boolean> {
+    const deadline = this.clock.now() + ms
+    while ([...entry.holds].some(waited)) {
+      const left = deadline - this.clock.now()
+      if (left <= 0) return false
+      const timer = this.sleep(left)
+      let wake: () => void = () => undefined
+      const woken = new Promise<void>((resolve) => {
+        wake = resolve
+      })
+      entry.released.add(wake)
+      try {
+        await Promise.race([woken, timer.done])
+      } finally {
+        entry.released.delete(wake)
+        timer.cancel()
+      }
+    }
+    return true
+  }
+
+  /** `composition.close()`, bounded by `closeWaitMs`; a timeout or a failure is logged. */
+  private async closeComposition(entry: Entry<C>, reason: DrainReason | 'idle'): Promise<void> {
+    const composition = entry.composition as C
+    const timer = this.sleep(this.closeWaitMs)
+    try {
+      const outcome = await Promise.race([
+        composition.close().then(
+          () => 'closed' as const,
+          (error: unknown) => {
+            log.error('a workspace composition failed to close', {
+              workspaceId: entry.id,
+              reason,
+              err: error,
+            })
+            return 'failed' as const
+          },
+        ),
+        timer.done.then(() => 'timeout' as const),
+      ])
+      if (outcome === 'timeout')
+        log.error('a workspace composition did not close in time', {
+          workspaceId: entry.id,
+          reason,
+          closeWaitMs: this.closeWaitMs,
+        })
+    } finally {
+      timer.cancel()
+    }
+  }
+
+  /**
+   * The drop and the drain (design 3.6), in this order: no new holds; wait for the work holds
+   * (and, when the host stops, the `'live'` hold); close the composition with its sockets
+   * still open; THEN end its sockets; remove the entry; tell the listeners.
+   */
+  private closeEntry(entry: Entry<C>, reason: DrainReason | 'idle'): Promise<void> {
+    if (entry.closing !== undefined) return entry.closing
+    entry.state = 'draining'
+    this.cancelIdle(entry)
+    entry.closing = (async () => {
+      if (reason !== 'idle') {
+        const waitsForLive = reason === 'stopping'
+        const finished = await this.waitForHolds(
+          entry,
+          (record) => WORK_HOLDS.has(record.why) || (waitsForLive && record.why === 'live'),
+          this.drainWaitMs,
+        )
+        if (!finished)
+          log.warn('a workspace drain went on with holds still open', {
+            workspaceId: entry.id,
+            reason,
+            holds: [...entry.holds].map((record) => record.why),
+          })
+      }
+      await this.closeComposition(entry, reason)
+      // An idle composition has no hold, so no socket: there is nothing to end.
+      if (reason !== 'idle') {
+        try {
+          entry.composition?.endSockets?.(reason)
+        } catch (error) {
+          log.error('ending the sockets of a workspace composition failed', {
+            workspaceId: entry.id,
+            reason,
+            err: error,
+          })
+        }
+      }
+      if (this.entries.get(entry.id) === entry) this.entries.delete(entry.id)
+      this.drops += 1
+      this.notify(this.droppedListeners, entry.id, reason)
+    })()
+    return entry.closing
+  }
+
+  private async closeAll(): Promise<void> {
+    for (;;) {
+      const pending = [...this.entries.values()]
+      if (pending.length === 0) return
+      let next = 0
+      const worker = async (): Promise<void> => {
+        while (next < pending.length) {
+          const entry = pending[next++] as Entry<C>
+          if (entry.state === 'loading') {
+            try {
+              await entry.loading
+            } catch {
+              continue
+            }
+          }
+          await this.closeEntry(entry, 'stopping')
+        }
+      }
+      const workers = Math.min(this.closeConcurrency, pending.length)
+      await Promise.all(Array.from({ length: workers }, worker))
+    }
+  }
+}
