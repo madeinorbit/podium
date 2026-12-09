@@ -20,6 +20,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { captureLogs } from '../../test-support/capture-logs'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
+import { reportBatchToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
 import {
   cancelMachineCommand,
@@ -219,16 +220,14 @@ describe('the record of a server-asked free', () => {
       now: Date.now(),
     })
     const before = await r.store.sync.maxChangeSeq()
-    // One batch, one transaction: the service applies a batch's reports so.
-    await r.store.transact(async () => {
-      await r.reg.machineCommands.reportStarted(row!.machineId, { epoch, id })
-      await r.reg.machineCommands.reportResult(row!.machineId, {
-        epoch,
-        id,
-        state: 'succeeded',
-        result: { outcome: 'gone' },
-      })
-    })
+    // One batch from the machine: the report service applies it in one transaction.
+    await reportBatchToServer(r.reg, row!.machineId, [
+      { kind: 'machineCommandStarted', body: { epoch, id } },
+      {
+        kind: 'machineCommandResult',
+        body: { epoch, id, state: 'succeeded', result: { outcome: 'gone' } },
+      },
+    ])
     expect((await recordOf(r, id))?.status).toBe('succeeded')
     const rows = (await r.store.sync.changesSince(before)).filter(
       (change) => change.entity === 'effect' && change.entityId === effectId,

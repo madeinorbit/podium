@@ -168,6 +168,10 @@ export class MachineCommandService {
   async reportStarted(
     machineId: MachineId,
     report: MachineReportBody<'machineCommandStarted'>,
+    opts: {
+      /** The command's result follows in this transaction: it moves the record (POD-8015). */
+      readonly endsInBatch?: boolean
+    } = {},
   ): Promise<void> {
     const heads = await this.store.machineCommands.heads(machineId, this.now())
     if (report.epoch !== heads.epoch) {
@@ -181,7 +185,9 @@ export class MachineCommandService {
     }
     const started = await this.store.machineCommands.startReported(report.id, machineId, this.now())
     // A kind with a status: its record runs, in this transaction (POD-8015).
-    if (started) await commandStarted(this.store, this.kinds.get(started.kind), started)
+    if (started && opts.endsInBatch !== true) {
+      await commandStarted(this.store, this.kinds.get(started.kind), started)
+    }
   }
 
   /**

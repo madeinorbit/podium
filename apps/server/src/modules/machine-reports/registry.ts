@@ -49,6 +49,12 @@ export interface MachineReportApplyContext<Ports = unknown> {
   readonly now: number
   /** The features of this workspace a kind applies through. */
   readonly ports: Ports
+  /**
+   * The reports of the same batch applied after this one IN THIS TRANSACTION, in order: empty
+   * when the batch is applied one report at a time. A start whose command's result follows here
+   * leaves the record to that result, so the batch writes one change for it (POD-8015).
+   */
+  readonly later: readonly { readonly kind: string; readonly body: unknown }[]
 }
 
 export interface ReportKindDefinition<

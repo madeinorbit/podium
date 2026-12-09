@@ -164,13 +164,16 @@ test.each([
       slug: 'restart',
       close: true,
     })) as { issueId: string }
-    const listed = (await (
-      cluster.client(asker) as unknown as {
-        effects: {
-          list: { query(input: unknown): Promise<readonly WaitReply[]> }
-        }
-      }
-    ).effects.list.query({ issueId })) as readonly WaitReply[]
+    const lister = cluster.client(asker) as unknown as {
+      effects: { list: { query(input: unknown): Promise<readonly WaitReply[]> } }
+    }
+    // The close commits first; its free follows in its own transaction.
+    let listed: readonly WaitReply[] = []
+    const listedBy = Date.now() + 10_000
+    while (listed.length === 0 && Date.now() < listedBy) {
+      listed = await lister.effects.list.query({ issueId })
+      if (listed.length === 0) await delay(50)
+    }
     expect(listed).toHaveLength(1)
     const serverFree = listed[0]!.record.id
     expect(listed[0]!.record.effect.status).toBe('pending')

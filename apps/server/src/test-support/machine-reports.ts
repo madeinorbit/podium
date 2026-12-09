@@ -93,6 +93,25 @@ export async function reportAnyToServer(
   return undefined
 }
 
+/** Send several reports as ONE batch, as a daemon does, and wait until the server saved it. */
+export async function reportBatchToServer(
+  registry: SessionRegistry,
+  machineId: MachineId | string,
+  reports: readonly { readonly kind: MachineReportKindName; readonly body: unknown }[],
+): Promise<void> {
+  const link = await linkOf(registry, machineId)
+  const items = reports.map((report) => {
+    link.seq += 1
+    return { seq: link.seq, kind: report.kind, body: report.body }
+  })
+  await registry.gateway.routeDaemonFrame(machineId as MachineId, {
+    type: 'machineReports',
+    epoch: link.epoch,
+    items,
+  })
+  await registry.machineReports.settled()
+}
+
 /**
  * Apply one `sessionAgentState` report as the batch path does (the session's write turn held,
  * one transaction, the reactions after it), without a report link. For harnesses whose machine

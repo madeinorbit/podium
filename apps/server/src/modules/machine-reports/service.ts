@@ -586,7 +586,11 @@ export class MachineReportService<Ports> {
       const applied = await this.store.transact(async () => {
         await move(heads.savedThrough, last)
         const out: Applied[] = []
-        for (const unit of units) out.push(...(await this.applyUnit(machineId, epoch, unit)))
+        for (const [index, unit] of units.entries()) {
+          // The reports applied after this unit in this transaction (POD-8015).
+          const later = units.slice(index + 1).flat()
+          out.push(...(await this.applyUnit(machineId, epoch, unit, later)))
+        }
         return out
       })
       for (const item of items) this.count(item.kind).applied += 1
@@ -680,18 +684,20 @@ export class MachineReportService<Ports> {
 
   /**
    * Apply one unit in the caller's transaction: a restated mark, a removal, a run for
-   * `applyMany`, or one report for `apply`. Returns what `afterCommit` gets.
+   * `applyMany`, or one report for `apply`. Returns what `afterCommit` gets. `later`: the
+   * reports applied after it in the same transaction.
    */
   private async applyUnit(
     machineId: MachineId,
     epoch: number,
     unit: readonly Checked[],
+    later: readonly Checked[] = [],
   ): Promise<Applied[]> {
     const head = unit[0]
     const end = unit.at(-1)
     if (!head || !end) return []
     const { definition } = head
-    const ctx = this.context(machineId, end.seq, epoch)
+    const ctx = this.context(machineId, end.seq, epoch, later)
     if (head.mark === 'restated') {
       await definition.restated?.(ctx)
       return []
@@ -734,8 +740,16 @@ export class MachineReportService<Ports> {
     machineId: MachineId,
     seq: number,
     epoch: number,
+    later: readonly Checked[] = [],
   ): MachineReportApplyContext<Ports> {
-    return { machineId, seq, epoch, now: this.now(), ports: this.deps.ports }
+    return {
+      machineId,
+      seq,
+      epoch,
+      now: this.now(),
+      ports: this.deps.ports,
+      later: later.map((item) => ({ kind: item.kind, body: item.body })),
+    }
   }
 
   private resume(machineId: MachineId, heads: MachineReportHeads): void {

@@ -73,7 +73,15 @@ export const sessionEndedReport = define({
 export const machineCommandStartedReport = define({
   kind: K.machineCommandStarted,
   subject: 'machine',
-  apply: (body, ctx) => ctx.ports.machineCommands.reportStarted(ctx.machineId, body),
+  apply: (body, ctx) =>
+    ctx.ports.machineCommands.reportStarted(ctx.machineId, body, {
+      // Its result in the same transaction moves the record once, from pending to its end.
+      endsInBatch: ctx.later.some(
+        (item) =>
+          item.kind === K.machineCommandResult &&
+          (item.body as { readonly id?: unknown }).id === body.id,
+      ),
+    }),
 })
 
 export const machineCommandResultReport = define({
