@@ -173,7 +173,7 @@ async function harness(
     ...sessionReadPorts(() => []),
     getSettings: async () =>
       normalizeSettings({
-        gitWorkflow: { defaultParentBranch: '', autoRebaseBeforeMerge: true },
+        gitWorkflow: { defaultParentBranch: 'main', autoRebaseBeforeMerge: true },
         sessionDefaults: { agent: 'claude-code' },
       }),
     spawnSession: vi.fn(async () => ({ sessionId: asSessionId('s1'), machine: 'm' })),
@@ -563,7 +563,7 @@ describe('POD-7677 one question answers the whole git state (9)', () => {
     const a = await before.create('one')
     await before.plant(a)
     await before.svc.gitWorkflow.refreshGitState(a)
-    // Without the machine query the probe runs here, one request per git step: status, head,
+    // The test-only scripted query port runs the shared probe over individual git answers: status, head,
     // the two counts and the ancestry check.
     expect(before.ops()).toEqual([
       'statusProbe',

@@ -148,6 +148,7 @@ describe('MU-08: real raw-git and file routes resolve the actor and the checkout
       id: f.machines.alice,
       grantee: MEMBERS.bob.id,
       verb: 'use',
+      acknowledgeSharedMachine: true,
     })
     try {
       await expect(ask()).resolves.toMatchObject({ ok: true })
