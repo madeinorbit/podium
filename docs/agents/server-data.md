@@ -194,6 +194,31 @@ The mutation receipt is the first guard built this way. `MutationLedger.apply` (
 
 Credential identity binding follows the same rule (POD-8111). `bindHomeLogin` and the default-home branch of `recordFoundLogins` read the owner's existing credential inside `store.transact`, then bind or insert it with its placements and audit event. Both run after an inventory report commits, in the machine process. Concurrent reports, including a link hand-over between service instances, find the first credential and attach to it or create nothing. No process-local identity queue or new uniqueness index is needed.
 
+### An effect outside the database, one at a time
+
+A call to a provider, a machine or the file store cannot run inside the write transaction, so the
+lock cannot guard it. A job's hold can (POD-8106; the ChatGPT token renewal,
+`modules/credentials/chatgpt-plan/renew-job.ts`, is the first):
+
+- **The effect lives in a job keyed by the thing it must not run twice for.** The handler reads
+  the row; done already, it finishes; else it makes the call, saves the result with a revision
+  check, and finishes.
+- **A caller that needs the result now** schedules the job due now and waits, bounded, for the
+  row to change. It never makes the call itself.
+- **Declare the kind `held: true` with a short `holdMs` (15 s) when a request waits for it.** The
+  runner renews the hold while the run lives; a dead holder is replaced within the hold, which is
+  shorter than the caller's wait.
+- **The cost, say it in your feature's brief:** a request that needs the result needs a living
+  background worker. When the wait ends and the row is still unclaimed (no holder, the same
+  attempt as right after the schedule), log an error and say in the refusal that the background
+  worker did not take the job.
+- **Check `ctx.signal` before you send an outside call; never pass it to a call that was sent.**
+  The signal also fires on every orderly stop, and an aborted call is not un-sent: await the
+  answer and save it with the revision check, even if the run's finish is then refused.
+- **Guarantee:** one call in flight per key. **Not guaranteed:** exactly one call ever. Say for
+  your case what a repeat after a crash costs (for the renewal: one more call with a refresh
+  token OpenAI may already have replaced).
+
 ## Background jobs
 
 Background work is a row in the install table `jobs` (POD-7291; POD-6954 design 4.7), keyed by
