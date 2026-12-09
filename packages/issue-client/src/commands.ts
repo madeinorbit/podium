@@ -44,6 +44,12 @@ import {
   uploadArtifact,
 } from './artifact-upload.js'
 import type { IssueTrpc } from './client.js'
+import {
+  type CommandStatusClient,
+  EXIT_USAGE,
+  removeWorktree,
+  waitSecondsOf,
+} from './command-status.js'
 import { renderIssueDeck } from './deck.js'
 import { newMessageId, repeatUntilAnswered } from './send-once.js'
 
@@ -81,6 +87,9 @@ import { newMessageId, repeatUntilAnswered } from './send-once.js'
 export interface IssueCommandResult {
   text: string
   data?: unknown
+  /** The process exit code when it is not 0 for a command that ran (POD-8015: a machine
+   *  command that failed is 1, one that had not ended when the wait ran out is 75). */
+  exitCode?: number
 }
 
 export interface IssueCommand {
@@ -93,6 +102,8 @@ export interface IssueCommand {
   /** Variadic tail: positionals beyond `positionals` join (comma-separated) into this
    *  arg key, so `show 1 2 3` ≡ `show 1 --ids 2,3`. An explicit flag wins. */
   restKey?: string
+  /** The exit code of a usage error (an argument that does not parse); default 1. */
+  usageExitCode?: number
   run(
     client: IssueTrpc,
     args: Record<string, unknown>,
@@ -1280,6 +1291,25 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         output: string
       }
       return { text: `cleanup: ${r.ok ? 'OK' : 'REFUSED'}\n${r.output}`.trim(), data: r }
+    },
+  },
+  {
+    name: 'remove-worktree',
+    summary:
+      "Ask for a closed issue's worktree to be removed from its machine: remove-worktree <id> [--wait[=seconds]] [--json]. The server checks it as for its own removal (no session running there, …) and says why when it refuses; the machine keeps a worktree with changes. --wait follows it (60 s without a value). Exit 0 removed, 1 failed/cancelled/expired, 75 not ended in time, 2 usage. Follow later with `podium command show <command id>`.",
+    args: z.strictObject({ id: idArg, wait: z.union([z.boolean(), z.string()]).optional() }),
+    positionals: ['id'],
+    usageExitCode: EXIT_USAGE,
+    async run(c, a) {
+      const wait = waitSecondsOf(a.wait)
+      const issue = (await c.issues.get.query({ id: a.id as string })) as { id: string } | null
+      if (!issue) throw new Error(`unknown issue ${String(a.id)}`)
+      return await removeWorktree(
+        c as unknown as CommandStatusClient,
+        issue.id,
+        wait,
+        () => `eff_${globalThis.crypto.randomUUID()}`,
+      )
     },
   },
   {

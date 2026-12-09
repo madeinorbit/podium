@@ -42,7 +42,21 @@ export function registryFlags(cmd: { args: unknown } | undefined): FlagDeclarati
 }
 
 /** A CLI failure that should print as `podium issue: <message>` and exit non-zero. */
-export class IssueCliError extends Error {}
+export class IssueCliError extends Error {
+  /** The process exit code; default 1 (POD-8015: a usage error of a status command is 2). */
+  constructor(
+    message: string,
+    readonly exitCode = 1,
+  ) {
+    super(message)
+  }
+}
+
+/** What one `podium issue` run printed, and the exit code it means. */
+export interface IssueCliOutcome {
+  readonly output: string
+  readonly exitCode: number
+}
 
 /**
  * Pure argv → { command, args, positionals }. `--flag value`/`--flag=value`
@@ -197,14 +211,24 @@ export async function runIssueCli(
   client: IssueTrpc,
   opts?: { discoveryWaitMs?: number },
 ): Promise<string> {
+  return (await runIssueCliOutcome(argv, client, opts)).output
+}
+
+/** {@link runIssueCli} with the exit code a command's result means (POD-8015). */
+export async function runIssueCliOutcome(
+  argv: string[],
+  client: IssueTrpc,
+  opts?: { discoveryWaitMs?: number },
+): Promise<IssueCliOutcome> {
+  const ran = (output: string, exitCode = 0): IssueCliOutcome => ({ output, exitCode })
   // `-h` ≡ `--help`; a leading `--help` reads as the `help` command (no command to attach to).
   const mapped = argv.map((a) => (a === '-h' ? '--help' : a))
   if (mapped[0] === '--help') mapped[0] = 'help'
   const parsedArgs = parseIssueArgs(mapped)
   const { command, args, positionals } = parsedArgs
   const help = registryHelp('issue', ISSUE_COMMANDS, helpText, parsedArgs)
-  if (help != null) return help
-  if (!command) return helpText() // unreachable (registryHelp covers it) — narrows the type
+  if (help != null) return ran(help)
+  if (!command) return ran(helpText()) // unreachable (registryHelp covers it) — narrows the type
   const cmd = ISSUE_COMMANDS.find((c) => c.name === command)
   if (!cmd) throw new IssueCliError(`unknown command: ${command}\n\n${helpText()}`)
   // Positionals map onto the command's declared keys (flags win on conflict),
@@ -247,12 +271,23 @@ export async function runIssueCli(
   if (!parsed.success) {
     throw new IssueCliError(
       `invalid args for ${command}: ${renderArgIssues(command, parsed.error)}`,
+      cmd.usageExitCode,
     )
   }
   const res = await cmd.run(client, parsed.data as Record<string, unknown>, { readArtifactSource })
-  return args.json === true
-    ? JSON.stringify({ command, ok: true, data: res.data ?? null, text: res.text })
-    : res.text
+  const exitCode = res.exitCode ?? 0
+  return ran(
+    args.json === true
+      ? JSON.stringify({
+          command,
+          ok: true,
+          data: res.data ?? null,
+          text: res.text,
+          ...(exitCode === 0 ? {} : { exitCode }),
+        })
+      : res.text,
+    exitCode,
+  )
 }
 
 /** Entry used by scripts/cli.ts: build a client and run, printing the result.
@@ -276,11 +311,11 @@ export async function issueCliMain(argv: string[]): Promise<void> {
     ? makeRelayIssueClient(relay, { outsideScope })
     : makeOperatorIssueClient(localServerUrl(resolvePort()))
   try {
-    console.log(
-      await runIssueCli(argv, client, {
-        discoveryWaitMs: relay ? 0 : 5_000,
-      }),
-    )
+    const outcome = await runIssueCliOutcome(argv, client, {
+      discoveryWaitMs: relay ? 0 : 5_000,
+    })
+    console.log(outcome.output)
+    if (outcome.exitCode !== 0) process.exitCode = outcome.exitCode
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
     if (argv.includes('--json')) {
@@ -289,6 +324,12 @@ export async function issueCliMain(argv: string[]): Promise<void> {
     } else {
       console.error(`podium issue: ${msg}`)
     }
-    process.exitCode = 1
+    process.exitCode = exitCodeOf(err)
   }
+}
+
+/** A failure's exit code: its own when it carries one (a usage error is 2), else 1. */
+export function exitCodeOf(err: unknown): number {
+  const code = (err as { exitCode?: unknown } | null)?.exitCode
+  return typeof code === 'number' && Number.isInteger(code) && code > 0 ? code : 1
 }

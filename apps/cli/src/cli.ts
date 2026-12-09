@@ -128,6 +128,7 @@ const LAUNCH_BOOL_FLAGS = ['--local', '--reconfigure', '--takeover']
 // available even when the selected state root cannot safely be claimed.
 const HELP_DELEGATED = new Set([
   'issue',
+  'command',
   'session',
   'worktree',
   'workspace',
@@ -267,6 +268,7 @@ export type LaunchPlan =
     }
   | { kind: 'issue'; args: string[] }
   | { kind: 'session'; args: string[] }
+  | { kind: 'command'; args: string[] }
   | { kind: 'mail'; args: string[] }
   | { kind: 'offer'; args: string[] }
   | { kind: 'concertmaster'; args: string[] }
@@ -868,6 +870,7 @@ export function resolvePlan(
   }
   if (argv[0] === 'issue') return { kind: 'issue', args: argv.slice(1) }
   if (argv[0] === 'session') return { kind: 'session', args: argv.slice(1) }
+  if (argv[0] === 'command') return { kind: 'command', args: argv.slice(1) }
   if (argv[0] === 'mail') return { kind: 'mail', args: argv.slice(1) }
   if (argv[0] === 'offer') return { kind: 'offer', args: argv.slice(1) }
   if (argv[0] === 'concertmaster') return { kind: 'concertmaster', args: argv.slice(1) }
@@ -1097,6 +1100,7 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '  vault status           Where the credential vault key file is, and whether it opens',
     '  vault reset --confirm  Delete every stored secret after the key file was lost',
     '  session <command>     Send turns to agent sessions; status/read for a peek',
+    '  command <command>     A machine command’s status: show, cancel, list',
     '  machine <command>     List the machines this session can place work on',
     '  automation schedule --at <ISO> --message <text> [--session <id> | --fresh ...]',
     '                        Request a one-off session wake (agent sessions only)',
@@ -2400,6 +2404,12 @@ export async function main(
     case 'issue': {
       const { issueCliMain } = await import('./issue-cli')
       await issueCliMain(plan.args)
+      return
+    }
+    // `podium command <show|cancel|list>`: a machine command's status (POD-8015).
+    case 'command': {
+      const { commandCliMain } = await import('./command-cli')
+      await commandCliMain(plan.args)
       return
     }
     // `podium session <command>`: submit real turns to exact sessions through the
