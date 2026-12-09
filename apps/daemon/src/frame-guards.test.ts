@@ -244,12 +244,10 @@ it('lets only a return handoff import reach the claim gate for handoff history (
 describe('frames that can carry a credential', () => {
   /** Obviously fake. */
   const PLANTED = 'sk-FAKE-planted-frame-secret-0009'
-  const brokenSpawn = {
-    type: 'spawn',
-    sessionId: 's1',
-    agentKind: 'claude-code',
-    cwd: '/p',
-    geometry: { cols: 'wide', rows: 24 },
+  const brokenMaterial = {
+    type: 'sessionStartMaterial',
+    requestId: 'start-1',
+    ok: 'not-a-boolean',
     access: {
       credentialId: 'cred_00000000-0000-4000-8000-000000000009',
       // An unknown delivery kind: the parse error would quote the object.
@@ -257,15 +255,16 @@ describe('frames that can carry a credential', () => {
     },
   }
 
-  it('a malformed spawn is warned about by type and path only', () => {
+  it('malformed start material is warned about by type and path only', () => {
     const warn = vi.fn()
-    createFrameGuard(context(), { warn }).receive(Buffer.from(JSON.stringify(brokenSpawn)))
+    createFrameGuard(context(), { warn }).receive(Buffer.from(JSON.stringify(brokenMaterial)))
     expect(warn).toHaveBeenCalledWith(
       'dropped a malformed control frame',
-      expect.objectContaining({ direction: 'inbound', type: 'spawn' }),
+      expect.objectContaining({ direction: 'inbound', type: 'sessionStartMaterial' }),
     )
     const logged = JSON.stringify(warn.mock.calls)
-    expect(logged).toContain('geometry')
+    expect(logged).toContain('ok')
+    expect(warn.mock.calls[0]?.[1]).not.toHaveProperty('err')
     expect(logged).not.toContain(PLANTED)
     expect(logged).not.toContain(Buffer.from(PLANTED).toString('base64'))
   })

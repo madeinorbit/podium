@@ -860,6 +860,7 @@ describe('daemon multi-bridge', () => {
                 requestId: 'dl-immediate',
                 root,
                 path: root,
+                repoRoot: root,
               }),
             )
             r()
@@ -2534,6 +2535,9 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
           cwd,
           lastKnownGeometry: G,
           resume: { kind: 'claude-session', value: resumeValue },
+          observationGeneration: 2,
+          observationBindingVersion: 1,
+          observationProviderSessionId: resumeValue,
         })
         await waitFor(() => b.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
         // The fix: the reattaching daemon tails the seeded transcript and streams it
