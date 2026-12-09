@@ -970,13 +970,10 @@ declare const logsSetLevelInput: z.ZodObject<{
     ttlMs?: number | undefined;
 }>;
 declare const logsSetDaemonLevelInput: z.ZodObject<{
-    /** `null` puts the matched daemons back to their boot default AND stops them
-     *  forwarding. */
+    /** Null restores the matched daemons to their boot default immediately on delivery. */
     level: z.ZodNullable<z.ZodEnum<["error", "warn", "info", "debug", "trace"]>>;
-    /** How long the raise lasts. Absent leaves the duration to the daemon's own
-     *  default, which is the thing holding the timer. */
+    /** The server saves an absolute deadline: 30 minutes by default, capped at 24 hours. */
     ttlMs: z.ZodOptional<z.ZodNumber>;
-    /** Absent means every daemon online right now — see {@link daemonLogLevelTarget}. */
     target: z.ZodOptional<z.ZodObject<{
         machineId: z.ZodOptional<z.ZodPipeline<z.ZodString, z.ZodBranded<z.ZodString, "MachineId">>>;
     }, "strip", z.ZodTypeAny, {
@@ -1329,67 +1326,22 @@ type ReclaimDiskEstimateState = {
     measuredAt: string;
 };
 
-/**
- * `logs.setDaemonLevel` — THE OPERATOR REACHING A RUNNING DAEMON (POD-3156).
- *
- * The sibling of `./level-director.ts`, one plane over. That one turns "raise
- * this one user's client" into frames on `/client` sockets; this one turns
- * "raise Flatblock" into a frame on Flatblock's daemon socket. The two are
- * deliberately the same shape, because an operator holding one investigation
- * should not have to hold two mental models of what a raise is.
- *
- * ---------------------------------------------------------------------------
- * ONLINE MACHINES ONLY, AND IT DOES NOT QUEUE
- * ---------------------------------------------------------------------------
- * `MachinesService.toMachine` queues a control frame for a briefly-offline
- * machine and flushes it on the next attach. That is right for a spawn and
- * WRONG for a raise, for the reason the client contract already gives: a raise
- * held through an offline period arrives after the incident it was issued for,
- * and turns up a daemon nobody is investigating — on a host that has meanwhile
- * been rebooted, at a level nobody remembers asking for.
- *
- * So this sends only to machines with a live socket RIGHT NOW, and the reply
- * says which those were. An operator whose machine was offline sees it missing
- * from the list and re-issues, which is one keystroke and always the right
- * answer.
- *
- * ---------------------------------------------------------------------------
- * NO STATE, ON PURPOSE — AND THE STAKES ARE HIGHER THAN FOR A CLIENT
- * ---------------------------------------------------------------------------
- * Nothing is remembered here. A raise is delivered and is then the DAEMON's,
- * held under the daemon's own TTL, and a daemon that reconnects is at its
- * default again. A server-side "machines that should be at debug" table would
- * give a raise that survives a reconnect, and with it the failure this whole
- * feature is written to avoid — except that where a stuck client is fixed by a
- * page reload, a stuck daemon forwards someone else's host contents across a
- * network until a human notices. The absence of that table is the feature.
- *
- * ---------------------------------------------------------------------------
- * THE REPLY IS THE DISCOVERY MECHANISM
- * ---------------------------------------------------------------------------
- * As next door: there is no separate "list daemons" query in this family. The
- * reply names every machine the command reached, so an operator with no idea
- * what is connected resets everything, reads who that was, and narrows on the
- * next call.
- */
-
-/** One daemon a raise reached, as the operator needs to see it. */
+/** One machine for which the setting was saved, including machines that are away. */
 interface RaisedDaemon {
     machineId: MachineId;
     name: string;
-    /** Records this machine reported dropping since the server booted — a LOSSY
-     *  LINK, or a daemon louder than its socket. Surfaced in the same reply that
-     *  raised it so the operator does not have to grep the file to find out. */
+    /** Whether its daemon is connected, from the saved machine record. */
+    connected: boolean;
+    /** Records this machine reported dropping since this server booted. */
     dropped?: number;
-    /** Records THIS SERVER dropped under its own ingestion backpressure. A
-     *  different fact with a different fix — the far end sent them and they were
-     *  lost here — so it is a different field rather than a bigger number. */
+    /** Records this server dropped under its own ingestion backpressure. */
     serverDropped?: number;
 }
 interface SetDaemonLevelResult {
-    /** What the level now is on the daemons below; `null` means "their default". */
     level: LogsSetDaemonLevelInput['level'];
-    /** Every machine the command reached, in registry order. */
+    /** Absolute end time of the saved value, in Unix milliseconds. */
+    until: number;
+    /** Every machine for which the setting was saved, in registry order. */
     daemons: RaisedDaemon[];
 }
 
@@ -7051,6 +7003,11 @@ type Output_setup_complete = {
     profileOnStall?: boolean | undefined;
     publicUrl?: string | undefined;
     serverUrl?: string | undefined;
+    sync?: undefined | {
+        deltaCatchUp?: "collapsed" | "replay" | undefined;
+        deltaCollapseScanBound?: number | undefined;
+        deltaGapCutoff?: number | undefined;
+    };
     telemetry?: undefined | {
         crash?: "off" | "on" | undefined;
         endpoint?: string | undefined;
@@ -7186,6 +7143,7 @@ type Output_telemetry_preview = (null) | ({
     };
     installAge: "0d" | "1-7d" | "31-90d" | "8-30d" | "90d+";
     installId: string;
+    labs?: ("automations" | "command-palette" | "concertmaster" | "git-panel" | "messages-panel" | "podium-development" | "runtime-drivers" | "session-handoff" | "shipping" | "shipwright" | "workflows")[] | undefined;
     machines: "1" | "2-5" | "20+" | "6-20";
     os: "darwin" | "linux" | "other" | "win32";
     schema: 1;

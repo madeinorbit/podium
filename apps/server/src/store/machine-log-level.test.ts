@@ -70,6 +70,8 @@ describe('saved daemon log level', () => {
       daemon: false,
       supervisor: true,
     })
+    // Production capture is armed: these unsynced columns must capture no machine/access row.
+    await store.attachChangeLog()
     const before = await store.machines.listMachines()
     const changed = vi.fn(async (_id: MachineId) => {
       // All targets, with the same deadline, are committed before the first delivery starts.

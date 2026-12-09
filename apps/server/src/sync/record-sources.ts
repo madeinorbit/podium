@@ -512,6 +512,9 @@ const MACHINE_ROW_READS = {
       machines.buildReportedAt,
       machines.serviceReportJson,
       machines.harnessVersionsJson,
+      // The expiring daemon setting has its own revision and is on no synced record.
+      machines.logLevelJson,
+      machines.logLevelRevision,
     ],
   },
   derived: [
