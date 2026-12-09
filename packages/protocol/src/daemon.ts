@@ -19,6 +19,12 @@ export * from './messages/daemon'
 export * from './messages/fleet-logs'
 export * from './messages/git-watch'
 export * from './messages/hibernation'
+export {
+  MACHINE_DIAGNOSTIC_REPORT_MAX_BYTES,
+  MachineDiagnosticReport,
+  MachineHarnessVersionReport,
+  machineDiagnosticKey,
+} from './messages/host'
 export * from './messages/machine-commands'
 export * from './messages/machine-reports'
 export * from './messages/machine-sessions-held'

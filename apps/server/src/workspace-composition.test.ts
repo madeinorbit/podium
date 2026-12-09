@@ -200,7 +200,7 @@ describe('composeData and composeLive on SQLite', () => {
     )
     expect(
       (await api.store.sync.changesSince(0)).some(
-        (row) => row.entity === 'issue' && row.entityId === issue.id,
+        (row) => row.entity === 'issueProjection' && row.entityId === issue.id,
       ),
     ).toBe(true)
     expect(api.effectExecutors.kinds()).toEqual([])

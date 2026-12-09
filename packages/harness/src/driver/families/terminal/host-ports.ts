@@ -63,7 +63,6 @@ import type { InstalledTerminalInstrumentation } from './instrumentation.js'
  */
 export type TerminalDriverReport = Extract<
   DaemonMessage,
-  MachineDiagnosticReport,
   { type: 'runtimeEvent' | 'runtimeFineEvent' }
 >
 

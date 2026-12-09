@@ -195,6 +195,7 @@ describe('adopt rebinding delivers mail (POD-4794 defect 1)', () => {
 
     runtime = createTerminalRuntime(
       {
+        reportDiagnostic: () => {},
         foreignWrites: {
           count: () => foreign,
           orderTrustworthy: () => true,

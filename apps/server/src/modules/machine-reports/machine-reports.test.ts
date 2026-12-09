@@ -544,7 +544,9 @@ describe('ownership over the whole registry (6)', () => {
       'gitRefTip',
       'machineCommandResult',
       'machineCommandStarted',
+      'machineDiagnostic',
       'machineHarnessDescriptors',
+      'machineHarnessVersion',
       'machineInventory',
     ])
   })

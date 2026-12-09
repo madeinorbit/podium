@@ -12,7 +12,6 @@ import {
 } from '../../host.js'
 import type { SessionDriverSlots } from '../session-slots.js'
 import type {
-  TerminalDriverReport,
   TerminalHostPorts,
   TerminalObservationLease,
   TerminalRecover,

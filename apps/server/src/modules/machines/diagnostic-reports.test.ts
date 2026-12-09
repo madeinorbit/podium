@@ -8,6 +8,7 @@ import { openTestStore } from '../../test-support/open-test-store'
 import { openTestIdentity } from '../../test-support/test-identity'
 import { createJobKinds } from '../jobs/kinds'
 import {
+  type MachineReportPorts,
   machineDiagnosticReport,
   machineHarnessVersionReport,
 } from '../machine-reports/definitions'
@@ -53,10 +54,10 @@ async function fixture() {
     new MachineReportService({
       store,
       // These two definitions use only the machine port. No session objects or live registry.
-      kinds: createReportKindRegistry<{ machines: MachinesService }>([
+      kinds: createReportKindRegistry<Pick<MachineReportPorts, 'machines'>>([
         machineHarnessVersionReport,
         machineDiagnosticReport,
-      ] as ReportKindDefinition<MachineReportKindSpec, { machines: MachinesService }>[]),
+      ] as ReportKindDefinition<MachineReportKindSpec, Pick<MachineReportPorts, 'machines'>>[]),
       ports: { machines },
       sessions: {
         owned: async () => new Map(),

@@ -1421,7 +1421,7 @@ export class IssueCrudModule {
       this.store.deps.onIssueCreated?.({
         issueId: row.id,
         title: row.title,
-        ownerUserId: row.ownerUserId,
+        ownerUserId: created.owner,
       })
     } catch {}
     if (input.parentId) wire = await this.hierarchy().reparent(writer, row.id, input.parentId)
