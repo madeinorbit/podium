@@ -121,10 +121,9 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
     const svc = service()
     try {
       const kill: ControlMessage = { type: 'kill', sessionId: SESSION }
-      const logLevel = { type: 'setDaemonLogLevel', level: 'debug' } as unknown as ControlMessage
       const priority = { type: 'sessionPriority', sessionId: SESSION } as unknown as ControlMessage
-      for (const message of [kill, logLevel, priority]) await svc.toMachine(MACHINE, message)
-      expect(await attachAndFlush(svc)).toEqual([kill, logLevel, priority])
+      for (const message of [kill, priority]) await svc.toMachine(MACHINE, message)
+      expect(await attachAndFlush(svc)).toEqual([kill, priority])
     } finally {
       svc.dispose()
     }
@@ -143,7 +142,6 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
         'sessionAccessRefresh',
         'sessionBindingRetire',
         'sessionPriority',
-        'setDaemonLogLevel',
         'spawn',
         'updateGrant',
       ].sort(),

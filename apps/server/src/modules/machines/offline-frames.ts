@@ -31,7 +31,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   // A secret-carrying refresh is refused all the same (`carriesAccessSecret`).
   sessionAccessRefresh: 'queue',
   // Small settings. Deleted by inventory group I (POD-7996).
-  setDaemonLogLevel: 'queue',
   sessionPriority: 'queue',
   // Ends a headless turn's journal on the machine. Nothing sends it again after a
   // connect, and the daemon checks the turn's identity, so a late copy is safe.
