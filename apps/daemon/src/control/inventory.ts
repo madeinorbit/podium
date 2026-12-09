@@ -38,7 +38,7 @@ import {
   resolveManagementAccount,
   resolveManagementCredentialHome,
 } from '../harness-management.js'
-import { sendHarnessVersion } from '../harness-version-reporting'
+import { sendHarnessVersion, withHarnessVersionReporting } from '../harness-version-reporting'
 import { withHomeLogins } from '../homes/logins'
 import { homeModelProbe } from '../homes/probes'
 import { isPodiumHome } from '../homes/registry'
@@ -298,6 +298,7 @@ async function probeInventory(
       // defaultServerDriverAdmissionProbe.
       const drivableAlternatives: string[] = []
       for (const alternative of harnessServerAlternatives()) {
+        opts.signal?.throwIfAborted()
         const executable = snapshot.commandEnvironment.resolve(alternative.executable)
         // That executable, in this generation, under the machine command env
         // (POD-6546): the verdict is cached for this installation only.
@@ -340,7 +341,8 @@ async function probeInventory(
         // availability, so clients render harnesses they never shipped.
         buildServedDescriptors(snapshot.inventory),
       )
-      reportHarnessInventory(ctx.send, snapshot.inventory)
+      // Explicit unchanged checks must not write version-freshness timestamps on the server.
+      if (changed || !opts.signal) reportHarnessInventory(ctx.send, snapshot.inventory)
       return changed
     } catch (err) {
       if (opts.signal) throw err
@@ -425,7 +427,7 @@ async function probeInventory(
       // Served descriptors (POD-4475): see the harnessRuntime path above.
       buildServedDescriptors(inventory),
     )
-    reportHarnessInventory(ctx.send, inventory)
+    if (changed || !opts.signal) reportHarnessInventory(ctx.send, inventory)
     return changed
   } catch (err) {
     // Evict only OUR failed build — a concurrent rebuild may have already stored
@@ -469,7 +471,10 @@ export async function refreshInventory(
     const abort = new AbortController()
     probe = {
       pending: request.what.includes('inventory')
-        ? probeInventory(ctx, { rebuild: true, signal: abort.signal })
+        ? withHarnessVersionReporting(
+            () => {},
+            () => probeInventory(ctx, { rebuild: true, signal: abort.signal }),
+          )
         : Promise.resolve(false),
       abort,
       askers: 0,
@@ -576,7 +581,18 @@ export function startInventoryRefresh(
  * (POD-7496). The harness package lists them contained (POD-7390), and a
  * listing leaves those folders unchanged.
  */
-export async function probeModelCatalog(
+export function probeModelCatalog(
+  ctx: HarnessManagementContext,
+  signal: AbortSignal,
+): Promise<ModelCatalogProbeAnswer> {
+  // Probe-time version telemetry is a separate write, not part of this query's answer.
+  return withHarnessVersionReporting(
+    () => {},
+    () => readModelCatalog(ctx, signal),
+  )
+}
+
+async function readModelCatalog(
   ctx: HarnessManagementContext,
   signal: AbortSignal,
 ): Promise<ModelCatalogProbeAnswer> {
@@ -588,6 +604,7 @@ export async function probeModelCatalog(
     // the child will run as — the provisioned native-account HOME when present —
     // never the operator's ambient HOME and never a server-side secret.
     const account = await resolveManagementAccount(ctx)
+    signal.throwIfAborted()
     // Contexts for the CLI-probed harnesses, picked by the probeable set
     // itself (POD-4737) — Claude probes through its OAuth token, never a CLI,
     // so it takes an account (asked for by its own kind), not a context. A
@@ -618,6 +635,7 @@ export async function probeModelCatalog(
         ...(process.env.ANTHROPIC_API_KEY ? { apiKey: process.env.ANTHROPIC_API_KEY } : {}),
       },
     })
+    signal.throwIfAborted()
     // Each Podium home's models, read in that home (credential management §10).
     // Sign-in folders only: the Podium home holds no login to read models with.
     const homes = (ctx.homes?.list() ?? []).filter((home) => !isPodiumHome(home))

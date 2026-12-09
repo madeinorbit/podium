@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { chromium } from '@playwright/test'
 
-const out = process.argv[2] ?? '/tmp/machine-refresh-shots'
+const out = process.argv[2] ?? '/tmp/inventory-refresh-shots'
 mkdirSync(out, { recursive: true })
 const server = spawn(
   process.execPath,
@@ -72,7 +72,7 @@ try {
         .filter({ hasText: 'Travel laptop is offline. Start Podium on it and try again.' })
         .waitFor()
       await page.evaluate(() => document.fonts.ready)
-      await page.screenshot({ path: join(out, `machine-refresh-offline-${theme}.png`) })
+      await page.screenshot({ path: join(out, `inventory-refresh-offline-${theme}.png`) })
       const calls = await page.evaluate(
         () =>
           (window as unknown as { settingsHarness: { calls: { key: string }[] } }).settingsHarness

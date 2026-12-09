@@ -7,6 +7,7 @@ import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { connectionOf } from '../db/connection'
+import { reportHarnessProbe, withHarnessVersionReporting } from '../harness-version-reporting'
 import { MachineQueryRunner, machineQueryKinds } from '../machine-queries'
 import { memoryMarkers, SessionAccessStore } from './access'
 
@@ -680,7 +681,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
     })
     const reports = testReportStore(join(dir, 'db'))
     const { store, kinds } = machineReportsOf(reports)
-    const { ctx } = makeCtx()
+    const { ctx, sent } = makeCtx()
     Object.assign(ctx, {
       homes,
       homeDir: join(dir, 'person'),
@@ -689,7 +690,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
         descriptors: kinds.machineHarnessDescriptors,
       },
     })
-    return { ctx, waiting: () => store.waiting().count, sql: connectionOf(reports.db).sql }
+    return { ctx, sent, waiting: () => store.waiting().count, sql: connectionOf(reports.db).sql }
   }
 
   it('two probes of one machine give equal values: the second stores and sends nothing', async () => {
@@ -703,7 +704,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
   })
 
   it('an inventory query answers true for a changed report, then false with zero database writes', async () => {
-    const { ctx, sql, waiting } = await largeMachine()
+    const { ctx, sql, waiting, sent } = await largeMachine()
     const request = { what: ['inventory' as const] }
     const started = performance.now()
     await expect(refreshInventory(ctx, request, new AbortController().signal)).resolves.toEqual({
@@ -714,10 +715,20 @@ describe('the inventory as two value reports (POD-8005)', () => {
     )
     expect(waiting()).toBe(2)
     const changes = () => (sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n
-    const before = changes()
-    await expect(refreshInventory(ctx, request, new AbortController().signal)).resolves.toEqual({
-      changed: false,
+    const inventory = await buildInventory.mock.results[0]?.value
+    if (!inventory) throw new Error('the fixture did not probe')
+    buildInventory.mockImplementation(async () => {
+      reportHarnessProbe('codex', 'codex-cli 1.2.3')
+      return inventory
     })
+    sent.length = 0
+    const before = changes()
+    await expect(
+      withHarnessVersionReporting(ctx.send, () =>
+        refreshInventory(ctx, request, new AbortController().signal),
+      ),
+    ).resolves.toEqual({ changed: false })
+    expect(sent).toEqual([])
     expect(changes() - before).toBe(0)
     expect(buildInventory).toHaveBeenCalledTimes(2)
   })
