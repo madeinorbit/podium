@@ -290,6 +290,10 @@ export interface CodexRuntimeHost {
    *  `codex resume <id>` requires that file. The host owns this disk fact. */
   rolloutExists?(path: string): Promise<boolean>
 
+  /** Report the thread's name as the session's title (POD-8002): the daemon keeps it as the
+   *  `sessionTitle` report, the one path a title takes to the server. */
+  reportObservedTitle?(input: { sessionId: SessionId; title: string }): void
+
   /**
    * THE STORE READ OVER THE ROLLOUT FILE, and the ONLY history source.
    *
@@ -837,7 +841,10 @@ export function createCodexRuntime(
         // A resumed or forked thread announces itself; the path is what makes
         // `export()` byte-faithful, so it is captured wherever it appears.
         if (note.params.thread.path) session.rolloutPath = note.params.thread.path
-        if (note.params.thread.name) session.title = note.params.thread.name
+        if (note.params.thread.name && note.params.thread.name !== session.title) {
+          session.title = note.params.thread.name
+          host.reportObservedTitle?.({ sessionId: session.sessionId, title: session.title })
+        }
         persist(session)
         break
       }

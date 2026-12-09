@@ -67,12 +67,9 @@ export type RuntimeEvent = CausalEnvelope & RuntimeEventBody
  * here instead of re-derived (incorrectly) at each producer.
  */
 /** Native observations only: requested configuration and account usage are separate.
- * Missing effort preserves the last observed effort; colour reset remains a value.
- * Sources survive both the live event and snapshot paths. */
+ * Sources survive both the live event and snapshot paths. The title, model and colour are
+ * machine reports (POD-7671, POD-8002), not metadata. */
 export type SessionMetadataChange =
-  | { kind: 'title'; source: 'osc' | 'native'; title: string }
-  | { kind: 'model'; source: 'transcript' | 'native'; model: string; effort?: string }
-  | { kind: 'color'; source: 'transcript'; color: string }
   | { kind: 'context'; source: 'transcript'; percent: number }
   /** Capability-gated normalized replacement, including pending/clear states.
    * Coarse metadata is retained and bootstrap-replayable. The old percent arm

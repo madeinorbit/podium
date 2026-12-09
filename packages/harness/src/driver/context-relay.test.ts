@@ -326,13 +326,13 @@ describe('generic context relay', () => {
     f.relay.event({
       ...contextFixtureCausal(12),
       t: 'metadata',
-      change: { kind: 'model', model: 'different-native-model', source: 'native' },
+      change: { kind: 'context', source: 'transcript', percent: 40 },
     })
     expect(f.relay.snapshot()?.context.status).toBe('available')
     f.relay.event({
       ...contextFixtureCausal(13),
       t: 'metadata',
-      change: { kind: 'model', model: 'invented-provider/invented-native-model', source: 'native' },
+      change: { kind: 'context', source: 'transcript', percent: 41 },
     })
     expect(f.relay.snapshot()?.context).toMatchObject({
       status: 'available',

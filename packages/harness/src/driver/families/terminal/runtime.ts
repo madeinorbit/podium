@@ -94,12 +94,6 @@ import type {
   TranscriptTimestampFidelity,
 } from '../../../index.js'
 import { podiumFrameId } from '../../../index.js'
-import {
-  isCommandWrapperText,
-  isGenericClaudeTitle,
-  isTransientTitle,
-  stripSpinnerFrame,
-} from '../../../metadata.js'
 import { decodeCursor } from '../../../store/cursor-codec.js'
 import type {
   AcceptPort,
@@ -556,23 +550,14 @@ export interface TerminalStateObservation {
  * What the driver observes: the daemon's outbound frames, the observers' folded state, and
  * (POD-7682) each causal observation the observers made, handed over in process. The
  * observation used to reach the driver as the `agentObservation` frame on its way to the server;
- * the daemon now accepts it itself and nothing about it is sent. The same holds for a session's
- * stable terminal title (POD-7671): the daemon filters it, reports it as the `sessionTitle`
- * value and hands it here; no `title` frame exists.
+ * the daemon now accepts it itself and nothing about it is sent. A session's title, model, mode
+ * and colour never reach the driver: the daemon keeps them as machine report values (POD-7671,
+ * POD-8002), and this stream carries no metadata of theirs.
  */
 type TerminalObservation =
   | DaemonMessage
   | ({ type: 'terminalState' } & TerminalStateObservation)
   | { type: 'terminalObservation'; observation: AgentObservation }
-  | TerminalTitleObservation
-
-/** A session's stable terminal title, filtered by the daemon (POD-7671). */
-export interface TerminalTitleObservation {
-  readonly type: 'terminalTitle'
-  readonly sessionId: SessionId
-  readonly title: string
-  readonly source: 'osc' | 'native'
-}
 
 export interface TerminalRuntime {
   contextIdentity(
@@ -1204,26 +1189,6 @@ export function createTerminalRuntime(
     at?: string,
   ): void {
     const prior = session.metadata.get(change.kind)
-    if (change.kind === 'title') {
-      if (isCommandWrapperText(change.title)) return
-      const title = stripSpinnerFrame(change.title)
-      if (isTransientTitle(title)) return
-      if (
-        isGenericClaudeTitle(title) &&
-        prior?.change.kind === 'title' &&
-        !isGenericClaudeTitle(prior.change.title)
-      )
-        return
-      change = { ...change, title }
-    }
-    // Omitted effort is not a reset. Keep the latest pair in the snapshot even
-    // when the next assistant record names only its model.
-    if (change.kind === 'model' && change.effort === undefined && prior?.change.kind === 'model') {
-      change = {
-        ...change,
-        ...(prior.change.effort !== undefined ? { effort: prior.change.effort } : {}),
-      }
-    }
     if (JSON.stringify(prior?.change) === JSON.stringify(change)) return
     // Prefer the native record's time. OSC and native callbacks without a
     // timestamp have only a sighting time; snapshot/reconnect preserves it.
@@ -1457,29 +1422,6 @@ export function createTerminalRuntime(
           },
           new Date(host.now()).toISOString(),
           'live',
-        )
-        return
-      }
-      case 'terminalTitle': {
-        // Filtered on the daemon already (`stableSessionTitle`, `oscTitle` included);
-        // `observeMetadata` keeps its own generic-title rule.
-        observeMetadata(session, { kind: 'title', source: msg.source, title: msg.title })
-        return
-      }
-      case 'agentColor': {
-        observeMetadata(session, { kind: 'color', source: 'transcript', color: msg.color }, msg.at)
-        return
-      }
-      case 'agentModel': {
-        observeMetadata(
-          session,
-          {
-            kind: 'model',
-            source: msg.source ?? 'transcript',
-            model: msg.model,
-            ...(msg.effort !== undefined ? { effort: msg.effort } : {}),
-          },
-          msg.at,
         )
         return
       }

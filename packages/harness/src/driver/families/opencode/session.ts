@@ -108,13 +108,9 @@ export function createOpencodeSessionRuntime(deps: OpencodeSessionDeps): DaemonO
       // correction, so the port is wired HERE, next to `send` (POD-2297).
       onQueueAbandoned: reportQueueAbandonment(deps.flavor.harnessKind, deps.send),
       ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
+      // Kept by the daemon as the `sessionModel` report (POD-8002).
       reportObservedConfiguration: ({ sessionId, model, effort }) =>
-        deps.send({
-          type: 'agentModel',
-          sessionId,
-          model,
-          ...(effort ? { effort } : {}),
-        }),
+        deps.sessionFacts?.model(sessionId, model, effort || undefined),
     },
     deps.driverSlots,
   )
