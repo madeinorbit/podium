@@ -33,7 +33,12 @@ for (const shot of shots) {
   await page
     .getByText('Podium tells each agent the folder is trusted', { exact: false })
     .filter({ visible: true })
-    .waitFor()
+    // A cold Vite server optimizes its dependencies on the first page; that can take a while.
+    .waitFor({ timeout: 180_000 })
+    .catch((error: unknown) => {
+      console.error(errors.join('\n'))
+      throw error
+    })
   if (shot.query.startsWith('refuse=')) {
     await page.getByRole('button', { name: 'Try again' }).waitFor()
   }
