@@ -172,7 +172,8 @@ describe('a write to a parked session: constant statements', () => {
       // POD-7682: the agent state is on the row; both record reads drop the runtime
       // checkpoint's turn state: 29 -> 27.
       // POD-7843: the mail re-check after a saved change is a local refresh now, outside the counted operation: 27 -> 25.
-      25,
+      // POD-8045: the session record reads no draft time: 25 -> 24.
+      24,
     )
   })
 })

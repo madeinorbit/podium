@@ -143,7 +143,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.all('pin'),
         (size) => size,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -154,7 +155,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.resolve(f.ids, 'pin'),
         (size) => size,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 
@@ -165,7 +167,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.issueMembers(WORKTREE, ISSUE, 'pin'),
         () => 2,
       ),
-      7,
+      // POD-8045: the draft time is the projection's, not the record's: 7 -> 6.
+      6,
     )
   })
 
@@ -176,7 +179,8 @@ describe('durable session records: constant statements', () => {
         (f) => f.records.underPath(WORKTREE, 'pin'),
         () => 2,
       ),
-      6,
+      // POD-8045: the draft time is the projection's, not the record's: 6 -> 5.
+      5,
     )
   })
 

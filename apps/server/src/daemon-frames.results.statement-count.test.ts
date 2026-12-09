@@ -411,7 +411,8 @@ describe('daemon *Result frames: pinned statement counts at 5 and 200', () => {
     // 3074f7fd7a and POD-7917 add the first workspace-expiry and target-delivery jobs.
     // This steady-state fixture covers both deadlines outside the counted window, keeping 20.
     // Their first inserts are pinned in housekeeping.test.ts and messages/delivery-job.test.ts.
-    await expectConstantStatements(approval, 20)
+    // POD-8045: the session projection reads the draft times from the table: 20 -> 21.
+    await expectConstantStatements(approval, 21)
   })
 
   it('approvalExecResult pin is armed', async () => {

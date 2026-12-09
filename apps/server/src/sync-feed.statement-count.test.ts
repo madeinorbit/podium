@@ -453,7 +453,8 @@ describe('sync worker: pinned statement counts at 5 and 200', { timeout: fixture
     // Two sets of five independent session-record reads share pipelines (POD-7030).
     // The four retired-collection reads each cost a trip: 72 -> 68. The two
     // turn state reads POD-7682 removed shared pipelines with the other record reads.
-    await expectConstantRoundTrips(bootstrap, 68, (_w, go) => countWorkerTrips(go))
+    // POD-8045: the session records read no draft time; the session projection reads it: 68 -> 70.
+    await expectConstantRoundTrips(bootstrap, 70, (_w, go) => countWorkerTrips(go))
   }, 60_000)
 
   const delta = pin(

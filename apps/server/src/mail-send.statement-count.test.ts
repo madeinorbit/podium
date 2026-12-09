@@ -308,7 +308,7 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
         // POD-7955: the inserts check the saved job key; covered expiry, queue and
         // steward reasons issue no housekeeping statements, with either policy.
         for (const tally of [counts.small, counts.large]) {
-          expect(tally.statements).toBe(91)
+          expect(tally.statements).toBe(97)
           expect(
             [...tally.byQuery.keys()].filter((key) => /from "workspace_meta"/.test(key)),
           ).toEqual([])
@@ -334,7 +334,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7894 (97e45d75d8): three durable Concertmaster job upserts replace its inline flag read: 86 -> 88.
   // POD-7955: covered housekeeping removes its policy read and six upserts: 97 -> 90.
   // POD-7916 retains one queued-input retry upsert: 90 -> 91.
-  const trpcSessionStatements = 91
+  // POD-8045: no session object holds a draft time; each of the send's session projection
+  // passes reads the draft times from the table: 91 -> 97.
+  const trpcSessionStatements = 97
 
   // POD-6218: the earliest admin is one statement (its row) and is read once per
   // operation, and so are its settings (`meta`, `user_preferences`). tRPC to a session
@@ -404,7 +406,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7894: three reaction job upserts replace the Concertmaster flag read: 128 -> 130.
       // POD-7913 adds two hop-row upserts; POD-7955 removes seven housekeeping calls.
       // POD-7916 retains the queue retry upsert: 132 -> 133.
-      133,
+      // POD-8045: one draft-time read per session projection pass: 133 -> 139.
+      139,
     )
   })
 
@@ -513,7 +516,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-6920: derived change capture (no build before the write; one drain after it): 17 -> 20.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 20 -> 19.
       // POD-7955: covered housekeeping removes the policy read and two upserts: 22 -> 19.
-      19,
+      // POD-8045: one draft-time read per session projection pass: 19 -> 20.
+      20,
     )
   })
 
@@ -533,7 +537,9 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
   // POD-7955: removes seven housekeeping statements while retaining the five
   // operation-wide reused reads in the relay: 82 -> 75.
   // POD-7916 retains one queued-input retry upsert: 75 -> 76.
-  const relaySessionStatements = 76
+  // POD-8045: no session object holds a draft time; each of the send's session projection
+  // passes reads the draft times from the table: 76 -> 84.
+  const relaySessionStatements = 84
 
   it('through the agent relay, to a running session', async () => {
     // POD-6920: derived change capture (no build before the write; one drain after it): relayed messages.send to a session 110 -> 84.
@@ -560,7 +566,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
     // POD-7894: the removed Concertmaster flag read costs one fewer round trip: 114 -> 113.
     // POD-7955: remove seven housekeeping calls: 118 -> 111.
     // POD-7916 retains the queue retry upsert: 111 -> 112.
-    await expectConstantRoundTrips(relayToSession, 112)
+    // POD-8045: one draft-time read per session projection pass: 112 -> 120.
+    await expectConstantRoundTrips(relayToSession, 120)
   })
 
   it('through the agent relay, to its own issue', async () => {
@@ -573,7 +580,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // POD-7558: the sender's human is checked for membership (one users read): 33 -> 34.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 34 -> 33.
       // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 30 -> 26.
-      26,
+      // POD-8045: one draft-time read per session projection pass: 26 -> 27.
+      27,
     )
   })
 
@@ -589,7 +597,8 @@ describe('mail send: pinned statement counts', { timeout: fixtureTimeout }, () =
       // read the issue and the session's queued-message count: 31 -> 29.
       // POD-7597 (bd9965a2a4): no active-admin read on an in-process session read: 29 -> 28.
       // POD-7955: covered expiry/steward reasons and job-only policy remove four calls: 27 -> 23.
-      23,
+      // POD-8045: one draft-time read per session projection pass: 23 -> 24.
+      24,
     )
   })
 })
