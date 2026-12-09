@@ -52,8 +52,6 @@ export const MACHINE_QUERY_KIND_MAX = 128
  * with its sentence, or part of the kind's answer.
  *
  * - `machine-offline`: no server process holds a link to the machine.
- * - `not-linked-here`: another server process holds the link. Exists until the machine query relay
- *   (POD-8030) passes the query there, and is deleted by it.
  * - `machine-too-old`: the link did not accept machine queries.
  * - `unsafe-link`: a secret kind, and the link may not carry secrets.
  * - `forbidden`: the asker may not ask this of this machine.
@@ -68,7 +66,6 @@ export const MACHINE_QUERY_KIND_MAX = 128
  */
 export const MACHINE_QUERY_REASONS = [
   'machine-offline',
-  'not-linked-here',
   'machine-too-old',
   'unsafe-link',
   'forbidden',

@@ -31,18 +31,21 @@ function harness() {
       repos: { listRepoPaths },
       events: { listRuntimeTranscriptEvents },
     } as never,
-    machines: {
-      capabilityRejection: async () => facts.rejection,
-      machineName: async () => 'laptop',
-    } as never,
-    mayUseMachine: async () => facts.use,
+    access: {
+      machines: {
+        capabilityRejection: async () => facts.rejection,
+        machineName: async () => 'laptop',
+      } as never,
+      mayUseMachine: async () => facts.use,
+    },
     link: () => (facts.connected ? link : undefined),
     linkSupports: () => true,
     send: (_machineId, message) => {
       if (message.type === 'machineQuery') sent.push(message)
       return true
     },
-    daemonConnectedSomewhere: async () => false,
+    // No process holds the machine's link: no row of `machine_links` (POD-8030).
+    links: { of: async () => undefined, release: async () => {} },
     secretLinkUnsafe: async () => undefined,
   })
   async function answer(pending: Promise<unknown>) {

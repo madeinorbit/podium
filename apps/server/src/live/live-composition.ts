@@ -149,6 +149,9 @@ export async function composeLive(
     // The process's log writers, one of each whatever number of workspaces it holds (POD-8148).
     logWriters: process.logWriters,
     serverPlacement: process.serverPlacement,
+    // This process's pipe to the link holders (POD-8030): a query without a link here is passed
+    // over it, and while it listens a daemon that attaches here is recorded in `machine_links`.
+    ...(installation.machineQueryPipe ? { machineQueryPipe: installation.machineQueryPipe } : {}),
     capabilities,
     instanceId: process.instanceId,
     memberCredentials: api.credentials,

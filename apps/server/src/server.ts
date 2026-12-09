@@ -3,7 +3,13 @@ import { join } from 'node:path'
 import { trpcServer } from '@hono/trpc-server'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
-import { asMachineId, asUserId, controlPlaneAvailable, MOBILE_WEB_RELOAD_PATH } from '@podium/model'
+import {
+  asMachineId,
+  asUserId,
+  controlPlaneAvailable,
+  MOBILE_WEB_RELOAD_PATH,
+  type WorkspaceId,
+} from '@podium/model'
 import {
   CLIENT_WIRE_VERSION,
   type LocalDaemonLink,
@@ -110,6 +116,9 @@ import { bindFileJobStorage } from './modules/files/job-storage'
 import type { JobRunner } from './modules/jobs/runner'
 import { LIVE_GRANT_KEYS_FILE_ENV, liveGrantKeySource } from './modules/live-grants/keys'
 import { registerLiveGrantRoutes } from './modules/live-grants/route'
+import { LOCAL_PIPE_SECRET_ENV } from './modules/machine-queries/pipe'
+import type { MachineQueryService } from './modules/machine-queries/service'
+import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { ServerPlacement } from './modules/updates/service'
@@ -141,6 +150,7 @@ import { browserSignInDevice } from './sign-in-device'
 import { registerSignInRoutes } from './sign-in-routes'
 import { registerDesktopWebStatic, registerMobileRouting, registerWebStatic } from './static-web'
 import {
+  type SessionStore,
   StoreDatabase,
   storeIsSecondWriter,
   storeLocation,
@@ -1441,6 +1451,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
       live.stopPolls()
       await machine.messaging?.stop()
       await machine.registry.dispose()
+      await installation.machineQueryPipe?.pipe.close()
       // THE SECOND CLOSE PATH (POD-2148). Boot adoption has already run by
       // here, so this server may hold armed deadlines and drives in flight over
       // the store about to close — and a port-in-use start, the routine outcome
@@ -1631,6 +1642,22 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         now: Date.now,
       })
       const workspaceStore = jobStores.store
+      // A JOB ASKS A MACHINE (POD-8030): in a `machine` process, for the workspace it loaded,
+      // through the live composition's service, which holds this process's links; otherwise
+      // through one that holds none and passes every query to the link holder. A process without
+      // the `machine` role reaches no session object for it.
+      const relayOnly = new Map<WorkspaceId, MachineQueryService>()
+      const jobMachineQueries = (workspaceId: WorkspaceId, jobStore: SessionStore) => {
+        if (runs.machine && workspaceId === machine.id) {
+          return machine.registry.modules.machineQueries
+        }
+        let service = relayOnly.get(workspaceId)
+        if (service === undefined) {
+          service = machineQueriesWithoutLinks(jobStore, installation.machineQueryPipe)
+          relayOnly.set(workspaceId, service)
+        }
+        return service
+      }
       if (runs.machine && jobKinds.all().some((kind) => kind.lane === 'machine-link')) {
         // This process's modules and daemon links serve the workspace it loaded, so its flagged
         // jobs are that workspace's only; another workspace's wait for its own (POD-7886).
@@ -1641,6 +1668,7 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
           workspaceStore,
           // A flagged kind's handler reaches this process's modules (POD-7842, design D8).
           modules: machine.registry.modules,
+          machineQueries: jobMachineQueries,
           ...jobPoll,
         })
         jobRunners.push(runner)
@@ -1672,7 +1700,13 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
         return
       }
       if (placement === 'inline') {
-        const runner = new JobRunner({ database, lane: 'worker', workspaceStore, ...jobPoll })
+        const runner = new JobRunner({
+          database,
+          lane: 'worker',
+          workspaceStore,
+          machineQueries: jobMachineQueries,
+          ...jobPoll,
+        })
         jobRunners.push(runner)
         runner.start()
         started.add('worker.jobs')
@@ -1688,6 +1722,16 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
                 location: databaseLocation,
                 workspaceId: api.id,
                 hostMachine,
+                // On Windows the local pipe is a loopback port with a secret, which the child
+                // needs to reach this process (POD-8030).
+                ...(installation.machineQueryPipe?.pipe.secret === undefined
+                  ? {}
+                  : {
+                      env: {
+                        ...process.env,
+                        [LOCAL_PIPE_SECRET_ENV]: installation.machineQueryPipe.pipe.secret,
+                      },
+                    }),
               })
           : placement.command
       children.startBackgroundWorker({
@@ -2057,6 +2101,11 @@ export async function startServer(opts: StartServerOptions = {}): Promise<Server
               ['workspace.close', () => machine.close()],
               // The process's log writers, once no registry writes to them (POD-8148).
               ['processLogs.close', () => serverProcess.logWriters.close()],
+              // After the registry deleted this process's rows of `machine_links` (POD-8030).
+              [
+                'machineQueryPipe.close',
+                async () => await installation.machineQueryPipe?.pipe.close(),
+              ],
             ],
           }),
       })

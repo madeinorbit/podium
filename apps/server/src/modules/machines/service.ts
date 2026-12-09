@@ -637,6 +637,11 @@ export class MachinesService {
     (machineId: MachineId, link: DaemonControlPeer) => void
   >()
   /**
+   * WHO HEARS THAT A DAEMON LINK OF THIS PROCESS BEGAN (POD-8030): the machine query relay writes
+   * the machine's row of `machine_links`, naming this process as its link holder.
+   */
+  private readonly linkStartedListeners = new Set<(machineId: MachineId) => void>()
+  /**
    * THE SESSIONS-HELD REQUEST OPEN ON EACH MACHINE'S CONNECTION (POD-7684): its id, the
    * connection it went out on, and the sessions a start or a reattach was sent to after it (the
    * daemon could not have listed those). State of the connection, not of the list: it ends with
@@ -841,6 +846,7 @@ export class MachinesService {
     const replaced = this.daemons.get(machineId)
     this.daemons.set(machineId, transport)
     if (replaced !== undefined && replaced !== transport) this.linkEnded(machineId, replaced)
+    if (replaced !== transport) this.linkStarted(machineId)
     // WHAT THIS SOCKET CAN DO, for as long as this socket lasts (POD-3239). Kept
     // beside `daemons` and cleared with it: the question "does the daemon
     // holding this session report applied geometry?" is a question about a live
@@ -1216,6 +1222,22 @@ export class MachinesService {
   onLinkEnded(listener: (machineId: MachineId, link: DaemonControlPeer) => void): () => void {
     this.linkEndedListeners.add(listener)
     return () => this.linkEndedListeners.delete(listener)
+  }
+
+  /** Hear when a daemon link of this process begins (POD-8030). Returns the unsubscribe. */
+  onLinkStarted(listener: (machineId: MachineId) => void): () => void {
+    this.linkStartedListeners.add(listener)
+    return () => this.linkStartedListeners.delete(listener)
+  }
+
+  private linkStarted(machineId: MachineId): void {
+    for (const listener of this.linkStartedListeners) {
+      try {
+        listener(machineId)
+      } catch (err) {
+        log.warn('a link-started listener failed', { machineId, err })
+      }
+    }
   }
 
   private linkEnded(machineId: MachineId, link: DaemonControlPeer): void {

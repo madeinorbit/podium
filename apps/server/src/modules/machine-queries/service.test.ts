@@ -1,6 +1,8 @@
 /**
  * The machine query service (POD-8022) with the test kind `test.echo`, over fake links: the order
- * of `ask`, each refusal of the closed list, and that nothing outlives a query.
+ * of `ask`, each refusal of the closed list, and that nothing outlives a query. The relay
+ * (POD-8030) over a fake pipe and a fake `machine_links`: the asker's branch, the link holder's
+ * side, and two services joined by an in-memory pipe.
  */
 import { asMachineId, asUserId, type MachineId } from '@podium/model'
 import {
@@ -13,13 +15,56 @@ import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import '../fleet/dir-browse'
+import type { MachineLinkRow } from '../../store/machine-links'
 import '../files/machine-queries'
 import { createMachineQueryKinds, machineQueryKinds, type ServerQueryKind } from './kinds'
+import { PipeBroken, type RelayCall, type RelayResult } from './pipe'
 import { MachineQueryRefused } from './refusal'
-import { MachineQueryService } from './service'
+import { MachineQueryService, type MachineQueryServiceDeps, RELAY_MARGIN_MS } from './service'
 
 const LAPTOP = asMachineId('laptop')
 const MEMBER = asUserId('user:ada')
+const WORKSPACE = 'ws-1'
+const SELF = 'holder-self'
+const OTHER = 'holder-other'
+
+/** A fake `machine_links`: one row per machine, released only where the holder matches. */
+function fakeLinks(initial: readonly MachineLinkRow[] = []) {
+  const rows = new Map<MachineId, MachineLinkRow>(initial.map((row) => [row.machineId, row]))
+  return {
+    rows,
+    of: vi.fn(async (machineId: MachineId) => rows.get(machineId)),
+    release: vi.fn(async (machineId: MachineId, holder: string) => {
+      if (rows.get(machineId)?.holder === holder) rows.delete(machineId)
+    }),
+  }
+}
+
+const rowOf = (holder: string, address = `unix:/run/${holder}.sock`): MachineLinkRow => ({
+  machineId: LAPTOP,
+  holder,
+  address,
+  attachedAt: 1,
+})
+
+/** A fake pipe: every call is recorded and answered by `answer`. */
+function fakePipe(
+  answer: (call: RelayCall, signal: AbortSignal) => Promise<RelayResult> = async () => ({
+    held: false,
+  }),
+) {
+  const state = { private: true, answer }
+  const calls: { address: string; call: RelayCall; signal: AbortSignal }[] = []
+  return {
+    state,
+    calls,
+    call: vi.fn(async (address: string, call: RelayCall, options: { signal: AbortSignal }) => {
+      calls.push({ address, call, signal: options.signal })
+      return await state.answer(call, options.signal)
+    }),
+    privateTo: vi.fn(() => state.private),
+  }
+}
 
 const SECRET_QUERY = machineQueryKind({
   kind: 'test.secret',
@@ -33,7 +78,8 @@ const SECRET_QUERY = machineQueryKind({
 function harness(
   options: {
     mayAsk?: () => void
-    connectedSomewhere?: boolean
+    rows?: readonly MachineLinkRow[]
+    pipe?: ReturnType<typeof fakePipe>
     prepare?: Partial<ServerQueryKind<typeof TEST_ECHO_QUERY>>
   } = {},
 ) {
@@ -44,6 +90,8 @@ function harness(
   const supports = new Set<MachineId>([LAPTOP])
   const sent: { machineId: MachineId; message: ControlMessage }[] = []
   const unsafe = { reason: undefined as string | undefined }
+  const linkRows = fakeLinks(options.rows)
+  const pipe = options.pipe ?? fakePipe()
   const service = new MachineQueryService({
     store: {} as never,
     kinds,
@@ -54,13 +102,16 @@ function harness(
       sent.push({ machineId, message })
       return true
     },
-    daemonConnectedSomewhere: async () => options.connectedSomewhere,
+    links: linkRows,
+    relay: { holder: SELF, workspaceId: WORKSPACE, pipe },
     secretLinkUnsafe: async () => unsafe.reason,
-    machines: {
-      capabilityRejection: async () => undefined,
-      machineName: async () => 'laptop',
-    } as never,
-    mayUseMachine: async () => true,
+    access: {
+      machines: {
+        capabilityRejection: async () => undefined,
+        machineName: async () => 'laptop',
+      } as never,
+      mayUseMachine: async () => true,
+    },
   })
   const queries = () => sent.filter((s) => s.message.type === 'machineQuery')
   const lastQueryId = (): string => {
@@ -76,7 +127,18 @@ function harness(
     expect(error).toBeInstanceOf(MachineQueryRefused)
     return error as MachineQueryRefused
   }
-  return { service, links, supports, sent, queries, lastQueryId, refusal, unsafe }
+  return {
+    service,
+    links,
+    supports,
+    sent,
+    queries,
+    lastQueryId,
+    refusal,
+    unsafe,
+    linkRows,
+    pipe,
+  }
 }
 
 describe('asking a machine', () => {
@@ -173,31 +235,6 @@ describe('asking a machine', () => {
     const { service, refusal } = harness()
     const refused = await refusal(service.ask(SECRET_QUERY, LAPTOP, {}, { member: MEMBER }))
     expect(refused.reason).toBe('forbidden')
-  })
-
-  it('no link here, no daemon connected anywhere: machine-offline, at once', async () => {
-    const { service, links, refusal, sent } = harness({ connectedSomewhere: false })
-    links.clear()
-    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
-      'machine-offline',
-    )
-    expect(sent).toHaveLength(0)
-  })
-
-  it('no link here, the availability cannot be read: machine-offline', async () => {
-    const { service, links, refusal } = harness({ connectedSomewhere: undefined })
-    links.clear()
-    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
-      'machine-offline',
-    )
-  })
-
-  it('no link here, a daemon connected to another process: not-linked-here', async () => {
-    const { service, links, refusal } = harness({ connectedSomewhere: true })
-    links.clear()
-    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
-      'not-linked-here',
-    )
   })
 
   it('a link that did not accept machine queries: machine-too-old', async () => {
@@ -342,17 +379,27 @@ describe('nothing outlives a query', () => {
   it('idle, the service holds no timer and asks nothing of its dependencies for 5 s', async () => {
     vi.useFakeTimers()
     try {
+      const links = { of: vi.fn(), release: vi.fn() }
+      const pipe = { call: vi.fn(), privateTo: vi.fn() }
       const deps = {
         link: vi.fn(),
         linkSupports: vi.fn(),
         send: vi.fn(),
-        daemonConnectedSomewhere: vi.fn(),
         secretLinkUnsafe: vi.fn(),
         mayUseMachine: vi.fn(),
+        of: links.of,
+        release: links.release,
+        call: pipe.call,
+        privateTo: pipe.privateTo,
       }
       const service = new MachineQueryService({
-        ...deps,
-        machines: {} as never,
+        link: deps.link,
+        linkSupports: deps.linkSupports,
+        send: deps.send,
+        secretLinkUnsafe: deps.secretLinkUnsafe,
+        links,
+        relay: { holder: SELF, workspaceId: WORKSPACE, pipe },
+        access: { machines: {} as never, mayUseMachine: deps.mayUseMachine },
         store: {} as never,
       })
       // One query answered first, so the idle state is the one after real use.
@@ -376,7 +423,7 @@ describe('nothing outlives a query', () => {
   })
 
   it('a machine offline is refused in well under 200 ms, keeps nothing, and its later link gets no frame', async () => {
-    const { service, links, refusal, sent } = harness({ connectedSomewhere: false })
+    const { service, links, refusal, sent } = harness()
     const link = links.get(LAPTOP)
     links.clear()
     const started = performance.now()
@@ -414,10 +461,12 @@ describe('dir.browse access', () => {
         sent.push(message)
         return true
       },
-      daemonConnectedSomewhere: async () => true,
+      links: fakeLinks(),
       secretLinkUnsafe: async () => undefined,
-      machines: { capabilityRejection, machineName: async () => 'laptop' } as never,
-      mayUseMachine: async () => mayUse,
+      access: {
+        machines: { capabilityRejection, machineName: async () => 'laptop' } as never,
+        mayUseMachine: async () => mayUse,
+      },
     })
     return { service, sent, capabilityRejection }
   }
@@ -491,5 +540,332 @@ describe("the server's kinds", () => {
     expect(() => kinds.define({ kind: TEST_ECHO_QUERY })).toThrow()
     kinds.define({ kind: TEST_ECHO_QUERY, mayAsk: () => {} })
     expect(() => kinds.define({ kind: TEST_ECHO_QUERY, mayAsk: () => {} })).toThrow()
+  })
+})
+
+describe('the relay: asking without a link here (POD-8030)', () => {
+  /** The asker: no link to the laptop in this process. */
+  function asker(options: Parameters<typeof harness>[0] = {}) {
+    const h = harness(options)
+    h.links.clear()
+    return h
+  }
+
+  it('no row: machine-offline in well under 200 ms, one read and no call', async () => {
+    const { service, refusal, linkRows, pipe } = asker()
+    const started = performance.now()
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'machine-offline',
+    )
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(linkRows.of).toHaveBeenCalledTimes(1)
+    expect(pipe.call).not.toHaveBeenCalled()
+  })
+
+  it("passes the query to the row's address and answers with the parsed answer", async () => {
+    const pipe = fakePipe(async () => ({ ok: true, answer: { text: 'over there' } }))
+    const { service } = asker({ rows: [rowOf(OTHER)], pipe })
+    const answer = await service.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'hi' }, { member: MEMBER })
+    expect(answer).toEqual({ text: 'over there' })
+    expect(pipe.calls).toHaveLength(1)
+    expect(pipe.calls[0]).toMatchObject({
+      address: `unix:/run/${OTHER}.sock`,
+      call: {
+        workspaceId: WORKSPACE,
+        machineId: LAPTOP,
+        kind: 'test.echo',
+        request: { text: 'hi' },
+        timeoutMs: TEST_ECHO_QUERY.timeoutMs,
+        member: MEMBER,
+      },
+    })
+    expect(service.inFlight).toBe(0)
+  })
+
+  it("passes the link holder's refusal through, with its message", async () => {
+    const pipe = fakePipe(async () => ({ ok: false, reason: 'busy', message: 'Too many.' }))
+    const { service, refusal } = asker({ rows: [rowOf(OTHER)], pipe })
+    expect(await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).toMatchObject({
+      reason: 'busy',
+      message: 'Too many.',
+    })
+  })
+
+  it('measures and parses the answer in the asking process too', async () => {
+    const pipe = fakePipe(async () => ({ ok: true, answer: { text: 3 } }))
+    const { service, refusal } = asker({ rows: [rowOf(OTHER)], pipe })
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'invalid',
+    )
+    pipe.state.answer = async () => ({ ok: true, answer: { text: '', padding: 'x'.repeat(2_000) } })
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'result-too-large',
+    )
+  })
+
+  it("a row of this process's own (left over): deleted, machine-offline, no call", async () => {
+    const { service, refusal, linkRows, pipe } = asker({ rows: [rowOf(SELF)] })
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'machine-offline',
+    )
+    expect(linkRows.rows.size).toBe(0)
+    expect(pipe.call).not.toHaveBeenCalled()
+  })
+
+  it('a process answers at the address but holds no link: the row is deleted, machine-offline', async () => {
+    const { service, refusal, linkRows } = asker({ rows: [rowOf(OTHER)] })
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'machine-offline',
+    )
+    expect(linkRows.release).toHaveBeenCalledWith(LAPTOP, OTHER)
+    expect(linkRows.rows.size).toBe(0)
+  })
+
+  it('a row replaced in between is not deleted: only where the holder is the one read', async () => {
+    const replaced = rowOf('holder-newer')
+    const h = asker({ rows: [rowOf(OTHER)] })
+    // While the call is out, a daemon reconnects to a third process and replaces the row.
+    h.pipe.state.answer = async () => {
+      h.linkRows.rows.set(LAPTOP, replaced)
+      return { held: false }
+    }
+    expect((await h.refusal(h.service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'machine-offline',
+    )
+    expect(h.linkRows.release).toHaveBeenCalledWith(LAPTOP, OTHER)
+    expect(h.linkRows.rows.get(LAPTOP)).toBe(replaced)
+  })
+
+  it('the pipe cannot be opened or breaks: link-lost, at once, and the row stays', async () => {
+    const pipe = fakePipe(async () => {
+      throw new PipeBroken('connect ECONNREFUSED')
+    })
+    const { service, refusal, linkRows } = asker({ rows: [rowOf(OTHER)], pipe })
+    const started = performance.now()
+    expect((await refusal(service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }))).reason).toBe(
+      'link-lost',
+    )
+    expect(performance.now() - started).toBeLessThan(200)
+    expect(linkRows.release).not.toHaveBeenCalled()
+    expect(linkRows.rows.size).toBe(1)
+  })
+
+  it('a secret kind over a pipe that is not private: unsafe-link, nothing sent', async () => {
+    const pipe = fakePipe(async () => ({ ok: true, answer: { ok: true } }))
+    pipe.state.private = false
+    const { service, refusal } = asker({ rows: [rowOf(OTHER, 'http://10.0.0.2:18790')], pipe })
+    expect((await refusal(service.ask(SECRET_QUERY, LAPTOP, {}))).reason).toBe('unsafe-link')
+    expect(pipe.call).not.toHaveBeenCalled()
+    // Over a private pipe it goes.
+    pipe.state.private = true
+    await expect(service.ask(SECRET_QUERY, LAPTOP, {})).resolves.toEqual({ ok: true })
+    expect(pipe.call).toHaveBeenCalledTimes(1)
+  })
+
+  it("a link holder that hangs: timeout at the kind's limit plus the margin, and the call closes", async () => {
+    const pipe = fakePipe(
+      (_call, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+    )
+    const { service, refusal } = asker({ rows: [rowOf(OTHER)], pipe })
+    const started = performance.now()
+    const refused = await refusal(
+      service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }, { timeoutMs: 20 }),
+    )
+    expect(refused.reason).toBe('timeout')
+    expect(performance.now() - started).toBeGreaterThanOrEqual(RELAY_MARGIN_MS)
+    expect(pipe.calls[0]?.signal.aborted).toBe(true)
+  })
+
+  it('the caller goes away: cancelled, and the call closes', async () => {
+    const pipe = fakePipe(
+      (_call, signal) =>
+        new Promise((_resolve, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+    )
+    const { service, refusal } = asker({ rows: [rowOf(OTHER)], pipe })
+    const abort = new AbortController()
+    const asked = service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }, { signal: abort.signal })
+    await vi.waitFor(() => expect(pipe.calls).toHaveLength(1))
+    abort.abort()
+    expect((await refusal(asked)).reason).toBe('cancelled')
+    expect(pipe.calls[0]?.signal.aborted).toBe(true)
+  })
+})
+
+describe("the relay: the link holder's side (POD-8030)", () => {
+  const call = (overrides: Partial<RelayCall> = {}): RelayCall => ({
+    workspaceId: WORKSPACE,
+    machineId: LAPTOP,
+    kind: 'test.echo',
+    request: { text: 'hi' },
+    timeoutMs: 1_000,
+    ...overrides,
+  })
+
+  it('runs the query over its own link and answers it', async () => {
+    const { service, queries, lastQueryId } = harness()
+    const answered = service.answerRelayed(call(), new AbortController().signal)
+    await vi.waitFor(() => expect(queries()).toHaveLength(1))
+    expect(queries()[0]?.message).toMatchObject({ kind: 'test.echo', timeoutMs: 1_000 })
+    service.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: lastQueryId(),
+      ok: true,
+      answer: { text: 'hi' },
+    })
+    await expect(answered).resolves.toEqual({ ok: true, answer: { text: 'hi' } })
+  })
+
+  it('never passes a query on: without the link it answers held false and calls nobody', async () => {
+    const { service, links, pipe, linkRows } = harness({ rows: [rowOf(OTHER)] })
+    links.clear()
+    await expect(service.answerRelayed(call(), new AbortController().signal)).resolves.toEqual({
+      held: false,
+    })
+    expect(linkRows.of).not.toHaveBeenCalled()
+    expect(pipe.call).not.toHaveBeenCalled()
+  })
+
+  it("another workspace's call: held false", async () => {
+    const { service, sent } = harness()
+    await expect(
+      service.answerRelayed(call({ workspaceId: 'ws-2' }), new AbortController().signal),
+    ).resolves.toEqual({ held: false })
+    expect(sent).toHaveLength(0)
+  })
+
+  it('the call closes: the query ends, the daemon is told to cancel, and nothing stays', async () => {
+    const { service, queries, sent } = harness()
+    const closed = new AbortController()
+    const answered = service.answerRelayed(call(), closed.signal)
+    await vi.waitFor(() => expect(queries()).toHaveLength(1))
+    closed.abort()
+    await expect(answered).resolves.toMatchObject({ ok: false, reason: 'cancelled' })
+    expect(sent.map((s) => s.message.type)).toEqual(['machineQuery', 'machineQueryCancel'])
+    expect(service.inFlight).toBe(0)
+  })
+
+  it('applies the in-flight bound of this process', async () => {
+    const { service, queries } = harness()
+    const waiting = Array.from({ length: MACHINE_QUERY_IN_FLIGHT_PER_MACHINE }, () =>
+      service.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }).catch(() => undefined),
+    )
+    await vi.waitFor(() => expect(queries()).toHaveLength(MACHINE_QUERY_IN_FLIGHT_PER_MACHINE))
+    await expect(
+      service.answerRelayed(call(), new AbortController().signal),
+    ).resolves.toMatchObject({ ok: false, reason: 'busy' })
+    service.close()
+    await Promise.all(waiting)
+  })
+
+  it("cuts a longer time limit to the kind's", async () => {
+    const { service, queries } = harness()
+    const answered = service.answerRelayed(
+      call({ timeoutMs: 120_000 }),
+      new AbortController().signal,
+    )
+    await vi.waitFor(() => expect(queries()).toHaveLength(1))
+    expect(queries()[0]?.message).toMatchObject({ timeoutMs: TEST_ECHO_QUERY.timeoutMs })
+    service.close()
+    await answered
+  })
+
+  it('a secret kind over a link judged unsafe is refused there', async () => {
+    const { service, unsafe, sent } = harness()
+    unsafe.reason = 'the link is not encrypted'
+    await expect(
+      service.answerRelayed(
+        call({ kind: 'test.secret', request: {} }),
+        new AbortController().signal,
+      ),
+    ).resolves.toEqual({ ok: false, reason: 'unsafe-link', message: 'the link is not encrypted' })
+    expect(sent).toHaveLength(0)
+  })
+})
+
+describe('the relay between two services (POD-8030)', () => {
+  /** Two processes joined by an in-memory pipe: `here` holds the laptop's link, `asking` not. */
+  function pair(
+    options: {
+      holderHasLink?: boolean
+      prepare?: Partial<ServerQueryKind<typeof TEST_ECHO_QUERY>>
+    } = {},
+  ) {
+    const rows = fakeLinks([rowOf('holder-here', 'unix:/run/here.sock')])
+    const holder = harness(options.prepare ? { prepare: options.prepare } : {})
+    if (options.holderHasLink === false) holder.links.clear()
+    const holderDeps = (holder.service as unknown as { deps: MachineQueryServiceDeps }).deps
+    const holderService = new MachineQueryService({
+      ...holderDeps,
+      links: rows,
+      relay: { holder: 'holder-here', workspaceId: WORKSPACE, pipe: fakePipe() },
+    })
+    const toHolder = fakePipe(
+      async (relayed, signal) => await holderService.answerRelayed(relayed, signal),
+    )
+    const asking = new MachineQueryService({
+      kinds: holderDeps.kinds,
+      link: () => undefined,
+      linkSupports: () => false,
+      send: () => false,
+      links: rows,
+      relay: { holder: 'holder-asking', workspaceId: WORKSPACE, pipe: toHolder },
+      secretLinkUnsafe: async () => undefined,
+      store: {} as never,
+    })
+    return { holder, holderService, asking, rows, toHolder }
+  }
+
+  it('the asker gets the answer of the holder link', async () => {
+    const { holder, holderService, asking } = pair()
+    const asked = asking.ask(TEST_ECHO_QUERY, LAPTOP, { text: 'relayed' })
+    await vi.waitFor(() => expect(holder.queries()).toHaveLength(1))
+    holderService.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: (holder.queries()[0]?.message as { id: string }).id,
+      ok: true,
+      answer: { text: 'relayed' },
+    })
+    await expect(asked).resolves.toEqual({ text: 'relayed' })
+    expect(holderService.inFlight).toBe(0)
+  })
+
+  it('the asker prepares once; the holder keeps the server fields and prepares nothing', async () => {
+    const forMachine = vi.fn((request: { text: string }) => ({
+      ...request,
+      serverText: 'server value',
+    }))
+    const { holder, holderService, asking } = pair({
+      prepare: { serverFields: ['serverText'], forMachine },
+    })
+    const asked = asking.ask(TEST_ECHO_QUERY, LAPTOP, {
+      text: 'relayed',
+      serverText: 'forged',
+    } as never)
+    await vi.waitFor(() => expect(holder.queries()).toHaveLength(1))
+    expect(holder.queries()[0]?.message).toMatchObject({
+      request: { text: 'relayed', serverText: 'server value' },
+    })
+    expect(forMachine).toHaveBeenCalledTimes(1)
+    expect(forMachine.mock.calls[0]?.[0]).toEqual({ text: 'relayed' })
+    holderService.onAnswer(LAPTOP, {
+      type: 'machineQueryAnswer',
+      id: (holder.queries()[0]?.message as { id: string }).id,
+      ok: true,
+      answer: { text: 'server value' },
+    })
+    await expect(asked).resolves.toEqual({ text: 'server value' })
+  })
+
+  it('both lack the link: held false, the row goes, machine-offline, and nobody passes it on', async () => {
+    const { asking, rows, holder } = pair({ holderHasLink: false })
+    const error = await asking.ask(TEST_ECHO_QUERY, LAPTOP, { text: '' }).catch((e: unknown) => e)
+    expect(error).toMatchObject({ reason: 'machine-offline' })
+    expect(rows.rows.size).toBe(0)
+    expect(holder.sent).toHaveLength(0)
   })
 })

@@ -9,11 +9,16 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
  * of each workspace whose job it runs (`ledger-composition.ts`, POD-7755: records, visibility,
  * the Ledger and its write contexts, the store's write hooks and the command-ended settlers),
  * the job runner on lane `worker`, and the lifecycle line to the server that started it. No
- * listener, no socket to a device or a daemon, no subscriber or feed state, no
- * request handling, and no call to another server process: everything a job changes reaches
- * others through the database (the log tail, machine commands, job wake-ups). So a job and every
- * handler it runs write records here exactly as in a serving process: a Stop whose command the
- * sweep expires ends its record here, in the sweep's transaction.
+ * listener, no socket to a client app or a daemon, no subscriber or feed state, no request
+ * handling: everything a job changes reaches others through the database (the log tail, machine
+ * commands, job wake-ups). So a job and every handler it runs write records here exactly as in a
+ * serving process: a Stop whose command the sweep expires ends its record here, in the sweep's
+ * transaction.
+ *
+ * ONE CALL OUT (POD-8030; design POD-8009 section 6): the worker never hands a job to another
+ * process, but may reach a machine through the link holder. A job's `ctx.machineQueries` holds
+ * no link, so every question goes over the pipe to the server process that holds the machine's
+ * link (`modules/machine-queries/`); the job's reading, logic and writing stay here.
  *
  * HOW IT STARTS. A self-hosted server with no role list starts ONE of these as its child
  * ({@link backgroundWorkerCommand}, supervised by `ChildSupervisor`). The child is the same
@@ -29,6 +34,7 @@ import { PortableStateFence } from './modules/server-transfer/portable-fence'
  * job it held is taken over by another worker when its hold runs out.
  */
 
+import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { createLogger } from '@podium/logger'
 import { asMachineId, asWorkspaceId, type WorkspaceId } from '@podium/model'
@@ -43,6 +49,9 @@ import { recordWritingStores } from './ledger-composition'
 import { effectPublication } from './modules/effects/published-input'
 import { JobRunner, type JobRunnerOptions } from './modules/jobs/runner'
 import { loadServerJobKinds } from './modules/jobs/server-kinds'
+import { linkHolderPipeFor } from './modules/machine-queries/pipe'
+import type { MachineQueryService } from './modules/machine-queries/service'
+import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import {
   STORE_SECOND_WRITER_ENV,
   StoreDatabase,
@@ -153,11 +162,25 @@ export async function startBackgroundWorker(
     effectExecutors: effectPublication(options.effectKinds),
     now: Date.now,
   })
+  // The pipe to the link holders, as a caller only: this process holds no daemon link. The
+  // local adapter in the server's state folder, or the deployment's network one.
+  const { stateDir } = await import('@podium/runtime/local-machine')
+  const holder = randomUUID()
+  const pipe = linkHolderPipeFor({ env: process.env, listens: false, stateDir: stateDir(), holder })
+  const machineQueries = new Map<WorkspaceId, MachineQueryService>()
   const runner = new JobRunner({
     ...options.runner,
     database,
     lane: 'worker',
     workspaceStore: stores.store,
+    machineQueries: (workspaceId, store) => {
+      let service = machineQueries.get(workspaceId)
+      if (service === undefined) {
+        service = machineQueriesWithoutLinks(store, { holder, pipe })
+        machineQueries.set(workspaceId, service)
+      }
+      return service
+    },
   })
   runner.start()
   let identity: IdentityFollowing | undefined

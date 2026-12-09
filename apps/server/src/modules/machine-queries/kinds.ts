@@ -33,7 +33,11 @@ export interface MayAskInput<Q extends AnyMachineQueryKind = AnyMachineQueryKind
   readonly store: SessionStore
 }
 
-export type ForMachineContext = Omit<MayAskInput, 'request' | 'member'> & {
+/**
+ * What a kind's preparation gets: stored facts only, in every process that asks. The background
+ * worker holds no machines service and checks no member (POD-8030), so neither is here.
+ */
+export type ForMachineContext = Pick<MayAskInput, 'machineId' | 'store'> & {
   readonly member: UserId | undefined
 }
 

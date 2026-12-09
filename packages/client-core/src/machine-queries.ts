@@ -113,8 +113,6 @@ export function machineQueryReasonText(
   switch (error.reason) {
     case 'machine-offline':
       return `${name} is offline. Start Podium on it and try again.`
-    case 'not-linked-here':
-      return `${name} is connected to another Podium server process. Try again.`
     case 'machine-too-old':
     case 'unknown-kind':
       return `${name} runs an older Podium. Update it.`

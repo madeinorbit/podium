@@ -235,6 +235,8 @@ import {
 } from './modules/machine-commands'
 import { MachineNudges, nudgeMachine } from './modules/machine-nudges'
 import { MachineQueryRefused, MachineQueryService } from './modules/machine-queries'
+import { LinkRows } from './modules/machine-queries/link-rows'
+import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import {
   type MachineReportPorts,
   MachineReportService,
@@ -417,6 +419,12 @@ interface SessionRegistryOptions {
    */
   logWriters?: ProcessLogWriters
   serverPlacement?: ServerPlacement
+  /**
+   * This process's pipe to the other server processes and the random id it took at its start
+   * (POD-8030): a machine query without a link here is passed to the link holder over it, and
+   * while it listens a daemon that attaches here is recorded in `machine_links`. Absent: no relay.
+   */
+  machineQueryPipe?: { readonly holder: string; readonly pipe: LinkHolderPipe }
   /** What this server's mode allows (server-mode.ts). Absent: a self-hosted install. */
   capabilities?: ServerCapabilities
   /** Boot-resolved deployment identity; every composition root names it explicitly. */
@@ -921,6 +929,8 @@ export class SessionRegistry {
   readonly machineReports: MachineReportService<MachineReportPorts>
   /** Nudges for the process holding a machine's socket (POD-7688). */
   readonly machineNudges: MachineNudges
+  /** This process's rows of `machine_links`, for the machine query relay (POD-8030). */
+  private readonly machineLinkRows: LinkRows
   /** A member's access change, made on any process, reaches their sockets here (POD-7288). */
   readonly memberAccess: MemberAccessFollower
   private readonly store: SessionStore
@@ -1858,9 +1868,11 @@ export class SessionRegistry {
     }
     // MACHINE QUERIES (POD-8022): asked over this process's own link of a daemon that accepted
     // machine.queries.v1 and never queued; nothing of a query is saved. Composed beside the RPC
-    // service because the session workspace asks one too.
+    // service because the session workspace asks one too. Without a link here the query is passed
+    // to the server process that holds it (the relay, POD-8030): `machine_links` names it.
     const machineQueryLink = (machineId: MachineId): boolean =>
       machines.hasDaemon(machineId) && machines.daemonSupports(machineId, CAP_MACHINE_QUERIES_V1)
+    const relayPipe = options.machineQueryPipe
     const machineQueries = new MachineQueryService({
       store: this.store,
       link: (machineId) => machines.daemonLink(machineId),
@@ -1874,15 +1886,29 @@ export class SessionRegistry {
           return false
         }
       },
-      // Another process may hold the link: its availability write says a daemon is connected.
-      daemonConnectedSomewhere: async (machineId) =>
-        (await this.store.machines.getMachine(machineId))?.availability?.daemon,
+      links: this.store.machineLinks,
+      relay:
+        relayPipe === undefined
+          ? undefined
+          : { holder: relayPipe.holder, workspaceId: this.store.workspaceId, pipe: relayPipe.pipe },
       // A secret kind crosses only a link a login file may cross, judged now.
       secretLinkUnsafe: async (machineId) => await machines.loginLinkUnsafe(machineId),
-      machines,
-      mayUseMachine,
+      access: { machines, mayUseMachine },
     })
-    machines.onLinkEnded((machineId, link) => machineQueries.linkEnded(machineId, link))
+    // THE LINK HOLDER'S ROWS (POD-8030): written when a daemon attaches here, deleted when its
+    // link ends here; only while this process's pipe listens (the `machine` role).
+    const machineLinkRows = new LinkRows({
+      links: this.store.machineLinks,
+      holder: relayPipe?.holder ?? '',
+      address: () => relayPipe?.pipe.address,
+      linked: (machineId) => machines.hasDaemon(machineId),
+    })
+    this.machineLinkRows = machineLinkRows
+    machines.onLinkStarted((machineId) => machineLinkRows.attached(machineId))
+    machines.onLinkEnded((machineId, link) => {
+      machineQueries.linkEnded(machineId, link)
+      machineLinkRows.ended(machineId)
+    })
     const loginPropagation = new LoginPropagationService({
       store: this.store,
       machines,
@@ -6098,6 +6124,8 @@ export class SessionRegistry {
     await this.effectsRunner.stop()
     await this.machineCommands.close()
     this.modules.machineQueries.close()
+    // A clean stop deletes this process's rows of `machine_links` before the store closes.
+    await this.machineLinkRows.stop()
     await this.machineNudges.close()
     this.quotaSampler.dispose()
     this.accountQuota.dispose()

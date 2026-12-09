@@ -156,6 +156,7 @@ describe('waiting mail after a move', () => {
       store,
       database: store.database,
       modules: undefined,
+      machineQueries: undefined,
       identity: undefined,
       payload: {
         recordKind: 'session',

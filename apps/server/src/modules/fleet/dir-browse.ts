@@ -11,7 +11,7 @@
  *    is not there.
  *
  * Whether the machine is connected is the mechanism's to say: a presence rejection here is left to
- * the route, which answers `machine-offline` (or `not-linked-here`) itself.
+ * the route, which answers `machine-offline` itself, or passes the query to the link holder.
  */
 import { HOST_REPOS, machineRejectionMessage } from '@podium/model'
 import { MACHINE_QUERY_KINDS } from '@podium/protocol'

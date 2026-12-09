@@ -62,6 +62,7 @@ import {
   type JobLane,
   type ParkedJobs,
 } from '../../store/jobs'
+import type { MachineQueryService } from '../machine-queries/service'
 import {
   isReactionKind,
   type ReactionScope,
@@ -128,6 +129,14 @@ export interface JobRunnerOptions {
   readonly holder?: string
   /** A workspace's store, as a request builds it. Default: `database.workspace(id)`. */
   readonly workspaceStore?: (workspaceId: WorkspaceId) => Promise<SessionStore>
+  /**
+   * A workspace's machine queries, handed to a run as `ctx.machineQueries` (POD-8030). Absent:
+   * a run gets none.
+   */
+  readonly machineQueries?: (
+    workspaceId: WorkspaceId,
+    store: SessionStore,
+  ) => Pick<MachineQueryService, 'ask'>
   /**
    * The process's module registry, handed to a run on lane `machine-link` as `ctx.modules`
    * (POD-7842). Lane `worker` hands none.
@@ -617,6 +626,10 @@ export class JobRunner {
         store,
         database: this.database,
         modules: this.lane === 'machine-link' ? this.options.modules : undefined,
+        machineQueries:
+          workspaceId === undefined || store === undefined
+            ? undefined
+            : this.options.machineQueries?.(workspaceId, store),
         identity: this.lane === 'identity' ? this.options.identity : undefined,
         payload: payload.data,
         attempt: hold.attempt,

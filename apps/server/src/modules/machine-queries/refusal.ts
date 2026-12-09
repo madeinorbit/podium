@@ -9,7 +9,6 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 /** The tRPC code each reason answers with when the refusal travels through a procedure. */
 const REFUSAL_CODES: Record<MachineQueryReason, RefusalCode> = {
   'machine-offline': 'PRECONDITION_FAILED',
-  'not-linked-here': 'PRECONDITION_FAILED',
   'machine-too-old': 'PRECONDITION_FAILED',
   'unsafe-link': 'PRECONDITION_FAILED',
   forbidden: 'FORBIDDEN',
@@ -30,7 +29,6 @@ const REFUSAL_CODES: Record<MachineQueryReason, RefusalCode> = {
  */
 const REFUSAL_SENTENCES: Record<MachineQueryReason, string> = {
   'machine-offline': 'The machine is offline. Start Podium on it and try again.',
-  'not-linked-here': 'The machine is connected to another server process.',
   'machine-too-old': 'The machine runs an older Podium. Update it.',
   'unsafe-link': 'The connection to the machine may not carry a secret.',
   forbidden: 'You may not do this on that machine.',

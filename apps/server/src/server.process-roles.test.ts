@@ -174,6 +174,8 @@ describe('server process roles', () => {
     expect((await surfaces()).machine).not.toBe(426)
     expect(server.started()).toContain('listener')
     expect(server.started()).toContain('api.http')
+    // An api process calls the pipe but never listens on it (POD-8030).
+    expect(server.started()).not.toContain('machine.queryPipe')
     expectOnlyRoles(server, ['api'])
     expect(server.localDaemonLink).toBeUndefined()
     expect(server.registry.backgroundWork).toBe(false)
@@ -193,6 +195,10 @@ describe('server process roles', () => {
     expect(server.started()).toContain('listener')
     expect(server.started()).toContain('machine.sockets')
     expect(server.started()).toContain('machine.messaging')
+    // The pipe other processes pass machine queries over (POD-8030); `/machine-query` is not a
+    // path of the public listener.
+    expect(server.started()).toContain('machine.queryPipe')
+    expect((await fetch(url('/machine-query'), { method: 'POST', body: '{}' })).status).toBe(404)
     expectOnlyRoles(server, ['machine'])
     // The in-process daemon link is a daemon link: the machine role's.
     expect(server.localDaemonLink).toBeDefined()

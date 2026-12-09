@@ -20,6 +20,7 @@ import type { ServerFileStorage } from './file-storage'
 import type { HostMachine } from './host-machine'
 import type { MemberOfRequest } from './identity/member-of-request'
 import type { BuildInstallationServices } from './installation-services'
+import type { LinkHolderPipe } from './modules/machine-queries/pipe'
 import type { PortableStateFence } from './modules/server-transfer/portable-fence'
 import type { DevelopmentRuntime } from './modules/updates/development-runtime'
 import type { PrepareCoordinatorUpdate } from './modules/updates/installed-restart'
@@ -76,6 +77,21 @@ export interface InstallationFacts {
    * `composeLive` hands it to the registry, which builds none of them itself.
    */
   readonly services: BuildInstallationServices | undefined
+  /**
+   * THIS PROCESS'S MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2) and the random id
+   * the process took at its start: a machine query without a link here is passed over it to the
+   * link holder, and a `machine` process listens on it once its registry is composed. The local
+   * adapter in the state folder, or the deployment's network one. Absent on a recovery or
+   * rehearsal start.
+   */
+  readonly machineQueryPipe: MachineQueryPipe | undefined
+}
+
+/** A process's pipe to the link holders and its holder id (POD-8030). */
+export interface MachineQueryPipe {
+  readonly holder: string
+  /** `secret`: the local adapter's on Windows, handed to the background worker child. */
+  readonly pipe: LinkHolderPipe & { readonly secret?: string | undefined }
 }
 
 export interface ServerProcess {

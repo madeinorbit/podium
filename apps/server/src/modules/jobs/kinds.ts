@@ -24,6 +24,7 @@ import type { WorkspaceId } from '@podium/model'
 import type { RegistryModules } from '../../relay'
 import type { SessionStore, StoreDatabase } from '../../store'
 import type { JobLane } from '../../store/jobs'
+import type { MachineQueryService } from '../machine-queries/service'
 import { MACHINE_LINK_ALLOWLIST } from './machine-link-allowlist'
 
 /** A payload's shape: a zod schema fits. */
@@ -67,6 +68,12 @@ export interface JobRunContext<Payload> {
    * which runs where the machine links are); `undefined` on lane `worker` (POD-7842, design D8).
    */
   readonly modules: RegistryModules | undefined
+  /**
+   * The workspace's machine queries (POD-8030), on every lane; `undefined` for an install job. A
+   * process without the machine's link passes the query to the link holder: the job never moves,
+   * only its question to the machine does.
+   */
+  readonly machineQueries: Pick<MachineQueryService, 'ask'> | undefined
   /**
    * The workspace's identity on lane `identity` (a kind flagged `needsIdentity`, which runs in
    * the process that holds the identity seam, POD-7947); `undefined` on every other lane.

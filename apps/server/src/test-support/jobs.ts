@@ -154,6 +154,7 @@ export async function crashBetweenEffectAndFinish(
       store,
       database,
       modules: undefined,
+      machineQueries: undefined,
       identity: kind.lane === 'identity' ? target.identity : undefined,
       payload: parsed.data,
       attempt: claimed.attempt,

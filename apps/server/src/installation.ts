@@ -81,6 +81,7 @@ import {
 import { connectClient } from './modules/connect/client'
 import { ConnectPublisher } from './modules/connect/publisher'
 import { SERVED_EFFECT_KINDS } from './modules/effects/published-input'
+import { linkHolderPipeFor } from './modules/machine-queries/pipe'
 import { grantHostMachineIfUnowned } from './modules/machines/host-grant'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { serverMoveAuthorization } from './modules/server-transfer/authorization'
@@ -115,7 +116,7 @@ import {
   timerSchedule,
 } from './modules/updates/target-refresh'
 import { updateOperationContext, websiteDigestReader } from './modules/updates/trpc'
-import type { InstallationFacts, ServerProcess } from './server-process-context'
+import type { InstallationFacts, MachineQueryPipe, ServerProcess } from './server-process-context'
 import { adoptLegacyHostMachine, completePreauthorizedSetup } from './setup-enrollment'
 import type { PersistStep } from './shutdown'
 import { createSignInCarryOver, type SignInCarryOver } from './sign-in-carry-over'
@@ -533,6 +534,24 @@ export async function startInstallation(
     ? 'off'
     : (process.options.syncChild ?? (isTestRun ? 'off' : 'child'))
   const children = new InstallationChildren(process, syncChildPlacement)
+  // THE MACHINE QUERY PIPE (POD-8030; design POD-8009 section 5.2). Every process can pass a
+  // machine query to the process that holds the machine's link; a process with the `machine`
+  // role listens (`startLiveInstallation`), so another process can pass one to it. The local
+  // adapter (a Unix socket in the state folder) unless the deployment configured the network one
+  // (`PODIUM_INTERNAL_*`); a malformed setting fails the boot here.
+  const machineQueryHolder = randomUUID()
+  const machineQueryPipe: MachineQueryPipe | undefined =
+    recoveryOnly || rehearsal
+      ? undefined
+      : {
+          holder: machineQueryHolder,
+          pipe: linkHolderPipeFor({
+            env,
+            listens: runs.machine,
+            stateDir: stateDir(),
+            holder: machineQueryHolder,
+          }),
+        }
   const installation: Installation = {
     identity: installationIdentity,
     publicKey: installationPublicKey,
@@ -549,6 +568,7 @@ export async function startInstallation(
     // The server move, the update reconciler and their operation kinds: one installation's,
     // so only a server with its own machine has them (POD-8148).
     services: process.capabilities.hostMachine ? buildInstallationServices : undefined,
+    machineQueryPipe,
     signInCarryOver,
     connect,
     tunnelHealth,
@@ -648,6 +668,25 @@ function serverTransferOf(registry: LiveComposition['registry']): ServerTransfer
 }
 
 /**
+ * A `machine` process answers the machine queries other server processes pass to it (POD-8030;
+ * design POD-8009 section 5.2). It never passes one on again: a machine whose link it does not
+ * hold is `{ held: false }`.
+ */
+async function listenForRelayedQueries(
+  process: ServerProcess,
+  machine: LiveComposition,
+  machineQueryPipe: MachineQueryPipe | undefined,
+): Promise<void> {
+  if (!machineQueryPipe || !process.runs.machine) return
+  // The one workspace this process loads; a call naming another is `{ held: false }` there.
+  await machineQueryPipe.pipe.listen(
+    async (call, signal) =>
+      await machine.registry.modules.machineQueries.answerRelayed(call, signal),
+  )
+  process.started.add('machine.queryPipe')
+}
+
+/**
  * THE INSTALLATION'S LIVE HALF: telemetry on the bus, the dev bundle publisher and the update
  * participant on the updates service, the operations adopted from the previous process, the
  * server move's deferred adoption, the in-process daemon link and the control socket.
@@ -658,9 +697,16 @@ export async function startLiveInstallation(
 ): Promise<LiveInstallation> {
   const { capabilities, hostMachine, recoveryOnly, rehearsal, runs, serverPlacement, started } =
     process
-  const { registry } = machine
-  const { store, identity, credentials } = machine.data
+  const {
+    registry,
+    data: { store, identity, credentials },
+  } = machine
   const installation = process.installation.read() as Installation
+  // THE LINK HOLDER'S SIDE OF THE PIPE (POD-8030): a call names a machine whose link this process
+  // holds, and the query runs over it as one asked here. Listening before any daemon attaches
+  // (the in-process link below, the daemon sockets once the server serves), so the row an attach
+  // writes names an address that answers.
+  await listenForRelayedQueries(process, machine, installation.machineQueryPipe)
   const env = globalThis.process.env
   const appVersion = process.appVersion
   const development = installation.development
