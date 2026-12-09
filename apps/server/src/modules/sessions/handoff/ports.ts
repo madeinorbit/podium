@@ -1,4 +1,3 @@
-import type { GitReader } from '../../git/read'
 /**
  * THE HANDOFF HANDLER'S PORTS — POD-642 (3.2e).
  *
@@ -208,7 +207,12 @@ export type AssertMachineUse = (machineId: MachineId) => void
 /** Everything the handoff choreography does to the world, as one surface. */
 export interface HandoffPorts {
   readonly rpc: HandoffRpcPort
-  readonly readRepo: GitReader
+  readonly readRepo: (
+    op: 'revParseVerify',
+    repoPath: string,
+    args: { ref: string },
+    machineId: MachineId,
+  ) => Promise<{ ok: boolean; output: string }>
   /** The live row, or undefined. Absence maps to this command's pinned throw. */
   getSession(sessionId: SessionId): Session | undefined
   /** A machine's sessions, running or parked, for the target worktree-occupancy

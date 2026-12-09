@@ -256,12 +256,9 @@ export interface IssueDeps {
     credentialId?: import('@podium/model').CredentialId | null
   }): Promise<SpawnedSessionResult>
   /**
-   * The read-only half of {@link repoOp} that create uses to choose a parent branch
-   * the selected repository has [POD-2065]: `revParseVerify` and `statusProbe`
-   * only, routed to `machineId` — the machine that reported the issue's repo at
-   * `cwd` — or, without one, to the machine that holds `cwd`. Its own member so the
-   * span lint can tell it from git writes: create runs inside spans (attach
-   * --subissue). Optional; without it create keeps the unprobed default.
+   * Read-only git questions in issue workflows, including parent-branch detection. This port
+   * asks git.read on the named machine; an unpinned checkout resolves from stored placement.
+   * Separate from changes so reads inside a write span stay visible to the span lint.
    */
   readRepo(
     op: GitReadOp,

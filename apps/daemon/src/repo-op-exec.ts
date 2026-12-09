@@ -21,14 +21,10 @@ export async function execRepoOpCommand(
   const opts =
     cmd.bin === 'git'
       ? {
-          // lsFiles [POD-412] is the one op whose output scales with the size
-          // of the checkout rather than with a fixed record count: ~46 bytes
-          // per path here, so the shared 1 MiB ceiling would start truncating
-          // — as an execFile ERROR, not a short read — at roughly 23k tracked
-          // files. 8 MiB carries ~180k. Past that the op fails and the picker
-          // simply offers no file rows (see `files.search`), which is the
-          // right failure: an @-menu is a convenience, never a correctness
-          // surface.
+          // Read output is collected above the 4 MiB query-answer limit, so an oversized
+          // diff gets result-too-large rather than a truncated patch. Search ranks the
+          // ls-files index here and returns at most 50 paths. Repository changes keep
+          // their existing 1 MiB process-output limit.
           signal,
           timeout: 120_000,
           maxBuffer: GitReadOp.safeParse(op).success ? 8 * 1024 * 1024 : 1024 * 1024,
@@ -41,7 +37,8 @@ export async function execRepoOpCommand(
 
 /**
  * One read-only repository operation on this machine, answered as the server's `repoOp` answers
- * it: `ok` and the output (stdout, then stderr), or `ok: false` with the reason. Never throws.
+ * it: `ok` and the output (stdout, then stderr), or `ok: false` with the reason. A read whose
+ * process output exceeds the collection bound throws the query's result-too-large refusal.
  */
 export async function localRepoOp(
   op: RepoOp,
@@ -59,7 +56,8 @@ export async function localRepoOp(
       typeof err === 'object' &&
       err !== null &&
       'code' in err &&
-      err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
+      err.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER' &&
+      GitReadOp.safeParse(op).success
     ) {
       throw new QueryFailure(
         'The git output is too large to show. Choose a smaller diff.',
