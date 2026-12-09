@@ -14,6 +14,8 @@ export async function loadServerJobKinds(): Promise<void> {
   await import('../credentials/expiry-job')
   await import('../files/cleanup-jobs')
   await import('../../identity/expiry-job')
+  // Machine pairing codes (POD-7998).
+  await import('../machines/pairing-code-expiry-job')
   // A separate identity database's changes and deadlines, lane `identity` (POD-7947).
   await import('../../identity/identity-changes')
 
