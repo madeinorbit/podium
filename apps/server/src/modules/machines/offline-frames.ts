@@ -122,7 +122,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   transcriptMirrorRead: 'refuse',
   scanRequest: 'refuse',
   scanReposRequest: 'refuse',
-  browseDirsRequest: 'refuse',
   dirOpRequest: 'refuse',
   memoryBreakdownRequest: 'refuse',
   reclaimDiskEstimateRequest: 'refuse',
