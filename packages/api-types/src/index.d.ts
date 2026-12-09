@@ -1,9 +1,9 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentPhase, AgentKind, CredentialId, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, IssueJoinVia, ArtifactId, IssueProjection, UpdateChannel, MachinePresenceSource, GitRepositoryWire, GitDiscoveryDiagnosticWire, TranscriptItem, AgentPhase, AgentKind, CredentialId, EffectRecordWire, UsageBucketWire, HarnessAgent } from '@podium/model';
 import { z } from 'zod';
 import * as Protocol from '@podium/protocol';
-import { ModelChoiceWire, ConvergenceState, MobileWebIdentity } from '@podium/protocol';
+import { ConvergenceState, ModelChoiceWire, MobileWebIdentity } from '@podium/protocol';
 import * as TRPC from '@trpc/server';
 
 /**
@@ -997,59 +997,6 @@ declare const logsSetDaemonLevelInput: z.ZodObject<{
 type LogsSetLevelInput = z.infer<typeof logsSetLevelInput>;
 type LogsSetDaemonLevelInput = z.infer<typeof logsSetDaemonLevelInput>;
 
-/**
- * Live per-agent model lists for ONE machine.
- *
- * KEYED BY `machineId`, deliberately: which models a harness offers is a fact
- * about a specific machine (ADR 1 Amendment 1 D13.5 — visibility class
- * `owned-compute`, owner inherits Machine). An instance-global singleton cannot
- * express that — with two machines whose installed harnesses differ, an unkeyed
- * cache reports whichever host probed last to every user. Carrying the id on the
- * value makes "which machine is this about?" unanswerable-by-accident, matching
- * `MachineHarnessInventory` in `@podium/harness`.
- *
- * This type carries no principal: no owner, no user id, no grant. Authorization
- * is applied at the server projection boundary (POD-1079).
- */
-interface ModelCatalogSnapshot {
-    /** The machine this fact is ABOUT — the scoping key, not decoration. */
-    machineId: MachineId;
-    /** Live models keyed by agent kind. Omitted probe keys keep their last reported
-     *  list; a reported empty list replaces it. */
-    byAgent: Record<string, ModelChoiceWire[]>;
-    /** Epoch ms of the last successful probe; 0 = never fetched yet. */
-    fetchedAt: number;
-    /** Shape version — a persisted snapshot with a different version is discarded. */
-    version?: number;
-}
-
-/**
- * The send vocabulary — the nouns every messages module and every caller of the
- * delivery service speaks (POD-1397).
- *
- * These types were declared in `service.ts` and imported from there by the issue
- * registry, the session command plane and the mailbox surface. They live here so
- * that a module which speaks them does not have to import the service that
- * implements them: a type-only cycle still binds two files together in a
- * reader's head, and it is the same "each half reaches into the other" shape a
- * split is supposed to remove.
- *
- * `service.ts` re-exports them, so existing importers are unaffected.
- */
-
-/** What actually happened to a send, surfaced to the sender so a message that
- *  reached no one is never a bare success [POD-834 §04b]:
- *   - `delivered`   CONFIRMED in the target's transcript (echo or turn boundary),
- *                   or injection-is-delivery for an unwrapped operator body;
- *   - `queued`      handed on toward the target (the daemon's delivery queue, or
- *                   held for a parked target's next run) — NOT yet confirmed;
- *                   the daemon's settlement confirms it later [POD-4661];
- *   - `held`        issue-addressed, issue live but NO live session — held for
- *                   the issue's next session (delivered at its next boundary);
- *   - `spawning`    a wake spawned a fresh agent to receive it;
- *   - `dead_letter` the target was gone; NOT delivered. */
-type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
-
 interface WaveMachine {
     id: string;
     name?: string;
@@ -1207,6 +1154,149 @@ interface TranscriptSlice {
     };
 }
 
+type OperationActionResult = Record<string, unknown>;
+
+/** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
+
+declare const TunnelHealthReport: z.ZodObject<{
+    state: z.ZodEnum<["starting", "working", "unhealthy", "restarting", "stopped"]>;
+    url: z.ZodNullable<z.ZodString>;
+    lastOkAt: z.ZodNullable<z.ZodNumber>;
+    failedSince: z.ZodNullable<z.ZodNumber>;
+    lastError: z.ZodNullable<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
+    lastError: string | null;
+    url: string | null;
+    lastOkAt: number | null;
+    failedSince: number | null;
+}, {
+    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
+    lastError: string | null;
+    url: string | null;
+    lastOkAt: number | null;
+    failedSince: number | null;
+}>;
+type TunnelHealthReport = z.infer<typeof TunnelHealthReport>;
+type TunnelHealth = TunnelHealthReport & {
+    reportedAt: number;
+};
+
+/** A tier's stored consent. 'absent' = never chosen; see {@link TIER_DEFAULTS}. */
+type ConsentState = 'on' | 'off' | 'absent';
+/** Why telemetry is force-disabled, for UI that must explain itself. */
+type SuppressionReason = 'DO_NOT_TRACK' | 'PODIUM_TELEMETRY';
+interface TelemetryState {
+    usage: ConsentState;
+    crash: ConsentState;
+    /** Present once any tier has been on (the server mints it then; never by an opt-out). */
+    installId?: string;
+    /** Epoch ms the clock started — set with installId (D5). */
+    since?: number;
+    /** Set ⇒ both tiers are forced off regardless of the stored values. */
+    suppressedBy?: SuppressionReason;
+    /** Where reports would be POSTed (resolved through the full precedence). */
+    endpoint: string;
+}
+
+type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
+
+type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
+type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
+interface CloudProviderCapabilities {
+    provider: string;
+    cloudMachines: boolean;
+    cloudAgents: boolean;
+    previews: boolean;
+    artifacts: boolean;
+    wake: boolean;
+    suspend: boolean;
+    destroy: boolean;
+}
+interface CloudRuntime {
+    id: string;
+    kind: CloudRuntimeKind;
+    tenantId: string;
+    state: CloudRuntimeState;
+    provider: string;
+    displayName: string;
+    machineId: MachineId;
+    createdAt: string;
+    updatedAt: string;
+    previewBaseUrl?: string | undefined;
+    metadata?: Record<string, unknown> | undefined;
+}
+
+/**
+ * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
+ * probe a public URL from the outside and say precisely why it does not work;
+ * these are the codes it can answer with, and the one human sentence each one
+ * is shown as during setup.
+ *
+ * Pure strings, no IO — which is why this lives in @podium/runtime rather than
+ * beside the signed HTTP client: the CLI setup flow (node-only) and, later, the
+ * web setup screen (browser-safe, via `trpc.connect.check`) share the wording
+ * without either dragging the other's transport along.
+ */
+type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED' | 'TLS_INVALID' | 'PORT_NOT_REACHABLE' | 'UNREACHABLE' | 'NOT_PODIUM' | 'IDENTITY_MISMATCH'
+/** Connect cannot probe this port. No opinion about the address's reachability. */
+ | 'PORT_UNSUPPORTED'
+/** Connect itself could not be reached or refused the request. Never a failed check. */
+ | 'CONNECT_UNAVAILABLE';
+
+/**
+ * The send vocabulary — the nouns every messages module and every caller of the
+ * delivery service speaks (POD-1397).
+ *
+ * These types were declared in `service.ts` and imported from there by the issue
+ * registry, the session command plane and the mailbox surface. They live here so
+ * that a module which speaks them does not have to import the service that
+ * implements them: a type-only cycle still binds two files together in a
+ * reader's head, and it is the same "each half reaches into the other" shape a
+ * split is supposed to remove.
+ *
+ * `service.ts` re-exports them, so existing importers are unaffected.
+ */
+
+/** What actually happened to a send, surfaced to the sender so a message that
+ *  reached no one is never a bare success [POD-834 §04b]:
+ *   - `delivered`   CONFIRMED in the target's transcript (echo or turn boundary),
+ *                   or injection-is-delivery for an unwrapped operator body;
+ *   - `queued`      handed on toward the target (the daemon's delivery queue, or
+ *                   held for a parked target's next run) — NOT yet confirmed;
+ *                   the daemon's settlement confirms it later [POD-4661];
+ *   - `held`        issue-addressed, issue live but NO live session — held for
+ *                   the issue's next session (delivered at its next boundary);
+ *   - `spawning`    a wake spawned a fresh agent to receive it;
+ *   - `dead_letter` the target was gone; NOT delivered. */
+type SendDisposition = 'delivered' | 'queued' | 'held' | 'spawning' | 'dead_letter';
+
+/**
+ * Live per-agent model lists for ONE machine.
+ *
+ * KEYED BY `machineId`, deliberately: which models a harness offers is a fact
+ * about a specific machine (ADR 1 Amendment 1 D13.5 — visibility class
+ * `owned-compute`, owner inherits Machine). An instance-global singleton cannot
+ * express that — with two machines whose installed harnesses differ, an unkeyed
+ * cache reports whichever host probed last to every user. Carrying the id on the
+ * value makes "which machine is this about?" unanswerable-by-accident, matching
+ * `MachineHarnessInventory` in `@podium/harness`.
+ *
+ * This type carries no principal: no owner, no user id, no grant. Authorization
+ * is applied at the server projection boundary (POD-1079).
+ */
+interface ModelCatalogSnapshot {
+    /** The machine this fact is ABOUT — the scoping key, not decoration. */
+    machineId: MachineId;
+    /** Live models keyed by agent kind. Omitted probe keys keep their last reported
+     *  list; a reported empty list replaces it. */
+    byAgent: Record<string, ModelChoiceWire[]>;
+    /** Epoch ms of the last successful probe; 0 = never fetched yet. */
+    fetchedAt: number;
+    /** Shape version — a persisted snapshot with a different version is discarded. */
+    version?: number;
+}
+
 /**
  * PER-SESSION PHASE HISTORY (POD-1854) — the durable on/off record behind the
  * Flight Deck waterfall's segmented bars.
@@ -1310,6 +1400,18 @@ type SignInOutcome =
  | 'attached'
 /** The credential named another account; it now names the one that signed in. */
  | 'identity-changed';
+
+/** What the command line app reads of one record. */
+interface CommandRecordReply {
+    readonly record: EffectRecordWire;
+    /**
+     * Whether the record's machine has a daemon link, from the machine's SAVED row
+     * (`machines.availability_json`), never from this process's links: an api process holds
+     * none. `undefined` when the machine never saved one.
+     */
+    readonly machineOnline: boolean | undefined;
+    readonly machineName: string | undefined;
+}
 
 type ReclaimDiskEstimateState = {
     status: 'unknown';
@@ -1449,6 +1551,12 @@ interface SetLevelResult {
  * and a client whose crash report failed cannot do anything useful with the
  * error anyway. Failures degrade to a single server-side log line and a truthful
  * count in the response.
+ *
+ * ONE PER PROCESS (POD-8148). The process builds one service and every workspace's registry
+ * reaches it through its own {@link WorkspaceLogIngest}: the facade names the workspace on each
+ * call and owns that workspace's crash observer, so a crash a client of workspace B reports is
+ * told to B's bus only. The files are not yet keyed by workspace (POD-8104 picks the folder
+ * from the id each call now carries).
  */
 
 interface ForwardResult {
@@ -1471,96 +1579,6 @@ interface CrashResult {
     /** The stored event's id, or undefined when the write failed. */
     id?: string;
 }
-
-/** Transient reports from the local tunnel supervisor; no credentials or persisted state. */
-
-declare const TunnelHealthReport: z.ZodObject<{
-    state: z.ZodEnum<["starting", "working", "unhealthy", "restarting", "stopped"]>;
-    url: z.ZodNullable<z.ZodString>;
-    lastOkAt: z.ZodNullable<z.ZodNumber>;
-    failedSince: z.ZodNullable<z.ZodNumber>;
-    lastError: z.ZodNullable<z.ZodString>;
-}, "strip", z.ZodTypeAny, {
-    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
-    lastError: string | null;
-    url: string | null;
-    lastOkAt: number | null;
-    failedSince: number | null;
-}, {
-    state: "starting" | "stopped" | "working" | "restarting" | "unhealthy";
-    lastError: string | null;
-    url: string | null;
-    lastOkAt: number | null;
-    failedSince: number | null;
-}>;
-type TunnelHealthReport = z.infer<typeof TunnelHealthReport>;
-type TunnelHealth = TunnelHealthReport & {
-    reportedAt: number;
-};
-
-/** A tier's stored consent. 'absent' = never chosen; see {@link TIER_DEFAULTS}. */
-type ConsentState = 'on' | 'off' | 'absent';
-/** Why telemetry is force-disabled, for UI that must explain itself. */
-type SuppressionReason = 'DO_NOT_TRACK' | 'PODIUM_TELEMETRY';
-interface TelemetryState {
-    usage: ConsentState;
-    crash: ConsentState;
-    /** Present once any tier has been on (the server mints it then; never by an opt-out). */
-    installId?: string;
-    /** Epoch ms the clock started — set with installId (D5). */
-    since?: number;
-    /** Set ⇒ both tiers are forced off regardless of the stored values. */
-    suppressedBy?: SuppressionReason;
-    /** Where reports would be POSTed (resolved through the full precedence). */
-    endpoint: string;
-}
-
-type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual';
-
-type CloudRuntimeKind = 'cloud-machine' | 'cloud-agent';
-type CloudRuntimeState = 'provisioning' | 'running' | 'stopped' | 'failed';
-interface CloudProviderCapabilities {
-    provider: string;
-    cloudMachines: boolean;
-    cloudAgents: boolean;
-    previews: boolean;
-    artifacts: boolean;
-    wake: boolean;
-    suspend: boolean;
-    destroy: boolean;
-}
-interface CloudRuntime {
-    id: string;
-    kind: CloudRuntimeKind;
-    tenantId: string;
-    state: CloudRuntimeState;
-    provider: string;
-    displayName: string;
-    machineId: MachineId;
-    createdAt: string;
-    updatedAt: string;
-    previewBaseUrl?: string | undefined;
-    metadata?: Record<string, unknown> | undefined;
-}
-
-/**
- * THE REACHABILITY VOCABULARY (POD-4534). `connect.check` asks Podium Connect to
- * probe a public URL from the outside and say precisely why it does not work;
- * these are the codes it can answer with, and the one human sentence each one
- * is shown as during setup.
- *
- * Pure strings, no IO — which is why this lives in @podium/runtime rather than
- * beside the signed HTTP client: the CLI setup flow (node-only) and, later, the
- * web setup screen (browser-safe, via `trpc.connect.check`) share the wording
- * without either dragging the other's transport along.
- */
-type CheckError = 'INVALID_URL' | 'DNS_FAILED' | 'PRIVATE_ADDRESS' | 'REDIRECTED' | 'TLS_INVALID' | 'PORT_NOT_REACHABLE' | 'UNREACHABLE' | 'NOT_PODIUM' | 'IDENTITY_MISMATCH'
-/** Connect cannot probe this port. No opinion about the address's reachability. */
- | 'PORT_UNSUPPORTED'
-/** Connect itself could not be reached or refused the request. Never a failed check. */
- | 'CONNECT_UNAVAILABLE';
-
-type OperationActionResult = Record<string, unknown>;
 
 /**
  * PERSON MEMORY (POD-7745, person memory design §5–§9, §11).
@@ -7893,6 +7911,28 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             meta: unknown;
         }>;
     };
+    "effects": {
+        "list": TRPC.TRPCQueryProcedure<{
+            input: ({
+                issueId: string;
+            }) | ({
+                machineId: string;
+            }) | ({
+                sessionId: string;
+            });
+            output: Array<CommandRecordReply>;
+            meta: unknown;
+        }>;
+        "wait": TRPC.TRPCQueryProcedure<{
+            input: {
+                afterRevision?: number | undefined;
+                id: string;
+                waitMs: number;
+            };
+            output: CommandRecordReply;
+            meta: unknown;
+        }>;
+    };
     "features": {
         "state": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
@@ -9001,17 +9041,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
     "models": {
         "catalog": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
-                [k: string]: unknown;
-            } & {
-                machineId?: string | undefined;
-            });
-            output: ModelCatalogSnapshot;
-            meta: unknown;
-        }>;
-        "refresh": TRPC.TRPCMutationProcedure<{
-            input: (undefined) | ({
-                [k: string]: unknown;
-            } & {
                 machineId?: string | undefined;
             });
             output: ModelCatalogSnapshot;

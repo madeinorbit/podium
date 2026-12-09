@@ -194,7 +194,6 @@ export class NativeLoginService {
     // The machine looks again; a changed login arrives as its inventory report.
     void this.deps
       .requestRefresh(attempt.machineId, attempt.ownerUserId)
-      .then(() => this.onInventory(attempt.machineId))
       .catch((error: unknown) => {
         this.attempts.set(key, {
           ...attempt,

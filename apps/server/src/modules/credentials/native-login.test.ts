@@ -119,6 +119,17 @@ describe('NativeLoginService', () => {
     )
   })
 
+  it('waits for the inventory report when the query answer arrives first', async () => {
+    const f = fixture()
+    await f.service.start({ harness: 'codex', ownerUserId: OWNER })
+    f.bus.emit('session.exited', { sessionId: SESSION, code: 0 })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(f.service.attempt(OWNER, 'codex')?.status).toBe('refreshing')
+    f.setLogin('in')
+    f.bus.emit('machine.metadataChanged', { machineId: MACHINE, inventory: true })
+    await vi.waitFor(() => expect(f.service.attempt(OWNER, 'codex')?.status).toBe('succeeded'))
+  })
+
   it('refreshes inventory on exit and reports the observed login result', async () => {
     const f = fixture()
     await f.service.start({ harness: 'codex', ownerUserId: OWNER })
