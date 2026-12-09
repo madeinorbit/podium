@@ -22,6 +22,13 @@
  *
  * AFTER A DAEMON RESTART the command runs again (`onRestart: repeat`): every check reads the disk
  * again, and a removal that already happened answers `gone`.
+ *
+ * THE REPOSITORY'S LOCK (POD-8176): every git step, from the first read to the removal, runs
+ * holding the repository's lock (`../git/repo-lock.ts`), so a free never overlaps a work-folder
+ * step or another git command of the same repository. A wait over 60 s ends the command
+ * `failed` `repo-busy` having changed nothing. A removal that fails on a git lock file is tried
+ * again up to three times; a lock that stays ends it `failed` `git-locked`, with the file's
+ * path in the result, and the file is never deleted.
  */
 import {
   isMachinePathWithinRoot,
@@ -35,6 +42,10 @@ import {
   WorktreeFreeCommandBody,
   type WorktreeFreeCommandResult,
 } from '@podium/protocol/daemon'
+import { type GitLockRetryOptions, isGitLocked, retryOnGitLock } from '../git/git-lock-retry'
+import { cutGitOutput } from '../git/output'
+import { REPO_BUSY_TEXT, RepoBusyError, type RepoLockOptions, withRepoLock } from '../git/repo-lock'
+import type { GitRunner } from '../git/run-git'
 import type {
   CommandKindDefinition,
   CommandRunContext,
@@ -53,6 +64,10 @@ export interface WorktreeFreeCommandDeps {
     cwd: string,
     args?: Record<string, string>,
   ): Promise<{ ok: boolean; output: string }>
+  /** The repository lock's wait (60 s) and the git that finds the repository's key. */
+  lock?: RepoLockOptions & { readonly git?: GitRunner }
+  /** The lock-file retry's pause and count. */
+  retry?: GitLockRetryOptions
 }
 
 /** The most changed paths a `kept-dirty` result lists. */
@@ -114,12 +129,26 @@ export function worktreeFreeCommand(
     body: WorktreeFreeCommandBody,
     context: CommandRunContext,
   ): Promise<CommandRunOutcome> => {
-    const { repoPath, worktreePath } = body
     if (context.signal.aborted) return { state: 'cancelled' }
     const skipped = starting(body)
     if (skipped) return skipped
-    if (inUse(worktreePath)) return succeeded({ outcome: 'in-use' })
+    if (inUse(body.worktreePath)) return succeeded({ outcome: 'in-use' })
+    try {
+      return await withRepoLock(body.repoPath, () => free(body, context), deps.lock)
+    } catch (error) {
+      if (error instanceof RepoBusyError) {
+        return { state: 'failed', reason: 'repo-busy', result: { message: REPO_BUSY_TEXT } }
+      }
+      throw error
+    }
+  }
 
+  /** The git part, holding the repository's lock. */
+  const free = async (
+    body: WorktreeFreeCommandBody,
+    context: CommandRunContext,
+  ): Promise<CommandRunOutcome> => {
+    const { repoPath, worktreePath } = body
     const status = await repoOp('status', worktreePath)
     if (!status.ok && MISSING_FOLDER.test(status.output)) return succeeded({ outcome: 'gone' })
     if (!status.ok) return refused(`refusing free: cannot inspect worktree: ${status.output}`)
@@ -178,7 +207,20 @@ export function worktreeFreeCommand(
     const skippedLate = starting(body)
     if (skippedLate) return skippedLate
     if (inUse(worktreePath)) return succeeded({ outcome: 'in-use' })
-    const removed = await repoOp('worktreeRemove', repoPath, { path: worktreePath })
+    const removed = await retryOnGitLock(
+      () => repoOp('worktreeRemove', repoPath, { path: worktreePath }),
+      deps.retry,
+    )
+    if (isGitLocked(removed)) {
+      return {
+        state: 'failed',
+        reason: 'git-locked',
+        result: {
+          ...(removed.lockFile ? { lockFile: removed.lockFile } : {}),
+          ...cutGitOutput(removed.output),
+        },
+      }
+    }
     if (!removed.ok) {
       return { state: 'failed', reason: `worktree remove failed: ${removed.output}`.slice(0, 2000) }
     }
