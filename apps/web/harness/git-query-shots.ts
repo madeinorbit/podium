@@ -14,6 +14,16 @@ try {
   const page = await browser.newPage({ viewport: { width: 420, height: 640 } })
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
+  const address = 'http://localhost:55663/harness/git-query.html'
+  const until = Date.now() + 30_000
+  while (
+    !(await fetch(address)
+      .then((response) => response.ok)
+      .catch(() => false))
+  ) {
+    if (Date.now() >= until) throw new Error('The git query harness did not start.')
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
   await page.goto('http://localhost:55663/harness/git-query.html')
   await page
     .getByText('laptop is offline. Start Podium on it and try again.')
