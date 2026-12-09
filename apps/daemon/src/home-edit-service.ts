@@ -1,6 +1,11 @@
 /** Local APIs for the install requests and machine removal. Never used by repo removal. */
 import type { HarnessContext, InstrumentationHookFile } from '@podium/harness'
-import { type HomeEditRecord, InstallLedger, type StoredHomeEdit } from '@podium/harness/inventory'
+import {
+  type HomeEditRecord,
+  InstallLedger,
+  readLedgerHomeEdits,
+  type StoredHomeEdit,
+} from '@podium/harness/inventory'
 import { createLogger } from '@podium/logger'
 import { isBuiltinHarnessKind } from '@podium/model'
 import {
@@ -17,12 +22,7 @@ export function listHomeEditRecords(
   harness?: HomeEditRecord['harness'],
   harnessesDir?: string,
 ): StoredHomeEdit[] {
-  const ledger = InstallLedger.open(harnessesDir ? { harnessesDir } : {})
-  try {
-    return ledger.homeEdits(harness)
-  } finally {
-    ledger.close()
-  }
+  return readLedgerHomeEdits(harnessesDir, harness)
 }
 
 /** "Remove Podium's changes" for one harness, called by the install requests. */

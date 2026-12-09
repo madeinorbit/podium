@@ -68,6 +68,7 @@ export {
   InstallLockLostError,
   LEDGER_FILE,
   NothingToGoBackToError,
+  readLedgerHomeEdits,
 } from './inventory/install-ledger.js'
 export type { ReadReceiptResult, ReleaseFolder } from './inventory/install-receipt.js'
 export {

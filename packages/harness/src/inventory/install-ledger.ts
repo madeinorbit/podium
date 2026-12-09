@@ -46,6 +46,35 @@ export function defaultInstallLedgerPath(): string {
   return join(defaultHarnessesDir(), LEDGER_FILE)
 }
 
+/** Read recorded edits without creating, upgrading or repairing the live ledger. */
+export function readLedgerHomeEdits(
+  harnessesDir = defaultHarnessesDir(),
+  harness?: BuiltinHarnessKind,
+): StoredHomeEdit[] {
+  const path = join(harnessesDir, LEDGER_FILE)
+  if (!existsSync(path)) return []
+  const db = openDatabase(path, { readOnly: true })
+  try {
+    const version = db.prepare("SELECT value FROM meta WHERE key = 'schema_version'").get() as
+      | { value: string }
+      | undefined
+    const found = Number(version?.value)
+    if (found > INSTALL_LEDGER_SCHEMA_VERSION) throw new InstallLedgerTooNewError(path, found)
+    if (found !== INSTALL_LEDGER_SCHEMA_VERSION)
+      throw new Error(
+        'Podium could not read this install ledger version. The file has not been changed.',
+      )
+    const rows = (
+      harness
+        ? db.prepare('SELECT * FROM home_edit WHERE harness = ? ORDER BY id').all(harness)
+        : db.prepare('SELECT * FROM home_edit ORDER BY id').all()
+    ) as HomeEditRow[]
+    return rows.map(decodeHomeEdit)
+  } finally {
+    db.close()
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Rows (§7)
 
