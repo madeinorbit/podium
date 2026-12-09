@@ -5,6 +5,7 @@ import { wireDaemonSocket } from './gateway/daemon-socket'
 import { PairingManager } from './hub/pairing'
 import { SessionRegistry } from './relay'
 import { captureLogs } from './test-support/capture-logs'
+import { settleLocalRefresh } from './test-support/local-refresh'
 import { openTestStore } from './test-support/open-test-store'
 
 const sha256 = (s: string): string => createHash('sha256').update(s).digest('hex')
@@ -32,7 +33,9 @@ function fakeWs() {
     terminate: vi.fn(),
     send: (s: string) => sent.push(s),
     on: (ev: string, cb: (...a: unknown[]) => void) => {
-      ;(handlers[ev] ??= []).push(cb)
+      const listeners = handlers[ev] ?? []
+      listeners.push(cb)
+      handlers[ev] = listeners
     },
     emit: async (ev: string, ...a: unknown[]) => {
       for (const handler of handlers[ev] ?? []) await handler(...a)
@@ -317,6 +320,7 @@ describe('revoked daemon connection', () => {
     expect(ws.sent.some((s) => s.includes('helloOk'))).toBe(true)
     const route = vi.spyOn(reg.gateway, 'routeDaemonFrame')
     await reg.modules.machines.revokeMachine(id)
+    await settleLocalRefresh(store)
     expect(ws.terminate).toHaveBeenCalledOnce()
     await ws.emit('message', frame({ type: 'modelProbeResult', requestId: 'r1', byAgent: {} }))
     expect(route).not.toHaveBeenCalled()

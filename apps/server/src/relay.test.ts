@@ -7476,11 +7476,11 @@ describe('listDir routing', () => {
     await reg.sessionStore.repos.addRepo('/w', machineId)
     expect(await reg.modules.rpc.listDir({ machineId, root: '/w' })).toMatchObject({
       ok: false,
-      error: expect.stringMatching(/no daemon is connected/),
+      error: "machine 'Host' is offline",
     })
     expect(await reg.modules.rpc.rootRepoOp('lsFiles', '/w', undefined, machineId)).toMatchObject({
       ok: false,
-      output: expect.stringMatching(/no daemon is connected/),
+      output: "machine 'Host' is offline",
     })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m), { caps: [CAP_SESSION_ACCESS] })

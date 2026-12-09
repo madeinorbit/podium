@@ -29,6 +29,7 @@ describe('POD-4539 derived harness enums — wire identity', () => {
       'opencode',
       'cursor',
       'pi',
+      'antigravity',
     ])
     expect([...BUILTIN_HARNESS_KINDS]).toEqual([...HarnessAgent.options])
   })
@@ -41,6 +42,7 @@ describe('POD-4539 derived harness enums — wire identity', () => {
       'opencode',
       'cursor',
       'pi',
+      'antigravity',
       'shell',
     ])
   })

@@ -11,6 +11,7 @@ import { fixtureCommitWriter } from '@podium/sync/testing'
 import { userCommandPrincipal } from '../command-principal'
 import type { SessionRegistry } from '../relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { settledEffects } from './effects'
 
 /** The person every bare-registry session belongs to. */
 const owner = () => userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, firstAdminMemberId(), 'admin')
@@ -45,6 +46,6 @@ export async function decideApproval(
   )
   if (reply.outcome !== 'applied')
     throw new Error(`the decision was refused: ${JSON.stringify(reply)}`)
-  await reg.modules.effects?.runner.idle()
+  await settledEffects(reg.sessionStore, reg.modules.effects?.runner)
   return await reg.modules.approvals.get({ id })
 }

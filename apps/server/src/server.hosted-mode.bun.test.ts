@@ -135,7 +135,10 @@ const samplePath = (entry: EntryPoint, query: Record<string, string> = {}) => {
   const search = params.toString()
   return search ? `${path}?${search}` : path
 }
-const BOUND = WORKSPACE_ENTRY_POINTS.filter((entry) => entry.binding !== 'unbound')
+// /feed belongs to the separate Sync process; its edge is covered by sync-process.core-process.
+const BOUND = WORKSPACE_ENTRY_POINTS.filter(
+  (entry) => entry.binding !== 'unbound' && entry.path !== '/feed',
+)
 
 for (const engine of ['sqlite', 'pg'] as const) {
   describe(`hosted server (${engine})`, () => {
@@ -220,15 +223,37 @@ for (const engine of ['sqlite', 'pg'] as const) {
         asMember = { cookie: cookieOf(issued), 'x-forwarded-proto': 'https' }
       })
 
-      const send = (path: string, headers: Record<string, string>) =>
-        fetch(`${f.origin()}${path}`, { method: 'POST', headers: { ...asMember, ...headers } })
-
-      it('refuses every bound entry point a request that names no workspace', async () => {
-        for (const entry of BOUND) {
-          const response = await send(samplePath(entry), {})
-          expect(response.status, entry.path).toBe(400)
-          expect(await response.json(), entry.path).toMatchObject({ error: 'workspace_required' })
+      const send = (
+        entry: EntryPoint,
+        headers: Record<string, string>,
+        query: Record<string, string> = {},
+      ) =>
+        fetch(`${f.origin()}${samplePath(entry, query)}`, {
+          method: entry.transport === 'socket' ? 'GET' : 'POST',
+          headers: {
+            ...asMember,
+            ...headers,
+            ...(entry.transport === 'socket'
+              ? { upgrade: 'websocket', connection: 'Upgrade' }
+              : {}),
+          },
+        })
+      const expectRefusal = async (response: Response, entry: EntryPoint, error: string) => {
+        // Desktop upgrades preserve the edge's status but return a plain refusal body.
+        if (entry.transport === 'socket' && entry.path.startsWith('/desktop-stream/')) {
+          expect(await response.text(), entry.path).toBe('Not Found')
+        } else {
+          expect(await response.json(), entry.path).toMatchObject({ error })
         }
+      }
+
+      it('refuses every served bound entry point a request that names no workspace', async () => {
+        for (const entry of BOUND) {
+          const response = await send(entry, {})
+          expect(response.status, entry.path).toBe(400)
+          await expectRefusal(response, entry, 'workspace_required')
+        }
+        expect((await fetch(`${f.origin()}/feed`)).status).toBe(404)
       })
 
       it('refuses every bound entry point a request that names another workspace of its database', async () => {
@@ -237,13 +262,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
             { 'Podium-Workspace': OTHER_WORKSPACE },
             { 'Podium-Workspace-Id': OTHER_WORKSPACE },
           ]) {
-            const response = await send(samplePath(entry), naming)
+            const response = await send(entry, naming)
             expect(response.status, entry.path).toBe(404)
-            expect(await response.json(), entry.path).toMatchObject({
-              error: 'workspace_not_served',
-            })
+            await expectRefusal(response, entry, 'workspace_not_served')
           }
-          const query = await send(samplePath(entry, { workspace: OTHER_WORKSPACE }), {})
+          const query = await send(entry, {}, { workspace: OTHER_WORKSPACE })
           expect(query.status, entry.path).toBe(404)
         }
         const artifact = await fetch(

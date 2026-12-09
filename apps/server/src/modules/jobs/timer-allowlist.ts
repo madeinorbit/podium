@@ -263,6 +263,11 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: one deferred shutdown or restart of the source process.',
   },
   {
+    file: 'modules/machine-queries/service.ts',
+    name: 'MachineQueryService.send:timer',
+    reason: 'stays: one bounded query deadline on the machine socket held by this process.',
+  },
+  {
     file: 'modules/machine-nudges/index.ts',
     name: 'MachineNudges.start:this.pollTimer',
     reason: 'stays: safety poll of commands for machine sockets held by this process.',
