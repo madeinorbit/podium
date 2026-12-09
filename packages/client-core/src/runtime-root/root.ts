@@ -30,6 +30,7 @@ import { bindSwitchTraceUi } from '../perf/switch-trace'
 import { type ClientPrincipal, memberFencedSocketUrl } from '../principal'
 
 import { createRecordsApi } from '../records'
+import { CheckoutMachines } from '../replica/checkout-machines'
 import type { Replica } from '../replica/kernel/facade'
 import type { VisibilitySource } from '../runtime-root/connection/visibility'
 import type { OutboxOutcome } from '../runtime-root/outbox/outbox-service'
@@ -465,13 +466,16 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         const off = this.replica.subscribeAddressedBatch?.((batch) => {
           if (batch.type === 'replace' || batch.rows.some((row) => row.kind === 'checkouts')) {
             this.heldRepositories = repositoriesFromCheckouts(this.replica.rows('checkouts'))
+            this.fileMachines.replace(this.heldRepositories)
             changed()
           }
         })
         this.heldRepositories = repositoriesFromCheckouts(this.replica.rows('checkouts'))
+        this.fileMachines.replace(this.heldRepositories)
         return () => {
           off?.()
           this.heldRepositories = undefined
+          this.fileMachines.clear()
         }
       },
       readPending: () => {
@@ -912,6 +916,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
     return this.heldRepositories
   }
   private heldRepositories: readonly CheckoutRepository[] | undefined
+  private readonly fileMachines = new CheckoutMachines()
 
   private createCommands(): Commands<TApi> {
     return createCommands({
@@ -921,16 +926,7 @@ export class ClientRuntime<TApi extends PodiumClientApi = PodiumClientApi> {
         if (scope.kind === 'session')
           return this.replica.row?.('sessions', scope.sessionId)?.machineId
         if (scope.kind !== 'worktree') return undefined
-        const machines = new Set(
-          this.repositories()
-            .filter((repo) => isMachinePathWithinRoot(repo.path, scope.root))
-            .map((repo) => repo.machineId),
-        )
-        if (machines.size > 1)
-          throw new Error(
-            'This checkout is registered on several machines. Choose a machine and try again.',
-          )
-        return machines.values().next().value
+        return this.fileMachines.get(scope.root)
       },
       machineName: (machineId) => this.replica.row?.('machines', machineId)?.name,
       outbox: this.services.outbox.queue,

@@ -905,6 +905,8 @@ describe('artifact file tabs (#441)', () => {
     }))
     api.machineQueries = { ask: { query: ask } }
     const { engine } = makeEngine({ api, networkEnabled: false })
+    engine.start()
+    const reads = vi.spyOn(engine.replica, 'rows')
     engine.replica.applySnapshot('sessions', [
       { ...session('s-file', '/repo'), machineId: 'm-session' },
     ] as never)
@@ -927,6 +929,7 @@ describe('artifact file tabs (#441)', () => {
         undefined,
       ],
     ])
+    expect(reads.mock.calls.filter(([kind]) => kind === 'checkouts')).toEqual([])
     engine.dispose()
   })
 
