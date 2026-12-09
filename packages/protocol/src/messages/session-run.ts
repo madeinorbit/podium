@@ -171,11 +171,12 @@ export const SessionRunCredential = z.object({
 export type SessionRunCredential = z.infer<typeof SessionRunCredential>
 
 /**
- * THE WORK FOLDER, as the server's stored data names it on this machine. The daemon: the path is
- * a worktree on `branch`: use it. Else add a worktree for the existing branch. Git says the path
- * exists and a status there shows the branch: adopt it. Else create the fallback branch from
- * the first start point that exists (attach it when Git says that branch exists already). Else
- * the command fails with Git's message.
+ * THE WORK FOLDER, as the server's stored data names it on this machine. The daemon, under the
+ * repository's lock (POD-8176): the path is a worktree of the repository on `branch`: use it.
+ * A worktree on another branch, or a folder that is not a worktree, is `path-in-use` and is
+ * never adopted. Else add a worktree for the existing branch. Else create the fallback branch
+ * from the first start point that exists (attach it when that branch exists already). Else the
+ * command fails with a named `reason` (`WORK_FOLDER_FAILURE_REASONS`).
  */
 export const SessionRunWorkFolderPlan = z.object({
   issueId: IssueIdField,
@@ -242,6 +243,55 @@ export const SESSION_RUN_STEPS = [
 ] as const
 export type SessionRunStep = (typeof SESSION_RUN_STEPS)[number]
 
+/**
+ * WHY A WORK FOLDER WAS NOT MADE (POD-8176), named in a failed run's result beside
+ * `step: 'work-folder'`. The daemon's one work-folder function decides them:
+ * - `missing-repository`: the plan's repository is not a git repository on this machine;
+ * - `path-in-use`: the path is a worktree on another branch, or a folder that is not a worktree
+ *   of the repository (never adopted, never touched);
+ * - `missing-parent-branch`: none of the start points of a new branch exists;
+ * - `missing-branch`: the branch is gone and the plan may not make it;
+ * - `branch-in-use`: git refuses the branch because another worktree has it checked out;
+ * - `git-locked`: a git lock file stayed through the retries (the detail names it; it is never
+ *   deleted);
+ * - `repo-busy`: another command held the repository for longer than the wait (60 s);
+ * - `git-failed`: git failed otherwise (its last 32 KB of output are in the detail).
+ */
+export const WORK_FOLDER_FAILURE_REASONS = [
+  'missing-repository',
+  'path-in-use',
+  'missing-parent-branch',
+  'missing-branch',
+  'branch-in-use',
+  'git-locked',
+  'repo-busy',
+  'git-failed',
+] as const
+export type WorkFolderFailureReason = (typeof WORK_FOLDER_FAILURE_REASONS)[number]
+
+/** What a work-folder failure is about. No file contents, only names and git's own words. */
+export const WorkFolderFailureDetail = z.object({
+  issueId: z.string().max(256).optional(),
+  repoPath: z.string().max(4096).optional(),
+  path: z.string().max(4096).optional(),
+  branch: z.string().max(4096).optional(),
+  /** `path-in-use`: the branch the worktree at the path is on; absent for a detached HEAD. */
+  foundBranch: z.string().max(4096).optional(),
+  /** `missing-parent-branch`: the start points that were tried. */
+  startPoints: z.array(z.string().max(4096)).max(8).optional(),
+  /** `missing-branch`: the commit the branch was last known at, when the plan names one. */
+  commit: z.string().max(128).optional(),
+  /** `git-locked`: the lock file git named. */
+  lockFile: z.string().max(4096).optional(),
+  /** Git's output, its last 32 KB. */
+  output: z
+    .string()
+    .max(40 * 1024)
+    .optional(),
+  truncated: z.literal(true).optional(),
+})
+export type WorkFolderFailureDetail = z.infer<typeof WorkFolderFailureDetail>
+
 /** The result of a `session.run` command. No secret and no instruction text. */
 export const SessionRunCommandResult = z.object({
   /** The folder the process runs in. */
@@ -268,6 +318,10 @@ export const SessionRunCommandResult = z.object({
     .optional(),
   /** A failed run: the step that failed. */
   step: z.enum(SESSION_RUN_STEPS).optional(),
+  /** A failed work-folder step (POD-8176): why, by name. */
+  reason: z.enum(WORK_FOLDER_FAILURE_REASONS).optional(),
+  /** A failed work-folder step: what the reason is about. */
+  detail: WorkFolderFailureDetail.optional(),
   /** A failed run: whether this daemon holds the session (from step d on it does). */
   held: z.boolean().optional(),
   /**

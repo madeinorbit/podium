@@ -7,7 +7,10 @@
  * reports one result:
  *
  *   a. the work folder: the issue's worktree on its branch, or a `resume/<branch>` from the
- *      plan's start points when the branch is gone;
+ *      plan's start points when the branch is gone, made or adopted by the one work-folder
+ *      function under the repository's lock (`./work-folder.ts`, POD-8176). A folder that is a
+ *      worktree on another branch is `path-in-use` and is never adopted; a failure names its
+ *      `reason` in the result;
  *   b. the conversation, placed where a resume in the credential's home finds it (a failure is
  *      reported and the start goes on, as before: the harness then says what it cannot find);
  *   c. the start material, fetched by one server call: the secret and the instructions, which
@@ -42,7 +45,6 @@
  */
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
-import type { RepoOp } from '@podium/protocol'
 import {
   type HeldSessionBind,
   SESSION_RUN_IN_TURN,
@@ -62,6 +64,7 @@ import type {
   CommandRunOutcome,
 } from '../machine-commands/kinds'
 import type { SpawnControl } from '../session-observers'
+import { ensureWorkFolder, type WorkFolderOutcome, type WorkFolderPlan } from './work-folder'
 
 const log = createLogger('daemon:session-run')
 
@@ -77,12 +80,8 @@ export interface SessionRunCommandDeps {
   restateBind?(sessionId: SessionId, bind: HeldSessionBind): void
   /** Hear each held session's bind or end. Returns the unsubscribe. */
   onOutcome(listener: (sessionId: SessionId, outcome: HeldOutcome) => void): () => void
-  /** One Git operation on this machine. */
-  repoOp(
-    op: RepoOp,
-    cwd: string,
-    args?: Record<string, string>,
-  ): Promise<{ ok: boolean; output: string }>
+  /** The work-folder function (POD-8176); `ensureWorkFolder` on this machine's git by default. */
+  ensureWorkFolder?(plan: WorkFolderPlan): Promise<WorkFolderOutcome>
   /** Place a conversation for a resume in another home. */
   placeConversation(
     request: ConversationPrepareRequest & { sessionId: SessionId },
@@ -123,90 +122,66 @@ const cancelled = (step: SessionRunStep): CommandRunOutcome => ({
   reason: `cancelled before the ${step} step`,
 })
 
-/** `git status --porcelain=v1 -b` opens with `## <branch>` (…`...<upstream>` when set). */
-const statusBranch = (output: string): string | undefined =>
-  output.split('\n')[0]?.match(/^## ([^.\s]\S*?)(?:\.\.\..*)?$/)?.[1]
-
-const missingReference = (output: string, ref: string): boolean =>
-  output.split(/\r?\n/u).includes(`fatal: invalid reference: ${ref}`)
-
-const missingFolder = (output: string): boolean =>
-  /cannot change to .*: no such file or directory/i.test(output) || /ENOENT/.test(output)
-
 type WorkFolder = NonNullable<SessionRunSetup['workFolder']>
-type WorkFolderOutcome =
+type WorkFolderStepOutcome =
   | { ok: true; folder: NonNullable<Result['workFolder']> }
-  | { ok: false; reason: string }
+  | Extract<WorkFolderOutcome, { ok: false }>
 
-/** Step a: the issue's worktree, made on this machine without asking the server. */
+/**
+ * Step a: the issue's worktree, made or adopted on this machine without asking the server, by
+ * the one work-folder function (POD-8176). A folder that is a worktree on another branch is
+ * `path-in-use`, never adopted. THE BRANCH IS GONE: a `resume/<branch>` from the first of the
+ * plan's start points that exists (a branch of that name an earlier attempt left is attached).
+ */
 export async function makeWorkFolder(
-  deps: Pick<SessionRunCommandDeps, 'repoOp'>,
+  deps: Pick<SessionRunCommandDeps, 'ensureWorkFolder'>,
   plan: WorkFolder,
-): Promise<WorkFolderOutcome> {
-  // A checkout already there is used as it is (as the old wake's `ensureWorktree` did).
-  const st = await deps.repoOp('status', plan.path)
-  if (st.ok) {
-    return {
-      ok: true,
-      folder: { path: plan.path, branch: statusBranch(st.output) ?? plan.branch, created: false },
-    }
-  }
-  if (!missingFolder(st.output))
-    return { ok: false, reason: `cannot inspect worktree: ${st.output}` }
-  const adopt = async (
-    res: { ok: boolean; output: string },
-    path: string,
-    branch: string,
-  ): Promise<boolean> => {
-    // `already exists` is not a failure when what exists is this worktree on this branch.
-    if (res.ok || !/already exists/i.test(res.output)) return false
-    const there = await deps.repoOp('status', path)
-    return there.ok && statusBranch(there.output) === branch
-  }
-  const attached = await deps.repoOp('worktreeAddExisting', plan.repoPath, {
+): Promise<WorkFolderStepOutcome> {
+  const ensure = deps.ensureWorkFolder ?? ((p: WorkFolderPlan) => ensureWorkFolder(p))
+  const asked = await ensure({
+    issueId: plan.issueId,
+    repoPath: plan.repoPath,
     path: plan.path,
     branch: plan.branch,
+    mustExist: 'branch',
   })
-  if (attached.ok || (await adopt(attached, plan.path, plan.branch))) {
-    return { ok: true, folder: { path: plan.path, branch: plan.branch, created: attached.ok } }
+  if (asked.ok) {
+    return {
+      ok: true,
+      folder: { path: asked.workFolder, branch: asked.branch, created: asked.created },
+    }
   }
-  if (!missingReference(attached.output, plan.branch)) {
-    return { ok: false, reason: `worktree recreate failed: ${attached.output}` }
-  }
-  // THE BRANCH IS GONE: a new branch from the first start point that exists. A branch of that
-  // name left by an earlier attempt is attached instead.
+  if (asked.reason !== 'missing-branch') return asked
   const { fallback } = plan
-  let last = attached
+  let last: Extract<WorkFolderOutcome, { ok: false }> | undefined
   for (const startPoint of fallback.startPoints) {
-    let res = await deps.repoOp('worktreeAdd', plan.repoPath, {
+    const made = await ensure({
+      issueId: plan.issueId,
+      repoPath: plan.repoPath,
       path: fallback.path,
       branch: fallback.branch,
-      startPoint,
+      create: { startPoint },
     })
-    if (!res.ok && res.output.includes(`a branch named '${fallback.branch}' already exists`)) {
-      res = await deps.repoOp('worktreeAddExisting', plan.repoPath, {
-        path: fallback.path,
-        branch: fallback.branch,
-      })
-    }
-    if (res.ok || (await adopt(res, fallback.path, fallback.branch))) {
+    if (made.ok) {
       return {
         ok: true,
         folder: {
-          path: fallback.path,
-          branch: fallback.branch,
-          created: res.ok,
+          path: made.workFolder,
+          branch: made.branch,
+          created: made.created,
           requestedBranch: plan.branch,
           fallbackReason: `Branch '${plan.branch}' was unavailable`,
         },
       }
     }
-    last = res
-    if (!missingReference(res.output, startPoint)) break
+    if (made.reason !== 'missing-parent-branch') return made
+    last = made
   }
   return {
     ok: false,
-    reason: `worktree recreate failed: ${attached.output}\nCould not use ${fallback.branch}: ${last.output}`,
+    reason: 'missing-parent-branch',
+    message: `The branch ${plan.branch} does not exist, and none of its start points does`,
+    detail: { ...last?.detail, branch: plan.branch, startPoints: [...fallback.startPoints] },
   }
 }
 
@@ -349,7 +324,13 @@ export async function runSessionRun(
   if (setup.workFolder) {
     if (aborted()) return cancelled('work-folder')
     const made = await makeWorkFolder(deps, setup.workFolder)
-    if (!made.ok) return failedAt('work-folder', made.reason, result)
+    if (!made.ok) {
+      return failedAt('work-folder', made.message, {
+        ...result,
+        reason: made.reason,
+        detail: made.detail,
+      })
+    }
     result.workFolder = made.folder
     cwd = made.folder.path
   }

@@ -23,6 +23,7 @@ import {
   sessionRunCommand,
 } from './session-run-command'
 import { SessionStartMaterialClient } from './session-start-material'
+import type { WorkFolderOutcome, WorkFolderPlan } from './work-folder'
 
 const SID = 'sess-run' as SessionId
 const SECRET = { kind: 'env', variable: 'API_KEY', secret: 'sk-test-secret' }
@@ -87,7 +88,8 @@ interface Fake {
   /** What a start does: bind (default), end, or nothing. */
   onStart: 'bind' | 'fail' | 'nothing'
   material: SessionStartMaterialMessage
-  git: (op: string, cwd: string, args?: Record<string, string>) => { ok: boolean; output: string }
+  /** What the work-folder function answers (POD-8176); a worktree added by default. */
+  folder: (plan: WorkFolderPlan) => WorkFolderOutcome
   /** A restart's facts (POD-7759): a turn runs, a process runs, the end is confirmed. */
   turn: boolean
   alive: boolean
@@ -104,7 +106,7 @@ function fake(): Fake {
     held: new Map(),
     onStart: 'bind',
     material: { type: 'sessionStartMaterial', requestId: 'r', ok: true, access: SECRET as never },
-    git: () => ({ ok: true, output: '' }),
+    folder: (plan) => ({ ok: true, workFolder: plan.path, branch: plan.branch, created: true }),
     turn: false,
     alive: false,
     endConfirmed: true,
@@ -120,11 +122,11 @@ function fake(): Fake {
       listeners.add(listener)
       return () => listeners.delete(listener)
     },
-    repoOp: async (op, cwd, args) => {
+    ensureWorkFolder: async (plan) => {
       f.calls.push(
-        `git:${op}:${cwd}${args?.branch ? `:${args.branch}` : ''}${args?.startPoint ? `@${args.startPoint}` : ''}`,
+        `folder:${plan.path}:${plan.branch}${plan.create ? `+create@${plan.create.startPoint}` : ''}${plan.mustExist ? `!${plan.mustExist}` : ''}`,
       )
-      return f.git(op, cwd, args)
+      return f.folder(plan)
     },
     placeConversation: async (request) => {
       f.calls.push(
@@ -167,15 +169,9 @@ function fake(): Fake {
   return f
 }
 
-const missingFolder = (cwd: string) => ({
-  ok: false,
-  output: `fatal: cannot change to '${cwd}': No such file or directory`,
-})
-
 describe('the session.run kind, on the daemon', () => {
   it('runs the steps in order and starts one process with the material, reporting the folder', async () => {
     const f = fake()
-    f.git = (op, cwd) => (op === 'status' ? missingFolder(cwd) : { ok: true, output: '' })
     const outcome = await runSessionRun(
       f.deps,
       body({
@@ -191,8 +187,7 @@ describe('the session.run kind, on the daemon', () => {
       context(),
     )
     expect(f.calls).toEqual([
-      `git:status:${PLAN.path}`,
-      `git:worktreeAddExisting:/r:${PLAN.branch}`,
+      `folder:${PLAN.path}:${PLAN.branch}!branch`,
       `conversation:default:${PLAN.path}`,
       `material:${PLAN.path}`,
       'start',
@@ -659,29 +654,41 @@ describe('a restart (POD-7759), on the daemon', () => {
   })
 })
 
-describe('the work folder (step a)', () => {
-  const run = async (git: Fake['git']) => {
+describe('the work folder (step a), over the work-folder function (POD-8176)', () => {
+  const missing = (plan: WorkFolderPlan, reason: 'missing-branch' | 'missing-parent-branch') =>
+    ({
+      ok: false,
+      reason,
+      message: `${reason} ${plan.branch}`,
+      detail: { branch: plan.branch },
+    }) as const
+
+  const run = async (folder: Fake['folder']) => {
     const f = fake()
-    f.git = git
+    f.folder = folder
     return { outcome: await makeWorkFolder(f.deps, PLAN), calls: f.calls }
   }
 
-  it('uses a checkout already at the path', async () => {
-    const { outcome, calls } = await run(() => ({ ok: true, output: `## ${PLAN.branch}` }))
+  it('asks for the issue’s worktree on its branch, which must exist', async () => {
+    const { outcome, calls } = await run((plan) => ({
+      ok: true,
+      workFolder: plan.path,
+      branch: plan.branch,
+      created: false,
+    }))
     expect(outcome).toEqual({
       ok: true,
       folder: { path: PLAN.path, branch: PLAN.branch, created: false },
     })
-    expect(calls).toEqual([`git:status:${PLAN.path}`])
+    expect(calls).toEqual([`folder:${PLAN.path}:${PLAN.branch}!branch`])
   })
 
   it('makes resume/<branch> from the parent when the branch is gone', async () => {
-    const { outcome, calls } = await run((op, cwd, args) => {
-      if (op === 'status') return missingFolder(cwd)
-      if (op === 'worktreeAddExisting')
-        return { ok: false, output: `fatal: invalid reference: ${args?.branch}` }
-      return { ok: true, output: '' }
-    })
+    const { outcome, calls } = await run((plan) =>
+      plan.branch === PLAN.branch
+        ? missing(plan, 'missing-branch')
+        : { ok: true, workFolder: plan.path, branch: plan.branch, created: true },
+    )
     expect(outcome).toEqual({
       ok: true,
       folder: {
@@ -692,51 +699,64 @@ describe('the work folder (step a)', () => {
         fallbackReason: `Branch '${PLAN.branch}' was unavailable`,
       },
     })
-    expect(calls.at(-1)).toBe(`git:worktreeAdd:/r:${PLAN.fallback.branch}@refs/heads/dev`)
+    expect(calls.at(-1)).toBe(
+      `folder:${PLAN.fallback.path}:${PLAN.fallback.branch}+create@refs/heads/dev`,
+    )
   })
 
   it('falls back to HEAD when the parent is gone too', async () => {
-    const { outcome, calls } = await run((op, cwd, args) => {
-      if (op === 'status') return missingFolder(cwd)
-      if (op === 'worktreeAddExisting')
-        return { ok: false, output: `fatal: invalid reference: ${args?.branch}` }
-      if (args?.startPoint === 'refs/heads/dev') {
-        return { ok: false, output: 'fatal: invalid reference: refs/heads/dev' }
-      }
-      return { ok: true, output: '' }
+    const { outcome, calls } = await run((plan) => {
+      if (plan.branch === PLAN.branch) return missing(plan, 'missing-branch')
+      if (plan.create?.startPoint === 'refs/heads/dev')
+        return missing(plan, 'missing-parent-branch')
+      return { ok: true, workFolder: plan.path, branch: plan.branch, created: true }
     })
     expect(outcome).toMatchObject({ ok: true, folder: { branch: PLAN.fallback.branch } })
-    expect(calls.at(-1)).toBe(`git:worktreeAdd:/r:${PLAN.fallback.branch}@HEAD`)
+    expect(calls.at(-1)).toBe(`folder:${PLAN.fallback.path}:${PLAN.fallback.branch}+create@HEAD`)
   })
 
-  it('attaches a fallback branch an earlier attempt left', async () => {
-    const { outcome, calls } = await run((op, cwd, args) => {
-      if (op === 'status') return missingFolder(cwd)
-      if (op === 'worktreeAddExisting' && args?.branch === PLAN.branch) {
-        return { ok: false, output: `fatal: invalid reference: ${PLAN.branch}` }
-      }
-      if (op === 'worktreeAdd') {
-        return {
-          ok: false,
-          output: `fatal: a branch named '${PLAN.fallback.branch}' already exists`,
-        }
-      }
-      return { ok: true, output: '' }
-    })
-    expect(outcome).toMatchObject({ ok: true, folder: { branch: PLAN.fallback.branch } })
-    expect(calls.at(-1)).toBe(`git:worktreeAddExisting:/r:${PLAN.fallback.branch}`)
-  })
-
-  it('fails with Git’s own words for anything else', async () => {
-    const { outcome } = await run((op, cwd) =>
-      op === 'status'
-        ? missingFolder(cwd)
-        : { ok: false, output: 'fatal: the branch is checked out elsewhere' },
+  it('no start point exists: missing-parent-branch, naming the start points', async () => {
+    const { outcome } = await run((plan) =>
+      plan.branch === PLAN.branch
+        ? missing(plan, 'missing-branch')
+        : missing(plan, 'missing-parent-branch'),
     )
-    expect(outcome).toEqual({
+    expect(outcome).toMatchObject({
       ok: false,
-      reason: 'worktree recreate failed: fatal: the branch is checked out elsewhere',
+      reason: 'missing-parent-branch',
+      detail: { branch: PLAN.branch, startPoints: PLAN.fallback.startPoints },
     })
+  })
+
+  it('any other failure ends the step with its reason, trying no fallback', async () => {
+    const { outcome, calls } = await run((plan) => ({
+      ok: false,
+      reason: 'path-in-use',
+      message: `${plan.path} is a worktree on issue/8-other, not ${plan.branch}`,
+      detail: { path: plan.path, foundBranch: 'issue/8-other' },
+    }))
+    expect(outcome).toMatchObject({ ok: false, reason: 'path-in-use' })
+    expect(calls).toHaveLength(1)
+  })
+
+  it('a failed work folder ends the run failed at its step, with the reason and detail in the result', async () => {
+    const f = fake()
+    f.folder = (plan) => ({
+      ok: false,
+      reason: 'path-in-use',
+      message: `${plan.path} is a worktree on issue/8-other, not ${plan.branch}`,
+      detail: { path: plan.path, branch: plan.branch, foundBranch: 'issue/8-other' },
+    })
+    expect(await runSessionRun(f.deps, body({ workFolder: PLAN }), context())).toEqual({
+      state: 'failed',
+      reason: `${PLAN.path} is a worktree on issue/8-other, not ${PLAN.branch}`,
+      result: {
+        step: 'work-folder',
+        reason: 'path-in-use',
+        detail: { path: PLAN.path, branch: PLAN.branch, foundBranch: 'issue/8-other' },
+      },
+    })
+    expect(f.starts).toEqual([])
   })
 })
 

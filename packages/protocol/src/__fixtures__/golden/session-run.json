@@ -884,13 +884,26 @@
           "error": "conversation.error"
         },
         "step": "work-folder",
+        "reason": "missing-repository",
+        "detail": {
+          "issueId": "detail.issueId",
+          "repoPath": "detail.repoPath",
+          "path": "detail.path",
+          "branch": "detail.branch",
+          "foundBranch": "detail.foundBranch",
+          "startPoints": ["detail.startPoints[0]"],
+          "commit": "detail.commit",
+          "lockFile": "detail.lockFile",
+          "output": "detail.output",
+          "truncated": true
+        },
         "held": true,
         "oldStopped": true
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"cwd\":\"cwd\",\"already\":true,\"workFolder\":{\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"created\":true,\"requestedBranch\":\"workFolder.requestedBranch\",\"fallbackReason\":\"workFolder.fallbackReason\"},\"conversation\":{\"placed\":\"in-place\",\"droppedReasoning\":true,\"error\":\"conversation.error\"},\"step\":\"work-folder\",\"held\":true,\"oldStopped\":true}"
+      "encoded": "{\"cwd\":\"cwd\",\"already\":true,\"workFolder\":{\"path\":\"workFolder.path\",\"branch\":\"workFolder.branch\",\"created\":true,\"requestedBranch\":\"workFolder.requestedBranch\",\"fallbackReason\":\"workFolder.fallbackReason\"},\"conversation\":{\"placed\":\"in-place\",\"droppedReasoning\":true,\"error\":\"conversation.error\"},\"step\":\"work-folder\",\"reason\":\"missing-repository\",\"detail\":{\"issueId\":\"detail.issueId\",\"repoPath\":\"detail.repoPath\",\"path\":\"detail.path\",\"branch\":\"detail.branch\",\"foundBranch\":\"detail.foundBranch\",\"startPoints\":[\"detail.startPoints[0]\"],\"commit\":\"detail.commit\",\"lockFile\":\"detail.lockFile\",\"output\":\"detail.output\",\"truncated\":true},\"held\":true,\"oldStopped\":true}"
     },
     {
       "schema": "SessionRunConversationPlan",
@@ -2655,6 +2668,35 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"sessionStartMaterialRequest\",\"requestId\":\"requestId\",\"commandId\":\"commandId\",\"sessionId\":\"sessionId\",\"cwd\":\"cwd\"}"
+    },
+    {
+      "schema": "WorkFolderFailureDetail",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "WorkFolderFailureDetail",
+      "variant": "full",
+      "wire": {
+        "issueId": "issueId",
+        "repoPath": "repoPath",
+        "path": "path",
+        "branch": "branch",
+        "foundBranch": "foundBranch",
+        "startPoints": ["startPoints[0]"],
+        "commit": "commit",
+        "lockFile": "lockFile",
+        "output": "output",
+        "truncated": true
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"path\":\"path\",\"branch\":\"branch\",\"foundBranch\":\"foundBranch\",\"startPoints\":[\"startPoints[0]\"],\"commit\":\"commit\",\"lockFile\":\"lockFile\",\"output\":\"output\",\"truncated\":true}"
     }
   ]
 }

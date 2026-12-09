@@ -210,7 +210,6 @@ import { type PortableStateControl, PortableStateFence } from './portable-state-
 import { createReattachGates } from './reattach-gates'
 import { reconcilePendingUpdate } from './reconcile-pending-update'
 import { createRecoveryReadiness } from './recovery-readiness'
-import { localRepoOp } from './repo-op-exec'
 import { stageRuntimeAttachment } from './runtime/attachment-staging'
 import { driverTiming } from './runtime/driver-timing'
 import { seedRuntimeHistory } from './runtime/history-seed'
@@ -2278,7 +2277,6 @@ export async function createDaemonHostRuntime(args: {
         restateBind: (sessionId, { geometry: _geometry, pictures: _pictures, ...facts }) =>
           sendBind(ctx, { sessionId, ...facts }),
         onOutcome: (listener) => held.onOutcome(listener),
-        repoOp: (op, cwd, opArgs) => localRepoOp(op, cwd, opArgs),
         placeConversation: (request) => placeConversationHere(ctx, request),
         startMaterial: (request, signal) => startMaterial.fetch(request, signal),
         start: (msg) => startSessionProcess(ctx, msg),
