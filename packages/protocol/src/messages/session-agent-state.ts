@@ -29,6 +29,16 @@ import { ObservationProvider } from './runtime-state'
 /** The daemon reports agent state as a value: handshake and build-report capability. */
 export const CAP_SESSION_AGENT_STATE_V1 = 'session.agent-state.v1' as const
 
+/**
+ * How often the daemon reports a state that only observed the same thing again (POD-8033). A state
+ * that differs from the one last reported only in `stateObservedAt`, `stateSource` and
+ * `stateConfidence` is stored on the machine and not reported, until its `stateObservedAt` is at
+ * least this much after the reported one. Then it is reported once, so a person still sees an
+ * agent that works silently as confirmed working: this is at most half of
+ * `CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS` (a test checks it).
+ */
+export const AGENT_STATE_OBSERVATION_REFRESH_MS = 5 * 60 * 1_000
+
 /** The body of the `sessionAgentState` report, a value: the session's whole agent state. */
 export const SessionAgentStateReport = z.object({
   sessionId: SessionIdField,
