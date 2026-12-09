@@ -34,10 +34,12 @@ import type { SessionStore } from '../store'
 import { storeSql } from '../test-support/store-sql'
 import {
   account,
+  EXPIRED_PAIRING_CODE,
   MARKED_AT,
   operation,
   opId,
   other,
+  PAIRING_CODE,
   READER,
   REMARKED_AT,
   RESETS,
@@ -79,6 +81,7 @@ describe('each workspace holds its own rows', () => {
       expect(rows.recap_watermarks).toHaveLength(1)
       expect(rows.quota_windows).toHaveLength(3)
       expect(rows.operations).toHaveLength(5)
+      expect(rows.machine_pairing_codes).toHaveLength(2)
     }
   })
 })
@@ -177,6 +180,54 @@ describe('quota windows (store/quota-history.ts)', () => {
     })
     expect(await stores[tag].quotaHistory.countAll()).toBe(0)
     expect(await stores[other(tag)].quotaHistory.countAll()).toBe(3)
+  })
+})
+
+describe('machine pairing codes (store/machine-pairing-codes.ts)', () => {
+  const owner = (json: string | undefined) =>
+    json === undefined ? undefined : (JSON.parse(json) as { ownerUserId: string }).ownerUserId
+
+  it.each(TAGS)('peek and earliestExpiry in %s read only its own codes', async (tag) => {
+    const store = stores[tag]
+    // The same code, so the same hash, in both: each reads its own grant.
+    expect(owner(await store.machinePairingCodes.peek(PAIRING_CODE, SEEN))).toBe(`${tag}-owner`)
+    expect(await store.machinePairingCodes.peek(EXPIRED_PAIRING_CODE, SEEN)).toBeUndefined()
+    expect(await store.machinePairingCodes.earliestExpiry()).toBe(SEEN - 10 * 60_000)
+    // A code only the other workspace holds is not there.
+    await stores[other(tag)].machinePairingCodes.issue('ONLY-OTHR', '{}', SEEN, SEEN + 60_000)
+    expect(await store.machinePairingCodes.peek('ONLY-OTHR', SEEN)).toBeUndefined()
+    expect(await store.machinePairingCodes.redeem('ONLY-OTHR')).toBeUndefined()
+  })
+
+  it.each(
+    TAGS,
+  )("redeem in %s burns only its own code; the other's row is untouched", async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      const redeemed = await store.machinePairingCodes.redeem(PAIRING_CODE)
+      expect(owner(redeemed?.grantJson)).toBe(`${tag}-owner`)
+      expect(await store.machinePairingCodes.redeem(PAIRING_CODE)).toBeUndefined()
+    })
+    expect(owner(await stores[other(tag)].machinePairingCodes.peek(PAIRING_CODE, SEEN))).toBe(
+      `${other(tag)}-owner`,
+    )
+  })
+
+  it.each(TAGS)('removeExpired in %s deletes only its own expired codes', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      expect(await store.machinePairingCodes.removeExpired(SEEN, 100)).toBe(1)
+    })
+    expect((await rowsOf(stores[tag], tag)).machine_pairing_codes).toHaveLength(1)
+    expect((await rowsOf(stores[other(tag)], other(tag))).machine_pairing_codes).toHaveLength(2)
+  })
+
+  it.each(TAGS)('issue in %s of a code the other holds makes a row of its own', async (tag) => {
+    await leavesOtherUnchanged(tag, async (store) => {
+      // The other workspace's row of the same hash is no collision here.
+      expect(await store.machinePairingCodes.redeem(PAIRING_CODE)).toBeDefined()
+      expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(true)
+      // Its own row is.
+      expect(await store.machinePairingCodes.issue(PAIRING_CODE, '{}', SEEN, SEEN + 1)).toBe(false)
+    })
   })
 })
 

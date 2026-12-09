@@ -1701,6 +1701,25 @@ export const machineNudges = pgTable(
   ],
 )
 
+export const machinePairingCodes = pgTable(
+  'machine_pairing_codes',
+  {
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'machinePairingCodes'>['workspaceId']>(),
+    codeHash: textC('code_hash').notNull().$type<SqliteRow<'machinePairingCodes'>['codeHash']>(),
+    grantJson: jsonText('grant_json')
+      .notNull()
+      .$type<SqliteRow<'machinePairingCodes'>['grantJson']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'machinePairingCodes'>['createdAt']>(),
+    expiresAt: int8('expires_at').notNull().$type<SqliteRow<'machinePairingCodes'>['expiresAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'machine_pairing_codes_pk', columns: [table.workspaceId, table.codeHash] }),
+    index('idx_machine_pairing_codes_expiry').on(table.workspaceId, table.expiresAt),
+  ],
+)
+
 export const machineReportHeads = pgTable(
   'machine_report_heads',
   {

@@ -40,8 +40,8 @@ import {
   scheduleUploadExpiry,
 } from './modules/files/cleanup-refs'
 import { scheduleHousekeeping, seedHousekeepingJobs } from './modules/housekeeping/schedule'
-import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
 import { scheduleJob } from './modules/jobs/schedule'
+import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -102,6 +102,7 @@ import {
 import { LocksRepository } from './store/locks'
 import { MachineCommandsRepository } from './store/machine-commands'
 import { MachineNudgesRepository } from './store/machine-nudges'
+import { MachinePairingCodesRepository } from './store/machine-pairing-codes'
 import { MachineReportsRepository } from './store/machine-reports'
 import { MachineSettingStateRepository } from './store/machine-setting-state'
 import { MachinesRepository, RETIRED_MACHINE_SENTINELS } from './store/machines'
@@ -1311,6 +1312,8 @@ export class SessionStore {
   /** One row per run of a plan quota window (POD-1571) — the only place Podium
    *  keeps a quota number after the live read that produced it goes stale. */
   readonly quotaHistory: QuotaHistoryRepository
+  /** Machine pairing codes, saved as hashes, single use in any process (POD-7998). */
+  readonly machinePairingCodes: MachinePairingCodesRepository
   /** One row per transcript the usage harvest has read (POD-1858) — what a task
    *  cost, after the harvest's 7-day window has rolled past the work. */
   readonly transcriptCosts: TranscriptCostsRepository
@@ -1505,6 +1508,10 @@ export class SessionStore {
     this.concertmaster = new ConcertmasterRepository(this.queries)
     this.personMemory = new PersonMemoryRepository(this.queries)
     this.quotaHistory = new QuotaHistoryRepository(this.queries, { database, workspaceId })
+    this.machinePairingCodes = new MachinePairingCodesRepository(this.queries, {
+      database,
+      workspaceId,
+    })
     this.transcriptCosts = new TranscriptCostsRepository(this.queries)
     this.messages = new MessagesRepository(this.queries)
     this.messages.setExpiryScheduled(async (message) => {

@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "ba7ca93e-8ee1-4ee9-85df-84386d18f6b6",
+  "id": "34ccdf33-e2ac-4b1b-854c-e66929d0e229",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -363,6 +363,12 @@
     {
       "isRlsEnabled": false,
       "name": "machine_nudges",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "machine_pairing_codes",
       "entityType": "tables",
       "schema": "public"
     },
@@ -8733,6 +8739,71 @@
       "entityType": "columns",
       "schema": "public",
       "table": "machine_nudges"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "workspace_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_pairing_codes"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "code_hash",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_pairing_codes"
+    },
+    {
+      "type": "json",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "grant_json",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_pairing_codes"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_pairing_codes"
+    },
+    {
+      "type": "bigint",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "expires_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "machine_pairing_codes"
     },
     {
       "type": "text COLLATE \"C\"",
@@ -22879,6 +22950,34 @@
           "opclass": null
         },
         {
+          "value": "expires_at",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "idx_machine_pairing_codes_expiry",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "machine_pairing_codes"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        },
+        {
           "value": "kind",
           "isExpression": false,
           "asc": true,
@@ -28983,6 +29082,17 @@
       "entityType": "pks",
       "schema": "public",
       "table": "machine_nudges"
+    },
+    {
+      "columns": [
+        "workspace_id",
+        "code_hash"
+      ],
+      "nameExplicit": true,
+      "name": "machine_pairing_codes_pk",
+      "entityType": "pks",
+      "schema": "public",
+      "table": "machine_pairing_codes"
     },
     {
       "columns": [

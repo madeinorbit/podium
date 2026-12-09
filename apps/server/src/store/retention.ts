@@ -67,6 +67,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   telegram_setups: pruned(
     'The deadline-driven telegram.prune job: pairing setups at their stored 24-hour expiry, at most 100 per run.',
   ),
+  machine_pairing_codes: pruned(
+    'A redeem deletes its code; the deadline-driven machines.pairing-code-expiry job deletes the rest at their ten-minute expiry, at most 100 per run (POD-7998).',
+  ),
   telegram_poll_state: bounded('One current bot and poll cursor per configured workspace.'),
   machine_command_heads: bounded('One row per machine that ever had a command.'),
   jobs: bounded(

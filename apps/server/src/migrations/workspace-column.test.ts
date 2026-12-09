@@ -74,6 +74,8 @@ const CREATED_AFTER_M1 = new Set([
   'telegram_poll_state',
   'telegram_replies',
   'telegram_setups',
+  // Created already keyed by workspace: machine pairing codes (POD-7998).
+  'machine_pairing_codes',
 ])
 
 /** The workspace tables the migration chain creates before M1 (planned and runtime ones excluded). */

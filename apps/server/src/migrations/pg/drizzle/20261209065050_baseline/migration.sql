@@ -846,6 +846,15 @@ CREATE TABLE "machine_nudges" (
 	CONSTRAINT "machine_nudges_pk" PRIMARY KEY("workspace_id","machine_id","topic")
 );
 --> statement-breakpoint
+CREATE TABLE "machine_pairing_codes" (
+	"workspace_id" text COLLATE "C",
+	"code_hash" text COLLATE "C",
+	"grant_json" json NOT NULL,
+	"created_at" bigint NOT NULL,
+	"expires_at" bigint NOT NULL,
+	CONSTRAINT "machine_pairing_codes_pk" PRIMARY KEY("workspace_id","code_hash")
+);
+--> statement-breakpoint
 CREATE TABLE "machine_report_heads" (
 	"machine_id" text COLLATE "C",
 	"database_id" text COLLATE "C",
@@ -2212,6 +2221,7 @@ CREATE INDEX "idx_machine_commands_machine_state" ON "machine_commands" ("worksp
 CREATE INDEX "idx_machine_commands_state_start_by" ON "machine_commands" ("workspace_id","state","start_by");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_state_ended" ON "machine_commands" ("workspace_id","state","ended_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_commands_partition_kind" ON "machine_commands" ("workspace_id","partition_key","kind","created_at");--> statement-breakpoint
+CREATE INDEX "idx_machine_pairing_codes_expiry" ON "machine_pairing_codes" ("workspace_id","expires_at");--> statement-breakpoint
 CREATE INDEX "idx_machine_reports_parked_kind_order" ON "machine_reports_parked" ("workspace_id","kind","machine_id","epoch","seq");--> statement-breakpoint
 CREATE INDEX "idx_maintenance_commands_applied_at" ON "maintenance_commands" ("workspace_id","applied_at","job_kind","run_key");--> statement-breakpoint
 CREATE INDEX "idx_memory_fact_evidence_fact" ON "memory_fact_evidence" ("workspace_id","fact_id","at");--> statement-breakpoint

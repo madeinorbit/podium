@@ -763,6 +763,22 @@ const remainingGroup: Group = {
         await store.quotaHistory.prune(Number.MAX_SAFE_INTEGER, 500)
       },
     },
+    machinePairingCodes: {
+      read: async ({ store }) => ({
+        live: await store.machinePairingCodes.peek(remaining.PAIRING_CODE, remaining.SEEN),
+        earliest: await store.machinePairingCodes.earliestExpiry(),
+      }),
+      write: async ({ store, tag }) => {
+        await store.machinePairingCodes.redeem(remaining.PAIRING_CODE)
+        await store.machinePairingCodes.removeExpired(remaining.SEEN, 100)
+        await store.machinePairingCodes.issue(
+          'NEW0-CODE',
+          JSON.stringify({ ownerUserId: `${tag}-new` }),
+          remaining.SEEN,
+          remaining.SEEN + 60_000,
+        )
+      },
+    },
     notices: {
       read: async ({ store }) => ({
         open: await store.notices.listOpen(remaining.RECIPIENT, { limit: 10 }),

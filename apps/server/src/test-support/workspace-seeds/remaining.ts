@@ -46,6 +46,7 @@ export const TABLES = [
   'machine_reports_parked',
   'memory_facts',
   'memory_fact_evidence',
+  'machine_pairing_codes',
 ] as const
 
 /** One workspace's rows of every table, each in primary-key order, on either engine. */
@@ -54,6 +55,10 @@ export async function rowsOf(store: SessionStore, tag: Tag): Promise<Record<stri
   for (const table of TABLES) out[table] = await workspaceRows(store, table, WS[tag])
   return out
 }
+
+/** Machine pairing codes both workspaces hold (POD-7998): one live at {@link SEEN}, one expired. */
+export const PAIRING_CODE = 'SAME-CODE'
+export const EXPIRED_PAIRING_CODE = 'OLD0-CODE'
 
 /** A setting's delivery state on a machine (POD-7689), the same key in both workspaces. */
 export const SETTING = {
@@ -262,6 +267,21 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
       error: `${tag}: apply failed`,
     },
     SEEN,
+  )
+
+  // A live machine pairing code and an expired one, the same codes (so the same hashes) in both
+  // workspaces, each with a grant of its own (POD-7998).
+  await store.machinePairingCodes.issue(
+    PAIRING_CODE,
+    JSON.stringify({ ownerUserId: `${tag}-owner` }),
+    SEEN,
+    SEEN + 10 * 60_000,
+  )
+  await store.machinePairingCodes.issue(
+    EXPIRED_PAIRING_CODE,
+    JSON.stringify({ ownerUserId: `${tag}-owner` }),
+    SEEN - 20 * 60_000,
+    SEEN - 10 * 60_000,
   )
 
   // Two series: `main` with one window, `spare` with an older and a newer window.

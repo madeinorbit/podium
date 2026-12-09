@@ -83,6 +83,10 @@ export const TABLE_MANIFEST = {
   ),
   telegram_inbox: workspace('natural', 'durable incoming bot updates and dispatch receipts'),
   telegram_setups: workspace('random', 'member claim codes read through the shared Telegram inbox'),
+  machine_pairing_codes: workspace(
+    'random',
+    'machine pairing codes as hashes, single use in any process; private server state (POD-7998)',
+  ),
   telegram_replies: workspace(
     'natural',
     'post-commit Telegram replies and their delivery receipts',

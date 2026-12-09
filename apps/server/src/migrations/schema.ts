@@ -3545,6 +3545,33 @@ export const telegramSetups = sqliteTable(
   ],
 )
 
+/**
+ * MACHINE PAIRING CODES (POD-7998, design POD-7997 section 3). A code a member minted for a new
+ * machine's join command, kept as its SHA-256 so any server process can redeem it once and it
+ * survives a restart. Server-only: not a record source, never synced, no change-log row. A
+ * redeem deletes the row whatever follows; the background worker deletes expired rows
+ * (`machines.pairing-code-expiry`).
+ */
+export const machinePairingCodes = sqliteTable(
+  'machine_pairing_codes',
+  {
+    ...workspaceColumn(),
+    /** SHA-256 hex of the code exactly as minted. The code itself is never stored. */
+    codeHash: text('code_hash').notNull(),
+    /** The `PairingGrant`, installation id included. It holds no secret. */
+    grantJson: text('grant_json').notNull(),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.codeHash],
+      name: 'machine_pairing_codes_pk',
+    }),
+    index('idx_machine_pairing_codes_expiry').on(table.workspaceId, table.expiresAt),
+  ],
+)
+
 /** Replies leave only after their dispatch commits; sending is never retried ambiguously. */
 export const telegramReplies = sqliteTable(
   'telegram_replies',

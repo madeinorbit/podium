@@ -61,6 +61,10 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id setup_id bot_id user_id code',
     timestamp: 'created_at expires_at',
   },
+  machine_pairing_codes: {
+    text: 'workspace_id code_hash',
+    json: 'grant_json',
+  },
   telegram_replies: {
     text: 'workspace_id bot_id method state',
     timestamp: 'dispatched_at',
