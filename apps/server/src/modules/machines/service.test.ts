@@ -563,6 +563,9 @@ describe('MachinesService.requireAgent refuses rather than falling through (POD-
         availability: { daemon: true },
         ...(machine as object),
       }))
+    // No descriptors reported: the refusals name the harness by its built-in label.
+    ;(svc as unknown as { harnessDescriptorsFor: () => Promise<undefined> }).harnessDescriptorsFor =
+      async () => undefined
     return svc
   }
   async function refusal(machines: unknown[], agentKind: AgentKind = 'codex'): Promise<TRPCError> {

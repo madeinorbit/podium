@@ -538,7 +538,13 @@ describe('ownership over the whole registry (6)', () => {
     // mechanism hands its apply that machine, never one the body names.
     expect(
       production.names().filter((name) => production.get(name)?.subject === 'machine'),
-    ).toEqual(['gitRefTip', 'machineCommandResult', 'machineCommandStarted'])
+    ).toEqual([
+      'gitRefTip',
+      'machineCommandResult',
+      'machineCommandStarted',
+      'machineHarnessDescriptors',
+      'machineInventory',
+    ])
   })
 })
 

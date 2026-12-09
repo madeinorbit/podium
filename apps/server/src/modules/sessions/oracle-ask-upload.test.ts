@@ -595,9 +595,10 @@ describe('oracle: sessions.uploadImage', () => {
   })
 
   it(`${MUST_NOT_CHANGE}: an upload to a DETACHED (offline) machine times out after the RPC budget and surfaces as TIMEOUT`, async () => {
+    // The oracle is built on real timers: its machine reports settle through the report chain.
+    const o = await makeOracle()
     vi.useFakeTimers()
     try {
-      const o = await makeOracle()
       // A shell: the RPC path is the one with this TIMEOUT shape (an agent's
       // stage gets a typed refusal instead — see the ONLINE case below).
       const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
@@ -647,9 +648,10 @@ describe('oracle: sessions.uploadImage', () => {
   })
 
   it(`${MUST_NOT_CHANGE}: an ONLINE but unresponsive machine is indistinguishable from an offline one — same TIMEOUT, after the same budget`, async () => {
+    // The oracle is built on real timers: its machine reports settle through the report chain.
+    const o = await makeOracle()
     vi.useFakeTimers()
     try {
-      const o = await makeOracle()
       // A shell: the RPC path's TIMEOUT (the agent path is the second arm).
       const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
       const agent = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })

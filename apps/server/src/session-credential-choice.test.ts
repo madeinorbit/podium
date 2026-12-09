@@ -273,7 +273,8 @@ describe('acceptance 2: a reference that names nothing creates nothing', () => {
     const f = await fixture()
     const issueId = await f.issue('One session only')
     await f.caller().issues.start({ id: issueId, credential: 'none' })
-    const spawned = f.spawns().length
+    // The start's run is delivered after the call returns: count once it has started.
+    const spawned = (await f.started()).length
     await expect(f.caller().issues.addSession({ id: issueId, credential: 'Nope' })).rejects.toThrow(
       'No credential you can use is labelled "Nope".',
     )

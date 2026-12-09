@@ -290,14 +290,15 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
   // `changes`, -1 `change_latest`): the projection names no tools, so the
   // published row is likely equal to the one already installed (inferred, not
   // traced). One more `meta` read (+1) is measured and not yet attributed.
-  // POD-8005: the inventory is a machine report; its batch's heads, saved-through and the
-  // stored inventory's read are measured on the VM lane.
+  // POD-8005, measured on a VM lane: the inventory is a machine report. Its batch reads and
+  // raises the machine's report heads (+2) and reads the saved inventory to skip an equal one
+  // (+1); the frame path's own reads it replaced are gone (-2): 16 -> 17.
   it('a machineInventory report that changes the machine', async () => {
     // Exact tool/version checks above prevent a skipped write from satisfying it.
     // POD-7288: the write no longer evaluates the device principal's feed slice in the commit; the log tail reads it once per wake-up, only on a process holding sockets: 33 -> 32.
     // Removing the retired harness-default initializer removes its preference
     // reads/writes and second commit: 32 -> 16, at both fleet sizes.
-    await expectConstantStatements(report('1.0.0'), 16)
+    await expectConstantStatements(report('1.0.0'), 17)
   })
 
   it('a machineInventory report that repeats the saved one', async () => {
@@ -318,14 +319,16 @@ describe('daemon frames, the rest: pinned statement counts at 5 and 200', () => 
       },
       // POD-6920: derived change capture (no build before the write; one drain after it): 18 -> 8.
       // The retired initializer's five reads are gone on a repeated report: 8 -> 3.
-      3,
+      // POD-8005, measured on a VM lane: the report heads' read and saved-through write, the
+      // saved inventory's read and one grants read, and no machine write: 3 -> 4.
+      4,
     )
   })
 
   it('machineInventory report pin is armed', async () => {
     await expectArmed(
       report('1.0.0'),
-      16,
+      17,
       plantPerSession('setMachineInventory', (f) => f.store.machines),
     )
   })

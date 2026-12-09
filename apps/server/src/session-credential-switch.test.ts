@@ -119,13 +119,36 @@ const runtime = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
   nativeSubagentCount: 0,
 })
 
+/** A subscription the workspace already holds, signed in in its own home on the machine. */
+interface KnownLogin {
+  id: CredentialId
+  label: string
+  type: 'anthropic.claude-login' | 'openai.chatgpt-login'
+  fingerprint: string
+}
+
 async function fixture(
-  logins: { claude?: string; codex?: string; homes?: Record<string, string> } = {},
+  logins: {
+    claude?: string
+    codex?: string
+    homes?: Record<string, string>
+    /** Stored before the machine reports its homes, as when a person added them earlier. */
+    known?: readonly KnownLogin[]
+  } = {},
 ): Promise<Fixture> {
   const store = await openTestStore(':memory:')
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   registries.push(reg)
   const admin = await firstAdminMemberId(store)
+  for (const known of logins.known ?? []) {
+    await store.credentials.insert({
+      id: known.id,
+      ownerUserId: admin,
+      label: known.label,
+      type: known.type,
+      identity: { fingerprint: known.fingerprint },
+    })
+  }
   const machineId = store.hostMachine!.id
   const daemon: ControlMessage[] = []
   const script: DaemonScript = {}
@@ -374,15 +397,13 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
     const subB = 'cred_00000000-0000-4000-8000-00000000c1ab' as CredentialId
     const homeB = homeIdFor(subB, 'claude-code')
     // The machine reports Sub B signed in in its own home (§10).
-    const f = await fixture({ homes: { [homeB]: 'fp-claude-b' } })
-    const keyA = await f.key('anthropic.api-key', 'Key A')
-    await f.store.credentials.insert({
-      id: subB,
-      ownerUserId: f.admin,
-      label: 'Sub B',
-      type: 'anthropic.claude-login',
-      identity: { fingerprint: 'fp-claude-b' },
+    const f = await fixture({
+      homes: { [homeB]: 'fp-claude-b' },
+      known: [
+        { id: subB, label: 'Sub B', type: 'anthropic.claude-login', fingerprint: 'fp-claude-b' },
+      ],
     })
+    const keyA = await f.key('anthropic.api-key', 'Key A')
     const sessionId = await f.running('claude-code', keyA, { resume: 'claude-conv-1' })
     const before = f.daemon.length
 
@@ -421,19 +442,13 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
     const credB = 'cred_00000000-0000-4000-8000-00000000c0db' as CredentialId
     const homeA = homeIdFor(credA, 'codex')
     const homeB = homeIdFor(credB, 'codex')
-    const f = await fixture({ homes: { [homeA]: 'fp-codex-a', [homeB]: 'fp-codex-b' } })
-    for (const [id, fp, label] of [
-      [credA, 'fp-codex-a', 'Plan A'],
-      [credB, 'fp-codex-b', 'Plan B'],
-    ] as const) {
-      await f.store.credentials.insert({
-        id,
-        ownerUserId: f.admin,
-        label,
-        type: 'openai.chatgpt-login',
-        identity: { fingerprint: fp },
-      })
-    }
+    const f = await fixture({
+      homes: { [homeA]: 'fp-codex-a', [homeB]: 'fp-codex-b' },
+      known: [
+        { id: credA, label: 'Plan A', type: 'openai.chatgpt-login', fingerprint: 'fp-codex-a' },
+        { id: credB, label: 'Plan B', type: 'openai.chatgpt-login', fingerprint: 'fp-codex-b' },
+      ],
+    })
     const sessionId = await f.running('codex', credA, {
       driver: 'codex-pty',
       resume: 'thread-term',
@@ -465,15 +480,13 @@ describe('acceptance 1 and 5: an idle session restarts with resume on the new cr
   it('Codex server: an API key → subscription in its home, on the app-server driver', async () => {
     const credB = 'cred_00000000-0000-4000-8000-00000000c0eb' as CredentialId
     const homeB = homeIdFor(credB, 'codex')
-    const f = await fixture({ homes: { [homeB]: 'fp-codex-srv' } })
-    const key = await f.key('openai.api-key', 'Key')
-    await f.store.credentials.insert({
-      id: credB,
-      ownerUserId: f.admin,
-      label: 'Plan',
-      type: 'openai.chatgpt-login',
-      identity: { fingerprint: 'fp-codex-srv' },
+    const f = await fixture({
+      homes: { [homeB]: 'fp-codex-srv' },
+      known: [
+        { id: credB, label: 'Plan', type: 'openai.chatgpt-login', fingerprint: 'fp-codex-srv' },
+      ],
     })
+    const key = await f.key('openai.api-key', 'Key')
     const sessionId = await f.running('codex', key, {
       driver: 'codex-app-server',
       resume: 'thread-srv',
