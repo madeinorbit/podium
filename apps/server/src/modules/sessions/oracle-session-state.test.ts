@@ -42,13 +42,9 @@ afterEach(() => disposeOracles())
 /** The resume ref the wake tests park and wake a conversation under. */
 const RESUME = { kind: 'claude-session', value: 'native-fence-1' } as const
 
-/** Bind a created session as a live, idle claude-code agent with a resume ref. */
-async function goLive(
-  o: Awaited<ReturnType<typeof makeOracle>>,
-  sessionId: SessionId,
-): Promise<void> {
-  const machineId = o.reg.sessionStore.hostMachine!.id
-  await o.reg.gateway.routeDaemonFrame(machineId, {
+/** Bind the process and wait until the daemon's run result is stored. */
+async function bindSession(o: Oracle, sessionId: SessionId): Promise<void> {
+  await o.reg.gateway.routeDaemonFrame(o.machineId, {
     type: 'bind',
     sessionId,
     cmd: 'claude',
@@ -56,15 +52,19 @@ async function goLive(
     agentKind: 'claude-code',
     geometry: { cols: 80, rows: 24 },
   })
-  // Finish this process's run result before the fixture parks and wakes it again.
   await runEnded(o.reg, sessionId)
-  await o.reg.gateway.routeDaemonFrame(machineId, {
+}
+
+/** Bind a created session as a live, idle claude-code agent with a resume ref. */
+async function goLive(o: Oracle, sessionId: SessionId): Promise<void> {
+  await bindSession(o, sessionId)
+  await o.reg.gateway.routeDaemonFrame(o.machineId, {
     type: 'sessionResumeRef',
     sessionId,
     resume: RESUME,
     confidence: 'exact',
   })
-  await reportToServer(o.reg, machineId, 'sessionAgentState', {
+  await reportToServer(o.reg, o.machineId, 'sessionAgentState', {
     sessionId,
     state: { phase: 'idle', since: new Date().toISOString(), nativeSubagentCount: 0 },
   })
@@ -894,7 +894,9 @@ describe('oracle: the wake fence (POD-1472)', () => {
     await o.call.sessions.resurrect({ sessionId })
     await runStarted(o.reg, sessionId)
 
-    await goLive(o, sessionId)
+    // The conversation already has its resume ref and idle state. Complete this run
+    // before parking again; repeating the idle report is covered by POD-8204.
+    await bindSession(o, sessionId)
     await o.call.sessions.hibernate({ sessionId })
     await o.call.sessions.resurrect({ sessionId })
     await runStarted(o.reg, sessionId)
