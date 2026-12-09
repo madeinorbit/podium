@@ -57,7 +57,7 @@ vi.mock('@podium/harness/store', async (original) => {
 
 import { codexHandlers } from './control/codex'
 import { execHandlers } from './control/exec'
-import { inventoryHandlers } from './control/inventory'
+import { probeModelCatalog } from './control/inventory'
 import { CONTROL_HANDLERS } from './control/registry'
 import { readTranscript } from './control/transcripts'
 import {
@@ -383,9 +383,8 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
   // Model probe: each CLI child's HOME and own selector; Claude's OAuth token.
   await block(rows, 'probe', async () => {
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
-    inventoryHandlers.modelProbeRequest(asAny(ctx), { type: 'modelProbeRequest', requestId: 'mp' })
-    await waitFor(sent, 'modelProbeResult')
+    const { ctx } = daemonCtx(w, snapshot, home)
+    await probeModelCatalog(asAny(ctx), new AbortController().signal)
     const own: Record<(typeof PROBED)[number], string | undefined> = {
       codex: 'CODEX_HOME',
       grok: 'GROK_HOME',
@@ -407,7 +406,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
   // Codex Responses call (stubbed fetch): whose token goes out.
   await block(rows, 'codex responses', async () => {
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
+    const { ctx } = daemonCtx(w, snapshot, home)
     codexHandlers.codexCompleteRequest(asAny(ctx), {
       type: 'codexCompleteRequest',
       requestId: 'cx',
@@ -435,7 +434,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
 
   // Usage scan: which folders the harvested files came from, per harness.
   await block(rows, 'usage', async () => {
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
+    const { ctx } = daemonCtx(w, snapshot, home)
     execHandlers.usageRequest(asAny(ctx), {
       type: 'usageRequest',
       requestId: 'u',
@@ -457,7 +456,7 @@ async function matrix(w: World, snapshot: ResolvedHarnessInventory, home: string
 
   // Credential export (an account operation, not guarded propagation).
   await block(rows, 'credential export', async () => {
-    const { ctx, sent } = daemonCtx(w, snapshot, home)
+    const { ctx } = daemonCtx(w, snapshot, home)
     CONTROL_HANDLERS.credentialExportRequest(asAny(ctx), {
       type: 'credentialExportRequest',
       requestId: 'ce',
@@ -625,9 +624,8 @@ describe('model probe ANTHROPIC_API_KEY (pinned, POD-6534 decision: unchanged)',
       ANTHROPIC_API_KEY: 'sk-command-env',
     })
     const seen = stubFetch()
-    const { ctx, sent } = daemonCtx(w, snapshot)
-    inventoryHandlers.modelProbeRequest(asAny(ctx), { type: 'modelProbeRequest', requestId: 'key' })
-    await waitFor(sent, 'modelProbeResult')
+    const { ctx } = daemonCtx(w, snapshot)
+    await probeModelCatalog(asAny(ctx), new AbortController().signal)
     const headers = [...seen].find(([url]) => url.includes('api.anthropic.com/v1/models'))?.[1]
     // The process env's key, sent as x-api-key; the OAuth token is not sent.
     expect(headers?.['x-api-key']).toBe('sk-daemon-process')

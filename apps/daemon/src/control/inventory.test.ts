@@ -1,9 +1,13 @@
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { driverContextFor, HOME_HARNESS_KINDS, type Inventory } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { type DaemonMessage, MACHINE_REPORT_KINDS } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { connectionOf } from '../db/connection'
+import { MachineQueryRunner, machineQueryKinds } from '../machine-queries'
 import { memoryMarkers, SessionAccessStore } from './access'
 
 // The machine runtime owns the real CLI probe. This fake keeps the test on the
@@ -71,8 +75,8 @@ import {
   driverCapabilityInventory,
   FIRST_MINUTES_PROBE_INTERVAL_MS,
   FIRST_MINUTES_PROBE_WINDOW_MS,
-  inventoryHandlers,
-  machineRefreshCommand,
+  probeModelCatalog,
+  refreshInventory,
   reportInventory,
   runtimeDriverInventory,
   startInventoryRefresh,
@@ -392,27 +396,14 @@ describe('daemon inventory reporting (#222)', () => {
     ])
   })
 
-  it('a machine.refresh command forces a new wave and succeeds; its news is the values', async () => {
+  it('an explicit inventory query forces a new wave and stores its values before answering', async () => {
     const { ctx, recorded, refresh, reprobe } = makeRuntimeCtx()
-    const command = machineRefreshCommand(ctx)
-    expect(command.onRestart).toBe('repeat')
-    expect(command.schema.safeParse({ what: [] }).success).toBe(false)
-    const body = { what: ['inventory' as const] }
-    const context = {
-      commandId: 'c1',
-      partition: 'machine',
-      signal: new AbortController().signal,
-      repeated: false,
-    }
-    await expect(command.run(body, context)).resolves.toEqual({ state: 'succeeded' })
-    // Twice is harmless: another wave, the same value.
-    await expect(command.run(body, { ...context, repeated: true })).resolves.toEqual({
-      state: 'succeeded',
-    })
-    expect(refresh).toHaveBeenCalledTimes(2)
+    await expect(
+      refreshInventory(ctx, { what: ['inventory'] }, new AbortController().signal),
+    ).resolves.toEqual({ changed: true })
+    expect(refresh).toHaveBeenCalledOnce()
     expect(reprobe).not.toHaveBeenCalled()
-    expect(recorded.inventories).toHaveLength(2)
-    expect(recorded.inventories[1]).toEqual(recorded.inventories[0])
+    expect(recorded.inventories).toHaveLength(1)
   })
 
   it('caches: a second probe (reconnect) sets again without rebuilding', async () => {
@@ -437,18 +428,10 @@ describe('daemon inventory reporting (#222)', () => {
     ])
   })
 
-  it('a machine.refresh command forces a rebuild of the cached fallback inventory', async () => {
+  it('an inventory query forces a rebuild of the cached fallback inventory', async () => {
     const { ctx } = makeCtx()
-    await reportInventory(ctx) // seed the cache
-    await machineRefreshCommand(ctx).run(
-      { what: ['inventory'] },
-      {
-        commandId: 'c1',
-        partition: 'machine',
-        signal: new AbortController().signal,
-        repeated: false,
-      },
-    )
+    await reportInventory(ctx)
+    await refreshInventory(ctx, { what: ['inventory'] }, new AbortController().signal)
     expect(buildInventory).toHaveBeenCalledTimes(2)
   })
 
@@ -568,17 +551,16 @@ describe('daemon model probe (POD-1466)', () => {
   beforeEach(() => probeModels.mockReset().mockResolvedValue(MODELS))
   afterEach(() => vi.restoreAllMocks())
 
-  it('answers modelProbeRequest with the models of the host it runs on, by requestId', async () => {
-    const { ctx, sent } = makeCtx()
-    inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'req-1' })
-    await vi.waitFor(() =>
-      expect(sent).toEqual([{ type: 'modelProbeResult', requestId: 'req-1', byAgent: MODELS }]),
-    )
+  it('returns the models of the machine it runs on', async () => {
+    const { ctx } = makeCtx()
+    await expect(probeModelCatalog(ctx, new AbortController().signal)).resolves.toEqual({
+      byAgent: MODELS,
+    })
   })
 
   it('reads the claude login from the daemon own home, not the process home', async () => {
     const { ctx } = makeCtx()
-    inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'req-2' })
+    await probeModelCatalog(ctx, new AbortController().signal)
     await vi.waitFor(() => expect(probeModels).toHaveBeenCalled())
     // POD-6534: the probe is handed the account (asked for by kind), not a
     // bare homeDir; its home is still the daemon's own.
@@ -590,14 +572,12 @@ describe('daemon model probe (POD-1466)', () => {
 
   // A silent daemon would only burn the server correlator's 20s timeout, and the
   // catalog would learn nothing either way — so a broken probe still ANSWERS.
-  it('still answers, with an empty catalog, when the probe throws', async () => {
+  it('rejects a failed probe so the query runner answers failed', async () => {
     const { ctx, sent } = makeCtx()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     probeModels.mockRejectedValueOnce(new Error('no cli'))
-    inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'req-3' })
-    await vi.waitFor(() =>
-      expect(sent).toEqual([{ type: 'modelProbeResult', requestId: 'req-3', byAgent: {} }]),
-    )
+    await expect(probeModelCatalog(ctx, new AbortController().signal)).rejects.toThrow('no cli')
+    expect(sent).toEqual([])
   })
 })
 
@@ -678,7 +658,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
   })
 
   /** Every harness installed and signed in, with five Podium homes each: a large machine. */
-  async function largeMachine(): Promise<{ ctx: DaemonContext; waiting: () => number }> {
+  async function largeMachine() {
     const dir = mkdtempSync(join(tmpdir(), 'podium-inventory-reports-'))
     dirs.push(dir)
     const homes = new HomeRegistry({ root: join(dir, 'homes') })
@@ -698,7 +678,8 @@ describe('the inventory as two value reports (POD-8005)', () => {
       })),
       tools: [{ name: 'gh', installed: true, version: 'gh version 2.40.0', path: '/usr/bin/gh' }],
     })
-    const { store, kinds } = machineReportsOf(testReportStore(join(dir, 'db')))
+    const reports = testReportStore(join(dir, 'db'))
+    const { store, kinds } = machineReportsOf(reports)
     const { ctx } = makeCtx()
     Object.assign(ctx, {
       homes,
@@ -708,7 +689,7 @@ describe('the inventory as two value reports (POD-8005)', () => {
         descriptors: kinds.machineHarnessDescriptors,
       },
     })
-    return { ctx, waiting: () => store.waiting().count }
+    return { ctx, waiting: () => store.waiting().count, sql: connectionOf(reports.db).sql }
   }
 
   it('two probes of one machine give equal values: the second stores and sends nothing', async () => {
@@ -719,6 +700,95 @@ describe('the inventory as two value reports (POD-8005)', () => {
     await reportInventory(ctx, { reprobe: true })
     expect(buildInventory).toHaveBeenCalledTimes(3)
     expect(waiting()).toBe(2)
+  })
+
+  it('an inventory query answers true for a changed report, then false with zero database writes', async () => {
+    const { ctx, sql, waiting } = await largeMachine()
+    const request = { what: ['inventory' as const] }
+    const started = performance.now()
+    await expect(refreshInventory(ctx, request, new AbortController().signal)).resolves.toEqual({
+      changed: true,
+    })
+    console.info(
+      `All-harness inventory refresh fixture: ${(performance.now() - started).toFixed(1)} ms`,
+    )
+    expect(waiting()).toBe(2)
+    const changes = () => (sql.prepare('SELECT total_changes() AS n').get() as { n: number }).n
+    const before = changes()
+    await expect(refreshInventory(ctx, request, new AbortController().signal)).resolves.toEqual({
+      changed: false,
+    })
+    expect(changes() - before).toBe(0)
+    expect(buildInventory).toHaveBeenCalledTimes(2)
+  })
+
+  it('two simultaneous queries both answer after one probe and leave nothing running', async () => {
+    const { ctx, waiting } = await largeMachine()
+    const inventory = await buildInventory()
+    buildInventory.mockClear()
+    let release!: () => void
+    buildInventory.mockImplementation(
+      () =>
+        new Promise<Inventory>((resolve) => {
+          release = () => resolve(inventory)
+        }),
+    )
+    const sent: DaemonMessage[] = []
+    const runner = new MachineQueryRunner({
+      kinds: machineQueryKinds,
+      send: (frame) => sent.push(frame),
+      context: () => ({
+        homeDir: ctx.homeDir,
+        refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
+      }),
+    })
+    const ids = [randomUUID(), randomUUID()]
+    for (const id of ids)
+      runner.onQuery({
+        type: 'machineQuery',
+        id,
+        kind: MACHINE_QUERY_KINDS.machineRefresh.kind,
+        request: { what: ['inventory'] },
+        timeoutMs: 130_000,
+      })
+    await vi.waitFor(() => expect(buildInventory).toHaveBeenCalledTimes(1))
+    expect(sent).toEqual([])
+    release()
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
+    for (const id of ids)
+      expect(sent).toContainEqual({
+        type: 'machineQueryAnswer',
+        id,
+        ok: true,
+        answer: { changed: true },
+      })
+    expect(buildInventory).toHaveBeenCalledTimes(1)
+    expect(waiting()).toBe(2)
+    expect(runner.inFlight).toBe(0)
+  })
+
+  it('a lost link cancels the observation before reports are stored; a fresh query works', async () => {
+    const { ctx, waiting } = await largeMachine()
+    const inventory = await buildInventory()
+    let release!: () => void
+    buildInventory.mockImplementationOnce(
+      () =>
+        new Promise<Inventory>((resolve) => {
+          release = () => resolve(inventory)
+        }),
+    )
+    const controller = new AbortController()
+    const pending = refreshInventory(ctx, { what: ['inventory'] }, controller.signal)
+    const refused = expect(pending).rejects.toMatchObject({ name: 'AbortError' })
+    controller.abort()
+    await refused
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    expect(waiting()).toBe(0)
+    buildInventory.mockResolvedValue(inventory)
+    await expect(
+      refreshInventory(ctx, { what: ['inventory'] }, new AbortController().signal),
+    ).resolves.toEqual({ changed: true })
   })
 
   it('a changed login is a changed value, and only the inventory changes', async () => {

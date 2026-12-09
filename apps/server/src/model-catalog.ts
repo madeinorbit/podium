@@ -66,7 +66,7 @@ export class ModelCatalog {
   private readonly failedAt = new Map<string, number>()
 
   // Default probe is an empty no-op so `SessionRegistry.create()` (every test) never
-  // reaches for a daemon; the real one (a `modelProbeRequest` to the named
+  // reaches for a daemon; the real one (a machine query to the named
   // machine) is injected at boot in startServer via
   // SessionRegistryOptions.modelProbe.
   constructor(

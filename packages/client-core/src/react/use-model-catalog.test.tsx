@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const catalog = vi.fn()
 const refresh = vi.fn()
-const trpc = { models: { catalog: { query: catalog }, refresh: { mutate: refresh } } }
+const ask = vi.fn(async (...args: unknown[]) => ({ ok: true, answer: await refresh(...args) }))
+const trpc = { models: { catalog: { query: catalog } }, machineQueries: { ask: { query: ask } } }
 let activeTrpc: unknown = trpc
 
 vi.mock('./provider', async () => {
@@ -44,6 +45,7 @@ describe('useModelCatalog', () => {
     activeTrpc = trpc
     catalog.mockReset()
     refresh.mockReset()
+    ask.mockClear()
   })
 
   afterEach(() => {
@@ -75,6 +77,10 @@ describe('useModelCatalog', () => {
     expect(screen.getByText('GPT-5.6-Sol')).toBeTruthy()
     expect(catalog).toHaveBeenCalledTimes(2)
     expect(refresh).toHaveBeenCalledTimes(1)
+    expect(ask).toHaveBeenCalledWith(
+      { machineId, kind: 'settings.refreshModelCatalog', request: {} },
+      undefined,
+    )
   })
 
   it('revalidates a near-expiry query at the snapshot deadline', async () => {
@@ -252,7 +258,8 @@ describe('useModelCatalog', () => {
       }),
     )
     const secondTrpc = {
-      models: { catalog: { query: secondCatalog }, refresh: { mutate: secondRefresh } },
+      models: { catalog: { query: secondCatalog } },
+      machineQueries: { ask: { query: secondRefresh } },
     }
 
     const view = render(<StatusProbe machineId={machineId} />)

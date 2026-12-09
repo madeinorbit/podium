@@ -1,3 +1,4 @@
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import '@/test-support/mock-pool-store-handle'
 import { relativeTime } from '@podium/client-core/focus'
 import type { MachineWire } from '@podium/model'
@@ -764,5 +765,55 @@ describe('retained adoption, removal and replacement behavior', () => {
     open()
     expect(detail().getByRole('textbox', { name: 'Name' })).toBeTruthy()
     expect(detail().queryByRole('button', { name: 'Replace…' })).toBeNull()
+  })
+})
+
+describe('Check again now', () => {
+  it('shows the shared offline sentence as soon as the machine query refuses', async () => {
+    const savedCommand = vi.fn()
+    client({ reprobe: { mutate: savedCommand } })
+    const ask = vi
+      .fn()
+      .mockResolvedValue({ ok: false, reason: 'machine-offline', message: 'offline' })
+    Object.assign(state.trpc, { machineQueries: { ask: { query: ask } } })
+    state.machines = [machine({ online: false })]
+    render()
+    open()
+    fireEvent.click(detail().getByRole('button', { name: 'Check again now' }))
+    await waitFor(() =>
+      expect(detail().getByRole('alert').textContent).toBe(
+        'Build box is offline. Start Podium on it and try again.',
+      ),
+    )
+    expect(ask).toHaveBeenCalledWith(
+      {
+        machineId: 'm-1',
+        kind: MACHINE_QUERY_KINDS.machineRefresh.kind,
+        request: { what: ['inventory'] },
+      },
+      { signal: expect.any(AbortSignal) },
+    )
+    expect(savedCommand).not.toHaveBeenCalled()
+    expect(detail().getByRole('button', { name: 'Check again now' })).not.toBeDisabled()
+  })
+
+  it('keeps the query pending until the probe finishes and reports unchanged', async () => {
+    client()
+    let answer!: (result: unknown) => void
+    const ask = vi.fn(
+      () =>
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+    )
+    Object.assign(state.trpc, { machineQueries: { ask: { query: ask } } })
+    state.machines = [machine()]
+    render()
+    open()
+    fireEvent.click(detail().getByRole('button', { name: 'Check again now' }))
+    expect(detail().getByRole('button', { name: 'Checking…' })).toBeDisabled()
+    await act(async () => answer({ ok: true, answer: { changed: false } }))
+    expect(detail().getByText('Everything is up to date.')).toBeTruthy()
+    expect(ask).toHaveBeenCalledOnce()
   })
 })

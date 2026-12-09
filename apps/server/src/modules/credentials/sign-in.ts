@@ -126,7 +126,7 @@ export interface HomeSignInDeps {
     }): Promise<SessionId>
     close(sessionId: SessionId): Promise<void>
   }
-  /** Order the machine to look at its inventory again (`machine.refresh`, POD-8005). */
+  /** Ask the machine to probe its inventory again; changes still arrive as reports. */
   requestRefresh(machineId: MachineId, onBehalfOf: UserId): Promise<void>
   now?: () => number
   ttlMs?: number
@@ -465,8 +465,10 @@ export class HomeSignInService {
     try {
       await this.deps.requestRefresh(attempt.machineId, attempt.ownerUserId)
     } catch (error) {
-      log.warn('a sign-in refresh was not ordered', { err: error, machineId: attempt.machineId })
+      await this.fail(attempt, error instanceof Error ? error.message : String(error))
+      return
     }
+    if (attempt.status.state !== 'waiting') return
     if (attempt.timer) clearTimeout(attempt.timer)
     attempt.timer = this.after(this.deps.reportWaitMs ?? SIGN_IN_REPORT_WAIT_MS, () =>
       this.fail(attempt, 'The sign-in ended, but the machine reports no login in its home.'),

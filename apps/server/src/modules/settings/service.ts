@@ -697,12 +697,6 @@ export class SettingsService {
     return await this.modelCatalog.get(machineId)
   }
 
-  /** Force a fresh probe for one machine and return the updated snapshot. */
-  async refreshModelCatalog(machineId: MachineId): Promise<ModelCatalogSnapshot> {
-    await this.modelCatalog.refresh(machineId)
-    return await this.modelCatalog.get(machineId)
-  }
-
   /** The clock as the model's predicates take it. One conversion, here, so no
    *  call site re-derives "is this mint still live" from raw milliseconds. */
   private nowIso(): string {

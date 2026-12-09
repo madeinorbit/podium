@@ -11,7 +11,12 @@
  * command (`../machine-commands/`). Throw {@link QueryFailure} for an outcome a person should
  * read ("No such folder"); any other throw is answered `failed` with its message too.
  */
-import type { AnyMachineQueryKind, QueryAnswer, QueryParsedRequest } from '@podium/protocol'
+import type {
+  AnyMachineQueryKind,
+  MACHINE_QUERY_KINDS,
+  QueryAnswer,
+  QueryParsedRequest,
+} from '@podium/protocol'
 
 /** What a handler gets besides the request. */
 export interface QueryRunContext {
@@ -19,6 +24,14 @@ export interface QueryRunContext {
   readonly signal: AbortSignal
   /** The discovery home override (tests, an isolated HOME); undefined means the real home. */
   readonly homeDir: string | undefined
+  /** Machine-owned probes, bound by the daemon composition; no session is needed. */
+  readonly refreshInventory?: (
+    request: QueryParsedRequest<typeof MACHINE_QUERY_KINDS.machineRefresh>,
+    signal: AbortSignal,
+  ) => Promise<{ changed: boolean }>
+  readonly refreshModelCatalog?: (
+    signal: AbortSignal,
+  ) => Promise<QueryAnswer<typeof MACHINE_QUERY_KINDS.refreshModelCatalog>>
 }
 
 /** An outcome of the question a person should read: answered `failed` with this message. */

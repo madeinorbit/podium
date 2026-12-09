@@ -42,7 +42,7 @@ vi.mock('./session-uploads', () => ({ removeSessionUploads: vi.fn() }))
 
 import { scanHostUsageSources, scanQuotaHistory } from '@podium/harness/inventory'
 import { execHandlers } from './control/exec.js'
-import { inventoryHandlers, reportInventory, runtimeDriverInventory } from './control/inventory.js'
+import { probeModelCatalog, reportInventory, runtimeDriverInventory } from './control/inventory.js'
 import { stubDurable, testSessions } from './session/testing.js'
 import {
   type RecordedInventoryReports,
@@ -455,8 +455,8 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         machineId: 'm-probe',
         homeDir: '/instance/home',
         accountHome: { path: '/accounts/alice', source: 'named-instance' },
-      } as unknown as Parameters<typeof inventoryHandlers.modelProbeRequest>[0]
-      inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'mp-acct' })
+      } as unknown as Parameters<typeof probeModelCatalog>[0]
+      await probeModelCatalog(ctx, new AbortController().signal)
       await vi.waitFor(() => expect(probeModels).toHaveBeenCalled())
       // POD-6534: the account reaches the probe as `accountFor`, not homeDir.
       const opts = probeModels.mock.calls[0]?.[0] as {
@@ -464,9 +464,7 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       }
       expect(opts.accountFor('claude-code').home).toBe('/accounts/alice')
       expect(opts.accountFor('codex').home).toBe('/accounts/alice')
-      await vi.waitFor(() =>
-        expect(sent).toEqual([{ type: 'modelProbeResult', requestId: 'mp-acct', byAgent: {} }]),
-      )
+      expect(sent).toEqual([])
     })
 
     it('falls back to the instance home without an account home', async () => {
@@ -474,8 +472,8 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
         send: () => {},
         machineId: 'm-probe',
         homeDir: '/instance/home',
-      } as unknown as Parameters<typeof inventoryHandlers.modelProbeRequest>[0]
-      inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'mp-inst' })
+      } as unknown as Parameters<typeof probeModelCatalog>[0]
+      await probeModelCatalog(ctx, new AbortController().signal)
       await vi.waitFor(() => expect(probeModels).toHaveBeenCalled())
       // POD-6534: the account reaches the probe as `accountFor`, not homeDir.
       const opts = probeModels.mock.calls[0]?.[0] as {
@@ -485,18 +483,16 @@ describe('harness management ownership boundary (POD-4305 F11/F12)', () => {
       expect(opts.accountFor('codex').home).toBe('/instance/home')
     })
 
-    it('still answers with an empty catalog when the probe throws', async () => {
+    it('rejects when the probe fails', async () => {
       probeModels.mockRejectedValueOnce(new Error('no cli'))
       const sent: DaemonMessage[] = []
       const ctx = {
         send: (m: DaemonMessage) => sent.push(m),
         machineId: 'm-probe',
         homeDir: '/instance/home',
-      } as unknown as Parameters<typeof inventoryHandlers.modelProbeRequest>[0]
-      inventoryHandlers.modelProbeRequest(ctx, { type: 'modelProbeRequest', requestId: 'mp-fail' })
-      await vi.waitFor(() =>
-        expect(sent).toEqual([{ type: 'modelProbeResult', requestId: 'mp-fail', byAgent: {} }]),
-      )
+      } as unknown as Parameters<typeof probeModelCatalog>[0]
+      await expect(probeModelCatalog(ctx, new AbortController().signal)).rejects.toThrow('no cli')
+      expect(sent).toEqual([])
     })
   })
 

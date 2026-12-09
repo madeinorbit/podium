@@ -24,8 +24,10 @@ import type {
   BuiltinHarnessKind,
   HarnessDescriptorWire,
   MachineHarnessDescriptorsReport,
+  ModelCatalogProbeAnswer,
+  QueryParsedRequest,
 } from '@podium/protocol'
-import { type ControlMessage, MachineRefreshCommandBody } from '@podium/protocol/daemon'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ReportValue } from '../db'
 import {
   type HarnessManagementContext,
@@ -40,10 +42,10 @@ import { sendHarnessVersion } from '../harness-version-reporting'
 import { withHomeLogins } from '../homes/logins'
 import { homeModelProbe } from '../homes/probes'
 import { isPodiumHome } from '../homes/registry'
-import type { CommandKindDefinition } from '../machine-commands/kinds'
+import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import { opencode2VersionProbe } from '../runtime/version-probe'
 import { machineHomeFacts } from '../session-harness-context'
-import type { ControlHandlers, DaemonContext } from './context'
+import type { DaemonContext } from './context'
 
 const log = createLogger('daemon:inventory')
 
@@ -55,7 +57,7 @@ const log = createLogger('daemon:inventory')
  * nothing; the report mechanism sends a changed value once the link is up and
  * keeps it on the machine until the server saved it. The machine probes on its
  * own timer, link or no link (`startInventoryRefresh`), on every connect, after
- * installs, home and login changes, and on a `machine.refresh` command. Never
+ * installs, home and login changes, and on an explicit machine query. Never
  * throws and never rides the handshake path: a hung CLI probe cannot stall
  * reconnect.
  *
@@ -74,7 +76,7 @@ const log = createLogger('daemon:inventory')
  */
 const inventoryCache = new Map<string, Promise<MachineHarnessInventory>>()
 const inventoryInFlight = new Map<string, Promise<MachineHarnessInventory>>()
-const inventoryRebuildQueued = new Map<string, Promise<void>>()
+const inventoryRebuildQueued = new Map<string, Promise<boolean>>()
 
 /** How often the machine looks at its own inventory once it settled. */
 export const DEFAULT_INVENTORY_REFRESH_INTERVAL_MS = 60_000
@@ -104,12 +106,13 @@ function setInventoryValues(
   ctx: Pick<HarnessManagementContext, 'inventoryValues'>,
   inventory: Inventory,
   descriptors: HarnessDescriptorWire[],
-): void {
+): boolean {
   const reports = ctx.inventoryValues
-  if (!reports) return
-  reports.inventory.set(inventory)
-  reports.descriptors.set({ descriptors })
+  if (!reports) return false
+  const inventoryChanged = reports.inventory.set(inventory) !== undefined
+  const descriptorsChanged = reports.descriptors.set({ descriptors }) !== undefined
   reports.probed?.()
+  return inventoryChanged || descriptorsChanged
 }
 
 export function terminalRuntimeDriverInventory(): NonNullable<Inventory['runtimeDrivers']> {
@@ -253,7 +256,7 @@ function reportHarnessInventory(send: DaemonContext['send'], inventory: Inventor
  * `control/session.ts` via `managementLoginCommandFor`) stay with the owner.
  * Shell/login exemption itself is POD-4278; no shell manifest/driver is added.
  */
-export async function reportInventory(
+async function probeInventory(
   ctx: HarnessManagementContext,
   opts: {
     rebuild?: boolean
@@ -263,8 +266,10 @@ export async function reportInventory(
      * progress (POD-7471) reports twice a second and changes only the overlay.
      */
     settled?: boolean
+    signal?: AbortSignal
   } = {},
-): Promise<void> {
+): Promise<boolean> {
+  opts.signal?.throwIfAborted()
   // The separator is a real NUL written as an ESCAPE, deliberately. NUL cannot
   // occur in a machineId or a path, so the composite key can never collide --
   // but a LITERAL NUL byte makes git, grep and `file` classify this module as
@@ -281,7 +286,8 @@ export async function reportInventory(
       const snapshot = opts.settled
         ? (ctx.harnessRuntime.settled() ?? (await ctx.harnessRuntime.current()))
         : await (opts.rebuild ? ctx.harnessRuntime.refresh() : ctx.harnessRuntime.reprobe())
-      if (!ctx.harnessRuntime.isCurrent(snapshot)) return
+      opts.signal?.throwIfAborted()
+      if (!ctx.harnessRuntime.isCurrent(snapshot)) return false
       // Declared server alternatives admitted by probe (POD-4737 D1): each
       // alternative states its own probe binary, resolved here and probed
       // with its family's probe — today the only declared alternative is
@@ -303,10 +309,11 @@ export async function reportInventory(
           ))
         if (verdict && verdict.drivable) drivableAlternatives.push(alternative.driverId)
       }
-      if (!ctx.harnessRuntime.isCurrent(snapshot)) return
+      if (!ctx.harnessRuntime.isCurrent(snapshot)) return false
       const inventory = ctx.harnessInstalls?.inventory(snapshot.inventory) ?? snapshot.inventory
       const runtimeDrivers = runtimeDriverInventory(snapshot.inventory, drivableAlternatives)
-      setInventoryValues(
+      opts.signal?.throwIfAborted()
+      const changed = setInventoryValues(
         ctx,
         {
           // One login per home, `default` first (credential management §10).
@@ -334,10 +341,12 @@ export async function reportInventory(
         buildServedDescriptors(snapshot.inventory),
       )
       reportHarnessInventory(ctx.send, snapshot.inventory)
+      return changed
     } catch (err) {
+      if (opts.signal) throw err
       log.warn('inventory report failed', { err })
     }
-    return
+    return false
   }
 
   const key = managementInventoryCacheKey(ctx.machineId, ctx.homeDir)
@@ -362,7 +371,10 @@ export async function reportInventory(
           // finally block clear inventoryInFlight before starting the next wave.
           await Promise.resolve()
           inventoryRebuildQueued.delete(key)
-          await reportInventory(ctx, { rebuild: true })
+          return await probeInventory(ctx, {
+            rebuild: true,
+            ...(opts.signal ? { signal: opts.signal } : {}),
+          })
         })()
         inventoryRebuildQueued.set(key, queued)
       }
@@ -382,12 +394,12 @@ export async function reportInventory(
     // A forced rebuild queued while this probe was running means its facts are
     // already superseded (notably, they may predate a credential install).
     // Publish only the coalesced follow-up result.
-    if (inventoryRebuildQueued.has(key)) return
+    if (inventoryRebuildQueued.has(key)) return false
     // A credential install can force a rebuild while the initial handshake
     // probe is still shelling out to the agent CLIs. The old probe observed the
     // pre-copy auth files and may finish last; never let that superseded result
     // overwrite the newer logged-in inventory on the server.
-    if (inventoryCache.get(key) !== pending) return
+    if (inventoryCache.get(key) !== pending) return false
     // Mirror the driver admission verdict: an unprobeable binary is a gap, not a
     // stable fact. Publish it honestly, then evict it so the next report retries
     // without requiring a daemon restart or waiting for the periodic refresh.
@@ -396,7 +408,8 @@ export async function reportInventory(
       inventory.tools.some((tool) => tool.installed === null)
     if (unprobeable) inventoryCache.delete(key)
     const runtimeDrivers = runtimeDriverInventory(inventory)
-    setInventoryValues(
+    opts.signal?.throwIfAborted()
+    const changed = setInventoryValues(
       ctx,
       {
         ...(ctx.homes
@@ -413,15 +426,86 @@ export async function reportInventory(
       buildServedDescriptors(inventory),
     )
     reportHarnessInventory(ctx.send, inventory)
+    return changed
   } catch (err) {
     // Evict only OUR failed build — a concurrent rebuild may have already stored
     // a fresh pending under this key; don't discard it.
     if (inventoryCache.get(key) === pending) inventoryCache.delete(key)
+    if (opts.signal) throw err
     log.warn('inventory report failed', { err })
+    return false
   } finally {
     if (inventoryInFlight.get(key) === pending) inventoryInFlight.delete(key)
   }
 }
+
+/** Autonomous probes keep their existing scheduling and error handling. */
+export async function reportInventory(
+  ctx: HarnessManagementContext,
+  opts: { rebuild?: boolean; reprobe?: boolean; settled?: boolean } = {},
+): Promise<void> {
+  await probeInventory(ctx, opts)
+}
+
+/** Only running explicit probes live here. Concurrent askers share the observation. */
+const refreshProbes = new WeakMap<
+  HarnessManagementContext,
+  {
+    pending: Promise<boolean>
+    abort: AbortController
+    askers: number
+  }
+>()
+
+/** An explicit probe answers after its changed reports are stored on the machine. */
+export async function refreshInventory(
+  ctx: HarnessManagementContext,
+  request: QueryParsedRequest<typeof MACHINE_QUERY_KINDS.machineRefresh>,
+  signal: AbortSignal,
+): Promise<{ changed: boolean }> {
+  signal.throwIfAborted()
+  let probe = refreshProbes.get(ctx)
+  if (!probe) {
+    const abort = new AbortController()
+    probe = {
+      pending: request.what.includes('inventory')
+        ? probeInventory(ctx, { rebuild: true, signal: abort.signal })
+        : Promise.resolve(false),
+      abort,
+      askers: 0,
+    }
+    refreshProbes.set(ctx, probe)
+  }
+  const running = probe
+  running.askers += 1
+  try {
+    return {
+      changed: await new Promise<boolean>((resolve, reject) => {
+        const cancelled = () => reject(signal.reason)
+        signal.addEventListener('abort', cancelled, { once: true })
+        running.pending
+          .then(resolve, reject)
+          .finally(() => signal.removeEventListener('abort', cancelled))
+      }),
+    }
+  } finally {
+    running.askers -= 1
+    if (running.askers === 0) {
+      running.abort.abort()
+      if (refreshProbes.get(ctx) === running) refreshProbes.delete(ctx)
+    }
+  }
+}
+
+registerQueryKind(MACHINE_QUERY_KINDS.machineRefresh, (request, ctx) => {
+  if (!ctx.refreshInventory) throw new QueryFailure('The machine inventory probe is unavailable.')
+  return ctx.refreshInventory(request, ctx.signal)
+})
+
+registerQueryKind(MACHINE_QUERY_KINDS.refreshModelCatalog, (_request, ctx) => {
+  if (!ctx.refreshModelCatalog) throw new QueryFailure('The machine model probe is unavailable.')
+  return ctx.refreshModelCatalog(ctx.signal)
+})
 
 /**
  * THE MACHINE WATCHES ITS OWN INVENTORY, link or no link (POD-8005): every
@@ -459,25 +543,6 @@ export function startInventoryRefresh(
 }
 
 /**
- * THE `machine.refresh` MACHINE COMMAND, THE DAEMON'S HALF (POD-8005): a person's "check again
- * now". A forced probe; the command ends `succeeded`, and what the probe found arrives as
- * reports, only when it changed. Running it twice is harmless, so a command found running at a
- * start runs again.
- */
-export function machineRefreshCommand(
-  ctx: HarnessManagementContext,
-): CommandKindDefinition<MachineRefreshCommandBody> {
-  return {
-    schema: MachineRefreshCommandBody,
-    onRestart: 'repeat',
-    run: async (body) => {
-      if (body.what.includes('inventory')) await reportInventory(ctx, { rebuild: true })
-      return { state: 'succeeded' }
-    },
-  }
-}
-
-/**
  * LIVE MODEL ENUMERATION FOR THIS MACHINE (POD-1466).
  *
  * The sibling of `reportInventory`, and it runs HERE for the same reason: which
@@ -488,9 +553,8 @@ export function machineRefreshCommand(
  * Unlike inventory this is request-correlated and NOT cached here: the caching
  * (stale-while-revalidate, per machine, persisted) is the server's ModelCatalog,
  * and a second cache on this side would only make an upgrade take two refreshes
- * to show up. A failed probe answers with `{}` rather than silence — the server
- * keeps its last-good snapshot and the web falls back to its static catalog, and
- * an unanswered request would just burn the correlator's timeout.
+ * to show up. A failed probe is a named query failure; the server keeps its last-good
+ * snapshot and the client app falls back to its static catalog.
  *
  * THE CLAUDE AUTH IS THIS HOST'S, and that is the point rather than a shortcut:
  * the models the picker should offer for a machine are the ones an agent running
@@ -512,10 +576,11 @@ export function machineRefreshCommand(
  * (POD-7496). The harness package lists them contained (POD-7390), and a
  * listing leaves those folders unchanged.
  */
-async function runModelProbe(
+export async function probeModelCatalog(
   ctx: HarnessManagementContext,
-  msg: Extract<ControlMessage, { type: 'modelProbeRequest' }>,
-): Promise<void> {
+  signal: AbortSignal,
+): Promise<ModelCatalogProbeAnswer> {
+  signal.throwIfAborted()
   let byAgent: Awaited<ReturnType<typeof probeAllModels>> = {}
   let byHome: Awaited<ReturnType<typeof homeModelProbe>> = {}
   try {
@@ -563,18 +628,12 @@ async function runModelProbe(
       })
     }
   } catch (err) {
-    log.warn('model probe failed', { err, requestId: msg.requestId })
+    signal.throwIfAborted()
+    throw err
   }
-  ctx.send({
-    type: 'modelProbeResult',
-    requestId: msg.requestId,
+  signal.throwIfAborted()
+  return {
     byAgent,
     ...(Object.keys(byHome).length > 0 ? { byHome } : {}),
-  })
-}
-
-export const inventoryHandlers: Pick<ControlHandlers, 'modelProbeRequest'> = {
-  modelProbeRequest: (ctx, msg) => {
-    void runModelProbe(ctx, msg)
-  },
+  }
 }

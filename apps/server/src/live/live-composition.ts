@@ -14,6 +14,7 @@
  */
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { resolveTranscriptLake } from '@podium/runtime/config'
 import { stateDir } from '@podium/runtime/local-machine'
 import { prepareLedgerBoot } from '@podium/sync'
@@ -208,17 +209,15 @@ export async function composeLive(
     // holding it for a step nothing will ever take (PDM-26).
     ...(process.fleetOnly ? { coordinatorExcluded: () => true } : {}),
     updateKeyRotations: () => installation.updateSigningKey.rotations,
-    // WHERE THE PROBE RUNS IS WHICH MACHINE IT DESCRIBES (POD-1466).
-    //
-    // The probe only ever sees the agent CLIs installed on the host executing it,
-    // so EVERY machineId — including this host's — is answered by that machine's
-    // own daemon (`modelProbeRequest`, settled by the request correlator; `{}` on
-    // timeout, which the catalog reads as "keep the last-good snapshot"). Uniform
-    // rather than "local host in-process, remote via daemon": the host's daemon is
-    // the same box, so a local branch would buy nothing but a second code path.
-    // The claude list resolves auth from the DAEMON host, which is also the auth
-    // the agents on that machine actually run under.
-    modelProbe: async (machineId) => await registry.modules.rpc.modelProbe(machineId),
+    // Machine probes use the ordinary query route, including a separate machine-role process.
+    modelProbe: async (machineId) =>
+      (
+        await registry.modules.machineQueries.ask(
+          MACHINE_QUERY_KINDS.refreshModelCatalog,
+          machineId,
+          {},
+        )
+      ).byAgent,
   })
   // THE FEED IDENTITY, MINTED BY A WRITING PROCESS BEFORE ANY SYNC PROCESS READS IT (POD-7769).
   // A Sync process only reads it, and no socket of this process admits saved data any more, so

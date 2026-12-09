@@ -16,6 +16,7 @@ import { MachineCustody } from './machine-custody'
 import { useEnableHosting } from './machine-hosting'
 import { MachineCustodianName, MachineStatus } from './machine-list'
 import { MachineProjects } from './machine-projects'
+import { MachineRefresh } from './machine-refresh'
 import { MachineRemove } from './machine-remove'
 import { SettingsMachine } from './machine-view'
 import { useSettingsMachine } from './readers'
@@ -214,6 +215,7 @@ const MachineDetailRecord = observer(function MachineDetailRecord({
           )}
         </Row>
         <MachineBrowserRow view={view} />
+        {view.canProbe && <MachineRefresh machine={machine} />}
       </Section>
       <MachineAgentSetup machine={machine} />
       {machine.unowned !== true && !machine.revokedAt && (

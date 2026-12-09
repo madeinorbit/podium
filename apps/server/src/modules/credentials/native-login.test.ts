@@ -48,12 +48,12 @@ function fixture(opts?: {
   }))
   const service = new NativeLoginService({
     bus,
+    requestRefresh,
     machines: {
       listMachines: async () => [
         machine(),
         ...(opts?.otherMemberMachine ? [{ ...machine(), id: OTHER_MACHINE, name: 'Beta' }] : []),
       ],
-      requestRefresh,
     } as never,
     sessions: { createSession } as never,
     // SETUP ONLY (POD-3257 / spec rule 18): `authorize` became `authorizerFor`,
@@ -124,7 +124,7 @@ describe('NativeLoginService', () => {
     await f.service.start({ harness: 'codex', ownerUserId: OWNER })
 
     f.bus.emit('session.exited', { sessionId: SESSION, code: 0 })
-    // "Check again now" is the machine command `machine.refresh`, for the member (POD-8005).
+    // The follow-up asks the inventory query for the member.
     expect(f.requestRefresh).toHaveBeenCalledWith('machine-a', OWNER)
     expect(f.service.attempt(OWNER, 'codex')?.status).toBe('refreshing')
 

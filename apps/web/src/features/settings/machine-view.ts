@@ -38,6 +38,15 @@ export class MachineReplacementOptions {
 export class SettingsMachine {
   constructor(readonly machine: MachineModel) {}
 
+  @lazy get canProbe(): boolean {
+    return (
+      this.machine.use === 'granted' &&
+      !this.machine.revokedAt &&
+      !this.machine.supersededBy &&
+      (this.machine.components === undefined || this.machine.components.includes('daemon'))
+    )
+  }
+
   @lazy get canManage(): boolean {
     return (
       this.machine.transferable === true && !this.machine.revokedAt && !this.machine.supersededBy

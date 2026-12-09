@@ -133,9 +133,10 @@ describe('daemon frame guards', () => {
     })
     expect(
       guard.send({ readyState: 1, send } as never, {
-        type: 'modelProbeResult',
-        requestId: 'r1',
-        byAgent: {},
+        type: 'machineQueryAnswer',
+        id: 'a0a00000-0000-4000-8000-000000000001',
+        ok: true,
+        answer: { byAgent: {} },
       }),
     ).toBe(false)
     expect(warn).toHaveBeenCalledWith(
@@ -150,9 +151,10 @@ describe('daemon frame guards', () => {
 
     expect(
       guard.send({ readyState: 0, send } as never, {
-        type: 'modelProbeResult',
-        requestId: 'r1',
-        byAgent: {},
+        type: 'machineQueryAnswer',
+        id: 'a0a00000-0000-4000-8000-000000000001',
+        ok: true,
+        answer: { byAgent: {} },
       }),
     ).toBe(false)
     expect(send).not.toHaveBeenCalled()

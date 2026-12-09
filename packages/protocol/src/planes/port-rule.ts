@@ -54,8 +54,6 @@ export const HOST_EDGE_FRAMES = [
   'sessionOpenUrlCallback',
   'sessionOpenUrlDismiss',
   // Live model enumeration (POD-1466): the host edge, request-correlated.
-  'modelProbeRequest',
-  'modelProbeResult',
   'hostMetrics',
   'memoryBreakdownRequest',
   'memoryBreakdownResult',

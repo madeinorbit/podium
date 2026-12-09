@@ -322,7 +322,15 @@ describe('revoked daemon connection', () => {
     await reg.modules.machines.revokeMachine(id)
     await settleLocalRefresh(store)
     expect(ws.terminate).toHaveBeenCalledOnce()
-    await ws.emit('message', frame({ type: 'modelProbeResult', requestId: 'r1', byAgent: {} }))
+    await ws.emit(
+      'message',
+      frame({
+        type: 'machineQueryAnswer',
+        id: 'a0a00000-0000-4000-8000-000000000001',
+        ok: true,
+        answer: { byAgent: {} },
+      }),
+    )
     expect(route).not.toHaveBeenCalled()
     const retry = fakeWs()
     wireDaemonSocket(retry as never, reg, reg.workspaceId)

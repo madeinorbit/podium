@@ -122,7 +122,7 @@ export const hostsMemoryBreakdownContract = {
       'accountability fact regardless of whether a row records it — the grant it is checked against ' +
       'is per-principal, and a machine grant checked against an unstamped actor is not checked at ' +
       'all. `machineId` is a routing address and D17 forbids it doubling as the record. ' +
-      '(`models.refresh` is the same shape now that the catalog is machine-keyed — POD-1123.)',
+      'The model catalog is machine-keyed as well (POD-1123).',
   } satisfies AttributionPolicy,
   errorConsistency: {
     callerSuppliedTargetId: true,

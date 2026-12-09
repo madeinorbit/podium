@@ -115,7 +115,6 @@ import {
 } from './install-notices'
 import { OFFLINE_FRAME_RULES } from './offline-frames'
 import { storedMachineRecordFacts } from './record-facts'
-import { createRefreshCommand } from './refresh-command'
 import { REPO_ROOT_UNCHECKED, RefusedSendError } from './refused-send'
 import { supersedeMachine } from './supersession'
 import { UpdateSpaceRequests } from './update-space-requests'
@@ -2552,19 +2551,6 @@ export class MachinesService {
         await raiseInstallNotices(notices, machineId, previous, inventory)
     }
     return true
-  }
-
-  /**
-   * A person's "check again now" (POD-8005): the machine command `machine.refresh`, on behalf of
-   * `onBehalfOf`. Nothing waits for it: what the machine finds arrives as its reports. An offline
-   * machine's command expires unsent.
-   */
-  async requestRefresh(machineId: MachineId, onBehalfOf: UserId | undefined): Promise<void> {
-    await createRefreshCommand(this.deps.store, {
-      machineId,
-      what: ['inventory'],
-      ...(onBehalfOf !== undefined ? { onBehalfOf } : {}),
-    })
   }
 
   /** After a changed inventory committed: the sign-in flows and the bus hear of it. */

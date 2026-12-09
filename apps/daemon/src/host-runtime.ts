@@ -140,7 +140,8 @@ import type { DaemonContext, DurableBackend } from './control/context'
 import { readMemoryBreakdown } from './control/discovery'
 import {
   type InventoryReports,
-  machineRefreshCommand,
+  probeModelCatalog,
+  refreshInventory,
   reportInventory,
   startInventoryRefresh,
 } from './control/inventory'
@@ -1511,7 +1512,11 @@ export async function createDaemonHostRuntime(args: {
     machineQueries: new MachineQueryRunner({
       kinds: machineQueryKinds,
       send,
-      context: () => ({ homeDir: ctx.homeDir }),
+      context: () => ({
+        homeDir: ctx.homeDir,
+        refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
+        refreshModelCatalog: (signal) => probeModelCatalog(ctx, signal),
+      }),
     }),
     ...(args.agentState ? { agentState: args.agentState } : {}),
     ...(args.machineReports ? { machineReports: args.machineReports } : {}),
@@ -2319,8 +2324,6 @@ export async function createDaemonHostRuntime(args: {
     }),
   )
   if (opts.harnessUpdates !== false) harnessUpdater?.start()
-  // "Check again now" (POD-8005): a forced probe whose news arrives as reports.
-  args.machineCommandKinds?.register('machine.refresh', machineRefreshCommand(ctx))
 
   let pendingAuthReprobe: Promise<void> | undefined
   requestAuthRefresh = (_sessionId) => {

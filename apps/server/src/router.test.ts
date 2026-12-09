@@ -33,7 +33,7 @@ async function caller() {
 }
 
 describe('appRouter', () => {
-  it('models.refresh + models.catalog return the injected live catalog', async () => {
+  it('models.catalog serves the injected live catalog', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, {
       instanceId: 'default',
       modelProbe: async (_machineId) => ({ grok: [{ value: 'grok-build', label: 'grok-build' }] }),
@@ -47,8 +47,9 @@ describe('appRouter', () => {
       capability: OPERATOR,
       principal: TEST_PRINCIPAL,
     })
-    const refreshed = await call.models.refresh()
-    expect(refreshed.byAgent.grok?.[0]?.value).toBe('grok-build')
+    await expect
+      .poll(async () => (await call.models.catalog()).byAgent.grok?.[0]?.value)
+      .toBe('grok-build')
     expect((await call.models.catalog()).byAgent.grok?.[0]?.value).toBe('grok-build')
     await registry.dispose()
   })

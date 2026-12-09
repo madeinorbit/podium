@@ -46,27 +46,8 @@ export const MACHINE_COMMAND_KINDS = [
   'session.park',
   'session.run',
   'worktree.free',
-  'machine.refresh',
 ] as const
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
-
-/**
- * What a `machine.refresh` command makes the machine look at again (POD-8005): `inventory`, its
- * agents, tools, logins and homes. POD-8007 and POD-8008 add `quota` and `models`.
- */
-export const MACHINE_REFRESH_TARGETS = ['inventory'] as const
-export type MachineRefreshTarget = (typeof MACHINE_REFRESH_TARGETS)[number]
-
-/**
- * THE BODY OF A `machine.refresh` COMMAND (POD-8005; ADR 15 D2, D6): a person's "check again
- * now". The daemon looks again at what `what` names and ends the command `succeeded`; what it
- * found arrives as machine reports, and only when it changed. Running it twice is harmless. The
- * partition is the machine.
- */
-export const MachineRefreshCommandBody = z.object({
-  what: z.array(z.enum(MACHINE_REFRESH_TARGETS)).min(1).max(MACHINE_REFRESH_TARGETS.length),
-})
-export type MachineRefreshCommandBody = z.infer<typeof MachineRefreshCommandBody>
 
 /**
  * THE BODY OF A `session.interrupt` COMMAND (POD-7675; ADR 15 D2, D5): stop the turn `turn` of

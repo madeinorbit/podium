@@ -1,4 +1,3 @@
-import { createLogger } from '@podium/logger'
 import type {
   HarnessAgent,
   MachineId,
@@ -14,8 +13,6 @@ import { withReadScope } from '../../store/executor/read-scope'
 import type { EventBus } from '../bus'
 import type { MachinesService } from '../machines/service'
 import type { SessionLifecycle } from '../sessions/lifecycle'
-
-const log = createLogger('server:native-login')
 
 export type NativeLoginAttemptStatus = 'running' | 'refreshing' | 'succeeded' | 'failed'
 
@@ -50,6 +47,7 @@ export class NativeLoginService {
       machines: MachinesService
       sessions: SessionLifecycle
       bus: EventBus
+      requestRefresh(machineId: MachineId, member: UserId): Promise<void>
       /** Refusal reason for using a machine, with the owner resolved once
        *  (rule 18) and grant checks bound to start()'s per-pass lease (rule 46). */
       authorizerFor(
@@ -194,11 +192,16 @@ export class NativeLoginService {
     }
     this.attempts.set(key, { ...attempt, status: 'refreshing' })
     // The machine looks again; a changed login arrives as its inventory report.
-    void asSystemWrite(
-      async () => await this.deps.machines.requestRefresh(attempt.machineId, attempt.ownerUserId),
-    ).catch((error: unknown) =>
-      log.warn('a login refresh was not ordered', { machineId: attempt.machineId, error }),
-    )
+    void this.deps
+      .requestRefresh(attempt.machineId, attempt.ownerUserId)
+      .then(() => this.onInventory(attempt.machineId))
+      .catch((error: unknown) => {
+        this.attempts.set(key, {
+          ...attempt,
+          status: 'failed',
+          error: error instanceof Error ? error.message : String(error),
+        })
+      })
   }
 
   private async onInventory(machineId: MachineId): Promise<void> {

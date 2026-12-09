@@ -26,6 +26,7 @@
 import { DirectoryListingWire, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { DirListResultMessage, FileReadAnswer } from './files'
+import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */
@@ -171,6 +172,22 @@ export function machineQueryKind<
  *   cannot be opened is a `failed` with the daemon's sentence.
  */
 export const MACHINE_QUERY_KINDS = {
+  machineRefresh: machineQueryKind({
+    kind: 'machine.refresh',
+    request: z.object({ what: z.array(z.literal('inventory')).min(1) }),
+    answer: z.object({ changed: z.boolean() }),
+    maxAnswerBytes: 64,
+    timeoutMs: 130_000,
+    askedBy: ['member', 'server'],
+  }),
+  refreshModelCatalog: machineQueryKind({
+    kind: 'settings.refreshModelCatalog',
+    request: z.object({}),
+    answer: ModelCatalogProbeAnswer,
+    maxAnswerBytes: 1024 * 1024,
+    timeoutMs: 130_000,
+    askedBy: ['member', 'server'],
+  }),
   fileList: machineQueryKind({
     kind: 'file.list',
     request: z.object({

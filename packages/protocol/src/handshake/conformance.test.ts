@@ -35,7 +35,10 @@ import {
   transportFacts,
 } from './test-support'
 
-const APP_FRAME = JSON.stringify({ type: 'modelProbeRequest', requestId: 'r1' })
+const APP_FRAME = JSON.stringify({
+  type: 'machineQueryCancel',
+  id: 'a0a00000-0000-4000-8000-000000000001',
+})
 
 // --------------------------------------------------------------------------
 // Gateway end

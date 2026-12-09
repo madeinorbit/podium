@@ -61,6 +61,25 @@ describe('declaring a machine query kind', () => {
     expect(MACHINE_QUERY_KINDS_BY_NAME.has(TEST_ECHO_QUERY.kind)).toBe(false)
   })
 
+  it('declares bounded inventory and model probes for both askers', () => {
+    const refresh = MACHINE_QUERY_KINDS.machineRefresh
+    expect(refresh.askedBy).toEqual(['member', 'server'])
+    expect(refresh.timeoutMs).toBeLessThanOrEqual(130_000)
+    expect(refresh.request.safeParse({ what: ['inventory'] }).success).toBe(true)
+    expect(refresh.request.safeParse({ what: [] }).success).toBe(false)
+    expect(refresh.request.safeParse({ what: ['other'] }).success).toBe(false)
+    expect(refresh.answer.safeParse({ changed: true }).success).toBe(true)
+    expect(refresh.answer.safeParse({ changed: 'true' }).success).toBe(false)
+    const models = MACHINE_QUERY_KINDS.refreshModelCatalog
+    expect(models.askedBy).toEqual(['member', 'server'])
+    expect(models.request.parse({})).toEqual({})
+    expect(
+      models.answer.parse({
+        byAgent: { codex: [{ value: 'model', label: 'Model', efforts: ['high'] }] },
+      }),
+    ).toEqual({ byAgent: { codex: [{ value: 'model', label: 'Model', efforts: ['high'] }] } })
+  })
+
   it('bounds the request path of dir.browse', () => {
     const request = MACHINE_QUERY_KINDS.dirBrowse.request
     expect(request.safeParse({ path: 'p'.repeat(4096) }).success).toBe(true)

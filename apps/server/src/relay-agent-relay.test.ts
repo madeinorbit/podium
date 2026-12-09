@@ -1,6 +1,6 @@
 import type { SessionId } from '@podium/model'
 import { asIssueId, asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
-import { sessionTitleRule } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, sessionTitleRule } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
@@ -435,7 +435,10 @@ describe('server agent relay handler (P1b)', () => {
       expect(view.repos.every((repo) => visible.has(repo.machineId))).toBe(true)
     })
 
-    it('routes a capability-scoped re-probe to the selected online machine', async () => {
+    it('routes a capability-scoped re-probe to the selected machine query', async () => {
+      const ask = vi
+        .spyOn(registry.modules.machineQueries, 'ask')
+        .mockResolvedValue({ changed: true })
       const reply = new Promise<RelayResult>((resolve) => {
         attachRelayDaemon(registry, machineId, (message) => {
           if (message.type === 'agentRelayResult') resolve(message)
@@ -449,21 +452,13 @@ describe('server agent relay handler (P1b)', () => {
         proc: 'reprobe',
         input: { id: machineId },
       })
-
-      const result = await reply
-      expect(result).toMatchObject({
-        ok: true,
-        result: { machineId, requested: true },
-      })
-      // "Check again now" is a `machine.refresh` command (POD-8005), stored to be handed over;
-      // the server asks the daemon nothing by itself.
-      const refresh = await registry.sessionStore.machineCommands.openOfKindInPartition(
-        'machine:refresh',
-        'machine.refresh',
+      await expect(reply).resolves.toMatchObject({ ok: true, result: { machineId, changed: true } })
+      expect(ask).toHaveBeenCalledWith(
+        expect.objectContaining({ kind: MACHINE_QUERY_KINDS.machineRefresh.kind }),
+        machineId,
+        { what: ['inventory'] },
+        { member: expect.any(String) },
       )
-      expect(refresh).toMatchObject({ machineId, kind: 'machine.refresh' })
-      expect(JSON.parse(refresh?.bodyJson ?? '{}')).toEqual({ what: ['inventory'] })
-      expect(refresh?.startBy).toBeGreaterThan(Date.now())
     })
 
     it('still refuses every other machines proc', async () => {

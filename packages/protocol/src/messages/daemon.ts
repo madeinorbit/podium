@@ -58,7 +58,6 @@ import {
   HarnessResumeResultMessage,
   HarnessTakeSettingsResultMessage,
 } from './installs'
-import { ModelProbeResultMessage } from './inventory'
 import { AgentRelayRequestMessage } from './issues'
 import { MachineCommandsReceivedMessage } from './machine-commands'
 import { MachineQueryAnswerMessage } from './machine-queries'
@@ -156,7 +155,6 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   ImageUploadResultMessage,
   SessionResumeRefMessage,
   UpdateStatusMessage,
-  ModelProbeResultMessage,
   BindMessage,
   GeometryAppliedMessage,
   DriverSelectedMessage,

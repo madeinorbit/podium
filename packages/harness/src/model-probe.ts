@@ -53,8 +53,7 @@ const log = createLogger('harness:model-probe')
  * Lives in @podium/harness (POD-1466) because BOTH hosts run it: the server for its
  * own machine, and each DAEMON for the machine it serves. A probe only ever reports
  * the CLIs installed on the host it executes on, so a remote machine's catalog has
- * to be built by that machine's daemon and shipped back (`modelProbeRequest` /
- * `modelProbeResult`).
+ * to be built by that machine's daemon and shipped back (`settings.refreshModelCatalog` machine query).
  *
  * CLI probes run under each harness's ACCOUNT CONTEXT (POD-6534): the
  * installation's verified executable, with the environment the session child

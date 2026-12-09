@@ -3,6 +3,13 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
 import { openTestStore } from './test-support/open-test-store'
 
+async function ready(registry: SessionRegistry, machineId: ReturnType<typeof asMachineId>) {
+  await expect
+    .poll(async () => (await registry.modules.settings.getModelCatalog(machineId)).fetchedAt)
+    .toBeGreaterThan(0)
+  return await registry.modules.settings.getModelCatalog(machineId)
+}
+
 describe('SessionRegistry model catalog wiring', () => {
   it('defaults to an empty catalog and never shells out when no probe is injected', async () => {
     const registry = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
@@ -16,7 +23,7 @@ describe('SessionRegistry model catalog wiring', () => {
     await registry.dispose()
   })
 
-  it('serves the injected probe result via refreshModelCatalog + getModelCatalog', async () => {
+  it('serves the injected probe result through getModelCatalog', async () => {
     const modelProbe = vi.fn(async () => ({
       grok: [{ value: 'grok-build', label: 'grok-build' }],
       cursor: [{ value: 'composer-2.5', label: 'Composer 2.5' }],
@@ -26,7 +33,7 @@ describe('SessionRegistry model catalog wiring', () => {
       modelProbe,
     })
     const machineId = registry.sessionStore.hostMachine!.id
-    const snapshot = await registry.modules.settings.refreshModelCatalog(machineId)
+    const snapshot = await ready(registry, machineId)
     expect(snapshot.machineId).toBe(machineId)
     expect(snapshot.byAgent.grok?.[0]?.value).toBe('grok-build')
     expect(
@@ -47,7 +54,7 @@ describe('SessionRegistry model catalog wiring', () => {
       instanceId: 'default',
       modelProbe: probe,
     })
-    await first.modules.settings.refreshModelCatalog(machineId)
+    await ready(first, machineId)
     await first.dispose()
 
     // Second boot hydrates persistence in the background without another probe.
@@ -84,8 +91,8 @@ describe('SessionRegistry model catalog wiring', () => {
       instanceId: 'default',
       modelProbe: probe,
     })
-    await registry.modules.settings.refreshModelCatalog(host)
-    await registry.modules.settings.refreshModelCatalog(asMachineId(other))
+    await ready(registry, host)
+    await ready(registry, asMachineId(other))
     const hostSnap = await registry.modules.settings.getModelCatalog(host)
     const otherSnap = await registry.modules.settings.getModelCatalog(asMachineId(other))
     expect(hostSnap.machineId, `host snapshot.machineId=${hostSnap.machineId}`).toBe(host)

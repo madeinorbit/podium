@@ -167,6 +167,14 @@ function endpoint(path: string[] = []): unknown {
     },
     apply(_, __, args) {
       const key = path.join('.')
+      if (key === 'machineQueries.ask.query') {
+        calls.push({ key, input: args[0] })
+        return Promise.resolve(
+          args[0].machineId === 'laptop'
+            ? { ok: false, reason: 'machine-offline', message: 'The machine is offline.' }
+            : { ok: true, answer: { changed: false } },
+        )
+      }
       calls.push({ key, input: args[0] })
       if (params.get('write') === 'error' && path.at(-1) === 'mutate')
         return Promise.reject(new Error('This change could not be saved. Try again.'))

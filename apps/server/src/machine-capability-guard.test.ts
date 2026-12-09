@@ -18,8 +18,8 @@
  * of "no daemon answered" 35 seconds later, which is precisely the confusing
  * failure this work replaces.
  */
-import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
-import { CAP_MACHINE_QUERIES_V1 } from '@podium/protocol'
+import { asMachineId, firstAdminMemberId } from '@podium/model'
+import { CAP_MACHINE_QUERIES_V1, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './relay'
@@ -360,6 +360,133 @@ describe('folder browsing is the dir.browse machine query (POD-8022)', () => {
     await expect(
       call.machineQueries.ask({ machineId: laptop, kind: 'no.such', request: {} }),
     ).resolves.toMatchObject({ ok: false, reason: 'unknown-kind' })
+  })
+})
+
+describe('inventory and model probes use machine queries', () => {
+  const probes = [
+    {
+      kind: MACHINE_QUERY_KINDS.machineRefresh,
+      request: { what: ['inventory'] },
+      answer: { changed: false },
+    },
+    {
+      kind: MACHINE_QUERY_KINDS.refreshModelCatalog,
+      request: {},
+      answer: { byAgent: { codex: [{ value: 'model', label: 'Model' }] } },
+    },
+  ]
+
+  it.each(probes)('$kind.kind refuses offline at once with no command, job or write', async ({
+    kind,
+    request,
+  }) => {
+    const { call, registry, laptop, laptopMessages, dropLaptopDaemon } = await fleet()
+    dropLaptopDaemon()
+    await settleAttach(registry)
+    const writes: string[] = []
+    const stop = probeStatements(registry.sessionStore as never, (observation) => {
+      if (observation.intent === 'read' || /^\s*select\b/i.test(observation.sql)) return
+      writes.push(observation.sql)
+    })
+    try {
+      const started = performance.now()
+      await expect(
+        call.machineQueries.ask({ machineId: laptop, kind: kind.kind, request }),
+      ).resolves.toMatchObject({ ok: false, reason: 'machine-offline' })
+      expect(performance.now() - started).toBeLessThan(200)
+    } finally {
+      stop()
+    }
+    expect(writes.join('\n')).toBe('')
+    expect(registry.modules.machineQueries.inFlight).toBe(0)
+    const later: ControlMessage[] = []
+    await registry.gateway.attachDaemon(laptop, (frame) => later.push(frame), [
+      CAP_MACHINE_QUERIES_V1,
+    ])
+    expect(
+      later.some((frame) => frame.type === 'machineQuery' || frame.type === 'machineCommand'),
+    ).toBe(false)
+    expect(laptopMessages.some((frame) => frame.type === 'machineQuery')).toBe(false)
+    await registry.dispose()
+  })
+
+  it('a restart drops an in-flight inventory query and a new ask succeeds without replay', async () => {
+    const { call, registry, laptop, laptopMessages } = await fleet()
+    const input = {
+      machineId: laptop,
+      kind: MACHINE_QUERY_KINDS.machineRefresh.kind,
+      request: { what: ['inventory'] },
+    }
+    const pending = call.machineQueries.ask(input)
+    const refused = expect(pending).resolves.toMatchObject({ ok: false, reason: 'link-lost' })
+    await expect
+      .poll(() => laptopMessages.some((frame) => frame.type === 'machineQuery'))
+      .toBe(true)
+    await registry.dispose()
+    await refused
+    const second = await SessionRegistry.create(registry.sessionStore, undefined, {
+      instanceId: 'default',
+    })
+    const frames: ControlMessage[] = []
+    await second.gateway.attachDaemon(laptop, (frame) => frames.push(frame), [
+      CAP_MACHINE_QUERIES_V1,
+    ])
+    expect(
+      frames.some((frame) => frame.type === 'machineQuery' || frame.type === 'machineCommand'),
+    ).toBe(false)
+    const secondCall = appRouter.createCaller({
+      registry: second,
+      repos: new RepoRegistry(second, second.sessionStore),
+      capability: OPERATOR,
+      principal: permissiveFixturePrincipal(SELF_HOSTED_WORKSPACE_ID, OPERATOR, {
+        parentSessionOf: () => undefined,
+      }),
+    })
+    const again = secondCall.machineQueries.ask(input)
+    await expect.poll(() => frames.some((frame) => frame.type === 'machineQuery')).toBe(true)
+    await second.gateway.routeDaemonFrame(laptop, {
+      type: 'machineQueryAnswer',
+      id: sentQuery(frames).id,
+      ok: true,
+      answer: { changed: false },
+    })
+    await expect(again).resolves.toEqual({ ok: true, answer: { changed: false } })
+    await second.dispose()
+  })
+
+  it.each(probes)('$kind.kind returns the typed answer with zero write statements', async ({
+    kind,
+    request,
+    answer,
+  }) => {
+    const { call, registry, laptop, laptopMessages } = await fleet()
+    await settleAttach(registry)
+    const writes: string[] = []
+    const stop = probeStatements(registry.sessionStore as never, (observation) => {
+      if (observation.intent === 'read' || /^\s*select\b/i.test(observation.sql)) return
+      writes.push(observation.sql)
+    })
+    try {
+      const pending = call.machineQueries.ask({ machineId: laptop, kind: kind.kind, request })
+      await expect
+        .poll(() => laptopMessages.some((frame) => frame.type === 'machineQuery'))
+        .toBe(true)
+      const frame = sentQuery(laptopMessages)
+      expect(frame).toMatchObject({ kind: kind.kind, request })
+      await registry.gateway.routeDaemonFrame(laptop, {
+        type: 'machineQueryAnswer',
+        id: frame.id,
+        ok: true,
+        answer,
+      })
+      await expect(pending).resolves.toEqual({ ok: true, answer })
+      expect(registry.modules.machineQueries.inFlight).toBe(0)
+    } finally {
+      stop()
+    }
+    expect(writes.join('\n')).toBe('')
+    await registry.dispose()
   })
 })
 

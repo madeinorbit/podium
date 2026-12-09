@@ -25,7 +25,7 @@ import { fileHandlers } from './files'
 import { gitWatchHandlers } from './git-watch'
 import { handoffHandlers } from './handoff'
 import { homeHandlers } from './homes'
-import { inventoryHandlers, reportInventory } from './inventory'
+import { reportInventory } from './inventory'
 import { machineSettingsHandlers } from './machine-settings'
 import { cancelOauthLoopback, startOauthLoopback } from './oauth-loopback'
 import { serverEndpointHandlers } from './server-endpoint'
@@ -133,7 +133,6 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   ...homeHandlers,
   ...installHandlers,
   ...conversationHandlers,
-  ...inventoryHandlers,
   ...topicHandlers,
   ...machineSettingsHandlers,
   ...serverTransferHandlers,

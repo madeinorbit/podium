@@ -431,14 +431,16 @@ export async function runMachineCli(
     const selector = argv.slice(1).find((arg) => !arg.startsWith('-')) as string
     const machine = selectMachine(machines, selector)
     if (argv[0] === 'reprobe') {
-      await client.machines.reprobe.mutate({ id: machine.id })
+      const answer = (await client.machines.reprobe.mutate({ id: machine.id })) as {
+        changed: boolean
+      }
       return json
         ? JSON.stringify({
             command: 'machine reprobe',
             ok: true,
-            data: { machineId: machine.id, machineName: machine.name },
+            data: { machineId: machine.id, machineName: machine.name, changed: answer.changed },
           })
-        : `Inventory re-probe requested for ${machine.name} (${machine.id}).`
+        : `Inventory checked for ${machine.name} (${machine.id}).`
     }
     const machineRepos = repos.filter((repo) => repo.machineId === machine.id)
     return json

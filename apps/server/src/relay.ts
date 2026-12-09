@@ -202,6 +202,7 @@ import { IssueCommandDispatcher } from './modules/issues/dispatcher'
 import { issueGitEffectPort, registerIssueGitEffects } from './modules/issues/git-effects'
 import './modules/fleet/dir-browse'
 import './modules/files/machine-queries'
+import './modules/machines/refresh-query'
 import './modules/hibernation/settings'
 import { deliverAnswerToSession } from './modules/interactions/answer-delivery'
 import { GitRefWatch } from './modules/issues/git-ref-watch'
@@ -2280,8 +2281,17 @@ export class SessionRegistry {
     topicLate.sessionLive = sessionsSvc.liveTopics
     rpcSessions.install(sessionsSvc)
     mailSessions.install(sessionsSvc)
+    const requestRefresh = async (machineId: MachineId, member: UserId): Promise<void> => {
+      await machineQueries.ask(
+        MACHINE_QUERY_KINDS.machineRefresh,
+        machineId,
+        { what: ['inventory'] },
+        { member },
+      )
+    }
     const nativeLogin = new NativeLoginService({
       machines,
+      requestRefresh,
       sessions: sessionsSvc,
       bus: this.bus,
       // The USER read is hoisted once per candidate scan (rule 18). The
@@ -2337,8 +2347,7 @@ export class SessionRegistry {
             async () => await sessionsSvc.killSession(sessionsSvc.serverWriter, { sessionId }),
           ),
       },
-      requestRefresh: async (machineId, onBehalfOf) =>
-        await asSystemWrite(async () => await machines.requestRefresh(machineId, onBehalfOf)),
+      requestRefresh,
       now: () => this.now(),
     })
     this.bus.on('session.exited', async ({ sessionId, code }) => {

@@ -28,7 +28,7 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { codexAuthPathFor, codexHandlers, resolveCodexDaemonAuth } from './control/codex'
 import { execHandlers } from './control/exec'
-import { inventoryHandlers } from './control/inventory'
+import { probeModelCatalog } from './control/inventory'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management'
 import { conversationHandlers } from './homes/conversation'
 import { ownLoginInPodiumHome, snapshotHomeFacts } from './homes/own-login'
@@ -195,8 +195,7 @@ async function defaultReads(state: MachineState, signedIn: SignedIn) {
   // The model list: which Codex ran, in which folder.
   vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ data: [] }), { status: 200 }))
   const probe = daemonCtx(snapshot)
-  inventoryHandlers.modelProbeRequest(probe.ctx, { type: 'modelProbeRequest', requestId: 'mp' })
-  await waitFor(probe.sent, 'modelProbeResult')
+  await probeModelCatalog(probe.ctx, new AbortController().signal)
   vi.unstubAllGlobals()
 
   // The quota: whose token the usage endpoint was sent.

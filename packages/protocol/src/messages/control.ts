@@ -49,7 +49,6 @@ import {
   HarnessResumeRequestMessage,
   HarnessTakeSettingsRequestMessage,
 } from './installs'
-import { ModelProbeRequestMessage } from './inventory'
 import { AgentRelayResultMessage } from './issues'
 import {
   MachineCommandCancelMessage,
@@ -149,7 +148,6 @@ export const ControlMessage = z.discriminatedUnion('type', [
   UsageRequestMessage,
   AgentQuotaRequestMessage,
   QuotaHistoryRequestMessage,
-  ModelProbeRequestMessage,
   UpdateGrantMessage,
   ImageUploadRequestMessage,
   SpawnMessage,

@@ -47,7 +47,6 @@ import {
   TELEMETRY_COMMANDS_TRPC,
 } from '../instance/registry'
 import { LOGS_COMMANDS_TRPC } from '../logs/registry'
-import { MODEL_COMMANDS_TRPC } from '../models/registry'
 import { PERF_COMMANDS_TRPC } from '../perf/commands'
 import { SETTINGS_COMMANDS_TRPC } from '../settings/registry'
 import { VAULT_COMMANDS_TRPC } from '../vault/registry'
@@ -60,7 +59,6 @@ const CONTRACTS = new Map<string, AnyCommandContract>(
     ...Object.values(SETUP_COMMANDS_TRPC),
     ...Object.values(TELEMETRY_COMMANDS_TRPC),
     ...Object.values(LOGS_COMMANDS_TRPC),
-    ...Object.values(MODEL_COMMANDS_TRPC),
     ...Object.values(PERF_COMMANDS_TRPC),
     ...Object.values(SETTINGS_COMMANDS_TRPC),
     ...Object.values(VAULT_COMMANDS_TRPC),

@@ -36,7 +36,7 @@ import {
   SEARCH_QUERIES,
   USAGE_QUERIES,
 } from './modules/misc-queries'
-import { modelFamilyProcedures } from './modules/models/trpc'
+import { MODEL_QUERIES } from './modules/models/queries'
 import { NOTICE_QUERIES } from './modules/notices/queries'
 import { operationProcedures } from './modules/operations/trpc'
 import { perfFamilyProcedures } from './modules/perf/trpc'
@@ -339,7 +339,7 @@ export const appRouter = t.router({
   usage: t.router(queryProcedures('usage', USAGE_QUERIES)),
   cost: t.router(queryProcedures('cost', COST_QUERIES)),
   quota: t.router(queryProcedures('quota', QUOTA_QUERIES)),
-  models: t.router(modelFamilyProcedures()),
+  models: t.router(queryProcedures('models', MODEL_QUERIES)),
   /** Named agent setups (POD-6107): people edit them, agents pick them. */
   agentProfiles: t.router(agentProfileFamilyProcedures()),
   /**

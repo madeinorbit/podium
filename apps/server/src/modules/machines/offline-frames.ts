@@ -108,7 +108,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   usageRequest: 'refuse',
   agentQuotaRequest: 'refuse',
   quotaHistoryRequest: 'refuse',
-  modelProbeRequest: 'refuse',
   imageUploadRequest: 'refuse',
   transcriptMirrorRead: 'refuse',
   scanReposRequest: 'refuse',

@@ -2,7 +2,7 @@
  * THE NON-SYNC COMMANDS ON THE RUNNING ROUTER (ADR 12 D8, POD-6360).
  *
  * Against `appRouter` with a real registry, because the claim is about what the
- * server SERVES: each of the 27 commands is reached through the front door, so a
+ * server SERVES: each declared command is reached through the front door, so a
  * caller the coarse check refuses gets a permission error, never a validation
  * error and never the handler.
  */
@@ -35,7 +35,6 @@ const PLAIN_COMMANDS = [
   'logs.forward',
   'logs.setDaemonLevel',
   'logs.setLevel',
-  'models.refresh',
   'perf.report',
   'perf.reset',
   'settings.clearSecret',
@@ -96,7 +95,7 @@ async function harness(opts: { capability: Capability; principal?: CommandPrinci
     memberCredentials: identity.credentials,
   })
   const repos = new RepoRegistry(registry, registry.sessionStore)
-  
+
   const users = registry.sessionStore.users
   const caller = appRouter.createCaller({
     registry,
@@ -145,7 +144,7 @@ afterEach(() => {
 
 describe('every non-sync command goes through the front door', () => {
   it('a system principal with garbage input is refused as unauthorized by all 35', async () => {
-    expect(PLAIN_COMMANDS).toHaveLength(35)
+    expect(PLAIN_COMMANDS).toHaveLength(34)
     const { caller } = await harness({
       capability: OPERATOR,
       principal: systemPrincipal(SELF_HOSTED_WORKSPACE_ID, 'test'),

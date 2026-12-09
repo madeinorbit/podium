@@ -174,8 +174,8 @@ export type HarnessDescriptorWire = z.infer<typeof HarnessDescriptorWire>
 // report (`machine-reports.ts`, `machineInventory` and
 // `machineHarnessDescriptors`): the daemon sets them when its probe finds them
 // changed, they wait on the machine until the server saved them, and the server
-// never asks for them. A person's "check again now" is the machine command
-// `machine.refresh` (`machine-commands.ts`).
+// never asks for them. A person's "check again now" is a machine query
+// (`machine-queries.ts`).
 
 /** The largest inventory body: about 15 KiB with five homes per harness; room for many more. */
 export const MACHINE_INVENTORY_REPORT_MAX_BYTES = 128 * 1024
@@ -195,35 +195,9 @@ export const MachineHarnessDescriptorsReport = z.object({
 })
 export type MachineHarnessDescriptorsReport = z.infer<typeof MachineHarnessDescriptorsReport>
 
-// ── Live model enumeration (POD-1466). Shaped differently from the inventory
-// above: inventory is a per-machine fact the daemon reports when it changed,
-// while the model lists are probed only when a client opens a picker — so this
-// pair is REQUEST-CORRELATED
-// (`requestId`) and settles through the one daemon-request broker.
-//
-// Which models a harness offers is a fact about the machine whose CLIs answered,
-// so only that machine's daemon can produce it. `machineId` is NOT on the wire:
-// the answering machine comes from the authenticated transport (daemon-mux), the
-// same rule every other daemon frame follows.
-
-// server -> daemon: "probe your local agent CLIs and tell me what they offer".
-export const ModelProbeRequestMessage = z.object({
-  type: z.literal('modelProbeRequest'),
-  requestId: z.string(),
-})
-export type ModelProbeRequestMessage = z.infer<typeof ModelProbeRequestMessage>
-
-// daemon -> server: the probe's result, keyed by agent kind. An agent that could
-// not be enumerated (CLI absent, not logged in, timeout) is simply absent.
-export const ModelProbeResultMessage = z.object({
-  type: z.literal('modelProbeResult'),
-  requestId: z.string(),
+/** The model lists returned by a machine probe, including its sign-in homes. */
+export const ModelCatalogProbeAnswer = z.object({
   byAgent: z.record(z.string(), z.array(ModelChoiceWire)),
-  /**
-   * The same per Podium home (credential management §10): home id → agent
-   * kind → models, for the homes this daemon holds. `byAgent` stays the
-   * harness's own directory, so an older server reads what it read before.
-   */
   byHome: z.record(z.string(), z.record(z.string(), z.array(ModelChoiceWire))).optional(),
 })
-export type ModelProbeResultMessage = z.infer<typeof ModelProbeResultMessage>
+export type ModelCatalogProbeAnswer = z.infer<typeof ModelCatalogProbeAnswer>

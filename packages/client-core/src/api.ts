@@ -1,3 +1,4 @@
+import type { MachineQueryApi } from './machine-queries'
 /**
  * Structural client API seam (arch-v2 P3, issue #192): the slice of the
  * server's tRPC router that the SHARED store/actions layer calls. Hand-written
@@ -124,17 +125,9 @@ export interface PodiumClientApi extends MachineQueryApi {
      *  as records; the answer is the scans' diagnostics, for the view that asked. */
     refreshRepos: ApiMutation<void, { diagnostics: GitDiscoveryDiagnosticWire[] }>
   }
+  machineQueries?: MachineQueryApi['machineQueries']
   models?: {
     catalog: ApiQuery<
-      { machineId?: MachineId } | undefined,
-      {
-        machineId: MachineId
-        byAgent: Record<string, ModelChoiceWire[]>
-        fetchedAt: number
-        version?: number
-      }
-    >
-    refresh: ApiMutation<
       { machineId?: MachineId } | undefined,
       {
         machineId: MachineId

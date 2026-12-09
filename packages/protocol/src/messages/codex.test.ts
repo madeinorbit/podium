@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  encodeDaemonMessage as encode,
-  parseControlMessage,
-  parseDaemonMessage,
-} from '../daemon'
+import { encodeDaemonMessage as encode, parseControlMessage, parseDaemonMessage } from '../daemon'
 import {
   CodexCompleteRequestMessage,
   CodexCompleteResultMessage,
@@ -58,20 +54,6 @@ describe('codex frames (POD-4750)', () => {
       error: 'Codex is not logged in on this machine — run `codex login`.',
     }
     expect(parseDaemonMessage(encode(failed))).toEqual(failed)
-  })
-
-  it('an OLDER frame (one that predates these arms) still parses', () => {
-    // The wire-compatibility rule: new arms are additive, so a frame written
-    // before POD-4750 parses exactly as before — widening the parser never
-    // reinterprets old bytes.
-    const older = { type: 'modelProbeRequest' as const, requestId: 'mp-9' }
-    expect(parseControlMessage(encode(older))).toEqual(older)
-    const olderReply = {
-      type: 'modelProbeResult' as const,
-      requestId: 'mp-9',
-      byAgent: {},
-    }
-    expect(parseDaemonMessage(encode(olderReply))).toEqual(olderReply)
   })
 
   it('a newer request carrying an unknown extra field still parses (strips it)', () => {

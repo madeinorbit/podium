@@ -27,7 +27,6 @@ import {
 } from '../instance/plain-family'
 import { LOCK_PLAIN_REGISTRATIONS } from '../lock/plain-family'
 import { LOGS_PLAIN_FAMILY } from '../logs/plain-family'
-import { MODEL_PLAIN_FAMILY } from '../models/plain-family'
 import { OPERATION_PLAIN_REGISTRATIONS } from '../operations/plain-family'
 import { PERF_PLAIN_FAMILY } from '../perf/plain-family'
 import { SESSION_PLAIN_REGISTRATIONS } from '../sessions/plain-family'
@@ -47,7 +46,6 @@ const registrations = (): readonly PlainRegistration[] => [
   ...plainFamilyRegistrations(HOST_PLAIN_FAMILY),
   ...LOCK_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(LOGS_PLAIN_FAMILY),
-  ...plainFamilyRegistrations(MODEL_PLAIN_FAMILY),
   ...OPERATION_PLAIN_REGISTRATIONS,
   ...plainFamilyRegistrations(PERF_PLAIN_FAMILY),
   ...SESSION_PLAIN_REGISTRATIONS,

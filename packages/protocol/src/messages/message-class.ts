@@ -207,7 +207,6 @@ export const CONTROL_PLANE_CLASS = {
   usageRequest: 'control.command',
   agentQuotaRequest: 'control.command',
   quotaHistoryRequest: 'control.command',
-  modelProbeRequest: 'control.command',
   imageUploadRequest: 'control.command',
   spawn: 'control.command',
   // A live session's access after a reconnect (credential management §8).
@@ -375,7 +374,6 @@ export const DAEMON_PLANE_CLASS = {
   usageResult: 'control.command',
   agentQuotaResult: 'control.command',
   quotaHistoryResult: 'control.command',
-  modelProbeResult: 'control.command',
   imageUploadResult: 'control.command',
   // Pairs with sessionResumeRefAck — host channel (ADR 7 D2).
   sessionResumeRef: 'control.command',

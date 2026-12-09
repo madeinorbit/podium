@@ -453,13 +453,6 @@ export {
   memoryUndoInput,
   memoryWriteInput,
 } from './memory/contracts'
-export {
-  MODEL_CONTRACT_NAMES,
-  MODEL_CONTRACTS,
-  type ModelContractName,
-  modelsRefreshContract,
-  modelsRefreshInput,
-} from './models/contracts'
 // The per-person notice inbox (POD-6881, credential management spec §13).
 export {
   NOTICE_SYNC_COMMANDS,

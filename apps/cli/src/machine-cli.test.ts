@@ -14,10 +14,10 @@ import {
 
 const NOW = Date.parse('2026-08-02T12:00:00.000Z')
 
-const ludovico: MachineWire = {
-  id: asMachineId('m-ludovico'),
-  name: 'ludovico',
-  hostname: 'ludovico',
+const studio: MachineWire = {
+  id: asMachineId('m-studio'),
+  name: 'studio',
+  hostname: 'studio',
   online: true,
   lastSeenAt: '2026-08-02T11:59:00.000Z',
   use: 'granted',
@@ -55,15 +55,15 @@ const quiet: MachineWire = {
 }
 
 const repos = [
-  { machineId: asMachineId('m-ludovico'), path: '/home/mgw/src/podium' },
-  { machineId: asMachineId('m-ludovico'), path: '/home/mgw/src/other' },
+  { machineId: asMachineId('m-studio'), path: '/home/mgw/src/podium' },
+  { machineId: asMachineId('m-studio'), path: '/home/mgw/src/other' },
 ]
 
 function fakeClient(machines: MachineWire[], repoRows = repos): MachineClient {
   return {
     machines: {
       listWithRepos: { query: async () => ({ machines, repos: repoRows }) },
-      reprobe: { mutate: async () => ({ requested: true }) },
+      reprobe: { mutate: async () => ({ changed: false }) },
     },
   }
 }
@@ -82,8 +82,8 @@ const seeOnly: MachineWire = {
 
 describe('renderMachines', () => {
   it('reports liveness, use decision, harness readiness and registered repos', () => {
-    const out = renderMachines([ludovico], repos, NOW)
-    expect(out).toContain('ludovico — online · use granted')
+    const out = renderMachines([studio], repos, NOW)
+    expect(out).toContain('studio — online · use granted')
     expect(out).toContain('linux/x64 · podium 0.1.2-edge.1')
     expect(out).toContain('claude-code 2.0.1: ready (a@example.com)')
     expect(out).toContain('codex 1.4.0: installed, NOT logged in')
@@ -126,18 +126,18 @@ describe('renderMachines', () => {
 
 describe('selectMachine', () => {
   it('matches on id, name and hostname', () => {
-    expect(selectMachine([ludovico, quiet], 'm-quiet')).toBe(quiet)
-    expect(selectMachine([ludovico, quiet], 'quiet-box')).toBe(quiet)
-    expect(selectMachine([ludovico, quiet], 'quiet-box.example.net')).toBe(quiet)
+    expect(selectMachine([studio, quiet], 'm-quiet')).toBe(quiet)
+    expect(selectMachine([studio, quiet], 'quiet-box')).toBe(quiet)
+    expect(selectMachine([studio, quiet], 'quiet-box.example.net')).toBe(quiet)
   })
 
   it('refuses a near-miss instead of guessing which host was meant', () => {
-    expect(() => selectMachine([ludovico, quiet], 'quiet')).toThrow(MachineCliError)
-    expect(() => selectMachine([ludovico, quiet], 'quiet')).toThrow(/visible: ludovico, quiet-box/u)
+    expect(() => selectMachine([studio, quiet], 'quiet')).toThrow(MachineCliError)
+    expect(() => selectMachine([studio, quiet], 'quiet')).toThrow(/visible: studio, quiet-box/u)
   })
 
   it('id wins over a name that collides with a different machine id', () => {
-    const decoy: MachineWire = { ...ludovico, id: asMachineId('quiet-box'), name: 'decoy' }
+    const decoy: MachineWire = { ...studio, id: asMachineId('quiet-box'), name: 'decoy' }
     expect(machineByRef([decoy, quiet], 'quiet-box')?.name).toBe('decoy')
   })
 })
@@ -159,21 +159,21 @@ describe('lastSeenDescription', () => {
 
 describe('runMachineCli', () => {
   it('lists by default and under an explicit `list`', async () => {
-    const bare = await runMachineCli([], fakeClient([ludovico, quiet]), NOW)
-    const explicit = await runMachineCli(['list'], fakeClient([ludovico, quiet]), NOW)
+    const bare = await runMachineCli([], fakeClient([studio, quiet]), NOW)
+    const explicit = await runMachineCli(['list'], fakeClient([studio, quiet]), NOW)
     expect(bare).toBe(explicit)
-    expect(bare).toContain('ludovico')
+    expect(bare).toContain('studio')
     expect(bare).toContain('quiet-box')
   })
 
   it('reads the fleet in ONE call, not a machine list plus an unscoped repo list', async () => {
-    const query = vi.fn(async () => ({ machines: [ludovico, quiet], repos }))
+    const query = vi.fn(async () => ({ machines: [studio, quiet], repos }))
     await runMachineCli(
       [],
       {
         machines: {
           listWithRepos: { query },
-          reprobe: { mutate: async () => ({ requested: true }) },
+          reprobe: { mutate: async () => ({ changed: false }) },
         },
       },
       NOW,
@@ -184,31 +184,31 @@ describe('runMachineCli', () => {
   })
 
   it('shows one machine, and only that machine', async () => {
-    const out = await runMachineCli(['show', 'quiet-box'], fakeClient([ludovico, quiet]), NOW)
+    const out = await runMachineCli(['show', 'quiet-box'], fakeClient([studio, quiet]), NOW)
     expect(out).toContain('quiet-box')
-    expect(out).not.toContain('ludovico')
+    expect(out).not.toContain('studio')
   })
 
   it('forces a re-probe for the selected machine', async () => {
-    const mutate = vi.fn(async () => ({ requested: true }))
-    const client = fakeClient([ludovico, quiet])
+    const mutate = vi.fn(async () => ({ changed: false }))
+    const client = fakeClient([studio, quiet])
     client.machines.reprobe = { mutate }
-    const out = await runMachineCli(['reprobe', 'ludovico'], client, NOW)
-    expect(mutate).toHaveBeenCalledWith({ id: ludovico.id })
-    expect(out).toContain('Inventory re-probe requested for ludovico')
+    const out = await runMachineCli(['reprobe', 'studio'], client, NOW)
+    expect(mutate).toHaveBeenCalledWith({ id: studio.id })
+    expect(out).toContain('Inventory checked for studio')
   })
 
   it('emits the server payload verbatim under --json', async () => {
-    const out = await runMachineCli(['list', '--json'], fakeClient([ludovico]), NOW)
+    const out = await runMachineCli(['list', '--json'], fakeClient([studio]), NOW)
     expect(JSON.parse(out)).toEqual({
       command: 'machine list',
       ok: true,
-      data: { machines: [ludovico], repos },
+      data: { machines: [studio], repos },
     })
   })
 
   it('rejects an unknown subcommand, an unknown option and a missing selector', async () => {
-    const client = fakeClient([ludovico])
+    const client = fakeClient([studio])
     await expect(runMachineCli(['reboot'], client, NOW)).rejects.toThrow(
       /unknown command 'reboot'/u,
     )
@@ -234,7 +234,7 @@ describe('runMachineCli', () => {
             throw new Error('must not be called')
           },
         },
-        reprobe: { mutate: async () => ({ requested: true }) },
+        reprobe: { mutate: async () => ({ changed: false }) },
       },
     }
     expect(await runMachineCli(['--help'], exploding, NOW)).toBe(machineHelpText())
@@ -252,14 +252,14 @@ it('reads harness versions and their first/last observations without treating un
       unverified: true,
     },
   ]
-  const client = fakeClient([{ ...ludovico, harnessVersions: harnesses }])
+  const client = fakeClient([{ ...studio, harnessVersions: harnesses }])
   const text = await runMachineCli(['harnesses'], client)
   expect(text).toContain('codex 0.154.0 · unverified (verified through 0.151.0)')
   expect(text).toContain('first seen 2026-09-16T10:00:00.000Z')
   expect(text).toContain('last seen 2026-09-16T11:00:00.000Z')
   expect(JSON.parse(await runMachineCli(['harnesses', '--json'], client))).toMatchObject({
     ok: true,
-    data: [{ machineId: ludovico.id, harnesses }],
+    data: [{ machineId: studio.id, harnesses }],
   })
 })
 
@@ -342,7 +342,7 @@ it('an operator adopts over authenticated HTTP without an agent relay', async ()
 describe('explicit machine supersession', () => {
   it('requires IDs and sends only the named identity pair', async () => {
     const old = { ...quiet, id: 'old-id', name: 'same laptop' } as MachineWire
-    const fresh = { ...ludovico, id: 'new-id', name: 'same laptop' } as MachineWire
+    const fresh = { ...studio, id: 'new-id', name: 'same laptop' } as MachineWire
     const calls: unknown[] = []
     const client = fakeClient([old, fresh])
     client.machines.supersede = {
@@ -402,12 +402,12 @@ describe('machine installs verbs', () => {
 
   it('lists an install whose updates belong to the vendor', async () => {
     const machine: MachineWire = {
-      ...ludovico,
+      ...studio,
       inventory: {
         os: 'linux',
         arch: 'x64',
         tools: [],
-        ...ludovico.inventory,
+        ...studio.inventory,
         agents: [
           {
             kind: 'cursor',
@@ -430,40 +430,38 @@ describe('machine installs verbs', () => {
       },
     }
     const client = fakeClient([machine])
-    const result = await runMachineCli(['installs', 'list', 'ludovico'], client)
+    const result = await runMachineCli(['installs', 'list', 'studio'], client)
     expect(result).toContain('installed by Podium · vendor updates')
     expect(result).toContain('Podium installed it once and leaves updates to the vendor.')
   })
 
   it('uses the public machine projection for operator installs commands', async () => {
-    const client = fakeClient([ludovico])
-    client.machines.list = { query: async () => [ludovico] }
+    const client = fakeClient([studio])
+    client.machines.list = { query: async () => [studio] }
     client.machines.listWithRepos = {
       query: async () => {
         throw new Error('relay-only proc')
       },
     }
-    expect(await runMachineCli(['installs', 'list', 'ludovico'], client)).toContain('your install')
+    expect(await runMachineCli(['installs', 'list', 'studio'], client)).toContain('your install')
   })
   it('surfaces a failed daemon action as a CLI failure', async () => {
     const client = {
-      ...fakeClient([ludovico]),
+      ...fakeClient([studio]),
       harnessInstalls: {
         action: { mutate: async () => ({ ok: false, error: 'vendor unavailable' }) },
       },
     }
     await expect(
-      runMachineCli(['installs', 'install', 'ludovico', 'codex', '--json'], client),
+      runMachineCli(['installs', 'install', 'studio', 'codex', '--json'], client),
     ).rejects.toThrow('vendor unavailable')
   })
   it('lists the reported state with and without JSON', async () => {
-    const client = fakeClient([ludovico])
-    expect(await runMachineCli(['installs', 'list', 'ludovico'], client)).toContain('your install')
-    const result = JSON.parse(
-      await runMachineCli(['installs', 'list', 'ludovico', '--json'], client),
-    )
-    expect(result).toMatchObject({ ok: true, data: { machineId: ludovico.id } })
-    expect(result.data.agents).toEqual(ludovico.inventory?.agents)
+    const client = fakeClient([studio])
+    expect(await runMachineCli(['installs', 'list', 'studio'], client)).toContain('your install')
+    const result = JSON.parse(await runMachineCli(['installs', 'list', 'studio', '--json'], client))
+    expect(result).toMatchObject({ ok: true, data: { machineId: studio.id } })
+    expect(result.data.agents).toEqual(studio.inventory?.agents)
   })
   it.each([
     'install',
@@ -475,14 +473,14 @@ describe('machine installs verbs', () => {
     'changes',
   ] as const)('%s works with and without JSON', async (action) => {
     const mutate = vi.fn(async () => ({ ok: true, outcome: 'confirmed' }))
-    const client = { ...fakeClient([ludovico]), harnessInstalls: { action: { mutate } } }
-    expect(await runMachineCli(['installs', action, 'ludovico', 'codex'], client)).toContain(
+    const client = { ...fakeClient([studio]), harnessInstalls: { action: { mutate } } }
+    expect(await runMachineCli(['installs', action, 'studio', 'codex'], client)).toContain(
       'codex: confirmed',
     )
     const result = JSON.parse(
-      await runMachineCli(['installs', action, 'ludovico', 'codex', '--json'], client),
+      await runMachineCli(['installs', action, 'studio', 'codex', '--json'], client),
     )
     expect(result).toMatchObject({ ok: true, data: { results: [{ harness: 'codex', ok: true }] } })
-    expect(mutate).toHaveBeenCalledWith({ action, machineId: ludovico.id, harness: 'codex' })
+    expect(mutate).toHaveBeenCalledWith({ action, machineId: studio.id, harness: 'codex' })
   })
 })

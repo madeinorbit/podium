@@ -56,7 +56,6 @@ import type {
   HomeRemoveResultMessage,
   InteractionAnswerOutcome,
   MachineUninstallResultMessage,
-  ModelChoiceWire,
   OauthLoopbackCallbackMessage,
   OauthLoopbackResultMessage,
   ObservationInputOrigin,
@@ -299,7 +298,6 @@ const USAGE = daemonRequestKind<{
 }>('us')
 const AGENT_QUOTA = daemonRequestKind<{ hostname: string; agents: AgentQuotaWire[] }>('aq')
 const QUOTA_HISTORY = daemonRequestKind<{ samples: QuotaHistorySampleWire[] }>('qh')
-const MODEL_PROBE = daemonRequestKind<Record<string, ModelChoiceWire[]>>('mp')
 /**
  * Server-side LLM over a catalog Codex login (POD-4750). The daemon's own
  * HTTPS budget is 110 s; this broker deadline sits above it at 125 s, so a
@@ -449,8 +447,6 @@ const RPC_REPLY_SETTLERS: { [K in SettledFrameType]: ReplySettler<K> } = {
     }),
   quotaHistoryResult: (broker, machineId, msg) =>
     void broker.settle(QUOTA_HISTORY, msg.requestId, machineId, { samples: msg.samples }),
-  modelProbeResult: (broker, machineId, msg) =>
-    void broker.settle(MODEL_PROBE, msg.requestId, machineId, msg.byAgent),
   codexCompleteResult: (broker, machineId, msg) =>
     void broker.settle(CODEX_COMPLETE, msg.requestId, machineId, payloadOf(msg)),
   gitStateProbeResult: (broker, machineId, msg) =>
@@ -929,29 +925,6 @@ export class DaemonRpcService {
       ),
     )
     return perMachine.flatMap((r) => r.samples)
-  }
-
-  /**
-   * ENUMERATE ONE MACHINE'S MODELS ON THAT MACHINE (POD-1466).
-   *
-   * The probe shells out to the agent CLIs, so it only ever sees the host it runs
-   * on: asking machine B's daemon is the ONLY way to learn machine B's models.
-   * `{}` on timeout — the caller (ModelCatalog) keeps its last-good snapshot for
-   * that machine rather than replacing it with an empty one, and the web falls
-   * back to its static per-agent catalog.
-   *
-   * The timeout is generous for the reason the probe's own is: a cold
-   * `cursor-agent models` plus the Anthropic model list can take several seconds,
-   * and this read is stale-while-revalidate — no client is blocked on it.
-   */
-  async modelProbe(machineId: MachineId): Promise<Record<string, ModelChoiceWire[]>> {
-    return await this.request(
-      MODEL_PROBE,
-      20_000,
-      () => ({}),
-      (requestId) => ({ type: 'modelProbeRequest', requestId }),
-      machineId,
-    )
   }
 
   /**

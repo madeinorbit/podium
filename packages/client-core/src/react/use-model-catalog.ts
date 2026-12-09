@@ -1,7 +1,12 @@
 import type { MachineId } from '@podium/model'
-import { MODEL_CATALOG_MAX_AGE_MS, type ModelChoiceWire } from '@podium/protocol'
+import {
+  MACHINE_QUERY_KINDS,
+  MODEL_CATALOG_MAX_AGE_MS,
+  type ModelChoiceWire,
+} from '@podium/protocol'
 import { useEffect, useState } from 'react'
 import type { PodiumClientApi } from '../api'
+import { askMachine } from '../machine-queries'
 import { useRequestClient } from './commands'
 
 export type ModelCatalog = Record<string, ModelChoiceWire[]>
@@ -75,7 +80,7 @@ function needsRefresh(snapshot: Snapshot): boolean {
 
 async function fetchCatalog(
   scope: CatalogScope,
-  api: NonNullable<PodiumClientApi['models']>,
+  client: PodiumClientApi,
   machineId: MachineId | undefined,
 ): Promise<void> {
   const key = cacheKey(machineId)
@@ -91,17 +96,31 @@ async function fetchCatalog(
     publishStatus(scope, key, 'loading')
     try {
       const input = machineId ? { machineId } : undefined
-      const snapshot = await api.catalog.query(input)
+      if (!client.models) throw new Error('Model catalog is unavailable.')
+      const snapshot = await client.models.catalog.query(input)
       if (!needsRefresh(snapshot)) {
         publish(scope, key, snapshot, 'ready')
         return
       }
       publish(scope, key, snapshot, 'loading')
       // A stale server read starts an SWR probe and returns the old value immediately.
-      // Join that same in-flight probe so this mounted picker receives the result now,
-      // rather than waiting for the next interval. The shared max age keeps the client
+      // Ask the machine for a current answer for this mounted picker. The shared max age keeps the client
       // and server on the same definition of stale.
-      const refreshed = await api.refresh.mutate(input)
+      if (!client.machineQueries) throw new Error('Machine queries are unavailable.')
+      const answer = await askMachine(
+        { machineQueries: client.machineQueries },
+        MACHINE_QUERY_KINDS.refreshModelCatalog,
+        snapshot.machineId,
+        {},
+      )
+      const changed = Object.keys(answer.byAgent).length > 0
+      const refreshed = changed
+        ? {
+            ...snapshot,
+            byAgent: { ...snapshot.byAgent, ...answer.byAgent },
+            fetchedAt: Date.now(),
+          }
+        : snapshot
       publish(scope, key, refreshed, needsRefresh(refreshed) ? 'unavailable' : 'ready')
     } catch {
       // Keep the last good catalog, but record the check so an unavailable server
@@ -141,8 +160,9 @@ export function useModelCatalogState<TApi extends PodiumClientApi = PodiumClient
       listeners.delete(subscriber)
       if (listeners.size === 0) scope.subscribers.delete(key)
     }
-  }, [key, machineId, scope, trpc])
+  }, [key, scope])
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: revision is the publication signal for the mutable request-answer maps.
   useEffect(() => {
     const api = (trpc as Partial<PodiumClientApi>).models
     if (!api) {
@@ -168,12 +188,12 @@ export function useModelCatalogState<TApi extends PodiumClientApi = PodiumClient
 
     if (delay > 0) {
       const timer = setTimeout(() => {
-        void fetchCatalog(scope, api, machineId)
+        void fetchCatalog(scope, trpc, machineId)
       }, delay)
       return () => clearTimeout(timer)
     }
 
-    void fetchCatalog(scope, api, machineId)
+    void fetchCatalog(scope, trpc, machineId)
   }, [key, machineId, revision, scope, trpc])
 
   const snapshot = scope.cache.get(key)
