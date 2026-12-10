@@ -229,7 +229,7 @@ export function createHeaderRepositoryRelations() {
           if (!candidate) continue
           // Handoff uses the longest containing worktree across repositories;
           // repository selection retains its first-group precedence. Both read
-          // the same maintained slots, including headless senders. A known
+          // the same maintained slots. A known
           // sender machine needs an exact peer; repository lookup accepts wildcard facts.
           if (
             candidate === exact &&

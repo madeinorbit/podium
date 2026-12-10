@@ -553,6 +553,15 @@ APPROVED_CONTRACT_STEPS.set(
   },
 )
 
+APPROVED_CONTRACT_STEPS.set(
+  'apps/server/src/migrations/drizzle/20261210142708_remove-headless-sessions/migration.sql',
+  {
+    reason:
+      'Operator decision 2026-12-10 (POD-8253): removes the internal tool-less session path after its sole caller was removed. Workspace-qualified cleanup removes retired rows and linked work before dropping the flag; the populated upgrade preserves ordinary driver-selected sessions and cross-workspace ID twins.',
+    admits: [{ kind: 'drop-column', table: 'sessions', column: 'headless' }],
+  },
+)
+
 /** The daemon chain's contract steps (POD-7685), each one reviewed decision like the server's. */
 export const DAEMON_APPROVED_CONTRACT_STEPS = new Map<string, ApprovedContractStep>([
   [

@@ -88,7 +88,7 @@ export interface MissionRowPresentation {
 export interface MissionHistory {
   /** Archived senders with a row. */
   readonly count: number
-  /** Of those, the ones a roster draws (neither headless nor a shell). */
+  /** Of those, the ones a roster draws (excluding shells). */
   readonly roster: number
   /** `newestSession` of the archived senders, by id. */
   readonly newest: string | undefined
@@ -1330,7 +1330,7 @@ class MissionIssueReader {
     return this.view.readHistoryRosterCount(this.id)
   }
   @lazy get menuHandoff(): MissionMenuHandoff | typeof LOADING {
-    // Every handoff subject, archived and headless ones included: through the
+    // Every handoff subject, archived ones included: through the
     // holding read of the issue's sessions, LOADING until the device holds
     // them all (POD-7580). One open menu, one issue's history.
     const senders = this.entity.handoffSessions.members
@@ -1583,7 +1583,7 @@ export class MissionViewReader {
    * tree brings every one a roster draws (`DECK_SESSION_WHERE`, which is
    * `onRoster`) and the policy every live or asking one, so this reads them
    * as they are in memory (`ready`) without holding the issue's archived
-   * history (POD-7580). A parked headless seat is in neither.
+   * history (POD-7580).
    */
   readPresent(id: string): readonly SessionView[] | typeof LOADING {
     const found: SessionView[] = []
@@ -1703,8 +1703,8 @@ export class MissionViewReader {
     // The present seats only: nothing below reads the archived ones, which
     // are held only while the archive is open (POD-7580).
     if (this.present(id) === LOADING) return LOADING
-    // Replica-derived member IDs exclude shells, but include archived/headless
-    // attachments. The drawn roster applies its additional headless filter.
+    // Replica-derived member IDs exclude shells, but include archived
+    // attachments. The drawn roster applies its seat rules.
     // Archived members contribute through their own cached facts.
     // Without archived members a heartbeat walks only seated ones.
     const members = this.issueMembers(id)

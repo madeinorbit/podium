@@ -86,7 +86,7 @@ export interface SessionQuestions {
   issueCloseCounts(issueId: string): IssueCloseMemberCounts
   referenceId(ref: string): string | undefined
   hasWithin(path: string): boolean
-  /** One unarchived, non-headless workspace fallback, preferring the shown tab. */
+  /** One unarchived workspace fallback, preferring the shown tab. */
   firstWithin(path: string, preferred?: string | null): string | undefined
   present(id: string): boolean
   setupAgent(): string | undefined

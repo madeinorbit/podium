@@ -129,7 +129,6 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
       .sort()
     expect(queued).toEqual(
       [
-        'headlessTurnAck',
         'kill',
         'reattach',
         'sessionAccessRefresh',

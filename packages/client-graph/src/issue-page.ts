@@ -277,7 +277,7 @@ function sessionsHolding(
  * The open seats of an issue, without its archived history: the issue's tree
  * (held from its top-level issue, one instance for the whole chain) comes
  * with every session the flight deck shows (`DECK_SESSION_WHERE`: not
- * archived, not headless, not a shell), and `session.live` (a policy
+ * archived, not a shell), and `session.live` (a policy
  * collection) holds every starting or live one, shells included. A hibernated
  * shell is the one open seat neither brings.
  */

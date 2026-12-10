@@ -18,8 +18,6 @@
  *   2. trigger the transcript-lake catch-up sweep
  *   3. reset + push relay priorities — a fresh daemon knows none of them
  *   4. PARK ARCHIVED SURVIVORS, so an archived row is stopped (POD-108)
- *   6. re-establish headless sessions: bound tails rebind, never-bound
- *      sessions re-send their establish frame
  *
  * Step 5, a reattach probe per session, is gone (POD-7684). The daemon holds its
  * sessions in its own database and picks the surviving ones up again by itself

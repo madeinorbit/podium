@@ -148,4 +148,3 @@ export interface ConversationSendOptions {
 export function nativeSessionCanInterrupt(status: string | undefined): boolean {
   return status === 'live' || status === 'starting'
 }
-

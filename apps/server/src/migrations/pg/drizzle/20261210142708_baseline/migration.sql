@@ -1491,7 +1491,6 @@ CREATE TABLE "sessions" (
 	"busy" boolean DEFAULT false NOT NULL,
 	"last_resumed_at" timestamp(3) with time zone,
 	"spawned_by" text COLLATE "C",
-	"headless" boolean DEFAULT false NOT NULL,
 	"issue_id" text COLLATE "C",
 	"stopped_at" timestamp(3) with time zone,
 	"stop_reason" text COLLATE "C",
@@ -2023,7 +2022,6 @@ CREATE INDEX "idx_sessions_refless_issue" ON "sessions" ("workspace_id","issue_i
 CREATE INDEX "idx_sessions_status" ON "sessions" ("workspace_id","status");--> statement-breakpoint
 CREATE INDEX "idx_sessions_last_active" ON "sessions" ("workspace_id","last_active_at");--> statement-breakpoint
 CREATE INDEX "idx_sessions_issue_archived" ON "sessions" ("workspace_id","issue_id","archived");--> statement-breakpoint
-CREATE INDEX "idx_sessions_headless" ON "sessions" ("workspace_id","headless") WHERE "headless" = true;--> statement-breakpoint
 CREATE INDEX "idx_sessions_asking" ON "sessions" ("workspace_id","asks_user") WHERE "asks_user" = true;--> statement-breakpoint
 CREATE INDEX "idx_sessions_credential" ON "sessions" ("workspace_id","credential_id") WHERE "credential_id" IS NOT NULL AND "deleted_at" IS NULL;--> statement-breakpoint
 CREATE INDEX "idx_sessions_stopping" ON "sessions" ("workspace_id") WHERE "stopping_json" IS NOT NULL;--> statement-breakpoint

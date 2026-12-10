@@ -370,12 +370,11 @@ const _splitDisjoint: _SplitDisjoint = true
  * every archive toggle into a detach/re-attach — a second maintenance path for
  * one edge — and the unread rollup (`issue.unread`) must still see archived
  * seats (explicit members minus shells, archived included). So `schema.ts`
- * filters only `headless`, and each view applies its own seat rule.
+ * keeps the membership, and each view applies its own seat rule.
  *
  * Not here: the time decay of finished runs (`sessionRetainsWorklistRow`'s
  * grace and unread windows, `visibility.ts:44-70`) — an R-VIS rule over
- * coarseNow applied on top of this — and headless, which the graph already
- * drops.
+ * coarseNow applied on top of this.
  */
 export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>): boolean {
   return session.archived !== true && session.agentKind !== 'shell'
@@ -383,8 +382,8 @@ export function isRowSeat(session: Pick<SliceSession, 'archived' | 'agentKind'>)
 
 /**
  * Whether a member session can name a draft: the legacy's `draftIssueLabel`
- * takes `sessionsForIssueNav(...)[0]`, which leaves out shells, archived and
- * headless sessions (client-core `session-ownership.ts:282-310`). POD-4572:
+ * takes `sessionsForIssueNav(...)[0]`, which leaves out shells and archived
+ * sessions (client-core `session-ownership.ts`). POD-4572:
  * taking the first member of any kind named three 4x drafts after a shell
  * (`i10142` "New Shell session" against the oracle's "New Codex session");
  * at 1x no draft's first member is a shell, so parity there could not see

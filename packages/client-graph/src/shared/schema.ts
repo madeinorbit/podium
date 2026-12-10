@@ -924,7 +924,7 @@ const DECLARED = defineSchema({
         to: 'session',
         inverse: 'missionIssue',
         lazy: true,
-        why: 'Every explicit mission sender, including headless and archived sessions; never cwd-only seats.',
+        why: 'Every explicit mission sender, including archived sessions; never cwd-only seats.',
         subsets: {
           agents: {
             fields: ['agentKind'],
@@ -1269,7 +1269,7 @@ const DECLARED = defineSchema({
         where: {
           fields: ['agentKind'],
           test: (row) => row['agentKind'] !== 'shell',
-          why: 'Replica issue membership includes raw headless/archived/resume-twin rows, excluding shells.',
+          why: 'Replica issue membership includes raw archived/resume-twin rows, excluding shells.',
         },
         why: 'The replica page membership contract before visual resume collapse.',
       }),
@@ -1296,7 +1296,7 @@ const DECLARED = defineSchema({
         ...link('session', 'issueId'),
         inverse: 'missionSessions',
         lazy: true,
-        why: 'missionSessionIndex uses explicit issueId ownership, including headless and archived sessions.',
+        why: 'missionSessionIndex uses explicit issueId ownership, including archived sessions.',
       }),
       handoffIssue: belongsTo({
         to: 'issue',
@@ -1306,7 +1306,7 @@ const DECLARED = defineSchema({
         where: {
           fields: ['agentKind', 'harnessHandoff'],
           test: (row) => row['agentKind'] !== 'shell' && row['harnessHandoff'] === true,
-          why: 'The manifest capability decides handoff subjects, including archived and headless attachments.',
+          why: 'The manifest capability decides handoff subjects, including archived attachments.',
         },
         why: 'Menu handoff eligibility without loading the issue session history.',
       }),

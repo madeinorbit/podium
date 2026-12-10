@@ -475,9 +475,7 @@ export interface HeadlessRuntime {
   createWithId(sessionId: SessionId, spec: SessionSpec): Promise<AgentSessionHandle>
   resumeWithId(sessionId: SessionId, ref: ResumeRef, spec: SessionSpec): Promise<AgentSessionHandle>
   adopt(binding: SessionBinding): Promise<AgentSessionHandle>
-  /** Release a turn's host on exact identity match; rejects otherwise and
-   *  retains. The WS ack verb for this is a filed gap — today the legacy
-   *  `headlessTurnAck` frame is the one caller. */
+  /** Release a hosted driver's turn on exact identity match; rejects otherwise. */
   acknowledge(identity: HostedTurnIdentity): Promise<void>
   clear(sessionId: SessionId): void
   dispose(): void

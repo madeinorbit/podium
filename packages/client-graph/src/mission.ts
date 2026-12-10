@@ -76,7 +76,7 @@ export function createMissionViews(pool: MobxPool): MissionViews {
         stack.push(child.id)
     }
     // Only sessions of admitted members can supply provenance. The declared
-    // relation includes archived/headless senders and applies resume collapse.
+    // relation includes archived senders and applies resume collapse.
     // Never recurse through formal children of a provenance-only member.
     for (const id of ids) {
       for (const sessionId of pool.graph.many('issue', id, MISSION_SCHEMA.members.sessions)) {

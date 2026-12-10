@@ -276,7 +276,7 @@ export function sessionBelongsToIssue(
  *  sessions with `issueId === issue.id` are first-class members; sessions with NO
  *  issueId fall back to cwd containment in the issue's worktree (legacy). A session
  *  attached to a DIFFERENT issue never shows here even if its cwd is contained.
- *  Archived + headless sessions are always excluded; shells are excluded by default
+ *  Archived sessions are always excluded; shells are excluded by default
  *  (sidebar policy) — the workspace tab strip opts them back in. */
 export function sessionsForIssueNav(
   issue: IssueMembershipRef,

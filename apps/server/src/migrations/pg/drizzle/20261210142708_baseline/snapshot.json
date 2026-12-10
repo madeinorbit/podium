@@ -1,7 +1,13 @@
 {
   "version": "8",
   "dialect": "postgres",
+<<<<<<<< HEAD:apps/server/src/migrations/pg/drizzle/20261210140239_baseline/snapshot.json
   "id": "5b7932e4-8ade-4247-8d43-d1cffdb7b628",
+|||||||| parent of b86004ab15 (Retire flagged rows before schema contraction):apps/server/src/migrations/pg/drizzle/20261210135954_baseline/snapshot.json
+  "id": "49810357-9fc2-4737-8e33-f77338623282",
+========
+  "id": "6864c0a0-2ed7-4635-8d14-079ac87a7418",
+>>>>>>>> b86004ab15 (Retire flagged rows before schema contraction):apps/server/src/migrations/pg/drizzle/20261210142708_baseline/snapshot.json
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
@@ -14485,19 +14491,6 @@
       "table": "sessions"
     },
     {
-      "type": "boolean",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "false",
-      "generated": null,
-      "identity": null,
-      "name": "headless",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "sessions"
-    },
-    {
       "type": "text COLLATE \"C\"",
       "typeSchema": null,
       "notNull": false,
@@ -23176,34 +23169,6 @@
       "method": "btree",
       "concurrently": false,
       "name": "idx_sessions_issue_archived",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "sessions"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "workspace_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        },
-        {
-          "value": "headless",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": "\"headless\" = true",
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "idx_sessions_headless",
       "entityType": "indexes",
       "schema": "public",
       "table": "sessions"

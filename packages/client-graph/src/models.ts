@@ -992,7 +992,7 @@ export class IssueModel extends EntityModel {
   // Session target: where "go to session" lands for this task.
   /** This task's own visible live seat, in the dock roster's contract order:
    * the coordinator when it is one of them, else the most recently active
-   * (ties keep the collapse order). Headless seats cannot be opened; a seat
+   * (ties keep the collapse order). A seat
    * still loading is skipped until it lands. Undefined without a visible seat.
    * LOADING until the device holds the issue's tree: held from its top-level
    * issue, one instance for the whole parent chain, it comes with every
@@ -1046,7 +1046,7 @@ export class IssueModel extends EntityModel {
     return null
   }
 
-  // Links: raw page membership includes headless, history and resume twins.
+  // Links: raw page membership includes history and resume twins.
   get memberCount(): number {
     return this.host.relations.size('issue', this.id, 'pageSessions')
   }
@@ -2009,7 +2009,7 @@ export class SessionModel extends EntityModel {
     return this.computingDeadline !== undefined && !this.host.inputs.passed(this.computingDeadline)
   }
 
-  /** Formal task progress counts confirmed non-shell, non-headless agents. */
+  /** Formal task progress counts confirmed non-shell agents. */
   @lazy
   get confirmedWorking(): boolean {
     return this.agentKind !== 'shell' && this.computingFresh
