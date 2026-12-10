@@ -26,14 +26,17 @@ DELETE FROM applied_mutations WHERE proc LIKE 'settings.telegram%';--> statement
 -- Historical preference payloads and receipts can still contain the former routing leaves.
 UPDATE changes SET payload = json_remove(payload,
   '$.notifications.telegramChatId', '$.notifications.telegramBotToken',
+  '$."notifications.telegramChatId"', '$."notifications.telegramBotToken"',
   '$.settings.notifications.telegramChatId', '$.settings.notifications.telegramBotToken')
 WHERE entity IN ('userPreferences', 'instancePreferences', 'settings') AND json_valid(payload);--> statement-breakpoint
 UPDATE applied_mutations SET result = json_remove(result,
   '$.notifications.telegramChatId', '$.notifications.telegramBotToken',
+  '$."notifications.telegramChatId"', '$."notifications.telegramBotToken"',
   '$.settings.notifications.telegramChatId', '$.settings.notifications.telegramBotToken')
 WHERE json_valid(result);--> statement-breakpoint
 UPDATE upstream_outbox SET input = json_remove(input,
   '$.notifications.telegramChatId', '$.notifications.telegramBotToken',
+  '$."notifications.telegramChatId"', '$."notifications.telegramBotToken"',
   '$.settings.notifications.telegramChatId', '$.settings.notifications.telegramBotToken',
   '$.patch.notifications.telegramChatId', '$.patch.notifications.telegramBotToken',
   '$.patch."notifications.telegramChatId"', '$.patch."notifications.telegramBotToken"')

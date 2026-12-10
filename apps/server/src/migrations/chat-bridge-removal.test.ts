@@ -26,6 +26,12 @@ it('removes old chat storage and credentials while preserving each workspace’s
       ntfyTopic: 'keep-topic',
     }
     const oldSettings = JSON.stringify({ notifications: oldNotifications, other: 'keep' })
+    const oldPreference = JSON.stringify({
+      userId: 'member',
+      [fixture.secretKey]: 'retired-secret-canary',
+      [fixture.routeKey]: 'retired-route-canary',
+      'notifications.ntfyTopic': 'keep-topic',
+    })
     insert(db, 'server_secrets', {
       key: fixture.secretKey,
       value: 'retired-secret-canary',
@@ -98,7 +104,7 @@ it('removes old chat storage and credentials while preserving each workspace’s
         entity: 'userPreferences',
         entity_id: 'member',
         op: 'upsert',
-        payload: oldSettings,
+        payload: oldPreference,
         event_time: 1,
       })
       insert(db, 'sessions', {
@@ -161,7 +167,10 @@ it('removes old chat storage and credentials while preserving each workspace’s
       expect(JSON.parse(read('upstream_outbox')[0]!.input as string)).toEqual({
         settings: remaining,
       })
-      expect(JSON.parse(read('changes')[0]!.payload as string)).toEqual(remaining)
+      expect(JSON.parse(read('changes')[0]!.payload as string)).toEqual({
+        userId: 'member',
+        'notifications.ntfyTopic': 'keep-topic',
+      })
       expect(JSON.parse(read('workspace_meta')[0]!.value as string)).toEqual(remaining)
     }
     expect(db.prepare('PRAGMA integrity_check').get()).toEqual({ integrity_check: 'ok' })
