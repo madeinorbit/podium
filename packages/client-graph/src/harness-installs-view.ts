@@ -64,6 +64,7 @@ export interface HarnessAnswer {
   readonly commandId?: string
 }
 
+// side-state: declaration: the two actions that are machine queries, fixed at load
 const QUERY_ACTIONS = new Set<HarnessAction>(['home-info', 'changes'])
 
 /**

@@ -25,6 +25,7 @@ export interface HarnessFixtureAnswer {
   readonly changes?: readonly HarnessCommandChange[]
 }
 
+// side-state: declaration: each harness command kind's action, fixed at load
 const ACTION_OF = new Map(
   (Object.entries(HARNESS_COMMAND_KINDS) as [HarnessInstallAction, string][]).map(
     ([action, kind]) => [kind, action],
@@ -90,6 +91,7 @@ export class HarnessCommandsFixture {
   /** Newest first. An observable array: a create adds one in place. */
   @observable accessor records: FixtureCommandRecord[] = []
   /** The records by id, for a cancel. */
+  // side-state: identity: the same records the observable array holds, found by id for a cancel
   private readonly byId = new Map<string, FixtureCommandRecord>()
   readonly asks: HarnessCommandAsk[] = []
   readonly cancels: string[] = []
