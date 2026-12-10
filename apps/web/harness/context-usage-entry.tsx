@@ -30,9 +30,20 @@ if (params.has('saved')) {
   const at = Date.now() - 5 * 60_000
   fixture.publish(undefined)
   fixture.live.online(fixture.row.machineId, false)
-  fixture.live.live.applyTopic('session.contextUse', fixture.row.sessionId,
-    unknownReading(at, { usedTokens: 42_000, capacityTokens: 100_000, percent: 42,
-      measuredAt: new Date(at).toISOString() }, at))
+  fixture.live.live.applyTopic(
+    'session.contextUse',
+    fixture.row.sessionId,
+    unknownReading(
+      at,
+      {
+        usedTokens: 42_000,
+        capacityTokens: 100_000,
+        percent: 42,
+        measuredAt: new Date(at).toISOString(),
+      },
+      at,
+    ),
+  )
 }
 if (params.has('busy')) fixture.setBusy(true)
 const provider = createSidebarFixture(0, Date.parse(measured.sample.at), true)

@@ -1655,12 +1655,13 @@ export class SessionModel extends EntityModel {
   }
   @lazy private get contextUsingSaved(): boolean {
     const condition = this.contextReading
-    const percent = condition?.known && !this.contextSessionUnavailable
-      ? condition.value.context?.status === 'available' ||
-        condition.value.context?.status === 'stale'
-        ? condition.value.context.occupancy.percent?.value
-        : condition.value.contextUsagePercent
-      : undefined
+    const percent =
+      condition?.known && !this.contextSessionUnavailable
+        ? condition.value.context?.status === 'available' ||
+          condition.value.context?.status === 'stale'
+          ? condition.value.context.occupancy.percent?.value
+          : condition.value.contextUsagePercent
+        : undefined
     return percent === undefined && this.savedContextUse !== undefined
   }
   /** The saved source's observation time, used only to label historical output. */

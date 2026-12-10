@@ -32,7 +32,10 @@ const ContextLastKnownAge = observer(function ContextLastKnownAge({
   const now = useAgeNow(at ?? 0, 0, at !== undefined)
   return at === undefined ? null : (
     <p className="text-text-dim">
-      Last known · <time dateTime={new Date(at).toISOString()}>{relativeTime(new Date(at).toISOString(), now)}</time>
+      Last known ·{' '}
+      <time dateTime={new Date(at).toISOString()}>
+        {relativeTime(new Date(at).toISOString(), now)}
+      </time>
     </p>
   )
 })
