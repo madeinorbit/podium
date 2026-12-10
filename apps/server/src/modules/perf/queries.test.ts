@@ -21,6 +21,7 @@ import { workspaceWriteMetrics } from '../../store/executor/workspace-write-metr
 import type { PerfState } from './commands'
 import { PERF_QUERIES } from './queries'
 import { PerfRegistry } from './registry'
+import { DEPLOYMENT } from './registry'
 
 const WINDOW = {
   at: 1_800_000_060_000,
@@ -72,6 +73,18 @@ const stateWith = (over: Partial<PerfState> = {}): PerfState => ({
 const snapshotOf = (state: PerfState) => PERF_QUERIES.snapshot.run(state, {})
 
 describe('perf.snapshot loop section', () => {
+  it('keeps every self-hosted snapshot field, including deployment timings and the process loop', () => {
+    const state = stateWith({
+      loopAccounting: handleWith({ level: 'accounting', component: 'server', windows: [WINDOW], minutes: [MINUTE] }),
+    })
+    state.perf.record('rpc', 'self-hosted.rpc', 12, DEPLOYMENT)
+    state.perf.record('phase', 'self-hosted.phase', 34, DEPLOYMENT)
+    const snapshot = snapshotOf(state)
+    expect(Object.keys(snapshot).sort()).toEqual(['byPrincipal', 'clientSwitches', 'loop', 'phases', 'rpc', 'sinceAt', 'workspaceWrites'])
+    expect(snapshot.rpc?.['self-hosted.rpc']?.lastMs).toBe(12)
+    expect(snapshot.phases?.['self-hosted.phase']?.lastMs).toBe(34)
+    expect(snapshot.loop?.server).toEqual({ windows: [WINDOW], minutes: [MINUTE] })
+  })
   it('reads workspace write metrics only for the transport-selected workspace', () => {
     const own = asWorkspaceId('ws_perf_own')
     const other = asWorkspaceId('ws_perf_other')

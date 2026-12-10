@@ -1,10 +1,14 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
-import { transferHandoffPackage, verifiedBundleBases, verifiedCommonBundleBases } from './handoff-transfer'
+import {
+  transferHandoffPackage,
+  verifiedBundleBases,
+  verifiedCommonBundleBases,
+} from './handoff-transfer'
 
 it('stages self-hosted packages in the workspace folder and removes them after a failed push', async () => {
   const root = mkdtempSync(join(tmpdir(), 'handoff-workspace-'))
@@ -13,19 +17,25 @@ it('stages self-hosted packages in the workspace folder and removes them after a
   const payload = Buffer.from('local package')
   const dir = join(root, 'handoff', SELF_HOSTED_WORKSPACE_ID)
   try {
-    await expect(transferHandoffPackage({
-      workspaceId: SELF_HOSTED_WORKSPACE_ID,
-      stageToken: asSessionId('same-session'), sourceMachineId: asMachineId('source'), targetMachineId: asMachineId('target'), sourceStagePath: '/package.tgz', sizeBytes: payload.length,
-      rpc: {
-        handoffReadChunk: async () => ({ ok: true, data: payload.toString('base64') }),
-        handoffWriteChunk: async () => {
-          const files = readdirSync(dir)
-          expect(files).toHaveLength(1)
-          expect(readFileSync(join(dir, files[0]!)).equals(payload)).toBe(true)
-          return { ok: false, error: 'target disconnected' }
+    await expect(
+      transferHandoffPackage({
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        stageToken: asSessionId('same-session'),
+        sourceMachineId: asMachineId('source'),
+        targetMachineId: asMachineId('target'),
+        sourceStagePath: '/package.tgz',
+        sizeBytes: payload.length,
+        rpc: {
+          handoffReadChunk: async () => ({ ok: true, data: payload.toString('base64') }),
+          handoffWriteChunk: async () => {
+            const files = readdirSync(dir)
+            expect(files).toHaveLength(1)
+            expect(readFileSync(join(dir, files[0]!)).equals(payload)).toBe(true)
+            return { ok: false, error: 'target disconnected' }
+          },
         },
-      },
-    })).rejects.toThrow('target disconnected')
+      }),
+    ).rejects.toThrow('target disconnected')
     expect(readdirSync(join(root, 'handoff'))).toEqual([SELF_HOSTED_WORKSPACE_ID])
     expect(readdirSync(dir)).toEqual([])
   } finally {

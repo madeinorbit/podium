@@ -1,8 +1,8 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
 import { asWorkspaceId } from '@podium/model'
+import { afterEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import {
   MobileClientVersions,
@@ -35,7 +35,9 @@ function fixture() {
     setNow: (time: number) => {
       now = time
     },
-    read: () => mobileVersionHistory(JSON.parse(readFileSync(path, 'utf8')) as MobileVersionFile, A) ?? tracker.snapshot(A),
+    read: () =>
+      mobileVersionHistory(JSON.parse(readFileSync(path, 'utf8')) as MobileVersionFile, A) ??
+      tracker.snapshot(A),
   }
 }
 
@@ -201,7 +203,15 @@ describe('mobile release adoption evidence', () => {
       schema: 1,
       observedSince: start,
       updatedAt: start,
-      versions: [{ appVersion: '1.0.0+12', firstSeenAt: start, lastSeenAt: start, connections: 3, connected: 1 }],
+      versions: [
+        {
+          appVersion: '1.0.0+12',
+          firstSeenAt: start,
+          lastSeenAt: start,
+          connections: 3,
+          connected: 1,
+        },
+      ],
     }
     writeFileSync(path, JSON.stringify(old))
     const migrated = new MobileClientVersions(path, () => start + DAY)
@@ -210,14 +220,25 @@ describe('mobile release adoption evidence', () => {
     expect(file.schema).toBe(2)
     expect(file).not.toHaveProperty('versions')
     expect(file.workspaces).toEqual([
-      { workspaceId: SELF_HOSTED_WORKSPACE_ID, observedSince: start + DAY, updatedAt: start + DAY, versions: [{ ...old.versions[0], connected: 0 }] },
+      {
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        observedSince: start + DAY,
+        updatedAt: start + DAY,
+        versions: [{ ...old.versions[0], connected: 0 }],
+      },
     ])
     expect(migrated.snapshot(B).versions).toEqual([])
     migrated.connected(B, 'same-client', { role: 'mobile', v: '1.0.0+13' })
     migrated.close()
     const reopened = new MobileClientVersions(path, () => start + 2 * DAY)
     trackers.push(reopened)
-    expect(reopened.snapshot(SELF_HOSTED_WORKSPACE_ID).versions[0]).toMatchObject({ appVersion: '1.0.0+12', connections: 3 })
-    expect(reopened.snapshot(B).versions[0]).toMatchObject({ appVersion: '1.0.0+13', connections: 1 })
+    expect(reopened.snapshot(SELF_HOSTED_WORKSPACE_ID).versions[0]).toMatchObject({
+      appVersion: '1.0.0+12',
+      connections: 3,
+    })
+    expect(reopened.snapshot(B).versions[0]).toMatchObject({
+      appVersion: '1.0.0+13',
+      connections: 1,
+    })
   })
 })

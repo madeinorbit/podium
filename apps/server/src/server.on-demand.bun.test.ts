@@ -13,17 +13,25 @@
  *   of a workspace already live, whose idle time they therefore do not move (acceptance 4).
  */
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asIssueId, asMachineId, asSessionId, asUserId, asWorkspaceId } from '@podium/model'
-import { CAP_MACHINE_QUERIES_V1, CAP_REPO_ROOT_CHECK, type ClientSwitchTrace } from '@podium/protocol'
+import {
+  CAP_MACHINE_QUERIES_V1,
+  CAP_REPO_ROOT_CHECK,
+  type ClientSwitchTrace,
+} from '@podium/protocol'
 import type { LoopAccountingHandle } from '@podium/runtime/loop-accounting'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import WebSocket from 'ws'
 import { userCommandPrincipal } from './command-principal'
 import { IN_PROCESS_DAEMON_LINK } from './gateway/daemon-link-kind'
-import { MobileClientVersions, type MobileVersionFile, mobileVersionHistory } from './gateway/mobile-client-versions'
+import {
+  MobileClientVersions,
+  type MobileVersionFile,
+  mobileVersionHistory,
+} from './gateway/mobile-client-versions'
 import { perfPrincipal } from './modules/perf/principal'
 import { DEPLOYMENT, perf } from './modules/perf/registry'
 import { transferHandoffPackage } from './modules/sessions/handoff-transfer'
@@ -213,16 +221,57 @@ for (const engine of ['sqlite', 'pg'] as const) {
       } as unknown as LoopAccountingHandle
       try {
         const callers = []
-        for (const [held, tag, utilizationPct] of [[a, 'a', 13], [b, 'b', 71]] as const) {
+        for (const [held, tag, utilizationPct] of [
+          [a, 'a', 13],
+          [b, 'b', 71],
+        ] as const) {
           const { registry, repos, data } = held.workspace
           const store = data.store
-          await memberFacts(store).create({ id: memberId, displayName: `${tag} member`, role: 'member', createdAt: '2026-12-01T00:00:00.000Z', disabledAt: null })
-          await store.machines.upsertMachine({ id: machineId, name: `${tag} machine`, hostname: 'machine.example.com', tokenHash: `${tag}-token`, ownerUserId: memberId })
+          await memberFacts(store).create({
+            id: memberId,
+            displayName: `${tag} member`,
+            role: 'member',
+            createdAt: '2026-12-01T00:00:00.000Z',
+            disabledAt: null,
+          })
+          await store.machines.upsertMachine({
+            id: machineId,
+            name: `${tag} machine`,
+            hostname: 'machine.example.com',
+            tokenHash: `${tag}-token`,
+            ownerUserId: memberId,
+          })
           await store.repos.addRepo(root, machineId)
           const repo = (await store.repos.listRepos(machineId)).find((row) => row.path === root)!
           await seedRows(store, async () => {
-            await store.issues.upsertIssue(scope, issueRowFixture({ id: issueId, ownerUserId: memberId, createdByActor: memberId, createdByOnBehalfOf: memberId, repoPath: root, repoId: repo.repoId, title: `${tag} issue`, machineId, parentId: null, blockedBy: [], humanQuestionAskedBy: null }))
-            const resident = new Session({ sessionId, ownerUserId: memberId, agentKind: 'codex', cwd: root, title: `${tag} session`, origin: { kind: 'spawn' }, createdAt: '2026-12-01T00:00:00.000Z', geometry: { cols: 80, rows: 24 }, machineId, toDaemon: () => {} })
+            await store.issues.upsertIssue(
+              scope,
+              issueRowFixture({
+                id: issueId,
+                ownerUserId: memberId,
+                createdByActor: memberId,
+                createdByOnBehalfOf: memberId,
+                repoPath: root,
+                repoId: repo.repoId,
+                title: `${tag} issue`,
+                machineId,
+                parentId: null,
+                blockedBy: [],
+                humanQuestionAskedBy: null,
+              }),
+            )
+            const resident = new Session({
+              sessionId,
+              ownerUserId: memberId,
+              agentKind: 'codex',
+              cwd: root,
+              title: `${tag} session`,
+              origin: { kind: 'spawn' },
+              createdAt: '2026-12-01T00:00:00.000Z',
+              geometry: { cols: 80, rows: 24 },
+              machineId,
+              toDaemon: () => {},
+            })
             resident.issueId = issueId
             resident.status = 'hibernated'
             await store.sessions.upsertSession(scope, resident.toRow())
@@ -231,24 +280,74 @@ for (const engine of ['sqlite', 'pg'] as const) {
             if (message.type !== 'machineQuery' || message.kind !== 'file.search') return
             asks[tag]++
             expect(message.request).toMatchObject({ cwd: root, repoRoot: root })
-            void registry.gateway.routeDaemonFrame(machineId, { type: 'machineQueryAnswer', id: message.id, ok: true, answer: { paths: [`${tag}-only.ts`] } })
+            void registry.gateway.routeDaemonFrame(machineId, {
+              type: 'machineQueryAnswer',
+              id: message.id,
+              ok: true,
+              answer: { paths: [`${tag}-only.ts`] },
+            })
           }
           registry.daemonLinks.connected(machineId, IN_PROCESS_DAEMON_LINK, send)
-          await registry.gateway.attachDaemon(machineId, send, [CAP_MACHINE_QUERIES_V1, CAP_REPO_ROOT_CHECK])
+          await registry.gateway.attachDaemon(machineId, send, [
+            CAP_MACHINE_QUERIES_V1,
+            CAP_REPO_ROOT_CHECK,
+          ])
           await registry.modules.hosts.onHostMetrics(machineId, {
-            hostname: 'machine.example.com', sampledAt: '2026-12-01T00:00:00.000Z',
+            hostname: 'machine.example.com',
+            sampledAt: '2026-12-01T00:00:00.000Z',
             memory: { totalBytes: 0, availableBytes: 0, swapTotalBytes: 0, swapFreeBytes: 0 },
-            loop: { at: '2026-12-01T00:00:00.000Z', component: 'daemon', level: 'accounting', utilizationPct, blockedPct: 0, stalls: 0, stallP50Ms: 0, stallP99Ms: 0, stallMaxMs: 0, heapUsedBytes: 0, rssBytes: 0, selfCostPct: 0 },
+            loop: {
+              at: '2026-12-01T00:00:00.000Z',
+              component: 'daemon',
+              level: 'accounting',
+              utilizationPct,
+              blockedPct: 0,
+              stalls: 0,
+              stallP50Ms: 0,
+              stallP99Ms: 0,
+              stallMaxMs: 0,
+              heapUsedBytes: 0,
+              rssBytes: 0,
+              selfCostPct: 0,
+            },
           })
           const principal = userCommandPrincipal(data.id, memberId, 'member')
-          const caller = appRouter.createCaller({ registry, repos, capability: principal.capability, principal, boundWorkspace: data.id, loopAccounting: accounting })
+          const caller = appRouter.createCaller({
+            registry,
+            repos,
+            capability: principal.capability,
+            principal,
+            boundWorkspace: data.id,
+            loopAccounting: accounting,
+          })
           callers.push(caller)
-          const trace: ClientSwitchTrace = { switchId: `${tag}-switch`, startedAt: 1, sessionId, issueId, mode: 'chat', cold: false, totalMs: utilizationPct, timedOut: false, marks: [], meta: { workspaceContent: `${tag}-content` } }
+          const trace: ClientSwitchTrace = {
+            switchId: `${tag}-switch`,
+            startedAt: 1,
+            sessionId,
+            issueId,
+            mode: 'chat',
+            cold: false,
+            totalMs: utilizationPct,
+            timedOut: false,
+            marks: [],
+            meta: { workspaceContent: `${tag}-content` },
+          }
           await caller.perf.report(trace)
         }
-        const query = { machineId, kind: 'file.search', request: { cwd: root, query: '', limit: 10 } }
-        expect(await callers[0]!.machineQueries.ask(query)).toEqual({ ok: true, answer: { paths: ['a-only.ts'] } })
-        expect(await callers[1]!.machineQueries.ask(query)).toEqual({ ok: true, answer: { paths: ['b-only.ts'] } })
+        const query = {
+          machineId,
+          kind: 'file.search',
+          request: { cwd: root, query: '', limit: 10 },
+        }
+        expect(await callers[0]!.machineQueries.ask(query)).toEqual({
+          ok: true,
+          answer: { paths: ['a-only.ts'] },
+        })
+        expect(await callers[1]!.machineQueries.ask(query)).toEqual({
+          ok: true,
+          answer: { paths: ['b-only.ts'] },
+        })
         expect(asks).toEqual({ a: 1, b: 1 })
         const refA = perfPrincipal(A, { kind: 'user', user: memberId } as never)
         const refB = perfPrincipal(B, { kind: 'user', user: memberId } as never)
@@ -274,7 +373,10 @@ for (const engine of ['sqlite', 'pg'] as const) {
         expect(perf.snapshot().byPrincipal[refA.digest]).toBeUndefined()
         expect(perfPrincipal(A, { kind: 'user', user: memberId } as never)).not.toBe(refA)
         expect(perfPrincipal(B, { kind: 'user', user: memberId } as never)).toBe(refB)
-        expect(await callers[1]!.machineQueries.ask(query)).toEqual({ ok: true, answer: { paths: ['b-only.ts'] } })
+        expect(await callers[1]!.machineQueries.ask(query)).toEqual({
+          ok: true,
+          answer: { paths: ['b-only.ts'] },
+        })
         expect(asks).toEqual({ a: 1, b: 2 })
       } finally {
         a.release({ linger: false })
@@ -292,11 +394,19 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const versionsPath = join(stateDir, 'workspace-version-fixture.json')
       const versions = new MobileClientVersions(versionsPath)
       try {
-        for (const [data, version] of [[a.workspace, '1.0.0+12'], [b.workspace, '1.0.0+13']] as const) {
+        for (const [data, version] of [
+          [a.workspace, '1.0.0+12'],
+          [b.workspace, '1.0.0+13'],
+        ] as const) {
           versions.connected(data.id, 'same-client', { role: 'mobile', v: version })
           const payload = Buffer.from(`${data.id}-package`)
           await transferHandoffPackage({
-            workspaceId: data.id, stageToken: asSessionId('same-session'), sourceMachineId: asMachineId('same-source'), targetMachineId: asMachineId('same-target'), sourceStagePath: '/package.tgz', sizeBytes: payload.length,
+            workspaceId: data.id,
+            stageToken: asSessionId('same-session'),
+            sourceMachineId: asMachineId('same-source'),
+            targetMachineId: asMachineId('same-target'),
+            sourceStagePath: '/package.tgz',
+            sizeBytes: payload.length,
             rpc: {
               handoffReadChunk: async () => ({ ok: true, data: payload.toString('base64') }),
               handoffWriteChunk: async (_token, offset, bytes) => {
@@ -311,8 +421,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
           })
         }
         const file = JSON.parse(readFileSync(versionsPath, 'utf8')) as MobileVersionFile
-        expect(mobileVersionHistory(file, B)?.versions.map((row) => row.appVersion)).toEqual(['1.0.0+13'])
-        expect(mobileVersionHistory(file, A)?.versions.map((row) => row.appVersion)).toEqual(['1.0.0+12'])
+        expect(mobileVersionHistory(file, B)?.versions.map((row) => row.appVersion)).toEqual([
+          '1.0.0+13',
+        ])
+        expect(mobileVersionHistory(file, A)?.versions.map((row) => row.appVersion)).toEqual([
+          '1.0.0+12',
+        ])
         expect(readdirSync(join(stateDir, 'handoff')).sort()).toEqual([A, B].sort())
         expect(readdirSync(join(stateDir, 'handoff', A))).toEqual([])
         expect(readdirSync(join(stateDir, 'handoff', B))).toEqual([])

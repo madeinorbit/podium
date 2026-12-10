@@ -133,9 +133,12 @@ export class MobileClientVersions {
         | MobileVersionFile
         | (MobileVersionHistory & { schema: 1 })
       // Adopt the old self-hosted file once; the checkpoint below always writes schema 2.
-      const previous = value.schema === 1 && validHistory(value)
-        ? [{ ...value, workspaceId: SELF_HOSTED_WORKSPACE_ID }]
-        : value.schema === 2 && Array.isArray(value.workspaces) ? value.workspaces : []
+      const previous =
+        value.schema === 1 && validHistory(value)
+          ? [{ ...value, workspaceId: SELF_HOSTED_WORKSPACE_ID }]
+          : value.schema === 2 && Array.isArray(value.workspaces)
+            ? value.workspaces
+            : []
       for (const history of previous) {
         if (typeof history.workspaceId !== 'string' || !validHistory(history)) continue
         // Restart is a coverage boundary: no previous socket is still connected here.
@@ -202,7 +205,9 @@ export class MobileClientVersions {
     const clients = this.clients.get(workspaceId)
     const version = clients?.get(clientId)
     if (version === undefined) return
-    const row = this.histories.get(workspaceId)?.versions.find((item) => item.appVersion === version)
+    const row = this.histories
+      .get(workspaceId)
+      ?.versions.find((item) => item.appVersion === version)
     if (row) row.lastSeenAt = this.now()
     clients?.delete(clientId)
     if (clients?.size === 0) this.clients.delete(workspaceId)
@@ -233,7 +238,10 @@ export class MobileClientVersions {
       const temporary = `${this.path}.tmp`
       const file: MobileVersionFile = {
         schema: 2,
-        workspaces: [...this.histories].map(([workspaceId, history]) => ({ workspaceId, ...history })),
+        workspaces: [...this.histories].map(([workspaceId, history]) => ({
+          workspaceId,
+          ...history,
+        })),
       }
       writeFileSync(temporary, JSON.stringify(file), { mode: 0o600 })
       renameSync(temporary, this.path)

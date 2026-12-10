@@ -91,8 +91,16 @@ describe('PerfRegistry', () => {
 // POD-736 — the two dimensions that make a post-cutover A/B mean anything
 // ---------------------------------------------------------------------------
 
-const ALICE: WorkspacePerfPrincipal = { workspaceId: SELF_HOSTED_WORKSPACE_ID, digest: 'aaaa0000aaaa0000', kind: 'user' }
-const BOB: WorkspacePerfPrincipal = { workspaceId: SELF_HOSTED_WORKSPACE_ID, digest: 'bbbb1111bbbb1111', kind: 'agent' }
+const ALICE: WorkspacePerfPrincipal = {
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
+  digest: 'aaaa0000aaaa0000',
+  kind: 'user',
+}
+const BOB: WorkspacePerfPrincipal = {
+  workspaceId: SELF_HOSTED_WORKSPACE_ID,
+  digest: 'bbbb1111bbbb1111',
+  kind: 'agent',
+}
 
 describe('PerfRegistry per-principal dimension [POD-736]', () => {
   it('selects workspace before digest and keeps a separate bounded workspace trace ring', () => {
@@ -104,7 +112,9 @@ describe('PerfRegistry per-principal dimension [POD-736]', () => {
     for (let n = 0; n < 150; n++) reg.pushClientTrace(trace(`b-${n}`), other)
     expect(reg.snapshotFor(ALICE)?.rpc['a-only']?.lastMs).toBe(13)
     expect(reg.snapshotFor(other)?.rpc['b-only']?.lastMs).toBe(71)
-    expect(reg.snapshotForWorkspace(ALICE.workspaceId).clientSwitches.map((t) => t.switchId)).toEqual(['a-switch'])
+    expect(
+      reg.snapshotForWorkspace(ALICE.workspaceId).clientSwitches.map((t) => t.switchId),
+    ).toEqual(['a-switch'])
     const b = reg.snapshotForWorkspace(other.workspaceId)
     expect(b.clientSwitches).toHaveLength(100)
     expect(b.clientSwitches[0]?.switchId).toBe('b-50')

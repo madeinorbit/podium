@@ -38,10 +38,10 @@
  * Env: BENCH_SESSIONS (588), BENCH_ISSUES (800), BENCH_CYCLES (250).
  */
 
-import { fixtureWriteScope } from '@podium/sync/testing'
 import type { SessionId } from '@podium/model'
 import { asIssueId, firstAdminMemberId } from '@podium/model'
 import type { PerfPrincipalSlice, PerfSnapshot } from '@podium/protocol'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import type { IssueRow } from '../apps/server/src/store'
 
 // The server is imported DYNAMICALLY, inside `runArm`, and that is load-bearing
