@@ -20,8 +20,9 @@
  *   write turns (`SessionRepository.followRows`), and installed into the live object and the
  *   committed baseline. Reads run one at a time; sessions asked for while one runs are read
  *   after it.
- * - THE REACTIONS ({@link SESSION_COLUMN_REACTIONS}): a row that left this machine or became a
- *   tombstone drops the resident copy; a moved column runs its reaction.
+ * - THE REACTIONS ({@link SESSION_COLUMN_REACTIONS}): a row that became a tombstone tears the
+ *   resident copy down (`deleted`, POD-8066); a row that left this machine drops it; a moved
+ *   column runs its reaction.
  *
  * THE ORDER AT LOAD. The feed's position is the change-log head, taken when its first listener
  * registers. The follower registers BEFORE the resident sessions are read from their rows
@@ -185,7 +186,10 @@ export class SessionFollower {
 
   private async react(entry: FollowedSession): Promise<void> {
     if (entry.gone) {
-      await SESSION_COLUMN_REACTIONS.gone(entry.session, this.deps.reactions)
+      const reaction = entry.deleted
+        ? SESSION_COLUMN_REACTIONS.deleted
+        : SESSION_COLUMN_REACTIONS.gone
+      await reaction(entry.session, this.deps.reactions)
       return
     }
     for (const column of entry.moved) {

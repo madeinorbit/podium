@@ -23,7 +23,7 @@
  *    succeeds.
  * 5. EVERY END goes through {@link endAttempt}: the state, once; a home this attempt made is
  *    removed on a failure, a cancel or an expiry (`home.remove`); the sign-in terminal, while it
- *    has not exited, is ended from rows (its row tombstoned and a `session.park` for its
+ *    has not exited, is ended from rows (its row tombstoned and a `session.remove` for its
  *    machine); and the job is scheduled again 15 minutes on, when it deletes the row.
  *
  * The job ({@link signInAttemptDue}) re-reads the row every run and decides from it: an open
@@ -72,8 +72,12 @@ import {
   onCommandEnded,
 } from '../machine-commands'
 import { nudgeMachine } from '../machine-nudges'
-import { orderPark } from '../sessions/park-command'
 import { spawnServerShell } from '../sessions/server-spawn'
+import {
+  cancelWaitingSessionCommands,
+  removeSessionRows,
+  SessionMovingError,
+} from '../sessions/session-remove-command'
 import { homeHarnessFor } from './home-removers'
 import { homePartition, requestSignInHomeRemoval } from './removal-commands'
 import { bindHomeLogin, refused, reportedLogin, SignInRefused, type SignInStatus } from './sign-in'
@@ -332,8 +336,8 @@ export async function endAttempt(
     if (before.state === 'ensuring-home') {
       await cancelMachineCommand(store, homeEnsureCommandId(before.id), { now })
     }
-    // The sign-in terminal, while it has not exited, ends as a removal from rows: its row is
-    // tombstoned and the machine is told to end its process (`session.park`).
+    // The sign-in terminal, while it has not exited, ends as a delete from rows: its row is
+    // tombstoned and the machine is told to end its process (`session.remove`).
     if (ended.sessionId !== null && ended.exitCode === null) {
       await endSignInTerminal(ctx, ended.sessionId, now)
     }
@@ -364,9 +368,12 @@ async function removeAttemptHome(
 }
 
 /**
- * End the sign-in terminal from rows: tombstone its row (the kill's durable half, with its queued
- * input) and store one `session.park` for its machine, which ends the process when it is
- * handed over. The machine process's session follower drops its resident copy on the tombstone.
+ * End the sign-in terminal from rows, as a standalone delete (POD-8066): its waiting commands
+ * cancelled, its row tombstoned with its queued input, and one `session.remove` stored for its
+ * machine, which ends the process and retires its binding when it is handed over. The machine
+ * process's session follower tears its resident copy down on the tombstone. A terminal under an
+ * open move cannot be one (a sign-in terminal never moves); its delete would be refused and the
+ * attempt still ends.
  */
 async function endSignInTerminal(
   ctx: Pick<CommandEndedContext, 'store' | 'ledger'>,
@@ -377,25 +384,28 @@ async function endSignInTerminal(
   const row = await store.sessions.getSession(sessionId)
   if (!row || row.deletedAt) return
   const writer = ctx.ledger.writes.system('sessions.lifecycle')
-  await asSystemWrite(
-    async () =>
-      await writer.commit({
-        write: async (scope) => {
-          await store.sessions.softDeleteSessions(
-            scope,
-            [sessionId],
-            new Date(now).toISOString(),
-            'standalone',
-          )
-          await store.sync.deleteQueuedMessagesForSession(sessionId)
-        },
-      }),
-  )
-  await orderPark(
-    store,
-    { sessionId, machineId: row.machineId, durableLabel: row.durableLabel },
-    { now },
-  )
+  try {
+    await asSystemWrite(
+      async () =>
+        await writer.commit({
+          write: async (scope) => {
+            await cancelWaitingSessionCommands(store, sessionId)
+            await removeSessionRows(store, scope, {
+              sessionIds: [sessionId],
+              deletedAt: new Date(now).toISOString(),
+              source: 'standalone',
+              retire: true,
+            })
+            await store.sync.deleteQueuedMessagesForSession(sessionId)
+          },
+        }),
+    )
+  } catch (err) {
+    // Our own refusal, thrown after the statements succeeded: the commit's savepoint rolled
+    // back and the attempt's end goes on (never thrown on, rule 3b).
+    if (!(err instanceof SessionMovingError)) throw err
+    log.warn('a sign-in terminal under a move was not deleted', { sessionId })
+  }
 }
 
 /**

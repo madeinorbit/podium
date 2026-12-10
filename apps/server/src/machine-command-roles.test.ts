@@ -30,6 +30,7 @@ const KIND_MODULES = [
   join(SRC, 'modules/credentials/removal-commands.ts'),
   join(SRC, 'modules/desktop/sign-ins.ts'),
   join(SRC, 'modules/credentials/sign-in-attempts.ts'),
+  join(SRC, 'modules/sessions/session-remove-command.ts'),
 ]
 
 const STATIC_IMPORT = /^\s*(?:import|export)\s+(type\s+)?(?:[^;'"]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm

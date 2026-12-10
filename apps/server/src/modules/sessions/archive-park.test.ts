@@ -267,28 +267,34 @@ describe('archive parks the session process [POD-108]', () => {
   })
 })
 
-it('a tombstone survives an unconfirmed kill without claiming process death', async () => {
+it('a kill answers after its commit: the tombstone, its saved exit and one session.remove (POD-8066)', async () => {
   const { reg, daemon } = await makeRegistry(false)
   const { sessionId } = await reg.modules.sessions.createSession({ agentKind: 'shell', cwd: '/r' })
   await runStarted(reg, sessionId)
-  await expect(
-    reg.sessionStore.transact(() =>
-      reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId }),
-    ),
-  ).rejects.toThrow()
-  expect(await meta(reg, sessionId)).toBeUndefined()
+  const sentBefore = daemon.length
+  await reg.sessionStore.transact(() =>
+    reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId }),
+  )
   expect(
     (await reg.sessionStore.sessions.loadDeletedSessions()).some((row) => row.id === sessionId),
   ).toBe(true)
-  expect(
-    daemon.some(
-      (message) => message.type === 'sessionBindingRetire' && message.sessionId === sessionId,
-    ),
-  ).toBe(true)
+  // The resident copy goes after the commit: the follower's reaction to the tombstone.
+  await vi.waitFor(async () => expect(await meta(reg, sessionId)).toBeUndefined())
+  // Nothing is asked of the machine in the request: no lifecycle request, no frame.
+  expect(daemon.slice(sentBefore).filter((m) => m.type === 'runtimeLifecycleRequest')).toEqual([])
+  const removals = await reg.sessionStore.machineCommands.openAllOfKindInPartition(
+    `session:${sessionId}`,
+    'session.remove',
+  )
+  expect(removals).toHaveLength(1)
+  expect(JSON.parse(removals[0]!.bodyJson)).toMatchObject({
+    sessionId,
+    retire: { retiredAt: expect.any(String) },
+  })
   expect(
     await reg.sessionStore.events.listEventsSince(0, {
       kinds: ['session.exited'],
       subject: sessionId,
     }),
-  ).toEqual([])
+  ).toHaveLength(1)
 })

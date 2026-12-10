@@ -1,16 +1,18 @@
 /**
- * KILLING A SESSION (POD-1396).
+ * KILLING A SESSION (POD-1396; a saved removal since POD-8066).
  *
- * Durable tombstone + live teardown for standalone kill, and the runtime-removal
- * half shared with issue-owned soft-delete. Split from session-teardown so the
- * stop/hibernate cluster and this kill cluster each stay under the 600-line
- * review signal.
+ * A standalone delete is ROWS ONLY ({@link SessionKill.killSession}): any process may serve it,
+ * an `api` process that holds no session object included. In one transaction it cancels the
+ * session's commands that wait on the server, fails the messages that waited for it, ends a
+ * clone's wait, writes the tombstone and the saved `session.exited`, and stores the machine
+ * command `session.remove` that ends the process and retires its binding on the machine
+ * (`session-remove-command.ts`, which states the order and the behaviour change: locks and a
+ * parent's wake follow the stored delete, not the process's end). The request answers after
+ * that commit; it waits for no machine.
  *
- * ORDERING CONTRACT (#247), load-bearing: the durable tombstone commits FIRST,
- * live teardown after. A commit throw must leave the session fully alive —
- * still in the map, clients attached, PTY not signalled — and propagate.
- * The remove change commits in the SAME transaction as the tombstone
- * Reversing either is invisible to types and to a passing build.
+ * THE LIVE TEARDOWN is the machine process's: its session follower reads the tombstone and runs
+ * {@link SessionKill.tearDownResident} for its resident copy (detach the terminal, drop client
+ * attachments, forget the repository's copy). Client apps learn the delete from Sync.
  *
  * Survival table (what survives) lives on session-teardown.ts; kill is the only
  * arm that tombstones the row.
@@ -18,21 +20,22 @@
  * Dispose: none.
  */
 
-import type { IssueId, MachineId, SessionId } from '@podium/model'
-import type { ControlMessage } from '@podium/protocol/daemon'
+import type { IssueId, SessionId } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import type { AutoContinueController } from '../../auto-continue'
 import type { ClientRegistry } from '../../gateway/client-registry'
 import type { SessionStore } from '../../store'
-import { afterCommit, followUpAfterCommit } from '../../store/executor/executor'
-import type { EventBus } from '../bus'
-import type { DaemonRpcService } from '../machines/rpc'
-import type { MachinesService } from '../machines/service'
 import { endStartWait } from './clone-start'
 import type { SessionWriter } from './lifecycle'
 import type { SessionRepository } from './repository'
 import type { Session } from './session'
+import {
+  cancelWaitingSessionCommands,
+  removeSessionRows,
+  SESSION_MOVING_TEXT,
+  SessionMovingError,
+} from './session-remove-command'
 import type { SessionStateService } from './session-state/service'
 
 export interface SessionKillPorts {
@@ -40,14 +43,8 @@ export interface SessionKillPorts {
   repository: SessionRepository
   state: SessionStateService
   autoContinue: Pick<AutoContinueController, 'onSessionGone'>
-  sessions: Map<SessionId, Session>
   clients: ClientRegistry
-  bus: EventBus
-  machines: Pick<MachinesService, 'defaultMachine'>
   now(): number
-  toMachine(machineId: MachineId, message: ControlMessage): void
-  broadcastSessions(): void
-  rpc: Pick<DaemonRpcService, 'runtimeLifecycle'>
   /** Fail every message still waiting for the removed sessions, with each
    *  sender's notice, inside the removal's transaction (POD-4816). */
   failMessagesToRemovedSessions(
@@ -60,237 +57,100 @@ export interface SessionKillPorts {
 export class SessionKill {
   constructor(private readonly ports: SessionKillPorts) {}
 
-  /** Runtime half of a durable session removal. Issue-owned tombstones can be
-   * restored and therefore use generic process kill; standalone deletion is
-   * terminal and emits the distinct binding-retirement instruction. */
-  async removeSessionRuntime(
-    sessionId: SessionId,
-    terminalRetirement?: { retiredAt: string },
-  ): Promise<void> {
-    const session = this.ports.sessions.get(sessionId)
-    const machineId =
-      session?.machineId ??
-      (await this.ports.store.sessions.getSession(sessionId))?.machineId ??
-      (await this.ports.machines.defaultMachine())
-    const remove = await this.prepareSessionRuntimeRemoval(sessionId, terminalRetirement)
-    remove()
-    if (terminalRetirement)
-      await this.retireSessionProcess({
-        sessionId,
-        machineId,
-        retiredAt: terminalRetirement.retiredAt,
-        ...(session ? { durableLabel: session.durableLabel } : {}),
-      })
+  /**
+   * DROP A DELETED SESSION'S RESIDENT COPY FROM THIS PROCESS: memory only, synchronous. The
+   * machine process's session follower calls it when it reads the tombstone (`deleted`).
+   */
+  tearDownResident(session: Session): void {
+    const { sessionId } = session
+    this.ports.autoContinue.onSessionGone(sessionId)
+    // Detach the terminal, leave the map and forget the repository's copy, when it is the copy.
+    this.ports.repository.evictResident(session)
+    this.ports.state.removeSession(sessionId)
+    for (const c of this.ports.clients.values()) c.attached.delete(sessionId)
   }
 
-  private async retireSessionProcess(input: {
-    sessionId: SessionId
-    machineId: MachineId
-    retiredAt: string
-    durableLabel?: string
-  }): Promise<void> {
-    let confirmed = false
-    try {
-      const response = await this.ports.rpc.runtimeLifecycle(
-        { sessionId: input.sessionId, verb: 'kill' },
-        input.machineId,
-      )
-      confirmed = 'ok' in response.result && response.result.retirement === 'confirmed'
-    } finally {
-      // Binding retirement is a separate durable transition, and its queued
-      // frame keeps orphan recovery reachable when the lifecycle RPC fails.
-      this.ports.toMachine(input.machineId, {
-        type: 'sessionBindingRetire',
-        sessionId: input.sessionId,
-        transitionId: `retire:${input.sessionId}`,
-        retiredAt: input.retiredAt,
-        ...(input.durableLabel ? { durableLabel: input.durableLabel } : {}),
-      })
-    }
-    if (!confirmed)
-      throw new TRPCError({
-        code: 'TIMEOUT',
-        message: 'session removed durably; process retirement was not confirmed',
-      })
-  }
-
-  /** Resolve routing before commit so the irreversible apply step cannot yield. */
-  async prepareSessionRuntimeRemoval(
-    sessionId: SessionId,
-    terminalRetirement?: { retiredAt: string },
-  ): Promise<() => void> {
-    const session = this.ports.sessions.get(sessionId)
-    const row = session ? undefined : await this.ports.store.sessions.getSession(sessionId)
-    const machineId =
-      session?.machineId ?? row?.machineId ?? (await this.ports.machines.defaultMachine())
-    return () => {
-      if (!terminalRetirement)
-        this.ports.toMachine(machineId, {
-          type: 'kill',
-          sessionId,
-          ...(session ? { durableLabel: session.durableLabel } : {}),
-        })
-      this.ports.autoContinue.onSessionGone(sessionId)
-      session?.terminal.detachAll()
-      this.ports.sessions.delete(sessionId)
-      this.ports.state.removeSession(sessionId)
-      for (const c of this.ports.clients.values()) c.attached.delete(sessionId)
-      this.ports.repository.forget(sessionId)
-    }
-  }
-
-  /** Kill a session, written with the writer of whoever asked (POD-6601). */
+  /**
+   * Delete a session, written with the writer of whoever asked (POD-6601): rows only, one
+   * transaction, answered after its commit. A session under an open move is refused
+   * (`handoff-open`) and nothing is written.
+   */
   async killSession(writer: SessionWriter, input: { sessionId: SessionId }): Promise<void> {
-    const session = this.ports.sessions.get(input.sessionId)
-    const row = session ? undefined : await this.ports.store.sessions.getSession(input.sessionId)
-    if (!session && !row) return
-    const machineId =
-      session?.machineId ?? row?.machineId ?? (await this.ports.machines.defaultMachine())
+    const { store } = this.ports
+    const row = await store.sessions.getSession(input.sessionId)
+    if (!row || row.deletedAt) return
     const deletedAt = new Date(this.ports.now()).toISOString()
-    const removeRuntime = await this.prepareSessionRuntimeRemoval(input.sessionId, {
-      retiredAt: deletedAt,
-    })
     // The remove change commits in the SAME transaction as the tombstone (and
     // the queued-send cleanup — a killed session can never deliver, so its rows
     // would only orphan until the next boot's sweep) #256: the
     // durable change log can never say something the sessions table doesn't.
     // So does the end of every message still waiting for it (POD-4816): the
     // queue it waited in goes here, and nothing else would ever settle it.
-    // Durable tombstone FIRST, live teardown after (#247): a commit throw leaves
-    // the session fully alive — still in the map, clients attached, PTY not
-    // signalled — and propagates to the caller, instead of tearing down live
-    // state for a row the rolled-back transaction still holds.
-    const committed = await writer.commit({
-      write: async (scope) => {
-        // Before the tombstone: each sender's notice names the session's issue
-        // as the way on, read from the session while it still stands.
-        await this.ports.failMessagesToRemovedSessions(scope, [input.sessionId])
-        // A start that waits for its repository's clone (POD-8115): the wait ends
-        // with the session, and a clone not handed over yet is cancelled. Such a
-        // session never had a run, so no machine holds a process for it.
-        const waited = await endStartWait(this.ports.store, scope, input.sessionId)
-        await this.ports.store.sessions.softDeleteSessions(
-          scope,
-          [input.sessionId],
-          deletedAt,
-          'standalone',
-        )
-        await this.ports.store.sync.deleteQueuedMessagesForSession(input.sessionId)
-        // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-        await this.ports.store.messages.clearTurnHop(input.sessionId)
-        return { waited }
-      },
-      // THE LIVE TEARDOWN WAITS FOR THE OUTERMOST COMMIT [POD-3366], which is
-      // what the paragraph above always meant. "Durable tombstone FIRST, live
-      // teardown after" was written against a top-level commit; nested inside a
-      // caller's span this commit is a SAVEPOINT, and its release is not a
-      // commit. The teardown is IRREVERSIBLE — the PTY is detached and every
-      // client attachment dropped — so on that path it tore a session down for
-      // a tombstone the enclosing span could still roll back, and there is no
-      // un-kill to compensate with.
-      apply: (_result, changes) => {
-        removeRuntime()
-        this.ports.repository.publishSessionProjection(changes)
-      },
-    })
-    let retirementConfirmed = committed.result.waited
-    if (!committed.result.waited)
-      await followUpAfterCommit(async () => {
-        await this.retireSessionProcess({
-          sessionId: input.sessionId,
-          machineId,
-          retiredAt: deletedAt,
-          ...(session ? { durableLabel: session.durableLabel } : {}),
-        })
-        retirementConfirmed = true
-      }, 'session-kill-retirement')
-    // The broadcast and the death notification are mechanism 3: external
-    // effects nobody waits for, whose failure must not be reported as a
-    // divergent projection. `session` was captured before the commit, so the
-    // notification can still resolve a session-spawner parent wake (POD-904)
-    // after the row is gone.
-    afterCommit(async () => {
-      this.ports.broadcastSessions()
-      // Session-death notification (lock auto-release et al.): a
-      // kill deletes the row from the map BEFORE the daemon's agentExit
-      // arrives, so the agentExit-path emit would be skipped — fire it here.
-      // killSession is never the hibernate path (hibernateSession only flips
-      // status).
-      if (retirementConfirmed)
-        await this.emitSessionExited(input.sessionId, session?.exitCode ?? -1, session?.spawnedBy)
-    }, 'session-kill-broadcast')
+    try {
+      await writer.commit({
+        write: async (scope) => {
+          // First, while the row stands: the commands that wait on the server end, each with
+          // its own end handler (a waiting run puts its issue back).
+          await cancelWaitingSessionCommands(store, input.sessionId)
+          // Before the tombstone: each sender's notice names the session's issue
+          // as the way on, read from the session while it still stands.
+          await this.ports.failMessagesToRemovedSessions(scope, [input.sessionId])
+          // A start that waits for its repository's clone (POD-8115): the wait ends
+          // with the session, and a clone not handed over yet is cancelled. Such a
+          // session never had a run, so no machine holds a process for it.
+          const waited = await endStartWait(store, scope, input.sessionId)
+          await removeSessionRows(store, scope, {
+            sessionIds: [input.sessionId],
+            deletedAt,
+            source: 'standalone',
+            retire: true,
+            ...(waited ? { noProcess: new Set([input.sessionId]) } : {}),
+          })
+          await store.sync.deleteQueuedMessagesForSession(input.sessionId)
+          // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+          await store.messages.clearTurnHop(input.sessionId)
+        },
+      })
+    } catch (err) {
+      if (err instanceof SessionMovingError)
+        throw new TRPCError({ code: 'CONFLICT', message: SESSION_MOVING_TEXT, cause: err })
+      throw err
+    }
   }
 
   /**
    * THE MACHINE RETIRED A SHELL ITSELF (POD-7681; design 10): the daemon's hibernation ended the
-   * process and reported `retired`. The row is removed the way {@link killSession} removes it, in
-   * the report batch's transaction, and nothing is sent to the machine: its process is already
-   * gone and the daemon no longer holds it.
+   * process and reported `retired`. The row is removed the way {@link killSession} removes it,
+   * in the report batch's transaction, rows only, and NO command is stored: its process is
+   * already gone and the daemon no longer holds it (POD-8066). The follower tears the resident
+   * copy down from the tombstone. A shell never moves; one under a move is left as it is, since
+   * a report is never thrown on.
    */
   async retiredByMachine(writer: SessionWriter, sessionId: SessionId): Promise<void> {
-    const session = this.ports.sessions.get(sessionId)
-    if (!session) return
+    const { store } = this.ports
+    const row = await store.sessions.getSession(sessionId)
+    if (!row || row.deletedAt) return
     const deletedAt = new Date(this.ports.now()).toISOString()
-    // With a retirement time, the runtime removal sends no `kill` to the machine.
-    const removeRuntime = await this.prepareSessionRuntimeRemoval(sessionId, {
-      retiredAt: deletedAt,
-    })
-    await writer.commit({
-      write: async (scope) => {
-        await this.ports.failMessagesToRemovedSessions(scope, [sessionId])
-        await this.ports.store.sessions.softDeleteSessions(
-          scope,
-          [sessionId],
-          deletedAt,
-          'standalone',
-        )
-        await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
-        // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-        await this.ports.store.messages.clearTurnHop(sessionId)
-      },
-      apply: (_result, changes) => {
-        removeRuntime()
-        this.ports.repository.publishSessionProjection(changes)
-      },
-    })
-    afterCommit(async () => {
-      this.ports.broadcastSessions()
-      await this.emitSessionExited(sessionId, session.exitCode ?? -1, session.spawnedBy)
-    }, 'session-retired-by-machine')
-  }
-
-  /**
-   * Real process death: bus fan-out (locks, messaging) AND a durable
-   * `session.exited` row for the steward's session-parent wake (POD-904).
-   * Hibernate does not land here. Best-effort log write — a store throw must
-   * not undo the exit side-effects already applied.
-   *
-   * `turnHadEnded` is the daemon's flag on its end report (POD-7757): the turn
-   * had ended and nothing was typed after it, so the steward does not tell the
-   * parent its child exited (`terminalFenceReported`). An exit that does not
-   * come from an end report (a failed start or recovery, a kill) has none.
-   */
-  async emitSessionExited(
-    sessionId: SessionId,
-    code: number,
-    spawnedBy?: string | null,
-    turnHadEnded?: boolean,
-  ): Promise<void> {
-    const terminalFenceReported = turnHadEnded === true
-    this.ports.bus.emit('session.exited', { sessionId, code })
     try {
-      await this.ports.store.events.appendEvent({
-        ts: new Date(this.ports.now()).toISOString(),
-        kind: 'session.exited',
-        subject: sessionId,
-        payload: {
-          code,
-          ...(terminalFenceReported ? { terminalFenceReported: true } : {}),
-          ...(spawnedBy ? { spawnedBy } : {}),
+      await writer.commit({
+        write: async (scope) => {
+          await cancelWaitingSessionCommands(store, sessionId)
+          await this.ports.failMessagesToRemovedSessions(scope, [sessionId])
+          await removeSessionRows(store, scope, {
+            sessionIds: [sessionId],
+            deletedAt,
+            source: 'standalone',
+            retire: true,
+            noProcess: new Set([sessionId]),
+          })
+          await store.sync.deleteQueuedMessagesForSession(sessionId)
+          // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+          await store.messages.clearTurnHop(sessionId)
         },
       })
-    } catch {
-      // Durable log is best-effort; bus subscribers already ran.
+    } catch (err) {
+      // Our own refusal, thrown after the statements succeeded: the savepoint rolled back.
+      if (!(err instanceof SessionMovingError)) throw err
     }
   }
 }

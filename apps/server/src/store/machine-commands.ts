@@ -587,6 +587,21 @@ const openAllOfKindInPartition = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * The commands of a partition, of any kind, that wait on the server and were never handed over
+ * (POD-8066: a deleted session's commands that are cancelled before its tombstone).
+ */
+const unsentInPartition = prepared((db, t) =>
+  db
+    .select({ id: mc(t).id, kind: mc(t).kind })
+    .from(mc(t))
+    .where(
+      inWorkspace(mc(t), eq(mc(t).partitionKey, param(mc(t).partitionKey, 'partition')), unsent(t)),
+    )
+    .orderBy(mc(t).createdAt)
+    .prepare(),
+)
+
 /** The newest command of a kind in a partition, whatever its state. */
 const newestOfKindInPartition = prepared((db, t) =>
   db
@@ -868,6 +883,14 @@ export class MachineCommandsRepository {
     return (await ofKindInPartitionWithIdPrefix(this.db).all({ partition, kind, pattern }))
       .filter((row) => row.id.startsWith(prefix))
       .map(toRow)
+  }
+
+  /**
+   * The commands of `partition` that wait on the server and were never handed over, oldest
+   * first, whatever their kind (POD-8066).
+   */
+  async unsentInPartition(partition: string): Promise<{ id: string; kind: string }[]> {
+    return await unsentInPartition(this.db).all({ partition })
   }
 
   /** The newest command of `kind` in `partition`, whatever its state (POD-7680). */

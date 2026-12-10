@@ -935,12 +935,20 @@ const untombstonedById = (t: StoreTables): SQL | undefined =>
     isNull(t.sessions.deletedAt),
   )
 
+/**
+ * A session under an open move (`handoff_target_machine_id` set, POD-8072) is never tombstoned:
+ * the move owns it until it ends (POD-8066 point 10). Decided in the statements themselves.
+ */
+const notMoving = (t: StoreTables): SQL => isNull(t.sessions.handoffTargetMachineId)
+
 const stopRunningForTombstone = prepared((db, t) =>
   captureWrite(
     db
       .update(t.sessions)
       .set({ status: 'exited', stoppedAt: sql.placeholder('deletedAt'), stopReason: 'forced' })
-      .where(and(untombstonedById(t), inArray(t.sessions.status, ['starting', 'live']))),
+      .where(
+        and(untombstonedById(t), notMoving(t), inArray(t.sessions.status, ['starting', 'live'])),
+      ),
   ).prepare(),
 )
 
@@ -953,7 +961,8 @@ const tombstoneSession = prepared((db, t) =>
         deletionSource: sql.placeholder('source'),
         deletedByIssueId: sql.placeholder('deletedByIssueId'),
       })
-      .where(untombstonedById(t)),
+      .where(and(untombstonedById(t), notMoving(t)))
+      .returning({ id: t.sessions.id }),
   ).prepare(),
 )
 
@@ -2292,21 +2301,32 @@ export class SessionsRepository {
    *  write (POD-4634). Nothing else can: the session leaves the live map at the
    *  commit, so the daemon's `agentExit` finds no session to stamp, and the row
    *  kept `status='live'` with no stop reason for as long as it existed. Only a
-   *  RUNNING row changes; a hibernated or exited one already says how it stopped. */
+   *  RUNNING row changes; a hibernated or exited one already says how it stopped.
+   *
+   *  Answers the ids it tombstoned. A row that is gone, already a tombstone, or
+   *  under an open move (POD-8066 point 10) is not among them. */
   async softDeleteSessions(
     _scope: WriteScope,
     ids: string[],
     deletedAt: string,
     source: SessionDeletionSource,
     deletedByIssueId: IssueId | null = null,
-  ): Promise<void> {
+  ): Promise<SessionId[]> {
+    const tombstoned: SessionId[] = []
     await this.writeSessionRows(async () => {
       for (const id of ids) {
         await stopRunningForTombstone(this.db).run({ id, deletedAt })
-        await tombstoneSession(this.db).run({ id, deletedAt, source, deletedByIssueId })
+        const [row] = await tombstoneSession(this.db).all({
+          id,
+          deletedAt,
+          source,
+          deletedByIssueId,
+        })
+        if (row) tombstoned.push(asSessionId(row.id))
       }
       this.rowsWritten()
     })
+    return tombstoned
   }
 
   /** Mark sessions as deleted by an issue so restoring that issue can recover them. */
@@ -2315,8 +2335,8 @@ export class SessionsRepository {
     ids: string[],
     issueId: IssueId,
     deletedAt: string,
-  ): Promise<void> {
-    await this.softDeleteSessions(_scope, ids, deletedAt, 'issue', issueId)
+  ): Promise<SessionId[]> {
+    return await this.softDeleteSessions(_scope, ids, deletedAt, 'issue', issueId)
   }
 
   /** Re-expose an issue's tombstoned sessions as honestly exited runtime records. */

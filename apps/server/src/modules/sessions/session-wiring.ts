@@ -1351,17 +1351,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   bag.sessionKill = new SessionKill({
     store,
-    rpc: bag.rpc,
     repository: bag.repository,
     state: bag.state,
     autoContinue: bag.autoContinue,
-    sessions: bag.sessions,
     clients: bag.clients,
-    bus: bag.bus,
-    machines,
     now: () => bag.now(),
-    toMachine: (machineId, message) => bag.toMachine(machineId, message),
-    broadcastSessions: () => bag.broadcastSessions(),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
   })
 
@@ -1392,8 +1386,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     records: bag.records,
     funnel: bag.funnel,
     now: () => bag.now(),
-    prepareSessionRuntimeRemoval: (id: SessionId, ret?: { retiredAt: string }) =>
-      bag.sessionKill.prepareSessionRuntimeRemoval(id, ret),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
     repository: bag.repository,
     sessionTeardown: bag.sessionTeardown,

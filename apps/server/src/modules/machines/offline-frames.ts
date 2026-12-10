@@ -27,7 +27,6 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   spawn: 'queue',
   reattach: 'queue',
   kill: 'queue',
-  sessionBindingRetire: 'queue',
   // A secret-carrying refresh is refused all the same (`carriesAccessSecret`).
   sessionAccessRefresh: 'queue',
   // Small settings. Deleted by inventory group I (POD-7996).

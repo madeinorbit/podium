@@ -716,8 +716,12 @@ describe('oracle: kill', () => {
 
     await o.call.sessions.kill({ sessionId })
 
-    expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([])
+    // The rows at the answer; the live list once the follower read the tombstone (POD-8066:
+    // the request does no teardown).
     expect(await o.store.sessions.loadSessions()).toEqual([])
+    await vi.waitFor(async () =>
+      expect(await o.reg.modules.sessions.listSessions(undefined, 'rpc')).toEqual([]),
+    )
     const tombstone = (await o.store.sessions.loadDeletedSessions()).find((r) => r.id === sessionId)
     expect(tombstone?.deletionSource).toBe('standalone')
     expect(typeof tombstone?.deletedAt).toBe('string')
@@ -746,10 +750,16 @@ describe('oracle: kill', () => {
 
     await o.call.sessions.kill({ sessionId })
 
-    expect(otherSeen).toContainEqual(
-      expect.objectContaining({ type: 'sessionBindingRetire', sessionId }),
-    )
-    expect(o.daemon.filter((m) => m.type === 'sessionBindingRetire')).toEqual([])
+    // One stored `session.remove` (POD-8066), handed to the owning machine only.
+    const removals = (frames: ControlMessage[]) =>
+      frames.filter(
+        (m) =>
+          m.type === 'machineCommand' &&
+          m.kind === 'session.remove' &&
+          (m.body as { sessionId?: string }).sessionId === sessionId,
+      )
+    await waitFor(() => removals(otherSeen).length === 1, 'the removal to reach the owning machine')
+    expect(removals(o.daemon)).toEqual([])
     await waitFor(
       () => hasSessionDelete(o.client, sessionId),
       'the removal to reach the attached client',

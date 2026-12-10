@@ -222,7 +222,8 @@ export const REQUEST_STATEMENT_EXCEPTIONS: Readonly<
 > = {
   stopRunningForTombstone: {
     columns: ['status', 'stoppedAt', 'stopReason'],
-    condition: "deleted_at IS NULL AND status IN ('starting','live'), in the tombstoning write",
+    condition:
+      "deleted_at IS NULL AND handoff_target_machine_id IS NULL AND status IN ('starting','live'), in the tombstoning write",
     why: 'a tombstone kills a running process and records that exit in the same write (POD-4634)',
   },
   restoreSessionsOfIssue: {

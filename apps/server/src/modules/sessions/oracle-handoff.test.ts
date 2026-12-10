@@ -590,9 +590,13 @@ describe('oracle: handoff success across two machines', () => {
     expect(f.source).toContainEqual(
       expect.objectContaining({ type: 'runtimeLifecycleRequest', sessionId: f.sessionId }),
     )
+    // The handoff retires no binding: no `session.remove` reaches the source (POD-8066).
     expect(
       f.source.some(
-        (message) => message.type === 'sessionBindingRetire' && message.sessionId === f.sessionId,
+        (message) =>
+          message.type === 'machineCommand' &&
+          message.kind === 'session.remove' &&
+          (message.body as { sessionId?: string }).sessionId === f.sessionId,
       ),
     ).toBe(false)
     expect(f.target).toContainEqual(

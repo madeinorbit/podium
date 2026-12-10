@@ -619,9 +619,13 @@ describe('stopSession', () => {
     expect(
       daemon.some((m) => m.type === 'runtimeLifecycleRequest' && m.sessionId === sessionId),
     ).toBe(false)
-    expect(daemon.some((m) => m.type === 'sessionBindingRetire' && m.sessionId === sessionId)).toBe(
-      false,
-    )
+    // A stop is no delete: no `session.remove` (POD-8066).
+    expect(
+      await reg.sessionStore.machineCommands.openAllOfKindInPartition(
+        `session:${sessionId}`,
+        'session.remove',
+      ),
+    ).toEqual([])
     // Worktree removed, branch still on issue.
     expect(repoOps.some((c) => c.op === 'worktreeRemove')).toBe(true)
     const after = await reg.modules.issues.reports.getMeta(issue.id)

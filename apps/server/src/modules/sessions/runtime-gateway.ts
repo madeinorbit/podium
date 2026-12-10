@@ -146,10 +146,6 @@ export interface RuntimeDaemonRpcPort {
     },
     machineId: MachineId,
   ): Promise<InteractionAnswerOutcome>
-  runtimeLifecycle(
-    input: { sessionId: SessionId; verb: 'stop' | 'hibernate' | 'kill' },
-    machineId: MachineId,
-  ): Promise<{ result: { ok: true } | Refusal }>
 }
 
 export interface SessionRuntimeGatewayPorts {
@@ -366,15 +362,6 @@ export class SessionRuntimeGateway {
     const machineId = this.ports.machineOf(input.sessionId)
     if (!machineId) return { ok: false, reason: 'unknown-interaction' }
     return await this.ports.rpc.runtimeAnswer(input, machineId)
-  }
-
-  async lifecycle(
-    sessionId: SessionId,
-    verb: 'stop' | 'hibernate' | 'kill',
-  ): Promise<{ ok: true } | Refusal> {
-    const machineId = this.ports.machineOf(sessionId)
-    if (!machineId) return { reason: 'not_running', detail: 'no machine' }
-    return (await this.ports.rpc.runtimeLifecycle({ sessionId, verb }, machineId)).result
   }
 
   // -- the inbound stream ---------------------------------------------------

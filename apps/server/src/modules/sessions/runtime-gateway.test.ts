@@ -63,7 +63,6 @@ function makeGateway(
       }
     },
     runtimeAnswer: async () => ({ ok: true }),
-    runtimeLifecycle: async () => ({ result: { ok: true } }),
   }
   const enqueued: Parameters<RuntimeDurableQueuePort['enqueue']>[0][] = []
   const queue: RuntimeDurableQueuePort = {

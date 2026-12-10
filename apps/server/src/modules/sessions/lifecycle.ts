@@ -113,6 +113,7 @@ import { shellActivityInputs } from './session-activity'
 import type { SessionAuthz } from './session-authz'
 import type { SessionBindingReceipts } from './session-binding'
 import type { SessionClientPlane } from './session-client-plane'
+import { emitSessionExited } from './session-exited'
 import type { SessionKill } from './session-kill'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionMetaOps } from './session-meta-ops'
@@ -1092,14 +1093,12 @@ export class SessionLifecycle {
   prepareIssueSessionRestore(issueId: IssueId): Promise<SessionRestorePlan> {
     return this.sessionMetaOps.prepareIssueSessionRestore(issueId)
   }
-  private async removeSessionRuntime(
-    sessionId: SessionId,
-    terminalRetirement?: { retiredAt: string },
-  ): Promise<void> {
-    await this.sessionKill.removeSessionRuntime(sessionId, terminalRetirement)
-  }
+  /**
+   * Delete a session: rows only, no resident copy is read or held (POD-8066); the machine
+   * process's follower tears its copy down from the tombstone.
+   */
   async killSession(writer: SessionWriter, input: { sessionId: SessionId }): Promise<void> {
-    await this.leased(input.sessionId, 'kill', () => this.sessionKill.killSession(writer, input))
+    await this.sessionKill.killSession(writer, input)
   }
   private async emitSessionExited(
     sessionId: SessionId,
@@ -1107,7 +1106,22 @@ export class SessionLifecycle {
     spawnedBy?: string | null,
     turnHadEnded?: boolean,
   ): Promise<void> {
-    await this.sessionKill.emitSessionExited(sessionId, code, spawnedBy, turnHadEnded)
+    await emitSessionExited(
+      { bus: this.bus, store: this.store, now: () => this.now() },
+      sessionId,
+      code,
+      spawnedBy,
+      turnHadEnded,
+    )
+  }
+  /**
+   * A deleted session's resident copy leaves this process (POD-8066): the session follower's
+   * reaction to its tombstone. The working-agent count is taken again without it (the delete
+   * emits no in-process exit any more).
+   */
+  async tearDownDeleted(session: Session): Promise<void> {
+    this.sessionKill.tearDownResident(session)
+    await this.concurrencyHistory.capture()
   }
   private async spawn(input: Parameters<SessionStart['spawn']>[0]): Promise<SessionSpawnResult> {
     return await this.sessionStart.spawn(input)

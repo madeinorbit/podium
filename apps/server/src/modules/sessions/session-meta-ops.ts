@@ -24,12 +24,18 @@ import { afterCommit } from '../../store/executor/executor'
 import type { WriteFunnel } from '../funnel'
 import type { MachinesService } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
+import { endStartWait } from './clone-start'
 import type { SessionDeletePlan, SessionRestorePlan } from './lifecycle'
 import type { SessionRecordReads } from './records'
 import type { SessionRepository } from './repository'
 import type { Session, SessionDurableState } from './session'
-import type { SessionKill, SessionKillPorts } from './session-kill'
+import type { SessionKillPorts } from './session-kill'
 import type { SessionWriter } from './session-lifecycle-types'
+import {
+  cancelWaitingRemovals,
+  cancelWaitingSessionCommands,
+  removeSessionRows,
+} from './session-remove-command'
 import type { SessionStartPorts } from './session-start'
 import type { SessionStateRegistry } from './session-state/registry'
 import type { SessionStateService } from './session-state/service'
@@ -44,7 +50,6 @@ export interface SessionMetaOpsPorts {
   records?: Pick<SessionRecordReads, 'issueMembers'>
   funnel: Pick<WriteFunnel, 'run'>
   now(): number
-  prepareSessionRuntimeRemoval: SessionKill['prepareSessionRuntimeRemoval']
   failMessagesToRemovedSessions: SessionKillPorts['failMessagesToRemovedSessions']
   repository: Pick<
     SessionRepository,
@@ -573,24 +578,36 @@ export class SessionMetaOps {
       ownedBy === undefined ? members : await ownedSessions(this.ports.store, members, ownedBy)
     ).map((s) => s.sessionId)
     const deletedAt = new Date(this.ports.now()).toISOString()
-    const removals: (() => void)[] = []
-    for (const sessionId of sessionIds)
-      removals.push(await this.ports.prepareSessionRuntimeRemoval(sessionId))
+    const { store } = this.ports
     return {
       sessionIds,
+      // ROWS ONLY (POD-8066; `session-remove-command.ts` states the order). Each session's
+      // `session.remove` ends its process and KEEPS its binding: the issue's restore can bring
+      // the session back. The machine process's follower tears its resident copy down.
       write: async (scope) => {
+        for (const sessionId of sessionIds) await cancelWaitingSessionCommands(store, sessionId)
         // The messages still waiting for these sessions end with them, and
         // their senders are told, in this same write (POD-4816).
         await this.ports.failMessagesToRemovedSessions(scope, sessionIds, { endedIssueId: issueId })
-        await this.ports.store.sessions.softDeleteForIssue(scope, sessionIds, issueId, deletedAt)
+        // A start that waits for its repository's clone never had a run (POD-8115).
+        const noProcess = new Set<SessionId>()
+        for (const sessionId of sessionIds)
+          if (await endStartWait(store, scope, sessionId)) noProcess.add(sessionId)
+        await removeSessionRows(store, scope, {
+          sessionIds,
+          deletedAt,
+          source: 'issue',
+          deletedByIssueId: issueId,
+          retire: false,
+          noProcess,
+        })
         for (const sessionId of sessionIds) {
-          await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
+          await store.sync.deleteQueuedMessagesForSession(sessionId)
           // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-          await this.ports.store.messages.clearTurnHop(sessionId)
+          await store.messages.clearTurnHop(sessionId)
         }
       },
       apply: (changes, ledgerCursor) => {
-        for (const remove of removals) remove()
         this.ports.repository.publishSessionProjection(changes, ledgerCursor)
       },
     }
@@ -618,6 +635,9 @@ export class SessionMetaOps {
     return {
       sessionIds: restored.map(({ session }) => session.sessionId),
       write: async (scope) => {
+        // A removal that still waits on the server is cancelled: the session is not ended when
+        // its machine comes back. One handed over runs (POD-8066 point 8).
+        for (const row of rows) await cancelWaitingRemovals(this.ports.store, row.id)
         await this.ports.store.sessions.restoreDeletedForIssue(scope, issueId)
       },
       apply: (changes, ledgerCursor) => {

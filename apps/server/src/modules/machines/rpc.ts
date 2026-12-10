@@ -749,7 +749,7 @@ export class DaemonRpcService {
   }
 
   async runtimeLifecycle(
-    input: { sessionId: SessionId; verb: 'stop' | 'hibernate' | 'kill' },
+    input: { sessionId: SessionId; verb: 'stop' | 'hibernate' },
     machineId: MachineId,
   ): Promise<Payload<RuntimeLifecycleResultMessage>> {
     return await this.request(

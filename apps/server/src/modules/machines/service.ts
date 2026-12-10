@@ -149,10 +149,7 @@ interface PendingDaemonDelivery {
  * The reconnect fence never drops these: stopping a revoked member's agent is
  * exactly what should still reach the machine.
  */
-const RETIRING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set([
-  'kill',
-  'sessionBindingRetire',
-])
+const RETIRING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> = new Set(['kill'])
 
 /** The session whose owner's authority a queued frame carries, if any. */
 const fencedSessionOf = (delivery: PendingDaemonDelivery): SessionId | undefined => {

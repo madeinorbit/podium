@@ -15,7 +15,7 @@ import {
   type HeldSessionEntry,
   type MachineSessionsHeldMessage,
 } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../relay'
 import { TRIGGER_RULES } from '../../steward'
 import { attachHostDaemon } from '../../test-support/host-daemon'
@@ -383,8 +383,13 @@ describe('a parked or retired end report', () => {
       sessionId: id,
       end: { kind: 'retired', because: 'shell-owner-gone' },
     })
-    const listed = await f.reg.modules.sessions.listSessions(undefined, 'rpc')
-    expect(listed.some((s) => s.sessionId === id)).toBe(false)
+    expect((await f.store.sessions.getSession(id))?.deletedAt).toBeTruthy()
+    // The resident copy goes once the follower read the tombstone (POD-8066), and the machine
+    // is asked nothing: its process is already gone.
+    await vi.waitFor(async () => {
+      const listed = await f.reg.modules.sessions.listSessions(undefined, 'rpc')
+      expect(listed.some((s) => s.sessionId === id)).toBe(false)
+    })
     expect(toMachine(sent, before)).toEqual([])
     await expect.poll(async () => await f.store.parkingFacts.get(id)).toBeUndefined()
   })

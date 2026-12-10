@@ -123,7 +123,6 @@ describe('a frame for a machine with no link here (POD-8023)', () => {
         'kill',
         'reattach',
         'sessionAccessRefresh',
-        'sessionBindingRetire',
         'sessionPriority',
         'spawn',
         'updateGrant',

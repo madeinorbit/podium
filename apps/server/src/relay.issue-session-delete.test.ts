@@ -68,14 +68,25 @@ describe('issue/session deletion lifecycle', () => {
     expect(tombstones.every((s) => !!s.deletedAt)).toBe(true)
     expect(tombstones.every((s) => s.deletionSource === 'issue')).toBe(true)
     expect(tombstones.every((s) => s.deletedByIssueId === issue.id)).toBe(true)
-    const killed = messages
-      .filter(
-        (message): message is { type: string; sessionId: SessionId } =>
-          !!message && typeof message === 'object' && 'type' in message && 'sessionId' in message,
-      )
-      .filter((message) => message.type === 'kill')
-      .map((message) => message.sessionId)
-    expect(new Set(killed)).toEqual(new Set([attached, inWorktree]))
+    // Each process is ended by one saved session.remove, without retire: a restore resumes it.
+    const removed = () =>
+      messages
+        .filter(
+          (message): message is { type: string; kind: string; body: { sessionId: SessionId } } =>
+            !!message &&
+            typeof message === 'object' &&
+            'type' in message &&
+            message.type === 'machineCommand' &&
+            'kind' in message &&
+            message.kind === 'session.remove',
+        )
+        .map((message) => message.body)
+    await vi.waitFor(() => expect(removed()).toHaveLength(2))
+    expect(new Set(removed().map((body) => body.sessionId))).toEqual(
+      new Set([attached, inWorktree]),
+    )
+    expect(removed().every((body) => !('retire' in body))).toBe(true)
+    expect(messages.some((m) => (m as { type?: string }).type === 'kill')).toBe(false)
     expect(projectionEvents).toHaveLength(1)
     expect(projectionEvents[0]?.changes.map((change) => change.op)).toEqual(['remove', 'remove'])
     expect(projectionEvents[0]?.ledgerCursor).toBeGreaterThanOrEqual(
@@ -175,7 +186,7 @@ describe('issue/session deletion lifecycle', () => {
       }
       const write =
         failure === 'tombstone'
-          ? vi.spyOn(store.sessions, 'softDeleteForIssue').mockImplementationOnce(reject)
+          ? vi.spyOn(store.sessions, 'softDeleteSessions').mockImplementationOnce(reject)
           : vi.spyOn(store.sync, 'deleteQueuedMessagesForSession').mockImplementationOnce(reject)
       await expect(
         registry.modules.issueSessionLifecycle.deleteIssue(

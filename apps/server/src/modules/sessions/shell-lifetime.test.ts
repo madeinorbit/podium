@@ -125,7 +125,9 @@ describe('releaseShellTab (tab-release trigger)', () => {
 
     await lifecycleOf(reg).releaseShellTab(sessionId, 'c-reporter')
 
-    expect(await liveIds(reg)).not.toContain(sessionId)
+    expect((await reg.sessionStore.sessions.getSession(sessionId))?.deletedAt).toBeTruthy()
+    // The resident copy goes once the follower read the tombstone (POD-8066).
+    await vi.waitFor(async () => expect(await liveIds(reg)).not.toContain(sessionId))
   })
 
   it('keeps a touched shell live, with its scrollback intact', async () => {

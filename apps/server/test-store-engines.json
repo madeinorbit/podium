@@ -335,6 +335,7 @@
     "apps/server/src/modules/sessions/session-interrupt.test.ts": "Effect refresh, its statement budget and completion must hold on both database engines, independent of the cache shard.",
     "apps/server/src/modules/sessions/session-meta-ops.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/session-owner-memo-cost.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/sessions/session-remove-command.test.ts": "A delete and its session.remove are one transaction (POD-8066): the cancels, the tombstone, the saved exit, the command, the move refusal and every end must hold on both engines.",
     "apps/server/src/modules/sessions/session-requested-model-reload.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/session-requested-model.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/sessions/session-state/draft-replay.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

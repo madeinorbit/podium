@@ -2868,7 +2868,19 @@ export class SessionRegistry {
       feed: localRefreshOf(this.store),
       resident: (sessionId) => sessionsSvc.sessions.has(sessionId),
       residentIds: () => sessionsSvc.sessions.keys(),
-      reactions: { drop: (session) => sessionsSvc.repository.evictResident(session) },
+      reactions: {
+        drop: (session) => sessionsSvc.repository.evictResident(session),
+        // A delete written by rows only, in any process (POD-8066): this process's resident
+        // copy goes, then its parking facts (and its parent's, whose child stopped running) are
+        // worked out again; the facts read the resident copies.
+        remove: async (session) => {
+          const parent = parkingFactsView(session).parentSessionId
+          await sessionsSvc.tearDownDeleted(session)
+          await this.parkingFacts.refresh(
+            parent ? [session.sessionId, parent] : [session.sessionId],
+          )
+        },
+      },
     })
     this.gitRefWatchRefresh = new GitRefWatchRefresh({
       readDefaultBase: async () =>

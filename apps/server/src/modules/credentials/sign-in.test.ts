@@ -174,7 +174,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
   const job = async (attemptId: string) =>
     await store.database.jobs.get(store.workspaceId, SIGN_IN_EXPIRE_JOB.kind, attemptId)
   const removals = async () => await store.machineCommands.openOfKind(MINE, HOME_REMOVE_KIND)
-  const parks = async () => await store.machineCommands.openOfKind(MINE, 'session.park')
+  const ends = async () => await store.machineCommands.openOfKind(MINE, 'session.remove')
 
   describe('the start (acceptance 1)', () => {
     it('saves one attempt, one home.ensure and its deadline, and starts nothing on the machine yet', async () => {
@@ -361,7 +361,11 @@ describe('with the ledger composed and no registry (an api process, the backgrou
       ])
       // The terminal still ran: its row is tombstoned and the machine is told to end it.
       expect((await store.sessions.getSession(sessionId))?.deletedAt).toBeTruthy()
-      expect(await parks()).toHaveLength(1)
+      expect(await ends()).toHaveLength(1)
+      expect(JSON.parse((await ends())[0]?.bodyJson ?? 'null')).toMatchObject({
+        sessionId,
+        retire: { retiredAt: new Date(now).toISOString() },
+      })
       // A success never removes the home.
       expect(await removals()).toEqual([])
       // The row is kept for 15 minutes, then the job deletes it.
@@ -388,7 +392,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
       await reported(reporting('claude-code', home, { fingerprint: FP_A, email: A }))
       expect((await signInStatus(store, started.attemptId, OWNER)).state).toBe('signed-in')
       // The terminal had exited: nothing to end.
-      expect(await parks()).toEqual([])
+      expect(await ends()).toEqual([])
     })
 
     it('exit 0 and no login within 30 s: the job fails it with the sentence and removes the home', async () => {
@@ -419,7 +423,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
         homeId: homeOf(started.credentialId),
       })
       expect(removal?.partition).toBe(`home:${MINE}:${homeOf(started.credentialId)}`)
-      expect(await parks()).toEqual([])
+      expect(await ends()).toEqual([])
       expect(await store.credentials.listVisibleTo(OWNER)).toEqual([])
     })
 
@@ -509,7 +513,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
         reason: SIGN_IN_SENTENCES.cancelled,
       })
       expect(await removals()).toHaveLength(1)
-      expect(await parks()).toHaveLength(1)
+      expect(await ends()).toHaveLength(1)
       expect((await store.sessions.getSession(sessionId))?.deletedAt).toBeTruthy()
       // A late report and a late exit change nothing.
       await reported(reporting('claude-code', home, { fingerprint: FP_A, email: A }))
@@ -597,7 +601,7 @@ describe('with the ledger composed and no registry (an api process, the backgrou
       })
       expect((await store.credentialSignInAttempts.get(started.attemptId))?.state).toBe('expired')
       expect(await removals()).toHaveLength(1)
-      expect(await parks()).toHaveLength(1)
+      expect(await ends()).toHaveLength(1)
       expect((await store.sessions.getSession(sessionId))?.deletedAt).toBeTruthy()
       // Readable for 15 minutes, then deleted by the job's later run.
       now += SIGN_IN_KEEP_MS - 1

@@ -165,6 +165,8 @@ export interface FollowedSession {
   readonly session: Session
   /** The row is gone, a tombstone, or on another machine: the copy is not this process's. */
   readonly gone: boolean
+  /** The row is a tombstone: the session was deleted (POD-8066). */
+  readonly deleted?: boolean
   /** The followed columns whose row value differed from the committed baseline. */
   readonly moved: readonly SessionsColumn[]
 }
@@ -1051,7 +1053,9 @@ export class SessionRepository {
         const row = rows.get(id)
         const from = row && !row.deletedAt ? rowDurableState(row, session.ownerUserId) : undefined
         if (!from) {
-          out.push({ session, gone: true, moved: [] })
+          // Only a tombstone is a delete: a row that is missing altogether (a seed, a purge long
+          // after the tombstone) only drops the copy, as before.
+          out.push({ session, gone: true, deleted: row !== undefined && !!row.deletedAt, moved: [] })
           continue
         }
         // A RUN'S END (POD-8068, `run-end.ts`): a resident copy at `starting` whose row a run's

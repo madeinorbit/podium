@@ -51,6 +51,9 @@ import './modules/sessions/run-command'
 // A queued message's delivery and withdraw (POD-8062): created by any role (the api queues, the
 // background worker retries), handed over and ended by the machine process.
 import './modules/sessions/deliver-command'
+// A deleted session's end on its machine (POD-8066): created by whichever process deletes the
+// session (an api request, the machine's own report, a sign-in's end), ended wherever it ends.
+import './modules/sessions/session-remove-command'
 import { makeMachineRecordCompare, storeCheckoutReach } from './modules/machines/records'
 import { MessageFeedPublisher } from './modules/message-feed/feed'
 import { makeNoticeFeedCapture } from './modules/notices/records'

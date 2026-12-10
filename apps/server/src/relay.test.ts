@@ -1481,13 +1481,20 @@ describe('SessionRegistry', () => {
     const s1 = (await reg.modules.sessions.createSession({ agentKind: 'claude-code', cwd: '/a' }))
       .sessionId
     await reg.modules.sessions.killSession(reg.modules.sessions.serverWriter, { sessionId: s1 })
-    expect(daemon).toContainEqual({
-      type: 'sessionBindingRetire',
-      sessionId: s1,
-      transitionId: `retire:${s1}`,
-      retiredAt: expect.any(String),
-      durableLabel: `podium-${s1}`,
-    })
+    // One stored `session.remove`, handed to the machine (POD-8066).
+    await vi.waitFor(() =>
+      expect(daemon).toContainEqual(
+        expect.objectContaining({
+          type: 'machineCommand',
+          kind: 'session.remove',
+          body: {
+            sessionId: s1,
+            durableLabel: `podium-${s1}`,
+            retire: { retiredAt: expect.any(String) },
+          },
+        }),
+      ),
+    )
     expect(await reg.modules.sessions.listSessions(undefined, 'rpc')).toHaveLength(0)
   })
 
