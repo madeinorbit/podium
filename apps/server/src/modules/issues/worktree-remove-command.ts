@@ -17,8 +17,8 @@ import {
 import type { IssueCaller } from './command-ctx'
 import { type AnyIssueCommandDef, issueRegistry } from './registry'
 import { issueTarget } from './sync-write'
-import { endWorktreeRemove } from './worktree-command-end'
 import { worktreeMachineUseRefusal } from './worktree-access'
+import { endWorktreeRemove } from './worktree-command-end'
 import { worktreePartition } from './worktree-partition'
 
 export const WORKTREE_REMOVE_KIND = 'issue.cleanup' as const

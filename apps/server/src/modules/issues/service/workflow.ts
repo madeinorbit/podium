@@ -1101,7 +1101,6 @@ export class IssueGitWorkflowModule {
     return { ...answer, issue: await this.store.projection(await this.store.rowOrThrow(id)) }
   }
 
-
   /**
    * Parse the current branch from `git status --porcelain=v1 -b` output.
    * The first line is `## <branch>...<upstream>`, `## <branch>`, or

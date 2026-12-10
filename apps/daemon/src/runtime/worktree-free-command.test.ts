@@ -215,7 +215,8 @@ describe('the worktree.free kind on the daemon', () => {
     // A saved branch may predate a manual detach. Even a forced free must prove the current
     // HEAD is held elsewhere instead of treating that old branch as protection.
     expect(await free().run({ ...body(path, 'main'), forced: true }, context())).toMatchObject({
-      state: 'succeeded', result: { outcome: 'refused', reason: expect.stringContaining('strand that work') },
+      state: 'succeeded',
+      result: { outcome: 'refused', reason: expect.stringContaining('strand that work') },
     })
     git(path, 'checkout', '-q', '--detach', head)
     expect(await free().run(body(path), context())).toEqual({

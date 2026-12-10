@@ -221,7 +221,10 @@ export async function runHousekeeping(
         )
         if (result.outcome !== 'not-due' && result.outcome !== 'precondition')
           await store.maintenance.recordCommand(
-            { status: 'applied', jobKind: 'worktree-gc', runKey,
+            {
+              status: 'applied',
+              jobKind: 'worktree-gc',
+              runKey,
               ...(result.outcome === 'asked' ? { asked: result.asked } : {}),
             },
             now,
@@ -230,9 +233,10 @@ export async function runHousekeeping(
       },
       (result) => ({
         again: {
-          delayMs: result.outcome === 'precondition'
-            ? HOUSEKEEPING_INTERVAL_MS
-            : MAINTENANCE_COMMAND_MAX_AGE_MS,
+          delayMs:
+            result.outcome === 'precondition'
+              ? HOUSEKEEPING_INTERVAL_MS
+              : MAINTENANCE_COMMAND_MAX_AGE_MS,
         },
       }),
     )

@@ -554,7 +554,9 @@ export function issueWorkEffectPort(
         const store = modules.issues.reports.store.deps.store
         const row = await store.issues.getIssue(issueId)
         if (row) {
-          const machineId = row.machineId ?? (row.repoId ? await store.repos.reportingMachineFor(row.repoId, row.repoPath) : null)
+          const machineId =
+            row.machineId ??
+            (row.repoId ? await store.repos.reportingMachineFor(row.repoId, row.repoPath) : null)
           const access = await worktreeMachineUseRefusal(store, machineId, principal)
           if (access) throw refusalAsTrpcError('issues.cleanup', access)
         }
