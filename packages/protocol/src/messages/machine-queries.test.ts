@@ -81,6 +81,25 @@ describe('declaring a machine query kind', () => {
     ).toEqual({ byAgent: { codex: [{ value: 'model', label: 'Model', efforts: ['high'] }] } })
   })
 
+  it('keeps snapshot reads server-only with the existing session fields and limit', () => {
+    const snapshot = MACHINE_QUERY_KINDS.sessionSnapshot
+    expect(snapshot.askedBy).toEqual(['server'])
+    expect(snapshot.timeoutMs).toBe(10_000)
+    expect(snapshot.request.parse({ sessionId: 'snapshot-session' })).toEqual({
+      sessionId: 'snapshot-session',
+    })
+    expect(snapshot.request.safeParse({ sessionId: '' }).success).toBe(false)
+    expect(
+      snapshot.answer.parse({ sessionId: 'snapshot-session', result: { reason: 'not_running' } }),
+    ).toEqual({
+      sessionId: 'snapshot-session',
+      result: { reason: 'not_running' },
+    })
+    expect(
+      snapshot.answer.safeParse({ sessionId: '', result: { reason: 'not_running' } }).success,
+    ).toBe(false)
+  })
+
   it('bounds the request path of dir.browse', () => {
     const request = MACHINE_QUERY_KINDS.dirBrowse.request
     expect(request.safeParse({ path: 'p'.repeat(4096) }).success).toBe(true)

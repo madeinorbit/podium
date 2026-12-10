@@ -200,9 +200,9 @@ export type GitReadAnswer = z.infer<typeof GitReadAnswer>
 export const MACHINE_QUERY_KINDS = {
   sessionSnapshot: machineQueryKind({
     kind: 'session.snapshot',
-    request: z.object({ sessionId: SessionIdField }),
+    request: z.object({ sessionId: z.string().min(1).pipe(SessionIdField) }),
     answer: z.object({
-      sessionId: SessionIdField,
+      sessionId: z.string().min(1).pipe(SessionIdField),
       result: z.union([z.object({ snapshot: SessionSnapshot }), Refusal]),
     }),
     timeoutMs: 10_000,
