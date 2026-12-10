@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 632" width="100%" font-family="-apple-system, system-ui, 'Segoe UI', sans-serif">
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#4b5563"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" fill="#b45309"/></marker>
+  </defs>
+  <rect x="0" y="0" width="760" height="632" rx="14" fill="#ffffff"/>
+  <text x="380" y="30" text-anchor="middle" font-size="15" font-weight="650" fill="#111827">Design 3: the Application calls a durable Machine service</text>
+
+  <rect x="250" y="48" width="260" height="52" rx="10" fill="#f3f4f6" stroke="#9ca3af"/>
+  <text x="380" y="70" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Client (web, desktop, phone)</text>
+  <text x="380" y="88" text-anchor="middle" font-size="12" fill="#4b5563">Local copy of saved data + live screens</text>
+
+  <path d="M300 100 V124 H130 V160" fill="none" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)"/>
+  <path d="M380 100 V160" fill="none" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+  <path d="M460 100 V124 H630 V160" fill="none" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="122" y="146" text-anchor="end" font-size="11" fill="#4b5563">web requests</text>
+  <text x="388" y="138" font-size="11" fill="#4b5563">saved data</text>
+  <text x="622" y="146" text-anchor="end" font-size="11" fill="#4b5563">requests + live traffic</text>
+  <text x="640" y="116" font-size="11" fill="#b45309">routed to the</text>
+  <text x="640" y="130" font-size="11" fill="#b45309">workspace's owner</text>
+
+  <rect x="20" y="160" width="220" height="108" rx="10" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="130" y="186" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Application</text>
+  <text x="130" y="205" text-anchor="middle" font-size="12" fill="#1d4ed8">stateless · any process</text>
+  <text x="130" y="230" text-anchor="middle" font-size="12" fill="#374151">Sign-in · Users · Issues</text>
+  <text x="130" y="248" text-anchor="middle" font-size="12" fill="#374151">Projects · Workflows · Settings</text>
+
+  <rect x="270" y="160" width="220" height="108" rx="10" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="380" y="186" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Sync</text>
+  <text x="380" y="205" text-anchor="middle" font-size="12" fill="#1d4ed8">stateless · follows the database</text>
+  <text x="380" y="230" text-anchor="middle" font-size="12" fill="#374151">Every saved change reaches</text>
+  <text x="380" y="248" text-anchor="middle" font-size="12" fill="#374151">each device that may see it</text>
+
+  <rect x="520" y="160" width="220" height="108" rx="10" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+  <text x="630" y="186" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Machine service</text>
+  <text x="630" y="205" text-anchor="middle" font-size="12" fill="#b45309">stateful + durable</text>
+  <text x="630" y="221" text-anchor="middle" font-size="12" fill="#b45309">one process per workspace</text>
+  <text x="630" y="242" text-anchor="middle" font-size="12" fill="#374151">Sessions · Agents · Machines</text>
+  <text x="630" y="258" text-anchor="middle" font-size="12" fill="#374151">Terminals · Live values</text>
+
+  <path d="M97 268 V350" fill="none" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+  <path d="M347 268 V350" fill="none" stroke="#4b5563" stroke-width="1.5" marker-start="url(#a)"/>
+  <path d="M590 268 V350" fill="none" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+  <text x="355" y="292" font-size="11" fill="#4b5563">reads the change log</text>
+
+  <path d="M190 268 V318 H548 V274" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#b)"/>
+  <text x="198" y="336" font-size="11" fill="#b45309" stroke="#ffffff" stroke-width="4" paint-order="stroke">internal API: the Application asks the workspace's Machine service</text>
+
+  <rect x="20" y="350" width="590" height="104" rx="10" fill="#f9fafb" stroke="#6b7280"/>
+  <text x="315" y="372" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Shared Postgres (self-hosted: SQLite)</text>
+  <rect x="32" y="384" width="130" height="58" rx="7" fill="#ffffff" stroke="#3b82f6"/>
+  <text x="97" y="408" text-anchor="middle" font-size="12" fill="#111827">Application</text>
+  <text x="97" y="425" text-anchor="middle" font-size="12" fill="#4b5563">records</text>
+  <rect x="172" y="384" width="100" height="58" rx="7" fill="#ffffff" stroke="#9ca3af"/>
+  <text x="222" y="408" text-anchor="middle" font-size="12" fill="#111827">Jobs</text>
+  <text x="222" y="425" text-anchor="middle" font-size="12" fill="#4b5563">due rows</text>
+  <rect x="282" y="384" width="130" height="58" rx="7" fill="#ffffff" stroke="#9ca3af"/>
+  <text x="347" y="408" text-anchor="middle" font-size="12" fill="#111827">Change log</text>
+  <text x="347" y="425" text-anchor="middle" font-size="12" fill="#4b5563">for sync</text>
+  <rect x="422" y="384" width="176" height="58" rx="7" fill="#ffffff" stroke="#d97706"/>
+  <text x="510" y="404" text-anchor="middle" font-size="12" fill="#111827">Machine records</text>
+  <text x="510" y="420" text-anchor="middle" font-size="12" fill="#4b5563">commands · reports saved</text>
+  <text x="510" y="435" text-anchor="middle" font-size="12" fill="#b45309">owner lease per workspace</text>
+
+  <path d="M222 500 V442" fill="none" stroke="#4b5563" stroke-width="1.5" marker-end="url(#a)" marker-start="url(#a)"/>
+  <rect x="20" y="500" width="220" height="76" rx="10" fill="#eff6ff" stroke="#3b82f6"/>
+  <text x="130" y="525" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Background worker</text>
+  <text x="130" y="544" text-anchor="middle" font-size="12" fill="#1d4ed8">own processes · own connection</text>
+  <text x="130" y="562" text-anchor="middle" font-size="12" fill="#374151">Runs scheduled jobs in full</text>
+
+  <path d="M690 268 V500" fill="none" stroke="#b45309" stroke-width="2.2" marker-end="url(#b)" marker-start="url(#b)"/>
+  <text x="682" y="470" text-anchor="end" font-size="11" fill="#b45309">one connection per machine</text>
+  <text x="682" y="485" text-anchor="end" font-size="11" fill="#4b5563">files go over HTTP</text>
+
+  <rect x="290" y="500" width="450" height="114" rx="10" fill="#f3f4f6" stroke="#9ca3af"/>
+  <text x="515" y="525" text-anchor="middle" font-size="14" font-weight="650" fill="#111827">Daemon on the customer's machine</text>
+  <text x="515" y="544" text-anchor="middle" font-size="12" fill="#374151">Does the work · decides locally · keeps its own database</text>
+  <text x="515" y="568" text-anchor="middle" font-size="12" fill="#4b5563">down: machine commands · machine queries · settings</text>
+  <text x="515" y="585" text-anchor="middle" font-size="12" fill="#4b5563">up: reports (kept until confirmed) · live values · streams</text>
+  <text x="515" y="603" text-anchor="middle" font-size="11" fill="#6b7280">keeps working when the server cannot be reached</text>
+</svg>
