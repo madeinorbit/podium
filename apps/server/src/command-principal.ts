@@ -261,7 +261,7 @@ export function capabilityActsInOrReport(
   log.warn('a capability of another workspace reached this store', {
     where,
     capabilityWorkspace: capability.workspaceId,
-    storeWorkspace: workspaceId,
+    servingWorkspace: workspaceId,
   })
   return false
 }
@@ -411,7 +411,7 @@ export function actsInOrReport(
     where,
     principalWorkspace: principal.workspaceId,
     capabilityWorkspace: principal.capability?.workspaceId,
-    storeWorkspace: workspaceId,
+    servingWorkspace: workspaceId,
   })
   return false
 }

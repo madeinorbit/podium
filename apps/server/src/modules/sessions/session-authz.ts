@@ -267,14 +267,14 @@ export class SessionAuthz {
      */
     boundWorkspace?: WorkspaceId,
   ): Promise<Capability> {
-    const storeWorkspace = this.ports.store.workspaceId
+    const ownWorkspace = this.ports.store.workspaceId
     if (
       boundWorkspace !== undefined &&
-      !capabilityActsInOrReport({ workspaceId: boundWorkspace }, storeWorkspace, 'relay-mint')
+      !capabilityActsInOrReport({ workspaceId: boundWorkspace }, ownWorkspace, 'relay-mint')
     ) {
       throw foreignPrincipalRefusal()
     }
-    const workspaceId = boundWorkspace ?? storeWorkspace
+    const workspaceId = boundWorkspace ?? ownWorkspace
     // The durable placement and the authority below come from ONE row. A live
     // object or transport binding can still name the old machine after a handoff;
     // checking it separately and then resolving ownership would split the snapshot.
