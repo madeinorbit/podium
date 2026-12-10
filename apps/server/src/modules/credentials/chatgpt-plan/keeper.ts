@@ -18,8 +18,9 @@
  * 100 ms for the first second, then every 250 ms, for at most 20 s; it opens the
  * secret only when the version moved. It ends at once when the credential is
  * marked as needing attention (the job's verdict on a final refusal). When the
- * 20 s are over: a token with more than 30 s left is handed out, else
- * {@link RenewalUnavailable}. A job row nobody claimed in that time means no
+ * 20 s are over: a credential needing attention is refused (it was marked
+ * before the wait, so the mark could not end it); a token with more than 30 s
+ * left is handed out; else {@link RenewalUnavailable}. A job row nobody claimed in that time means no
  * background worker runs: the server logs an error and the refusal says so. A
  * renewal therefore needs a living background worker.
  *
@@ -181,8 +182,9 @@ export class ChatgptPlanKeeper {
     scheduled: JobRow | undefined,
   ): Promise<IssuedToken> {
     const { database, workspaceId, credentials } = this.deps.store
-    if (latest.expiresAt - this.now() > STILL_USABLE_MS) return issued(latest)
+    // Marked (by this renewal's refusal, or before it): refused as today, usable token or not.
     if ((await credentials.get(credentialId))?.status === 'attention') throw needsAttention()
+    if (latest.expiresAt - this.now() > STILL_USABLE_MS) return issued(latest)
     const row = await database.jobs.get(workspaceId, CHATGPT_RENEW.kind, credentialId)
     const unclaimed =
       scheduled !== undefined &&
