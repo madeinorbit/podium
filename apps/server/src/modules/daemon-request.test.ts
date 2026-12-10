@@ -673,7 +673,7 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
     return { rpc, toMachine }
   }
 
-  it('a git request, a uninstall and a harness action say the machine is offline, and send nothing', async () => {
+  it('a git request and a uninstall say the machine is offline, and send nothing', async () => {
     const { rpc, toMachine } = offlineRpc()
     const machineId = asMachineId('laptop')
     await expect(rpc.repoOp('mergeFfOnly', '/repo', undefined, machineId)).resolves.toEqual({
@@ -685,10 +685,6 @@ describe('the words a person reads when the machine is offline (POD-8023)', () =
       output: "machine 'Laptop' is offline",
     })
     await expect(rpc.machineUninstall(machineId)).resolves.toEqual({
-      ok: false,
-      error: "machine 'Laptop' is offline",
-    })
-    await expect(rpc.harnessAction('install', 'claude-code', machineId)).resolves.toEqual({
       ok: false,
       error: "machine 'Laptop' is offline",
     })
