@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { basename } from 'node:path'
 import { HARNESS_VERSION_POLICIES } from '@podium/harness'
 import type { MachineHarnessVersionReport } from '@podium/protocol/daemon'
-import type { ReportValue } from './db/machine-reports'
+import type { ReportValue } from './db'
 
 export type HarnessVersionReports = Pick<ReportValue<MachineHarnessVersionReport>, 'set'>
 const reporting = new AsyncLocalStorage<HarnessVersionReports | undefined>()
