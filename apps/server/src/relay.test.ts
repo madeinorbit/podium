@@ -7439,7 +7439,10 @@ describe('listDir routing', () => {
       )
       .catch(() => {})
     void reg.modules.machineQueries
-      .ask(MACHINE_QUERY_KINDS.gitRead, machineId, { op: 'statusProbe', cwd: '/worktrees/elsewhere' })
+      .ask(MACHINE_QUERY_KINDS.gitRead, machineId, {
+        op: 'statusProbe',
+        cwd: '/worktrees/elsewhere',
+      })
       .catch(() => {})
     await expect
       .poll(() => daemon.filter((m) => m.type === 'machineQuery' && m.kind === 'git.read').length)

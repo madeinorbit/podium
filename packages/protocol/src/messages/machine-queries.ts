@@ -28,10 +28,10 @@ import { z } from 'zod'
 import { GitReadOp } from './discovery'
 import { DirListResultMessage, FileReadAnswer } from './files'
 import { GitProbeTargetWire } from './git-watch'
-import { ModelCatalogProbeAnswer } from './inventory'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
 import { HarnessActionResult, InstallHarness } from './installs'
+import { ModelCatalogProbeAnswer } from './inventory'
 import { jsonByteLength } from './json-bytes'
 
 /** The daemon answers machine queries: handshake capability and build-report capability. */

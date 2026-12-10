@@ -39,7 +39,7 @@ async function ask(kind: string, request: unknown) {
   const replies: MachineQueryAnswerMessage[] = []
   const runner = new MachineQueryRunner({
     kinds: machineQueryKinds,
-    context: () => ({ homeDir: undefined }),
+    context: () => ({ homeDir: undefined, sessions: {} as never, workerClient: {} as never }),
     send: (frame) => {
       if (frame.type === 'machineQueryAnswer') replies.push(frame)
     },

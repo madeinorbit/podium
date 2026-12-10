@@ -81,7 +81,7 @@ function answering(socket: WebSocket) {
                 ? listing
                 : frame.kind === 'github.status'
                   ? githubStatus
-                : { text: request.text ?? '' },
+                  : { text: request.text ?? '' },
     }
     socket.send(JSON.stringify(answer))
   })

@@ -760,6 +760,8 @@ describe('the inventory as two value reports (POD-8005)', () => {
       send: (frame) => sent.push(frame),
       context: () => ({
         homeDir: ctx.homeDir,
+        sessions: ctx.sessions,
+        workerClient: ctx.workerClient,
         refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
       }),
     })
